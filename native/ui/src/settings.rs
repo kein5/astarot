@@ -66,6 +66,8 @@ struct TitleBarHost {
 
 const UI_SCALING_SLIDER_MIN: u32 = UI_SCALING_MIN as u32;
 const UI_SCALING_SLIDER_MAX: u32 = UI_SCALING_MAX as u32;
+/// How far one step of the UI size slider goes, in percent (`step: 10` in `src-ui/logics/ui_configs.ts`).
+const UI_SCALING_STEP: u32 = 10;
 
 /// Thread-safe wake bridge for `Config::set_save_callbacks` and
 /// `Config::set_unreadable_backup_callback` (callbacks only wake the UI; authoritative persistence
@@ -650,11 +652,7 @@ impl SettingsApp {
         if self.compute_devices.is_empty() {
             self.compute_devices.push(ComputeDevice::cpu());
         }
-        self.compute_device_options = self
-            .compute_devices
-            .iter()
-            .map(|dev| (compute_device_key(dev), format_compute_device_label(dev)))
-            .collect();
+        self.compute_device_options = compute_device_options(&self.compute_devices);
         let selected_device = translation.compute_device;
         let selected_key = compute_device_key(&selected_device);
         if !self
@@ -663,10 +661,7 @@ impl SettingsApp {
             .any(|(key, _)| key == &selected_key)
         {
             self.compute_devices.push(selected_device.clone());
-            self.compute_device_options.push((
-                selected_key.clone(),
-                format_compute_device_label(&selected_device),
-            ));
+            self.compute_device_options = compute_device_options(&self.compute_devices);
         }
         self.selected_compute_device_key = selected_key.clone();
         self.persisted_compute_device_key = selected_key;
@@ -1526,8 +1521,12 @@ impl SettingsApp {
                                 if start_resp.clicked() {
                                     realtime_actions.start_mic = true;
                                 }
+                                // Nothing to stop while idle: as the Tauri app's stop button.
+                                let can_stop = snap.mic_active
+                                    || matches!(snap.phase, RealtimePhase::Starting | RealtimePhase::Stopping);
                                 let stop_resp = ui
                                     .button("停止")
+                                    .disabled(!can_stop)
                                     .response();
                                 if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
@@ -1565,19 +1564,19 @@ impl SettingsApp {
                             let mut focused = false;
                             ui.column().w_fill().gap(4.0).children(|ui| {
                                 let r1 = ui
-                                    .checkbox(&mut self.realtime_translation, "翻訳を有効化")
+                                    .switch(&mut self.realtime_translation, "翻訳を有効化")
                                     .response();
                                 if r1.changed() {
                                     realtime_actions.translation_toggled = true;
                                 }
                                 let r2 = ui
-                                    .checkbox(&mut self.realtime_chatbox, "Chatbox 送信 (OSC)")
+                                    .switch(&mut self.realtime_chatbox, "Chatbox 送信 (OSC)")
                                     .response();
                                 if r2.changed() {
                                     realtime_actions.chatbox_toggled = true;
                                 }
                                 let r3 = ui
-                                    .checkbox(
+                                    .switch(
                                         &mut self.realtime_caption_overlay,
                                         "字幕オーバーレイ (Caption)",
                                     )
@@ -1586,7 +1585,7 @@ impl SettingsApp {
                                     realtime_actions.caption_overlay_toggled = true;
                                 }
                                 let r4 = ui
-                                    .checkbox(&mut self.realtime_tts, "TTS 音声出力")
+                                    .switch(&mut self.realtime_tts, "TTS 音声出力")
                                     .response();
                                 if r4.changed() {
                                     realtime_actions.tts_toggled = true;
@@ -1663,14 +1662,15 @@ impl SettingsApp {
                                 &mut slider_val,
                                 UI_SCALING_SLIDER_MIN..=UI_SCALING_SLIDER_MAX,
                             )
-                            .step(5)
+                            // 10% at a time, as the Tauri app's slider and the log's A− and A＋.
+                            .step(UI_SCALING_STEP)
                             .aria_label("UI スケーリング")
                             // What a screen reader says for the value: the percentage, as the
                             // Tauri app's slider says it.
                             .aria_value(&said)
                             .response();
                         if slider_resp.changed() {
-                            self.ui_scaling = slider_val;
+                            self.ui_scaling = onto_ui_scaling_steps(self.ui_scaling, slider_val);
                             // The words for the value were made before the slider took the
                             // change: draw again at once, so that they follow the number.
                             ui.request_repaint();
@@ -1683,40 +1683,40 @@ impl SettingsApp {
                 focused
             });
 
-            ui.row()
-                .w_fill()
-                .flex_wrap()
-                .gap(theme.spacing.medium)
-                .pt(theme.spacing.xsmall)
-                .children(|ui| {
-                    if ui
-                        .switch(&mut self.foreground, "常に手前に表示")
-                        .changed()
-                    {
-                        *foreground_changed = true;
+            // One row each, the item's name on the left and its switch in the control's place,
+            // in the order of the Tauri app's pages. The switch carries no text of its own, so
+            // it is named for assistive technology by the row.
+            let switch_row = |ui: &mut Ui<'_>, label: &str, desc: Option<&str>, value: &mut bool, changed: &mut bool| {
+                setting_row_with_focus(ui, theme, label, desc, |ui| {
+                    let response = ui.switch(value, "").aria_label(label).response();
+                    if response.changed() {
+                        *changed = true;
                     }
-                    if ui
-                        .switch(
-                            &mut self.auto_clear_message_box,
-                            "送信後にメッセージ欄をクリア",
-                        )
-                        .changed()
-                    {
-                        *auto_clear_changed = true;
-                    }
-                    if ui
-                        .switch(&mut self.show_resend_button, "再送信ボタンを表示")
-                        .changed()
-                    {
-                        *show_resend_changed = true;
-                    }
-                    if ui
-                        .switch(&mut self.check_software_updates, "起動時に更新を確認")
-                        .changed()
-                    {
-                        *check_updates_changed = true;
-                    }
+                    response.focused()
                 });
+            };
+            switch_row(ui, "常に手前に表示", None, &mut self.foreground, foreground_changed);
+            switch_row(
+                ui,
+                "再送信ボタンを表示",
+                Some("送信したメッセージにポインターを重ねると、再送信ボタンが出ます"),
+                &mut self.show_resend_button,
+                show_resend_changed,
+            );
+            switch_row(
+                ui,
+                "送信後にメッセージ欄をクリア",
+                None,
+                &mut self.auto_clear_message_box,
+                auto_clear_changed,
+            );
+            switch_row(
+                ui,
+                "起動時に更新を確認",
+                Some("起動のたびに新しい版を問い合わせます"),
+                &mut self.check_software_updates,
+                check_updates_changed,
+            );
         });
 
         // Developer tools: the virtualized list of all real core settings.
@@ -1862,6 +1862,20 @@ impl PlaceSaver {
     }
 }
 
+/// The size the slider's move from `old` to `new` gives. The slider goes by [`UI_SCALING_STEP`]
+/// from where it is, so from a size saved between two steps (115) it would stay between them
+/// (125, 135). The move ends on a step instead: the next one in the direction moved.
+pub fn onto_ui_scaling_steps(old: u32, new: u32) -> u32 {
+    let down = new / UI_SCALING_STEP * UI_SCALING_STEP;
+    if down == new {
+        new
+    } else if new > old {
+        down
+    } else {
+        down + UI_SCALING_STEP
+    }
+}
+
 /// Formats the applied UI scaling label, distinguishing out-of-range saved values from the
 /// clamped value applied to [`SegalTheme`].
 pub fn format_scaling_label(saved: u32, applied: i64) -> String {
@@ -1894,27 +1908,80 @@ fn compute_device_key(device: &ComputeDevice) -> String {
     format!("{}:{}:{}", device.device, device.device_index, device.device_name)
 }
 
-fn format_compute_device_label(device: &ComputeDevice) -> String {
-    if device.restart_required {
-        format!(
-            "{} ({}:{}) [再起動が必要]",
-            device.device_name, device.device, device.device_index
-        )
-    } else {
-        format!("{} ({}:{})", device.device_name, device.device, device.device_index)
-    }
+/// The devices offered, each under the name the Tauri app shows
+/// (`computeDeviceOptions.ts`): the processor is "CPU", a GPU keeps its own name, devices of
+/// one name are told apart by a number, and a device that works only after a restart says so.
+pub fn compute_device_options(devices: &[ComputeDevice]) -> Vec<(String, String)> {
+    let shown = |name: &str| if name.eq_ignore_ascii_case("cpu") { "CPU".to_string() } else { name.to_string() };
+    let mut seen: Vec<(&str, usize)> = Vec::new();
+    devices
+        .iter()
+        .map(|device| {
+            let name = device.device_name.as_str();
+            let mut label = shown(name);
+            if devices.iter().filter(|other| other.device_name == name).count() > 1 {
+                let index = match seen.iter_mut().find(|(seen_name, _)| *seen_name == name) {
+                    Some((_, next)) => {
+                        *next += 1;
+                        *next - 1
+                    }
+                    None => {
+                        seen.push((name, 1));
+                        0
+                    }
+                };
+                label = format!("{label}:{index}");
+            }
+            if device.restart_required {
+                label = format!("{label}（再起動後に使えます）");
+            }
+            (compute_device_key(device), label)
+        })
+        .collect()
 }
 
+/// From the smallest model to the most precise, as the Tauri app orders them.
+const COMPUTE_TYPE_ORDER: [&str; 10] = [
+    "auto",
+    "int4",
+    "int8",
+    "int8_bfloat16",
+    "int8_float16",
+    "int8_float32",
+    "bfloat16",
+    "float16",
+    "int16",
+    "float32",
+];
+
+/// The precisions offered, named as the Tauri app names them (`computeDeviceOptions.ts`): in the
+/// order of [`COMPUTE_TYPE_ORDER`], "auto" as 「自動」, and the two ends saying which way they lean.
+/// A saved precision the device does not list stays in the list, marked as the current setting.
 fn build_compute_type_options(
     supported: &[String],
     current: &str,
 ) -> Vec<(String, String)> {
-    let mut options: Vec<(String, String)> = supported
+    let ordered: Vec<&str> =
+        COMPUTE_TYPE_ORDER.into_iter().filter(|id| supported.iter().any(|t| t == id)).collect();
+    let last = ordered.len().saturating_sub(1);
+    let mut options: Vec<(String, String)> = ordered
         .iter()
-        .map(|t| (t.clone(), t.clone()))
+        .enumerate()
+        .map(|(index, id)| {
+            let label = if index == 0 && *id == "auto" {
+                "自動".to_string()
+            } else if index == 1 {
+                format!("{id}（精度が悪く、処理は早い）")
+            } else if index == last {
+                format!("{id}（精度が良く、処理は遅い）")
+            } else {
+                (*id).to_string()
+            };
+            ((*id).to_string(), label)
+        })
         .collect();
     if options.is_empty() {
-        options.push(("auto".to_string(), "auto".to_string()));
+        options.push(("auto".to_string(), "自動".to_string()));
     }
     if !current.is_empty() && !options.iter().any(|(v, _)| v == current) {
         options.push((current.to_string(), format!("{current}（現在の設定）")));
@@ -1969,6 +2036,44 @@ fn format_config_value(key: &str, value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn devices_and_precisions_are_named_as_the_tauri_app_names_them() {
+        let device = |name: &str, kind: &str, index: u32, restart: bool| ComputeDevice {
+            device_name: name.to_string(),
+            device: kind.to_string(),
+            device_index: index,
+            restart_required: restart,
+            ..ComputeDevice::cpu()
+        };
+        let devices = [
+            device("cpu", "cpu", 0, false),
+            device("NVIDIA GPU (CUDA)", "cuda", 0, false),
+            device("NVIDIA GPU (CUDA)", "cuda", 1, true),
+        ];
+        let labels: Vec<String> = compute_device_options(&devices).into_iter().map(|(_, label)| label).collect();
+        // The processor is "CPU"; two devices of one name are numbered; a device that waits for
+        // a restart says so. Never the engine's own identifiers.
+        assert_eq!(labels, ["CPU", "NVIDIA GPU (CUDA):0", "NVIDIA GPU (CUDA):1（再起動後に使えます）"]);
+
+        let types = |list: &[&str], current: &str| -> Vec<(String, String)> {
+            build_compute_type_options(&list.iter().map(|t| (*t).to_string()).collect::<Vec<_>>(), current)
+        };
+        let pair = |id: &str, label: &str| (id.to_string(), label.to_string());
+        // From the smallest to the most precise, whatever order the device lists them in.
+        assert_eq!(
+            types(&["float32", "auto", "float16", "int8"], "auto"),
+            [
+                pair("auto", "自動"),
+                pair("int8", "int8（精度が悪く、処理は早い）"),
+                pair("float16", "float16"),
+                pair("float32", "float32（精度が良く、処理は遅い）"),
+            ]
+        );
+        assert_eq!(types(&[], ""), [pair("auto", "自動")]);
+        // A saved precision the device does not list is kept, marked.
+        assert_eq!(types(&["auto"], "int8"), [pair("auto", "自動"), pair("int8", "int8（現在の設定）")]);
+    }
     use crate::realtime::{MicDeviceOption, RealtimePhase, RealtimeSnapshot};
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};

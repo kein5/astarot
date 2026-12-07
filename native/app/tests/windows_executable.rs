@@ -10,7 +10,8 @@ use serde_json::Value;
 use windows_sys::Win32::Foundation::FreeLibrary;
 use windows_sys::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
 use windows_sys::Win32::System::LibraryLoader::{
-    FindResourceW, LOAD_LIBRARY_AS_DATAFILE, LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW,
+    FindResourceW, LOAD_LIBRARY_AS_DATAFILE, LOAD_LIBRARY_AS_IMAGE_RESOURCE, LoadLibraryExW, LoadResource,
+    LockResource, SizeofResource,
 };
 
 const EXECUTABLE: &str = env!("CARGO_BIN_EXE_astarot-app");
@@ -20,6 +21,10 @@ const SUBSYSTEM_CONSOLE: u16 = 3;
 /// `RT_GROUP_ICON` and `IDI_APPLICATION`, as resource numbers.
 const RT_GROUP_ICON: usize = 14;
 const IDI_APPLICATION: usize = 32512;
+/// `RT_MANIFEST` and `CREATEPROCESS_MANIFEST_RESOURCE_ID`: where Windows reads a program's own
+/// manifest when it starts it.
+const RT_MANIFEST: usize = 24;
+const MANIFEST_ID: usize = 1;
 
 fn wide(text: &str) -> Vec<u16> {
     Path::new(text).as_os_str().encode_wide().chain(Some(0)).collect()
@@ -121,4 +126,44 @@ fn a_release_build_opens_no_console_and_a_debug_build_keeps_one() {
     // A debug build keeps its console so that `eprintln!` and a panic's message can be read.
     let expected = if cfg!(debug_assertions) { SUBSYSTEM_CONSOLE } else { SUBSYSTEM_GUI };
     assert_eq!(subsystem(), expected);
+}
+
+/// The manifest embedded in the executable, as text.
+fn embedded_manifest() -> String {
+    let path = wide(EXECUTABLE);
+    // SAFETY: the file is opened as data only; the bytes are copied out before it is freed.
+    unsafe {
+        let module = LoadLibraryExW(
+            path.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE,
+        );
+        assert!(!module.is_null(), "{EXECUTABLE} could not be opened as a resource file");
+        let found = FindResourceW(module, MANIFEST_ID as *const u16, RT_MANIFEST as *const u16);
+        assert!(!found.is_null(), "no application manifest in {EXECUTABLE}");
+        let size = SizeofResource(module, found) as usize;
+        let data = LockResource(LoadResource(module, found)).cast::<u8>();
+        assert!(!data.is_null() && size > 0, "the manifest resource is empty");
+        let manifest = String::from_utf8_lossy(std::slice::from_raw_parts(data, size)).into_owned();
+        FreeLibrary(module);
+        manifest
+    }
+}
+
+#[test]
+fn the_executable_tells_windows_how_to_run_it() {
+    let manifest = embedded_manifest();
+    // The file in the repository, whole: nothing is added or lost on the way in.
+    let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/astarot-app.manifest"))
+        .expect("read astarot-app.manifest");
+    assert_eq!(manifest.replace("\r\n", "\n").trim(), source.replace("\r\n", "\n").trim());
+
+    // What it declares, each a line a reader can find.
+    assert!(manifest.contains(r#"name="Microsoft.Windows.Common-Controls""#), "as the Tauri app's executable");
+    assert!(manifest.contains(r#"version="6.0.0.0""#));
+    assert!(manifest.contains("{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"), "Windows 10 and 11");
+    assert!(manifest.contains(">PerMonitorV2</dpiAwareness>"), "what winit asks for at run time");
+    assert!(manifest.contains(r#"level="asInvoker""#), "never administrator rights");
+    // Left out on purpose: they change how file names are handled.
+    assert!(!manifest.contains("<longPathAware") && !manifest.contains("<activeCodePage"));
 }
