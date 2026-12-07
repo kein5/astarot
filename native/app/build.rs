@@ -35,7 +35,7 @@ mod windows {
         ("ProductName", "ASTAROT"),
         ("FileDescription", "ASTAROT"),
         ("CompanyName", "kein5"),
-        ("LegalCopyright", "Copyright m’s software"),
+        ("LegalCopyright", "Copyright (c) 2023 misyaguziya, Copyright (c) 2026 kein5 (VRCT-VOX changes)"),
     ];
 
     pub fn embed_resources() {
