@@ -3,6 +3,9 @@ name: "CI: dependency review"
 # (GitHub Advisory Database); results appear in the job summary.
 on:
   pull_request:
+  # Required on main, so the merge queue needs a result for it too. The action compares the
+  # queue's base with the commit the queue builds (merge_group.base_sha and head_sha).
+  merge_group:
 permissions:
   contents: read
 jobs:
