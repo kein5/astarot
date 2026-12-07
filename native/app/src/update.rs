@@ -238,8 +238,9 @@ fn fetch_over_https(url: &str) -> Result<Vec<u8>, CheckError> {
     Ok(bytes)
 }
 
-/// The app's update check, for the screen ([`UpdateService`]) and for the core's update
-/// endpoints ([`SoftwareUpdates`]).
+/// The app's update check, for the screen ([`UpdateService`]). It also speaks the core's update
+/// boundary ([`SoftwareUpdates`]), so that the same check can answer the core's start-up check
+/// once a screen shows that answer; until then the host does not hand it to the core.
 pub struct AppUpdater {
     version: String,
     install: InstallKind,
