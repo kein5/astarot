@@ -44,4 +44,4 @@ systemctl --user disable --now astarot-managed-source.service astarot-managed-tt
 
 ## Using an existing external cable
 
-If you already have a virtual cable, set "Audio route" to "Existing external cable" and choose the cable under "Output device" on the "Text to speech (TTS)" page. In VRChat, choose the cable's recording end as your microphone. In this mode, "Mute now" stops ASTAROT's speech and the Talk AI's answer only (not the voice changer).
+If you already have a virtual cable, set "Audio route" to "Existing external cable" and choose the cable under "Output device" on the "Text to speech (TTS)" page. In VRChat, choose the cable's recording end as your microphone. On this route, the voice changer (RVC) cannot start, and "Mute now" stops ASTAROT's speech plus the Talk AI's spoken answer when the output device's name is recognized as a virtual cable (unrecognized loopback or cable names and answers on headphones or speakers continue).
