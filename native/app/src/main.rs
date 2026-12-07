@@ -1,10 +1,14 @@
 //! CPUI desktop entry point for ASTAROT.
 //!
 //! Disconnected from the shipping Tauri executable (`src-tauri`) per ADR-020 D5.
+// A Windows release opens no console, as the Tauri app's does not. A debug build keeps one, so
+// `eprintln!` and a panic's message can be read.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use astarot_app::cli::{Launch, steamvr_unregister};
 use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
@@ -14,13 +18,17 @@ use astarot_app::{
     resolve_font_strategy, start_realtime_controller,
 };
 use astarot_overlay::default_overlay_backend;
-use astarot_platform::Platform;
+use astarot_platform::{Platform, QueuedDialogs};
 use astarot_ui::SettingsApp;
 
 fn main() -> Result<(), cpui::Error> {
     // SAFETY: invoked at process start before any threads or ONNX Runtime initialization,
     // matching `src-tauri/src/lib.rs` so ONNX Runtime never sends usage telemetry.
     unsafe { astarot_core::shipped_libraries::disable_onnx_runtime_telemetry() };
+    // The uninstaller's run (#1384): nothing of the app starts, and the settings stay unread.
+    if Launch::from_env() == Launch::SteamVrUnregister {
+        std::process::exit(steamvr_unregister());
+    }
 
     let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
     let folders = resolve_folders(&executable);
@@ -51,6 +59,8 @@ fn main() -> Result<(), cpui::Error> {
 
     let version = env!("CARGO_PKG_VERSION");
     let use_memory_secrets = std::env::var("ASTAROT_CPUI_MEMORY_SECRETS").as_deref() == Ok("1");
+    // The list of every core setting and the save and reload buttons, for work on the app.
+    let developer_tools = std::env::var("ASTAROT_CPUI_DEV_TOOLS").as_deref() == Ok("1");
 
     let font_strategy = resolve_font_strategy(&folders);
     let realtime = start_realtime_controller(
@@ -66,8 +76,12 @@ fn main() -> Result<(), cpui::Error> {
         platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE);
     }
 
+    // The settings window shows the pickers queued here with CPUI's file dialogs.
+    platform.dialogs = Arc::new(QueuedDialogs::new());
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
-    let mut app = SettingsApp::new(config, platform, font_config).with_realtime(Arc::clone(&realtime));
+    let mut app = SettingsApp::new(config, platform, font_config)
+        .with_realtime(Arc::clone(&realtime))
+        .with_developer_tools(developer_tools);
     if CUSTOM_TITLE_BAR {
         app = app.with_custom_title_bar(MAIN_WINDOW_TITLE);
     }

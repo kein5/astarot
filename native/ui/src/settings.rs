@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
-use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
+use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys};
 use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform};
 use cpui::{Align, App, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
@@ -92,7 +92,6 @@ pub struct SettingsSnapshot {
     pub font_family: String,
     pub ui_scaling: u32,
     pub foreground: bool,
-    pub tts_output_volume: i64,
     pub compute_device_key: String,
     pub compute_type: String,
     pub auto_clear_message_box: bool,
@@ -113,6 +112,8 @@ struct ConfigRow {
 pub struct SettingsApp {
     config: Arc<Config>,
     platform: Platform,
+    /// Shows the file and folder pickers queued for this window in `Platform::dialogs`.
+    dialog_pump: crate::dialogs::DialogPump,
     theme: SegalTheme,
     font_config: FontConfig,
     appearance_initialized: bool,
@@ -136,7 +137,6 @@ pub struct SettingsApp {
     ui_scaling: u32,
     persisted_ui_scaling: u32,
     foreground: bool,
-    tts_output_volume: i64,
     auto_clear_message_box: bool,
     show_resend_button: bool,
     check_software_updates: bool,
@@ -153,6 +153,9 @@ pub struct SettingsApp {
     last_layout: Option<LayoutMetrics>,
     selected_row: Option<usize>,
     config_rows: Vec<ConfigRow>,
+    /// Whether the developer tools are drawn: the list of every core setting, and the buttons
+    /// that save now and read the settings again.
+    developer_tools: bool,
 
     // Optional in-process realtime audio pipeline controller (mic -> ASR -> translation -> TTS/OSC/Caption).
     realtime: Option<Arc<RealtimeController>>,
@@ -228,6 +231,7 @@ impl SettingsApp {
         let mut app = Self {
             config,
             platform,
+            dialog_pump: crate::dialogs::DialogPump::default(),
             theme,
             font_config,
             appearance_initialized: false,
@@ -249,7 +253,6 @@ impl SettingsApp {
             ui_scaling: 100,
             persisted_ui_scaling: 100,
             foreground: false,
-            tts_output_volume: 100,
             auto_clear_message_box: true,
             show_resend_button: false,
             check_software_updates: true,
@@ -264,6 +267,7 @@ impl SettingsApp {
             last_layout: None,
             selected_row: None,
             config_rows: Vec::new(),
+            developer_tools: false,
             realtime: None,
             realtime_mic_options: Vec::new(),
             selected_mic_choice: MicChoice::Auto,
@@ -296,6 +300,22 @@ impl SettingsApp {
     pub fn with_bench_disabled(mut self) -> Self {
         self.bench = BenchHooks::disabled();
         self
+    }
+
+    /// Draws the developer tools under the settings: the list of every core setting with its
+    /// saved value, and the buttons that save now and read the settings again. They help while
+    /// the screens are being moved over; a user's screen is without them (`astarot-app` turns
+    /// them on with `ASTAROT_CPUI_DEV_TOOLS=1`).
+    #[must_use]
+    pub fn with_developer_tools(mut self, shown: bool) -> Self {
+        self.developer_tools = shown;
+        self
+    }
+
+    /// Whether the developer tools are drawn. The scroll benchmark measures the list, so it
+    /// brings them with it.
+    pub fn shows_developer_tools(&self) -> bool {
+        self.developer_tools || self.bench.measures_the_list()
     }
 
     /// Draws the Segal title bar titled `title` and the window's border, for a window opened
@@ -444,7 +464,6 @@ impl SettingsApp {
             font_family: self.font_family.clone(),
             ui_scaling: self.ui_scaling,
             foreground: self.foreground,
-            tts_output_volume: self.tts_output_volume,
             compute_device_key: self.selected_compute_device_key.clone(),
             compute_type: self.compute_type.clone(),
             auto_clear_message_box: self.auto_clear_message_box,
@@ -591,7 +610,6 @@ impl SettingsApp {
     pub fn sync_from_config(&mut self) {
         let appearance = self.config.appearance();
         let translation = self.config.translation();
-        let voice = self.config.voice();
         let messages = self.config.messages();
         let app_cfg = self.config.app();
 
@@ -640,7 +658,6 @@ impl SettingsApp {
         self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
 
         self.foreground = appearance.foreground;
-        self.tts_output_volume = voice.tts_output_volume;
         self.auto_clear_message_box = messages.auto_clear_message_box;
         self.show_resend_button = appearance.show_resend_button;
         self.check_software_updates = app_cfg.check_software_updates;
@@ -832,21 +849,6 @@ impl SettingsApp {
             }
         }
     }
-
-    fn write_tts_volume(&mut self, percent: i64) {
-        match self.config.write(keys::TTS_OUTPUT_VOLUME, percent) {
-            Ok(stored) => {
-                self.tts_output_volume = stored;
-                self.record_write_ok(format!("読み上げの音量を {stored}% に設定しました"));
-            }
-            Err(_) => {
-                self.record_write_err(
-                    keys::TTS_OUTPUT_VOLUME.name(),
-                    "小 (50%) / 中 (100%) / 大 (200%) のみ指定できます",
-                );
-            }
-        }
-    }
 }
 
 impl App for SettingsApp {
@@ -887,7 +889,6 @@ impl App for SettingsApp {
 
         let theme = self.theme;
         let config_path_text = self.config.path().display().to_string();
-        let mut clicked_volume: Option<i64> = None;
         let mut clicked_save = false;
         let mut clicked_reload = false;
         let mut foreground_changed = false;
@@ -900,6 +901,7 @@ impl App for SettingsApp {
         let stripe = theme.palette.canvas.mix(theme.palette.text, 0.035);
         let selected_bg = theme.palette.canvas.mix(theme.palette.primary, 0.24);
         let row_count = self.config_rows.len();
+        let developer_tools = self.shows_developer_tools();
         let scaling_display = format_scaling_label(self.ui_scaling, theme.ui_scaling_percent);
         let (status_tone, status_message) = self.effective_status();
 
@@ -950,9 +952,9 @@ impl App for SettingsApp {
                             stripe,
                             selected_bg,
                             row_count,
+                            developer_tools,
                             realtime_snap.as_ref(),
                             &mut realtime_actions,
-                            &mut clicked_volume,
                             &mut foreground_changed,
                             &mut auto_clear_changed,
                             &mut show_resend_changed,
@@ -967,9 +969,9 @@ impl App for SettingsApp {
                                     ui,
                                     &theme,
                                     self.save_count,
-                                    self.tts_output_volume,
                                     &scaling_display,
                                     row_count,
+                                    developer_tools,
                                     status_tone,
                                     &status_message,
                                     &mut clicked_save,
@@ -1009,9 +1011,9 @@ impl App for SettingsApp {
                                 stripe,
                                 selected_bg,
                                 row_count,
+                                developer_tools,
                                 realtime_snap.as_ref(),
                                 &mut realtime_actions,
-                                &mut clicked_volume,
                                 &mut foreground_changed,
                                 &mut auto_clear_changed,
                                 &mut show_resend_changed,
@@ -1028,9 +1030,9 @@ impl App for SettingsApp {
                             ui,
                             &theme,
                             self.save_count,
-                            self.tts_output_volume,
                             &scaling_display,
                             row_count,
+                            developer_tools,
                             status_tone,
                             &status_message,
                             &mut clicked_save,
@@ -1097,9 +1099,6 @@ impl App for SettingsApp {
         self.commit_font_family();
         self.commit_ui_scaling(ui);
 
-        if let Some(vol) = clicked_volume {
-            self.write_tts_volume(vol);
-        }
         if foreground_changed {
             match self.config.write(keys::ENABLE_FOREGROUND, self.foreground) {
                 Ok(stored) => {
@@ -1221,6 +1220,9 @@ impl App for SettingsApp {
             self.request_close(ui);
         }
 
+        // After everything that may have asked for a picker in this frame.
+        self.dialog_pump.pump(ui, self.platform.dialogs.as_ref());
+
         if self
             .bench
             .end_frame(ui, render_start, is_new_frame, list_response.as_ref(), row_count)
@@ -1252,9 +1254,9 @@ impl SettingsApp {
         stripe: cpui::Color,
         selected_bg: cpui::Color,
         row_count: usize,
+        developer_tools: bool,
         realtime_snap: Option<&RealtimeSnapshot>,
         realtime_actions: &mut RealtimeActions,
-        clicked_volume: &mut Option<i64>,
         foreground_changed: &mut bool,
         auto_clear_changed: &mut bool,
         show_resend_changed: &mut bool,
@@ -1477,7 +1479,7 @@ impl SettingsApp {
         });
 
         // Group 2: Display, font strategy & behavior
-        setting_group(ui, theme, "表示と読み上げ", |ui| {
+        setting_group(ui, theme, "表示", |ui| {
             let desc = "日本語優先フォント（FONT_FAMILY）";
             setting_row_with_focus(ui, theme, "UI フォント（差し替え可能）", Some(desc), |ui| {
                 ui.select(&mut self.font_family, &self.font_options)
@@ -1517,33 +1519,6 @@ impl SettingsApp {
                 focused
             });
 
-            let desc = "3 段階（TTS_OUTPUT_VOLUME: 50 / 100 / 200%）";
-            setting_row_with_focus(ui, theme, "読み上げの音量", Some(desc), |ui| {
-                let mut focused = false;
-                ui.row().gap(theme.spacing.small).children(|ui| {
-                    for (percent, label) in [
-                        (i64::from(schema::OUTPUT_VOLUMES[0]), "小 (50%)"),
-                        (i64::from(schema::OUTPUT_VOLUMES[1]), "中 (100%)"),
-                        (i64::from(schema::OUTPUT_VOLUMES[2]), "大 (200%)"),
-                    ] {
-                        let btn = ui
-                            .button(label)
-                            .small()
-                            .aria_label(format!("読み上げの音量 {label} — {desc}"));
-                        let resp = if self.tts_output_volume == percent {
-                            btn.primary().response()
-                        } else {
-                            btn.response()
-                        };
-                        if resp.clicked() {
-                            *clicked_volume = Some(percent);
-                        }
-                        focused |= resp.focused();
-                    }
-                });
-                focused
-            });
-
             ui.row()
                 .w_fill()
                 .flex_wrap()
@@ -1580,7 +1555,10 @@ impl SettingsApp {
                 });
         });
 
-        // Virtualized list of all real core settings
+        // Developer tools: the virtualized list of all real core settings.
+        if !developer_tools {
+            return;
+        }
         let selected = self.selected_row;
         let selected_label = selected
             .and_then(|i| self.config_rows.get(i))
@@ -1630,34 +1608,37 @@ fn render_footer_bar(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
     save_count: u32,
-    tts_output_volume: i64,
     scaling_display: &str,
     row_count: usize,
+    developer_tools: bool,
     status_tone: ReadoutTone,
     status_message: &str,
     clicked_save: &mut bool,
     clicked_reload: &mut bool,
 ) {
-    ui.row()
-        .w_fill()
-        .flex_wrap()
-        .gap(theme.spacing.small)
-        .items_center()
-        .children(|ui| {
-            if ui.button("今すぐ保存").primary().small().clicked() {
-                *clicked_save = true;
-            }
-            if ui.button("コアから再読み込み").small().clicked() {
-                *clicked_reload = true;
-            }
-            ui.text(format_args!(
-                "保存 {} 回 | 音量 {}% | 倍率 {} | 設定 {} 件",
-                save_count, tts_output_volume, scaling_display, row_count
-            ))
-            .text_size(theme.typography.readout)
-            .text_color(theme.palette.description_text);
-        });
+    if developer_tools {
+        ui.row()
+            .w_fill()
+            .flex_wrap()
+            .gap(theme.spacing.small)
+            .items_center()
+            .children(|ui| {
+                if ui.button("今すぐ保存").primary().small().clicked() {
+                    *clicked_save = true;
+                }
+                if ui.button("コアから再読み込み").small().clicked() {
+                    *clicked_reload = true;
+                }
+                ui.text(format_args!(
+                    "保存 {} 回 | 倍率 {} | 設定 {} 件",
+                    save_count, scaling_display, row_count
+                ))
+                .text_size(theme.typography.readout)
+                .text_color(theme.palette.description_text);
+            });
+    }
 
+    // Always: what was last changed, and a save that failed or a settings file set aside.
     status_readout(ui, theme, status_tone, status_message);
 }
 
