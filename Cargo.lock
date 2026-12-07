@@ -684,6 +684,7 @@ dependencies = [
  "segal-cpui",
  "serde_json",
  "tempfile",
+ "unicode-normalization",
 ]
 
 [[package]]

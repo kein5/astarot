@@ -1,0 +1,302 @@
+//! The settings search: which settings it finds, by which words.
+//!
+//! This follows `useConfigSearch.ts` of the Tauri UI. A setting is found by the texts of its
+//! keys in the language shown and, while another language is shown, in English after them. The
+//! query and the texts are compared without their case and in Unicode's NFKC form, so full-width
+//! letters find half-width ones; a query matches where it stands anywhere in a text. Each result
+//! is listed under the menu's name for its page.
+//!
+//! The settings the search knows are the ones the pages of this screen show ([`SETTINGS`]). A
+//! page that gets its settings adds them here, with the section the page draws them in.
+
+use astarot_i18n::keys::cpui::settings as text;
+use astarot_i18n::{DEFAULT_LANGUAGE, Key};
+use unicode_normalization::UnicodeNormalization;
+
+use super::pages::PageId;
+
+/// The sections the pages of this screen draw, by the names [`SettingEntry::section`] uses.
+pub mod sections {
+    /// Starting and stopping speech recognition, its microphone and its outputs.
+    pub const VOICE_ROUTE: &str = "voice_route";
+    /// The translation's instructions and its processing device.
+    pub const TRANSLATION: &str = "translation";
+    /// The font, the UI size and the window's behavior.
+    pub const DISPLAY: &str = "display";
+}
+
+/// One setting the search finds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingEntry {
+    /// The setting's id, unique among [`SETTINGS`].
+    pub id: &'static str,
+    /// The page the setting is on.
+    pub page: PageId,
+    /// The section of the page that draws it ([`PageUi::section`](super::PageUi::section)): a
+    /// result leads there.
+    pub section: &'static str,
+    /// The setting's name, as its row says it.
+    pub label: Key,
+    /// What its row says of it, shown under the name in the results.
+    pub description: Option<Key>,
+    /// More texts the setting is found by: the words of its choices and its buttons.
+    pub texts: &'static [Key],
+    /// The setting it is shown under, by its id: the results say that it needs that one.
+    pub under: Option<&'static str>,
+    /// Whether the page keeps it in its "More settings" fold, which a result opens.
+    pub advanced: bool,
+}
+
+const fn entry(id: &'static str, page: PageId, section: &'static str, label: Key, description: Option<Key>, texts: &'static [Key]) -> SettingEntry {
+    SettingEntry { id, page, section, label, description, texts, under: None, advanced: false }
+}
+
+/// Every setting the search finds, in the order of the menu's pages and of their rows.
+pub const SETTINGS: &[SettingEntry] = &[
+    entry(
+        "translation.instructions",
+        PageId::Translation,
+        sections::TRANSLATION,
+        text::translation::INSTRUCTIONS,
+        Some(text::translation::INSTRUCTIONS_DESCRIPTION),
+        &[text::translation::INSTRUCTIONS_PLACEHOLDER],
+    ),
+    entry(
+        "translation.compute_device",
+        PageId::Translation,
+        sections::TRANSLATION,
+        text::translation::COMPUTE_DEVICE,
+        Some(text::translation::COMPUTE_DEVICE_DESCRIPTION),
+        &[],
+    ),
+    entry(
+        "translation.compute_type",
+        PageId::Translation,
+        sections::TRANSLATION,
+        text::translation::COMPUTE_TYPE,
+        Some(text::translation::COMPUTE_TYPE_DESCRIPTION),
+        &[],
+    ),
+    entry(
+        "voice_route.start_stop",
+        PageId::Transcription,
+        sections::VOICE_ROUTE,
+        text::voice_route::START_STOP,
+        Some(text::voice_route::START_STOP_DESCRIPTION),
+        &[text::voice_route::START, text::voice_route::STOP, text::voice_route::REFRESH_DEVICES],
+    ),
+    entry(
+        "voice_route.microphone",
+        PageId::Transcription,
+        sections::VOICE_ROUTE,
+        text::voice_route::MICROPHONE,
+        Some(text::voice_route::MICROPHONE_DESCRIPTION),
+        &[text::voice_route::MICROPHONE_AUTO],
+    ),
+    entry(
+        "voice_route.outputs",
+        PageId::Transcription,
+        sections::VOICE_ROUTE,
+        text::voice_route::OUTPUTS,
+        Some(text::voice_route::OUTPUTS_DESCRIPTION),
+        &[
+            text::voice_route::TRANSLATION,
+            text::voice_route::CHATBOX,
+            text::voice_route::CAPTION_OVERLAY,
+            text::voice_route::TTS,
+        ],
+    ),
+    entry("display.font", PageId::Appearance, sections::DISPLAY, text::display::FONT, Some(text::display::FONT_DESCRIPTION), &[]),
+    entry(
+        "display.scaling",
+        PageId::Appearance,
+        sections::DISPLAY,
+        text::display::SCALING,
+        Some(text::display::SCALING_DESCRIPTION),
+        &[],
+    ),
+    entry("display.foreground", PageId::Appearance, sections::DISPLAY, text::display::FOREGROUND, None, &[]),
+    entry(
+        "display.resend_button",
+        PageId::Appearance,
+        sections::DISPLAY,
+        text::display::RESEND_BUTTON,
+        Some(text::display::RESEND_BUTTON_DESCRIPTION),
+        &[],
+    ),
+    entry("display.auto_clear", PageId::Appearance, sections::DISPLAY, text::display::AUTO_CLEAR, None, &[]),
+    entry(
+        "display.update_check",
+        PageId::Appearance,
+        sections::DISPLAY,
+        text::display::UPDATE_CHECK,
+        Some(text::display::UPDATE_CHECK_DESCRIPTION),
+        &[],
+    ),
+];
+
+impl SettingEntry {
+    /// The setting of an id.
+    pub fn find(id: &str) -> Option<&'static SettingEntry> {
+        SETTINGS.iter().find(|entry| entry.id == id)
+    }
+
+    /// The setting this one is shown under.
+    pub fn parent(&self) -> Option<&'static SettingEntry> {
+        self.under.and_then(SettingEntry::find)
+    }
+
+    /// Every key the setting is found by.
+    fn keys(&self) -> impl Iterator<Item = Key> + '_ {
+        std::iter::once(self.label).chain(self.description).chain(self.texts.iter().copied())
+    }
+
+    /// Whether `query`, already [`searchable`], stands in one of the setting's texts: those of
+    /// the language shown and, when `english` is set, the English ones too.
+    fn matches(&self, query: &str, english: bool) -> bool {
+        self.keys().any(|key| {
+            searchable(&key.to_string()).contains(query)
+                || (english && searchable(key.reference_text()).contains(query))
+        })
+    }
+}
+
+/// A text without its `{{variables}}`, trimmed.
+pub fn without_variables(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let Some(end) = rest[start..].find("}}") else {
+            break;
+        };
+        out.push_str(&rest[..start]);
+        rest = &rest[start + end + 2..];
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
+}
+
+/// A text as the search compares it: without its variables, in NFKC and in lower case.
+pub fn searchable(text: &str) -> String {
+    without_variables(text).nfkc().collect::<String>().to_lowercase()
+}
+
+/// A query as the search compares it, or `None` for one that is empty or only spaces.
+pub fn normalized_query(query: &str) -> Option<String> {
+    let query = query.nfkc().collect::<String>().trim().to_lowercase();
+    (!query.is_empty()).then_some(query)
+}
+
+/// The settings `query` finds while `language` is shown, in the order of [`SETTINGS`]. An empty
+/// query finds none. `shown` leaves out the settings of a section the screen does not draw now.
+pub fn search(query: &str, language: &str, shown: impl Fn(&SettingEntry) -> bool) -> Vec<&'static SettingEntry> {
+    let Some(query) = normalized_query(query) else {
+        return Vec::new();
+    };
+    let english = language != DEFAULT_LANGUAGE;
+    SETTINGS.iter().filter(|entry| shown(entry) && entry.matches(&query, english)).collect()
+}
+
+/// `text` cut where `query` stands in it, without regard to case: each part and whether it is a
+/// match, for drawing the matches in another color. A query that is not found, or is empty, gives
+/// the text as one part.
+pub fn highlight_parts<'a>(text: &'a str, query: &str) -> Vec<(&'a str, bool)> {
+    let query = query.trim().to_lowercase();
+    let whole = vec![(text, false)];
+    if text.is_empty() || query.is_empty() {
+        return whole;
+    }
+    // Lower case can change a character's length in bytes; where it does, the positions found
+    // in the lowered text are not positions of `text`, so the text is left whole.
+    let lowered = text.to_lowercase();
+    if lowered.len() != text.len() || !lowered.char_indices().map(|(at, _)| at).eq(text.char_indices().map(|(at, _)| at)) {
+        return whole;
+    }
+    let mut parts = Vec::new();
+    let mut from = 0;
+    while let Some(found) = lowered[from..].find(&query) {
+        let (start, end) = (from + found, from + found + query.len());
+        if start > from {
+            parts.push((&text[from..start], false));
+        }
+        parts.push((&text[start..end], true));
+        from = end;
+    }
+    if parts.is_empty() {
+        return whole;
+    }
+    if from < text.len() {
+        parts.push((&text[from..], false));
+    }
+    parts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(query: &str, language: &str) -> Vec<&'static str> {
+        search(query, language, |_| true).into_iter().map(|entry| entry.id).collect()
+    }
+
+    #[test]
+    fn every_setting_has_an_id_of_its_own_and_a_known_parent() {
+        for (index, entry) in SETTINGS.iter().enumerate() {
+            assert!(SETTINGS[..index].iter().all(|other| other.id != entry.id), "{} is listed twice", entry.id);
+            assert!(entry.under.is_none() || entry.parent().is_some(), "{} is under an unknown setting", entry.id);
+        }
+    }
+
+    #[test]
+    fn a_setting_is_found_by_its_texts_in_the_language_shown() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        assert_eq!(found("フォント", "ja"), ["display.font"]);
+        // By its description, and by the words of its choices.
+        assert_eq!(found("文字と余白", "ja"), ["display.scaling"]);
+        assert_eq!(found("Chatbox 送信", "ja"), ["voice_route.outputs"]);
+        // Full-width letters find half-width ones, whatever their case.
+        assert_eq!(found("ｕｉ", "ja"), found("UI", "ja"));
+        assert!(found("ｕｉ", "ja").contains(&"display.font"));
+        assert_eq!(found("  ", "ja"), Vec::<&str>::new());
+        assert_eq!(found("", "ja"), Vec::<&str>::new());
+        assert_eq!(found("どこにもない言葉", "ja"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn in_another_language_a_setting_is_also_found_by_its_english_texts() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        assert_eq!(found("always on top", "ja"), ["display.foreground"]);
+        assert!(found("font", "ja").contains(&"display.font"));
+        drop(_language);
+        let _language = astarot_i18n::testing::use_language("en");
+        assert_eq!(found("Always on top", "en"), ["display.foreground"]);
+        // English shown: the Japanese words find nothing.
+        assert_eq!(found("フォント", "en"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_section_the_screen_does_not_draw_is_left_out() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let without_voice = search("microphone", "en", |entry| entry.section != sections::VOICE_ROUTE);
+        assert!(without_voice.is_empty());
+        assert_eq!(found("microphone device", "en"), ["voice_route.microphone"]);
+    }
+
+    #[test]
+    fn variables_are_left_out_of_what_is_compared() {
+        assert_eq!(without_variables("Copy version {{version}}"), "Copy version");
+        assert_eq!(without_variables("{{a}} and {{b}}"), "and");
+        assert_eq!(without_variables("half {{open"), "half {{open");
+        assert_eq!(searchable("ＵＩ Ｓｃａｌｉｎｇ {{percent}}"), "ui scaling");
+    }
+
+    #[test]
+    fn the_matches_are_cut_out_of_a_text() {
+        assert_eq!(highlight_parts("UI font", "ui"), [("UI", true), (" font", false)]);
+        assert_eq!(highlight_parts("Font of the UI", "f"), [("F", true), ("ont o", false), ("f", true), (" the UI", false)]);
+        assert_eq!(highlight_parts("UIのフォント", "フォント"), [("UIの", false), ("フォント", true)]);
+        assert_eq!(highlight_parts("UI font", "zzz"), [("UI font", false)]);
+        assert_eq!(highlight_parts("UI font", " "), [("UI font", false)]);
+        assert_eq!(highlight_parts("", "a"), [("", false)]);
+    }
+}

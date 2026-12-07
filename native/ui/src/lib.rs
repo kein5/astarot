@@ -9,8 +9,10 @@ pub mod core_link;
 pub mod dialogs;
 pub mod realtime;
 pub mod settings;
+pub mod settings_frame;
 
 pub use core_link::{CoreError, CoreLink, Reply, RequestId, RequestSlot, Watch};
 pub use dialogs::DialogPump;
 pub use realtime::{MicDeviceOption, RealtimeController, RealtimePhase, RealtimeSnapshot};
 pub use settings::{LayoutMetrics, SettingsApp, SettingsSnapshot};
+pub use settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
