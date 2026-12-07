@@ -352,8 +352,10 @@ impl SegalTheme {
             radius_sm: self.radii.small,
             radius: self.radii.control,
             radius_lg: self.radii.group,
-            control_height_sm: even(28.0),
-            control_height: even(36.0),
+            // `DESIGN.md` "Components": a button and a field are 40 px high, and the compact
+            // ones beside a field 32 px (`packages/segal/src/Button.css.ts`, `Field.css.ts`).
+            control_height_sm: even(32.0),
+            control_height: even(40.0),
             control_height_lg: even(40.0),
             row_height: even(32.0),
             spacing: self.spacing.small,
@@ -419,6 +421,25 @@ mod tests {
         assert_eq!(cpui.motion, 0.0);
         assert!(cpui.font_size > SegalTypography::default_scale().body);
         assert!(cpui.spacing > SegalSpacing::default_scale().small);
+    }
+
+    #[test]
+    fn controls_take_the_heights_of_design_md() {
+        let at = |percent: i64| SegalTheme::dark_studio().with_ui_scaling(percent).to_cpui_theme();
+        let normal = at(100);
+        // A button and a field are 40 px high, and the compact ones beside a field 32 px.
+        assert_eq!((normal.control_height_sm, normal.control_height, normal.control_height_lg), (32.0, 40.0, 40.0));
+        assert_eq!(normal.row_height, 32.0);
+        assert_eq!((at(200).control_height_sm, at(200).control_height), (64.0, 80.0));
+        // At the smallest scaling a control can still be hit, and every height is even, which
+        // keeps centered text off half pixels.
+        for percent in [40, 70, 90, 110, 125, 150, 175, 200] {
+            let t = at(percent);
+            for height in [t.control_height_sm, t.control_height, t.control_height_lg, t.row_height] {
+                assert!(height >= 24.0 && height % 2.0 == 0.0, "{height} at {percent}%");
+            }
+            assert!(t.control_height_sm <= t.control_height && t.control_height <= t.control_height_lg);
+        }
     }
 
     #[test]
