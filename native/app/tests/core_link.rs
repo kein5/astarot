@@ -229,6 +229,20 @@ impl Run {
         self.wakes.load(Ordering::SeqCst)
     }
 
+    /// The endpoints of the request lines the core was handed, in the order they arrived. The core
+    /// writes each to `process.log` as it arrives, with what it carried, whether or not the line
+    /// names itself; what the core's own start-up runs is not handed to it as a line. The polls the
+    /// log leaves out (`astarot_core::log::is_quiet_poll`) are not counted.
+    fn received(&self) -> Vec<String> {
+        assert!(self.link.backend().core().log().flush(TIMEOUT), "the log was not written");
+        let log = std::fs::read_to_string(self.dir.path().join("logs").join("process.log")).expect("read process.log");
+        log.lines()
+            .filter_map(|line| serde_json::from_str::<Value>(&line[line.find('{')?..]).ok())
+            .filter(|record| record["data"].get("receive_data").is_some())
+            .map(|record| record["log"].as_str().unwrap_or("?").to_owned())
+            .collect()
+    }
+
     /// The answer to `id`, waited for.
     fn reply(&self, id: astarot_ui::RequestId) -> astarot_ui::Reply {
         let mut reply = None;
@@ -390,18 +404,28 @@ fn a_control_ends_on_the_cores_value_after_a_change_it_passed_over_while_pending
 fn starting_a_link_sends_nothing_and_turns_nothing_on() {
     let run = Run::start(json!({}));
     run.ready();
+    // The core was handed no request line during the start: none with an id, and none without.
+    assert_eq!(run.received(), Vec::<String>::new(), "the start sent a request");
     let lines = run.lines.lock().unwrap().clone();
-    assert!(!lines.is_empty());
+    assert!(!lines.is_empty(), "the core's own start-up still tells of itself");
     for line in &lines {
         assert!(line.get("request_id").is_none(), "a line answers a request nobody sent: {}", line["endpoint"]);
     }
     let config = run.link.backend().core().config();
     assert_eq!(config.get("ENABLE_TRANSCRIPTION_SEND"), json!(false), "the microphone stays off");
     assert_eq!(config.get("ENABLE_TRANSCRIPTION_RECEIVE"), json!(false));
-    // The snapshot a screen may open with reads the settings; it starts nothing either.
+    // The snapshot a screen may open with reads the settings; it sends and starts nothing either.
     let snapshot = run.link.snapshot(true);
     assert!(snapshot.settings.is_some_and(|reads| reads.contains_key("/get/data/ui_language")));
     assert_eq!(config.get("ENABLE_TRANSCRIPTION_SEND"), json!(false));
+    assert_eq!(run.received(), Vec::<String>::new(), "the snapshot sent a request");
+
+    // The same record hears a request once a caller sends one, also one that carries no id.
+    run.link.send(&endpoint::get_data("ui_language"), None);
+    let named = run.link.request(&endpoint::get_data("ui_scaling"), None);
+    assert!(run.reply(named).outcome.is_ok());
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(run.received(), ["/get/data/ui_language", "/get/data/ui_scaling"]);
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -577,21 +601,79 @@ fn stopping_holds_the_caller_no_longer_than_its_limit_and_loses_no_setting() {
 }
 
 #[test]
+fn stops_asked_at_once_save_once_and_each_waits_for_the_one_stop() {
+    let run = Run::start(json!({ "UI_SCALING": 100 }));
+    run.ready();
+    let link = &run.link;
+    // A setting written a moment ago: its save is still to come.
+    link.backend().core().config().set("UI_SCALING", json!(170)).expect("a size the settings allow");
+    let stopped: Vec<bool> = std::thread::scope(|scope| {
+        let calls: Vec<_> = (0..4).map(|_| scope.spawn(|| link.shutdown(TIMEOUT))).collect();
+        calls.into_iter().map(|call| call.join().expect("a stop panicked")).collect()
+    });
+    assert_eq!(stopped, [true; 4], "each call saw the core stop");
+    assert!(link.exit_code().is_some());
+    assert_eq!(run.saved()["UI_SCALING"], json!(170));
+
+    // A stop asked after the end saves nothing: the file may be another run's by then.
+    save(run.dir.path(), json!({ "UI_SCALING": 120 }));
+    assert!(link.shutdown(TIMEOUT));
+    assert_eq!(run.saved()["UI_SCALING"], json!(120), "the ended run's settings were written over the file");
+}
+
+#[test]
 fn closing_a_screen_attached_by_its_link_alone_saves_the_settings_it_edits() {
     let run = Run::start(json!({}));
     run.ready();
-    // The screen edits settings of its own, in another folder than the core's.
-    let dir = tempfile::tempdir().expect("tempdir");
-    let screen = astarot_app::open_config(environment(dir.path()), true);
+    // The screen edits the settings the link's core holds: one `Config` for the file.
+    let config = Arc::clone(run.link.backend().core().config());
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_core_link(Arc::clone(&run.link))
+        .with_bench_disabled();
+    assert!(app.core_link().is_some_and(|link| Arc::ptr_eq(link, &run.link)));
+    // A setting written a moment ago: its save is still to come.
+    config.set("UI_SCALING", json!(140)).expect("a size the settings allow");
+    assert!(app.close_requested(Window::MAIN), "no tray: closing quits");
+    assert_eq!(run.saved()["UI_SCALING"], json!(140));
+    eventually("the link hears the end", || run.link.exit_code().is_some(), String::new);
+}
+
+#[test]
+fn a_link_whose_core_holds_other_settings_than_the_screen_is_not_attached() {
+    let run = Run::start(json!({ "UI_SCALING": 100 }));
+    run.ready();
+    // A second `Config` on the file the link's core saves. Each writes every setting it holds, so
+    // whichever saves last would take the other's changes back.
+    let screen = astarot_app::open_config(environment(run.dir.path()), true);
     assert!(!Arc::ptr_eq(&screen, run.link.backend().core().config()));
     let mut app = SettingsApp::new(Arc::clone(&screen), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
         .with_core_link(Arc::clone(&run.link))
         .with_bench_disabled();
-    // A setting written a moment ago: its save is still to come.
+    assert!(app.core_link().is_none(), "the link is refused");
     screen.set("UI_SCALING", json!(140)).expect("a size the settings allow");
     assert!(app.close_requested(Window::MAIN), "no tray: closing quits");
-    assert_eq!(saved(dir.path())["UI_SCALING"], json!(140));
+    // The screen saved what it edited, and no save of the link's core came after it.
+    assert_eq!(run.saved()["UI_SCALING"], json!(140));
+    assert_eq!(run.link.exit_code(), None, "the screen does not stop a core it is not attached to");
+    run.link.shutdown(TIMEOUT);
+}
+
+#[test]
+fn a_setting_changed_after_the_core_ended_is_saved_when_the_screen_closes() {
+    let run = Run::start(json!({ "UI_SCALING": 100 }));
+    run.ready();
+    let config = Arc::clone(run.link.backend().core().config());
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_core_link(Arc::clone(&run.link))
+        .with_bench_disabled();
+    // The core ends before the screen and closes the settings they share.
+    assert!(run.link.shutdown(TIMEOUT));
     eventually("the link hears the end", || run.link.exit_code().is_some(), String::new);
+    assert_eq!(run.saved()["UI_SCALING"], json!(100));
+    // The settings still take the change, but no save of it is to come.
+    config.set("UI_SCALING", json!(140)).expect("a size the settings allow");
+    assert!(app.close_requested(Window::MAIN), "no tray: closing quits");
+    assert_eq!(run.saved()["UI_SCALING"], json!(140));
 }
 
 #[test]
@@ -669,6 +751,21 @@ fn the_voice_pipeline_and_the_screens_share_one_link() {
         .with_bench_disabled();
     let link = Arc::clone(app.core_link().expect("the controller's link is attached with it"));
     assert!(Arc::ptr_eq(&link, realtime.link()));
+    // A screen with a controller keeps the controller's link: its end stops that one. Another
+    // link is not taken in its place, though the screen shows that link's settings.
+    let other = Run::start(json!({}));
+    let mixed = SettingsApp::new(
+        Arc::clone(other.link.backend().core().config()),
+        Platform::noop("0.8.0-cpui-test", true),
+        FontConfig::default(),
+    )
+    .with_realtime(Arc::clone(&realtime))
+    .with_core_link(Arc::clone(&other.link))
+    .with_close_config_on_exit(false)
+    .with_bench_disabled();
+    assert!(mixed.core_link().is_some_and(|attached| Arc::ptr_eq(attached, realtime.link())));
+    drop(mixed);
+    assert!(other.link.shutdown(TIMEOUT));
     assert!(realtime.wait_ready(Duration::from_secs(60)));
     eventually("both hear that the core is ready", || link.is_ready() && realtime.snapshot().ready, || {
         format!("{:?}", realtime.snapshot())
