@@ -12,12 +12,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use astarot_app::single_instance::focus_window_by_title;
 use astarot_app::window_chrome::main_window_chrome;
 use astarot_app::window_chrome::win32::Win32Chrome;
-use astarot_platform::{ChromeButton, ChromeMetrics, ChromeWaker, Platform, TrayAction, TrayOutcome, WindowChrome};
+use astarot_platform::{
+    ChromeButton, ChromeMetrics, ChromeWaker, Platform, TrayAction, TrayOutcome, WindowChrome, WindowRect,
+};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, HTCAPTION,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetWindowRect, HTCAPTION,
+    SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
     HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsIconic, IsWindowVisible,
     IsZoomed,
     MSG, PM_REMOVE, PeekMessageW, RegisterClassExW, RegisterWindowMessageW, SC_KEYMENU, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
@@ -369,7 +372,7 @@ fn tray_open_brings_back_a_window_hidden_to_the_tray() {
     // What a tray icon will call: the platform's tray action, with the app's chrome in it.
     let title = format!("astarot-window-chrome-test-tray-{}", std::process::id());
     let mut platform = Platform::noop("0.8.0-test", true);
-    platform.chrome = main_window_chrome(&title);
+    platform.chrome = main_window_chrome(&title, None);
     assert_eq!(
         platform.tray_action(TrayAction::OpenMainWindow),
         TrayOutcome::ForApp(TrayAction::OpenMainWindow),
@@ -469,4 +472,123 @@ fn chrome_without_its_window_does_nothing() {
     let waker: ChromeWaker = Arc::new(|| {});
     assert!(!chrome.sync(METRICS, &waker).native_pointer);
     assert!(!chrome.request_close());
+}
+
+/// The window's outer rectangle, as the chrome reads it.
+fn outer(hwnd: HWND) -> WindowRect {
+    let mut rect = unsafe { std::mem::zeroed() };
+    assert_ne!(unsafe { GetWindowRect(hwnd, &mut rect) }, 0);
+    WindowRect {
+        x: rect.left,
+        y: rect.top,
+        width: (rect.right - rect.left) as u32,
+        height: (rect.bottom - rect.top) as u32,
+    }
+}
+
+fn move_to(hwnd: HWND, rect: WindowRect) {
+    let moved = unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            rect.x,
+            rect.y,
+            rect.width as i32,
+            rect.height as i32,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
+    assert_ne!(moved, 0);
+}
+
+const fn at(x: i32, y: i32, width: u32, height: u32) -> WindowRect {
+    WindowRect { x, y, width, height }
+}
+
+#[test]
+fn window_is_put_at_its_saved_place_when_found_and_that_is_not_a_move() {
+    let title = format!("astarot-window-chrome-test-opening-{}", std::process::id());
+    // Made somewhere else, as CPUI makes it where monitors differ in scale.
+    let hwnd = bare_window(&title);
+    let saved = at(210, 160, 760, 520);
+    assert_ne!(outer(hwnd), saved);
+    let chrome = Win32Chrome::for_title(&title).opening_at(saved);
+    let waker: ChromeWaker = Arc::new(|| {});
+
+    let first = chrome.sync(METRICS, &waker);
+    assert!(first.native_pointer);
+    assert_eq!(outer(hwnd), saved, "to the pixel");
+    assert_eq!(first.moved_to, None, "opening where it was saved is nothing to save again");
+    pump_messages();
+    assert_eq!(chrome.sync(METRICS, &waker).moved_to, None);
+
+    // Only the first time: a later frame does not pull the window back.
+    move_to(hwnd, at(300, 220, 760, 520));
+    assert_eq!(chrome.sync(METRICS, &waker).moved_to, Some(at(300, 220, 760, 520)));
+    assert_eq!(outer(hwnd), at(300, 220, 760, 520));
+    unsafe { DestroyWindow(hwnd) };
+}
+
+#[test]
+fn each_move_or_resize_is_reported_once_and_wakes_the_app() {
+    let window = TestWindow::new("moved");
+    assert_eq!(window.sync().moved_to, None, "the place the window was found at is not a move");
+    let wakes = window.wakes.load(Ordering::SeqCst);
+
+    move_to(window.hwnd, at(260, 180, 820, 560));
+    assert!(window.wakes.load(Ordering::SeqCst) > wakes, "the app is asked for a frame to save in");
+    assert_eq!(window.sync().moved_to, Some(at(260, 180, 820, 560)));
+    assert_eq!(window.sync().moved_to, None, "once");
+
+    // Set to the place it has: nothing moved.
+    move_to(window.hwnd, at(260, 180, 820, 560));
+    assert_eq!(window.sync().moved_to, None);
+
+    // Two changes between frames: the last one is where the window is.
+    move_to(window.hwnd, at(270, 180, 820, 560));
+    move_to(window.hwnd, at(270, 190, 900, 600));
+    assert_eq!(window.sync().moved_to, Some(at(270, 190, 900, 600)));
+}
+
+#[test]
+fn a_drag_is_one_move_reported_when_it_ends() {
+    let window = TestWindow::new("drag");
+    // What Windows sends around a drag of the title bar or an edge.
+    window.send(WM_ENTERSIZEMOVE, 0, 0);
+    move_to(window.hwnd, at(140, 130, 900, 600));
+    move_to(window.hwnd, at(180, 150, 900, 600));
+    assert_eq!(window.sync().moved_to, None, "not while the window is still being dragged");
+    move_to(window.hwnd, at(220, 170, 900, 600));
+    window.send(WM_EXITSIZEMOVE, 0, 0);
+    assert_eq!(window.sync().moved_to, Some(at(220, 170, 900, 600)));
+
+    // A drag that ends where it began saves nothing.
+    window.send(WM_ENTERSIZEMOVE, 0, 0);
+    window.send(WM_EXITSIZEMOVE, 0, 0);
+    assert_eq!(window.sync().moved_to, None);
+}
+
+#[test]
+fn a_minimized_window_keeps_the_place_it_had() {
+    let window = TestWindow::new("minimized-place");
+    move_to(window.hwnd, at(240, 200, 800, 540));
+    assert_eq!(window.sync().moved_to, Some(at(240, 200, 800, 540)));
+
+    // Windows parks a minimized window far off the screen: that is not where it is.
+    unsafe { ShowWindow(window.hwnd, SW_MINIMIZE) };
+    window.pump();
+    assert_ne!(unsafe { IsIconic(window.hwnd) }, 0);
+    assert_eq!(window.sync().moved_to, None);
+    unsafe { ShowWindow(window.hwnd, SW_RESTORE) };
+    window.pump();
+    assert_eq!(outer(window.hwnd), at(240, 200, 800, 540));
+    assert_eq!(window.sync().moved_to, None, "back where it was: nothing to save");
+
+    // Maximized is a place like any other, as in the Tauri app.
+    unsafe { ShowWindow(window.hwnd, SW_MAXIMIZE) };
+    window.pump();
+    assert_eq!(window.sync().moved_to, Some(outer(window.hwnd)));
+    unsafe { ShowWindow(window.hwnd, SW_RESTORE) };
+    window.pump();
+    assert_eq!(window.sync().moved_to, Some(at(240, 200, 800, 540)));
 }
