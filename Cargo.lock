@@ -348,6 +348,7 @@ dependencies = [
  "astarot-app-identity",
  "astarot-audio-routing",
  "astarot-core",
+ "astarot-error-codes",
  "astarot-i18n",
  "astarot-ops",
  "astarot-overlay",
@@ -549,6 +550,9 @@ dependencies = [
 name = "astarot-platform"
 version = "0.0.0"
 dependencies = [
+ "astarot-app-identity",
+ "glob",
+ "serde_json",
  "windows-sys 0.61.2",
 ]
 
