@@ -66,7 +66,7 @@ This workflow runs on `workflow_run`, so the version on the default branch (`mai
 |---|---|
 | Push to `main` | Sends to the branch `main` (starting from `develop` once under `main-2026-12-tbd-from-develop`; ADR-020 D7). Resets the thresholds to this configuration every time (`--thresholds-reset`). The history is kept separately for each value of `BENCHER_START_POINT_IDEMPOTENCY_KEY` in the workflow (see below). |
 | Pull request from a branch in the same repository | Sends to the pull request's branch. The start point is the target branch and its commit, and the start point's thresholds are copied. The results and alerts appear in a comment on the pull request. |
-| Pull request from a fork, push to any other branch | Does not send. |
+| Pull request from a fork, push to any other branch, merge queue | Does not send. |
 
 Thresholds are set on `latency-p50` only. `latency-p95` has no threshold; its values are sent, recorded and viewed in the graph (decided on 2026-11-21, decision 5 of #738). p95 is the second-highest value of the 40 utterances, so a single hiccup on the runner makes it jump. Of the 22 alerts from 2026-11-20 to 21, while it still had a threshold, 21 were on p95, and every one was a one-off. If the core really gets slower, p50 rises too, so the p50 alert catches it. The sends from `main` use `--thresholds-reset`, so the p95 threshold, which is no longer specified, disappears on the next send. The p50 threshold is set as follows:
 
@@ -277,7 +277,7 @@ ASTAROT_PIPELINE_BMF=pipeline-latency.json cargo test --locked --manifest-path n
 |---|---|
 | `main`へのpush | ブランチ`main`に送ります（`main-2026-12-tbd-from-develop`で最初に1回`develop`から引き継ぎます。ADR-020のD7）。しきい値を毎回この設定に合わせます（`--thresholds-reset`）。履歴は、ワークフローの`BENCHER_START_POINT_IDEMPOTENCY_KEY`の値ごとに分かれます（下記）。 |
 | 同じリポジトリのブランチからのプルリクエスト | プルリクエストのブランチに送ります。基点はマージ先のブランチとそのコミットで、基点のしきい値を写します。結果とアラートはプルリクエストのコメントに出ます。 |
-| フォークからのプルリクエスト、ほかのブランチへのpush | 送りません。 |
+| フォークからのプルリクエスト、ほかのブランチへのpush、マージキュー | 送りません。 |
 
 しきい値は `latency-p50` だけに付けます。`latency-p95` にはしきい値を付けず、値を送って記録し、グラフで見ます（2026-11-21に決定、#738の判断5）。p95は40の発話の上から2番目の値なので、ランナーの1回の引っかかりで跳ねます。しきい値を付けていた2026-11-20から21日にかけてのアラート22件のうち21件がp95で、どれも単発でした。中核が本当に遅くなればp50も上がるので、p50のアラートで気づけます。`main`の送信は `--thresholds-reset` を付けているので、指定しなくなったp95のしきい値は次の送信で消えます。p50のしきい値は次の設定です。
 

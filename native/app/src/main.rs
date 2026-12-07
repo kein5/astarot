@@ -22,7 +22,7 @@ use astarot_app::{
 };
 use astarot_error_codes::{Detail, DiagnosticCause};
 use astarot_overlay::default_overlay_backend;
-use astarot_platform::{Platform, QueuedDialogs};
+use astarot_platform::{AppCommand, AppCommands, Platform, QueuedDialogs};
 use astarot_ui::SettingsApp;
 
 fn main() -> Result<(), cpui::Error> {
@@ -47,6 +47,10 @@ fn main() -> Result<(), cpui::Error> {
         startup_log::line(&format!("Storage folders: {line}"));
     }
 
+    // What the OS side asks of the running app, for the UI thread to carry out.
+    let commands = Arc::new(AppCommands::new());
+    let second_launch = Arc::clone(&commands);
+
     // Match `src-tauri`'s single-instance guard before opening `config.json` so two launches
     // (or `astarot-app` alongside `src-tauri`) cannot race and overwrite the same profile.
     let _instance_guard = if single_instance_enabled(
@@ -56,9 +60,15 @@ fn main() -> Result<(), cpui::Error> {
         match acquire(
             APP_IDENTIFIER,
             &folders.state_dir,
-            Arc::new(|_args, _cwd| {
-                startup_log::line("Second launch requested; restoring main window");
+            Arc::new(move |_args, _cwd| {
+                // Windows raises the window by its handle from this thread. Elsewhere this is a
+                // D-Bus thread with no window to reach: the UI thread raises it through CPUI.
                 focus_window_by_title(MAIN_WINDOW_TITLE);
+                if !cfg!(windows) {
+                    second_launch.send(AppCommand::ShowMainWindow);
+                }
+                // After the window was asked: a slow disk must not hold up its coming back.
+                startup_log::line("Second launch requested; restoring main window");
             }),
         ) {
             Ok(SingleInstance::Primary(guard)) => Some(guard),
@@ -102,6 +112,7 @@ fn main() -> Result<(), cpui::Error> {
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
     let config = realtime.config();
     let mut platform = Platform::detect(version);
+    platform.commands = commands;
     if CUSTOM_TITLE_BAR {
         platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE, opening.map(|at| at.rect()));
     }

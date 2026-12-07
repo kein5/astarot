@@ -9,14 +9,16 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
-use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys};
-use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect};
-use cpui::{Align, App, Appearance, Rect, Response, Ui, Waker, Window};
+use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
+use astarot_platform::{
+    AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect,
+};
+use cpui::{Align, App, AppControl, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
-    FontConfig, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
+    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
     TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState, UI_SCALING_MAX,
-    UI_SCALING_MIN, section_header, setting_group, setting_row_with_focus, status_readout,
-    window_border_color, window_frame,
+    UI_SCALING_MIN, chosen_family, packaged_font_label, section_header, setting_group, setting_row_with_focus,
+    status_readout, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
 
@@ -117,6 +119,8 @@ pub struct SettingsApp {
     theme: SegalTheme,
     font_config: FontConfig,
     appearance_initialized: bool,
+    /// Whether the inbox of `Platform::commands` can wake this app yet.
+    commands_waker_set: bool,
     close_config_on_exit: bool,
     place_saver: Mutex<PlaceSaver>,
     bench: BenchHooks,
@@ -239,6 +243,7 @@ impl SettingsApp {
             theme,
             font_config,
             appearance_initialized: false,
+            commands_waker_set: false,
             close_config_on_exit: true,
             place_saver: Mutex::new(PlaceSaver::default()),
             bench: BenchHooks::from_env(),
@@ -459,6 +464,11 @@ impl SettingsApp {
         }
     }
 
+    /// The fonts the font select offers, as (saved name, shown name).
+    pub fn font_options(&self) -> &[(String, String)] {
+        &self.font_options
+    }
+
     /// Returns a snapshot of the current UI state for testing and diagnostics.
     pub fn snapshot(&self) -> SettingsSnapshot {
         let effective_error = self
@@ -653,9 +663,12 @@ impl SettingsApp {
         self.compute_type_options =
             build_compute_type_options(&selected_device.compute_types, &self.compute_type);
 
-        self.font_family = appearance.font_family.clone();
-        self.persisted_font_family = appearance.font_family;
-        self.font_options = build_font_options(&self.font_family);
+        // A saved font that is still the core's default is no choice of the user's: the select
+        // shows the first option, and nothing is written until the user picks another.
+        let chosen = chosen_family(&appearance.font_family, schema::FONT_FAMILY_DEFAULT).to_string();
+        self.font_family = chosen.clone();
+        self.persisted_font_family = chosen;
+        self.font_options = build_font_options(&self.font_family, &self.font_config.strategy);
         self.font_config = FontConfig::from_user_family(&self.font_family)
             .with_strategy(self.font_config.strategy.clone());
 
@@ -832,7 +845,7 @@ impl SettingsApp {
         match self.config.write(keys::FONT_FAMILY, self.font_family.clone()) {
             Ok(stored) => {
                 self.persisted_font_family = stored.clone();
-                self.font_config = FontConfig::from_user_family(&stored)
+                self.font_config = FontConfig::from_saved_family(&stored, schema::FONT_FAMILY_DEFAULT)
                     .with_strategy(self.font_config.strategy.clone());
                 self.record_write_ok(format!(
                     "UI フォント設定を更新しました（{}・次回起動時に適用）",
@@ -1264,9 +1277,71 @@ impl App for SettingsApp {
         self.shutdown_on_exit();
         true
     }
+
+    /// Runs when the app starts, when it is woken and after a window closes, also while no
+    /// window draws: carries out what the OS side left in `Platform::commands`.
+    fn update(&mut self, app: &mut AppControl<'_>) {
+        if !self.commands_waker_set {
+            self.commands_waker_set = true;
+            let waker = app.waker();
+            self.platform.commands.set_waker(Arc::new(move || waker.wake()));
+        }
+        for command in self.platform.commands.drain() {
+            match self.apply_command(command) {
+                CommandEffect::None => {}
+                CommandEffect::FocusMainWindow => app.focus_window(Window::MAIN),
+                CommandEffect::Quit => {
+                    app.quit();
+                    return;
+                }
+            }
+        }
+        if app.windows().is_empty() {
+            app.quit();
+        }
+    }
+}
+
+/// What is left for CPUI to do after [`SettingsApp::apply_command`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandEffect {
+    None,
+    /// Bring the main window to the front with the keyboard, restoring it if minimized.
+    FocusMainWindow,
+    /// Close every window and end the window loop.
+    Quit,
 }
 
 impl SettingsApp {
+    /// Carries out one command from `Platform::commands` as far as this screen can, and says
+    /// what CPUI has to do for the rest.
+    pub fn apply_command(&mut self, command: AppCommand) -> CommandEffect {
+        match command {
+            // The settings live in this window until they get one of their own.
+            AppCommand::ShowMainWindow | AppCommand::OpenSettings => {
+                if self.platform.chrome.show_window() {
+                    // The window host shows and raises it itself (a window hidden in the tray).
+                    CommandEffect::None
+                } else {
+                    CommandEffect::FocusMainWindow
+                }
+            }
+            AppCommand::Quit => {
+                self.shutdown_on_exit();
+                CommandEffect::Quit
+            }
+            AppCommand::Restart => {
+                // Only marks the request: this screen ends as for a quit. Whatever runs the window
+                // loop reads the mark once the loop has returned and starts the app again.
+                self.platform.commands.mark_restart();
+                self.shutdown_on_exit();
+                CommandEffect::Quit
+            }
+            // This screen has no stop or mute control yet, so there is nothing to press.
+            AppCommand::StopSpeech | AppCommand::ToggleMute => CommandEffect::None,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_settings_body(
         &mut self,
@@ -1780,10 +1855,17 @@ fn build_compute_type_options(
     options
 }
 
-fn build_font_options(current_family: &str) -> Vec<(String, String)> {
+/// The fonts offered. The first, saved as an empty name, is "no font chosen": the packaged font
+/// when the app has one, otherwise the system's Japanese fonts. The core's default family is
+/// left out: saved, it reads as "not chosen" again, so it could not be picked.
+fn build_font_options(current_family: &str, strategy: &FontStrategy) -> Vec<(String, String)> {
     let mut options: Vec<(String, String)> = PRESET_JAPANESE_FAMILIES
         .iter()
-        .map(|(value, label)| ((*value).to_string(), (*label).to_string()))
+        .filter(|(value, _)| *value != schema::FONT_FAMILY_DEFAULT)
+        .map(|(value, label)| match (value.is_empty(), packaged_font_label(strategy)) {
+            (true, Some(packaged)) => (String::new(), packaged),
+            _ => ((*value).to_string(), (*label).to_string()),
+        })
         .collect();
     let trimmed = current_family.trim();
     if !trimmed.is_empty() && !options.iter().any(|(v, _)| v == trimmed) {
