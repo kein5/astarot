@@ -14,7 +14,8 @@
 //!   click on the caption opens the same menu here: Windows does not do it for a caption that
 //!   is only claimed by hit testing.
 //! - **Round corners.** Windows 11 rounds a window without a frame only when asked
-//!   (`DWMWA_WINDOW_CORNER_PREFERENCE`); the title bar then bends its border to match, and the
+//!   (`DWMWA_WINDOW_CORNER_PREFERENCE`), and not while it is snapped; the title bar bends its
+//!   border to match, and the
 //!   border Windows draws over a rounded window gets the same color (`DWMWA_BORDER_COLOR`).
 //! - **Hiding** the window (`SW_HIDE`), for closing to the tray, and showing it again, for the
 //!   tray's "open".
@@ -238,6 +239,7 @@ pub mod win32 {
         DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
     };
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_SPACE,
@@ -424,13 +426,16 @@ pub mod win32 {
                     );
                 }
             }
+            // Windows 11 draws a snapped window's corners square although it rounds the window
+            // otherwise: the border must not bend then.
+            let snapped = self.shared.hwnd().is_some_and(is_snapped);
             let mut state = self.shared.state();
             state.layout =
                 Layout::new(metrics.bar_bottom, metrics.button_width, metrics.frame_inset, metrics.scale_factor);
             state.waker = Some(Arc::clone(waker));
             ChromeInput {
                 native_pointer: state.hwnd != 0,
-                rounded_corners: state.rounded,
+                rounded_corners: state.rounded && !snapped,
                 hovered: state.hovered,
                 pressed: state.pressed,
                 clicked: std::mem::take(&mut state.clicked),
@@ -464,6 +469,21 @@ pub mod win32 {
             }
             true
         }
+    }
+
+    /// Whether Windows holds `hwnd` snapped to a side or a corner of the screen.
+    ///
+    /// `IsWindowArranged` is looked up at run time: it is missing from `user32` before Windows
+    /// 10 1903, where importing it would keep the program from starting.
+    fn is_snapped(hwnd: HWND) -> bool {
+        type IsWindowArranged = unsafe extern "system" fn(HWND) -> i32;
+        static LOOKUP: std::sync::OnceLock<Option<IsWindowArranged>> = std::sync::OnceLock::new();
+        let function = LOOKUP.get_or_init(|| unsafe {
+            let user32: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+            let address = GetProcAddress(GetModuleHandleW(user32.as_ptr()), c"IsWindowArranged".as_ptr().cast())?;
+            Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, IsWindowArranged>(address))
+        });
+        function.is_some_and(|is_arranged| unsafe { is_arranged(hwnd) } != 0)
     }
 
     fn button_of(hit_code: WPARAM) -> Option<ChromeButton> {
