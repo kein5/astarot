@@ -12,7 +12,7 @@ use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{main_page, studio};
+use astarot_i18n::keys::{app_update, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{
     AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect,
@@ -919,7 +919,7 @@ impl App for SettingsApp {
         let theme = self.theme;
         let config_path_text = self.config.path().display().to_string();
         let page_heading = PAGE_HEADING.to_string();
-        let heading_description = tr!(text::HEADING_DESCRIPTION).to_string();
+        let heading_description = tr!(voice_ui::APPLIES_NOW).to_string();
         let settings_file = tr!(text::developer::SETTINGS_FILE, path = config_path_text).to_string();
         let mut clicked_save = false;
         let mut clicked_reload = false;
@@ -1545,7 +1545,7 @@ impl SettingsApp {
                                     realtime_actions.caption_overlay_toggled = true;
                                 }
                                 let r4 = ui
-                                    .switch(&mut self.realtime_tts, tr!(text::voice_route::TTS))
+                                    .switch(&mut self.realtime_tts, tr!(main_page::TTS))
                                     .response();
                                 if r4.changed() {
                                     realtime_actions.tts_toggled = true;
@@ -1563,7 +1563,7 @@ impl SettingsApp {
         // Group 1: IME text input, translation prompt & enumerated compute devices (first setting control for Tab, after the page heading's info mark)
         setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {
             let desc: &str = &tr!(text::translation::INSTRUCTIONS_DESCRIPTION).to_string();
-            let label: &str = &tr!(text::translation::INSTRUCTIONS).to_string();
+            let label: &str = &tr!(config_page::translation::llm_translation_instructions::LABEL).to_string();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 ui.text_input(&mut self.llm_instructions)
                     .placeholder(tr!(text::translation::INSTRUCTIONS_PLACEHOLDER))
@@ -1574,7 +1574,7 @@ impl SettingsApp {
             });
 
             let desc: &str = &tr!(text::translation::COMPUTE_DEVICE_DESCRIPTION).to_string();
-            let label: &str = &tr!(text::translation::COMPUTE_DEVICE).to_string();
+            let label: &str = &tr!(config_page::translation::translation_compute_device::LABEL).to_string();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 ui.select(
                     &mut self.selected_compute_device_key,
@@ -1587,7 +1587,7 @@ impl SettingsApp {
             });
 
             let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
-            let label: &str = &tr!(text::translation::COMPUTE_TYPE).to_string();
+            let label: &str = &tr!(compute_text::LABEL_TYPE).to_string();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 ui.select(&mut self.compute_type, &self.compute_type_options)
                     .w_fill()
@@ -1600,7 +1600,7 @@ impl SettingsApp {
         // Group 2: Display, font strategy & behavior
         setting_group(ui, theme, &tr!(text::display::TITLE).to_string(), |ui| {
             let desc: &str = &tr!(text::display::FONT_DESCRIPTION).to_string();
-            let label: &str = &tr!(text::display::FONT).to_string();
+            let label: &str = &tr!(config_page::appearance::font_family::LABEL).to_string();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 ui.select(&mut self.font_family, &self.font_options)
                     .w_fill()
@@ -1610,7 +1610,7 @@ impl SettingsApp {
             });
 
             let desc: &str = &tr!(text::display::SCALING_DESCRIPTION).to_string();
-            let label: &str = &tr!(text::display::SCALING).to_string();
+            let label: &str = &tr!(config_page::appearance::ui_size::LABEL).to_string();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 let mut focused = false;
                 ui.row()
@@ -1662,24 +1662,24 @@ impl SettingsApp {
                     response.focused()
                 });
             };
-            switch_row(ui, text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
+            switch_row(ui, main_page::FOREGROUND, None, &mut self.foreground, foreground_changed);
             switch_row(
                 ui,
-                text::display::RESEND_BUTTON,
+                config_page::appearance::show_resend_button::LABEL,
                 Some(text::display::RESEND_BUTTON_DESCRIPTION),
                 &mut self.show_resend_button,
                 show_resend_changed,
             );
             switch_row(
                 ui,
-                text::display::AUTO_CLEAR,
+                config_page::others::auto_clear_the_message_box::LABEL,
                 None,
                 &mut self.auto_clear_message_box,
                 auto_clear_changed,
             );
             switch_row(
                 ui,
-                text::display::UPDATE_CHECK,
+                app_update::CHECK_AT_START,
                 Some(text::display::UPDATE_CHECK_DESCRIPTION),
                 &mut self.check_software_updates,
                 check_updates_changed,

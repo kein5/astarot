@@ -753,7 +753,7 @@ fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
             [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains(needle))
         })
     };
-    assert!(said("UI スケーリング"), "the display group is drawn");
+    assert!(said("UIサイズ"), "the display group is drawn");
     assert!(!said("読み上げの音量"));
     assert_eq!(config.read(keys::TTS_OUTPUT_VOLUME), 200);
 }
@@ -784,11 +784,11 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     };
     let mut selects = named(Role::ComboBox);
     selects.sort();
-    assert_eq!(selects, ["UI フォント", "翻訳演算デバイス", "計算精度"]);
-    assert_eq!(named(Role::TextInput), ["翻訳への追加指示"]);
+    assert_eq!(selects, ["AI翻訳の処理デバイス", "使用フォント", "処理タイプ"]);
+    assert_eq!(named(Role::TextInput), ["追加の指示"]);
 
     let (_, slider) = nodes.iter().find(|(_, n)| n.role() == Role::Slider).expect("the UI size slider");
-    assert_eq!(slider.label(), Some("UI スケーリング"));
+    assert_eq!(slider.label(), Some("UIサイズ"));
     assert_eq!(slider.value(), Some("120 %"));
     assert_eq!(slider.numeric_value(), Some(120.0));
 
@@ -872,15 +872,15 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
         .collect();
     let names: Vec<&str> = switches.iter().map(|(name, _)| name.as_str()).collect();
     // In the order of the Tauri app's pages.
-    assert_eq!(names, ["常に手前に表示", "再送信ボタンを表示", "送信後にメッセージ欄をクリア", "起動時に更新を確認"]);
+    assert_eq!(names, ["最前面固定", "再送信ボタンを表示する", "送信後はメッセージ入力欄を空にする", "起動時に更新を確認する"]);
     // One row each: every switch is below the one before it.
     for pair in switches.windows(2) {
         assert!(pair[1].1 > pair[0].1 + 1.0, "{pair:?}");
     }
     // What two of them do is said on their rows' info marks.
     let said = |needle: &str| nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains(needle)));
-    assert!(said("再送信ボタンを表示: 送信したメッセージにポインターを重ねると、再送信ボタンが出ます"));
-    assert!(said("起動時に更新を確認: 起動のたびに新しい版を問い合わせます"));
+    assert!(said("再送信ボタンを表示する: 送信したメッセージにポインターを重ねると、再送信ボタンが出ます"));
+    assert!(said("起動時に更新を確認する: 起動のたびに新しい版を問い合わせます"));
     config.close();
 }
 
@@ -970,15 +970,15 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
     for words in [
         "Settings",
         "Translation",
-        "Extra instructions for translation",
-        "Processing device for translation",
+        "Additional instructions",
+        "Processing device for AI translation",
         "Processing type",
-        "UI font",
+        "Font family",
         "Settings file: ",
         "Display",
-        "UI scaling",
+        "UI size",
         "Always on top",
-        "Check for updates at startup",
+        "Check for updates at start",
         "Default (system Japanese fonts)",
         "Settings loaded | Font: System Japanese fonts (default stack) | Reduce motion: on",
         "Saves: 0 | Scale: 100% | Settings: ",
@@ -1134,12 +1134,12 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 16);
 
     let hidden_descriptions = [
-        "このページの変更はすぐに保存されます",
+        "このページの変更はすぐに反映されます",
         "LLM で翻訳するときに添える指示",
-        "翻訳の計算に使うデバイス",
-        "選んだデバイスで使える計算精度",
+        "翻訳の処理に使うデバイス",
+        "選んだデバイスで使える処理タイプ",
         "画面の文字に使うフォント",
-        "文字と余白の倍率（40〜200%）",
+        "文字と余白の大きさ（40〜200%）",
     ];
     let nodes = ctx.accessibility().nodes;
     for desc in hidden_descriptions {
@@ -1189,7 +1189,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 20);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("このページの変更はすぐに保存されます"),
+        Some("このページの変更はすぐに反映されます"),
         "focusing section_header info mark must reveal subtitle tooltip"
     );
     ctx.input.push_key(Key::Tab);
@@ -1203,7 +1203,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 28);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("翻訳の計算に使うデバイス"),
+        Some("翻訳の処理に使うデバイス"),
         "focusing compute-device Select must reveal row description tooltip"
     );
 
@@ -1221,14 +1221,14 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     assert_eq!(tooltip_text(&mut ctx), None);
 
     // Hovering the compute-device label displays its exact description in a CPUI tooltip.
-    ctx.input.pointer = Some(label_center("翻訳演算デバイス"));
+    ctx.input.pointer = Some(label_center("AI翻訳の処理デバイス"));
     let _ = frame_at(&mut ctx, &mut target, &mut app, 48);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 64);
     assert_eq!(tooltip_text(&mut ctx), None, "tooltip should wait for hover delay");
     let _ = frame_at(&mut ctx, &mut target, &mut app, 260);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("翻訳の計算に使うデバイス")
+        Some("翻訳の処理に使うデバイス")
     );
     maybe_dump_ppm("tooltip_01_hover_compute_device", &target);
 
@@ -1238,7 +1238,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 292);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("このページの変更はすぐに保存されます")
+        Some("このページの変更はすぐに反映されます")
     );
 
     config.close();

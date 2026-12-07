@@ -4242,7 +4242,6 @@ cpui:
     # The settings screen (native/ui/src/settings.rs).
     settings:
         heading: "Settings"
-        heading_description: "Changes on this page are saved right away."
         # A choice that is saved but is not among the ones offered.
         current_value: "{{value}} (current setting)"
         # The status line under the settings.
@@ -4261,16 +4260,16 @@ cpui:
             refused_value: "the value is not valid"
             refused_range: "the number is out of range"
             refused_update: "the change failed"
-            instructions_changed: "Extra instructions for translation changed"
-            compute_device_changed: "Processing device for translation changed to {{device}}"
-            compute_device_changed_restart: "Processing device for translation changed to {{device}}. Restart ASTAROT to use it."
-            compute_type_changed: "Processing type for translation changed to {{compute_type}}"
-            font_changed: "UI font changed ({{font}}; used the next time ASTAROT starts)"
-            scaling_changed: "UI scaling changed to {{percent}}%"
+            instructions_changed: "Additional instructions changed"
+            compute_device_changed: "Processing device for AI translation changed to {{device}}"
+            compute_device_changed_restart: "Processing device for AI translation changed to {{device}}. Restart ASTAROT to use it."
+            compute_type_changed: "Processing type changed to {{compute_type}}"
+            font_changed: "Font family changed ({{font}}; used the next time ASTAROT starts)"
+            scaling_changed: "UI size changed to {{percent}}%"
             foreground_on: "Always on top turned on"
             foreground_off: "Always on top turned off"
-            auto_clear_on: "Clearing the message box after sending turned on"
-            auto_clear_off: "Clearing the message box after sending turned off"
+            auto_clear_on: "Auto clear message box turned on"
+            auto_clear_off: "Auto clear message box turned off"
             resend_button_on: "Showing the resend button turned on"
             resend_button_off: "Showing the resend button turned off"
             update_check_on: "Checking for updates at startup turned on"
@@ -4301,29 +4300,19 @@ cpui:
             translation: "Translate"
             chatbox: "Send to chatbox (OSC)"
             caption_overlay: "Caption overlay"
-            tts: "Speak with TTS"
         translation:
             title: "Translation"
-            instructions: "Extra instructions for translation"
             instructions_description: "Instructions added when an LLM translates"
             instructions_placeholder: "Example: Translate into polite, natural spoken Japanese"
-            compute_device: "Processing device for translation"
             compute_device_description: "The device that does the processing for translation"
-            compute_type: "Processing type"
             compute_type_description: "Processing types the selected device can use"
         display:
             title: "Display"
-            font: "UI font"
             font_description: "Font for the text on the screen"
-            scaling: "UI scaling"
             scaling_description: "Scale of text and spacing (40–200%)"
             # Next to the slider when the saved value is outside the range that can be applied.
             scaling_clamped: "Applied {{applied}}% (saved {{saved}}%)"
-            foreground: "Always on top"
-            auto_clear: "Clear the message box after sending"
-            resend_button: "Show the resend button"
             resend_button_description: "Point at a message you sent to see its resend button"
-            update_check: "Check for updates at startup"
             update_check_description: "Asks for a new version each time ASTAROT starts"
         # The choices of the UI font, and where the font in use comes from.
         fonts:
