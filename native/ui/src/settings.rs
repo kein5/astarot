@@ -1601,6 +1601,11 @@ impl SettingsApp {
                     } else if response.submitted() || (self.llm_instructions_focused && !focused) {
                         self.llm_instructions_request = Some(FieldRequest::Save);
                     }
+                    if self.llm_instructions_request.is_some() {
+                        // The request is carried out after this frame is drawn: draw the next
+                        // one at once, so the text put back or the problem said is seen.
+                        ui.request_repaint();
+                    }
                     self.llm_instructions_focused = focused;
                     if let Some(problem) = &self.llm_instructions_problem {
                         ui.text(problem).text_sm().text_color(theme.palette.danger);

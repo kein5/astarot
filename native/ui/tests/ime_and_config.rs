@@ -924,6 +924,10 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
     let typed = type_text(&mut ctx, &mut target, &mut app, "短く訳す");
     assert!(typed.ends_with("短く訳す") && typed != SAVED, "{typed}");
     assert_eq!(saved(&config), SAVED);
+    // The frame that takes the key asks for the next one itself: without another input the
+    // text put back would otherwise not be drawn.
+    ctx.input.push_key(Key::Escape);
+    assert!(ctx.frame(&mut target, &mut app).repaint, "Escape asks for the frame that shows the saved text");
     press(&mut ctx, &mut target, &mut app, Key::Escape);
     assert_eq!(app.snapshot().llm_instructions, SAVED);
     assert_eq!(saved(&config), SAVED);
