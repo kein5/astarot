@@ -959,6 +959,8 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     .with_realtime(Arc::clone(&realtime))
     .with_close_config_on_exit(false)
     .with_bench_disabled();
+    // The voice route is on the speech recognition page of the settings.
+    app.settings_frame_mut().open_page(astarot_ui::PageId::Transcription);
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut target = Offscreen::with_fonts(860.0, 640.0, 1.25, &FontConfig::default().to_cpui_font_set())
         .expect("offscreen");
@@ -1127,6 +1129,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         .with_realtime(Arc::clone(&realtime))
         .with_close_config_on_exit(false)
         .with_bench_disabled();
+        app.settings_frame_mut().open_page(astarot_ui::PageId::Transcription);
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.25, &FontConfig::default().to_cpui_font_set())
             .expect("offscreen");

@@ -27,9 +27,10 @@ use astarot_core::ui_snapshot::Changed;
 use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
 use astarot_ui::core_link::{CoreError, CoreLink, Hooks, RequestSlot, Watch, endpoint};
+use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
 use astarot_ui::{RealtimePhase, SettingsApp};
-use cpui::{App, Waker, Window};
-use segal_cpui::FontConfig;
+use cpui::{App, Context, Key, Offscreen, Ui, Waker, Window};
+use segal_cpui::{FontConfig, SegalTheme};
 use serde_json::{Value, json};
 
 /// How long a wait may take on a busy machine before the test says what it saw.
@@ -698,4 +699,94 @@ fn the_voice_pipeline_and_the_screens_share_one_link() {
     eventually("the link hears the end", || link.exit_code().is_some(), String::new);
     assert!(link.take_reply(pending).is_some());
     assert_eq!(realtime.snapshot().backend_exit_code, link.exit_code());
+}
+
+// ------------------------------------------------------------------------- the settings frame
+
+/// A window that hosts the settings frame with a link, and a page that reads the core's state.
+struct FramedPage {
+    frame: SettingsFrame,
+    link: Arc<CoreLink>,
+    theme: SegalTheme,
+    /// What each frame's page was given: the page, and the slices that changed.
+    given: Vec<(PageId, Changed)>,
+    /// The UI size the page read from the link, when the appearance changed.
+    scaling: Option<i64>,
+}
+
+impl App for FramedPage {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        let theme = self.theme;
+        let link = Arc::clone(&self.link);
+        let config = Arc::clone(link.backend().core().config());
+        let (width, _) = ui.window_size();
+        let cx = FrameContext { theme: &theme, config: &config, core: Some(&link), width, in_scroll: false, absent_sections: &[] };
+        let mut frame = std::mem::take(&mut self.frame);
+        ui.column().fill().children(|ui| {
+            frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
+                self.given.push((page.id(), page.changed()));
+                // Read again only what changed. Reading sends nothing.
+                if let Some(link) = page.core().filter(|_| page.changed().touches(Changed::APPEARANCE)) {
+                    self.scaling = Some(link.with_slices(|slices| slices.appearance.ui_scaling));
+                }
+                page.pending(ui);
+            });
+        });
+        self.frame = frame;
+    }
+}
+
+#[test]
+fn the_settings_frame_gives_its_pages_the_link_and_asks_nothing_of_the_core() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start(json!({ "UI_SCALING": 120 }));
+    run.ready();
+    let requests = |run: &Run| run.lines.lock().unwrap().iter().filter(|line| line.get("request_id").is_some()).count();
+    assert_eq!(requests(&run), 0);
+
+    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let mut app = FramedPage { frame: SettingsFrame::new(), link: Arc::clone(&run.link), theme, given: Vec::new(), scaling: None };
+    let mut target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(theme.to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut draw = |ctx: &mut Context, app: &mut FramedPage| {
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, app);
+        }
+    };
+
+    // The first frame is given every slice, so the page reads all it shows once.
+    draw(&mut ctx, &mut app);
+    assert_eq!(app.given[0].0, PageId::Translation);
+    assert!(app.given[0].1.touches(Changed::APPEARANCE) && app.given[0].1.touches(Changed::SETTINGS));
+    assert_eq!(app.scaling, Some(120));
+    // Nothing changed since: the frames after it are given nothing to read again.
+    assert!(app.given.last().is_some_and(|(_, changed)| changed.is_empty()), "{:?}", app.given);
+
+    // Moving through the menu, searching and opening the uses is drawn from the settings alone.
+    for page in [PageId::Appearance, PageId::Device, PageId::AboutVrct] {
+        app.frame.open_page(page);
+        draw(&mut ctx, &mut app);
+        assert_eq!(app.given.last().map(|(page, _)| *page), Some(page));
+    }
+    // Tab reaches the search; words in it list results.
+    ctx.input.keys.push(Key::Tab);
+    draw(&mut ctx, &mut app);
+    ctx.input.text.push_str("font");
+    draw(&mut ctx, &mut app);
+    assert_eq!(app.frame.query(), "font");
+    assert_eq!(requests(&run), 0, "the frame sent a request: {:?}", run.endpoints());
+    let config = run.link.backend().core().config();
+    assert_eq!(config.get("ENABLE_TRANSCRIPTION_SEND"), json!(false), "the microphone stays off");
+    assert_eq!(config.get("ENABLE_TRANSCRIPTION_RECEIVE"), json!(false));
+
+    // A change made through the core reaches the page as a change of its slice.
+    app.given.clear();
+    let sent = run.link.request(&endpoint::set_data("ui_scaling"), Some(&json!(150)));
+    assert!(run.reply(sent).outcome.is_ok());
+    draw(&mut ctx, &mut app);
+    assert!(app.given.iter().any(|(_, changed)| changed.touches(Changed::APPEARANCE)), "{:?}", app.given);
+    assert_eq!(app.scaling, Some(150));
+    assert_eq!(requests(&run), 1, "only the request the test sent");
+    assert!(run.link.shutdown(TIMEOUT));
 }

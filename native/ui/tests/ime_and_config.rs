@@ -19,8 +19,9 @@ use astarot_ui::settings::{
     font_summary, format_save_failure_message, format_scaling_label, packaged_font_label,
     theme_from_config,
 };
+use astarot_ui::settings_frame::PageId;
 use astarot_ui::SettingsApp;
-use cpui::{App, Color, Context, FontWeight, Key, Offscreen};
+use cpui::{App, Color, Context, FontWeight, FrameOutput, Key, Offscreen};
 use segal_cpui::{FontConfig, FontStrategy, PRESETS, ReadoutTone, SegalPalette, SegalTheme, ThemeColors};
 use serde_json::json;
 
@@ -36,6 +37,28 @@ fn open_temp_config(dir: &Path) -> Arc<Config> {
         websocket_token: Some("test-token".to_string()),
     };
     Config::open_with(env, MemoryStore::new())
+}
+
+/// Opens a page of the settings and draws it. The groups that stood on one page are on the pages
+/// the Tauri app has them on: translation on Translation, the display group on Appearance.
+fn open_page(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, page: PageId) {
+    app.settings_frame_mut().open_page(page);
+    let _ = ctx.frame(target, app);
+    let _ = ctx.frame(target, app);
+}
+
+/// Presses Tab until the control named `name` has the keyboard, past the search, the uses and the
+/// menu of pages, and returns the frame that focused it.
+fn tab_to(ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, name: &str) -> FrameOutput {
+    for _ in 0..60 {
+        ctx.input.push_key(Key::Tab);
+        let output = ctx.frame(target, app);
+        let tree = ctx.accessibility();
+        if tree.nodes.iter().any(|(id, node)| *id == tree.focus && node.label() == Some(name)) {
+            return output;
+        }
+    }
+    panic!("Tab never reached {name}");
 }
 
 fn pixel_diff_count(a: &[u32], b: &[u32]) -> usize {
@@ -86,13 +109,12 @@ fn ime_preedit_clause_commit_and_ime_area_work_with_real_core_config() {
     assert!(!out_initial.ime);
     maybe_dump_ppm("ime_01_initial", &target);
 
-    // Frame 2: Tab 1 focuses the page heading's info mark; Tab 2 moves focus to the first
-    // setting control (Japanese IME TextInput).
+    // Frame 2: Tab 1 focuses the page heading's info mark; after the search, the uses and the
+    // menu of pages, Tab reaches the first setting control (Japanese IME TextInput).
     ctx.input.push_key(Key::Tab);
     let out_heading_info = ctx.frame(&mut target, &mut app);
     assert!(!out_heading_info.ime, "heading info mark must not enable IME");
-    ctx.input.push_key(Key::Tab);
-    let out_focused = ctx.frame(&mut target, &mut app);
+    let out_focused = tab_to(&mut ctx, &mut target, &mut app, "翻訳への追加指示");
     assert!(out_focused.ime, "focusing the text input must enable IME");
     let area_empty = out_focused
         .ime_area
@@ -397,11 +419,8 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
     let mut target = Offscreen::new(860.0, 640.0, 1.0).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     let _ = ctx.frame(&mut target, &mut app);
-    // Tab 1 lands on the heading info mark; Tab 2 focuses the Japanese IME TextInput.
-    ctx.input.push_key(Key::Tab);
-    let _ = ctx.frame(&mut target, &mut app);
-    ctx.input.push_key(Key::Tab);
-    let _ = ctx.frame(&mut target, &mut app);
+    // Tab goes past the heading info mark, the search and the menu to the Japanese IME TextInput.
+    let _ = tab_to(&mut ctx, &mut target, &mut app, "翻訳への追加指示");
     ctx.input.text = "変更テスト".to_string();
     let _ = ctx.frame(&mut target, &mut app);
     assert_eq!(
@@ -747,7 +766,7 @@ fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
     let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     assert!(ctx.frame(&mut target, &mut app).drawn);
-    let _ = ctx.frame(&mut target, &mut app);
+    open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
 
     let nodes = ctx.accessibility().nodes;
     let said = |needle: &str| {
@@ -780,14 +799,16 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     assert!(ctx.frame(&mut target, &mut app).drawn);
     let _ = ctx.frame(&mut target, &mut app);
 
-    let nodes = ctx.accessibility().nodes;
-    let named = |role: Role| -> Vec<String> {
+    let named = |nodes: &[(cpui::accesskit::NodeId, cpui::accesskit::Node)], role: Role| -> Vec<String> {
         nodes.iter().filter(|(_, n)| n.role() == role).filter_map(|(_, n)| n.label().map(str::to_owned)).collect()
     };
-    let mut selects = named(Role::ComboBox);
-    selects.sort();
-    assert_eq!(selects, ["UI フォント", "翻訳演算デバイス", "計算精度"]);
-    assert_eq!(named(Role::TextInput), ["翻訳への追加指示"]);
+    // The translation page, then the appearance page, which the rest of the test reads.
+    let translation = ctx.accessibility().nodes;
+    assert_eq!(named(&translation, Role::ComboBox), ["翻訳演算デバイス", "計算精度"]);
+    assert_eq!(named(&translation, Role::TextInput), ["設定を検索", "翻訳への追加指示"]);
+    open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
+    let nodes = ctx.accessibility().nodes;
+    assert_eq!(named(&nodes, Role::ComboBox), ["UI フォント"]);
 
     let (_, slider) = nodes.iter().find(|(_, n)| n.role() == Role::Slider).expect("the UI size slider");
     assert_eq!(slider.label(), Some("UI スケーリング"));
@@ -820,8 +841,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
         .with_close_config_on_exit(false)
         .with_bench_disabled();
     let mut ctx = Context::new(between.theme().to_cpui_theme());
-    let _ = ctx.frame(&mut target, &mut between);
-    let _ = ctx.frame(&mut target, &mut between);
+    open_page(&mut ctx, &mut target, &mut between, PageId::Appearance);
     assert_eq!(config.read(keys::UI_SCALING), 115, "drawing the slider changes nothing");
     let shown = ctx.accessibility().nodes;
     let slider_id = shown.iter().find(|(_, n)| n.role() == Role::Slider).map(|(id, _)| *id).expect("slider id");
@@ -864,7 +884,7 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
     let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     assert!(ctx.frame(&mut target, &mut app).drawn);
-    let _ = ctx.frame(&mut target, &mut app);
+    open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
 
     let nodes = ctx.accessibility().nodes;
     let switches: Vec<(String, f64)> = nodes
@@ -961,7 +981,10 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
     assert!(ctx.frame(&mut target, &mut app).drawn);
     let _ = ctx.frame(&mut target, &mut app);
 
-    let nodes = ctx.accessibility().nodes;
+    // The translation page, then the appearance page.
+    let mut nodes = ctx.accessibility().nodes;
+    open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
+    nodes.extend(ctx.accessibility().nodes);
     let texts: Vec<String> = nodes
         .iter()
         .flat_map(|(_, n)| [n.label(), n.value(), n.description()])
@@ -1135,13 +1158,12 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     assert!(frame_at(&mut ctx, &mut target, &mut app, 0).drawn);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 16);
 
+    // The translation page; the descriptions of the appearance page are checked at the end.
     let hidden_descriptions = [
         "このページの変更はすぐに保存されます",
         "LLM で翻訳するときに添える指示",
         "翻訳の計算に使うデバイス",
         "選んだデバイスで使える計算精度",
-        "画面の文字に使うフォント",
-        "文字と余白の倍率（40〜200%）",
     ];
     let nodes = ctx.accessibility().nodes;
     for desc in hidden_descriptions {
@@ -1185,8 +1207,9 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
 
     assert_eq!(tooltip_text(&mut ctx), None, "no tooltip should be open initially");
 
-    // Keyboard focus path: Tab 1 focuses section_header's info mark, Tab 2 focuses the first
-    // setting control (TextInput), Tab 3 focuses the compute-device Select.
+    // Keyboard focus path: Tab 1 focuses section_header's info mark; past the search, the uses
+    // and the menu, Tab focuses the first setting control (TextInput), then the compute-device
+    // Select.
     ctx.input.push_key(Key::Tab);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 20);
     assert_eq!(
@@ -1194,8 +1217,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
         Some("このページの変更はすぐに保存されます"),
         "focusing section_header info mark must reveal subtitle tooltip"
     );
-    ctx.input.push_key(Key::Tab);
-    let _ = frame_at(&mut ctx, &mut target, &mut app, 24);
+    let _ = tab_to(&mut ctx, &mut target, &mut app, "翻訳への追加指示");
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
         Some("LLM で翻訳するときに添える指示"),
@@ -1242,6 +1264,21 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
         tooltip_text(&mut ctx).as_deref(),
         Some("このページの変更はすぐに保存されます")
     );
+
+    // The appearance page keeps its descriptions out of sight in the same way.
+    ctx.input.pointer = None;
+    open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
+    let nodes = ctx.accessibility().nodes;
+    for desc in ["画面の文字に使うフォント", "文字と余白の倍率（40〜200%）"] {
+        assert!(!nodes.iter().any(|(_, n)| n.role() == Role::Label && n.value() == Some(desc)), "{desc}");
+        assert!(
+            nodes.iter().any(|(_, n)| {
+                n.role() != Role::Tooltip
+                    && (n.label().is_some_and(|l| l.contains(desc)) || n.description().is_some_and(|d| d.contains(desc)))
+            }),
+            "{desc}"
+        );
+    }
 
     config.close();
 }
