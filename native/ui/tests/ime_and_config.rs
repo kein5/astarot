@@ -958,6 +958,20 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
     assert_eq!(saved(&config), typed);
     config.close();
 
+    // A tab pasted in: refused too, and the field says that, not that the text is too long.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    let pasted = type_text(&mut ctx, &mut target, &mut app, "A\tB");
+    if pasted.contains('\t') {
+        press(&mut ctx, &mut target, &mut app, Key::Enter);
+        assert_eq!(saved(&config), SAVED);
+        assert_eq!(app.llm_instructions_problem(), Some("追加の指示にタブなどの制御文字は使えません。取り除いてください。"));
+    } else {
+        // The field took the tab out itself: then there is nothing to refuse.
+        press(&mut ctx, &mut target, &mut app, Key::Enter);
+        assert_eq!(app.llm_instructions_problem(), None);
+    }
+    config.close();
+
     // A command to quit or to start again ends the screen as closing does: saved first.
     for command in [astarot_platform::AppCommand::Quit, astarot_platform::AppCommand::Restart] {
         let (_dir, config, mut app, mut target, mut ctx) = open();
