@@ -126,6 +126,10 @@ fn the_visibility_hotkey_minimizes_in_the_next_frame_and_other_actions_are_left_
     assert!(!app.minimize_requested());
     assert_eq!(app.apply_command(hotkey("toggle_vrct_visibility")), CommandEffect::None);
     assert!(app.minimize_requested(), "the window is minimized by the frame that follows");
+    // The tray showed the window meanwhile: the minimize is taken back, and the window is not
+    // asked to show a second time.
+    assert_eq!(app.apply_command(AppCommand::MainWindowShown), CommandEffect::None);
+    assert!(!app.minimize_requested());
 
     // Without a running core there is nothing to switch, and nothing breaks.
     let before = app.snapshot();

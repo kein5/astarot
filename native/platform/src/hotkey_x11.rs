@@ -39,6 +39,7 @@ pub fn keysym(key: ChordKey) -> u32 {
         ChordKey::Backspace => 0xFF08,
         ChordKey::Tab => 0xFF09,
         ChordKey::Enter => 0xFF0D,
+        ChordKey::Pause => 0xFF13,
         ChordKey::Escape => 0xFF1B,
         ChordKey::Home => 0xFF50,
         ChordKey::ArrowLeft => 0xFF51,
@@ -71,19 +72,59 @@ pub fn modifier_mask(chord: Chord) -> u16 {
     mask
 }
 
-/// The keycodes that give `wanted` without a modifier, in a keyboard mapping as the X server
-/// reports it: `per_keycode` keysyms for each keycode from `first_keycode` on. Only the first
-/// keysym of a key counts: a chord names the key itself, not what a level of it types.
+/// The keycodes of the key that gives `wanted`, in a keyboard mapping as the X server reports
+/// it: `per_keycode` keysyms for each keycode from `first_keycode` on. The keys that give it
+/// without a modifier come first: a chord names the key itself, not what a level of it types.
+/// Where no key gives it so, the keys that give it on another level are taken: on a French
+/// layout the digits are typed with Shift, and the settings still record that key as `1`.
 pub fn keycodes_for(wanted: u32, first_keycode: u8, per_keycode: u8, keysyms: &[u32]) -> Vec<u8> {
     if per_keycode == 0 {
         return Vec::new();
     }
-    keysyms
-        .chunks(usize::from(per_keycode))
-        .enumerate()
-        .filter(|(_, levels)| levels.first() == Some(&wanted))
-        .filter_map(|(index, _)| u8::try_from(usize::from(first_keycode) + index).ok())
-        .collect()
+    let keys = |gives: &dyn Fn(&[u32]) -> bool| -> Vec<u8> {
+        keysyms
+            .chunks(usize::from(per_keycode))
+            .enumerate()
+            .filter(|(_, levels)| gives(levels))
+            .filter_map(|(index, _)| u8::try_from(usize::from(first_keycode) + index).ok())
+            .collect()
+    };
+    let first_level = keys(&|levels| levels.first() == Some(&wanted));
+    if !first_level.is_empty() {
+        return first_level;
+    }
+    keys(&|levels| levels.contains(&wanted))
+}
+
+/// How global hotkeys can be had in a Linux session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeySession {
+    /// Key grabs on the root window (`X11Hotkeys`).
+    X11,
+    /// The desktop's shortcut portal (XDG GlobalShortcuts): the desktop binds the keys and
+    /// reports the presses. Its backend belongs beside this one (`hotkey_portal`) and is not
+    /// written yet, so a Wayland session has no hotkeys for now.
+    WaylandPortal,
+    /// No display: nothing to bind keys with.
+    Headless,
+}
+
+/// The kind of session, from `XDG_SESSION_TYPE` and whether `WAYLAND_DISPLAY` and `DISPLAY`
+/// are set.
+pub fn hotkey_session(session_type: Option<&str>, wayland_display: bool, display: bool) -> HotkeySession {
+    if is_x11_session(session_type, wayland_display, display) {
+        HotkeySession::X11
+    } else if wayland_display || session_type == Some("wayland") {
+        HotkeySession::WaylandPortal
+    } else {
+        HotkeySession::Headless
+    }
+}
+
+/// The kind of this process's session.
+pub fn this_hotkey_session() -> HotkeySession {
+    let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    hotkey_session(std::env::var("XDG_SESSION_TYPE").ok().as_deref(), set("WAYLAND_DISPLAY"), set("DISPLAY"))
 }
 
 /// Whether this session is an X11 one, where key grabs reach every window. `session_type` is
@@ -182,8 +223,9 @@ mod backend {
     }
 
     impl Grabs {
-        /// The keycodes of the key `chord` names, on the keyboard as it is mapped now.
-        fn keycodes(&self, chord: Chord) -> Result<Vec<u8>, HotkeyError> {
+        /// The keyboard as it is mapped now: its first keycode, the keysyms each keycode has,
+        /// and the keysyms themselves.
+        fn mapping(&self) -> Result<(u8, u8, Vec<u32>), HotkeyError> {
             let failed = || HotkeyError::BackendFailure("the keyboard mapping could not be read".to_owned());
             let setup = self.connection.setup();
             let (first, last) = (setup.min_keycode, setup.max_keycode);
@@ -194,7 +236,13 @@ mod backend {
                 .map_err(|_| failed())?
                 .reply()
                 .map_err(|_| failed())?;
-            Ok(keycodes_for(keysym(chord.key), first, mapping.keysyms_per_keycode, &mapping.keysyms))
+            Ok((first, mapping.keysyms_per_keycode, mapping.keysyms))
+        }
+
+        /// The keycodes of the key `chord` names, on the keyboard as it is mapped now.
+        fn keycodes(&self, chord: Chord) -> Result<Vec<u8>, HotkeyError> {
+            let (first, per_keycode, keysyms) = self.mapping()?;
+            Ok(keycodes_for(keysym(chord.key), first, per_keycode, &keysyms))
         }
 
         fn ungrab(&self, held: &Held) {
@@ -216,6 +264,11 @@ mod backend {
             if keycodes.is_empty() {
                 // No key of this keyboard gives it: there is nothing to grab.
                 return Err(HotkeyError::InvalidAccelerator(binding.accelerator));
+            }
+            if self.taken(None, chord, &keycodes) {
+                // Another chord of this app is on the same key with the same modifiers on this
+                // keyboard. Refused before any grab, so giving it up cannot undo the other's.
+                return Err(HotkeyError::AlreadyRegistered(binding.accelerator));
             }
             let held = Held { id: binding.id, chord, keycodes };
             self.grab(&held, &binding.accelerator)?;
@@ -257,10 +310,13 @@ mod backend {
         /// change keeps its grabs; one that can no longer be grabbed holds no keycode until the
         /// next change.
         fn remap(&mut self) {
-            // Where each chord's key is now. A chord whose mapping cannot be read stays as it is.
+            // Where each chord's key is now, all from one reading of the mapping: read chord by
+            // chord, a mapping that changes in between would leave two chords on one keycode.
+            // When the mapping cannot be read, every chord stays as it is.
+            let Ok((first, per_keycode, keysyms)) = self.mapping() else { return };
             let moved: Vec<(usize, Vec<u8>)> = (0..self.held.len())
                 .filter_map(|index| {
-                    let keycodes = self.keycodes(self.held[index].chord).ok()?;
+                    let keycodes = keycodes_for(keysym(self.held[index].chord.key), first, per_keycode, &keysyms);
                     (keycodes != self.held[index].keycodes).then_some((index, keycodes))
                 })
                 .collect();
@@ -268,14 +324,33 @@ mod backend {
             // otherwise have one take back the keycode the other had just grabbed.
             for (index, _) in &moved {
                 self.ungrab(&self.held[*index]);
+                self.held[*index].keycodes.clear();
             }
+            // A chord that would now share a key and its modifiers with one that holds them
+            // stays without a key: the X server would let this client grab the pair twice, and
+            // a press would go to one chord only. A chord whose key did not move keeps it; among
+            // the moved ones, the one held first takes the key.
             for (index, keycodes) in moved {
+                if self.taken(Some(index), self.held[index].chord, &keycodes) {
+                    continue;
+                }
                 self.held[index].keycodes = keycodes;
                 let accelerator = self.held[index].chord.accelerator();
                 if self.grab(&self.held[index], &accelerator).is_err() {
                     self.held[index].keycodes.clear();
                 }
             }
+        }
+
+        /// Whether a held chord other than `except` has one of `keycodes` with the modifiers of
+        /// `chord`.
+        fn taken(&self, except: Option<usize>, chord: Chord, keycodes: &[u8]) -> bool {
+            let mask = modifier_mask(chord);
+            self.held.iter().enumerate().any(|(index, held)| {
+                Some(index) != except
+                    && modifier_mask(held.chord) == mask
+                    && held.keycodes.iter().any(|keycode| keycodes.contains(keycode))
+            })
         }
 
         fn unregister(&mut self, id: &HotkeyId) -> Result<(), HotkeyError> {
@@ -412,9 +487,25 @@ mod tests {
         assert_eq!(keycodes_for(0x71, 8, 3, &mapping), [8, 11]);
         assert_eq!(keycodes_for(0x31, 8, 3, &mapping), [9], "not the key that gives 1 only with Shift");
         assert!(keycodes_for(0xFFBE, 8, 3, &mapping).is_empty());
+        // A layout that types the digits with Shift (French): the key is still the key of 1.
+        let french = [
+            0x26, 0x31, 0, // 10: & 1
+            0xE9, 0x32, 0, // 11: é 2
+        ];
+        assert_eq!(keycodes_for(0x31, 10, 3, &french), [10]);
         assert!(keycodes_for(0x71, 8, 0, &mapping).is_empty(), "a mapping without keysyms names no key");
         // A keycode past 255 does not exist.
         assert!(keycodes_for(0x71, 255, 3, &mapping[..6]).len() <= 1);
+    }
+
+    #[test]
+    fn a_wayland_session_is_told_apart_as_the_portals_and_no_display_as_none() {
+        assert_eq!(hotkey_session(Some("x11"), false, true), HotkeySession::X11);
+        assert_eq!(hotkey_session(Some("wayland"), true, true), HotkeySession::WaylandPortal, "XWayland is there too");
+        assert_eq!(hotkey_session(Some("wayland"), true, false), HotkeySession::WaylandPortal);
+        assert_eq!(hotkey_session(None, true, false), HotkeySession::WaylandPortal);
+        assert_eq!(hotkey_session(Some("tty"), false, false), HotkeySession::Headless);
+        assert_eq!(hotkey_session(None, false, false), HotkeySession::Headless);
     }
 
     #[test]

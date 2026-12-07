@@ -134,6 +134,11 @@ fn main() -> Result<(), cpui::Error> {
     // actions the screen can carry out are bound, from the keys the settings hold.
     let pressed = Arc::clone(&platform.commands);
     platform.hotkeys = install_hotkeys(Arc::new(move |id| pressed.send(AppCommand::Hotkey(id.clone()))));
+    #[cfg(target_os = "linux")]
+    if astarot_platform::hotkey_x11::this_hotkey_session() == astarot_platform::hotkey_x11::HotkeySession::WaylandPortal {
+        // Said once, so that keys that do nothing here are not taken for a fault.
+        startup_log::line("Hotkeys: none on a Wayland session yet (the shortcut portal is not used)");
+    }
     if platform.hotkeys.is_supported() {
         let saved = config.hotkeys().hotkeys;
         for (action, error) in bind_saved_hotkeys(platform.hotkeys.as_ref(), &saved, &SettingsApp::SERVED_HOTKEYS) {
@@ -152,10 +157,12 @@ fn main() -> Result<(), cpui::Error> {
     // and its menu bring the window back, open the settings and quit. Without it the window
     // closes the app, so it is never left with no way back.
     let for_tray = platform.clone();
-    let tray_handler: TrayHandler = Arc::new(move |action| {
-        if let TrayOutcome::ForApp(action) = for_tray.tray_action(action) {
-            for_tray.commands.send(command_for(action));
-        }
+    let tray_handler: TrayHandler = Arc::new(move |action| match for_tray.tray_action(action) {
+        TrayOutcome::ForApp(action) => for_tray.commands.send(command_for(action)),
+        // The window was asked to show itself. The UI thread is told as well: it takes back a
+        // minimize the visibility hotkey asked for and the next frame would still carry out.
+        // Told only: asking again would bring back a window the user closed meanwhile.
+        TrayOutcome::Done => for_tray.commands.send(AppCommand::MainWindowShown),
     });
     match install_tray(MAIN_WINDOW_TITLE, default_labels(), tray_handler) {
         Ok(tray) => {

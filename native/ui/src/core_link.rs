@@ -29,8 +29,10 @@
 //!   control ends on the core's latest value: after a refusal, and after another writer's change.
 //!   A [`Reply`] carries the generation of its line, for a screen that compares it with what it
 //!   read.
-//! - A slot's request belongs to the link it was sent to. Another link does not answer it
-//!   ([`RequestSlot::poll`]), though both number their requests from one.
+//! - A slot's request belongs to the link it was sent to. Another link does not answer it, though
+//!   both number their requests from one. A slot asked with another link ([`RequestSlot::poll`])
+//!   gives its request up on the link it went to and has the control read again, so a screen that
+//!   goes on to another link shows that link's value and not the choice left behind.
 //! - A [`Watch`] counts in the generations of the link it last asked. Asked with another link, it
 //!   names every slice once, as the first time: the two links number their changes apart.
 //! - Once the run has ended the link is not ready, whatever the core says after its end. A [`Watch`]
@@ -41,8 +43,23 @@
 //! The core calls the link on its own threads, one line at a time, while it holds the order of its
 //! lines. The link keeps everything under one lock, which it holds for a short time only and never
 //! across a call into the core, a wake or a caller's closure. A caller may therefore send from any
-//! thread, also from inside [`CoreLink::with_slices`] and while it holds a lock of its own that its
-//! line handler takes (as `RealtimeController` does for the endpoints that are queued).
+//! thread, also from inside [`CoreLink::with_slices`].
+//!
+//! A lock of the caller's own that its line handler ([`Hooks::line`]) takes is another matter. The
+//! core answers the endpoints of `astarot_core::dispatch::IMMEDIATE_ENDPOINTS` (the stops, such as
+//! `/run/stop_voice`) inside the call that sends them, on the caller's thread, and whatever their
+//! outcome: the line handler runs before the call returns, and a handler that waits for a lock
+//! the caller holds never gets it. Release such a lock before sending a request that may be
+//! answered at once.
+//!
+//! Holding it is safe only for a request whose line the handler cannot hear during the call,
+//! also when the request fails. That is so for every other endpoint the link sends: the call
+//! only puts the request in the core's queue, known to the core or not, or drops it once the run
+//! is ending, and a worker of the core answers it later on its own thread. `RealtimeController`
+//! sends under its state's lock only such requests (the switches of the recognition, of the
+//! microphone's automatic choice and of the caption overlay, and the microphone chosen), from its
+//! own calls and from its line handler; it sends its stops (`/run/stop_realtime_asr`,
+//! `/run/stop_voice`, `/run/disable_tts`) with the lock released.
 //!
 //! # A settings page, in a few lines
 //!
@@ -71,7 +88,8 @@
 //!         page.error = reply.outcome.err().map(|error| error.to_string());
 //!     }
 //!     // After the slot's `poll`: the setting is read when it changed, but not over a choice whose
-//!     // answer is on its way. The slot asks for that read in the frame the answer is taken.
+//!     // answer is on its way. The slot asks for that read in the frame the answer is taken, and
+//!     // in the first frame with another link, where `poll` gave the choice up.
 //!     if page.scaling.reads_again(changed.touches(Changed::APPEARANCE)) {
 //!         page.shown = link.with_slices(|slices| slices.appearance.ui_scaling);
 //!     }
@@ -794,11 +812,6 @@ impl CoreLink {
             Err(_) => self.backend.kill_and_wait(left()),
         }
     }
-
-    /// Whether `shared` is this link's own half.
-    fn is(&self, shared: &Weak<Shared>) -> bool {
-        std::ptr::eq(Weak::as_ptr(shared), Arc::as_ptr(&self.shared))
-    }
 }
 
 /// One screen's place in the changes: which slices changed since it last asked.
@@ -843,7 +856,16 @@ impl Watch {
 }
 
 /// One control's requests: only the answer to the latest one is given.
-#[derive(Clone, Debug, Default)]
+///
+/// A slot is not copied: two slots that held one request would each give it up for the other,
+/// and the one left without its answer would stay pending. A control that needs another slot
+/// makes a new one.
+///
+/// ```compile_fail
+/// let slot = astarot_ui::core_link::RequestSlot::new();
+/// let copy = slot.clone();
+/// ```
+#[derive(Debug, Default)]
 pub struct RequestSlot {
     /// The latest request and the link it was sent to: every link numbers its requests from one.
     latest: Option<(Weak<Shared>, RequestId)>,
@@ -865,14 +887,24 @@ impl RequestSlot {
         id
     }
 
-    /// The answer to the latest request, once. `None` from a link other than the one the request
-    /// was sent to: that link's own requests are left as they are, and the slot stays pending.
+    /// The answer to the latest request, once.
+    ///
+    /// Asked with a link other than the one the request was sent to, the slot gives the request
+    /// up on the link it went to, as [`RequestSlot::cancel`] does, and answers `None`: the screen
+    /// has gone on to another core, whose own requests are left as they are. The slot is no
+    /// longer pending then, and the next [`RequestSlot::reads_again`] asks for the read, so the
+    /// control shows the value of the link it is at.
     pub fn poll(&mut self, link: &CoreLink) -> Option<Reply> {
+        self.poll_shared(&link.shared)
+    }
+
+    fn poll_shared(&mut self, shared: &Arc<Shared>) -> Option<Reply> {
         let (origin, id) = self.latest.as_ref()?;
-        if !link.is(origin) {
+        if !std::ptr::eq(Weak::as_ptr(origin), Arc::as_ptr(shared)) {
+            self.cancel();
             return None;
         }
-        let reply = link.take_reply(*id)?;
+        let reply = shared.lock().done.remove(id)?;
         self.latest = None;
         self.stale = true;
         Some(reply)
@@ -890,6 +922,8 @@ impl RequestSlot {
     /// Never while a request is pending: the control keeps what the user chose, and the change is
     /// remembered. Once in the frame the answer was taken or the request given up, changed or not:
     /// the core may have refused the choice, or another writer's value may have come meanwhile.
+    /// A request is given up also when [`RequestSlot::poll`] is asked with another link than the
+    /// one it was sent to, which is why that call comes first.
     pub fn reads_again(&mut self, changed: bool) -> bool {
         if self.latest.is_some() {
             self.stale |= changed;
@@ -1374,6 +1408,65 @@ mod tests {
         slot.latest = Some((Weak::new(), id));
         slot.cancel();
         assert!(!slot.is_pending());
+    }
+
+    #[test]
+    fn a_slot_asked_with_another_link_gives_up_its_request_and_reads_again() {
+        let slices = Slices::default();
+        let first = Arc::new(Shared::new(0));
+        let second = Arc::new(Shared::new(0));
+        let (id, _) = first.begin("/set/data/ui_scaling");
+        let mut slot = RequestSlot::new();
+        slot.latest = Some((Arc::downgrade(&first), id));
+        // The other link holds an answer under the same number.
+        let (other, _) = second.begin("/get/data/ui_scaling");
+        assert_eq!(other, id, "each link numbers its requests from one");
+        let read = line(200, "/get/data/ui_scaling", json!(120), Some(other.wire()));
+        second.observe(&change(1, Changed::NOTHING, &slices, Some(read)));
+
+        // The screen goes on to the other link while its choice is pending on the first.
+        assert!(!slot.reads_again(true), "pending: the choice is kept on the link it was sent to");
+        assert_eq!(slot.poll_shared(&second), None, "the other link's answer is not the slot's");
+        assert!(!slot.is_pending(), "the request was left behind with its link");
+        assert!(first.lock().pending.is_empty(), "given up on the link it was sent to");
+        assert!(second.lock().done.contains_key(&other), "the other link's requests are left alone");
+        assert!(slot.reads_again(false), "the control reads the other link's value");
+        assert!(!slot.reads_again(false), "once");
+
+        // The answer that comes on the first link after that is dropped.
+        let late = line(200, "/set/data/ui_scaling", json!(150), Some(id.wire()));
+        first.observe(&change(1, Changed::APPEARANCE, &slices, Some(late)));
+        assert!(first.lock().done.is_empty());
+        assert_eq!(slot.poll_shared(&first), None);
+
+        // An answer not taken yet is given up the same way.
+        let (id, _) = first.begin("/set/data/ui_scaling");
+        slot.latest = Some((Arc::downgrade(&first), id));
+        let answered = line(200, "/set/data/ui_scaling", json!(160), Some(id.wire()));
+        first.observe(&change(2, Changed::APPEARANCE, &slices, Some(answered)));
+        assert_eq!(slot.poll_shared(&second), None);
+        assert!(first.lock().done.is_empty());
+        assert!(slot.reads_again(false));
+
+        // So is the request of a link that is gone.
+        slot.latest = Some((Weak::new(), id));
+        assert_eq!(slot.poll_shared(&second), None);
+        assert!(!slot.is_pending());
+        assert!(slot.reads_again(false));
+
+        // On the link the request was sent to, the slot waits for the answer and takes it once.
+        let (id, _) = second.begin("/set/data/ui_scaling");
+        slot.latest = Some((Arc::downgrade(&second), id));
+        assert_eq!(slot.poll_shared(&second), None);
+        assert!(slot.is_pending());
+        assert!(!slot.reads_again(true));
+        let answered = line(200, "/set/data/ui_scaling", json!(170), Some(id.wire()));
+        second.observe(&change(2, Changed::APPEARANCE, &slices, Some(answered)));
+        assert_eq!(slot.poll_shared(&second).map(|reply| reply.outcome), Some(Ok(json!(170))));
+        assert!(!slot.is_pending());
+        assert!(slot.reads_again(false), "the change passed over is read with the answer");
+        assert!(format!("{slot:?}").starts_with("RequestSlot"));
+        assert!(!RequestSlot::default().is_pending());
     }
 
     #[test]
