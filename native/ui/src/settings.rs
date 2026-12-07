@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
+use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
 use astarot_i18n::keys::cpui::settings as text;
 use astarot_i18n::keys::{main_page, studio};
 use astarot_i18n::{Key, tr};
@@ -143,6 +144,14 @@ pub struct SettingsApp {
     // Editable fields synchronized with `astarot_core::config::Config`.
     llm_instructions: String,
     persisted_llm_instructions: String,
+    /// The instructions that were saved when the text in the field was first changed; None`n    /// while the field holds no change of its own.
+    llm_instructions_edit_base: Option<String>,
+    /// Whether the instructions' field had keyboard focus in the last frame: leaving it saves.
+    llm_instructions_focused: bool,
+    /// What the last frame asked for the instructions' field.
+    llm_instructions_request: Option<FieldRequest>,
+    /// What is wrong with the instructions typed, said under the field until they change.
+    llm_instructions_problem: Option<String>,
     compute_devices: Vec<ComputeDevice>,
     compute_device_options: Vec<(String, String)>,
     selected_compute_device_key: String,
@@ -195,6 +204,17 @@ enum MicChoice {
     #[default]
     Auto,
     Device(String),
+}
+
+/// What a field that saves by itself asks for in a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FieldRequest {
+    /// Enter: save what the field shows.
+    Save,
+    /// Keyboard focus leaving the field: save what was typed in it, if anything was.
+    Leave,
+    /// Escape: put the saved text back.
+    Revert,
 }
 
 #[derive(Default)]
@@ -269,6 +289,10 @@ impl SettingsApp {
             title_bar: None,
             llm_instructions: String::new(),
             persisted_llm_instructions: String::new(),
+            llm_instructions_edit_base: None,
+            llm_instructions_focused: false,
+            llm_instructions_request: None,
+            llm_instructions_problem: None,
             compute_devices: Vec::new(),
             compute_device_options: Vec::new(),
             selected_compute_device_key: String::new(),
@@ -548,6 +572,11 @@ impl SettingsApp {
         }
     }
 
+    /// What is wrong with the instructions typed, as said under their field.
+    pub fn llm_instructions_problem(&self) -> Option<&str> {
+        self.llm_instructions_problem.as_deref()
+    }
+
     /// The fonts the font select offers, as (saved name, shown name).
     pub fn font_options(&self) -> &[(String, String)] {
         &self.font_options
@@ -714,6 +743,8 @@ impl SettingsApp {
 
         self.llm_instructions = translation.llm_instructions.clone();
         self.persisted_llm_instructions = translation.llm_instructions;
+        self.llm_instructions_edit_base = None;
+        self.llm_instructions_problem = None;
 
         let raw_devices = self.config.read(keys::SELECTABLE_COMPUTE_DEVICE_LIST);
         self.compute_devices = raw_devices.iter().map(ComputeDevice::from_stored).collect();
@@ -802,25 +833,89 @@ impl SettingsApp {
         self.place_saver.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).save(&self.config, rect);
     }
 
+    /// Carries out what the instructions' field asked for in this frame, as the Tauri app's
+    /// field does (`EntryWithSaveButton`): Enter and leaving the field save what is typed, and
+    /// Escape puts the saved text back. Typing alone saves nothing.
     fn commit_llm_instructions(&mut self) {
+        if self.llm_instructions_request.is_some() {
+            // What is saved now, not what this screen once read: Enter on text equal to an older
+            // save still writes it, and Escape puts the newest save back.
+            self.persisted_llm_instructions = self.config.translation().llm_instructions;
+        }
+        match self.llm_instructions_request.take() {
+            // A field nobody typed in holds nothing to save: tabbing through it must not write
+            // the text it shows over instructions saved elsewhere since.
+            Some(FieldRequest::Leave) if self.llm_instructions_edit_base.is_none() => {}
+            // Enter is the user's own word for "save this": also for text that was not typed
+            // now, when the instructions saved have changed elsewhere.
+            Some(FieldRequest::Save | FieldRequest::Leave) => self.save_llm_instructions(),
+            Some(FieldRequest::Revert) => {
+                self.llm_instructions = self.persisted_llm_instructions.clone();
+                self.llm_instructions_edit_base = None;
+                self.llm_instructions_problem = None;
+            }
+            None => {}
+        }
+    }
+
+    /// Saves the instructions typed, unless they are what is saved already. Text the core would
+    /// refuse (more than one line of 500 characters) is not sent: what is wrong is said under
+    /// the field, in the words of the Tauri app, and stays until the text changes.
+    fn save_llm_instructions(&mut self) {
         if self.llm_instructions == self.persisted_llm_instructions {
+            // Nothing of the field's own is left: the next change starts from what is saved then.
+            self.llm_instructions_edit_base = None;
             return;
         }
-        match self
-            .config
-            .write(keys::LLM_TRANSLATION_INSTRUCTIONS, self.llm_instructions.clone())
-        {
-            Ok(stored) => {
-                self.persisted_llm_instructions = stored;
-                self.record_write_ok(tr!(text::status::INSTRUCTIONS_CHANGED).to_string());
-            }
-            Err(_) => {
-                self.record_write_err(
-                    keys::LLM_TRANSLATION_INSTRUCTIONS.name(),
-                    text::status::REFUSED_TEXT,
-                );
-            }
+        let count = self.llm_instructions.chars().count();
+        let refused = count > schema::LLM_INSTRUCTIONS_MAX_CHARS || self.llm_instructions.chars().any(char::is_control);
+        let saved = !refused
+            && match self.config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, self.llm_instructions.clone()) {
+                Ok(stored) => {
+                    self.persisted_llm_instructions = stored;
+                    self.llm_instructions_edit_base = None;
+                    true
+                }
+                Err(_) => false,
+            };
+        if saved {
+            self.llm_instructions_problem = None;
+            self.record_write_ok(tr!(text::status::INSTRUCTIONS_CHANGED).to_string());
+        } else if count > schema::LLM_INSTRUCTIONS_MAX_CHARS {
+            // The shared Tauri locale text says "500"; keep it in step with the schema limit.
+            const _: () = assert!(schema::LLM_INSTRUCTIONS_MAX_CHARS == 500);
+            self.llm_instructions_problem =
+                Some(tr!(instructions_error::INVALID, count = count).to_string());
+        } else {
+            // Short enough, and still refused: a tab or another control character, which a paste
+            // can bring in. Saying "make it shorter" would send the user the wrong way.
+            self.llm_instructions_problem =
+                Some(tr!(text::translation::INSTRUCTIONS_CONTROL_CHARACTERS).to_string());
         }
+    }
+
+    /// Saves what is typed when the screen is left (the window closes, the app quits or starts
+    /// again). Nobody pressed a key for this save, so it gives way to a newer one: if the saved
+    /// instructions are no longer the ones that were saved when the text here was first changed,
+    /// another writer changed them after it was typed, and theirs stay saved. The text stays in
+    /// the field: a window that only hides to the tray shows it again, for the user to save
+    /// (Enter) or to give up (Escape, which puts the newer instructions in). Ones changed
+    /// before the typing began are older than the text, which is saved.
+    fn save_llm_instructions_on_leaving(&mut self) {
+        // The window may be made anew, with focus nowhere: that is not the user leaving the
+        // field, and must not save what this leaves unsaved.
+        self.llm_instructions_focused = false;
+        let Some(base) = self.llm_instructions_edit_base.clone() else {
+            return;
+        };
+        let live = self.config.translation().llm_instructions;
+        if live != base {
+            self.persisted_llm_instructions = live;
+            return;
+        }
+        // A save that is refused keeps the text in the field and what it was typed against.
+        self.persisted_llm_instructions = base;
+        self.save_llm_instructions();
     }
 
     fn commit_compute_device(&mut self) {
@@ -1369,6 +1464,8 @@ impl App for SettingsApp {
     /// system menu and the taskbar all end here. With a tray icon the window hides and the app
     /// keeps running; otherwise it shuts down.
     fn close_requested(&mut self, _window: Window) -> bool {
+        // Closing the window leaves the field too: what is typed is saved, as on leaving it.
+        self.save_llm_instructions_on_leaving();
         if self.close_hides_to_tray() {
             if self.platform.chrome.hide_window() {
                 return false;
@@ -1500,6 +1597,8 @@ impl SettingsApp {
                 CommandEffect::None
             }
             AppCommand::Quit => {
+                // As closing the window: what is typed in the instructions' field is saved first.
+                self.save_llm_instructions_on_leaving();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
@@ -1507,6 +1606,7 @@ impl SettingsApp {
                 // Only marks the request: this screen ends as for a quit. Whatever runs the window
                 // loop reads the mark once the loop has returned and starts the app again.
                 self.platform.commands.mark_restart();
+                self.save_llm_instructions_on_leaving();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
@@ -1729,12 +1829,44 @@ impl SettingsApp {
             let desc: &str = &tr!(text::translation::INSTRUCTIONS_DESCRIPTION).to_string();
             let label: &str = &tr!(text::translation::INSTRUCTIONS).to_string();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                ui.text_input(&mut self.llm_instructions)
-                    .placeholder(tr!(text::translation::INSTRUCTIONS_PLACEHOLDER))
-                    .w_fill()
-                    .aria_label(label)
-                    .response()
-                    .focused()
+                let mut focused = false;
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    let response = ui
+                        .text_input(&mut self.llm_instructions)
+                        .placeholder(tr!(text::translation::INSTRUCTIONS_PLACEHOLDER))
+                        .w_fill()
+                        .aria_label(label)
+                        .response();
+                    focused = response.focused();
+                    if response.changed() {
+                        // A problem is about the text it was said of.
+                        self.llm_instructions_problem = None;
+                        // Typed back to what is saved, the field holds nothing of its own again.
+                        let live = self.config.translation().llm_instructions;
+                        if self.llm_instructions == live {
+                            self.llm_instructions_edit_base = None;
+                        } else if self.llm_instructions_edit_base.is_none() {
+                            self.llm_instructions_edit_base = Some(live);
+                        }
+                    }
+                    if focused && ui.key_pressed(cpui::Key::Escape) {
+                        self.llm_instructions_request = Some(FieldRequest::Revert);
+                    } else if response.submitted() {
+                        self.llm_instructions_request = Some(FieldRequest::Save);
+                    } else if self.llm_instructions_focused && !focused {
+                        self.llm_instructions_request = Some(FieldRequest::Leave);
+                    }
+                    if self.llm_instructions_request.is_some() {
+                        // The request is carried out after this frame is drawn: draw the next
+                        // one at once, so the text put back or the problem said is seen.
+                        ui.request_repaint();
+                    }
+                    self.llm_instructions_focused = focused;
+                    if let Some(problem) = &self.llm_instructions_problem {
+                        ui.text(problem).text_sm().text_color(theme.palette.danger);
+                    }
+                });
+                focused
             });
 
             let desc: &str = &tr!(text::translation::COMPUTE_DEVICE_DESCRIPTION).to_string();

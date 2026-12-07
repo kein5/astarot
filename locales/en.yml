@@ -4255,7 +4255,6 @@ cpui:
             unreadable_backup: "The settings file was damaged, so it was kept under another name and ASTAROT started with the default settings. It was kept at: {{path}}"
             change_failed: "Could not change the setting ({{setting}}): {{detail}}"
             # The {{detail}} of change_failed.
-            refused_text: "the text is too long or has control characters"
             refused_compute_device: "the processing device could not be changed"
             refused_compute_type: "the processing type could not be changed"
             refused_value: "the value is not valid"
@@ -4307,6 +4306,7 @@ cpui:
             instructions: "Extra instructions for translation"
             instructions_description: "Instructions added when an LLM translates"
             instructions_placeholder: "Example: Translate into polite, natural spoken Japanese"
+            instructions_control_characters: "Additional instructions cannot use tabs or other control characters. Remove them."
             compute_device: "Processing device for translation"
             compute_device_description: "The device that does the processing for translation"
             compute_type: "Processing type"

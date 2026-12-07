@@ -4242,7 +4242,6 @@ cpui:
             unreadable_backup: "設定ファイルが壊れていたため、別の名前で残して初期設定で起動しました。残した場所: {{path}}"
             change_failed: "設定を変更できませんでした（{{setting}}）: {{detail}}"
             # change_failed の {{detail}}。
-            refused_text: "文字数上限超過または制御文字を含みます"
             refused_compute_device: "演算デバイスの更新に失敗しました"
             refused_compute_type: "計算精度の更新に失敗しました"
             refused_value: "値が不正です"
@@ -4294,6 +4293,7 @@ cpui:
             instructions: "翻訳への追加指示"
             instructions_description: "LLM で翻訳するときに添える指示"
             instructions_placeholder: "例: 丁寧な日本語で自然な会話調に翻訳してください"
+            instructions_control_characters: "追加の指示にタブなどの制御文字は使えません。取り除いてください。"
             compute_device: "翻訳演算デバイス"
             compute_device_description: "翻訳の計算に使うデバイス"
             compute_type: "計算精度"
