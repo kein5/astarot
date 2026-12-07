@@ -72,7 +72,7 @@ pub fn install_tray(
 #[cfg(windows)]
 pub mod win32 {
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, Mutex, MutexGuard, mpsc};
+    use std::sync::{Arc, Mutex, MutexGuard, OnceLock, mpsc};
     use std::thread::JoinHandle;
 
     use astarot_platform::{
@@ -87,10 +87,10 @@ pub mod win32 {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CREATESTRUCTW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
         DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos, GetMessageW,
-        GetWindowLongPtrW, HICON, LR_DEFAULTCOLOR, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
-        PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
+        GetWindowLongPtrW, HICON, KillTimer, LR_DEFAULTCOLOR, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
+        PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow, SetTimer,
         SetWindowLongPtrW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, TranslateMessage,
-        UnregisterClassW, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_NULL, WM_USER,
+        WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_CREATE, WM_DESTROY, WM_NULL, WM_TIMER, WM_USER,
         WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
     };
 
@@ -107,6 +107,9 @@ pub mod win32 {
     /// The icon was activated with the mouse (`NIN_SELECT`) or the keyboard (`NIN_KEYSELECT`).
     pub const NIN_SELECT: u32 = WM_USER;
     pub const NIN_KEYSELECT: u32 = WM_USER + 1;
+    /// The timer that tries again to add an icon the shell did not take.
+    const RETRY_TIMER: usize = 1;
+    const RETRY_EVERY_MS: u32 = 2000;
     /// A tooltip holds this many UTF-16 units, the terminator included.
     const TIP_UNITS: usize = 128;
 
@@ -307,6 +310,11 @@ pub mod win32 {
         }
     }
 
+    /// Whether the icon should be in the tray and the shell does not hold it.
+    fn wants_icon_but_has_none(window: &Window) -> bool {
+        window.shared.state().visible && !window.shared.added.load(Ordering::SeqCst)
+    }
+
     /// Opens the menu at the pointer and answers what was picked.
     fn show_menu(hwnd: HWND, window: &Window) -> Option<TrayAction> {
         let menu = {
@@ -409,35 +417,61 @@ pub mod win32 {
                 // The taskbar is new: it holds no icon of ours.
                 window.shared.added.store(false, Ordering::SeqCst);
                 sync_icon(hwnd, window);
+                if wants_icon_but_has_none(window) {
+                    // No icon, so nothing in the tray brings a hidden window back: show it now,
+                    // and keep trying to add the icon.
+                    (window.shared.handler)(TrayAction::OpenMainWindow);
+                    unsafe { SetTimer(hwnd, RETRY_TIMER, RETRY_EVERY_MS, None) };
+                }
+                0
+            }
+            WM_TIMER if wparam == RETRY_TIMER => {
+                sync_icon(hwnd, window);
+                if !wants_icon_but_has_none(window) {
+                    unsafe { KillTimer(hwnd, RETRY_TIMER) };
+                }
                 0
             }
             _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
         }
     }
 
-    /// The tray's thread: makes the hidden window, adds the icon, and runs the message loop
-    /// until the window is destroyed.
-    fn run(shared: Arc<Shared>, ready: mpsc::SyncSender<Result<isize, Option<i32>>>) {
-        let class_name = wide("io.github.kein5.astarot-tray");
-        // SAFETY: plain Win32 calls with NUL-terminated strings that outlive them; the window's
-        // data is a box this function makes and the window procedure frees.
-        unsafe {
-            let instance = GetModuleHandleW(std::ptr::null());
+    /// The hidden window's class, registered once for the process and never taken back: a second
+    /// tray made while the first one ends finds the class there.
+    fn window_class() -> &'static [u16] {
+        static CLASS: OnceLock<Vec<u16>> = OnceLock::new();
+        CLASS.get_or_init(|| {
+            let name = wide("io.github.kein5.astarot-tray");
             let class = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 style: 0,
                 lpfnWndProc: Some(tray_proc),
                 cbClsExtra: 0,
                 cbWndExtra: 0,
-                hInstance: instance,
+                // SAFETY: asks for this program's own module.
+                hInstance: unsafe { GetModuleHandleW(std::ptr::null()) },
                 hIcon: std::ptr::null_mut(),
                 hCursor: std::ptr::null_mut(),
                 hbrBackground: std::ptr::null_mut(),
                 lpszMenuName: std::ptr::null(),
-                lpszClassName: class_name.as_ptr(),
+                lpszClassName: name.as_ptr(),
                 hIconSm: std::ptr::null_mut(),
             };
-            RegisterClassExW(&class);
+            // SAFETY: the class's name outlives the call, and its procedure is a function of the
+            // program.
+            unsafe { RegisterClassExW(&class) };
+            name
+        })
+    }
+
+    /// The tray's thread: makes the hidden window, adds the icon, and runs the message loop
+    /// until the window is destroyed.
+    fn run(shared: Arc<Shared>, ready: mpsc::SyncSender<Result<isize, Option<i32>>>) {
+        let class_name = window_class();
+        // SAFETY: plain Win32 calls with NUL-terminated strings that outlive them; the window's
+        // data is a box this function makes and the window procedure frees.
+        unsafe {
+            let instance = GetModuleHandleW(std::ptr::null());
 
             // A PNG is a valid icon resource since Windows Vista.
             let icon = CreateIconFromResourceEx(
@@ -473,11 +507,14 @@ pub mod win32 {
                 if !window.icon.is_null() {
                     DestroyIcon(window.icon);
                 }
-                UnregisterClassW(class_name.as_ptr(), instance);
                 let _ = ready.send(Err(code));
                 return;
             }
             sync_icon(hwnd, &*window);
+            if wants_icon_but_has_none(&*window) {
+                // The shell is not up yet, or refused: try again until it takes the icon.
+                SetTimer(hwnd, RETRY_TIMER, RETRY_EVERY_MS, None);
+            }
             let _ = ready.send(Ok(hwnd as isize));
 
             let mut message: MSG = std::mem::zeroed();
@@ -485,7 +522,6 @@ pub mod win32 {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
-            UnregisterClassW(class_name.as_ptr(), instance);
         }
     }
 }
