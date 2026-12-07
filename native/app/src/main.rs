@@ -160,7 +160,8 @@ fn main() -> Result<(), cpui::Error> {
         TrayOutcome::ForApp(action) => for_tray.commands.send(command_for(action)),
         // The window was asked to show itself. The UI thread is told as well: it takes back a
         // minimize the visibility hotkey asked for and the next frame would still carry out.
-        TrayOutcome::Done => for_tray.commands.send(AppCommand::ShowMainWindow),
+        // Told only: asking again would bring back a window the user closed meanwhile.
+        TrayOutcome::Done => for_tray.commands.send(AppCommand::MainWindowShown),
     });
     match install_tray(MAIN_WINDOW_TITLE, default_labels(), tray_handler) {
         Ok(tray) => {

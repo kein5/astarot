@@ -1434,6 +1434,11 @@ impl SettingsApp {
                     CommandEffect::FocusMainWindow
                 }
             }
+            AppCommand::MainWindowShown => {
+                // Shown by the OS side already: only the minimize that waits is taken back.
+                self.visibility_hotkey.shown();
+                CommandEffect::None
+            }
             AppCommand::Quit => {
                 self.shutdown_on_exit();
                 CommandEffect::Quit
