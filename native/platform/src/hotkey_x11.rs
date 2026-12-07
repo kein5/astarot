@@ -347,9 +347,10 @@ mod backend {
                 self.ungrab(&self.held[*index]);
                 self.held[*index].keycodes.clear();
             }
-            // In the order they were registered. A chord that would now share a key and its
-            // modifiers with one that holds them stays without a key: the X server would let
-            // this client grab the pair twice, and a press would go to the first chord only.
+            // A chord that would now share a key and its modifiers with one that holds them
+            // stays without a key: the X server would let this client grab the pair twice, and
+            // a press would go to one chord only. A chord whose key did not move keeps it; among
+            // the moved ones, the one held first takes the key.
             for (index, keycodes) in moved {
                 if self.taken(Some(index), self.held[index].chord, &keycodes) {
                     continue;

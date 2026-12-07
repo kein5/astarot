@@ -51,7 +51,12 @@ pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[
     for action in served {
         // `null`, or an action this version of the settings does not have: no key.
         let Some(names) = saved.get(action).and_then(Value::as_array) else { continue };
-        let names: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
+        // Every part has to be a key name. Leaving out one that is not would bind what is left
+        // (`["Ctrl", "T", 7]` as Ctrl+T): a key taken from other programs that nobody chose.
+        let Some(names) = names.iter().map(Value::as_str).collect::<Option<Vec<&str>>>() else {
+            failed.push(((*action).to_owned(), HotkeyError::InvalidAccelerator("not key names".to_owned())));
+            continue;
+        };
         // Read as key names first, so that the forms older settings stored (a space for Space,
         // what Shift typed for a symbol) become the chord they meant; joining them with `+`
         // would not read back.
@@ -409,6 +414,15 @@ mod tests {
         );
         // Modifiers alone are no chord: told as such, and never handed to the system.
         assert!(matches!(failed.as_slice(), [(action, HotkeyError::InvalidAccelerator(_))] if action == "toggle_tts"));
+    }
+
+    #[test]
+    fn keys_with_a_part_that_is_not_a_name_are_refused_and_the_others_still_bound() {
+        let saved = json!({ "toggle_translation": ["Ctrl", "T", 7], "toggle_tts": ["Ctrl", "Y"] });
+        let service = Recording::default();
+        let failed = bind_saved_hotkeys(&service, &saved, &["toggle_translation", "toggle_tts"]);
+        assert_eq!(*service.calls.lock().unwrap(), ["unregister_all", "register toggle_tts Ctrl+Y"]);
+        assert_eq!(failed, [("toggle_translation".to_owned(), HotkeyError::InvalidAccelerator("not key names".into()))]);
     }
 
     #[test]
