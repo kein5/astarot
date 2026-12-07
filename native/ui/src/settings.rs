@@ -121,6 +121,10 @@ pub struct SettingsApp {
     appearance_initialized: bool,
     /// Whether the inbox of `Platform::commands` can wake this app yet.
     commands_waker_set: bool,
+    /// The visibility hotkey asked for the window to be minimized: done in the next frame.
+    minimize_requested: bool,
+    /// Whether the visibility hotkey minimized the window, so that its next press restores it.
+    minimized_by_hotkey: bool,
     close_config_on_exit: bool,
     bench: BenchHooks,
     title_bar: Option<TitleBarHost>,
@@ -240,6 +244,8 @@ impl SettingsApp {
             font_config,
             appearance_initialized: false,
             commands_waker_set: false,
+            minimize_requested: false,
+            minimized_by_hotkey: false,
             close_config_on_exit: true,
             bench: BenchHooks::from_env(),
             title_bar: None,
@@ -873,6 +879,16 @@ impl App for SettingsApp {
             return;
         }
 
+        // The visibility hotkey: a window the user brought back themselves is no longer the one
+        // the key minimized.
+        if ui.window_focused() {
+            self.minimized_by_hotkey = false;
+        }
+        if std::mem::take(&mut self.minimize_requested) {
+            ui.minimize_window();
+            self.minimized_by_hotkey = true;
+        }
+
         let realtime_snap = self.realtime.as_ref().map(|rt| rt.snapshot());
         if let Some(ref snap) = realtime_snap {
             self.sync_realtime_fields(snap);
@@ -1265,6 +1281,45 @@ pub enum CommandEffect {
 }
 
 impl SettingsApp {
+    /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
+    /// bound: a key bound for nothing would be taken from every other program for no effect.
+    pub const SERVED_HOTKEYS: [&'static str; 3] = ["toggle_vrct_visibility", "toggle_translation", "toggle_tts"];
+
+    /// Carries out the hotkey action `action`, as pressing the control on the screen does.
+    fn press_hotkey(&mut self, action: &str) -> CommandEffect {
+        match action {
+            // Minimizes the window, or brings back the window this key minimized.
+            "toggle_vrct_visibility" => {
+                if self.minimized_by_hotkey {
+                    self.minimized_by_hotkey = false;
+                    return self.apply_command(AppCommand::ShowMainWindow);
+                }
+                self.minimize_requested = true;
+                CommandEffect::None
+            }
+            "toggle_translation" => {
+                if let Some(realtime) = &self.realtime {
+                    realtime.set_translation_enabled(!realtime.snapshot().translation_enabled);
+                }
+                CommandEffect::None
+            }
+            "toggle_tts" => {
+                if let Some(realtime) = &self.realtime {
+                    realtime.set_tts_enabled(!realtime.snapshot().tts_enabled);
+                }
+                CommandEffect::None
+            }
+            // An action this screen does not serve is never bound; one that arrives anyway does
+            // nothing.
+            _ => CommandEffect::None,
+        }
+    }
+
+    /// Whether the visibility hotkey waits for a frame to minimize the window.
+    pub fn minimize_requested(&self) -> bool {
+        self.minimize_requested
+    }
+
     /// Carries out one command from `Platform::commands` as far as this screen can, and says
     /// what CPUI has to do for the rest.
     pub fn apply_command(&mut self, command: AppCommand) -> CommandEffect {
@@ -1290,6 +1345,7 @@ impl SettingsApp {
             }
             // This screen has no stop or mute control yet, so there is nothing to press.
             AppCommand::StopSpeech | AppCommand::ToggleMute => CommandEffect::None,
+            AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
         }
     }
 

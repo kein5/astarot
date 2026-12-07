@@ -1,0 +1,364 @@
+//! Global hotkeys: keys that work while another program, such as VRChat, has the keyboard.
+//!
+//! The keys come from the settings (`HOTKEYS`: each action's key names, or `null`). Only the
+//! actions the app can carry out are bound ([`bind_saved_hotkeys`]): a key bound for nothing
+//! would be taken from every other program for no effect. A press leaves the action's name in
+//! `Platform::commands`, and the UI thread carries it out.
+//!
+//! Windows here, through `RegisterHotKey`. X11 and Wayland get their own backends.
+
+use std::sync::Arc;
+
+use astarot_platform::{HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyService, NoopHotkeys};
+use serde_json::Value;
+
+/// Starts the hotkey backend of this OS. `handler` is called on the backend's own thread with
+/// the id of each hotkey pressed. Where there is no backend, or it could not start, the service
+/// answers every registration with [`HotkeyError::Unsupported`].
+pub fn install_hotkeys(handler: HotkeyHandler) -> Arc<dyn HotkeyService> {
+    #[cfg(windows)]
+    {
+        match win32::Win32Hotkeys::start(handler) {
+            Some(hotkeys) => Arc::new(hotkeys),
+            None => Arc::new(NoopHotkeys),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = handler;
+        Arc::new(NoopHotkeys)
+    }
+}
+
+/// Binds the saved keys of the actions in `served`, after dropping every key bound before.
+/// `saved` is the `HOTKEYS` setting. Answers the actions whose key could not be bound, with why:
+/// the caller tells the user or the log, and the other keys stay bound.
+pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[&str]) -> Vec<(String, HotkeyError)> {
+    service.unregister_all();
+    let mut failed = Vec::new();
+    for action in served {
+        // `null`, or an action this version of the settings does not have: no key.
+        let Some(names) = saved.get(action).and_then(Value::as_array) else { continue };
+        let names: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
+        let binding = HotkeyBinding { id: HotkeyId((*action).to_owned()), accelerator: names.join("+") };
+        if let Err(error) = service.register(binding) {
+            failed.push(((*action).to_owned(), error));
+        }
+    }
+    failed
+}
+
+#[cfg(windows)]
+pub mod win32 {
+    use std::collections::HashMap;
+    use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
+    use std::sync::{Mutex, PoisonError};
+    use std::thread::JoinHandle;
+
+    use astarot_platform::{Chord, ChordKey, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyService};
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey, UnregisterHotKey,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetMessageW, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_APP, WM_HOTKEY, WM_USER,
+    };
+
+    /// `RegisterHotKey` answers this when another program, or this one, already has the chord.
+    const ERROR_HOTKEY_ALREADY_REGISTERED: u32 = 1409;
+    /// Posted to the backend's thread: read the requests that wait.
+    const WM_REQUESTS: u32 = WM_APP + 1;
+    /// Posted to the backend's thread: end.
+    const WM_END: u32 = WM_APP + 2;
+
+    /// The modifiers and the virtual key Windows registers for `chord`. Symbols are the keys of
+    /// a US layout, as the settings record them.
+    pub fn windows_key(chord: Chord) -> (u32, u32) {
+        let mut modifiers = MOD_NOREPEAT;
+        if chord.ctrl {
+            modifiers |= MOD_CONTROL;
+        }
+        if chord.alt {
+            modifiers |= MOD_ALT;
+        }
+        if chord.shift {
+            modifiers |= MOD_SHIFT;
+        }
+        if chord.logo {
+            modifiers |= MOD_WIN;
+        }
+        let key = match chord.key {
+            ChordKey::Char(character) => match character {
+                'A'..='Z' | '0'..='9' => character as u32,
+                ';' => 0xBA,
+                '=' => 0xBB,
+                ',' => 0xBC,
+                '-' => 0xBD,
+                '.' => 0xBE,
+                '/' => 0xBF,
+                '`' => 0xC0,
+                '[' => 0xDB,
+                '\\' => 0xDC,
+                ']' => 0xDD,
+                // The one symbol left: `Chord` holds no other character.
+                _ => 0xDE,
+            },
+            ChordKey::Function(number) => 0x6F + u32::from(number),
+            ChordKey::Space => 0x20,
+            ChordKey::Enter => 0x0D,
+            ChordKey::Tab => 0x09,
+            ChordKey::Escape => 0x1B,
+            ChordKey::Backspace => 0x08,
+            ChordKey::Delete => 0x2E,
+            ChordKey::Insert => 0x2D,
+            ChordKey::Home => 0x24,
+            ChordKey::End => 0x23,
+            ChordKey::PageUp => 0x21,
+            ChordKey::PageDown => 0x22,
+            ChordKey::ArrowLeft => 0x25,
+            ChordKey::ArrowUp => 0x26,
+            ChordKey::ArrowRight => 0x27,
+            ChordKey::ArrowDown => 0x28,
+        };
+        (modifiers, key)
+    }
+
+    enum Request {
+        Register(HotkeyBinding, SyncSender<Result<(), HotkeyError>>),
+        Unregister(HotkeyId, SyncSender<Result<(), HotkeyError>>),
+        UnregisterAll(SyncSender<()>),
+    }
+
+    /// The Windows hotkeys. `RegisterHotKey` ties a hotkey to the thread that registered it,
+    /// which then has to read its messages: a thread of its own does both, so a press is heard
+    /// while the UI thread is busy or the window is hidden.
+    pub struct Win32Hotkeys {
+        requests: Mutex<Sender<Request>>,
+        thread_id: u32,
+        thread: Option<JoinHandle<()>>,
+    }
+
+    impl Win32Hotkeys {
+        /// Starts the backend's thread. `None` when the thread could not be started.
+        pub fn start(handler: HotkeyHandler) -> Option<Self> {
+            let (requests, waiting) = channel();
+            let (ready, started) = sync_channel(1);
+            let thread = std::thread::Builder::new()
+                .name("astarot-hotkeys".to_owned())
+                .spawn(move || run(waiting, handler, ready))
+                .ok()?;
+            let thread_id = started.recv().ok()?;
+            Some(Self { requests: Mutex::new(requests), thread_id, thread: Some(thread) })
+        }
+
+        /// The backend's thread. For tests, which play Windows reporting a press.
+        #[doc(hidden)]
+        pub fn thread_id(&self) -> u32 {
+            self.thread_id
+        }
+
+        fn ask<T>(&self, request: impl FnOnce(SyncSender<T>) -> Request) -> Option<T> {
+            let (reply, answer) = sync_channel(1);
+            self.requests.lock().unwrap_or_else(PoisonError::into_inner).send(request(reply)).ok()?;
+            // SAFETY: posting a message to a thread of this process, by its id.
+            if unsafe { PostThreadMessageW(self.thread_id, WM_REQUESTS, 0, 0) } == 0 {
+                return None;
+            }
+            answer.recv().ok()
+        }
+    }
+
+    impl HotkeyService for Win32Hotkeys {
+        fn is_supported(&self) -> bool {
+            true
+        }
+
+        fn register(&self, binding: HotkeyBinding) -> Result<(), HotkeyError> {
+            self.ask(|reply| Request::Register(binding, reply))
+                .unwrap_or_else(|| Err(HotkeyError::BackendFailure("the hotkey thread is gone".to_owned())))
+        }
+
+        fn unregister(&self, id: &HotkeyId) -> Result<(), HotkeyError> {
+            self.ask(|reply| Request::Unregister(id.clone(), reply))
+                .unwrap_or_else(|| Err(HotkeyError::BackendFailure("the hotkey thread is gone".to_owned())))
+        }
+
+        fn unregister_all(&self) {
+            let _ = self.ask(Request::UnregisterAll);
+        }
+    }
+
+    impl Drop for Win32Hotkeys {
+        fn drop(&mut self) {
+            // SAFETY: as in `ask`. The thread unregisters its hotkeys as it ends.
+            unsafe { PostThreadMessageW(self.thread_id, WM_END, 0, 0) };
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    /// The hotkeys the thread holds: Windows' number for each, its id and its chord.
+    #[derive(Default)]
+    struct Held {
+        next: i32,
+        by_number: HashMap<i32, (HotkeyId, Chord)>,
+    }
+
+    impl Held {
+        fn register(&mut self, binding: HotkeyBinding) -> Result<(), HotkeyError> {
+            let chord = Chord::parse(&binding.accelerator)?;
+            if self.by_number.values().any(|(id, held)| *id == binding.id || *held == chord) {
+                return Err(HotkeyError::AlreadyRegistered(binding.accelerator));
+            }
+            let (modifiers, key) = windows_key(chord);
+            self.next += 1;
+            // SAFETY: a null window ties the hotkey to this thread, whose loop reads WM_HOTKEY.
+            if unsafe { RegisterHotKey(std::ptr::null_mut(), self.next, modifiers, key) } == 0 {
+                // SAFETY: read at once after the failed call, on the same thread.
+                return Err(match unsafe { GetLastError() } {
+                    ERROR_HOTKEY_ALREADY_REGISTERED => HotkeyError::AlreadyRegistered(binding.accelerator),
+                    code => HotkeyError::BackendFailure(format!("RegisterHotKey failed (OS error {code})")),
+                });
+            }
+            self.by_number.insert(self.next, (binding.id, chord));
+            Ok(())
+        }
+
+        fn unregister(&mut self, id: &HotkeyId) -> Result<(), HotkeyError> {
+            let number = self.by_number.iter().find(|(_, (held, _))| held == id).map(|(number, _)| *number);
+            let Some(number) = number else {
+                return Err(HotkeyError::BackendFailure(format!("no hotkey is registered for {}", id.0)));
+            };
+            self.by_number.remove(&number);
+            // SAFETY: a number this thread registered.
+            unsafe { UnregisterHotKey(std::ptr::null_mut(), number) };
+            Ok(())
+        }
+
+        fn unregister_all(&mut self) {
+            for number in std::mem::take(&mut self.by_number).into_keys() {
+                // SAFETY: as in `unregister`.
+                unsafe { UnregisterHotKey(std::ptr::null_mut(), number) };
+            }
+        }
+    }
+
+    fn run(requests: Receiver<Request>, handler: HotkeyHandler, ready: SyncSender<u32>) {
+        let mut held = Held::default();
+        // SAFETY: plain message calls on this thread. The first makes the thread's message
+        // queue, so that a message posted right after `ready` is not lost.
+        unsafe {
+            let mut message: MSG = std::mem::zeroed();
+            PeekMessageW(&mut message, std::ptr::null_mut(), WM_USER, WM_USER, PM_NOREMOVE);
+            let _ = ready.send(GetCurrentThreadId());
+            while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                match message.message {
+                    WM_HOTKEY => {
+                        if let Some((id, _)) = held.by_number.get(&(message.wParam as i32)) {
+                            handler(id);
+                        }
+                    }
+                    WM_REQUESTS => {
+                        for request in requests.try_iter() {
+                            match request {
+                                Request::Register(binding, reply) => {
+                                    let _ = reply.send(held.register(binding));
+                                }
+                                Request::Unregister(id, reply) => {
+                                    let _ = reply.send(held.unregister(&id));
+                                }
+                                Request::UnregisterAll(reply) => {
+                                    held.unregister_all();
+                                    let _ = reply.send(());
+                                }
+                            }
+                        }
+                    }
+                    WM_END => break,
+                    _ => {}
+                }
+            }
+        }
+        held.unregister_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use serde_json::json;
+
+    use super::*;
+
+    /// A backend that records what it is asked and refuses one chord.
+    #[derive(Default)]
+    struct Recording {
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl HotkeyService for Recording {
+        fn is_supported(&self) -> bool {
+            true
+        }
+        fn register(&self, binding: HotkeyBinding) -> Result<(), HotkeyError> {
+            self.calls.lock().unwrap().push(format!("register {} {}", binding.id.0, binding.accelerator));
+            if binding.accelerator == "Ctrl+T" {
+                return Err(HotkeyError::AlreadyRegistered(binding.accelerator));
+            }
+            Ok(())
+        }
+        fn unregister(&self, id: &HotkeyId) -> Result<(), HotkeyError> {
+            self.calls.lock().unwrap().push(format!("unregister {}", id.0));
+            Ok(())
+        }
+        fn unregister_all(&self) {
+            self.calls.lock().unwrap().push("unregister_all".to_owned());
+        }
+    }
+
+    #[test]
+    fn only_the_served_actions_with_a_saved_key_are_bound_after_the_old_keys_go() {
+        let saved = json!({
+            "open_quick_chat": ["Ctrl", "Q"],
+            "toggle_vrct_visibility": ["Ctrl", "Shift", "V"],
+            "toggle_translation": ["Ctrl", "T"],
+            "toggle_tts": null,
+        });
+        let service = Recording::default();
+        let failed =
+            bind_saved_hotkeys(&service, &saved, &["toggle_vrct_visibility", "toggle_translation", "toggle_tts", "gone"]);
+        assert_eq!(
+            *service.calls.lock().unwrap(),
+            ["unregister_all", "register toggle_vrct_visibility Ctrl+Shift+V", "register toggle_translation Ctrl+T"],
+            "Quick Chat's key is saved but nothing serves it here, so it is left to other programs"
+        );
+        assert_eq!(failed, [("toggle_translation".to_owned(), HotkeyError::AlreadyRegistered("Ctrl+T".into()))]);
+    }
+
+    #[test]
+    fn settings_that_are_not_a_table_of_keys_bind_nothing() {
+        let service = Recording::default();
+        assert!(bind_saved_hotkeys(&service, &json!(null), &["toggle_tts"]).is_empty());
+        assert!(bind_saved_hotkeys(&service, &json!({"toggle_tts": "Ctrl+T"}), &["toggle_tts"]).is_empty());
+        assert_eq!(*service.calls.lock().unwrap(), ["unregister_all", "unregister_all"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn chords_become_the_keys_windows_registers() {
+        use astarot_platform::Chord;
+        use win32::windows_key;
+        const NOREPEAT: u32 = 0x4000;
+        assert_eq!(windows_key(Chord::parse("Ctrl+Q").unwrap()), (NOREPEAT | 0x2, 0x51));
+        assert_eq!(windows_key(Chord::parse("Ctrl+Shift+Alt+Super+1").unwrap()), (NOREPEAT | 0xF, 0x31));
+        assert_eq!(windows_key(Chord::parse("Alt+F1").unwrap()), (NOREPEAT | 0x1, 0x70));
+        assert_eq!(windows_key(Chord::parse("Alt+F24").unwrap()), (NOREPEAT | 0x1, 0x87));
+        assert_eq!(windows_key(Chord::parse("Ctrl+Shift+?").unwrap()), (NOREPEAT | 0x6, 0xBF));
+        assert_eq!(windows_key(Chord::parse("Ctrl+'").unwrap()), (NOREPEAT | 0x2, 0xDE));
+        assert_eq!(windows_key(Chord::parse("Ctrl+ArrowDown").unwrap()), (NOREPEAT | 0x2, 0x28));
+        assert_eq!(windows_key(Chord::parse("Ctrl+Space").unwrap()), (NOREPEAT | 0x2, 0x20));
+    }
+}

@@ -114,3 +114,29 @@ fn commands_sent_from_another_thread_wait_for_the_ui_thread() {
     std::thread::spawn(move || from_dbus.send(AppCommand::ShowMainWindow)).join().unwrap();
     assert_eq!(platform.commands.drain(), [AppCommand::ShowMainWindow]);
 }
+
+#[test]
+fn the_visibility_hotkey_minimizes_in_the_next_frame_and_other_actions_are_left_alone() {
+    use astarot_platform::HotkeyId;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut app, config) = app_with(Platform::noop("0.8.0-cpui-test", false), dir.path());
+    let hotkey = |action: &str| AppCommand::Hotkey(HotkeyId(action.to_owned()));
+
+    assert!(!app.minimize_requested());
+    assert_eq!(app.apply_command(hotkey("toggle_vrct_visibility")), CommandEffect::None);
+    assert!(app.minimize_requested(), "the window is minimized by the frame that follows");
+
+    // Without a running core there is nothing to switch, and nothing breaks.
+    let before = app.snapshot();
+    assert_eq!(app.apply_command(hotkey("toggle_translation")), CommandEffect::None);
+    assert_eq!(app.apply_command(hotkey("toggle_tts")), CommandEffect::None);
+    // Actions this screen does not serve are never bound; one that arrives anyway does nothing.
+    assert_eq!(app.apply_command(hotkey("open_quick_chat")), CommandEffect::None);
+    assert_eq!(app.apply_command(hotkey("toggle_transcription_send")), CommandEffect::None);
+    assert_eq!(app.snapshot(), before);
+
+    assert!(SettingsApp::SERVED_HOTKEYS.contains(&"toggle_vrct_visibility"));
+    assert!(!SettingsApp::SERVED_HOTKEYS.contains(&"toggle_transcription_send"), "no hotkey turns the microphone on here");
+    config.close();
+}

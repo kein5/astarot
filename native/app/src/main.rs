@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use astarot_app::hotkeys::{bind_saved_hotkeys, install_hotkeys};
 use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
@@ -18,7 +19,7 @@ use astarot_app::{
 };
 use astarot_error_codes::{Detail, DiagnosticCause};
 use astarot_overlay::default_overlay_backend;
-use astarot_platform::{AppCommand, AppCommands, Platform, QueuedDialogs};
+use astarot_platform::{AppCommand, AppCommands, HotkeyError, Platform, QueuedDialogs};
 use astarot_ui::SettingsApp;
 
 fn main() -> Result<(), cpui::Error> {
@@ -96,6 +97,24 @@ fn main() -> Result<(), cpui::Error> {
     platform.commands = commands;
     if CUSTOM_TITLE_BAR {
         platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE);
+    }
+
+    // Global hotkeys: a press leaves its action in the inbox for the UI thread. Only the
+    // actions the screen can carry out are bound, from the keys the settings hold.
+    let pressed = Arc::clone(&platform.commands);
+    platform.hotkeys = install_hotkeys(Arc::new(move |id| pressed.send(AppCommand::Hotkey(id.clone()))));
+    if platform.hotkeys.is_supported() {
+        let saved = config.hotkeys().hotkeys;
+        for (action, error) in bind_saved_hotkeys(platform.hotkeys.as_ref(), &saved, &SettingsApp::SERVED_HOTKEYS) {
+            // The action's name and the kind of failure: neither names a key the user typed.
+            let reason = match error {
+                HotkeyError::AlreadyRegistered(_) => "already_registered",
+                HotkeyError::InvalidAccelerator(_) => "invalid_keys",
+                HotkeyError::Unsupported => "unsupported",
+                HotkeyError::BackendFailure(_) => "backend",
+            };
+            startup_log::line(&format!("Hotkey not bound: {action} ({reason})"));
+        }
     }
 
     // The settings window shows the pickers queued here with CPUI's file dialogs.
