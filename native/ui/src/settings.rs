@@ -788,6 +788,11 @@ impl SettingsApp {
     /// field does (`EntryWithSaveButton`): Enter and leaving the field save what is typed, and
     /// Escape puts the saved text back. Typing alone saves nothing.
     fn commit_llm_instructions(&mut self) {
+        if self.llm_instructions_request.is_some() {
+            // What is saved now, not what this screen once read: Enter on text equal to an older
+            // save still writes it, and Escape puts the newest save back.
+            self.persisted_llm_instructions = self.config.translation().llm_instructions;
+        }
         match self.llm_instructions_request.take() {
             Some(FieldRequest::Save) => self.save_llm_instructions(),
             Some(FieldRequest::Revert) => {
@@ -841,6 +846,9 @@ impl SettingsApp {
     /// (Enter) or to give up (Escape, which puts the newer instructions in). Ones changed
     /// before the typing began are older than the text, which is saved.
     fn save_llm_instructions_on_leaving(&mut self) {
+        // The window may be made anew, with focus nowhere: that is not the user leaving the
+        // field, and must not save what this leaves unsaved.
+        self.llm_instructions_focused = false;
         let Some(base) = self.llm_instructions_edit_base.take() else {
             return;
         };
