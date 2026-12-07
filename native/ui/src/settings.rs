@@ -1308,7 +1308,8 @@ impl SettingsApp {
                 CommandEffect::Quit
             }
             AppCommand::Restart => {
-                // The host starts the app again once the window loop has returned.
+                // Only marks the request: this screen ends as for a quit. Whatever runs the window
+                // loop reads the mark once the loop has returned and starts the app again.
                 self.platform.commands.mark_restart();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
