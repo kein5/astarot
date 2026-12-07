@@ -24,6 +24,8 @@ SITES = {
     "native/adapters/src/clipboard/copy.rs": "appimage::restore_host_environment(",
     # Every command of the audio helpers comes from `ProcessEnv`, whose default is the host's.
     "native/audio-routing/src/process.rs": "appimage::host_environment(",
+    # The CPUI app starting itself again for a setting that applies from the next start.
+    "native/app/src/restart.rs": "appimage::restore_host_environment(",
     "native/core/src/controller/files.rs": "appimage::restore_host_environment(",
     "native/core/src/gpu_memory/linux.rs": "appimage::restore_host_environment(",
     "native/ops/src/downloads/hardware.rs": "appimage::restore_host_environment(",

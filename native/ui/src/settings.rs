@@ -10,8 +10,10 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
-use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect};
-use cpui::{Align, App, Appearance, Rect, Response, Ui, Waker, Window};
+use astarot_platform::{
+    AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect,
+};
+use cpui::{Align, App, AppControl, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
     TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState, UI_SCALING_MAX,
@@ -63,6 +65,8 @@ struct TitleBarHost {
 
 const UI_SCALING_SLIDER_MIN: u32 = UI_SCALING_MIN as u32;
 const UI_SCALING_SLIDER_MAX: u32 = UI_SCALING_MAX as u32;
+/// How far one step of the UI size slider goes, in percent (`step: 10` in `src-ui/logics/ui_configs.ts`).
+const UI_SCALING_STEP: u32 = 10;
 
 /// Thread-safe wake bridge for `Config::set_save_callbacks` and
 /// `Config::set_unreadable_backup_callback` (callbacks only wake the UI; authoritative persistence
@@ -117,6 +121,8 @@ pub struct SettingsApp {
     theme: SegalTheme,
     font_config: FontConfig,
     appearance_initialized: bool,
+    /// Whether the inbox of `Platform::commands` can wake this app yet.
+    commands_waker_set: bool,
     close_config_on_exit: bool,
     place_saver: Mutex<PlaceSaver>,
     bench: BenchHooks,
@@ -239,6 +245,7 @@ impl SettingsApp {
             theme,
             font_config,
             appearance_initialized: false,
+            commands_waker_set: false,
             close_config_on_exit: true,
             place_saver: Mutex::new(PlaceSaver::default()),
             bench: BenchHooks::from_env(),
@@ -564,7 +571,7 @@ impl SettingsApp {
         if was_failed && self.active_save_failure.is_none() {
             self.last_error = None;
             self.status_tone = ReadoutTone::Active;
-            self.status_message = "config.json への保存が回復しました".to_string();
+            self.status_message = "設定を保存できるようになり、変更を保存しました".to_string();
         }
 
         let callback_backup = self
@@ -599,7 +606,7 @@ impl SettingsApp {
                     self.last_error = None;
                     self.status_tone = ReadoutTone::Active;
                     self.status_message = format!(
-                        "config.json へ即時保存しました（累計 {} 回）",
+                        "設定を保存しました（{} 回目）",
                         self.save_count
                     );
                     self.refresh_config_rows();
@@ -610,7 +617,7 @@ impl SettingsApp {
                     // the stale failure.
                     self.last_error = None;
                     self.status_tone = ReadoutTone::Active;
-                    self.status_message = "config.json への保存が回復しました".to_string();
+                    self.status_message = "設定を保存できるようになり、変更を保存しました".to_string();
                     self.refresh_config_rows();
                 }
             }
@@ -633,11 +640,7 @@ impl SettingsApp {
         if self.compute_devices.is_empty() {
             self.compute_devices.push(ComputeDevice::cpu());
         }
-        self.compute_device_options = self
-            .compute_devices
-            .iter()
-            .map(|dev| (compute_device_key(dev), format_compute_device_label(dev)))
-            .collect();
+        self.compute_device_options = compute_device_options(&self.compute_devices);
         let selected_device = translation.compute_device;
         let selected_key = compute_device_key(&selected_device);
         if !self
@@ -646,10 +649,7 @@ impl SettingsApp {
             .any(|(key, _)| key == &selected_key)
         {
             self.compute_devices.push(selected_device.clone());
-            self.compute_device_options.push((
-                selected_key.clone(),
-                format_compute_device_label(&selected_device),
-            ));
+            self.compute_device_options = compute_device_options(&self.compute_devices);
         }
         self.selected_compute_device_key = selected_key.clone();
         self.persisted_compute_device_key = selected_key;
@@ -709,7 +709,7 @@ impl SettingsApp {
     }
 
     fn record_write_err(&mut self, key_name: &str, detail: &str) {
-        let msg = format!("{key_name} の更新をコアが拒否しました: {detail}");
+        let msg = format!("設定を変更できませんでした（{key_name}）: {detail}");
         self.last_error = Some(msg.clone());
         self.status_tone = ReadoutTone::Failed;
         self.status_message = msg;
@@ -733,7 +733,7 @@ impl SettingsApp {
         {
             Ok(stored) => {
                 self.persisted_llm_instructions = stored;
-                self.record_write_ok("翻訳への追加指示をコアへ反映しました");
+                self.record_write_ok("翻訳への追加指示を変更しました");
             }
             Err(_) => {
                 self.record_write_err(
@@ -967,13 +967,15 @@ impl App for SettingsApp {
                             ui,
                             &theme,
                             PAGE_HEADING,
-                            Some("既存コアの設定をプロセス内で直接読み書きします"),
+                            Some("このページの変更はすぐに保存されます"),
                         );
-                        ui.text(format_args!("設定ファイル: {config_path_text}"))
-                            .mono()
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.secondary_text)
-                            .truncate();
+                        if developer_tools {
+                            ui.text(format_args!("設定ファイル: {config_path_text}"))
+                                .mono()
+                                .text_size(theme.typography.description)
+                                .text_color(theme.palette.secondary_text)
+                                .truncate();
+                        }
 
                         self.render_settings_body(
                             ui,
@@ -1023,16 +1025,18 @@ impl App for SettingsApp {
                         ui,
                         &theme,
                         PAGE_HEADING,
-                        Some("既存コアの設定をプロセス内で直接読み書きします"),
+                        Some("このページの変更はすぐに保存されます"),
                     );
 
                     let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                         ui.scroll().fill().gap(6.0).children(|ui| {
-                            ui.text(format_args!("設定ファイル: {config_path_text}"))
-                                .mono()
-                                .text_size(theme.typography.description)
-                                .text_color(theme.palette.secondary_text)
-                                .truncate();
+                            if developer_tools {
+                                ui.text(format_args!("設定ファイル: {config_path_text}"))
+                                    .mono()
+                                    .text_size(theme.typography.description)
+                                    .text_color(theme.palette.secondary_text)
+                                    .truncate();
+                            }
 
                             self.render_settings_body(
                                 ui,
@@ -1272,9 +1276,71 @@ impl App for SettingsApp {
         self.shutdown_on_exit();
         true
     }
+
+    /// Runs when the app starts, when it is woken and after a window closes, also while no
+    /// window draws: carries out what the OS side left in `Platform::commands`.
+    fn update(&mut self, app: &mut AppControl<'_>) {
+        if !self.commands_waker_set {
+            self.commands_waker_set = true;
+            let waker = app.waker();
+            self.platform.commands.set_waker(Arc::new(move || waker.wake()));
+        }
+        for command in self.platform.commands.drain() {
+            match self.apply_command(command) {
+                CommandEffect::None => {}
+                CommandEffect::FocusMainWindow => app.focus_window(Window::MAIN),
+                CommandEffect::Quit => {
+                    app.quit();
+                    return;
+                }
+            }
+        }
+        if app.windows().is_empty() {
+            app.quit();
+        }
+    }
+}
+
+/// What is left for CPUI to do after [`SettingsApp::apply_command`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandEffect {
+    None,
+    /// Bring the main window to the front with the keyboard, restoring it if minimized.
+    FocusMainWindow,
+    /// Close every window and end the window loop.
+    Quit,
 }
 
 impl SettingsApp {
+    /// Carries out one command from `Platform::commands` as far as this screen can, and says
+    /// what CPUI has to do for the rest.
+    pub fn apply_command(&mut self, command: AppCommand) -> CommandEffect {
+        match command {
+            // The settings live in this window until they get one of their own.
+            AppCommand::ShowMainWindow | AppCommand::OpenSettings => {
+                if self.platform.chrome.show_window() {
+                    // The window host shows and raises it itself (a window hidden in the tray).
+                    CommandEffect::None
+                } else {
+                    CommandEffect::FocusMainWindow
+                }
+            }
+            AppCommand::Quit => {
+                self.shutdown_on_exit();
+                CommandEffect::Quit
+            }
+            AppCommand::Restart => {
+                // Only marks the request: this screen ends as for a quit. Whatever runs the window
+                // loop reads the mark once the loop has returned and starts the app again.
+                self.platform.commands.mark_restart();
+                self.shutdown_on_exit();
+                CommandEffect::Quit
+            }
+            // This screen has no stop or mute control yet, so there is nothing to press.
+            AppCommand::StopSpeech | AppCommand::ToggleMute => CommandEffect::None,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_settings_body(
         &mut self,
@@ -1305,7 +1371,7 @@ impl SettingsApp {
             setting_group(
                 ui,
                 theme,
-                "リアルタイム音声経路（マイク → 認識 → 翻訳 → 出力）",
+                "リアルタイム音声",
                 |ui| {
                     let phase_tone = match snap.phase {
                         RealtimePhase::Listening | RealtimePhase::Translated => ReadoutTone::Active,
@@ -1370,7 +1436,7 @@ impl SettingsApp {
                         status_readout(ui, theme, ReadoutTone::Info, &preview);
                     }
 
-                    let desc = "手動操作でのみ開始します（起動時にマイクは自動有効化しません）";
+                    let desc = "押したときだけ始まります。起動時にマイクが有効になることはありません";
                     setting_row_with_focus(
                         ui,
                         theme,
@@ -1388,21 +1454,22 @@ impl SettingsApp {
                                 let start_resp = ui
                                     .button("開始")
                                     .disabled(!can_start)
-                                    .aria_label(format!("開始 — {desc}"))
                                     .response();
                                 if start_resp.clicked() {
                                     realtime_actions.start_mic = true;
                                 }
+                                // Nothing to stop while idle: as the Tauri app's stop button.
+                                let can_stop = snap.mic_active
+                                    || matches!(snap.phase, RealtimePhase::Starting | RealtimePhase::Stopping);
                                 let stop_resp = ui
                                     .button("停止")
-                                    .aria_label(format!("停止 — {desc}"))
+                                    .disabled(!can_stop)
                                     .response();
                                 if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
                                 }
                                 let refresh_resp = ui
                                     .button("デバイス更新")
-                                    .aria_label(format!("デバイス更新 — {desc}"))
                                     .response();
                                 if refresh_resp.clicked() {
                                     realtime_actions.refresh_mics = true;
@@ -1419,7 +1486,7 @@ impl SettingsApp {
                     setting_row_with_focus(ui, theme, "マイクデバイス", Some(desc), |ui| {
                         ui.select(&mut self.selected_mic_choice, &self.realtime_mic_options)
                             .w_fill()
-                            .aria_label(format!("マイクデバイス — {desc}"))
+                            .aria_label("マイクデバイス")
                             .response()
                             .focused()
                     });
@@ -1434,32 +1501,28 @@ impl SettingsApp {
                             let mut focused = false;
                             ui.column().w_fill().gap(4.0).children(|ui| {
                                 let r1 = ui
-                                    .checkbox(&mut self.realtime_translation, "翻訳を有効化")
-                                    .aria_label(format!("翻訳を有効化 — {desc}"))
+                                    .switch(&mut self.realtime_translation, "翻訳を有効化")
                                     .response();
                                 if r1.changed() {
                                     realtime_actions.translation_toggled = true;
                                 }
                                 let r2 = ui
-                                    .checkbox(&mut self.realtime_chatbox, "Chatbox 送信 (OSC)")
-                                    .aria_label(format!("Chatbox 送信 (OSC) — {desc}"))
+                                    .switch(&mut self.realtime_chatbox, "Chatbox 送信 (OSC)")
                                     .response();
                                 if r2.changed() {
                                     realtime_actions.chatbox_toggled = true;
                                 }
                                 let r3 = ui
-                                    .checkbox(
+                                    .switch(
                                         &mut self.realtime_caption_overlay,
                                         "字幕オーバーレイ (Caption)",
                                     )
-                                    .aria_label(format!("字幕オーバーレイ (Caption) — {desc}"))
                                     .response();
                                 if r3.changed() {
                                     realtime_actions.caption_overlay_toggled = true;
                                 }
                                 let r4 = ui
-                                    .checkbox(&mut self.realtime_tts, "TTS 音声出力")
-                                    .aria_label(format!("TTS 音声出力 — {desc}"))
+                                    .switch(&mut self.realtime_tts, "TTS 音声出力")
                                     .response();
                                 if r4.changed() {
                                     realtime_actions.tts_toggled = true;
@@ -1475,34 +1538,34 @@ impl SettingsApp {
         }
 
         // Group 1: IME text input, translation prompt & enumerated compute devices (first setting control for Tab, after the page heading's info mark)
-        setting_group(ui, theme, "翻訳・日本語入力（IME・演算デバイス）", |ui| {
-            let desc = "LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）";
+        setting_group(ui, theme, "翻訳", |ui| {
+            let desc = "LLM で翻訳するときに添える指示";
             setting_row_with_focus(ui, theme, "翻訳への追加指示", Some(desc), |ui| {
                 ui.text_input(&mut self.llm_instructions)
                     .placeholder("例: 丁寧な日本語で自然な会話調に翻訳してください")
                     .w_fill()
-                    .aria_label(format!("翻訳への追加指示 — {desc}"))
+                    .aria_label("翻訳への追加指示")
                     .response()
                     .focused()
             });
 
-            let desc = "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）";
+            let desc = "翻訳の計算に使うデバイス";
             setting_row_with_focus(ui, theme, "翻訳演算デバイス", Some(desc), |ui| {
                 ui.select(
                     &mut self.selected_compute_device_key,
                     &self.compute_device_options,
                 )
                 .w_fill()
-                .aria_label(format!("翻訳演算デバイス — {desc}"))
+                .aria_label("翻訳演算デバイス")
                 .response()
                 .focused()
             });
 
-            let desc = "選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）";
+            let desc = "選んだデバイスで使える計算精度";
             setting_row_with_focus(ui, theme, "計算精度", Some(desc), |ui| {
                 ui.select(&mut self.compute_type, &self.compute_type_options)
                     .w_fill()
-                    .aria_label(format!("計算精度 — {desc}"))
+                    .aria_label("計算精度")
                     .response()
                     .focused()
             });
@@ -1510,16 +1573,16 @@ impl SettingsApp {
 
         // Group 2: Display, font strategy & behavior
         setting_group(ui, theme, "表示", |ui| {
-            let desc = "日本語優先フォント（FONT_FAMILY）";
-            setting_row_with_focus(ui, theme, "UI フォント（差し替え可能）", Some(desc), |ui| {
+            let desc = "画面の文字に使うフォント";
+            setting_row_with_focus(ui, theme, "UI フォント", Some(desc), |ui| {
                 ui.select(&mut self.font_family, &self.font_options)
                     .w_fill()
-                    .aria_label(format!("UI フォント（差し替え可能） — {desc}"))
+                    .aria_label("UI フォント")
                     .response()
                     .focused()
             });
 
-            let desc = "文字と余白の倍率（UI_SCALING: 40〜200%）";
+            let desc = "文字と余白の倍率（40〜200%）";
             setting_row_with_focus(ui, theme, "UI スケーリング", Some(desc), |ui| {
                 let mut focused = false;
                 ui.row()
@@ -1530,16 +1593,24 @@ impl SettingsApp {
                         let mut slider_val = self
                             .ui_scaling
                             .clamp(UI_SCALING_SLIDER_MIN, UI_SCALING_SLIDER_MAX);
+                        let said = format!("{slider_val} %");
                         let slider_resp = ui
                             .slider(
                                 &mut slider_val,
                                 UI_SCALING_SLIDER_MIN..=UI_SCALING_SLIDER_MAX,
                             )
-                            .step(5)
-                            .aria_label(format!("UI スケーリング — {desc}"))
+                            // 10% at a time, as the Tauri app's slider and the log's A− and A＋.
+                            .step(UI_SCALING_STEP)
+                            .aria_label("UI スケーリング")
+                            // What a screen reader says for the value: the percentage, as the
+                            // Tauri app's slider says it.
+                            .aria_value(&said)
                             .response();
                         if slider_resp.changed() {
-                            self.ui_scaling = slider_val;
+                            self.ui_scaling = onto_ui_scaling_steps(self.ui_scaling, slider_val);
+                            // The words for the value were made before the slider took the
+                            // change: draw again at once, so that they follow the number.
+                            ui.request_repaint();
                         }
                         focused = slider_resp.focused();
                         ui.text(scaling_display)
@@ -1549,40 +1620,40 @@ impl SettingsApp {
                 focused
             });
 
-            ui.row()
-                .w_fill()
-                .flex_wrap()
-                .gap(theme.spacing.medium)
-                .pt(theme.spacing.xsmall)
-                .children(|ui| {
-                    if ui
-                        .switch(&mut self.foreground, "常に手前に表示")
-                        .changed()
-                    {
-                        *foreground_changed = true;
+            // One row each, the item's name on the left and its switch in the control's place,
+            // in the order of the Tauri app's pages. The switch carries no text of its own, so
+            // it is named for assistive technology by the row.
+            let switch_row = |ui: &mut Ui<'_>, label: &str, desc: Option<&str>, value: &mut bool, changed: &mut bool| {
+                setting_row_with_focus(ui, theme, label, desc, |ui| {
+                    let response = ui.switch(value, "").aria_label(label).response();
+                    if response.changed() {
+                        *changed = true;
                     }
-                    if ui
-                        .switch(
-                            &mut self.auto_clear_message_box,
-                            "送信後にメッセージ欄をクリア",
-                        )
-                        .changed()
-                    {
-                        *auto_clear_changed = true;
-                    }
-                    if ui
-                        .switch(&mut self.show_resend_button, "再送信ボタンを表示")
-                        .changed()
-                    {
-                        *show_resend_changed = true;
-                    }
-                    if ui
-                        .switch(&mut self.check_software_updates, "起動時に更新を確認")
-                        .changed()
-                    {
-                        *check_updates_changed = true;
-                    }
+                    response.focused()
                 });
+            };
+            switch_row(ui, "常に手前に表示", None, &mut self.foreground, foreground_changed);
+            switch_row(
+                ui,
+                "再送信ボタンを表示",
+                Some("送信したメッセージにポインターを重ねると、再送信ボタンが出ます"),
+                &mut self.show_resend_button,
+                show_resend_changed,
+            );
+            switch_row(
+                ui,
+                "送信後にメッセージ欄をクリア",
+                None,
+                &mut self.auto_clear_message_box,
+                auto_clear_changed,
+            );
+            switch_row(
+                ui,
+                "起動時に更新を確認",
+                Some("起動のたびに新しい版を問い合わせます"),
+                &mut self.check_software_updates,
+                check_updates_changed,
+            );
         });
 
         // Developer tools: the virtualized list of all real core settings.
@@ -1728,6 +1799,20 @@ impl PlaceSaver {
     }
 }
 
+/// The size the slider's move from `old` to `new` gives. The slider goes by [`UI_SCALING_STEP`]
+/// from where it is, so from a size saved between two steps (115) it would stay between them
+/// (125, 135). The move ends on a step instead: the next one in the direction moved.
+pub fn onto_ui_scaling_steps(old: u32, new: u32) -> u32 {
+    let down = new / UI_SCALING_STEP * UI_SCALING_STEP;
+    if down == new {
+        new
+    } else if new > old {
+        down
+    } else {
+        down + UI_SCALING_STEP
+    }
+}
+
 /// Formats the applied UI scaling label, distinguishing out-of-range saved values from the
 /// clamped value applied to [`SegalTheme`].
 pub fn format_scaling_label(saved: u32, applied: i64) -> String {
@@ -1741,17 +1826,17 @@ pub fn format_scaling_label(saved: u32, applied: i64) -> String {
 /// Formats a persistence failure reason reported by `Config::persistence_status`.
 pub fn format_save_failure_message(reason: &str) -> String {
     if reason == "load_failed" {
-        "config.json の起動時読み込みに失敗したため保存できません。原因を解消して再起動してください"
+        "設定ファイルを読み込めなかったため、変更を保存できません。原因を取り除いてから再起動してください"
             .to_string()
     } else {
-        format!("config.json の保存に失敗しました: {reason}（コアが自動再試行します）")
+        format!("設定を保存できませんでした: {reason}（自動で再試行します）")
     }
 }
 
 /// Formats the warning banner shown when a malformed `config.json` was moved aside at start-up.
 pub fn format_unreadable_backup_message(backup_path: &Path) -> String {
     format!(
-        "破損した config.json を退避し既定値で起動しました。退避先: {}",
+        "設定ファイルが壊れていたため、別の名前で残して初期設定で起動しました。残した場所: {}",
         backup_path.display()
     )
 }
@@ -1760,27 +1845,80 @@ fn compute_device_key(device: &ComputeDevice) -> String {
     format!("{}:{}:{}", device.device, device.device_index, device.device_name)
 }
 
-fn format_compute_device_label(device: &ComputeDevice) -> String {
-    if device.restart_required {
-        format!(
-            "{} ({}:{}) [再起動が必要]",
-            device.device_name, device.device, device.device_index
-        )
-    } else {
-        format!("{} ({}:{})", device.device_name, device.device, device.device_index)
-    }
+/// The devices offered, each under the name the Tauri app shows
+/// (`computeDeviceOptions.ts`): the processor is "CPU", a GPU keeps its own name, devices of
+/// one name are told apart by a number, and a device that works only after a restart says so.
+pub fn compute_device_options(devices: &[ComputeDevice]) -> Vec<(String, String)> {
+    let shown = |name: &str| if name.eq_ignore_ascii_case("cpu") { "CPU".to_string() } else { name.to_string() };
+    let mut seen: Vec<(&str, usize)> = Vec::new();
+    devices
+        .iter()
+        .map(|device| {
+            let name = device.device_name.as_str();
+            let mut label = shown(name);
+            if devices.iter().filter(|other| other.device_name == name).count() > 1 {
+                let index = match seen.iter_mut().find(|(seen_name, _)| *seen_name == name) {
+                    Some((_, next)) => {
+                        *next += 1;
+                        *next - 1
+                    }
+                    None => {
+                        seen.push((name, 1));
+                        0
+                    }
+                };
+                label = format!("{label}:{index}");
+            }
+            if device.restart_required {
+                label = format!("{label}（再起動後に使えます）");
+            }
+            (compute_device_key(device), label)
+        })
+        .collect()
 }
 
+/// From the smallest model to the most precise, as the Tauri app orders them.
+const COMPUTE_TYPE_ORDER: [&str; 10] = [
+    "auto",
+    "int4",
+    "int8",
+    "int8_bfloat16",
+    "int8_float16",
+    "int8_float32",
+    "bfloat16",
+    "float16",
+    "int16",
+    "float32",
+];
+
+/// The precisions offered, named as the Tauri app names them (`computeDeviceOptions.ts`): in the
+/// order of [`COMPUTE_TYPE_ORDER`], "auto" as 「自動」, and the two ends saying which way they lean.
+/// A saved precision the device does not list stays in the list, marked as the current setting.
 fn build_compute_type_options(
     supported: &[String],
     current: &str,
 ) -> Vec<(String, String)> {
-    let mut options: Vec<(String, String)> = supported
+    let ordered: Vec<&str> =
+        COMPUTE_TYPE_ORDER.into_iter().filter(|id| supported.iter().any(|t| t == id)).collect();
+    let last = ordered.len().saturating_sub(1);
+    let mut options: Vec<(String, String)> = ordered
         .iter()
-        .map(|t| (t.clone(), t.clone()))
+        .enumerate()
+        .map(|(index, id)| {
+            let label = if index == 0 && *id == "auto" {
+                "自動".to_string()
+            } else if index == 1 {
+                format!("{id}（精度が悪く、処理は早い）")
+            } else if index == last {
+                format!("{id}（精度が良く、処理は遅い）")
+            } else {
+                (*id).to_string()
+            };
+            ((*id).to_string(), label)
+        })
         .collect();
     if options.is_empty() {
-        options.push(("auto".to_string(), "auto".to_string()));
+        options.push(("auto".to_string(), "自動".to_string()));
     }
     if !current.is_empty() && !options.iter().any(|(v, _)| v == current) {
         options.push((current.to_string(), format!("{current}（現在の設定）")));
@@ -1835,6 +1973,44 @@ fn format_config_value(key: &str, value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn devices_and_precisions_are_named_as_the_tauri_app_names_them() {
+        let device = |name: &str, kind: &str, index: u32, restart: bool| ComputeDevice {
+            device_name: name.to_string(),
+            device: kind.to_string(),
+            device_index: index,
+            restart_required: restart,
+            ..ComputeDevice::cpu()
+        };
+        let devices = [
+            device("cpu", "cpu", 0, false),
+            device("NVIDIA GPU (CUDA)", "cuda", 0, false),
+            device("NVIDIA GPU (CUDA)", "cuda", 1, true),
+        ];
+        let labels: Vec<String> = compute_device_options(&devices).into_iter().map(|(_, label)| label).collect();
+        // The processor is "CPU"; two devices of one name are numbered; a device that waits for
+        // a restart says so. Never the engine's own identifiers.
+        assert_eq!(labels, ["CPU", "NVIDIA GPU (CUDA):0", "NVIDIA GPU (CUDA):1（再起動後に使えます）"]);
+
+        let types = |list: &[&str], current: &str| -> Vec<(String, String)> {
+            build_compute_type_options(&list.iter().map(|t| (*t).to_string()).collect::<Vec<_>>(), current)
+        };
+        let pair = |id: &str, label: &str| (id.to_string(), label.to_string());
+        // From the smallest to the most precise, whatever order the device lists them in.
+        assert_eq!(
+            types(&["float32", "auto", "float16", "int8"], "auto"),
+            [
+                pair("auto", "自動"),
+                pair("int8", "int8（精度が悪く、処理は早い）"),
+                pair("float16", "float16"),
+                pair("float32", "float32（精度が良く、処理は遅い）"),
+            ]
+        );
+        assert_eq!(types(&[], ""), [pair("auto", "自動")]);
+        // A saved precision the device does not list is kept, marked.
+        assert_eq!(types(&["auto"], "int8"), [pair("auto", "自動"), pair("int8", "int8（現在の設定）")]);
+    }
     use crate::realtime::{MicDeviceOption, RealtimePhase, RealtimeSnapshot};
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
