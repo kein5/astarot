@@ -6,7 +6,7 @@
 //! keys stay in memory and the providers are not on any network.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use astarot_app::start_realtime_controller;
@@ -123,12 +123,45 @@ fn save(dir: &std::path::Path, mut settings: Value) {
     std::fs::write(dir.join("config.json"), settings.to_string()).expect("write config.json");
 }
 
+/// Holds the core's thread at the line of one endpoint, as a worker that is busy.
+#[derive(Default)]
+struct Gate {
+    held: Mutex<Option<&'static str>>,
+    released: Condvar,
+}
+
+impl Gate {
+    fn hold(&self, endpoint: &'static str) {
+        *self.held.lock().unwrap() = Some(endpoint);
+    }
+
+    fn release(&self) {
+        *self.held.lock().unwrap() = None;
+        self.released.notify_all();
+    }
+
+    /// Called with each line: waits while its endpoint is held, for [`TIMEOUT`] at most.
+    fn pass(&self, endpoint: &str) {
+        let held = self.held.lock().unwrap();
+        let _ = self
+            .released
+            .wait_timeout_while(held, TIMEOUT, |held| *held == Some(endpoint))
+            .unwrap();
+    }
+}
+
+fn saved(dir: &std::path::Path) -> Value {
+    let text = std::fs::read(dir.join("config.json")).expect("read config.json");
+    serde_json::from_slice(&text).expect("config.json is JSON")
+}
+
 /// A core started through a link alone, with every line and every wake kept.
 struct Run {
     link: Arc<CoreLink>,
     lines: Arc<Mutex<Vec<Value>>>,
     wakes: Arc<AtomicUsize>,
-    _dir: tempfile::TempDir,
+    gate: Arc<Gate>,
+    dir: tempfile::TempDir,
 }
 
 impl Run {
@@ -140,10 +173,14 @@ impl Run {
         options.services = services();
         let lines = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&lines);
+        let gate = Arc::new(Gate::default());
+        let passed = Arc::clone(&gate);
         let hooks = Hooks {
             line: Some(Arc::new(move |raw: &str| {
-                let line = serde_json::from_str(raw).expect("every line is JSON");
+                let line: Value = serde_json::from_str(raw).expect("every line is JSON");
+                let endpoint = line["endpoint"].as_str().unwrap_or_default().to_owned();
                 kept.lock().unwrap().push(line);
+                passed.pass(&endpoint);
             })),
             exit: None,
         };
@@ -157,8 +194,14 @@ impl Run {
             link,
             lines,
             wakes,
-            _dir: dir,
+            gate,
+            dir,
         }
+    }
+
+    /// `config.json` as it is on the disk now.
+    fn saved(&self) -> Value {
+        saved(self.dir.path())
     }
 
     /// Waits until the start-up has ended and everything it queued has been answered.
@@ -258,6 +301,88 @@ fn a_setting_written_reaches_a_screen_as_a_numbered_change_of_its_slice() {
     assert!(read.generation > reply.generation);
     assert!(!watch.poll(link).touches(Changed::APPEARANCE));
 
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn a_screen_may_call_the_link_while_it_reads_the_slices() {
+    let run = Run::start(json!({ "UI_SCALING": 110 }));
+    run.ready();
+    let link = &run.link;
+    // An endpoint the core answers at once is heard by the link on this thread, inside the read.
+    let (scaling, stopped, generation) = link.with_slices(|slices| {
+        let stopped = link.request(&endpoint::run("stop_voice"), None);
+        (slices.appearance.ui_scaling, stopped, link.generation())
+    });
+    assert_eq!(scaling, 110);
+    assert!(generation > 0);
+    assert!(!link.is_pending(stopped));
+    assert!(run.reply(stopped).outcome.is_ok());
+    assert!(link.shutdown(TIMEOUT));
+}
+
+/// A settings page as the module's example draws it, one frame at a time.
+struct Page {
+    watch: Watch,
+    scaling: RequestSlot,
+    shown: Value,
+    error: Option<String>,
+}
+
+fn frame(page: &mut Page, link: &CoreLink, chosen: Option<Value>) {
+    let changed = page.watch.poll(link);
+    if let Some(size) = chosen {
+        page.scaling.send(link, &endpoint::set_data("ui_scaling"), Some(&size));
+        page.shown = size;
+    }
+    if let Some(reply) = page.scaling.poll(link) {
+        page.error = reply.outcome.err().map(|error| error.to_string());
+    }
+    if page.scaling.reads_again(changed.touches(Changed::APPEARANCE)) {
+        page.shown = json!(link.with_slices(|slices| slices.appearance.ui_scaling));
+    }
+}
+
+#[test]
+fn a_control_ends_on_the_cores_value_after_a_change_it_passed_over_while_pending() {
+    let run = Run::start(json!({ "UI_SCALING": 100 }));
+    run.ready();
+    let link = &run.link;
+    let mut page = Page { watch: Watch::new(), scaling: RequestSlot::new(), shown: Value::Null, error: None };
+    frame(&mut page, link, None);
+    assert_eq!(page.shown, json!(100), "the first frame reads what the page shows");
+
+    // Another writer changes the setting, and in the frame that hears of it the user chooses a
+    // size the core refuses: the frame keeps the choice and passes over the change.
+    assert_eq!(run.reply(link.request(&endpoint::set_data("ui_scaling"), Some(&json!(150)))).outcome, Ok(json!(150)));
+    frame(&mut page, link, Some(json!("large")));
+    eventually(
+        "the choice is answered",
+        || {
+            frame(&mut page, link, None);
+            !page.scaling.is_pending()
+        },
+        || format!("lines: {:?}", run.endpoints()),
+    );
+    let refusal = format!("{}: UI scaling must be a number", UiErrorCode::GeneralException.as_str());
+    assert_eq!(page.error.as_deref(), Some(refusal.as_str()));
+    assert_eq!(page.shown, json!(150), "the other writer's value, not the choice the core refused");
+
+    // A choice the core takes, and another writer's value right after it.
+    frame(&mut page, link, Some(json!(120)));
+    let other = link.request(&endpoint::set_data("ui_scaling"), Some(&json!(160)));
+    eventually(
+        "both are answered",
+        || {
+            frame(&mut page, link, None);
+            !page.scaling.is_pending() && !link.is_pending(other)
+        },
+        || format!("lines: {:?}", run.endpoints()),
+    );
+    frame(&mut page, link, None);
+    assert_eq!(page.error, None);
+    assert_eq!(page.shown, json!(160));
+    assert_eq!(link.slices().appearance.ui_scaling, 160);
     assert!(link.shutdown(TIMEOUT));
 }
 
@@ -373,7 +498,83 @@ fn the_answer_to_an_earlier_choice_does_not_come_after_a_later_one() {
     assert!(link.shutdown(TIMEOUT));
 }
 
+#[test]
+fn a_slot_is_answered_only_by_the_link_its_request_was_sent_to() {
+    let first = Run::start(json!({ "UI_LANGUAGE": "ja" }));
+    let second = Run::start(json!({}));
+    first.ready();
+    second.ready();
+    let mut slot = RequestSlot::new();
+    let sent = slot.send(&first.link, &endpoint::get_data("ui_language"), None);
+    let other = second.link.request(&endpoint::get_data("ui_language"), None);
+    assert_eq!(sent, other, "each link numbers its requests from one");
+    eventually(
+        "both are answered",
+        || !first.link.is_pending(sent) && !second.link.is_pending(other),
+        String::new,
+    );
+
+    // The other link holds an answer under the same number: it is not the slot's.
+    assert_eq!(slot.poll(&second.link), None);
+    assert!(slot.is_pending());
+    assert_eq!(second.link.take_reply(other).map(|reply| reply.outcome), Some(Ok(json!("en"))));
+    assert_eq!(slot.poll(&first.link).map(|reply| reply.outcome), Some(Ok(json!("ja"))));
+    assert!(!slot.is_pending());
+
+    // A slot that goes on to another link gives up its request on the link it was sent to.
+    let left = slot.send(&first.link, &endpoint::get_data("ui_scaling"), None);
+    let kept = second.link.request(&endpoint::get_data("ui_scaling"), None);
+    let moved = slot.send(&second.link, &endpoint::get_data("ui_scaling"), None);
+    assert!(!first.link.is_pending(left));
+    assert!(first.link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(first.link.take_reply(left), None);
+    let mut reply = None;
+    eventually(
+        "the slot's request is answered",
+        || {
+            reply = slot.poll(&second.link);
+            reply.is_some()
+        },
+        String::new,
+    );
+    assert_eq!(reply.expect("answered").id, moved);
+    assert!(second.link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert!(second.link.take_reply(kept).is_some(), "the link's other requests are left alone");
+    assert!(first.link.shutdown(TIMEOUT));
+    assert!(second.link.shutdown(TIMEOUT));
+}
+
 // ------------------------------------------------------------------------- the end
+
+#[test]
+fn stopping_holds_the_caller_no_longer_than_its_limit_and_loses_no_setting() {
+    let run = Run::start(json!({ "UI_SCALING": 100 }));
+    run.ready();
+    let link = &run.link;
+    // A setting written a moment ago: its save is still to come.
+    link.backend().core().config().set("UI_SCALING", json!(170)).expect("a size the settings allow");
+    // A worker of the core is busy with a request and does not come back.
+    let answers = || run.endpoints().iter().filter(|endpoint| *endpoint == "/get/data/ui_language").count();
+    let before = answers();
+    run.gate.hold("/get/data/ui_language");
+    let busy = link.request(&endpoint::get_data("ui_language"), None);
+    eventually("the worker is busy", || answers() > before, String::new);
+
+    let limit = Duration::from_millis(300);
+    let began = Instant::now();
+    assert!(!link.shutdown(limit), "the core cannot have stopped while its worker is held");
+    let took = began.elapsed();
+    // The core waits two seconds for its workers before it goes on.
+    assert!(took < Duration::from_millis(1500), "the caller was held for {took:?}");
+    assert_eq!(link.exit_code(), None, "the stop goes on");
+    assert_eq!(run.saved()["UI_SCALING"], json!(170), "saved before the caller was let go");
+
+    run.gate.release();
+    eventually("the link hears the end", || link.exit_code().is_some(), String::new);
+    assert!(link.take_reply(busy).is_some());
+    assert!(link.shutdown(TIMEOUT));
+    assert!(!link.is_ready());
+}
 
 #[test]
 fn the_runs_end_answers_every_request_and_leaves_nothing_waiting() {

@@ -24,16 +24,22 @@
 //!   matching of request ids `RealtimeController` does for its stop and its caption switch, for
 //!   any endpoint.
 //! - While a control's slot is pending, the screen keeps what the user chose and does not read the
-//!   setting again; it shows the reply when it comes. A [`Reply`] carries the generation of its
-//!   line, for a screen that compares it with what it read.
+//!   setting again. The slot remembers a change it passed over meanwhile
+//!   ([`RequestSlot::reads_again`]) and asks for the read in the frame its answer is taken, so the
+//!   control ends on the core's latest value: after a refusal, and after another writer's change.
+//!   A [`Reply`] carries the generation of its line, for a screen that compares it with what it
+//!   read.
+//! - A slot's request belongs to the link it was sent to. Another link does not answer it
+//!   ([`RequestSlot::poll`]), though both number their requests from one.
+//! - Once the run has ended the link is not ready, whatever the core says after its end.
 //!
 //! # Threads and locks
 //!
 //! The core calls the link on its own threads, one line at a time, while it holds the order of its
 //! lines. The link keeps everything under one lock, which it holds for a short time only and never
-//! across a call into the core or a wake. A caller may therefore send from any thread, also while
-//! it holds a lock of its own that its line handler takes (as `RealtimeController` does for the
-//! endpoints that are queued).
+//! across a call into the core, a wake or a caller's closure. A caller may therefore send from any
+//! thread, also from inside [`CoreLink::with_slices`] and while it holds a lock of its own that its
+//! line handler takes (as `RealtimeController` does for the endpoints that are queued).
 //!
 //! # A settings page, in a few lines
 //!
@@ -50,20 +56,20 @@
 //! }
 //!
 //! fn frame(page: &mut Page, link: &CoreLink, chosen: Option<i64>) {
+//!     // Once a frame, for everything the page shows.
+//!     let changed = page.watch.poll(link);
 //!     // The user moved the control: send it, and keep showing what they chose.
 //!     if let Some(percent) = chosen {
 //!         page.shown = percent;
 //!         page.scaling.send(link, &endpoint::set_data("ui_scaling"), Some(&json!(percent)));
 //!     }
-//!     // The answer to the latest choice only.
+//!     // The answer to the latest choice only. A refusal leaves the setting as it was.
 //!     if let Some(reply) = page.scaling.poll(link) {
-//!         match reply.outcome {
-//!             Ok(value) => page.shown = value.as_i64().unwrap_or(page.shown),
-//!             Err(error) => page.error = Some(error.to_string()),
-//!         }
+//!         page.error = reply.outcome.err().map(|error| error.to_string());
 //!     }
-//!     // Something else changed the setting: read it again, unless an answer is on its way.
-//!     if page.watch.poll(link).touches(Changed::APPEARANCE) && !page.scaling.is_pending() {
+//!     // After the slot's `poll`: the setting is read when it changed, but not over a choice whose
+//!     // answer is on its way. The slot asks for that read in the frame the answer is taken.
+//!     if page.scaling.reads_again(changed.touches(Changed::APPEARANCE)) {
 //!         page.shown = link.with_slices(|slices| slices.appearance.ui_scaling);
 //!     }
 //! }
@@ -71,8 +77,8 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::{Duration, Instant};
 
 use astarot_core::ui_snapshot::{Changed, Slices, UiChange, UiLine, UiSnapshot};
 use astarot_core::{Backend, Options, Sink};
@@ -243,7 +249,9 @@ pub struct Hooks {
 struct State {
     /// The generation of the last change taken.
     generation: u64,
-    slices: Slices,
+    /// Shared, so a reader takes them out of the lock without copying them. Not ready once the
+    /// run has ended.
+    slices: Arc<Slices>,
     /// The generation each of [`SLICES`] last changed at.
     changed_at: [u64; SLICES.len()],
     next_request: u64,
@@ -312,7 +320,7 @@ impl Shared {
         Self {
             state: Mutex::new(State {
                 generation: first_generation,
-                slices: Slices::default(),
+                slices: Arc::default(),
                 changed_at: [first_generation; SLICES.len()],
                 next_request: 1,
                 pending: HashMap::new(),
@@ -344,18 +352,33 @@ impl Shared {
                 .as_ref()
                 .and_then(|line| line.endpoint.as_deref())
                 .is_some_and(|endpoint| endpoint.starts_with("/get/"));
-            let typed = change.slices.changed_from(&state.slices);
+            // The core's start-up may say "ready" after the run's end was heard, when the two cross.
+            // A run that ended stays not ready here, and that is no change of the status.
+            let ended = state.exit_code.is_some();
+            let not_ready;
+            let slices = if ended && change.slices.status.ready {
+                not_ready = Slices {
+                    status: Default::default(),
+                    ..change.slices.clone()
+                };
+                &not_ready
+            } else {
+                &change.slices
+            };
+            let typed = slices.changed_from(&state.slices);
             let heard = change.changed | typed;
             let mut changed = Changed::NOTHING;
             for (index, slice) in SLICES.iter().enumerate() {
-                if heard.contains(*slice) && !(read && *slice == Changed::SETTINGS) {
+                let kept = (read && *slice == Changed::SETTINGS)
+                    || (ended && *slice == Changed::STATUS);
+                if heard.contains(*slice) && !kept {
                     state.changed_at[index] = change.generation;
                     changed |= *slice;
                 }
             }
             state.generation = change.generation;
             if !typed.is_empty() {
-                state.slices = change.slices.clone();
+                state.slices = Arc::new(slices.clone());
             }
             let answered = change
                 .line
@@ -378,7 +401,17 @@ impl Shared {
             return;
         }
         state.generation = snapshot.generation;
-        state.slices = snapshot.slices.clone();
+        let mut slices = snapshot.slices.clone();
+        if state.exit_code.is_some() {
+            slices.status.ready = false;
+        }
+        state.slices = Arc::new(slices);
+    }
+
+    /// Whether the start-up has ended and the run has not.
+    fn is_ready(&self) -> bool {
+        let state = self.lock();
+        state.exit_code.is_none() && state.slices.status.ready
     }
 
     /// The run ended: every request still pending is answered with that.
@@ -386,6 +419,10 @@ impl Shared {
         let waker = {
             let mut state = self.lock();
             state.exit_code = Some(exit_code);
+            // The core says "not ready" before it tells of the end; made sure of here.
+            if state.slices.status.ready {
+                Arc::make_mut(&mut state.slices).status.ready = false;
+            }
             let generation = state.generation;
             let pending: Vec<_> = state.pending.drain().collect();
             for (id, endpoint) in pending {
@@ -519,17 +556,20 @@ impl CoreLink {
 
     /// The typed slices now.
     pub fn slices(&self) -> Slices {
-        self.shared.lock().slices.clone()
+        self.with_slices(Slices::clone)
     }
 
-    /// Reads the typed slices now without copying them. `read` must not call the link.
+    /// Reads the typed slices now without copying them. `read` runs with no lock of the link
+    /// held, so it may call the link and the core; a change heard meanwhile shows in the next read.
     pub fn with_slices<T>(&self, read: impl FnOnce(&Slices) -> T) -> T {
-        read(&self.shared.lock().slices)
+        let slices = Arc::clone(&self.shared.lock().slices);
+        read(&slices)
     }
 
-    /// Whether the core's start-up has ended and its run has not.
+    /// Whether the core's start-up has ended and its run has not. False from the moment
+    /// [`CoreLink::exit_code`] is known, also when the core's start-up says "ready" after it.
     pub fn is_ready(&self) -> bool {
-        self.shared.lock().slices.status.ready
+        self.shared.is_ready()
     }
 
     /// Which slices changed after `generation`. An answer to a read (`/get/…`) is not a change of
@@ -598,11 +638,43 @@ impl CoreLink {
         state.done.remove(&id);
     }
 
-    /// Stops the run and waits up to `limit` until the core has stopped what it ran and saved the
-    /// settings ([`Backend::kill_and_wait`]). Every pending request is answered with
-    /// [`CoreError::RunEnded`].
+    /// Stops the run and waits up to `limit`, counted from this call, until the core has stopped
+    /// what it ran, saved the settings, written its log and told of its end. Every pending request
+    /// is then answered with [`CoreError::RunEnded`].
+    ///
+    /// The stop runs on a thread of its own ([`Backend::kill_and_wait`] waits for the core's
+    /// workers before it starts to count), so the caller is held for `limit` at most, besides one
+    /// write of the settings file: the settings as they are now are saved first, on the calling
+    /// thread, so a limit that runs out loses none of them when the process ends right after.
+    ///
+    /// False when the limit ran out. The stop goes on then, and [`CoreLink::exit_code`] tells of
+    /// its end.
     pub fn shutdown(&self, limit: Duration) -> bool {
-        self.backend.kill_and_wait(limit)
+        let deadline = Instant::now() + limit;
+        let left = move || deadline.saturating_duration_since(Instant::now());
+        // Not once the run has ended: another run may hold the settings folder by then.
+        if self.exit_code().is_none() {
+            self.backend.core().config().save_now();
+        }
+        let backend = self.backend.clone();
+        let (done, stopped) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("core_link_stop".into())
+            .spawn(move || {
+                let stopped = backend.kill_and_wait(limit);
+                // A stop already under way on another thread is not over until the end is told.
+                let ended = backend.wait(left()).is_some();
+                let _ = done.send(stopped && ended);
+            });
+        match spawned {
+            Ok(_) => stopped.recv_timeout(left()).unwrap_or(false),
+            Err(_) => self.backend.kill_and_wait(left()),
+        }
+    }
+
+    /// Whether `shared` is this link's own half.
+    fn is(&self, shared: &Weak<Shared>) -> bool {
+        std::ptr::eq(Weak::as_ptr(shared), Arc::as_ptr(&self.shared))
     }
 }
 
@@ -638,7 +710,11 @@ impl Watch {
 /// One control's requests: only the answer to the latest one is given.
 #[derive(Clone, Debug, Default)]
 pub struct RequestSlot {
-    latest: Option<RequestId>,
+    /// The latest request and the link it was sent to: every link numbers its requests from one.
+    latest: Option<(Weak<Shared>, RequestId)>,
+    /// The control may not show the core's value: it passed over a change while its request was
+    /// pending, or its request was answered or given up.
+    stale: bool,
 }
 
 impl RequestSlot {
@@ -646,18 +722,24 @@ impl RequestSlot {
         Self::default()
     }
 
-    /// Sends a request and gives up the one sent before, answered or not.
+    /// Sends a request and gives up the one sent before, answered or not, on the link it went to.
     pub fn send(&mut self, link: &CoreLink, endpoint: &str, data: Option<&Value>) -> RequestId {
-        self.cancel(link);
+        self.cancel();
         let id = link.request(endpoint, data);
-        self.latest = Some(id);
+        self.latest = Some((Arc::downgrade(&link.shared), id));
         id
     }
 
-    /// The answer to the latest request, once.
+    /// The answer to the latest request, once. `None` from a link other than the one the request
+    /// was sent to: that link's own requests are left as they are, and the slot stays pending.
     pub fn poll(&mut self, link: &CoreLink) -> Option<Reply> {
-        let reply = link.take_reply(self.latest?)?;
+        let (origin, id) = self.latest.as_ref()?;
+        if !link.is(origin) {
+            return None;
+        }
+        let reply = link.take_reply(*id)?;
         self.latest = None;
+        self.stale = true;
         Some(reply)
     }
 
@@ -666,10 +748,31 @@ impl RequestSlot {
         self.latest.is_some()
     }
 
-    /// Gives up the latest request.
-    pub fn cancel(&mut self, link: &CoreLink) {
-        if let Some(id) = self.latest.take() {
-            link.forget(id);
+    /// Whether the control is to read its setting from the core's state in this frame. `changed`
+    /// says whether the setting changed since the last frame (a [`Watch`] tells). Call it once a
+    /// frame, after [`RequestSlot::poll`].
+    ///
+    /// Never while a request is pending: the control keeps what the user chose, and the change is
+    /// remembered. Once in the frame the answer was taken or the request given up, changed or not:
+    /// the core may have refused the choice, or another writer's value may have come meanwhile.
+    pub fn reads_again(&mut self, changed: bool) -> bool {
+        if self.latest.is_some() {
+            self.stale |= changed;
+            return false;
+        }
+        std::mem::take(&mut self.stale) || changed
+    }
+
+    /// Gives up the latest request, on the link it was sent to.
+    pub fn cancel(&mut self) {
+        let Some((origin, id)) = self.latest.take() else {
+            return;
+        };
+        self.stale = true;
+        if let Some(shared) = origin.upgrade() {
+            let mut state = shared.lock();
+            state.pending.remove(&id);
+            state.done.remove(&id);
         }
     }
 }
@@ -954,6 +1057,60 @@ mod tests {
             2,
             "one wake for each answer, none for the line passing by"
         );
+    }
+
+    #[test]
+    fn a_run_that_ended_is_not_ready_whatever_the_core_says_after_it() {
+        let (shared, wakes) = counted(0);
+        let mut ready = Slices::default();
+        ready.status.ready = true;
+        // The run ends while its start-up is about to say "ready": the end is heard first.
+        shared.ended(-1);
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        shared.observe(&change(1, Changed::STATUS, &ready, None));
+        assert!(!shared.is_ready());
+        assert!(!shared.lock().slices.status.ready);
+        assert!(shared.lock().changed_since(0).is_empty(), "no change of the status");
+        assert_eq!(wakes.load(Ordering::SeqCst), 1, "nothing to draw again");
+        // What the start-up sends after it changes its own slice only.
+        ready.appearance.language = "ja".into();
+        let told = line(200, "/run/selected_mic_device", json!("Mic"), None);
+        shared.observe(&change(2, Changed::APPEARANCE | Changed::SETTINGS, &ready, Some(told)));
+        assert_eq!(shared.lock().changed_since(0), Changed::APPEARANCE | Changed::SETTINGS);
+        assert_eq!(shared.lock().slices.appearance.language, "ja");
+        assert!(!shared.is_ready());
+
+        // In the usual order the end takes the readiness away with it.
+        let (shared, _) = counted(0);
+        shared.observe(&change(1, Changed::STATUS, &ready, None));
+        assert!(shared.is_ready());
+        shared.ended(0);
+        assert!(!shared.is_ready());
+        assert!(!shared.lock().slices.status.ready);
+    }
+
+    #[test]
+    fn a_control_reads_again_only_once_its_request_is_no_longer_pending() {
+        let mut slot = RequestSlot::new();
+        assert!(!slot.reads_again(false));
+        assert!(slot.reads_again(true), "nothing pending: a change is read at once");
+        assert!(!slot.reads_again(false));
+
+        // A change passed over while the request is pending is read once the answer is taken.
+        let shared = Arc::new(Shared::new(0));
+        let (id, _) = shared.begin("/set/data/ui_scaling");
+        slot.latest = Some((Arc::downgrade(&shared), id));
+        assert!(!slot.reads_again(true));
+        assert!(!slot.reads_again(false));
+        slot.cancel();
+        assert!(shared.lock().pending.is_empty(), "given up on the link it was sent to");
+        assert!(slot.reads_again(false), "the choice shown was given up");
+        assert!(!slot.reads_again(false), "once");
+
+        // A request given up after its link is gone leaves the slot free.
+        slot.latest = Some((Weak::new(), id));
+        slot.cancel();
+        assert!(!slot.is_pending());
     }
 
     #[test]
