@@ -6,6 +6,7 @@
 //! minimal OS reduced-motion probe.
 
 pub mod accessibility;
+pub mod app_commands;
 pub mod dialog;
 pub mod hotkey;
 pub mod noop;
@@ -16,6 +17,7 @@ pub mod window_chrome;
 use std::sync::Arc;
 
 pub use accessibility::{AccessibilityService, OsAccessibility};
+pub use app_commands::{AppCommand, AppCommands, AppWaker};
 pub use dialog::{
     DialogKey, DialogOutcome, DialogRequestError, DialogService, FileFilter, MAIN_WINDOW_SCOPE,
     PickKind, PickRequest, QueuedDialogs,
@@ -38,6 +40,9 @@ pub struct Platform {
     pub accessibility: Arc<dyn AccessibilityService>,
     /// Window work for a title bar the app draws itself; a no-op until the host sets one.
     pub chrome: Arc<dyn WindowChrome>,
+    /// What the OS side asks of the running app (a second launch, the tray, a hotkey), for the
+    /// UI thread to carry out.
+    pub commands: Arc<AppCommands>,
 }
 
 impl Platform {
@@ -51,6 +56,7 @@ impl Platform {
             updater: Arc::new(NoopUpdater::new(current_version)),
             accessibility: Arc::new(OsAccessibility),
             chrome: Arc::new(NoopWindowChrome),
+            commands: Arc::new(AppCommands::new()),
         }
     }
 
@@ -63,6 +69,7 @@ impl Platform {
             updater: Arc::new(NoopUpdater::new(current_version)),
             accessibility: Arc::new(StaticAccessibility::new(reduced_motion)),
             chrome: Arc::new(NoopWindowChrome),
+            commands: Arc::new(AppCommands::new()),
         }
     }
 }
