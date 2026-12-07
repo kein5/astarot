@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use astarot_app::restart::Relaunch;
 use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
@@ -38,7 +39,7 @@ fn main() -> Result<(), cpui::Error> {
 
     // Match `src-tauri`'s single-instance guard before opening `config.json` so two launches
     // (or `astarot-app` alongside `src-tauri`) cannot race and overwrite the same profile.
-    let _instance_guard = if single_instance_enabled(
+    let instance_guard = if single_instance_enabled(
         cfg!(debug_assertions),
         astarot_app_identity::env::CONFIG_DIR.value_os().as_deref(),
     ) {
@@ -92,7 +93,7 @@ fn main() -> Result<(), cpui::Error> {
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
     let config = realtime.config();
     let mut platform = Platform::detect(version);
-    platform.commands = commands;
+    platform.commands = Arc::clone(&commands);
     if CUSTOM_TITLE_BAR {
         platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE);
     }
@@ -114,5 +115,20 @@ fn main() -> Result<(), cpui::Error> {
     // The causes still waiting to be written, before the process ends.
     startup_log::flush(std::time::Duration::from_secs(1));
     startup_log::line("ASTAROT event loop ended");
+    // A restart is a quit followed by a new process. The single-instance lock goes first, so
+    // that the new process is not taken for a second copy.
+    drop(instance_guard);
+    if run_result.is_ok() && commands.restart_marked() {
+        startup_log::line("ASTAROT restarts: a setting applies from the next start");
+        if let Err(error) = Relaunch::for_this_process().and_then(|relaunch| relaunch.start()) {
+            let cause = DiagnosticCause::new("app.restart", "start");
+            let cause = match error.raw_os_error() {
+                Some(code) => cause.with(Detail::OsError(code)),
+                None => cause,
+            };
+            startup_log::report("restart_failed", &cause);
+            startup_log::flush(std::time::Duration::from_secs(1));
+        }
+    }
     run_result
 }

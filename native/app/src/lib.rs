@@ -4,6 +4,7 @@
 //! `astarot-core`'s settings store directly in-process, configures Segal for CPUI with explicit
 //! Japanese fonts via [`cpui::Options::fonts`], and builds the main window options.
 
+pub mod restart;
 pub mod single_instance;
 pub mod startup_log;
 pub mod window_chrome;
