@@ -407,7 +407,7 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
     assert!(app.snapshot().last_error.is_some());
 
     let write_err = format_save_failure_message("permission_denied");
-    assert!(write_err.contains("自動再試行"));
+    assert!(write_err.contains("自動で再試行"));
     assert!(format_save_failure_message("load_failed").contains("再起動"));
     assert_eq!(app.save_now(), SaveOutcome::LoadBlocked);
     assert_eq!(app.snapshot().save_count, 0);
@@ -771,7 +771,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     };
     let mut selects = named(Role::ComboBox);
     selects.sort();
-    assert_eq!(selects, ["UI フォント（差し替え可能）", "翻訳演算デバイス", "計算精度"]);
+    assert_eq!(selects, ["UI フォント", "翻訳演算デバイス", "計算精度"]);
     assert_eq!(named(Role::TextInput), ["翻訳への追加指示"]);
 
     let (_, slider) = nodes.iter().find(|(_, n)| n.role() == Role::Slider).expect("the UI size slider");
@@ -868,12 +868,12 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 16);
 
     let hidden_descriptions = [
-        "既存コアの設定をプロセス内で直接読み書きします",
-        "LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）",
-        "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）",
-        "選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）",
-        "日本語優先フォント（FONT_FAMILY）",
-        "文字と余白の倍率（UI_SCALING: 40〜200%）",
+        "このページの変更はすぐに保存されます",
+        "LLM で翻訳するときに添える指示",
+        "翻訳の計算に使うデバイス",
+        "選んだデバイスで使える計算精度",
+        "画面の文字に使うフォント",
+        "文字と余白の倍率（40〜200%）",
     ];
     let nodes = ctx.accessibility().nodes;
     for desc in hidden_descriptions {
@@ -923,21 +923,21 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 20);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("既存コアの設定をプロセス内で直接読み書きします"),
+        Some("このページの変更はすぐに保存されます"),
         "focusing section_header info mark must reveal subtitle tooltip"
     );
     ctx.input.push_key(Key::Tab);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 24);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）"),
+        Some("LLM で翻訳するときに添える指示"),
         "focusing text input must reveal row description tooltip"
     );
     ctx.input.push_key(Key::Tab);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 28);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）"),
+        Some("翻訳の計算に使うデバイス"),
         "focusing compute-device Select must reveal row description tooltip"
     );
 
@@ -962,7 +962,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 260);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）")
+        Some("翻訳の計算に使うデバイス")
     );
     maybe_dump_ppm("tooltip_01_hover_compute_device", &target);
 
@@ -972,7 +972,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 292);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("既存コアの設定をプロセス内で直接読み書きします")
+        Some("このページの変更はすぐに保存されます")
     );
 
     config.close();
