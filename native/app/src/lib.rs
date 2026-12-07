@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use astarot_core::Options as CoreOptions;
 use astarot_core::config::bootstrap::BUILT_IN_GEOMETRY;
+use astarot_core::config::schema::FONT_FAMILY_DEFAULT;
 use astarot_core::config::secrets::{MemoryStore, SECRET_SETTINGS};
 use astarot_core::config::{Config, Environment, Platform as CorePlatform};
 use astarot_core::controller::translation::Translated;
@@ -223,7 +224,9 @@ pub fn build_window_options(
     font_strategy: FontStrategy,
 ) -> (Options, SegalTheme, FontConfig) {
     let appearance = config.appearance();
-    let font_config = FontConfig::from_user_family(&appearance.font_family).with_strategy(font_strategy);
+    // A saved font that is still the core's default is no choice: the packaged font goes first.
+    let font_config =
+        FontConfig::from_saved_family(&appearance.font_family, FONT_FAMILY_DEFAULT).with_strategy(font_strategy);
     let theme = astarot_ui::settings::theme_from_config(config, platform.accessibility.prefers_reduced_motion());
     let cpui_theme = theme.to_cpui_theme();
 
@@ -290,6 +293,36 @@ mod tests {
         );
         assert_eq!(font_config.user_family.as_deref(), Some("BIZ UDGothic"));
 
+        config.close();
+    }
+
+    #[test]
+    fn window_draws_with_the_packaged_font_until_the_user_chooses_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let folders = AppFolders {
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+        };
+        let config = open_config(build_environment(&folders, "0.8.0-cpui"), true);
+        let platform = Platform::noop("0.8.0-cpui", true);
+        let packaged = || FontStrategy::FontFile {
+            path: dir.path().join("fonts").join("NotoSansJP[wght].ttf"),
+            fallback_os: true,
+        };
+        let first_font = |options: &Options| format!("{:?}", options.fonts.ui.first()).to_ascii_lowercase();
+
+        // A new profile holds the core's default family, which nobody chose.
+        assert_eq!(config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT);
+        let (options, _, font_config) = build_window_options(&config, &platform, packaged());
+        assert_eq!(font_config.user_family, None);
+        assert!(first_font(&options).contains("notosansjp[wght].ttf"), "{}", first_font(&options));
+
+        // A family the user chose comes before the packaged font.
+        config.write(keys::FONT_FAMILY, "BIZ UDGothic".to_string()).expect("write font");
+        let (options, _, font_config) = build_window_options(&config, &platform, packaged());
+        assert_eq!(font_config.user_family.as_deref(), Some("BIZ UDGothic"));
+        assert!(first_font(&options).contains("biz"), "{}", first_font(&options));
         config.close();
     }
 

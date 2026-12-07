@@ -801,6 +801,46 @@ fn settings_screen_shows_the_developer_tools_only_when_asked() {
     assert!(has(&texts, "設定を読み込みました"));
 }
 
+/// A saved font that is still the core's default is no choice of the user's: the app's packaged
+/// font is drawn first and is what the select shows, and nothing is written for it.
+#[test]
+fn a_font_never_chosen_gives_way_to_the_packaged_font() {
+    use astarot_core::config::schema::FONT_FAMILY_DEFAULT;
+
+    let packaged = FontStrategy::FontFile {
+        path: Path::new("fonts").join("NotoSansJP[wght].ttf"),
+        fallback_os: true,
+    };
+    let open = |saved: Option<&str>| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_temp_config(dir.path());
+        if let Some(saved) = saved {
+            config.write(keys::FONT_FAMILY, saved.to_string()).expect("font");
+        }
+        let font_config = FontConfig::from_saved_family(&config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT)
+            .with_strategy(packaged.clone());
+        let app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        (dir, config, app)
+    };
+
+    // A new profile: the setting holds the core's default.
+    let (_dir, config, app) = open(None);
+    assert_eq!(config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT);
+    assert_eq!(app.snapshot().font_family, "", "shown as not chosen");
+    let options = app.font_options();
+    assert_eq!(options[0], (String::new(), "同梱（Noto Sans JP）".to_string()));
+    assert!(options.iter().all(|(saved, _)| saved != FONT_FAMILY_DEFAULT), "a font that cannot be picked is not offered");
+    assert_eq!(config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT, "reading the setting writes nothing");
+    config.close();
+
+    // A font the user chose stays chosen.
+    let (_dir, config, app) = open(Some("Meiryo"));
+    assert_eq!(app.snapshot().font_family, "Meiryo");
+    assert!(app.font_options().iter().any(|(saved, _)| saved == "Meiryo"));
+    config.close();
+}
 #[test]
 fn settings_screen_moves_inline_descriptions_to_tooltips() {
     use cpui::accesskit::Role;
