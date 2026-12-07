@@ -9,6 +9,7 @@ pub mod accessibility;
 pub mod app_commands;
 pub mod dialog;
 pub mod hotkey;
+pub mod hotkey_x11;
 pub mod noop;
 pub mod opener;
 pub mod tray;

@@ -15,5 +15,9 @@ astarot-app-identity = { path = "../app-identity" }
 glob = { workspace = true }
 serde_json = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Global hotkeys on X11: key grabs on the root window.
+x11rb = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
