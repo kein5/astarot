@@ -184,8 +184,8 @@ mod linux {
             let spawned = std::thread::Builder::new()
                 .name("astarot-motion-setting".to_string())
                 .spawn(move || {
-                    // Ends without a session bus or a portal, and when the bus disconnects. The
-                    // last answer stays.
+                    // Ends without a session bus, and when the bus disconnects. The last answer
+                    // stays. Without a portal it waits for one to tell of a change.
                     let _ = zbus::block_on(follow(first_read));
                 });
             if spawned.is_ok() {
@@ -216,7 +216,13 @@ mod linux {
         loop {
             // Until a read during which no motion setting changed.
             loop {
-                let (settings, changed) = read(&connection, &mut changes).await?;
+                let Ok((settings, changed)) = read(&connection, &mut changes).await else {
+                    // The read failed (the portal restarts, an answer that cannot be read): the
+                    // last answer stays, and the next change reads again. The first call no
+                    // longer waits. Without a bus the changes end, and so does this.
+                    first_read = None;
+                    break;
+                };
                 REDUCED.store(settings.reduced(), Ordering::Relaxed);
                 if let Some(first_read) = first_read.take() {
                     let _ = first_read.send(());
