@@ -20,6 +20,7 @@ members = [
     "native/browser-core-bridge",
     "native/core",
     "native/error-codes",
+    "native/i18n",
     "native/llama-server",
     "native/model-catalog",
     "native/net-transport",

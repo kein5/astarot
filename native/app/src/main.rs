@@ -21,7 +21,7 @@ use astarot_app::update::AppUpdater;
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
-    startup_log, MAIN_WINDOW_TITLE, build_environment, build_window_options,
+    startup_log, MAIN_WINDOW_TITLE, build_environment, build_window_options, install_ui_language,
     resolve_font_strategy, start_realtime_controller,
 };
 use astarot_error_codes::{Detail, DiagnosticCause};
@@ -123,6 +123,7 @@ fn main() -> Result<(), cpui::Error> {
     );
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
     let config = realtime.config();
+    install_ui_language(&config);
     let mut platform = Platform::detect(version);
     platform.commands = Arc::clone(&commands);
     if CUSTOM_TITLE_BAR {
