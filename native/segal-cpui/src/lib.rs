@@ -15,6 +15,8 @@
 //! 4. [`title_bar`] draws the title bar and border of a window without the system's decorations.
 //! 5. [`themes`] derives the palette of a theme from its two colors: the presets and the user's
 //!    own, as the shipping UI does.
+//! 6. [`widgets`] gives CPUI's tabs, sidebar, combobox, dialogs, toasts and progress bar Segal's
+//!    colors and sizes, each through a theme scoped to that widget.
 
 mod color;
 pub mod components;
@@ -22,6 +24,7 @@ pub mod fonts;
 pub mod themes;
 pub mod title_bar;
 pub mod tokens;
+pub mod widgets;
 
 pub use components::{
     NARROW_BREAKPOINT, ReadoutTone, section_header, setting_group, setting_row,
@@ -40,4 +43,8 @@ pub use title_bar::{
 pub use tokens::{
     SegalMotion, SegalPalette, SegalRadii, SegalSpacing, SegalTheme, SegalTypography,
     UI_SCALING_MAX, UI_SCALING_MIN, contrast_ratio,
+};
+pub use widgets::{
+    ConfirmDialog, SIDEBAR_WIDTH_BASE, ToastPlacement, ToastTone, combobox, confirm_dialog, dialog, focus_when_shown,
+    place_toasts, progress, sidebar, sidebar_group, sidebar_item, sidebar_width, tab_panel, tabs, toast,
 };
