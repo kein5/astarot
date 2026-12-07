@@ -1139,7 +1139,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
         "翻訳の処理に使うデバイス",
         "選んだデバイスで使える処理タイプ",
         "画面の文字に使うフォント",
-        "文字と余白の大きさ（40〜200%）",
+        "文字と余白の倍率（40〜200%）",
     ];
     let nodes = ctx.accessibility().nodes;
     for desc in hidden_descriptions {

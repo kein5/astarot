@@ -4296,7 +4296,7 @@ cpui:
         display:
             title: "表示"
             font_description: "画面の文字に使うフォント"
-            scaling_description: "文字と余白の大きさ（40〜200%）"
+            scaling_description: "文字と余白の倍率（40〜200%）"
             # 保存した値が適用できる範囲の外のときに、スライダーの横に出す。
             scaling_clamped: "適用 {{applied}}%（保存 {{saved}}%）"
             resend_button_description: "送信したメッセージにポインターを重ねると、再送信ボタンが出ます"
