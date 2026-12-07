@@ -1804,13 +1804,17 @@ impl PlaceSaver {
 /// from where it is, so from a size saved between two steps (115) it would stay between them
 /// (125, 135). The move ends on a step instead: the next one in the direction moved.
 pub fn onto_ui_scaling_steps(old: u32, new: u32) -> u32 {
-    let down = new / UI_SCALING_STEP * UI_SCALING_STEP;
-    if down == new {
+    let below = new / UI_SCALING_STEP * UI_SCALING_STEP;
+    let above = below + UI_SCALING_STEP;
+    if below == new {
         new
     } else if new > old {
-        down
+        // Never back past where the slider was: a small move up (115 to 116) goes to 120.
+        if below > old { below } else { above }
+    } else if above < old {
+        above
     } else {
-        down + UI_SCALING_STEP
+        below
     }
 }
 
@@ -1982,6 +1986,27 @@ fn format_config_value(key: &str, value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_move_of_the_size_slider_never_goes_back_past_where_it_was() {
+        // Up: the next step above the old size, also for a move smaller than a step.
+        assert_eq!(onto_ui_scaling_steps(115, 116), 120);
+        assert_eq!(onto_ui_scaling_steps(115, 125), 120);
+        assert_eq!(onto_ui_scaling_steps(115, 157), 150);
+        assert_eq!(onto_ui_scaling_steps(111, 119), 120);
+        // Down: the next step below it.
+        assert_eq!(onto_ui_scaling_steps(115, 114), 110);
+        assert_eq!(onto_ui_scaling_steps(115, 105), 110);
+        assert_eq!(onto_ui_scaling_steps(119, 111), 110);
+        assert_eq!(onto_ui_scaling_steps(115, 63), 70);
+        // On a step already: as it is.
+        assert_eq!((onto_ui_scaling_steps(120, 130), onto_ui_scaling_steps(120, 110)), (130, 110));
+        for (old, new) in [(115, 116), (115, 114), (41, 49), (199, 191)] {
+            let moved = onto_ui_scaling_steps(old, new);
+            assert_eq!(moved % UI_SCALING_STEP, 0);
+            assert_eq!(moved > old, new > old, "{old} -> {new} gave {moved}");
+        }
+    }
 
     #[test]
     fn devices_and_precisions_are_named_as_the_tauri_app_names_them() {
