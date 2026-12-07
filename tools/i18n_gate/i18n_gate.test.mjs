@@ -575,6 +575,42 @@ test("Rust: Key::find checks the results of a match, not its patterns", () => {
     );
 });
 
+test("Rust: a literal that looks like a key is not one where it is only compared or matched", () => {
+    const { keys } = scanRust(`
+        fn keys(code: &str, kind: Kind, name: Option<&str>) {
+            Key::find(match code { "main.absent" => "main.title", _ => "voice.ok" });
+            Key::find(match code { "main.first" | "main.second" => "main.gone", _ => "voice.ok" });
+            let text = match name { Some("main.wrapped") => "main.nope", Some(["main.in", "main.list"]) => "voice.ok", _ => "voice.none" };
+            match kind { Kind::Named { code: "main.field" } => {} Kind::Other(other) if other == "main.guard" || known(other, "main.argument") => {} _ => {} }
+            if code == "main.equal" || "main.reversed" != code {}
+            while next() != "main.loop" {}
+            if let Some("main.letpattern") = name { use_key("main.inlet"); }
+            if lookup("main.called").is_some() {}
+            const CODES: [&str; 2] = ["main.title", "main.listed"];
+            let picked = "main.picked";
+            let closure = |_| "main.closure";
+            fn tail() -> &'static str { "main.tail" }
+            let later = match code { "main.before" => 1, _ => 2 }; let after = "main.after";
+        }
+    `);
+    assert.deepEqual(
+        keys.map((k) => `${k.line}: ${k.message}`),
+        [
+            '4: "main.gone" is not defined in the reference locale',
+            '5: "main.nope" is not defined in the reference locale',
+            '5: "voice.none" is not defined in the reference locale',
+            '6: "main.argument" is not defined in the reference locale',
+            '9: "main.inlet" is not defined in the reference locale',
+            '10: "main.called" is not defined in the reference locale',
+            '11: "main.listed" is not defined in the reference locale',
+            '12: "main.picked" is not defined in the reference locale',
+            '13: "main.closure" is not defined in the reference locale',
+            '14: "main.tail" is not defined in the reference locale',
+            '15: "main.after" is not defined in the reference locale',
+        ],
+    );
+});
+
 test("Rust: Key::find checks what a block gives, not what it sets on the way", () => {
     const { keys } = scanRust(`
         fn keys(flag: bool) {
@@ -644,6 +680,65 @@ test("Rust: a literal a condition or a pattern compares with is not text of the 
         "16:rust-call:text:Named other",
         // Japanese is text wherever it stands, also in a comparison.
         "17:rust-text:状態の比較",
+    ]);
+});
+
+test("Rust: a lower-case word is text where a call takes its label", () => {
+    const result = scanRust(
+        `
+        fn view(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, kind: Kind) {
+            ui.button("start"); ui.button("Start");
+            ui.text("ready").tooltip("stop"); ui.heading(format!("saved"));
+            ui.switch(on, "mute"); ui.checkbox(on, "send"); ui.radio(&mut kind, Kind::A, "fast");
+            ui.tooltip(&response, "copy"); ui.toast("sent").action("undo", Undo);
+            setting_row(ui, theme, "volume", Some("loudness"), |ui, extra| {});
+            section_header(ui, theme, if *on { "routes" } else { "voice" }, None);
+            status_readout(ui, theme, ReadoutTone::Ok, "running"); toast(ui, ToastTone::Info, "done");
+            group.item("left", "west"); accordion.item("general"); ui.field("name");
+            ui.alert_dialog("delete-voice", "delete"); rich.link("docs", "docs-link");
+            painter.text(font, (0.0, 0.0), "drawn", color); ui.text(["first", "second"][n]);
+            ui.button("ASTAROT"); ui.button("ms"); ui.button("{count} ms"); ui.button("save_id"); ui.button("sign-in"); ui.text("docs/a.md");
+            f.debug_struct("View").field("bytes", &self.len()).field("offset", &self.offset);
+            ui.text(&config["preset"]); ui.text(&config["Preset Name"][0]); ui.text(names()["shown"]);
+            ui.text(config.read("lookup")); ui.button(icon("play"));
+            ui.error("code"); ui.label("plain"); ui.title("one", "two"); setting_row("volume");
+            ui.toast("saved_id", extra); ui.checkbox("checkbox-id", on);
+        }
+    `,
+        { terms: ["ASTAROT", "ms"] },
+    );
+    assert.deepEqual(found(result), [
+        "3:rust-call:button:start",
+        "3:rust-call:button:Start",
+        "4:rust-call:text:ready",
+        "4:rust-call:tooltip:stop",
+        "4:rust-call:heading:saved",
+        "5:rust-call:switch:mute",
+        "5:rust-call:checkbox:send",
+        "5:rust-call:radio:fast",
+        "6:rust-call:tooltip:copy",
+        "6:rust-call:toast:sent",
+        "6:rust-call:action:undo",
+        "7:rust-call:setting_row:volume",
+        "7:rust-call:setting_row:loudness",
+        "8:rust-call:section_header:routes",
+        "8:rust-call:section_header:voice",
+        "9:rust-call:status_readout:running",
+        "9:rust-call:toast:done",
+        // The value of an item, the key of a dialog or of a link are names; the text is the label.
+        "10:rust-call:item:west",
+        "10:rust-call:item:general",
+        "10:rust-call:field:name",
+        "11:rust-call:alert_dialog:delete",
+        "11:rust-call:link:docs",
+        "12:rust-call:text:drawn",
+        "12:rust-call:text:first",
+        "12:rust-call:text:second",
+        // Line 13: the allowed terms stay allowed, and a literal with more than letters in it is a
+        // name, not a word. Line 14: the field of a Debug output has two
+        // arguments. Line 15: what stands in an index names an entry. Lines 16 to 18: the argument
+        // of another call, a call whose label has no known place, and a place that is not the
+        // label's.
     ]);
 });
 
