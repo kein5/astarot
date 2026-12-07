@@ -9,6 +9,7 @@ pub mod folders;
 pub mod restart;
 pub mod single_instance;
 pub mod startup_log;
+pub mod tray;
 pub mod update;
 pub mod window_chrome;
 pub mod window_geometry;
@@ -36,7 +37,7 @@ use serde_json::{Map, Value};
 /// activation and the window chrome find the window by it, so they all use this constant.
 pub const MAIN_WINDOW_TITLE: &str = "ASTAROT";
 /// Taskbar and Alt+Tab icon. The title bar itself shows no icon.
-const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../docs/brand/astarot/icon-32.png");
+pub(crate) const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../docs/brand/astarot/icon-32.png");
 /// The window's size until it is resized, in logical pixels: the core's default of
 /// `MAIN_WINDOW_GEOMETRY` (870×654), which the Tauri app's window opens with too.
 pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (BUILT_IN_GEOMETRY.width as f32, BUILT_IN_GEOMETRY.height as f32);
