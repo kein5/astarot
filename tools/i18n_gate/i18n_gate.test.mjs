@@ -392,6 +392,7 @@ test("Rust: keys named as strings must exist", () => {
         [
             '3: "main.missing" is not defined in the reference locale',
             // A string that only looks like a key may name a group; Key::find takes one text.
+            '3: "main" names a group of keys, not one text',
             '4: "voice.gone" is not defined in the reference locale',
             '6: "nope.title" is not defined in the reference locale',
         ],
@@ -399,6 +400,52 @@ test("Rust: keys named as strings must exist", () => {
     assert.deepEqual(
         scanRust('fn f() { Key::find("main.list"); }').keys.map((k) => k.message),
         ['"main.list" names a group of keys, not one text'],
+    );
+});
+
+test("Rust: the argument of Key::find is a key whatever it looks like", () => {
+    const { keys, hardcoded } = scanRust(`
+        fn keys() {
+            Key::find("missing"); Key::find("main"); Key::find("voice.pth"); Key::find("Not A Key");
+            Key::find("main.title"); Key::find("");
+            let plain = ["missing", "Not A Key"];
+        }
+    `);
+    assert.deepEqual(
+        keys.map((k) => `${k.line}: ${k.message}`),
+        [
+            '3: "missing" is not defined in the reference locale',
+            '3: "main" names a group of keys, not one text',
+            '3: "voice.pth" is not defined in the reference locale',
+            '3: "Not A Key" is not defined in the reference locale',
+            '4: "" is not defined in the reference locale',
+        ],
+    );
+    assert.deepEqual(hardcoded, []);
+});
+
+test("Rust: Key::find checks a key behind parentheses and branches", () => {
+    const { keys } = scanRust(`
+        fn keys(flag: bool, kind: Kind, code: &str) {
+            Key::find(if flag { "nope.title" } else { "main.title" });
+            Key::find(("gone"));
+            Key::find(match kind { Kind::A => "voice.ok", Kind::B => { "voice.gone" } _ => "main.files" });
+            Key::find(if code == "nope.code" { "main.title" } else if "nope.other" != code { "voice.ok" } else { "main.absent" });
+            Key::find(match code { "nope.pattern" | "nope.second" => "main.title", _ => "voice.ok" });
+            Key::find(&format!("nope.{code}"));
+            Key::find(code.strip_prefix("nope.prefix").unwrap_or("nope.argument"));
+            Key::find(lookup(|name| { "nope.closure" }));
+            let later = if flag { "nope.later" } else { "main.title" };
+        }
+    `);
+    assert.deepEqual(
+        keys.map((k) => `${k.line}: ${k.message}`),
+        [
+            '3: "nope.title" is not defined in the reference locale',
+            '4: "gone" is not defined in the reference locale',
+            '5: "voice.gone" is not defined in the reference locale',
+            '6: "main.absent" is not defined in the reference locale',
+        ],
     );
 });
 

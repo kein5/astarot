@@ -337,6 +337,20 @@ const endOfBlock = (tokens, at) => {
     return tokens.length;
 };
 
+// Whether the string at tokens[at] is compared or matched against (a == "x", "x" | "y" => ...)
+// rather than being the value of the expression it stands in.
+const isCompared = (tokens, at) => {
+    const [before, previous, next, after] = [tokens[at - 2], tokens[at - 1], tokens[at + 1], tokens[at + 2]];
+    const comparison = (first, second) => isPunct(second, "=") && (isPunct(first, "=") || isPunct(first, "!"));
+    return (
+        comparison(before, previous) ||
+        comparison(next, after) ||
+        isPunct(previous, "|") ||
+        isPunct(next, "|") ||
+        (isPunct(next, "=") && isPunct(after, ">"))
+    );
+};
+
 // Scans one file. Returns { keys: [...], hardcoded: [...], errors: [...] } in the shape
 // source.mjs's scanSource returns.
 export const scanRustSource = (file, code, { index, needsTranslation }) => {
@@ -409,13 +423,18 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
                 const macro = isPunct(before, "!") && tokens[i - 2]?.type === "ident";
                 const name = macro ? `${tokens[i - 2].value}!` : before?.type === "ident" ? before.value : null;
                 // A group or a tuple passes its content on, and so does a wrapper such as format!().
-                const strict = name === "find" && isPunct(tokens[i - 2], ":") && isIdent(tokens[i - 4], "Key");
+                // The argument of Key::find is a key ("strict"), also inside a group. Another
+                // call's argument is not: format!() puts a key together, a method takes its own.
+                const strict =
+                    (name === "find" && isPunct(tokens[i - 2], ":") && isIdent(tokens[i - 4], "Key")) ||
+                    (name === null && stack.at(-1)?.strict === true);
                 stack.push({ close: ")", name, passes: name === null || WRAPPERS.has(name), strict });
             } else if (token.value === "[") {
                 stack.push({ close: "]", name: null, passes: true });
             } else if (token.value === "{") {
                 // The branches of an if or a match pass their value on; a closure's body does not.
-                stack.push({ close: "}", name: null, passes: !isPunct(before, "|") });
+                const passes = !isPunct(before, "|");
+                stack.push({ close: "}", name: null, passes, strict: passes && stack.at(-1)?.strict === true });
             } else if (CLOSE.has(token.value)) {
                 if (stack.at(-1)?.close === token.value) stack.pop();
             }
@@ -425,12 +444,17 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
 
         const text = collapse(token.value);
         const where = { file, line: token.line, column: token.column };
+        if (stack.at(-1)?.strict === true && !isCompared(tokens, i)) {
+            // Key::find takes the name of one text, whatever the string looks like.
+            const message = resolveKey(token.value, index);
+            if (message) keys.push({ ...where, message });
+            continue;
+        }
         if (KEY_LIKE.test(token.value) && !FILE_NAME.test(token.value)) {
             const namespace = token.value.slice(0, token.value.indexOf("."));
-            const strict = stack.at(-1)?.strict === true;
-            if (strict || index.namespaces.has(namespace)) {
+            if (index.namespaces.has(namespace)) {
                 // A string that only looks like a key may also name a group (a list of codes).
-                const message = resolveKey(token.value, index, { allowBranch: !strict });
+                const message = resolveKey(token.value, index, { allowBranch: true });
                 if (message) keys.push({ ...where, message });
                 continue;
             }
