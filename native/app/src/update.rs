@@ -282,8 +282,13 @@ impl AppUpdater {
         let Ok(current) = semver::Version::parse(&self.version) else {
             return unavailable("unreadable_version");
         };
-        let found = (self.fetch)(manifest_url(update_channel(channel, &current)))
-            .and_then(|manifest| newer_version(&manifest, target, &current));
+        let channel = update_channel(channel, &current);
+        // The beta channel falls back to the stable address when its own cannot be read, as the
+        // Tauri shell does: a beta tester still learns of the next stable release.
+        let manifest = (self.fetch)(manifest_url(channel)).or_else(|error| {
+            if channel == "beta" { (self.fetch)(STABLE_MANIFEST) } else { Err(error) }
+        });
+        let found = manifest.and_then(|manifest| newer_version(&manifest, target, &current));
         match found {
             Ok(Some(version)) => {
                 UpdateCheckResult::Available { notes_url: Some(format!("{RELEASE_PAGE}{version}")), version: version.to_string() }
@@ -408,6 +413,43 @@ mod tests {
         assert!(matches!(on_beta.check(None), UpdateCheckResult::Available { .. }));
         assert!(matches!(on_beta.check_for_update(UpdateChannel::Stable), UpdateCheckResult::Available { .. }));
         assert_eq!(*asked.lock().unwrap(), [BETA_MANIFEST, STABLE_MANIFEST]);
+    }
+
+    #[test]
+    fn the_beta_channel_reads_the_stable_address_when_its_own_cannot_be_read() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&asked);
+        let fetch: FetchManifest = Arc::new(move |url| {
+            record.lock().unwrap().push(url.to_owned());
+            if url == BETA_MANIFEST { Err(CheckError::Network) } else { Ok(manifest("0.8.0")) }
+        });
+        let updater = AppUpdater::new("0.8.0-beta.1", InstallKind::WindowsInstaller, fetch);
+        assert_eq!(
+            updater.check(None),
+            UpdateCheckResult::Available {
+                version: "0.8.0".into(),
+                notes_url: Some("https://github.com/kein5/astarot/releases/tag/v0.8.0".into()),
+            }
+        );
+        assert_eq!(*asked.lock().unwrap(), [BETA_MANIFEST, STABLE_MANIFEST]);
+
+        // The stable release it falls back to is still never an older one.
+        let fetch: FetchManifest =
+            Arc::new(|url| if url == BETA_MANIFEST { Err(CheckError::Forwarded) } else { Ok(manifest("0.7.0")) });
+        let updater = AppUpdater::new("0.8.0-beta.1", InstallKind::WindowsInstaller, fetch);
+        assert_eq!(updater.check(None), UpdateCheckResult::UpToDate);
+
+        // The stable channel has nothing to fall back to, and both failing is told as the last.
+        let (stable, asked) = updater_asked("0.8.0", Err(CheckError::Network));
+        assert_eq!(stable.check(Some("stable")), UpdateCheckResult::Unavailable { reason: "update_check_network".into() });
+        assert_eq!(*asked.lock().unwrap(), [STABLE_MANIFEST]);
+        let (beta, asked) = updater_asked("0.8.0-beta.1", Err(CheckError::Network));
+        assert_eq!(beta.check(None), UpdateCheckResult::Unavailable { reason: "update_check_network".into() });
+        assert_eq!(*asked.lock().unwrap(), [BETA_MANIFEST, STABLE_MANIFEST]);
+    }
+
+    fn updater_asked(current: &str, answer: Result<Vec<u8>, CheckError>) -> (AppUpdater, Arc<Mutex<Vec<String>>>) {
+        updater(current, InstallKind::WindowsInstaller, answer)
     }
 
     #[test]
