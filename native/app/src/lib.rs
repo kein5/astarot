@@ -216,7 +216,7 @@ pub fn resolve_font_strategy_with_override(
     FontStrategy::discover_bundled_in(&search_refs)
 }
 
-/// Builds CPUI [`Options`] configured with ASTAROT Dark Studio and explicit Japanese fonts.
+/// Builds CPUI [`Options`] configured with the saved theme and explicit Japanese fonts.
 pub fn build_window_options(
     config: &Config,
     platform: &Platform,
@@ -224,9 +224,7 @@ pub fn build_window_options(
 ) -> (Options, SegalTheme, FontConfig) {
     let appearance = config.appearance();
     let font_config = FontConfig::from_user_family(&appearance.font_family).with_strategy(font_strategy);
-    let theme = SegalTheme::dark_studio()
-        .with_ui_scaling(appearance.ui_scaling)
-        .with_reduced_motion(platform.accessibility.prefers_reduced_motion());
+    let theme = astarot_ui::settings::theme_from_config(config, platform.accessibility.prefers_reduced_motion());
     let cpui_theme = theme.to_cpui_theme();
 
     let mut options = Options::new(MAIN_WINDOW_TITLE)
