@@ -144,8 +144,9 @@ impl MotionSettings {
 #[cfg(target_os = "linux")]
 mod linux {
     use std::collections::HashMap;
-    use std::future::poll_fn;
+    use std::future::{Future, poll_fn};
     use std::pin::Pin;
+    use std::task::Poll;
     use std::sync::Once;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{SyncSender, sync_channel};
@@ -199,15 +200,28 @@ mod linux {
             .build()?;
         let mut changes = MessageStream::for_match_rule(rule, &connection, None).await?;
 
-        let reply = connection
-            .call_method(
-                Some(PORTAL),
-                PATH,
-                Some(SETTINGS),
-                "ReadAll",
-                &(MOTION_NAMESPACES.as_slice(),),
-            )
-            .await?;
+        // The changes are taken while the answer is awaited: the subscription hears every setting
+        // of the portal, and a full queue of changes would hold up the connection, and so the
+        // answer, for good.
+        let mut early = Vec::new();
+        let namespaces = (MOTION_NAMESPACES.as_slice(),);
+        let mut call = std::pin::pin!(connection.call_method(
+            Some(PORTAL),
+            PATH,
+            Some(SETTINGS),
+            "ReadAll",
+            &namespaces,
+        ));
+        let reply = poll_fn(|cx| {
+            while let Poll::Ready(Some(change)) = Pin::new(&mut changes).poll_next(cx) {
+                early.extend(change.ok());
+            }
+            call.as_mut().poll(cx)
+        })
+        .await?;
+        // A change received before the answer is older than what was read.
+        let read_at = reply.recv_position();
+        early.retain(|change| change.recv_position() > read_at);
         let body = reply.body();
         let read: HashMap<String, HashMap<String, OwnedVariant>> = body.deserialize()?;
         let mut settings = MotionSettings::default();
@@ -216,21 +230,32 @@ mod linux {
                 settings.apply(namespace, key, &setting_value(value));
             }
         }
+        for change in &early {
+            apply_change(&mut settings, change);
+        }
+        drop(early);
         REDUCED.store(settings.reduced(), Ordering::Relaxed);
         let _ = first_read.send(());
         drop(first_read);
 
         while let Some(message) = poll_fn(|cx| Pin::new(&mut changes).poll_next(cx)).await {
             let Ok(message) = message else { continue };
-            let body = message.body();
-            let Ok((namespace, key, value)) = body.deserialize::<(&str, &str, Variant<'_>)>()
-            else {
+            // The queue may still hold a change from before the answer.
+            if message.recv_position() < read_at {
                 continue;
-            };
-            settings.apply(namespace, key, &setting_value(&value));
+            }
+            apply_change(&mut settings, &message);
             REDUCED.store(settings.reduced(), Ordering::Relaxed);
         }
         Ok(())
+    }
+
+    /// Takes the setting a `SettingChanged` signal carries.
+    fn apply_change(settings: &mut MotionSettings, change: &zbus::Message) {
+        let body = change.body();
+        if let Ok((namespace, key, value)) = body.deserialize::<(&str, &str, Variant<'_>)>() {
+            settings.apply(namespace, key, &setting_value(&value));
+        }
     }
 
     /// The deprecated `Read` wraps its value in a second variant; any nesting is unwrapped.
