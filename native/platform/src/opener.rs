@@ -136,8 +136,9 @@ fn launch_in_browser(url: &str) -> Result<(), OpenUrlError> {
     for (program, arguments) in [("xdg-open", &[][..]), ("gio", &["open"][..])] {
         let mut command = Command::new(program);
         command.args(arguments).arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        // A packaged app's own library folder must not reach the browser it starts.
-        command.env_remove("LD_LIBRARY_PATH");
+        // The browser is not part of the app: under the AppImage it gets the host's libraries
+        // and paths back, not the AppImage's own.
+        astarot_app_identity::appimage::restore_host_environment(&mut command);
         match command.spawn() {
             Ok(mut child) => {
                 // Reaped on a thread of its own: the helper may stay until the browser is up.
