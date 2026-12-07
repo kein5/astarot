@@ -121,6 +121,10 @@ pub struct SettingsApp {
     appearance_initialized: bool,
     /// Whether the inbox of `Platform::commands` can wake this app yet.
     commands_waker_set: bool,
+    /// What the main window opens with, kept to open it again after it closed to the tray.
+    main_window_options: Option<cpui::Options>,
+    /// Whether the main window closed and the app stays in the tray.
+    closed_to_tray: bool,
     close_config_on_exit: bool,
     bench: BenchHooks,
     title_bar: Option<TitleBarHost>,
@@ -243,6 +247,8 @@ impl SettingsApp {
             font_config,
             appearance_initialized: false,
             commands_waker_set: false,
+            main_window_options: None,
+            closed_to_tray: false,
             close_config_on_exit: true,
             bench: BenchHooks::from_env(),
             title_bar: None,
@@ -337,6 +343,19 @@ impl SettingsApp {
             waker: None,
         });
         self
+    }
+
+    /// Gives the app what its main window opens with. Where no window host can hide the window
+    /// (Linux), closing to the tray closes it, and the tray opens it again with these.
+    #[must_use]
+    pub fn with_main_window_options(mut self, options: cpui::Options) -> Self {
+        self.main_window_options = Some(options);
+        self
+    }
+
+    /// Whether the main window closed and the app stays in the tray.
+    pub fn closed_to_tray(&self) -> bool {
+        self.closed_to_tray
     }
 
     /// Whether closing the window keeps the app running in the tray: only where a tray icon is
@@ -1248,8 +1267,17 @@ impl App for SettingsApp {
     /// system menu and the taskbar all end here. With a tray icon the window hides and the app
     /// keeps running; otherwise it shuts down.
     fn close_requested(&mut self, _window: Window) -> bool {
-        if self.close_hides_to_tray() && self.platform.chrome.hide_window() {
-            return false;
+        if self.close_hides_to_tray() {
+            if self.platform.chrome.hide_window() {
+                return false;
+            }
+            if self.main_window_options.is_some() {
+                // No window host hides it: the window closes, the app stays, and the tray opens
+                // the window again. The next window sets itself up as the first one did.
+                self.closed_to_tray = true;
+                self.appearance_initialized = false;
+                return true;
+            }
         }
         self.shutdown_on_exit();
         true
@@ -1267,13 +1295,19 @@ impl App for SettingsApp {
             match self.apply_command(command) {
                 CommandEffect::None => {}
                 CommandEffect::FocusMainWindow => app.focus_window(Window::MAIN),
+                CommandEffect::ReopenMainWindow => {
+                    if let Some(options) = &self.main_window_options {
+                        app.open_window(Window::MAIN, options.clone());
+                    }
+                }
                 CommandEffect::Quit => {
                     app.quit();
                     return;
                 }
             }
         }
-        if app.windows().is_empty() {
+        // A window closed to the tray leaves no window open and the app running.
+        if app.windows().is_empty() && !self.closed_to_tray {
             app.quit();
         }
     }
@@ -1285,6 +1319,8 @@ pub enum CommandEffect {
     None,
     /// Bring the main window to the front with the keyboard, restoring it if minimized.
     FocusMainWindow,
+    /// Open the main window again after it closed to the tray.
+    ReopenMainWindow,
     /// Close every window and end the window loop.
     Quit,
 }
@@ -1296,6 +1332,9 @@ impl SettingsApp {
         match command {
             // The settings live in this window until they get one of their own.
             AppCommand::ShowMainWindow | AppCommand::OpenSettings => {
+                if std::mem::take(&mut self.closed_to_tray) {
+                    return CommandEffect::ReopenMainWindow;
+                }
                 if self.platform.chrome.show_window() {
                     // The window host shows and raises it itself (a window hidden in the tray).
                     CommandEffect::None

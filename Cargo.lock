@@ -538,6 +538,7 @@ dependencies = [
  "glob",
  "serde_json",
  "windows-sys 0.61.2",
+ "zbus 6.5.0",
 ]
 
 [[package]]

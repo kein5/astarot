@@ -6,7 +6,8 @@
 //! no tray and closing the window ends it, so a window is never left with no way back.
 //!
 //! The menu's lines are the same on every desktop ([`astarot_platform::tray_menu`]). This module
-//! puts them in the tray of the OS: Windows here, through `Shell_NotifyIconW`.
+//! puts them in the tray of the OS: Windows here, through `Shell_NotifyIconW`, and Linux through
+//! a StatusNotifierItem on the session bus (`astarot_platform::tray_sni`).
 
 use std::sync::Arc;
 
@@ -62,7 +63,13 @@ pub fn install_tray(
     {
         win32::Win32Tray::install(tooltip, labels, handler).map(|tray| Arc::new(tray) as Arc<dyn TrayService>)
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        astarot_platform::tray_sni::SniTray::install(tooltip, labels, handler)
+            .map(|tray| Arc::new(tray) as Arc<dyn TrayService>)
+            .ok_or(TrayError::Failed(None))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (tooltip, labels, handler);
         Err(TrayError::Unsupported)
@@ -585,9 +592,9 @@ mod tests {
         assert!(String::from_utf16(&units[..used]).is_ok());
     }
 
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "linux")))]
     #[test]
-    fn there_is_no_tray_yet_outside_windows() {
+    fn there_is_no_tray_on_other_systems() {
         let handler: TrayHandler = Arc::new(|_| {});
         assert_eq!(install_tray("ASTAROT", default_labels(), handler).err(), Some(TrayError::Unsupported));
     }
