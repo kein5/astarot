@@ -370,19 +370,26 @@ pub mod win32 {
             // move to report. CPUI was asked for the same place in its own logical pixels,
             // which lands beside it where monitors differ in scale.
             let opening = self.shared.state().opening.take();
-            if let Some(rect) = opening
-                && window_rect(hwnd) != Some(rect)
-            {
-                unsafe {
-                    SetWindowPos(
-                        hwnd,
-                        std::ptr::null_mut(),
-                        rect.x,
-                        rect.y,
-                        rect.width as i32,
-                        rect.height as i32,
-                        SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
+            if let Some(rect) = opening {
+                // Twice at most. A move onto a monitor of another scale makes winit size the
+                // window anew inside the first call, to keep its logical size, which may leave
+                // it a pixel beside the saved one. By the second call the scale is the
+                // monitor's, and the rectangle is taken as it is.
+                for _ in 0..2 {
+                    if window_rect(hwnd) == Some(rect) {
+                        break;
+                    }
+                    unsafe {
+                        SetWindowPos(
+                            hwnd,
+                            std::ptr::null_mut(),
+                            rect.x,
+                            rect.y,
+                            rect.width as i32,
+                            rect.height as i32,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
                 }
             }
             let rect = window_rect(hwnd);
