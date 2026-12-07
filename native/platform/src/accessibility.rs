@@ -70,6 +70,15 @@ const ANIMATION_DURATION_FACTOR: &str = "AnimationDurationFactor";
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const MOTION_NAMESPACES: [&str; 3] = [APPEARANCE, GNOME_INTERFACE, KDE_GLOBALS];
 
+/// Whether a setting of the portal is one of the three motion settings.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn is_motion_setting(namespace: &str, key: &str) -> bool {
+    matches!(
+        (namespace, key),
+        (APPEARANCE, REDUCED_MOTION) | (GNOME_INTERFACE, ENABLE_ANIMATIONS) | (KDE_GLOBALS, ANIMATION_DURATION_FACTOR)
+    )
+}
+
 /// A value of a desktop setting, reduced to what the motion settings use.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -155,7 +164,7 @@ mod linux {
     use zbus::export::futures_core::Stream;
     use zbus::{Connection, MatchRule, MessageStream, OwnedVariant, Variant};
 
-    use super::{MOTION_NAMESPACES, MotionSettings, SettingValue};
+    use super::{MOTION_NAMESPACES, MotionSettings, SettingValue, is_motion_setting};
 
     const PORTAL: &str = "org.freedesktop.portal.Desktop";
     const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -187,10 +196,14 @@ mod linux {
         REDUCED.load(Ordering::Relaxed)
     }
 
-    /// Subscribes to the changes, reads the settings once, then follows the changes.
+    /// Subscribes to the changes, reads the settings, and reads them again after each change.
+    ///
+    /// A change is only a prompt to read again, and its own value is not taken: the portal does
+    /// not say whether a change that arrives around an answer is older or newer than what the
+    /// answer holds.
     async fn follow(first_read: SyncSender<()>) -> zbus::Result<()> {
         let connection = Connection::session().await?;
-        // Subscribed before the read, so that a change between the two is not lost.
+        // Subscribed before the first read, so that a change after it is not lost.
         let rule = MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
             .sender(PORTAL)
@@ -199,11 +212,37 @@ mod linux {
             .path(PATH)
             .build()?;
         let mut changes = MessageStream::for_match_rule(rule, &connection, None).await?;
+        let mut first_read = Some(first_read);
+        loop {
+            // Until a read during which no motion setting changed.
+            loop {
+                let (settings, changed) = read(&connection, &mut changes).await?;
+                REDUCED.store(settings.reduced(), Ordering::Relaxed);
+                if let Some(first_read) = first_read.take() {
+                    let _ = first_read.send(());
+                }
+                if !changed {
+                    break;
+                }
+            }
+            // Until the next change of a motion setting.
+            loop {
+                match poll_fn(|cx| Pin::new(&mut changes).poll_next(cx)).await {
+                    None => return Ok(()),
+                    Some(Ok(change)) if changes_motion(&change) => break,
+                    Some(_) => {}
+                }
+            }
+        }
+    }
 
-        // The changes are taken while the answer is awaited: the subscription hears every setting
-        // of the portal, and a full queue of changes would hold up the connection, and so the
-        // answer, for good.
-        let mut early = Vec::new();
+    /// Reads the motion settings, and says whether one of them changed meanwhile.
+    ///
+    /// The changes are taken while the answer is awaited: the subscription hears every setting of
+    /// the portal, and a full queue of changes would hold up the connection, and so the answer,
+    /// for good.
+    async fn read(connection: &Connection, changes: &mut MessageStream) -> zbus::Result<(MotionSettings, bool)> {
+        let mut changed = false;
         let namespaces = (MOTION_NAMESPACES.as_slice(),);
         let mut call = std::pin::pin!(connection.call_method(
             Some(PORTAL),
@@ -213,15 +252,12 @@ mod linux {
             &namespaces,
         ));
         let reply = poll_fn(|cx| {
-            while let Poll::Ready(Some(change)) = Pin::new(&mut changes).poll_next(cx) {
-                early.extend(change.ok());
+            while let Poll::Ready(Some(change)) = Pin::new(&mut *changes).poll_next(cx) {
+                changed |= change.is_ok_and(|change| changes_motion(&change));
             }
             call.as_mut().poll(cx)
         })
         .await?;
-        // A change received before the answer is older than what was read.
-        let read_at = reply.recv_position();
-        early.retain(|change| change.recv_position() > read_at);
         let body = reply.body();
         let read: HashMap<String, HashMap<String, OwnedVariant>> = body.deserialize()?;
         let mut settings = MotionSettings::default();
@@ -230,32 +266,14 @@ mod linux {
                 settings.apply(namespace, key, &setting_value(value));
             }
         }
-        for change in &early {
-            apply_change(&mut settings, change);
-        }
-        drop(early);
-        REDUCED.store(settings.reduced(), Ordering::Relaxed);
-        let _ = first_read.send(());
-        drop(first_read);
-
-        while let Some(message) = poll_fn(|cx| Pin::new(&mut changes).poll_next(cx)).await {
-            let Ok(message) = message else { continue };
-            // The queue may still hold a change from before the answer.
-            if message.recv_position() < read_at {
-                continue;
-            }
-            apply_change(&mut settings, &message);
-            REDUCED.store(settings.reduced(), Ordering::Relaxed);
-        }
-        Ok(())
+        Ok((settings, changed))
     }
 
-    /// Takes the setting a `SettingChanged` signal carries.
-    fn apply_change(settings: &mut MotionSettings, change: &zbus::Message) {
+    /// Whether a `SettingChanged` signal names one of the motion settings.
+    fn changes_motion(change: &zbus::Message) -> bool {
         let body = change.body();
-        if let Ok((namespace, key, value)) = body.deserialize::<(&str, &str, Variant<'_>)>() {
-            settings.apply(namespace, key, &setting_value(&value));
-        }
+        body.deserialize::<(&str, &str, Variant<'_>)>()
+            .is_ok_and(|(namespace, key, _)| is_motion_setting(namespace, key))
     }
 
     /// The deprecated `Read` wraps its value in a second variant; any nesting is unwrapped.
@@ -338,6 +356,17 @@ mod tests {
             settings.apply(namespace, key, value);
         }
         settings
+    }
+
+    #[test]
+    fn only_the_three_motion_settings_prompt_a_new_read() {
+        assert!(is_motion_setting(APPEARANCE, REDUCED_MOTION));
+        assert!(is_motion_setting(GNOME_INTERFACE, ENABLE_ANIMATIONS));
+        assert!(is_motion_setting(KDE_GLOBALS, ANIMATION_DURATION_FACTOR));
+        // Other settings of the same namespaces change far more often.
+        assert!(!is_motion_setting(APPEARANCE, "color-scheme"));
+        assert!(!is_motion_setting(GNOME_INTERFACE, "cursor-size"));
+        assert!(!is_motion_setting(KDE_GLOBALS, REDUCED_MOTION));
     }
 
     #[test]
