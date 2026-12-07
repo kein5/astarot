@@ -1,0 +1,266 @@
+//! The UI text of the CPUI ASTAROT app, in the language the user chose.
+//!
+//! `locales/en.yml` and `locales/ja.yml` are the source of truth for the text, as they are for the
+//! Tauri UI. `build.rs` turns them into Fluent files, which cpui's translations
+//! ([`cpui::i18n`]) show, and into one constant for each text ([`keys`]), so that a key that does
+//! not exist does not build.
+//!
+//! ```
+//! use astarot_i18n::{keys, tr};
+//!
+//! // At startup, with the value of the `UI_LANGUAGE` setting ("en" or "ja").
+//! # let _turn = astarot_i18n::testing::use_language("en");
+//! astarot_i18n::install("en");
+//!
+//! // In a view: the text is looked up when it is drawn, without an intermediate `String`.
+//! let label = tr!(keys::config_page::side_menu_labels::DEVICE);
+//! // With the variables of the text; a missing or misspelled one does not build.
+//! let copy = tr!(keys::common::COPY_VERSION, version = "0.8.0");
+//! assert!(copy.to_string().contains("0.8.0"));
+//! # let _ = label;
+//! ```
+//!
+//! A key written the i18next way maps to its constant part by part: `studio.minimize` is
+//! `keys::studio::MINIMIZE`. The forms of a plural (`duration_seconds_one`,
+//! `duration_seconds_other`) are one constant (`DURATION_SECONDS`) whose `count` chooses the form.
+//!
+//! The language is one for the whole process, as cpui's translations are. A test that depends on
+//! it takes its turn with [`testing::use_language`].
+
+pub mod errors;
+pub mod testing;
+
+use std::fmt;
+use std::sync::Once;
+
+use cpui::i18n::{Message, Translations};
+
+/// The constants of the texts, generated from `locales/en.yml`: a module for each group of keys
+/// and a constant for each text.
+#[allow(
+    rustdoc::broken_intra_doc_links,
+    rustdoc::invalid_html_tags,
+    rustdoc::bare_urls
+)]
+pub mod keys {
+    include!(concat!(env!("OUT_DIR"), "/keys.rs"));
+}
+
+const EN: &str = include_str!(concat!(env!("OUT_DIR"), "/en.ftl"));
+const JA: &str = include_str!(concat!(env!("OUT_DIR"), "/ja.ftl"));
+
+/// The languages of the UI: the values of the `UI_LANGUAGE` setting.
+pub const LANGUAGES: [&str; 2] = ["en", "ja"];
+/// The language shown for a setting that names no language of the UI, and the one a text missing
+/// from another language is taken from (the Tauri UI's `fallbackLng`).
+pub const DEFAULT_LANGUAGE: &str = "en";
+
+static INSTALLED: Once = Once::new();
+
+/// The translations of every language, the default language first. [`install`] installs them;
+/// a test checks them with [`Translations::check`].
+pub fn translations() -> Translations {
+    Translations::new().add("en", EN).add("ja", JA)
+}
+
+/// The language of the UI that `language` names, or the default language.
+fn known(language: &str) -> &'static str {
+    LANGUAGES
+        .into_iter()
+        .find(|known| *known == language)
+        .unwrap_or(DEFAULT_LANGUAGE)
+}
+
+/// Makes the translations the text of the process and shows `language` (the `UI_LANGUAGE`
+/// setting), or the default language when it is not a language of the UI. Returns the language
+/// now shown. cpui's own text, such as the buttons of its dialogs, follows.
+///
+/// Call it before the first window opens. cpui alone would choose the system's language.
+pub fn install(language: &str) -> &'static str {
+    set_language(language)
+}
+
+/// Shows `language` from now on, or the default language when it is not a language of the UI.
+/// Returns the language now shown. Inside a view, use [`switch_language`], which also redraws.
+pub fn set_language(language: &str) -> &'static str {
+    INSTALLED.call_once(|| translations().install());
+    let language = known(language);
+    cpui::i18n::set_language(language);
+    language
+}
+
+/// Shows `language` from now on and redraws every window with it, cpui's own text included.
+/// Returns the language now shown.
+pub fn switch_language(ui: &mut cpui::Ui<'_>, language: &str) -> &'static str {
+    INSTALLED.call_once(|| translations().install());
+    let language = known(language);
+    ui.set_language(language);
+    language
+}
+
+/// The language shown now, or the default language before [`install`].
+pub fn language() -> &'static str {
+    cpui::i18n::language().map_or(DEFAULT_LANGUAGE, |tag| known(&tag))
+}
+
+/// One text of the UI: a constant of [`keys`], or the key [`Key::find`] found by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Key {
+    id: &'static str,
+    name: &'static str,
+    variables: &'static [&'static str],
+}
+
+impl Key {
+    /// For the generated constants only.
+    #[doc(hidden)]
+    pub const fn new(
+        id: &'static str,
+        name: &'static str,
+        variables: &'static [&'static str],
+    ) -> Key {
+        Key {
+            id,
+            name,
+            variables,
+        }
+    }
+
+    /// The key by the name the locale files and i18next know it by, such as
+    /// `"backend_errors.ASR_ERROR"`; a plural by its base, without `_one` or `_other`. For a key
+    /// put together at run time, such as an error code's. A fixed key is a constant of [`keys`].
+    ///
+    /// ```
+    /// use astarot_i18n::{Key, keys};
+    ///
+    /// assert_eq!(Key::find("common.loading"), Some(keys::common::LOADING));
+    /// assert_eq!(Key::find("common.no_such_text"), None);
+    /// ```
+    pub fn find(name: &str) -> Option<Key> {
+        let index = keys::ALL.binary_search_by(|key| key.name.cmp(name)).ok()?;
+        Some(keys::ALL[index])
+    }
+
+    /// The id of the Fluent message: the name with `-` between its parts.
+    pub const fn id(&self) -> &'static str {
+        self.id
+    }
+
+    /// The name in the locale files: `studio.minimize`.
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The variables the text takes, sorted. A plural takes `count`, which must be a number.
+    pub const fn variables(&self) -> &'static [&'static str] {
+        self.variables
+    }
+
+    /// The text, looked up in the current language when it is displayed. Add each of
+    /// [`variables`](Key::variables) with [`Message::arg`]; [`tr!`] does both and checks the
+    /// names when it builds.
+    ///
+    /// ```
+    /// use astarot_i18n::Key;
+    ///
+    /// # let _turn = astarot_i18n::testing::use_language("en");
+    /// astarot_i18n::install("en");
+    /// let key = Key::find("common_error.unexpected_error").unwrap();
+    /// let text = key.message().arg("code", "E42").to_string();
+    /// assert!(text.contains("(E42)"));
+    /// ```
+    pub fn message<'a>(&self) -> Message<'a> {
+        Message::new(self.id)
+    }
+
+    /// Whether `names` are exactly the variables of the text, in any order.
+    pub const fn takes_exactly(&self, names: &[&str]) -> bool {
+        if names.len() != self.variables.len() {
+            return false;
+        }
+        let mut index = 0;
+        while index < self.variables.len() {
+            let mut found = false;
+            let mut other = 0;
+            while other < names.len() {
+                if same(self.variables[index], names[other]) {
+                    found = true;
+                }
+                other += 1;
+            }
+            if !found {
+                return false;
+            }
+            index += 1;
+        }
+        true
+    }
+}
+
+/// The text in the current language, for a key without variables.
+impl fmt::Display for Key {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.message().fmt(f)
+    }
+}
+
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < a.len() {
+        if a[index] != b[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// What [`tr!`] checks when it builds.
+#[doc(hidden)]
+pub const fn check_arguments(key: &Key, names: &[&str]) {
+    assert!(
+        key.takes_exactly(names),
+        "tr!: the arguments are not the variables of this text (Key::variables lists them)"
+    );
+}
+
+/// The text of a constant of [`keys`], with its variables: `tr!(key, name = value, ...)`.
+///
+/// It returns cpui's [`Message`], which widgets display as it is and `to_string()` turns into a
+/// `String`. The arguments must be exactly the variables of the text, or it does not build:
+///
+/// ```
+/// use astarot_i18n::{keys, tr};
+///
+/// # let _turn = astarot_i18n::testing::use_language("en");
+/// astarot_i18n::install("en");
+/// assert_eq!(tr!(keys::common::LOADING).to_string(), "Loading…");
+/// let version = String::from("0.8.0");
+/// assert_eq!(tr!(keys::common::COPY_VERSION, version = &version).to_string(), "Copy version 0.8.0");
+/// ```
+///
+/// ```compile_fail
+/// use astarot_i18n::{keys, tr};
+///
+/// // `COPY_VERSION` takes `version`.
+/// let _ = tr!(keys::common::COPY_VERSION, verison = "0.8.0");
+/// ```
+///
+/// ```compile_fail
+/// use astarot_i18n::{keys, tr};
+///
+/// let _ = tr!(keys::common::COPY_VERSION);
+/// ```
+///
+/// The key must be a constant. For a key found at run time, use [`Key::message`].
+#[macro_export]
+macro_rules! tr {
+    ($key:expr $(, $name:ident = $value:expr)* $(,)?) => {{
+        const { $crate::check_arguments(&$key, &[$(stringify!($name)),*]) };
+        $crate::Key::message(&$key)$(.arg(stringify!($name), $value))*
+    }};
+}
