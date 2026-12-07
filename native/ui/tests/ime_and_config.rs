@@ -414,7 +414,7 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
     assert!(app.snapshot().last_error.is_some());
 
     let write_err = format_save_failure_message("permission_denied");
-    assert!(write_err.contains("自動再試行"));
+    assert!(write_err.contains("自動で再試行"));
     assert!(format_save_failure_message("load_failed").contains("再起動"));
     assert_eq!(app.save_now(), SaveOutcome::LoadBlocked);
     assert_eq!(app.snapshot().save_count, 0);
@@ -758,6 +758,63 @@ fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
     assert_eq!(config.read(keys::TTS_OUTPUT_VOLUME), 200);
 }
 
+/// What a screen reader says for each control: the item's name alone, as in the Tauri app, and
+/// for the slider its value. The description stays with the row's info mark.
+#[test]
+fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    config.write(keys::UI_SCALING, 120).expect("scaling");
+    let font_config = FontConfig::default();
+    let font_set = font_config.to_cpui_font_set();
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+    let _ = ctx.frame(&mut target, &mut app);
+
+    let nodes = ctx.accessibility().nodes;
+    let named = |role: Role| -> Vec<String> {
+        nodes.iter().filter(|(_, n)| n.role() == role).filter_map(|(_, n)| n.label().map(str::to_owned)).collect()
+    };
+    let mut selects = named(Role::ComboBox);
+    selects.sort();
+    assert_eq!(selects, ["UI フォント", "翻訳演算デバイス", "計算精度"]);
+    assert_eq!(named(Role::TextInput), ["翻訳への追加指示"]);
+
+    let (_, slider) = nodes.iter().find(|(_, n)| n.role() == Role::Slider).expect("the UI size slider");
+    assert_eq!(slider.label(), Some("UI スケーリング"));
+    assert_eq!(slider.value(), Some("120 %"));
+    assert_eq!(slider.numeric_value(), Some(120.0));
+
+    // Stepped by a screen reader: once the change is drawn, the words follow the number.
+    let slider_id = nodes.iter().find(|(_, n)| n.role() == Role::Slider).map(|(id, _)| *id).expect("slider id");
+    assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+        action: cpui::accesskit::Action::Increment,
+        target_tree: cpui::accesskit::TreeId::ROOT,
+        target_node: slider_id,
+        data: None,
+    }));
+    // The frame that takes the step, and the one it asks for.
+    let _ = ctx.frame(&mut target, &mut app);
+    let _ = ctx.frame(&mut target, &mut app);
+    let after = ctx.accessibility().nodes;
+    let (_, slider) = after.iter().find(|(_, n)| n.role() == Role::Slider).expect("the UI size slider");
+    assert_eq!(slider.numeric_value(), Some(125.0));
+    assert_eq!(slider.value(), Some("125 %"));
+
+    // No control's name carries a description or a setting's key.
+    for (_, node) in nodes.iter().filter(|(_, n)| !matches!(n.role(), Role::Note | Role::Button | Role::Label)) {
+        let name = node.label().unwrap_or_default();
+        assert!(!name.contains(" — ") && !name.contains("UI_SCALING") && !name.contains("FONT_FAMILY"), "{name}");
+    }
+    config.close();
+}
 /// The list of every core setting and the buttons that save now and read the settings again
 /// are tools for work on the app: a user's screen is without them, and keeps the line that says
 /// what was changed last or that a save failed.
@@ -843,9 +900,12 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
     let has = |needle: &str| texts.iter().any(|text| text.contains(needle));
     for words in [
         "Settings",
-        "Translation and Japanese input (IME, processing device)",
-        "Extra instructions for translation: System prompt for LLM translation",
+        "Translation",
+        "Extra instructions for translation",
+        "Processing device for translation",
         "Processing type",
+        "UI font",
+        "Settings file: ",
         "Display",
         "UI scaling",
         "Always on top",
@@ -1005,12 +1065,12 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 16);
 
     let hidden_descriptions = [
-        "既存コアの設定をプロセス内で直接読み書きします",
-        "LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）",
-        "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）",
-        "選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）",
-        "日本語優先フォント（FONT_FAMILY）",
-        "文字と余白の倍率（UI_SCALING: 40〜200%）",
+        "このページの変更はすぐに保存されます",
+        "LLM で翻訳するときに添える指示",
+        "翻訳の計算に使うデバイス",
+        "選んだデバイスで使える計算精度",
+        "画面の文字に使うフォント",
+        "文字と余白の倍率（40〜200%）",
     ];
     let nodes = ctx.accessibility().nodes;
     for desc in hidden_descriptions {
@@ -1060,21 +1120,21 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 20);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("既存コアの設定をプロセス内で直接読み書きします"),
+        Some("このページの変更はすぐに保存されます"),
         "focusing section_header info mark must reveal subtitle tooltip"
     );
     ctx.input.push_key(Key::Tab);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 24);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）"),
+        Some("LLM で翻訳するときに添える指示"),
         "focusing text input must reveal row description tooltip"
     );
     ctx.input.push_key(Key::Tab);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 28);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）"),
+        Some("翻訳の計算に使うデバイス"),
         "focusing compute-device Select must reveal row description tooltip"
     );
 
@@ -1099,7 +1159,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 260);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）")
+        Some("翻訳の計算に使うデバイス")
     );
     maybe_dump_ppm("tooltip_01_hover_compute_device", &target);
 
@@ -1109,7 +1169,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 292);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("既存コアの設定をプロセス内で直接読み書きします")
+        Some("このページの変更はすぐに保存されます")
     );
 
     config.close();

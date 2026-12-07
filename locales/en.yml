@@ -4238,29 +4238,26 @@ cpui:
     # The settings screen (native/ui/src/settings.rs).
     settings:
         heading: "Settings"
-        heading_description: "Reads and writes the core's settings directly, inside the app's process."
-        settings_file: "Settings file: {{path}}"
-        # What a screen reader says for a control: its name, then the row's description.
-        name_with_description: "{{name}}: {{description}}"
+        heading_description: "Changes on this page are saved right away."
         # A choice that is saved but is not among the ones offered.
         current_value: "{{value}} (current setting)"
         # The status line under the settings.
         status:
             loaded_motion_reduced: "Settings loaded | Font: {{font}} | Reduce motion: on"
             loaded_motion_full: "Settings loaded | Font: {{font}} | Reduce motion: off"
-            save_recovered: "config.json can be saved again."
-            save_blocked: "config.json could not be read at startup, so settings cannot be saved. Fix the cause and restart ASTAROT."
-            save_failed: "Could not save config.json: {{reason}}. The core tries again by itself."
-            unreadable_backup: "config.json was damaged, so it was set aside and ASTAROT started with the default settings. It was moved to: {{path}}"
-            write_refused: "The core refused the change to {{setting}}: {{detail}}"
-            # The {{detail}} of write_refused.
+            save_recovered: "Settings can be saved again, and your changes are saved."
+            save_blocked: "The settings file could not be read, so changes cannot be saved. Fix the cause and restart ASTAROT."
+            save_failed: "Could not save the settings: {{reason}}. ASTAROT tries again by itself."
+            unreadable_backup: "The settings file was damaged, so it was kept under another name and ASTAROT started with the default settings. It was kept at: {{path}}"
+            change_failed: "Could not change the setting ({{setting}}): {{detail}}"
+            # The {{detail}} of change_failed.
             refused_text: "the text is too long or has control characters"
             refused_compute_device: "the processing device could not be changed"
             refused_compute_type: "the processing type could not be changed"
             refused_value: "the value is not valid"
             refused_range: "the number is out of range"
             refused_update: "the change failed"
-            instructions_applied: "The extra instructions for translation were passed to the core."
+            instructions_changed: "Extra instructions for translation changed"
             compute_device_changed: "Processing device for translation changed to {{device}}"
             compute_device_changed_restart: "Processing device for translation changed to {{device}}. Restart ASTAROT to use it."
             compute_type_changed: "Processing type for translation changed to {{compute_type}}"
@@ -4276,7 +4273,7 @@ cpui:
             update_check_off: "Checking for updates at startup turned off"
         # The group that starts and stops speech recognition and switches its outputs.
         voice_route:
-            title: "Realtime voice route (microphone → recognition → translation → output)"
+            title: "Realtime voice"
             summary: "State: {{state}} | Utterances: {{utterances}} | Captions: {{captions}} | Chatbox: {{chatbox}} | TTS: {{tts}}"
             # The {{captions}} of summary. When the overlay is off it says main_page.state_text_disabled.
             caption_unsupported: "Not supported"
@@ -4302,22 +4299,22 @@ cpui:
             caption_overlay: "Caption overlay"
             tts: "Speak with TTS"
         translation:
-            title: "Translation and Japanese input (IME, processing device)"
+            title: "Translation"
             instructions: "Extra instructions for translation"
-            instructions_description: "System prompt for LLM translation (LLM_TRANSLATION_INSTRUCTIONS)"
+            instructions_description: "Instructions added when an LLM translates"
             instructions_placeholder: "Example: Translate into polite, natural spoken Japanese"
             compute_device: "Processing device for translation"
-            compute_device_description: "ONNX Runtime devices found at startup (SELECTED_TRANSLATION_COMPUTE_DEVICE)"
+            compute_device_description: "The device that does the processing for translation"
             # A device in the list that is used only after a restart.
             compute_device_restart: "{{name}} ({{device}}:{{index}}) [restart required]"
             compute_type: "Processing type"
-            compute_type_description: "Processing types the selected device supports (SELECTED_TRANSLATION_COMPUTE_TYPE)"
+            compute_type_description: "Processing types the selected device can use"
         display:
             title: "Display"
-            font: "UI font (replaceable)"
-            font_description: "Font tried first for Japanese (FONT_FAMILY)"
+            font: "UI font"
+            font_description: "Font for the text on the screen"
             scaling: "UI scaling"
-            scaling_description: "Scale of text and spacing (UI_SCALING: 40–200%)"
+            scaling_description: "Scale of text and spacing (40–200%)"
             # Next to the slider when the saved value is outside the range that can be applied.
             scaling_clamped: "Applied {{applied}}% (saved {{saved}}%)"
             foreground: "Always on top"
@@ -4340,13 +4337,14 @@ cpui:
             then: "{{first}}, then {{second}}"
         # Shown only with ASTAROT_CPUI_DEV_TOOLS=1.
         developer:
+            settings_file: "Settings file: {{path}}"
             list_summary: "Core settings: {{total}} (virtual scrolling) / Selected: {{selected}}"
             none_selected: "none"
             select: "Select"
             save_now: "Save now"
             reload: "Reload from the core"
             counters: "Saves: {{saves}} | Scale: {{scale}} | Settings: {{total}}"
-            saved_now: "Saved config.json now. Saves so far: {{saves}}"
+            saved_now: "Settings saved (save number {{saves}})"
             reloaded: "Settings read again from the core"
     # The state and the failures of the realtime voice route (native/ui/src/realtime.rs).
     realtime:

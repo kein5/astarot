@@ -571,6 +571,8 @@ pub struct RealtimeController {
     state: Arc<Mutex<SharedState>>,
     caption_overlay: CaptionOverlaySlot,
     shutting_down: Arc<AtomicBool>,
+    /// Whether a shutdown saw the core stop.
+    shutdown_completed: AtomicBool,
 }
 
 impl RealtimeController {
@@ -760,6 +762,7 @@ impl RealtimeController {
             state,
             caption_overlay,
             shutting_down,
+            shutdown_completed: AtomicBool::new(false),
         })
     }
 
@@ -1218,7 +1221,15 @@ impl RealtimeController {
                 .config()
                 .write(keys::OVERLAY_DESKTOP, desired);
         }
-        let _ = self.backend.kill_and_wait(Duration::from_secs(3));
+        let stopped = self.backend.kill_and_wait(Duration::from_secs(3));
+        self.shutdown_completed.store(stopped, Ordering::SeqCst);
+    }
+
+    /// Whether [`Self::shutdown`] saw the core stop, which is when the settings are written.
+    /// False before a shutdown, and after one whose wait ran out while the core was still
+    /// stopping: what reads the settings next (a restart) must not start then.
+    pub fn shutdown_completed(&self) -> bool {
+        self.shutdown_completed.load(Ordering::SeqCst)
     }
 }
 

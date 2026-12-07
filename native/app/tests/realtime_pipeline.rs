@@ -1053,38 +1053,39 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     );
 
     // SettingsApp must render both the danger error banner and warning overlay note cleanly,
-    // in the language of the UI.
+    // in the language of the UI. A control is named by its item alone: the row's description
+    // stays with the row's info mark.
     let japanese = [
-        "リアルタイム音声経路（マイク → 認識 → 翻訳 → 出力）",
+        "リアルタイム音声",
         "状態: エラー | 発話: 0件 | 字幕: 非対応 | Chatbox: ",
         "音声経路エラー: ",
         "字幕オーバーレイ注記: ",
         "音声認識の開始／停止",
-        "開始 — 手動操作でのみ開始します（起動時にマイクは自動有効化しません）",
-        "停止 — 手動操作でのみ開始します（起動時にマイクは自動有効化しません）",
-        "デバイス更新 — 手動操作でのみ開始します（起動時にマイクは自動有効化しません）",
-        "マイクデバイス — 「自動選択（OS 既定）」で既定マイクに追従、個別選択で手動固定",
+        "開始",
+        "停止",
+        "デバイス更新",
+        "マイクデバイス",
         "出力・連携スイッチ",
-        "翻訳を有効化 — 翻訳・VRChat Chatbox (OSC)・字幕オーバーレイ・TTS を独立に切り替え",
-        "Chatbox 送信 (OSC) — 翻訳",
-        "字幕オーバーレイ (Caption) — 翻訳",
-        "TTS 音声出力 — 翻訳",
+        "翻訳を有効化",
+        "Chatbox 送信 (OSC)",
+        "字幕オーバーレイ (Caption)",
+        "TTS 音声出力",
     ];
     let english = [
-        "Realtime voice route (microphone → recognition → translation → output)",
+        "Realtime voice",
         "State: Error | Utterances: 0 | Captions: Not supported | Chatbox: ",
         "Voice route error: ",
         "Caption overlay: ",
         "Start or stop speech recognition",
-        "Start: Starts only when you press Start. The microphone is not turned on at startup.",
-        "Stop: Starts only when you press Start.",
-        "Refresh devices: Starts only when you press Start.",
-        "Microphone device: Automatic (system default) follows the system's default microphone.",
+        "Start",
+        "Stop",
+        "Refresh devices",
+        "Microphone device",
         "Outputs and integrations",
-        "Translate: Turn translation, the VRChat chatbox (OSC), the caption overlay and TTS on or off separately.",
-        "Send to chatbox (OSC): Turn translation",
-        "Caption overlay: Turn translation",
-        "Speak with TTS: Turn translation",
+        "Translate",
+        "Send to chatbox (OSC)",
+        "Caption overlay",
+        "Speak with TTS",
     ];
     for (language, expected) in [("ja", japanese), ("en", english)] {
         let _language = astarot_i18n::testing::use_language(language);

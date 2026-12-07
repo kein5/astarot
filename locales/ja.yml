@@ -4225,29 +4225,26 @@ cpui:
     # 設定画面（native/ui/src/settings.rs）。
     settings:
         heading: "設定"
-        heading_description: "既存コアの設定をプロセス内で直接読み書きします"
-        settings_file: "設定ファイル: {{path}}"
-        # スクリーンリーダーが読む、操作する部品の名前。名前のあとに行の説明が続く。
-        name_with_description: "{{name}} — {{description}}"
+        heading_description: "このページの変更はすぐに保存されます"
         # 保存してあるが、選択肢にはない値。
         current_value: "{{value}}（現在の設定）"
         # 設定の下の、状態の行。
         status:
             loaded_motion_reduced: "設定を読み込みました | フォント: {{font}} | 視差効果を減らす: 有効"
             loaded_motion_full: "設定を読み込みました | フォント: {{font}} | 視差効果を減らす: 無効"
-            save_recovered: "config.json への保存が回復しました"
-            save_blocked: "config.json の起動時読み込みに失敗したため保存できません。原因を解消して再起動してください"
-            save_failed: "config.json の保存に失敗しました: {{reason}}（コアが自動再試行します）"
-            unreadable_backup: "破損した config.json を退避し既定値で起動しました。退避先: {{path}}"
-            write_refused: "{{setting}} の更新をコアが拒否しました: {{detail}}"
-            # write_refused の {{detail}}。
+            save_recovered: "設定を保存できるようになり、変更を保存しました"
+            save_blocked: "設定ファイルを読み込めなかったため、変更を保存できません。原因を取り除いてから再起動してください"
+            save_failed: "設定を保存できませんでした: {{reason}}（自動で再試行します）"
+            unreadable_backup: "設定ファイルが壊れていたため、別の名前で残して初期設定で起動しました。残した場所: {{path}}"
+            change_failed: "設定を変更できませんでした（{{setting}}）: {{detail}}"
+            # change_failed の {{detail}}。
             refused_text: "文字数上限超過または制御文字を含みます"
             refused_compute_device: "演算デバイスの更新に失敗しました"
             refused_compute_type: "計算精度の更新に失敗しました"
             refused_value: "値が不正です"
             refused_range: "範囲外の数値です"
             refused_update: "更新に失敗しました"
-            instructions_applied: "翻訳への追加指示をコアへ反映しました"
+            instructions_changed: "翻訳への追加指示を変更しました"
             compute_device_changed: "翻訳演算デバイスを {{device}} に変更しました"
             compute_device_changed_restart: "翻訳演算デバイスを {{device}} に変更しました（反映には再起動が必要です）"
             compute_type_changed: "翻訳の計算精度を {{compute_type}} に変更しました"
@@ -4263,7 +4260,7 @@ cpui:
             update_check_off: "起動時の更新確認をオフにしました"
         # 音声認識を始めたり止めたりし、出力を切り替えるまとまり。
         voice_route:
-            title: "リアルタイム音声経路（マイク → 認識 → 翻訳 → 出力）"
+            title: "リアルタイム音声"
             summary: "状態: {{state}} | 発話: {{utterances}}件 | 字幕: {{captions}} | Chatbox: {{chatbox}} | TTS: {{tts}}"
             # summary の {{captions}}。オーバーレイがオフのときは main_page.state_text_disabled を出す。
             caption_unsupported: "非対応"
@@ -4275,7 +4272,7 @@ cpui:
             latest_recognition: "最新認識: {{text}}"
             latest_translation: "最新翻訳: {{translation}} （原文: {{original}}）"
             start_stop: "音声認識の開始／停止"
-            start_stop_description: "手動操作でのみ開始します（起動時にマイクは自動有効化しません）"
+            start_stop_description: "押したときだけ始まります。起動時にマイクが有効になることはありません"
             start: "開始"
             stop: "停止"
             refresh_devices: "デバイス更新"
@@ -4289,22 +4286,22 @@ cpui:
             caption_overlay: "字幕オーバーレイ (Caption)"
             tts: "TTS 音声出力"
         translation:
-            title: "翻訳・日本語入力（IME・演算デバイス）"
+            title: "翻訳"
             instructions: "翻訳への追加指示"
-            instructions_description: "LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）"
+            instructions_description: "LLM で翻訳するときに添える指示"
             instructions_placeholder: "例: 丁寧な日本語で自然な会話調に翻訳してください"
             compute_device: "翻訳演算デバイス"
-            compute_device_description: "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）"
+            compute_device_description: "翻訳の計算に使うデバイス"
             # 一覧の中で、再起動のあとに使われるデバイス。
             compute_device_restart: "{{name}} ({{device}}:{{index}}) [再起動が必要]"
             compute_type: "計算精度"
-            compute_type_description: "選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）"
+            compute_type_description: "選んだデバイスで使える計算精度"
         display:
             title: "表示"
-            font: "UI フォント（差し替え可能）"
-            font_description: "日本語優先フォント（FONT_FAMILY）"
+            font: "UI フォント"
+            font_description: "画面の文字に使うフォント"
             scaling: "UI スケーリング"
-            scaling_description: "文字と余白の倍率（UI_SCALING: 40〜200%）"
+            scaling_description: "文字と余白の倍率（40〜200%）"
             # 保存した値が適用できる範囲の外のときに、スライダーの横に出す。
             scaling_clamped: "適用 {{applied}}%（保存 {{saved}}%）"
             foreground: "常に手前に表示"
@@ -4327,13 +4324,14 @@ cpui:
             then: "{{first}}、次に {{second}}"
         # ASTAROT_CPUI_DEV_TOOLS=1 のときだけ出る。
         developer:
+            settings_file: "設定ファイル: {{path}}"
             list_summary: "コア設定一覧（{{total}} 件・仮想スクロール） / 選択: {{selected}}"
             none_selected: "なし"
             select: "選択"
             save_now: "今すぐ保存"
             reload: "コアから再読み込み"
             counters: "保存 {{saves}} 回 | 倍率 {{scale}} | 設定 {{total}} 件"
-            saved_now: "config.json へ即時保存しました（累計 {{saves}} 回）"
+            saved_now: "設定を保存しました（{{saves}} 回目）"
             reloaded: "コアから設定を再読み込みしました"
     # リアルタイム音声経路の状態と失敗（native/ui/src/realtime.rs）。
     realtime:

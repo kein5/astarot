@@ -713,7 +713,7 @@ impl SettingsApp {
     }
 
     fn record_write_err(&mut self, key_name: &str, detail: Key) {
-        let msg = tr!(text::status::WRITE_REFUSED, setting = key_name, detail = detail.to_string())
+        let msg = tr!(text::status::CHANGE_FAILED, setting = key_name, detail = detail.to_string())
             .to_string();
         self.last_error = Some(msg.clone());
         self.status_tone = ReadoutTone::Failed;
@@ -738,7 +738,7 @@ impl SettingsApp {
         {
             Ok(stored) => {
                 self.persisted_llm_instructions = stored;
-                self.record_write_ok(tr!(text::status::INSTRUCTIONS_APPLIED).to_string());
+                self.record_write_ok(tr!(text::status::INSTRUCTIONS_CHANGED).to_string());
             }
             Err(_) => {
                 self.record_write_err(
@@ -924,7 +924,7 @@ impl App for SettingsApp {
         let config_path_text = self.config.path().display().to_string();
         let page_heading = PAGE_HEADING.to_string();
         let heading_description = tr!(text::HEADING_DESCRIPTION).to_string();
-        let settings_file = tr!(text::SETTINGS_FILE, path = config_path_text).to_string();
+        let settings_file = tr!(text::developer::SETTINGS_FILE, path = config_path_text).to_string();
         let mut clicked_save = false;
         let mut clicked_reload = false;
         let mut foreground_changed = false;
@@ -978,11 +978,13 @@ impl App for SettingsApp {
                             &page_heading,
                             Some(&heading_description),
                         );
-                        ui.text(&settings_file)
-                            .mono()
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.secondary_text)
-                            .truncate();
+                        if developer_tools {
+                            ui.text(&settings_file)
+                                .mono()
+                                .text_size(theme.typography.description)
+                                .text_color(theme.palette.secondary_text)
+                                .truncate();
+                        }
 
                         self.render_settings_body(
                             ui,
@@ -1037,11 +1039,13 @@ impl App for SettingsApp {
 
                     let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                         ui.scroll().fill().gap(6.0).children(|ui| {
-                            ui.text(&settings_file)
-                                .mono()
-                                .text_size(theme.typography.description)
-                                .text_color(theme.palette.secondary_text)
-                                .truncate();
+                            if developer_tools {
+                                ui.text(&settings_file)
+                                    .mono()
+                                    .text_size(theme.typography.description)
+                                    .text_color(theme.palette.secondary_text)
+                                    .truncate();
+                            }
 
                             self.render_settings_body(
                                 ui,
@@ -1473,21 +1477,18 @@ impl SettingsApp {
                                 let start_resp = ui
                                     .button(tr!(text::voice_route::START))
                                     .disabled(!can_start)
-                                    .aria_label(described(text::voice_route::START, desc))
                                     .response();
                                 if start_resp.clicked() {
                                     realtime_actions.start_mic = true;
                                 }
                                 let stop_resp = ui
                                     .button(tr!(text::voice_route::STOP))
-                                    .aria_label(described(text::voice_route::STOP, desc))
                                     .response();
                                 if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
                                 }
                                 let refresh_resp = ui
                                     .button(tr!(text::voice_route::REFRESH_DEVICES))
-                                    .aria_label(described(text::voice_route::REFRESH_DEVICES, desc))
                                     .response();
                                 if refresh_resp.clicked() {
                                     realtime_actions.refresh_mics = true;
@@ -1505,7 +1506,7 @@ impl SettingsApp {
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                         ui.select(&mut self.selected_mic_choice, &self.realtime_mic_options)
                             .w_fill()
-                            .aria_label(described(text::voice_route::MICROPHONE, desc))
+                            .aria_label(label)
                             .response()
                             .focused()
                     });
@@ -1524,14 +1525,12 @@ impl SettingsApp {
                                         &mut self.realtime_translation,
                                         tr!(text::voice_route::TRANSLATION),
                                     )
-                                    .aria_label(described(text::voice_route::TRANSLATION, desc))
                                     .response();
                                 if r1.changed() {
                                     realtime_actions.translation_toggled = true;
                                 }
                                 let r2 = ui
                                     .checkbox(&mut self.realtime_chatbox, tr!(text::voice_route::CHATBOX))
-                                    .aria_label(described(text::voice_route::CHATBOX, desc))
                                     .response();
                                 if r2.changed() {
                                     realtime_actions.chatbox_toggled = true;
@@ -1541,14 +1540,12 @@ impl SettingsApp {
                                         &mut self.realtime_caption_overlay,
                                         tr!(text::voice_route::CAPTION_OVERLAY),
                                     )
-                                    .aria_label(described(text::voice_route::CAPTION_OVERLAY, desc))
                                     .response();
                                 if r3.changed() {
                                     realtime_actions.caption_overlay_toggled = true;
                                 }
                                 let r4 = ui
                                     .checkbox(&mut self.realtime_tts, tr!(text::voice_route::TTS))
-                                    .aria_label(described(text::voice_route::TTS, desc))
                                     .response();
                                 if r4.changed() {
                                     realtime_actions.tts_toggled = true;
@@ -1571,7 +1568,7 @@ impl SettingsApp {
                 ui.text_input(&mut self.llm_instructions)
                     .placeholder(tr!(text::translation::INSTRUCTIONS_PLACEHOLDER))
                     .w_fill()
-                    .aria_label(described(text::translation::INSTRUCTIONS, desc))
+                    .aria_label(label)
                     .response()
                     .focused()
             });
@@ -1584,7 +1581,7 @@ impl SettingsApp {
                     &self.compute_device_options,
                 )
                 .w_fill()
-                .aria_label(described(text::translation::COMPUTE_DEVICE, desc))
+                .aria_label(label)
                 .response()
                 .focused()
             });
@@ -1594,7 +1591,7 @@ impl SettingsApp {
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 ui.select(&mut self.compute_type, &self.compute_type_options)
                     .w_fill()
-                    .aria_label(described(text::translation::COMPUTE_TYPE, desc))
+                    .aria_label(label)
                     .response()
                     .focused()
             });
@@ -1607,7 +1604,7 @@ impl SettingsApp {
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 ui.select(&mut self.font_family, &self.font_options)
                     .w_fill()
-                    .aria_label(described(text::display::FONT, desc))
+                    .aria_label(label)
                     .response()
                     .focused()
             });
@@ -1624,16 +1621,23 @@ impl SettingsApp {
                         let mut slider_val = self
                             .ui_scaling
                             .clamp(UI_SCALING_SLIDER_MIN, UI_SCALING_SLIDER_MAX);
+                        let said = format!("{slider_val} %");
                         let slider_resp = ui
                             .slider(
                                 &mut slider_val,
                                 UI_SCALING_SLIDER_MIN..=UI_SCALING_SLIDER_MAX,
                             )
                             .step(5)
-                            .aria_label(described(text::display::SCALING, desc))
+                            .aria_label(label)
+                            // What a screen reader says for the value: the percentage, as the
+                            // Tauri app's slider says it.
+                            .aria_value(&said)
                             .response();
                         if slider_resp.changed() {
                             self.ui_scaling = slider_val;
+                            // The words for the value were made before the slider took the
+                            // change: draw again at once, so that they follow the number.
+                            ui.request_repaint();
                         }
                         focused = slider_resp.focused();
                         ui.text(scaling_display)
@@ -1847,11 +1851,6 @@ pub fn format_save_failure_message(reason: &str) -> String {
 /// Formats the warning banner shown when a malformed `config.json` was moved aside at start-up.
 pub fn format_unreadable_backup_message(backup_path: &Path) -> String {
     tr!(text::status::UNREADABLE_BACKUP, path = backup_path.display().to_string()).to_string()
-}
-
-/// The name a screen reader says for a control: `name`, then the row's `description`.
-fn described(name: Key, description: &str) -> String {
-    tr!(text::NAME_WITH_DESCRIPTION, name = name.to_string(), description = description).to_string()
 }
 
 /// The fonts the text is drawn with, for the status line: in the order the font set puts them,
