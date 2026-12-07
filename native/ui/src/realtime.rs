@@ -158,9 +158,12 @@ struct SharedState {
 }
 
 impl SharedState {
-    /// Whether a start is waiting to be sent or unanswered, or a stop is unanswered.
+    /// Whether a start is waiting to be sent or unanswered, or a stop is unanswered. Never once
+    /// the backend has ended: it answers nothing any more, so there is nothing left to take back,
+    /// and a "stop" pressed then would only show a stopping that cannot come to an end.
     fn mic_request_pending(&self) -> bool {
-        self.pending_start || self.in_flight_starts > 0 || self.pending_stop_request_id.is_some()
+        self.snapshot.backend_exit_code.is_none()
+            && (self.pending_start || self.in_flight_starts > 0 || self.pending_stop_request_id.is_some())
     }
 
     fn sync_mic_selection_pending(&mut self) {
@@ -2443,6 +2446,13 @@ mod tests {
             assert!(guard.mic_request_pending(), "a stop sent and not answered");
             guard.pending_stop_request_id = None;
         }
+        // The backend has ended with a start still counted: nothing answers it any more, and
+        // there is nothing to stop.
+        guard.in_flight_starts = 1;
+        guard.snapshot.phase = RealtimePhase::Error;
+        assert!(guard.mic_request_pending());
+        guard.snapshot.backend_exit_code = Some(1);
+        assert!(!guard.mic_request_pending(), "an ended backend leaves nothing to take back");
     }
 
     #[test]
