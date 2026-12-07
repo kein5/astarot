@@ -15,10 +15,11 @@ use std::sync::Arc;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Config, Environment, Platform as CorePlatform, SaveOutcome, keys};
 use astarot_platform::Platform;
-use astarot_ui::settings::{format_save_failure_message, format_scaling_label};
+use astarot_ui::settings::{format_save_failure_message, format_scaling_label, theme_from_config};
 use astarot_ui::SettingsApp;
 use cpui::{App, Color, Context, FontWeight, Key, Offscreen};
-use segal_cpui::{FontConfig, FontStrategy, ReadoutTone, SegalTheme};
+use segal_cpui::{FontConfig, FontStrategy, PRESETS, ReadoutTone, SegalPalette, SegalTheme, ThemeColors};
+use serde_json::json;
 
 fn open_temp_config(dir: &Path) -> Arc<Config> {
     let env = Environment {
@@ -407,7 +408,7 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
     assert!(app.snapshot().last_error.is_some());
 
     let write_err = format_save_failure_message("permission_denied");
-    assert!(write_err.contains("自動再試行"));
+    assert!(write_err.contains("自動で再試行"));
     assert!(format_save_failure_message("load_failed").contains("再起動"));
     assert_eq!(app.save_now(), SaveOutcome::LoadBlocked);
     assert_eq!(app.snapshot().save_count, 0);
@@ -746,6 +747,131 @@ fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
     assert_eq!(config.read(keys::TTS_OUTPUT_VOLUME), 200);
 }
 
+/// What a screen reader says for each control: the item's name alone, as in the Tauri app, and
+/// for the slider its value. The description stays with the row's info mark.
+#[test]
+fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
+    use cpui::accesskit::Role;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    config.write(keys::UI_SCALING, 120).expect("scaling");
+    let font_config = FontConfig::default();
+    let font_set = font_config.to_cpui_font_set();
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+    let _ = ctx.frame(&mut target, &mut app);
+
+    let nodes = ctx.accessibility().nodes;
+    let named = |role: Role| -> Vec<String> {
+        nodes.iter().filter(|(_, n)| n.role() == role).filter_map(|(_, n)| n.label().map(str::to_owned)).collect()
+    };
+    let mut selects = named(Role::ComboBox);
+    selects.sort();
+    assert_eq!(selects, ["UI フォント", "翻訳演算デバイス", "計算精度"]);
+    assert_eq!(named(Role::TextInput), ["翻訳への追加指示"]);
+
+    let (_, slider) = nodes.iter().find(|(_, n)| n.role() == Role::Slider).expect("the UI size slider");
+    assert_eq!(slider.label(), Some("UI スケーリング"));
+    assert_eq!(slider.value(), Some("120 %"));
+    assert_eq!(slider.numeric_value(), Some(120.0));
+
+    // Stepped by a screen reader: once the change is drawn, the words follow the number.
+    let slider_id = nodes.iter().find(|(_, n)| n.role() == Role::Slider).map(|(id, _)| *id).expect("slider id");
+    assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+        action: cpui::accesskit::Action::Increment,
+        target_tree: cpui::accesskit::TreeId::ROOT,
+        target_node: slider_id,
+        data: None,
+    }));
+    // The frame that takes the step, and the one it asks for.
+    let _ = ctx.frame(&mut target, &mut app);
+    let _ = ctx.frame(&mut target, &mut app);
+    let after = ctx.accessibility().nodes;
+    let (_, slider) = after.iter().find(|(_, n)| n.role() == Role::Slider).expect("the UI size slider");
+    // One step is 10%, as on the Tauri app's slider.
+    assert_eq!(slider.numeric_value(), Some(130.0));
+    assert_eq!(slider.value(), Some("130 %"));
+    assert_eq!(slider.numeric_value_step(), Some(10.0));
+    assert_eq!(config.read(keys::UI_SCALING), 130);
+
+    // A size saved between two steps (the slider stepped by 5% before) stays as it is until the
+    // user moves the slider, and then goes onto the steps.
+    config.write(keys::UI_SCALING, 115).expect("scaling");
+    let mut between = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut ctx = Context::new(between.theme().to_cpui_theme());
+    let _ = ctx.frame(&mut target, &mut between);
+    let _ = ctx.frame(&mut target, &mut between);
+    assert_eq!(config.read(keys::UI_SCALING), 115, "drawing the slider changes nothing");
+    let shown = ctx.accessibility().nodes;
+    let slider_id = shown.iter().find(|(_, n)| n.role() == Role::Slider).map(|(id, _)| *id).expect("slider id");
+    assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+        action: cpui::accesskit::Action::Increment,
+        target_tree: cpui::accesskit::TreeId::ROOT,
+        target_node: slider_id,
+        data: None,
+    }));
+    let _ = ctx.frame(&mut target, &mut between);
+    let _ = ctx.frame(&mut target, &mut between);
+    let moved: i64 = config.read(keys::UI_SCALING);
+    assert_eq!(moved, 120, "onto the next step up");
+    use astarot_ui::settings::onto_ui_scaling_steps;
+    assert_eq!(onto_ui_scaling_steps(115, 105), 110, "and the next step down");
+    assert_eq!(onto_ui_scaling_steps(115, 155), 150, "a drag ends on a step too");
+    assert_eq!(onto_ui_scaling_steps(120, 130), 130, "from a step, a step");
+    assert_eq!((onto_ui_scaling_steps(45, 40), onto_ui_scaling_steps(195, 200)), (40, 200), "the ends are steps");
+
+    // No control's name carries a description or a setting's key.
+    for (_, node) in nodes.iter().filter(|(_, n)| !matches!(n.role(), Role::Note | Role::Button | Role::Label)) {
+        let name = node.label().unwrap_or_default();
+        assert!(!name.contains(" — ") && !name.contains("UI_SCALING") && !name.contains("FONT_FAMILY"), "{name}");
+    }
+    config.close();
+}
+/// The four switches under the display settings stand one to a row, named by their rows, and
+/// the two that need a word of explanation have it on the row's info mark.
+#[test]
+fn settings_switches_stand_one_to_a_row_with_their_names() {
+    use cpui::accesskit::Role;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    let font_config = FontConfig::default();
+    let font_set = font_config.to_cpui_font_set();
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+    let _ = ctx.frame(&mut target, &mut app);
+
+    let nodes = ctx.accessibility().nodes;
+    let switches: Vec<(String, f64)> = nodes
+        .iter()
+        .filter(|(_, n)| n.role() == Role::Switch)
+        .map(|(_, n)| (n.label().unwrap_or_default().to_owned(), n.bounds().map_or(0.0, |b| b.y0)))
+        .collect();
+    let names: Vec<&str> = switches.iter().map(|(name, _)| name.as_str()).collect();
+    // In the order of the Tauri app's pages.
+    assert_eq!(names, ["常に手前に表示", "再送信ボタンを表示", "送信後にメッセージ欄をクリア", "起動時に更新を確認"]);
+    // One row each: every switch is below the one before it.
+    for pair in switches.windows(2) {
+        assert!(pair[1].1 > pair[0].1 + 1.0, "{pair:?}");
+    }
+    // What two of them do is said on their rows' info marks.
+    let said = |needle: &str| nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains(needle)));
+    assert!(said("再送信ボタンを表示: 送信したメッセージにポインターを重ねると、再送信ボタンが出ます"));
+    assert!(said("起動時に更新を確認: 起動のたびに新しい版を問い合わせます"));
+    config.close();
+}
+
 /// The list of every core setting and the buttons that save now and read the settings again
 /// are tools for work on the app: a user's screen is without them, and keeps the line that says
 /// what was changed last or that a save failed.
@@ -800,6 +926,46 @@ fn settings_screen_shows_the_developer_tools_only_when_asked() {
     assert!(has(&texts, "設定を読み込みました"));
 }
 
+/// A saved font that is still the core's default is no choice of the user's: the app's packaged
+/// font is drawn first and is what the select shows, and nothing is written for it.
+#[test]
+fn a_font_never_chosen_gives_way_to_the_packaged_font() {
+    use astarot_core::config::schema::FONT_FAMILY_DEFAULT;
+
+    let packaged = FontStrategy::FontFile {
+        path: Path::new("fonts").join("NotoSansJP[wght].ttf"),
+        fallback_os: true,
+    };
+    let open = |saved: Option<&str>| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_temp_config(dir.path());
+        if let Some(saved) = saved {
+            config.write(keys::FONT_FAMILY, saved.to_string()).expect("font");
+        }
+        let font_config = FontConfig::from_saved_family(&config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT)
+            .with_strategy(packaged.clone());
+        let app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        (dir, config, app)
+    };
+
+    // A new profile: the setting holds the core's default.
+    let (_dir, config, app) = open(None);
+    assert_eq!(config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT);
+    assert_eq!(app.snapshot().font_family, "", "shown as not chosen");
+    let options = app.font_options();
+    assert_eq!(options[0], (String::new(), "同梱（Noto Sans JP）".to_string()));
+    assert!(options.iter().all(|(saved, _)| saved != FONT_FAMILY_DEFAULT), "a font that cannot be picked is not offered");
+    assert_eq!(config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT, "reading the setting writes nothing");
+    config.close();
+
+    // A font the user chose stays chosen.
+    let (_dir, config, app) = open(Some("Meiryo"));
+    assert_eq!(app.snapshot().font_family, "Meiryo");
+    assert!(app.font_options().iter().any(|(saved, _)| saved == "Meiryo"));
+    config.close();
+}
 #[test]
 fn settings_screen_moves_inline_descriptions_to_tooltips() {
     use cpui::accesskit::Role;
@@ -828,12 +994,12 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 16);
 
     let hidden_descriptions = [
-        "既存コアの設定をプロセス内で直接読み書きします",
-        "LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）",
-        "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）",
-        "選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）",
-        "日本語優先フォント（FONT_FAMILY）",
-        "文字と余白の倍率（UI_SCALING: 40〜200%）",
+        "このページの変更はすぐに保存されます",
+        "LLM で翻訳するときに添える指示",
+        "翻訳の計算に使うデバイス",
+        "選んだデバイスで使える計算精度",
+        "画面の文字に使うフォント",
+        "文字と余白の倍率（40〜200%）",
     ];
     let nodes = ctx.accessibility().nodes;
     for desc in hidden_descriptions {
@@ -883,21 +1049,21 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 20);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("既存コアの設定をプロセス内で直接読み書きします"),
+        Some("このページの変更はすぐに保存されます"),
         "focusing section_header info mark must reveal subtitle tooltip"
     );
     ctx.input.push_key(Key::Tab);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 24);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）"),
+        Some("LLM で翻訳するときに添える指示"),
         "focusing text input must reveal row description tooltip"
     );
     ctx.input.push_key(Key::Tab);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 28);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）"),
+        Some("翻訳の計算に使うデバイス"),
         "focusing compute-device Select must reveal row description tooltip"
     );
 
@@ -922,7 +1088,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 260);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）")
+        Some("翻訳の計算に使うデバイス")
     );
     maybe_dump_ppm("tooltip_01_hover_compute_device", &target);
 
@@ -932,8 +1098,78 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 292);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("既存コアの設定をプロセス内で直接読み書きします")
+        Some("このページの変更はすぐに保存されます")
     );
+
+    config.close();
+}
+
+#[test]
+fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    let brand = json!({ "base": "#261633", "accent": "#a47af5" });
+    config
+        .write(keys::THEME, json!({ "preset": "midnight", "custom": brand }))
+        .expect("write midnight");
+    config.write(keys::UI_SCALING, 125).expect("write ui_scaling=125");
+
+    let platform = Platform::noop("0.8.0-cpui-test", true);
+    let mut app = SettingsApp::new(Arc::clone(&config), platform, FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let midnight = PRESETS
+        .iter()
+        .find(|preset| preset.id == "midnight")
+        .expect("midnight preset")
+        .colors;
+    assert_eq!(app.theme().palette, SegalPalette::from_colors(midnight));
+    assert_ne!(app.theme().palette, SegalPalette::dark_studio());
+    // The theme's colors come with the saved size and the reduced-motion preference.
+    assert_eq!(app.theme().ui_scaling_percent, 125);
+    assert!(app.theme().motion.reduced);
+    assert_eq!(*app.theme(), theme_from_config(&config, true));
+
+    // The window starts on another theme: the first frame puts the saved one in place.
+    let mut target = Offscreen::new(860.0, 640.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+    let _ = ctx.frame(&mut target, &mut app);
+    let argb = |color: Color| {
+        let byte = |channel: f32| (channel * 255.0).round() as u32;
+        0xff00_0000 | byte(color.r) << 16 | byte(color.g) << 8 | byte(color.b)
+    };
+    let count = |pixels: &[u32], color: Color| pixels.iter().filter(|&&pixel| pixel == argb(color)).count();
+    let pixels = target.snapshot().pixels.clone();
+    assert!(
+        count(&pixels, app.theme().palette.canvas) > pixels.len() / 20,
+        "the saved theme's canvas must fill part of the window"
+    );
+    assert_eq!(count(&pixels, SegalPalette::dark_studio().canvas), 0);
+
+    // The user's own two colors, picked up when the settings are read again.
+    config
+        .write(
+            keys::THEME,
+            json!({ "preset": "custom", "custom": { "base": "#10272b", "accent": "#3fc8c2" } }),
+        )
+        .expect("write custom");
+    app.sync_from_config();
+    let custom = ThemeColors::from_rgb(0x10272b, 0x3fc8c2);
+    assert_eq!(app.theme().palette, SegalPalette::from_colors(custom));
+    assert_eq!(app.theme().ui_scaling_percent, 125);
+    assert!(app.theme().motion.reduced);
+
+    // A preset this version does not know is the default theme.
+    config
+        .write(
+            keys::THEME,
+            json!({ "preset": "a_newer_preset", "custom": { "base": "#10272b", "accent": "#3fc8c2" } }),
+        )
+        .expect("write unknown preset");
+    app.sync_from_config();
+    assert_eq!(app.theme().palette, SegalPalette::dark_studio());
+    assert_eq!(app.theme().ui_scaling_percent, 125);
 
     config.close();
 }

@@ -6,8 +6,10 @@
 
 pub mod cli;
 pub mod folders;
+pub mod restart;
 pub mod single_instance;
 pub mod startup_log;
+pub mod tray;
 pub mod window_chrome;
 pub mod window_geometry;
 
@@ -16,6 +18,7 @@ use std::sync::Arc;
 
 use astarot_core::Options as CoreOptions;
 use astarot_core::config::bootstrap::BUILT_IN_GEOMETRY;
+use astarot_core::config::schema::FONT_FAMILY_DEFAULT;
 use astarot_core::config::secrets::{MemoryStore, SECRET_SETTINGS};
 use astarot_core::config::{Config, Environment, Platform as CorePlatform};
 use astarot_core::controller::translation::Translated;
@@ -33,7 +36,7 @@ use serde_json::{Map, Value};
 /// activation and the window chrome find the window by it, so they all use this constant.
 pub const MAIN_WINDOW_TITLE: &str = "ASTAROT";
 /// Taskbar and Alt+Tab icon. The title bar itself shows no icon.
-const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../docs/brand/astarot/icon-32.png");
+pub(crate) const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../docs/brand/astarot/icon-32.png");
 /// The window's size until it is resized, in logical pixels: the core's default of
 /// `MAIN_WINDOW_GEOMETRY` (870×654), which the Tauri app's window opens with too.
 pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (BUILT_IN_GEOMETRY.width as f32, BUILT_IN_GEOMETRY.height as f32);
@@ -216,17 +219,17 @@ pub fn resolve_font_strategy_with_override(
     FontStrategy::discover_bundled_in(&search_refs)
 }
 
-/// Builds CPUI [`Options`] configured with ASTAROT Dark Studio and explicit Japanese fonts.
+/// Builds CPUI [`Options`] configured with the saved theme and explicit Japanese fonts.
 pub fn build_window_options(
     config: &Config,
     platform: &Platform,
     font_strategy: FontStrategy,
 ) -> (Options, SegalTheme, FontConfig) {
     let appearance = config.appearance();
-    let font_config = FontConfig::from_user_family(&appearance.font_family).with_strategy(font_strategy);
-    let theme = SegalTheme::dark_studio()
-        .with_ui_scaling(appearance.ui_scaling)
-        .with_reduced_motion(platform.accessibility.prefers_reduced_motion());
+    // A saved font that is still the core's default is no choice: the packaged font goes first.
+    let font_config =
+        FontConfig::from_saved_family(&appearance.font_family, FONT_FAMILY_DEFAULT).with_strategy(font_strategy);
+    let theme = astarot_ui::settings::theme_from_config(config, platform.accessibility.prefers_reduced_motion());
     let cpui_theme = theme.to_cpui_theme();
 
     let mut options = Options::new(MAIN_WINDOW_TITLE)
@@ -292,6 +295,36 @@ mod tests {
         );
         assert_eq!(font_config.user_family.as_deref(), Some("BIZ UDGothic"));
 
+        config.close();
+    }
+
+    #[test]
+    fn window_draws_with_the_packaged_font_until_the_user_chooses_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let folders = AppFolders {
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+        };
+        let config = open_config(build_environment(&folders, "0.8.0-cpui"), true);
+        let platform = Platform::noop("0.8.0-cpui", true);
+        let packaged = || FontStrategy::FontFile {
+            path: dir.path().join("fonts").join("NotoSansJP[wght].ttf"),
+            fallback_os: true,
+        };
+        let first_font = |options: &Options| format!("{:?}", options.fonts.ui.first()).to_ascii_lowercase();
+
+        // A new profile holds the core's default family, which nobody chose.
+        assert_eq!(config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT);
+        let (options, _, font_config) = build_window_options(&config, &platform, packaged());
+        assert_eq!(font_config.user_family, None);
+        assert!(first_font(&options).contains("notosansjp[wght].ttf"), "{}", first_font(&options));
+
+        // A family the user chose comes before the packaged font.
+        config.write(keys::FONT_FAMILY, "BIZ UDGothic".to_string()).expect("write font");
+        let (options, _, font_config) = build_window_options(&config, &platform, packaged());
+        assert_eq!(font_config.user_family.as_deref(), Some("BIZ UDGothic"));
+        assert!(first_font(&options).contains("biz"), "{}", first_font(&options));
         config.close();
     }
 
