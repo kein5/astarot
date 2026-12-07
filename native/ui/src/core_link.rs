@@ -947,6 +947,14 @@ impl RequestSlot {
     }
 }
 
+/// A slot that goes away gives up its request: the link outlives the screens, and an answer
+/// nobody is left to take would otherwise be kept as long as the link.
+impl Drop for RequestSlot {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1409,6 +1417,37 @@ mod tests {
         slot.latest = Some((Weak::new(), id));
         slot.cancel();
         assert!(!slot.is_pending());
+    }
+
+    #[test]
+    fn a_slot_that_goes_away_leaves_no_request_and_no_answer_on_its_link() {
+        let slices = Slices::default();
+        let shared = Arc::new(Shared::new(0));
+
+        // Gone while its request is pending: the answer that comes later is not kept.
+        let (id, _) = shared.begin("/set/data/ui_scaling");
+        let mut slot = RequestSlot::new();
+        slot.latest = Some((Arc::downgrade(&shared), id));
+        drop(slot);
+        assert!(shared.lock().pending.is_empty());
+        let late = line(200, "/set/data/ui_scaling", json!(150), Some(id.wire()));
+        shared.observe(&change(1, Changed::APPEARANCE, &slices, Some(late)));
+        assert!(shared.lock().done.is_empty());
+
+        // Gone with an answer it never took: the answer goes with it.
+        let (id, _) = shared.begin("/set/data/ui_scaling");
+        let mut slot = RequestSlot::new();
+        slot.latest = Some((Arc::downgrade(&shared), id));
+        let answered = line(200, "/set/data/ui_scaling", json!(160), Some(id.wire()));
+        shared.observe(&change(2, Changed::APPEARANCE, &slices, Some(answered)));
+        assert!(shared.lock().done.contains_key(&id));
+        drop(slot);
+        assert!(shared.lock().done.is_empty());
+
+        // A slot whose link is gone goes away quietly.
+        let mut slot = RequestSlot::new();
+        slot.latest = Some((Weak::new(), id));
+        drop(slot);
     }
 
     #[test]
