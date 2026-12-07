@@ -779,6 +779,11 @@ impl SettingsApp {
     /// field does (`EntryWithSaveButton`): Enter and leaving the field save what is typed, and
     /// Escape puts the saved text back. Typing alone saves nothing.
     fn commit_llm_instructions(&mut self) {
+        if self.llm_instructions_request.is_some() {
+            // What is saved now, not what this screen once read: Enter on text equal to an older
+            // save still writes it, and Escape puts the newest save back.
+            self.persisted_llm_instructions = self.config.translation().llm_instructions;
+        }
         match self.llm_instructions_request.take() {
             Some(FieldRequest::Save) => self.save_llm_instructions(),
             Some(FieldRequest::Revert) => {
@@ -832,6 +837,9 @@ impl SettingsApp {
     /// (Enter) or to give up (Escape, which puts the newer instructions in). Ones changed
     /// before the typing began are older than the text, which is saved.
     fn save_llm_instructions_on_leaving(&mut self) {
+        // The window may be made anew, with focus nowhere: that is not the user leaving the
+        // field, and must not save what this leaves unsaved.
+        self.llm_instructions_focused = false;
         let Some(base) = self.llm_instructions_edit_base.take() else {
             return;
         };
@@ -1641,8 +1649,9 @@ impl SettingsApp {
                                     realtime_actions.start_mic = true;
                                 }
                                 // Nothing to stop while idle: as the Tauri app's stop button.
-                                let can_stop = snap.mic_active
-                                    || matches!(snap.phase, RealtimePhase::Starting | RealtimePhase::Stopping);
+                                // A request still on its way counts as something to stop,
+                                // whatever the phase says: only "stop" takes a start back.
+                                let can_stop = stop_is_offered(snap);
                                 let stop_resp = ui
                                     .button("停止")
                                     .disabled(!can_stop)
@@ -2031,14 +2040,27 @@ impl PlaceSaver {
 /// from where it is, so from a size saved between two steps (115) it would stay between them
 /// (125, 135). The move ends on a step instead: the next one in the direction moved.
 pub fn onto_ui_scaling_steps(old: u32, new: u32) -> u32 {
-    let down = new / UI_SCALING_STEP * UI_SCALING_STEP;
-    if down == new {
+    let below = new / UI_SCALING_STEP * UI_SCALING_STEP;
+    let above = below + UI_SCALING_STEP;
+    if below == new {
         new
     } else if new > old {
-        down
+        // Never back past where the slider was: a small move up (115 to 116) goes to 120.
+        if below > old { below } else { above }
+    } else if above < old {
+        above
     } else {
-        down + UI_SCALING_STEP
+        below
     }
+}
+
+/// Whether "stop" can be pressed: while the microphone runs, is starting or stopping, or a
+/// request to start or stop it is still on its way.
+pub fn stop_is_offered(snap: &RealtimeSnapshot) -> bool {
+    snap.backend_exit_code.is_none()
+        && (snap.mic_active
+            || snap.mic_request_pending
+            || matches!(snap.phase, RealtimePhase::Starting | RealtimePhase::Stopping))
 }
 
 /// Formats the applied UI scaling label, distinguishing out-of-range saved values from the
@@ -2203,6 +2225,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_move_of_the_size_slider_never_goes_back_past_where_it_was() {
+        // Up: the next step above the old size, also for a move smaller than a step.
+        assert_eq!(onto_ui_scaling_steps(115, 116), 120);
+        assert_eq!(onto_ui_scaling_steps(115, 125), 120);
+        assert_eq!(onto_ui_scaling_steps(115, 157), 150);
+        assert_eq!(onto_ui_scaling_steps(111, 119), 120);
+        // Down: the next step below it.
+        assert_eq!(onto_ui_scaling_steps(115, 114), 110);
+        assert_eq!(onto_ui_scaling_steps(115, 105), 110);
+        assert_eq!(onto_ui_scaling_steps(119, 111), 110);
+        assert_eq!(onto_ui_scaling_steps(115, 63), 70);
+        // On a step already: as it is.
+        assert_eq!((onto_ui_scaling_steps(120, 130), onto_ui_scaling_steps(120, 110)), (130, 110));
+        for (old, new) in [(115, 116), (115, 114), (41, 49), (199, 191)] {
+            let moved = onto_ui_scaling_steps(old, new);
+            assert_eq!(moved % UI_SCALING_STEP, 0);
+            assert_eq!(moved > old, new > old, "{old} -> {new} gave {moved}");
+        }
+    }
+
+    #[test]
     fn devices_and_precisions_are_named_as_the_tauri_app_names_them() {
         let device = |name: &str, kind: &str, index: u32, restart: bool| ComputeDevice {
             device_name: name.to_string(),
@@ -2279,6 +2322,7 @@ mod tests {
             caption_updates: 0,
             auto_mic_select: true,
             mic_selection_pending: false,
+            mic_request_pending: false,
             selected_mic_id: "mic:b".to_string(),
             selected_mic_name: "Mic B".to_string(),
             mic_options: vec![
@@ -2299,6 +2343,24 @@ mod tests {
             last_error: None,
             backend_exit_code: None,
         };
+
+        // "Stop" is offered while there is something to stop: a running microphone, one that is
+        // starting or stopping, and a request still on its way whatever the phase says.
+        assert!(!stop_is_offered(&snap), "idle: nothing to stop");
+        assert!(stop_is_offered(&RealtimeSnapshot { mic_active: true, ..snap.clone() }));
+        assert!(stop_is_offered(&RealtimeSnapshot { phase: RealtimePhase::Starting, ..snap.clone() }));
+        assert!(stop_is_offered(&RealtimeSnapshot { phase: RealtimePhase::Stopping, ..snap.clone() }));
+        for phase in [RealtimePhase::Error, RealtimePhase::Stopped] {
+            assert!(!stop_is_offered(&RealtimeSnapshot { phase, ..snap.clone() }));
+            assert!(
+                stop_is_offered(&RealtimeSnapshot { phase, mic_request_pending: true, ..snap.clone() }),
+                "a start still on its way can be taken back"
+            );
+        }
+        // An ended backend takes no request: there is nothing a press could stop.
+        for phase in [RealtimePhase::Starting, RealtimePhase::Stopping] {
+            assert!(!stop_is_offered(&RealtimeSnapshot { phase, backend_exit_code: Some(0), ..snap.clone() }));
+        }
 
         app.sync_realtime_fields(&snap);
         // The switch is on, and the select shows the microphone in use, which it also offers.

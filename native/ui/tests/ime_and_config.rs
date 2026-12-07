@@ -1020,6 +1020,13 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
         // Escape there puts the newer instructions in.
         assert_eq!(app.snapshot().llm_instructions, typed, "{command:?}: the text stays in the field");
         if command.is_none() {
+            // A window made anew has focus nowhere: showing it is not leaving the field, and
+            // saves nothing.
+            let mut again = Context::new(app.theme().to_cpui_theme());
+            let _ = again.frame(&mut target, &mut app);
+            let _ = again.frame(&mut target, &mut app);
+            assert_eq!(saved(&config), "です・ます調で訳す", "showing the window again saves nothing");
+            assert_eq!(app.snapshot().llm_instructions, typed);
             press(&mut ctx, &mut target, &mut app, Key::Escape);
             assert_eq!(app.snapshot().llm_instructions, "です・ます調で訳す", "Escape shows what is saved now");
             assert_eq!(saved(&config), "です・ます調で訳す");
@@ -1035,6 +1042,23 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
     assert!(app.close_requested(cpui::Window::MAIN));
     assert_eq!(saved(&config), typed, "typed after the other save, so the newer of the two");
     config.close();
+    // Enter and Escape go by what is saved now, not by what the screen once read: text typed
+    // back to an older save is written, and Escape shows the newest save.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+    let _ = type_text(&mut ctx, &mut target, &mut app, "x");
+    press(&mut ctx, &mut target, &mut app, Key::Escape);
+    assert_eq!(app.snapshot().llm_instructions, "です・ます調で訳す", "Escape shows the newest save");
+    config.close();
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+    // Tab focus selects the whole text: typing the older save replaces it with the same text.
+    let typed = type_text(&mut ctx, &mut target, &mut app, SAVED);
+    assert_eq!(typed, SAVED);
+    press(&mut ctx, &mut target, &mut app, Key::Enter);
+    assert_eq!(saved(&config), SAVED, "Enter writes what the field shows");
+    config.close();
+
     // More than 500 characters: not saved, and the field says why, with the count.
     let (_dir, config, mut app, mut target, mut ctx) = open();
     let long = type_text(&mut ctx, &mut target, &mut app, &"あ".repeat(501));
