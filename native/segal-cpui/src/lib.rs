@@ -20,7 +20,7 @@ pub mod title_bar;
 pub mod tokens;
 
 pub use components::{
-    NARROW_BREAKPOINT, ReadoutTone, section_header, setting_group, setting_row,
+    NARROW_BREAKPOINT, ReadoutTone, restart_offer, section_header, setting_group, setting_row,
     setting_row_label_width, setting_row_with_focus, status_readout,
 };
 pub use fonts::{

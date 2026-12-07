@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
+use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::cpui::settings as text;
 use astarot_i18n::keys::{app_update, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
@@ -23,7 +24,7 @@ use segal_cpui::{
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
     TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, packaged_font, section_header,
     setting_group, setting_row_with_focus,
-    status_readout, window_border_color, window_frame,
+    restart_offer, status_readout, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
 
@@ -141,6 +142,8 @@ pub struct SettingsApp {
     compute_type_options: Vec<(String, String)>,
     font_family: String,
     persisted_font_family: String,
+    /// The font chosen when the app started: the one it draws with until it starts again.
+    startup_font_family: String,
     font_options: Vec<(String, String)>,
     ui_scaling: u32,
     persisted_ui_scaling: u32,
@@ -262,6 +265,7 @@ impl SettingsApp {
             compute_type_options: Vec::new(),
             font_family: String::new(),
             persisted_font_family: String::new(),
+            startup_font_family: String::new(),
             font_options: Vec::new(),
             ui_scaling: 100,
             persisted_ui_scaling: 100,
@@ -291,6 +295,7 @@ impl SettingsApp {
             realtime_caption_overlay: false,
         };
         app.sync_from_config();
+        app.startup_font_family = app.persisted_font_family.clone();
         let font = font_summary(&app.font_config);
         app.status_message = if app.theme.motion.reduced {
             tr!(text::status::LOADED_MOTION_REDUCED, font = font).to_string()
@@ -853,6 +858,22 @@ impl SettingsApp {
         }
     }
 
+    /// Whether the saved font is another than the one the app started with. The fonts are
+    /// loaded when the app starts, so the choice shows from the next start; choosing the
+    /// starting font again leaves nothing to wait for.
+    pub fn font_waits_for_restart(&self) -> bool {
+        self.persisted_font_family != self.startup_font_family
+    }
+
+    /// Whether the saved translation device works only once the app has started again (one
+    /// set up during this run).
+    pub fn compute_device_waits_for_restart(&self) -> bool {
+        self.compute_devices
+            .iter()
+            .find(|device| compute_device_key(device) == self.persisted_compute_device_key)
+            .is_some_and(|device| device.restart_required)
+    }
+
     fn commit_ui_scaling(&mut self, ui: &mut Ui<'_>) {
         if self.ui_scaling == self.persisted_ui_scaling {
             return;
@@ -919,7 +940,12 @@ impl App for SettingsApp {
         let theme = self.theme;
         let config_path_text = self.config.path().display().to_string();
         let page_heading = PAGE_HEADING.to_string();
-        let heading_description = tr!(voice_ui::APPLIES_NOW).to_string();
+        // While a change waits for a restart, the heading's note says so (`DESIGN.md`).
+        let heading_description = if self.font_waits_for_restart() || self.compute_device_waits_for_restart() {
+            tr!(voice_ui::APPLIES_AFTER_RESTART).to_string()
+        } else {
+            tr!(voice_ui::APPLIES_NOW).to_string()
+        };
         let settings_file = tr!(text::developer::SETTINGS_FILE, path = config_path_text).to_string();
         let mut clicked_save = false;
         let mut clicked_reload = false;
@@ -1560,6 +1586,9 @@ impl SettingsApp {
             );
         }
 
+        // Set by the "restart now" button of a row whose change waits for a restart.
+        let mut restart_clicked = false;
+
         // Group 1: IME text input, translation prompt & enumerated compute devices (first setting control for Tab, after the page heading's info mark)
         setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {
             let desc: &str = &tr!(text::translation::INSTRUCTIONS_DESCRIPTION).to_string();
@@ -1575,15 +1604,21 @@ impl SettingsApp {
 
             let desc: &str = &tr!(text::translation::COMPUTE_DEVICE_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::translation::translation_compute_device::LABEL).to_string();
+            let waits = self.compute_device_waits_for_restart();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                ui.select(
-                    &mut self.selected_compute_device_key,
-                    &self.compute_device_options,
-                )
-                .w_fill()
-                .aria_label(label)
-                .response()
-                .focused()
+                let mut focused = false;
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    focused = ui
+                        .select(&mut self.selected_compute_device_key, &self.compute_device_options)
+                        .w_fill()
+                        .aria_label(label)
+                        .response()
+                        .focused();
+                    if waits {
+                        focused |= restart_offer_row(ui, theme, &mut restart_clicked);
+                    }
+                });
+                focused
             });
 
             let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
@@ -1601,12 +1636,21 @@ impl SettingsApp {
         setting_group(ui, theme, &tr!(text::display::TITLE).to_string(), |ui| {
             let desc: &str = &tr!(text::display::FONT_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::appearance::font_family::LABEL).to_string();
+            let waits = self.font_waits_for_restart();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                ui.select(&mut self.font_family, &self.font_options)
-                    .w_fill()
-                    .aria_label(label)
-                    .response()
-                    .focused()
+                let mut focused = false;
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    focused = ui
+                        .select(&mut self.font_family, &self.font_options)
+                        .w_fill()
+                        .aria_label(label)
+                        .response()
+                        .focused();
+                    if waits {
+                        focused |= restart_offer_row(ui, theme, &mut restart_clicked);
+                    }
+                });
+                focused
             });
 
             let desc: &str = &tr!(text::display::SCALING_DESCRIPTION).to_string();
@@ -1686,6 +1730,12 @@ impl SettingsApp {
             );
         });
 
+        if restart_clicked {
+            // The same request the OS side makes: the app ends as for a quit and starts again.
+            // Nothing restarts by itself.
+            self.platform.commands.send(AppCommand::Restart);
+        }
+
         // Developer tools: the virtualized list of all real core settings.
         if !developer_tools {
             return;
@@ -1733,6 +1783,19 @@ impl SettingsApp {
             });
         *list_response = Some(resp);
     }
+}
+
+/// Under a row's control while its change waits for the app to start again: the badge and the
+/// button that restarts now, in the shipping UI's words. Says whether the button has the
+/// keyboard focus, and sets `clicked` when it is pressed.
+fn restart_offer_row(ui: &mut Ui<'_>, theme: &SegalTheme, clicked: &mut bool) -> bool {
+    let badge = tr!(restart_text::BADGE).to_string();
+    let restart_now = tr!(restart_text::RESTART_NOW).to_string();
+    let response = restart_offer(ui, theme, &badge, &restart_now);
+    if response.clicked() {
+        *clicked = true;
+    }
+    response.focused()
 }
 
 #[allow(clippy::too_many_arguments)]
