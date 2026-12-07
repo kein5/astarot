@@ -438,6 +438,53 @@ fn a_control_ends_on_the_cores_value_after_a_change_it_passed_over_while_pending
 }
 
 #[test]
+fn a_page_taken_to_another_link_shows_that_links_value_and_not_the_choice_left_behind() {
+    let first = Run::start(json!({ "UI_SCALING": 100 }));
+    let second = Run::start(json!({ "UI_SCALING": 120 }));
+    first.ready();
+    second.ready();
+    let mut page = Page { watch: Watch::new(), scaling: RequestSlot::new(), shown: Value::Null, error: None };
+    frame(&mut page, &first.link, None);
+    assert_eq!(page.shown, json!(100));
+
+    // The user chooses a size, and the answer is held up: the choice stays pending.
+    first.gate.hold("/set/data/ui_scaling");
+    frame(&mut page, &first.link, Some(json!(150)));
+    frame(&mut page, &first.link, None);
+    assert!(page.scaling.is_pending());
+    assert_eq!(page.shown, json!(150), "the choice, while its answer is on its way");
+
+    // The page is drawn with the other link: its control shows that link's size from the first
+    // frame on, and waits for nothing.
+    frame(&mut page, &second.link, None);
+    assert_eq!(page.shown, json!(120));
+    assert!(!page.scaling.is_pending());
+    assert_eq!(page.error, None);
+
+    // The answer on the first link comes to nobody, and the second link stays as it was.
+    first.gate.release();
+    assert!(first.link.backend().dispatcher().wait_idle(TIMEOUT));
+    frame(&mut page, &second.link, None);
+    assert_eq!(page.shown, json!(120));
+    assert_eq!(second.link.slices().appearance.ui_scaling, 120);
+
+    // A choice made at the second link is sent and answered there.
+    frame(&mut page, &second.link, Some(json!(130)));
+    eventually(
+        "the choice is answered",
+        || {
+            frame(&mut page, &second.link, None);
+            !page.scaling.is_pending()
+        },
+        || format!("lines: {:?}", second.endpoints()),
+    );
+    assert_eq!(page.shown, json!(130));
+    assert_eq!(second.link.slices().appearance.ui_scaling, 130);
+    assert!(first.link.shutdown(TIMEOUT));
+    assert!(second.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn starting_a_link_sends_nothing_and_turns_nothing_on() {
     let run = Run::start(json!({}));
     run.ready();
@@ -575,12 +622,23 @@ fn a_slot_is_answered_only_by_the_link_its_request_was_sent_to() {
         String::new,
     );
 
-    // The other link holds an answer under the same number: it is not the slot's.
-    assert_eq!(slot.poll(&second.link), None);
+    // On the link it was sent to, the slot's request is answered.
     assert!(slot.is_pending());
-    assert_eq!(second.link.take_reply(other).map(|reply| reply.outcome), Some(Ok(json!("en"))));
     assert_eq!(slot.poll(&first.link).map(|reply| reply.outcome), Some(Ok(json!("ja"))));
     assert!(!slot.is_pending());
+    assert!(slot.reads_again(false));
+
+    // The other link holds an answer under the same number: it is not the slot's. Asked there,
+    // the slot leaves its own request behind on the link it went to.
+    let sent = slot.send(&first.link, &endpoint::get_data("ui_language"), None);
+    eventually("the slot's request is answered", || !first.link.is_pending(sent), String::new);
+    assert!(slot.is_pending(), "the answer is not taken yet");
+    assert_eq!(slot.poll(&second.link), None);
+    assert!(!slot.is_pending());
+    assert_eq!(first.link.take_reply(sent), None, "given up on the link it was sent to");
+    assert_eq!(second.link.take_reply(other).map(|reply| reply.outcome), Some(Ok(json!("en"))));
+    assert!(slot.reads_again(false), "the control reads the value of the link it is at");
+    assert!(!slot.reads_again(false), "once");
 
     // A slot that goes on to another link gives up its request on the link it was sent to.
     let left = slot.send(&first.link, &endpoint::get_data("ui_scaling"), None);
