@@ -547,6 +547,13 @@ pub mod win32 {
             }
             posted
         }
+
+        fn is_minimized(&self) -> Option<bool> {
+            let hwnd = self.shared.hwnd()?;
+            // SAFETY: a plain query of a window of this process; a window that is gone is not
+            // minimized.
+            Some(unsafe { IsIconic(hwnd) != 0 })
+        }
     }
 
     /// Whether Windows holds `hwnd` snapped to a side or a corner of the screen.

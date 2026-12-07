@@ -75,6 +75,10 @@ pub trait WindowChrome: Send + Sync {
     /// whether there is a window that was asked. Never waits for the window: it may be called
     /// from any thread, also while the window's own thread is busy.
     fn show_window(&self) -> bool;
+    /// Whether the window is minimized now. `None` where this cannot be told.
+    fn is_minimized(&self) -> Option<bool> {
+        None
+    }
 }
 
 /// No OS work: CPUI's own pointer drives the title bar, and closing quits.
