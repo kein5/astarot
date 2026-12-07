@@ -16,6 +16,7 @@ mod objects;
 mod persistence;
 pub mod schema;
 pub mod secrets;
+pub mod window_placement;
 mod service_keys;
 mod translation;
 mod typed;

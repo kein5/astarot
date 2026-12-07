@@ -50,7 +50,7 @@ astarot-error-codes = { path = "../native/error-codes" }
 [dev-dependencies]
 # Already locked through tauri-plugin-opener, which matches its URL scope with it; the tests use
 # the same matcher on the capability files.
-glob = "=0.3.4"
+glob = { workspace = true }
 # Already locked through tauri-plugin-updater; the tests decode the embedded public key.
 base64 = { workspace = true }
 # Already locked through tauri-plugin-updater; the AppImage replacement's tests use a folder of
