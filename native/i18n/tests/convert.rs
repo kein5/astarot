@@ -290,6 +290,44 @@ fn what_cannot_become_the_same_text_stops_the_build_with_the_key() {
 }
 
 #[test]
+fn a_key_written_twice_stops_the_build_with_the_file_and_the_key() {
+    let refused = |source: &str| catalog(&[("en", source)]).unwrap_err();
+    // i18next may show the nested text where the last one written would win here.
+    assert_eq!(
+        refused("a:\n  b: \"Nested\"\n\"a.b\": \"Dotted\"\n"),
+        "locales/en.yml: a.b is written twice (as nested keys and as a name with dots); \
+         keep one of them"
+    );
+    assert!(
+        refused("\"a.b\": \"Dotted\"\na:\n  b: \"Nested\"\n")
+            .starts_with("locales/en.yml: a.b is written twice")
+    );
+    assert!(
+        refused("a:\n  b:\n    c: \"Nested\"\n  \"b.c\": \"Dotted\"\n")
+            .starts_with("locales/en.yml: a.b.c is written twice")
+    );
+    // The forms of a plural are keys as any other.
+    let plural = concat!(
+        "a:\n",
+        "  n_one: \"{{count}} thing\"\n",
+        "  n_other: \"{{count}} things\"\n",
+        "\"a.n_one\": \"{{count}} item\"\n",
+    );
+    assert!(refused(plural).starts_with("locales/en.yml: a.n_one is written twice"));
+    // The other languages are held to it too, by their own file's name.
+    let ja = catalog(&[
+        ("en", "a:\n  b: \"B\"\n"),
+        ("ja", "a:\n  b: \"ビー\"\n\"a.b\": \"ビー\"\n"),
+    ])
+    .unwrap_err();
+    assert!(ja.starts_with("locales/ja.yml: a.b is written twice"));
+    // A name with dots alone is the same key as the nested one, and is fine.
+    let dotted = catalog(&[("en", "\"a.b\": \"Dotted\"\na:\n  c: \"Nested\"\n")]).unwrap();
+    let keys: Vec<&str> = dotted.messages.iter().map(|m| m.key.as_str()).collect();
+    assert_eq!(keys, ["a.b", "a.c"]);
+}
+
+#[test]
 fn a_fluent_id_is_the_key_with_its_parts_joined() {
     assert_eq!(fluent_id("studio.minimize").unwrap(), "studio-minimize");
     assert_eq!(

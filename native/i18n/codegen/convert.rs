@@ -61,6 +61,17 @@ pub fn read_locale(language: &str, source: &str) -> Result<Locale, String> {
     };
     let mut entries = Vec::new();
     flatten(&file, tree, "", &mut entries)?;
+    // `a: { b: ... }` and `"a.b": ...` are one key here. i18next may show the nested text where
+    // the last one written would win here, so the two UIs could differ.
+    let mut seen = BTreeSet::new();
+    for (key, _) in &entries {
+        if !seen.insert(key.as_str()) {
+            return Err(format!(
+                "{file}: {key} is written twice (as nested keys and as a name with dots); \
+                 keep one of them"
+            ));
+        }
+    }
     Ok(Locale {
         language: language.to_owned(),
         entries,
