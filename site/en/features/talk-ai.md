@@ -37,16 +37,17 @@ To have the AI answer people who call you by name in VRChat while you are away o
 5. To stop the current spoken answer without ending the conversation, press "Stop the answer" in the tray's control panel (or use the "Stop the Talk AI answer" hotkey). "Mute ASTAROT's audio output" also silences an answer played into the virtual microphone while keeping the conversation open.
 6. To end the conversation, press "End conversation" on the Talk AI page, on the top band, in the control panel or on the screen-corner pill, choose "End Talk AI" in the tray menu, or press the "End the Talk AI conversation" hotkey ([Quick Chat and hotkeys](./quick-chat#hotkeys)).
 
-To change the service or screen settings, end the conversation first.
+To change the service, or the screen interval, picture size or picture detail, end the conversation first.
 
 ### Share your screen (optional)
 
 You can show your screen to OpenAI Realtime, Gemini Live, or a vLLM-Omni server with "Show this server the screen" turned on.
 
-1. Start a conversation first.
-2. Under "Screen sharing", choose "Screen to show" (the VRChat window, the headset view or the primary monitor; on Wayland, the desktop's screen picker chooses the window or monitor). In the section's "More settings", you can adjust "Interval", "Picture size" and "Picture detail". A shorter interval notices changes sooner, at higher cost and data use.
-3. Press "Start screen sharing" and agree on the confirmation screen. Each share asks for your consent before any picture leaves your PC.
-4. Press "Stop sharing (ends the conversation)" to stop sending pictures; stopping screen sharing ends the conversation too.
+1. Before you start the conversation, set "Interval", "Picture size" and "Picture detail" under "Screen sharing" → "More settings". These three settings cannot be changed while a conversation is open. A shorter interval notices changes sooner, at higher cost and data use.
+2. Start a conversation.
+3. Under "Screen sharing", choose "Screen to show" (the VRChat window, the headset view or the primary monitor; on Wayland, the desktop's screen picker chooses the window or monitor).
+4. Press "Start screen sharing" and agree on the confirmation screen. Each share asks for your consent before any picture leaves your PC.
+5. Press "Stop sharing (ends the conversation)" to stop sending pictures; stopping screen sharing ends the conversation too.
 
 ### Show the AI's avatar (optional)
 
