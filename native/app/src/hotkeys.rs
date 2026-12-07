@@ -77,7 +77,9 @@ pub mod win32 {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::thread::JoinHandle;
 
-    use astarot_platform::{Chord, ChordKey, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyService};
+    use astarot_platform::{
+        Chord, ChordKey, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyRequest as Request, HotkeyThread,
+    };
     use windows_sys::Win32::Foundation::GetLastError;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
@@ -150,12 +152,6 @@ pub mod win32 {
         (modifiers, key)
     }
 
-    enum Request {
-        Register(HotkeyBinding, SyncSender<Result<(), HotkeyError>>),
-        Unregister(HotkeyId, SyncSender<Result<(), HotkeyError>>),
-        UnregisterAll(SyncSender<()>),
-    }
-
     /// The Windows hotkeys. `RegisterHotKey` ties a hotkey to the thread that registered it,
     /// which then has to read its messages: a thread of its own does both, so a press is heard
     /// while the UI thread is busy or the window is hidden.
@@ -187,7 +183,11 @@ pub mod win32 {
         pub fn thread_id(&self) -> u32 {
             self.thread_id
         }
+    }
 
+    impl HotkeyThread for Win32Hotkeys {
+        /// The thread is told of the request with a message: it reads its messages, not the
+        /// requests, while it waits.
         fn ask<T>(&self, request: impl FnOnce(SyncSender<T>) -> Request) -> Option<T> {
             let (reply, answer) = sync_channel(1);
             let withdrawn = Arc::new(Mutex::new(false));
@@ -209,26 +209,6 @@ pub mod win32 {
                 }
             }
             answer.recv().ok()
-        }
-    }
-
-    impl HotkeyService for Win32Hotkeys {
-        fn is_supported(&self) -> bool {
-            true
-        }
-
-        fn register(&self, binding: HotkeyBinding) -> Result<(), HotkeyError> {
-            self.ask(|reply| Request::Register(binding, reply))
-                .unwrap_or_else(|| Err(HotkeyError::BackendFailure("the hotkey thread is gone".to_owned())))
-        }
-
-        fn unregister(&self, id: &HotkeyId) -> Result<(), HotkeyError> {
-            self.ask(|reply| Request::Unregister(id.clone(), reply))
-                .unwrap_or_else(|| Err(HotkeyError::BackendFailure("the hotkey thread is gone".to_owned())))
-        }
-
-        fn unregister_all(&self) {
-            let _ = self.ask(Request::UnregisterAll);
         }
     }
 

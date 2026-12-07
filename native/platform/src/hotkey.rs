@@ -1,5 +1,7 @@
 //! Global hotkey registration boundary.
 
+use std::sync::mpsc::SyncSender;
+
 /// Stable identifier for a registered global hotkey.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HotkeyId(pub String);
@@ -43,6 +45,44 @@ pub trait HotkeyService: Send + Sync {
 
 /// Receives the id of a hotkey that was pressed, on the hotkey backend's own thread.
 pub type HotkeyHandler = std::sync::Arc<dyn Fn(&HotkeyId) + Send + Sync>;
+
+/// What the thread of a hotkey backend is asked to do, each with where its answer goes.
+pub enum HotkeyRequest {
+    Register(HotkeyBinding, SyncSender<Result<(), HotkeyError>>),
+    Unregister(HotkeyId, SyncSender<Result<(), HotkeyError>>),
+    UnregisterAll(SyncSender<()>),
+}
+
+/// A hotkey backend whose hotkeys belong to a thread of its own (Windows ties a hotkey to the
+/// thread that registered it; on X11 one thread holds the connection). The backend only says
+/// how a request reaches that thread; it is a [`HotkeyService`] by that alone.
+pub trait HotkeyThread: Send + Sync {
+    /// Hands the thread a request and waits for its answer. `None` when the thread is gone or
+    /// could not be told of the request.
+    fn ask<T>(&self, request: impl FnOnce(SyncSender<T>) -> HotkeyRequest) -> Option<T>;
+}
+
+impl<B: HotkeyThread> HotkeyService for B {
+    fn is_supported(&self) -> bool {
+        true
+    }
+
+    fn register(&self, binding: HotkeyBinding) -> Result<(), HotkeyError> {
+        self.ask(|reply| HotkeyRequest::Register(binding, reply)).unwrap_or_else(thread_gone)
+    }
+
+    fn unregister(&self, id: &HotkeyId) -> Result<(), HotkeyError> {
+        self.ask(|reply| HotkeyRequest::Unregister(id.clone(), reply)).unwrap_or_else(thread_gone)
+    }
+
+    fn unregister_all(&self) {
+        let _ = self.ask(HotkeyRequest::UnregisterAll);
+    }
+}
+
+fn thread_gone() -> Result<(), HotkeyError> {
+    Err(HotkeyError::BackendFailure("the hotkey thread is gone".to_owned()))
+}
 
 /// The key of a chord, apart from its modifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
