@@ -351,6 +351,7 @@ dependencies = [
  "astarot-ui",
  "astarot-voice-conversion",
  "cpui",
+ "embed-resource",
  "segal-cpui",
  "serde_json",
  "tempfile",

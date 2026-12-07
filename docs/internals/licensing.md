@@ -757,12 +757,21 @@ On 2026-12-01, osv.dev published GHSA-6jpm-p5cq-9q44 (Medium) for `terser` befor
 
 ## Remotion 4.0.544 for the guide's animations (2026-12-02)
 
-On 2026-12-01, osv.dev also published GHSA-37g9-w4hg-h9qr (High) for `ws` 8.x before 8.23.0: a peer that keeps sending pings and stops reading can make the other end hold pongs until it runs out of memory. `site/motion/package-lock.json` has `ws` 8.21.0 through `@remotion/renderer`, which asks for exactly that version. On 2026-12-02, it was decided to update the Remotion packages and not to override `ws`.
+On 2026-12-01, osv.dev also published GHSA-37g9-w4hg-h9qr (High) for `ws` 8.x before 8.23.0: a peer that keeps sending pings and stops reading can make the other end hold pongs until it runs out of memory. `site/motion/package-lock.json` has `ws` 8.21.0 through `@remotion/renderer`, which asks for exactly that version. On 2026-12-02, it was decided to update the Remotion packages and not to override `ws`. That changed on 2026-12-07 (the next section).
 
 - `remotion`, `@remotion/bundler`, `@remotion/cli` and `@remotion/renderer` go from 4.0.543 to 4.0.544 together, and the other 26 `@remotion/` packages in the lock file follow. 4.0.544 came out on 2026-11-16, so it was public for 16 days on 2026-12-02 ([development guide](../development.md)). 4.0.545 and later had been public for less than 14 days.
 - Remotion 4.0.544 asks for exactly `mediabunny` 1.66.0, so `mediabunny` and its three encoders (`@mediabunny/aac-encoder`, `@mediabunny/flac-encoder`, `@mediabunny/mp3-encoder`) go from 1.64.0 to 1.66.0, which came out on 2026-11-13. They are MPL-2.0, as before. npm would also have moved 16 `@babel/` entries within their ranges. Remotion does not ask for that, so they keep their versions.
 - The Remotion License does not change. The lock file now names it (`SEE LICENSE IN LICENSE.md`) for ten `@remotion/` packages that had no license or `Remotion License` there before, and `@remotion/effects` stays `UNLICENSED`. All of them are development dependencies, so the release packages and NOTICE do not change.
-- This update does not fix GHSA-37g9-w4hg-h9qr. Every `@remotion/renderer` release up to 4.0.548, and its main branch on 2026-12-02, ask for exactly `ws` 8.21.0. The check of known vulnerabilities keeps failing on `ws` until a Remotion release asks for 8.23.0 or later.
+- This update does not fix GHSA-37g9-w4hg-h9qr. Every `@remotion/renderer` release up to 4.0.548, and its main branch on 2026-12-02, ask for exactly `ws` 8.21.0. The check of known vulnerabilities kept failing on `ws` until the override of 2026-12-07 (the next section).
+
+## ws 8.23.0 for the guide's animations (2026-12-07)
+
+On 2026-12-07, the decision of 2026-12-02 not to override `ws` changed. Remotion still asked for exactly `ws` 8.21.0 in its latest release, 4.0.548, so waiting for Remotion did not bring the fix for GHSA-37g9-w4hg-h9qr in. Until then, the check of known vulnerabilities failed on main, and on every pull request that changed a lock file or a dependency manifest. `ws` is a development dependency of the project that renders the guide's animations, so the release packages and NOTICE do not change.
+
+- `site/motion/package.json` overrides `ws` to 8.23.0 for `@remotion/renderer`, the one package in `site/motion/package-lock.json` that asks for it. The Remotion packages stay at 4.0.544, and no other package changes.
+- 8.23.0 is the first release with the fix. It came out on 2026-11-12, so it was public for 25 days on 2026-12-07 ([development guide](../development.md)). 8.23.1 came out on 2026-11-27 and had been public for less than 14 days.
+- 8.23.0 is MIT, the same as 8.21.0. It has no dependencies, and asks for the same optional `bufferutil` and `utf-8-validate` and the same Node.js.
+- The override goes once a Remotion release asks for `ws` 8.23.0 or later; `ws` then follows Remotion's updates again. A test fails when that happens (`tests/devtools/test_lockfile_exceptions.py`).
 
 ## libpipewire in the AppImage (2026-11-25, #1205)
 
@@ -1628,12 +1637,21 @@ UIの部品のカタログ（Storybook、`src-ui/views/kit_catalog/`）のため
 
 ## 手引きのアニメーションのRemotion 4.0.544（2026-12-02）
 
-2026-12-01に、osv.devは`ws`の8.xの8.23.0の前までにもGHSA-37g9-w4hg-h9qr（High）を公開した。相手がpingを送り続けて読み取りを止めると、こちらがpongを溜め続けてメモリが尽きる、というもの。`site/motion/package-lock.json`の`ws` 8.21.0は`@remotion/renderer`から入っていて、rendererはちょうどこの版を求める。2026-12-02に、`ws`をoverrideで上げず、Remotionのパッケージを上げることに決まった。
+2026-12-01に、osv.devは`ws`の8.xの8.23.0の前までにもGHSA-37g9-w4hg-h9qr（High）を公開した。相手がpingを送り続けて読み取りを止めると、こちらがpongを溜め続けてメモリが尽きる、というもの。`site/motion/package-lock.json`の`ws` 8.21.0は`@remotion/renderer`から入っていて、rendererはちょうどこの版を求める。2026-12-02に、`ws`をoverrideで上げず、Remotionのパッケージを上げることに決まった。この方針は2026-12-07に変わった（次の節）。
 
 - `remotion`、`@remotion/bundler`、`@remotion/cli`、`@remotion/renderer`を、揃えて4.0.543から4.0.544にした。lockファイルにあるほかの26の`@remotion/`のパッケージも合わせて上がる。4.0.544は2026-11-16に出ていて、2026-12-02の時点で公開から16日（[開発の手引き](../development.md)）。4.0.545より新しい版は、公開から14日たっていなかった。
 - Remotion 4.0.544はちょうど`mediabunny` 1.66.0を求めるので、`mediabunny`と3つのエンコーダー（`@mediabunny/aac-encoder`、`@mediabunny/flac-encoder`、`@mediabunny/mp3-encoder`）が1.64.0から1.66.0（2026-11-13）に上がる。どれも前と同じMPL-2.0。npmは`@babel/`の16の項目も範囲の中で上げようとしたが、Remotionが求めるものではないので、版はそのままにした。
 - Remotion Licenseは変わらない。lockファイルでは、前はライセンスがないか`Remotion License`と書いてあった10の`@remotion/`のパッケージに、`SEE LICENSE IN LICENSE.md`と書かれるようになった。`@remotion/effects`は`UNLICENSED`のまま。どれも開発の依存なので、配布物とNOTICEは変わらない。
-- この更新では、GHSA-37g9-w4hg-h9qrは直らない。`@remotion/renderer`は4.0.548までのどの版も、2026-12-02の時点のmainブランチも、ちょうど`ws` 8.21.0を求める。Remotionの版が8.23.0以上を求めるようになるまで、既知の脆弱性の検査は`ws`で落ち続ける。
+- この更新では、GHSA-37g9-w4hg-h9qrは直らない。`@remotion/renderer`は4.0.548までのどの版も、2026-12-02の時点のmainブランチも、ちょうど`ws` 8.21.0を求める。既知の脆弱性の検査は、2026-12-07のoverride（次の節）まで`ws`で落ち続けた。
+
+## 手引きのアニメーションのws 8.23.0（2026-12-07）
+
+2026-12-07に、`ws`をoverrideで上げないという2026-12-02の方針が変わった。Remotionは最新の4.0.548でもちょうど`ws` 8.21.0を求めたままで、Remotionの更新を待ってもGHSA-37g9-w4hg-h9qrは直らなかった。それまで既知の脆弱性の検査はmainでも、lockファイルや依存のマニフェストを変えるPRでも落ちていた。`ws`は手引きのアニメーションを作るプロジェクトの開発の依存なので、配布物とNOTICEは変わらない。
+
+- `site/motion/package.json`の`overrides`で、`@remotion/renderer`の`ws`を8.23.0にした。`site/motion/package-lock.json`で`ws`を求めるのはこのパッケージだけ。Remotionのパッケージは4.0.544のままで、ほかの依存は変わらない。
+- 8.23.0は直った最初の版。2026-11-12に出ていて、2026-12-07の時点で公開から25日たっている（[開発の手引き](../development.md)）。8.23.1は2026-11-27に出ていて、公開から14日たっていなかった。
+- 8.23.0は8.21.0と同じMIT。依存はなく、任意の`bufferutil`と`utf-8-validate`、求めるNode.jsも同じ。
+- Remotionの版が`ws` 8.23.0以上を求めるようになったら、このoverrideを外し、`ws`をRemotionの更新に任せる形に戻す。そうなると試験が失敗して知らせる（`tests/devtools/test_lockfile_exceptions.py`）。
 
 ## AppImageのlibpipewire（2026-11-25、#1205）
 
