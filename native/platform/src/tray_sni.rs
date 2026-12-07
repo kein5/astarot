@@ -53,13 +53,43 @@ pub fn menu_properties(entry: &TrayMenuEntry) -> HashMap<&'static str, MenuPrope
     properties
 }
 
-/// The action of the menu line with the dbusmenu id `id`: the lines are numbered from 1, top to
-/// bottom, and 0 is the menu itself. A separator and a line that is greyed out pick nothing.
-pub fn action_for_menu_id(menu: &[TrayMenuEntry], id: i32) -> Option<TrayAction> {
-    match menu.get(usize::try_from(id).ok()?.checked_sub(1)?)? {
-        TrayMenuEntry::Item { action, enabled: true, .. } => Some(*action),
-        _ => None,
+/// The dbusmenu id of an action's line. An id belongs to its action for good, whatever lines
+/// the menu holds: a desktop that still shows an older menu then picks the line the user saw,
+/// never the one that took its place. 0 is the menu itself.
+pub fn menu_id(action: TrayAction) -> i32 {
+    match action {
+        TrayAction::StopSpeech => 1,
+        TrayAction::ToggleMute => 2,
+        TrayAction::OpenMainWindow => 3,
+        TrayAction::OpenSettings => 4,
+        TrayAction::Quit => 5,
     }
+}
+
+/// The ids of the separators start here, numbered in the order they come.
+pub const FIRST_SEPARATOR_ID: i32 = 100;
+
+/// The dbusmenu id of every line of `menu`, top to bottom.
+pub fn menu_ids(menu: &[TrayMenuEntry]) -> Vec<i32> {
+    let mut separators = 0;
+    menu.iter()
+        .map(|entry| match entry {
+            TrayMenuEntry::Item { action, .. } => menu_id(*action),
+            TrayMenuEntry::Separator => {
+                separators += 1;
+                FIRST_SEPARATOR_ID + separators - 1
+            }
+        })
+        .collect()
+}
+
+/// The action the id `id` picks in `menu` as it is now: the action the id belongs to, when
+/// the menu holds its line and the line is not greyed out. Anything else picks nothing.
+pub fn action_for_menu_id(menu: &[TrayMenuEntry], id: i32) -> Option<TrayAction> {
+    menu.iter().find_map(|entry| match entry {
+        TrayMenuEntry::Item { action, enabled: true, .. } if menu_id(*action) == id => Some(*action),
+        _ => None,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -75,7 +105,7 @@ mod bus {
 
     use zbus::{OwnedVariant as OwnedValue, Structure, Variant as Value};
 
-    use super::{ICON_NAME, ITEM_PATH, MENU_PATH, MenuProperty, action_for_menu_id, menu_properties};
+    use super::{ICON_NAME, ITEM_PATH, MENU_PATH, MenuProperty, action_for_menu_id, menu_ids, menu_properties};
     use crate::tray::{TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayService, TrayState, TrayVoice, tray_menu};
 
     const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -84,6 +114,8 @@ mod bus {
     const LOOK_EVERY: Duration = Duration::from_secs(3);
     /// How finely the thread sleeps, so that dropping the tray does not wait a whole look.
     const TICK: Duration = Duration::from_millis(100);
+    /// How long a call to the bus may wait for its answer.
+    const CALL_WAITS: Duration = Duration::from_secs(5);
 
     struct State {
         labels: TrayLabels,
@@ -94,6 +126,10 @@ mod bus {
         revision: u32,
         /// The revision the host last fetched.
         fetched: u32,
+        /// What changed and the host has not been told yet: the tray's thread sends the signals.
+        status_changed: bool,
+        title_changed: bool,
+        layout_changed: bool,
     }
 
     struct Shared {
@@ -111,6 +147,14 @@ mod bus {
         fn menu(&self) -> Vec<TrayMenuEntry> {
             let state = self.state();
             tray_menu(&state.labels, state.voice)
+        }
+
+        /// The menu and its revision, taken together, and noted as fetched: a change of the
+        /// menu cannot come between the two.
+        fn fetch_menu(&self) -> (Vec<TrayMenuEntry>, u32) {
+            let mut state = self.state();
+            state.fetched = state.revision;
+            (tray_menu(&state.labels, state.voice), state.revision)
         }
     }
 
@@ -135,6 +179,9 @@ mod bus {
                     visible: true,
                     revision: 1,
                     fetched: 0,
+                    status_changed: false,
+                    title_changed: false,
+                    layout_changed: false,
                 }),
                 shown: AtomicBool::new(false),
                 handler,
@@ -157,12 +204,20 @@ mod bus {
         fn set_state(&self, _state: TrayState) {}
 
         fn set_tooltip(&self, tooltip: &str) {
-            self.shared.state().tooltip = tooltip.to_owned();
+            let mut state = self.shared.state();
+            if state.tooltip != tooltip {
+                state.tooltip = tooltip.to_owned();
+                state.title_changed = true;
+            }
         }
 
         fn set_visible(&self, visible: bool) {
             // A passive item is one the host hides.
-            self.shared.state().visible = visible;
+            let mut state = self.shared.state();
+            if state.visible != visible {
+                state.visible = visible;
+                state.status_changed = true;
+            }
         }
 
         fn set_voice(&self, voice: Option<TrayVoice>) {
@@ -170,6 +225,7 @@ mod bus {
             if state.voice != voice {
                 state.voice = voice;
                 state.revision = state.revision.wrapping_add(1);
+                state.layout_changed = true;
             }
         }
     }
@@ -306,16 +362,12 @@ mod bus {
 
         /// The menu below `parent_id`: the whole menu for 0, and a line without children else.
         fn get_layout(&self, parent_id: i32, _recursion_depth: i32, _property_names: Vec<String>) -> (u32, Layout) {
-            let menu = self.shared.menu();
-            let revision = {
-                let mut state = self.shared.state();
-                state.fetched = state.revision;
-                state.revision
-            };
+            let (menu, revision) = self.shared.fetch_menu();
+            let ids = menu_ids(&menu);
             if parent_id != 0 {
-                let properties = usize::try_from(parent_id)
-                    .ok()
-                    .and_then(|id| id.checked_sub(1))
+                let properties = ids
+                    .iter()
+                    .position(|id| *id == parent_id)
                     .and_then(|index| menu.get(index))
                     .map(properties_of)
                     .unwrap_or_default();
@@ -323,10 +375,9 @@ mod bus {
             }
             let children = menu
                 .iter()
-                .enumerate()
-                .map(|(index, entry)| {
-                    let id = i32::try_from(index + 1).unwrap_or(i32::MAX);
-                    let line: Layout = (id, properties_of(entry), Vec::new());
+                .zip(&ids)
+                .map(|(entry, id)| {
+                    let line: Layout = (*id, properties_of(entry), Vec::new());
                     owned(Value::from(Structure::from(line)))
                 })
                 .collect();
@@ -338,17 +389,17 @@ mod bus {
         fn get_group_properties(&self, ids: Vec<i32>, _property_names: Vec<String>) -> Vec<(i32, HashMap<String, OwnedValue>)> {
             let menu = self.shared.menu();
             menu.iter()
-                .enumerate()
-                .map(|(index, entry)| (i32::try_from(index + 1).unwrap_or(i32::MAX), properties_of(entry)))
+                .zip(menu_ids(&menu))
+                .map(|(entry, id)| (id, properties_of(entry)))
                 .filter(|(id, _)| ids.is_empty() || ids.contains(id))
                 .collect()
         }
 
         fn get_property(&self, id: i32, name: &str) -> OwnedValue {
             let menu = self.shared.menu();
-            usize::try_from(id)
-                .ok()
-                .and_then(|id| id.checked_sub(1))
+            menu_ids(&menu)
+                .iter()
+                .position(|line| *line == id)
                 .and_then(|index| menu.get(index))
                 .and_then(|entry| properties_of(entry).remove(name))
                 .unwrap_or_else(|| OwnedValue::from(0i32))
@@ -367,9 +418,10 @@ mod bus {
         /// Several events at once. Answers the ids that are not lines of the menu.
         fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
             let menu = self.shared.menu();
+            let ids = menu_ids(&menu);
             let mut unknown = Vec::new();
             for (id, event_id, _, _) in events {
-                let known = usize::try_from(id).is_ok_and(|id| id >= 1 && id <= menu.len());
+                let known = ids.contains(&id);
                 if !known {
                     unknown.push(id);
                 } else if event_id == "clicked"
@@ -412,19 +464,20 @@ mod bus {
         reply.body().deserialize::<String>().ok()
     }
 
-    /// Tells the watcher about the item, and answers whether a host draws icons.
+    /// Tells the watcher about the item. Answers whether it took it.
     async fn register(connection: &zbus::Connection) -> bool {
         let Some(name) = connection.unique_name().map(|name| name.to_string()) else {
             return false;
         };
-        let registered = connection
+        connection
             .call_method(Some(WATCHER), WATCHER_PATH, Some(WATCHER), "RegisterStatusNotifierItem", &(name.as_str()))
             .await
-            .is_ok();
-        if !registered {
-            return false;
-        }
-        // Without a host the watcher keeps the item and nothing draws it.
+            .is_ok()
+    }
+
+    /// Whether a host draws icons now. Without one the watcher keeps the item and nothing
+    /// shows it; a host can also go while the watcher stays.
+    async fn host_registered(connection: &zbus::Connection) -> bool {
         let host = connection
             .call_method(
                 Some(WATCHER),
@@ -440,9 +493,39 @@ mod bus {
         host.unwrap_or(false)
     }
 
+    /// Tells the host what changed since it was last told: it reads a property again only
+    /// when the item says so.
+    fn tell_changes(connection: &zbus::Connection, shared: &Shared) {
+        let (status, title, layout) = {
+            let mut state = shared.state();
+            let status = std::mem::take(&mut state.status_changed).then(|| if state.visible { "Active" } else { "Passive" });
+            let title = std::mem::take(&mut state.title_changed);
+            let layout = std::mem::take(&mut state.layout_changed).then_some(state.revision);
+            (status, title, layout)
+        };
+        const ITEM: &str = "org.kde.StatusNotifierItem";
+        zbus::block_on(async {
+            if let Some(status) = status {
+                let _ = connection.emit_signal(None::<&str>, ITEM_PATH, ITEM, "NewStatus", &(status)).await;
+            }
+            if title {
+                let _ = connection.emit_signal(None::<&str>, ITEM_PATH, ITEM, "NewTitle", &()).await;
+                let _ = connection.emit_signal(None::<&str>, ITEM_PATH, ITEM, "NewToolTip", &()).await;
+            }
+            if let Some(revision) = layout {
+                let _ = connection
+                    .emit_signal(None::<&str>, MENU_PATH, "com.canonical.dbusmenu", "LayoutUpdated", &(revision, 0i32))
+                    .await;
+            }
+        });
+    }
+
     fn run(shared: Arc<Shared>, ending: Arc<AtomicBool>) {
         let connection = zbus::block_on(async {
             zbus::connection::Builder::session()
+                // A watcher that holds its connection and does not answer must not hold up the
+                // tray's thread, which the end of the app waits for.
+                .method_timeout(CALL_WAITS)
                 .serve_at(ITEM_PATH, Item { shared: Arc::clone(&shared) })
                 .serve_at(MENU_PATH, Menu { shared: Arc::clone(&shared) })
                 .build()
@@ -461,17 +544,20 @@ mod bus {
                 since_look = Duration::ZERO;
                 let owner = zbus::block_on(watcher_owner(&connection));
                 if owner != registered_with {
-                    let shown = owner.is_some() && zbus::block_on(register(&connection));
-                    let was_shown = shared.shown.swap(shown, Ordering::SeqCst);
-                    if was_shown && !shown {
-                        // The icon is gone (the desktop's panel ended): nothing in the tray brings
-                        // a closed window back, so it is asked for now.
-                        (shared.handler)(TrayAction::OpenMainWindow);
-                    }
                     // A registration that failed is tried again at the next look.
-                    registered_with = if shown { owner } else { None };
+                    let registered = owner.is_some() && zbus::block_on(register(&connection));
+                    registered_with = if registered { owner } else { None };
+                }
+                // Asked at every look: the host can go, and come, while the watcher stays.
+                let shown = registered_with.is_some() && zbus::block_on(host_registered(&connection));
+                let was_shown = shared.shown.swap(shown, Ordering::SeqCst);
+                if was_shown && !shown {
+                    // The icon is gone: nothing in the tray brings a closed window back, so it
+                    // is asked for now.
+                    (shared.handler)(TrayAction::OpenMainWindow);
                 }
             }
+            tell_changes(&connection, &shared);
             std::thread::sleep(TICK);
             since_look += TICK;
         }
@@ -516,21 +602,43 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_id_picks_its_line_and_never_the_menu_a_separator_or_a_greyed_line() {
+    fn a_menu_id_picks_its_own_action_and_never_the_menu_a_separator_or_a_greyed_line() {
         let voice = TrayVoice { can_stop_speech: false, can_toggle_mute: true, muted: false };
         let menu = tray_menu(&labels(), Some(voice));
+        assert_eq!(menu_ids(&menu), [1, 2, 100, 3, 4, 101, 5]);
         assert_eq!(action_for_menu_id(&menu, 0), None, "0 is the menu itself");
         assert_eq!(action_for_menu_id(&menu, -1), None);
         assert_eq!(action_for_menu_id(&menu, 1), None, "stop speech is greyed out");
         assert_eq!(action_for_menu_id(&menu, 2), Some(TrayAction::ToggleMute));
-        assert_eq!(action_for_menu_id(&menu, 3), None, "a separator");
-        assert_eq!(action_for_menu_id(&menu, 4), Some(TrayAction::OpenMainWindow));
-        assert_eq!(action_for_menu_id(&menu, 7), Some(TrayAction::Quit));
-        assert_eq!(action_for_menu_id(&menu, 8), None, "past the end");
+        assert_eq!(action_for_menu_id(&menu, 100), None, "a separator");
+        assert_eq!(action_for_menu_id(&menu, 3), Some(TrayAction::OpenMainWindow));
+        assert_eq!(action_for_menu_id(&menu, 5), Some(TrayAction::Quit));
+        assert_eq!(action_for_menu_id(&menu, 6), None, "no such line");
+    }
 
+    #[test]
+    fn an_id_keeps_its_action_when_the_menu_changes_under_a_desktop_that_shows_the_old_one() {
+        let with_voice = tray_menu(&labels(), Some(TrayVoice { can_stop_speech: true, can_toggle_mute: true, muted: false }));
         let plain = tray_menu(&labels(), None);
-        assert_eq!(action_for_menu_id(&plain, 1), Some(TrayAction::OpenMainWindow));
-        assert_eq!(action_for_menu_id(&plain, 4), Some(TrayAction::Quit));
+        assert_eq!(menu_ids(&plain), [3, 4, 100, 5]);
+        // The line the user saw as "Open ASTAROT" is the same id in both menus, and never Quit.
+        let open = menu_id(TrayAction::OpenMainWindow);
+        assert_eq!(action_for_menu_id(&with_voice, open), Some(TrayAction::OpenMainWindow));
+        assert_eq!(action_for_menu_id(&plain, open), Some(TrayAction::OpenMainWindow));
+        // A line the menu no longer holds picks nothing.
+        assert_eq!(action_for_menu_id(&plain, menu_id(TrayAction::ToggleMute)), None);
+        // Every action has an id of its own.
+        let ids: std::collections::HashSet<i32> = [
+            TrayAction::OpenMainWindow,
+            TrayAction::OpenSettings,
+            TrayAction::StopSpeech,
+            TrayAction::ToggleMute,
+            TrayAction::Quit,
+        ]
+        .into_iter()
+        .map(menu_id)
+        .collect();
+        assert_eq!(ids.len(), 5);
     }
 
     #[test]

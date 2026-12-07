@@ -400,6 +400,10 @@ pub mod win32 {
             }
             WM_TRAY_REFRESH => {
                 sync_icon(hwnd, window);
+                if wants_icon_but_has_none(window) {
+                    // Shown again and the shell did not take it: try again until it does.
+                    unsafe { SetTimer(hwnd, RETRY_TIMER, RETRY_EVERY_MS, None) };
+                }
                 0
             }
             WM_CLOSE => {
