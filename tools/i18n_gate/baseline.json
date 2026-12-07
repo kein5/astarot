@@ -1,12 +1,14 @@
 {
   "native/segal-cpui/src/fonts.rs": {
+    "rust-text|{name}、次に {packaged}": 1,
     "rust-text|Meiryo（メイリオ）": 1,
     "rust-text|OS フォント（優先: {name}）": 1,
     "rust-text|OS 日本語フォント（既定スタック）": 1,
     "rust-text|Yu Gothic UI（Windows 標準）": 1,
-    "rust-text|外部フォントファイル（{}）": 1,
-    "rust-text|既定（同梱／OS 日本語フォント）": 1,
-    "rust-text|同梱フォント（メモリ埋め込み）": 1
+    "rust-text|既定（OS の日本語フォント）": 1,
+    "rust-text|同梱": 1,
+    "rust-text|同梱（{family}）": 1,
+    "rust-text|同梱フォント": 1
   },
   "native/ui-vr/src/routes.rs": {
     "rust-call:button|RVC {vol}%": 1,
