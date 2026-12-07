@@ -6,6 +6,8 @@
 //!   settings lock other route switches (`PRODUCT.md`).
 //! - TTS and RVC switches and 3-step volumes (`50 / 100 / 200%`) remain independently controllable.
 
+use astarot_i18n::keys::cpui::vr_routes as text;
+use astarot_i18n::{Key, tr};
 use cpui::{App, Appearance, FontWeight, Rect, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 
@@ -26,12 +28,13 @@ impl VrRoutePreset {
         Self::VoiceChanger,
     ];
 
-    pub const fn label_ja(self) -> &'static str {
+    /// The preset's name, in the language of the UI.
+    pub const fn label(self) -> Key {
         match self {
-            Self::Conversation => "会話",
-            Self::CaptionsOnly => "字幕のみ",
-            Self::SpeechOnly => "読み上げのみ",
-            Self::VoiceChanger => "声質変換",
+            Self::Conversation => text::PRESET_CONVERSATION,
+            Self::CaptionsOnly => text::PRESET_CAPTIONS_ONLY,
+            Self::SpeechOnly => text::PRESET_SPEECH_ONLY,
+            Self::VoiceChanger => text::PRESET_VOICE_CHANGER,
         }
     }
 }
@@ -202,14 +205,14 @@ impl App for VrRoutesPanel {
             .children(|ui| {
                 // Window title row (VR min 16px body / 22px heading)
                 ui.row().w_fill().items_center().gap(12.0).children(|ui| {
-                    ui.text("経路（VR パネル）")
+                    ui.text(tr!(text::TITLE))
                         .text_size(22.0)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.palette.text);
                     ui.text(if self.state.running() {
-                        "動作中"
+                        text::RUNNING
                     } else {
-                        "すべてオフ"
+                        text::ALL_OFF
                     })
                     .text_size(16.0)
                     .text_color(if self.state.running() {
@@ -222,13 +225,13 @@ impl App for VrRoutesPanel {
                 // Top bar: Stop all (never locked) + Presets
                 ui.row().w_fill().flex_wrap().gap(10.0).items_center().children(|ui| {
                     let (_, stop_wrap) = ui.row().children_with_response(|ui| {
-                        if ui.button("すべて停止").danger().clicked() {
+                        if ui.button(tr!(text::STOP_ALL)).danger().clicked() {
                             clicked_stop_all = true;
                         }
                     });
                     stop_rect = stop_wrap.rect();
                     for preset in VrRoutePreset::ALL {
-                        let btn = ui.button(preset.label_ja());
+                        let btn = ui.button(preset.label());
                         let btn = if self.state.active_preset == Some(preset) {
                             btn.primary()
                         } else {
@@ -246,7 +249,7 @@ impl App for VrRoutesPanel {
                         ui,
                         &theme,
                         ReadoutTone::Warning,
-                        "デスクトップ側の設定画面が開いているため切替ロック中（「すべて停止」のみ有効）",
+                        &tr!(text::LOCKED).to_string(),
                     );
                 }
 
@@ -261,17 +264,17 @@ impl App for VrRoutesPanel {
                         .border(1.0, theme.palette.border)
                         .rounded(theme.radii.group)
                         .children(|ui| {
-                            ui.text("送信（自分の声）")
+                            ui.text(tr!(text::SEND))
                                 .text_size(18.0)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.palette.text);
-                            ui.switch(&mut self.state.send_mic_chat, "チャットボックスへ送信")
+                            ui.switch(&mut self.state.send_mic_chat, tr!(text::SEND_CHATBOX))
                                 .disabled(locked);
-                            ui.switch(&mut self.state.send_mic_translate, "送信前に翻訳")
+                            ui.switch(&mut self.state.send_mic_translate, tr!(text::SEND_TRANSLATE))
                                 .disabled(locked);
-                            ui.switch(&mut self.state.send_mic_tts, "読み上げ（TTS）")
+                            ui.switch(&mut self.state.send_mic_tts, tr!(text::SEND_TTS))
                                 .disabled(locked);
-                            ui.switch(&mut self.state.send_mic_rvc, "声質変換（RVC）")
+                            ui.switch(&mut self.state.send_mic_rvc, tr!(text::SEND_RVC))
                                 .disabled(locked);
                         });
 
@@ -284,22 +287,24 @@ impl App for VrRoutesPanel {
                         .border(1.0, theme.palette.border)
                         .rounded(theme.radii.group)
                         .children(|ui| {
-                            ui.text("受信（相手の声）")
+                            ui.text(tr!(text::RECEIVE))
                                 .text_size(18.0)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.palette.text);
-                            ui.switch(&mut self.state.recv_voice_caption, "字幕を表示")
+                            ui.switch(&mut self.state.recv_voice_caption, tr!(text::RECEIVE_CAPTION))
                                 .disabled(locked);
-                            ui.switch(&mut self.state.recv_voice_translate, "受信を翻訳")
+                            ui.switch(&mut self.state.recv_voice_translate, tr!(text::RECEIVE_TRANSLATE))
                                 .disabled(locked);
 
-                            ui.text(format_args!(
-                                "TTS 音量: {}% / RVC 音量: {}%",
-                                self.state.tts_volume_percent, self.state.rvc_volume_percent
+                            ui.text(tr!(
+                                text::VOLUMES,
+                                tts = self.state.tts_volume_percent,
+                                rvc = self.state.rvc_volume_percent,
                             ))
                             .text_size(16.0)
                             .text_color(theme.palette.secondary_text);
 
+                            // i18n-exempt-start: TTS and RVC with a number, the same in every language
                             ui.row().gap(8.0).children(|ui| {
                                 for vol in [50_i64, 100, 200] {
                                     let b = ui.button(format!("TTS {vol}%")).small().disabled(locked);
@@ -326,15 +331,18 @@ impl App for VrRoutesPanel {
                                     }
                                 }
                             });
+                            // i18n-exempt-end
                         });
                 });
 
-                let summary = format!(
-                    "CPUI Offscreen → PanelSurface | 停止回数: {} | TTS: {} / RVC: {}",
-                    self.state.stop_all_count,
-                    if self.state.send_mic_tts { "ON" } else { "OFF" },
-                    if self.state.send_mic_rvc { "ON" } else { "OFF" }
-                );
+                let on_or_off = |on: bool| if on { text::STATE_ON } else { text::STATE_OFF };
+                let summary = tr!(
+                    text::SUMMARY,
+                    stops = self.state.stop_all_count,
+                    tts = on_or_off(self.state.send_mic_tts).to_string(),
+                    rvc = on_or_off(self.state.send_mic_rvc).to_string(),
+                )
+                .to_string();
                 status_readout(
                     ui,
                     &theme,
@@ -374,8 +382,90 @@ mod tests {
     use segal_cpui::FontConfig;
     use std::sync::Arc;
 
+    /// Every text of the panel, as a screen reader gets it.
+    fn panel_texts(state: VrRoutesState) -> Vec<String> {
+        let mut panel = VrRoutesPanel::new(state);
+        let font_set = FontConfig::default().to_cpui_font_set();
+        let mut target = cpui::Offscreen::with_fonts(1024.0, 768.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = cpui::Context::new(panel.theme().to_cpui_theme());
+        let _ = ctx.frame(&mut target, &mut panel);
+        let _ = ctx.frame(&mut target, &mut panel);
+        ctx.accessibility()
+            .nodes
+            .iter()
+            .flat_map(|(_, node)| [node.label(), node.value()])
+            .flatten()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn panel_text_follows_the_ui_language() {
+        let state = VrRoutesState {
+            send_mic_tts: true,
+            locked_by_desktop_settings: true,
+            ..Default::default()
+        };
+        let japanese = [
+            "経路（VR パネル）",
+            "動作中",
+            "すべて停止",
+            "会話",
+            "字幕のみ",
+            "読み上げのみ",
+            "声質変換",
+            "デスクトップ側の設定画面が開いているため切替ロック中（「すべて停止」のみ有効）",
+            "送信（自分の声）",
+            "チャットボックスへ送信",
+            "送信前に翻訳",
+            "読み上げ（TTS）",
+            "声質変換（RVC）",
+            "受信（相手の声）",
+            "字幕を表示",
+            "受信を翻訳",
+            "TTS 音量: 100% / RVC 音量: 100%",
+            "TTS 50%",
+            "RVC 200%",
+            "CPUI Offscreen → PanelSurface | 停止回数: 0 | TTS: ON / RVC: OFF",
+        ];
+        let english = [
+            "Routes (VR panel)",
+            "Running",
+            "Stop all",
+            "Conversation",
+            "Captions only",
+            "Read aloud only",
+            "Voice changer",
+            "The switches are locked while the settings are open on the desktop. Only Stop all works.",
+            "Send (your voice)",
+            "Send to chatbox",
+            "Translate before sending",
+            "Read aloud (TTS)",
+            "Voice changer (RVC)",
+            "Receive (others' voice)",
+            "Show captions",
+            "Translate what you receive",
+            "TTS volume: 100% / RVC volume: 100%",
+            "TTS 50%",
+            "RVC 200%",
+            "CPUI Offscreen → PanelSurface | Stops: 0 | TTS: ON / RVC: OFF",
+        ];
+        for (language, expected) in [("ja", japanese), ("en", english)] {
+            let _language = astarot_i18n::testing::use_language(language);
+            let texts = panel_texts(state.clone());
+            for words in expected {
+                assert!(texts.iter().any(|text| text == words), "{language}: {words} in {texts:?}");
+            }
+            let mut stopped = state.clone();
+            stopped.stop_all();
+            let all_off = if language == "ja" { "すべてオフ" } else { "All off" };
+            assert!(panel_texts(stopped).iter().any(|text| text == all_off), "{language}: {all_off}");
+        }
+    }
+
     #[test]
     fn vr_routes_panel_renders_to_panel_surface_resizes_and_handles_stop_all_click() {
+        let _language = astarot_i18n::testing::use_language("ja");
         let handoff = Arc::new(PageHandoff::default());
         let initial_state = VrRoutesState {
             send_mic_tts: true,
