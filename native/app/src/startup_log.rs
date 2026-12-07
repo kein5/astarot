@@ -55,7 +55,9 @@ fn append_line(log_path: &Path, message: &str) -> std::io::Result<()> {
     }
     let mut file = OpenOptions::new().create(true).append(true).open(log_path)?;
     let timestamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
-    writeln!(file, "[{timestamp}] {message}")
+    // One write for the whole line: the start-up and the cause writer both append to this file,
+    // and a line written in pieces could have the other's line in its middle.
+    file.write_all(format!("[{timestamp}] {message}\n").as_bytes())
 }
 
 /// Writes why `what` failed to the log as one line, `what: origin: reason (detail)`.
