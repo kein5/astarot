@@ -963,6 +963,30 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         .expect("offscreen");
     let mut ctx = Context::new(theme.to_cpui_theme());
     assert!(ctx.frame(&mut target, &mut app).drawn);
+    // The outputs are switches, and while the microphone runs "stop" can be pressed.
+    let controls = |ctx: &mut Context| -> Vec<(cpui::accesskit::Role, String, bool)> {
+        ctx.accessibility()
+            .nodes
+            .iter()
+            .filter_map(|(_, n)| n.label().map(|label| (n.role(), label.to_owned(), n.is_disabled())))
+            .collect()
+    };
+    let disabled = |found: &[(cpui::accesskit::Role, String, bool)], name: &str| {
+        found
+            .iter()
+            .find(|(role, label, _)| *role == cpui::accesskit::Role::Button && label == name)
+            .map(|(_, _, disabled)| *disabled)
+    };
+    let running = controls(&mut ctx);
+    for output in ["翻訳を有効化", "Chatbox 送信 (OSC)", "字幕オーバーレイ (Caption)", "TTS 音声出力"] {
+        assert!(
+            running.iter().any(|(role, label, _)| *role == cpui::accesskit::Role::Switch && label == output),
+            "{output} is a switch: {running:?}"
+        );
+    }
+    assert!(!running.iter().any(|(role, _, _)| *role == cpui::accesskit::Role::CheckBox));
+    assert_eq!(disabled(&running, "停止"), Some(false), "something runs: it can be stopped");
+    assert_eq!(disabled(&running, "開始"), Some(true), "already started");
 
     // 10. Stop pipeline -> Stopped state + Caption overlay hidden.
     realtime.stop_mic_pipeline();
@@ -970,6 +994,12 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         let s = realtime.snapshot();
         !s.mic_active && s.phase == RealtimePhase::Stopped && !s.caption_overlay_open
     });
+    // Nothing runs any more: there is nothing to stop, as on the Tauri app's stop button.
+    let _ = ctx.frame(&mut target, &mut app);
+    let _ = ctx.frame(&mut target, &mut app);
+    let stopped = controls(&mut ctx);
+    assert_eq!(disabled(&stopped, "停止"), Some(true), "{stopped:?}");
+    assert_eq!(disabled(&stopped, "開始"), Some(false));
     {
         let st = overlay_state.lock().unwrap();
         assert!(!st.open.contains_key(&OverlayKind::Caption));
