@@ -872,7 +872,7 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
         .collect();
     let names: Vec<&str> = switches.iter().map(|(name, _)| name.as_str()).collect();
     // In the order of the Tauri app's pages.
-    assert_eq!(names, ["最前面固定", "再送信ボタンを表示する", "送信後はメッセージ入力欄を空にする", "起動時に更新を確認する"]);
+    assert_eq!(names, ["常に手前に表示", "再送信ボタンを表示する", "送信後はメッセージ入力欄を空にする", "起動時に更新を確認する"]);
     // One row each: every switch is below the one before it.
     for pair in switches.windows(2) {
         assert!(pair[1].1 > pair[0].1 + 1.0, "{pair:?}");
