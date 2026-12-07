@@ -338,7 +338,7 @@ Because releases ship from `release/X.Y` branches under trunk-based development 
 
 - Keep `release/X.Y` while `X.Y` is the latest published stable series (including while the next series is in beta) so patches (`X.Y.Z`) can ship from it.
 - Delete the previous series' branch (`release/X.(Y-1)`) after the next series' stable release is published and no more patches are planned for it.
-- Bring `CHANGELOG.md` and `docs/release-notes/X.Y.Z.md` written on `release/X.Y` back to `main` in a pull request (this can be combined with updating the support matrix above; Decision D4 in Issue #1792).
+- After a stable or patch release is published, bring `CHANGELOG.md` and `docs/release-notes/X.Y.Z.md` written on `release/X.Y` back to `main` in a pull request (betas have neither; this can be combined with updating the support matrix above, Decision D4 in Issue #1792).
 
 ## Stop delivery when a problem is found
 
@@ -754,7 +754,7 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 - `X.Y`が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は、パッチ（`X.Y.Z`）を出せるよう`release/X.Y`を保持します。
 - 次の系統の正式版を公開し、前の系統へのパッチ予定がなくなったら、前の系統の`release/X.(Y-1)`を削除します。
-- `release/X.Y`で書いた`CHANGELOG.md`と`docs/release-notes/X.Y.Z.md`をPRで`main`へ取り込みます（上の対応環境の表の更新とまとめても構いません。Issue #1792の判断D4）。
+- 正式版またはパッチ版の公開後に、`release/X.Y`で書いた`CHANGELOG.md`と`docs/release-notes/X.Y.Z.md`をPRで`main`へ取り込みます（ベータ版にはどちらも作りません。上の対応環境の表の更新とまとめても構いません。Issue #1792の判断D4）。
 
 ## 問題が見つかったときに配信を止める
 

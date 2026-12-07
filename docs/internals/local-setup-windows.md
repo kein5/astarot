@@ -34,7 +34,7 @@ When the GPU driver's cache is empty (for example right after a driver update), 
 
 ## Realtime captions
 
-Under "Speech recognition (ASR)" → "On your PC (speech.cpp)" in Settings, choose "Bundled server" as "ASR server" and set the ASR and VAD models. Turning on the Mic input or Listening switch on the main screen starts the bundled server it needs (the separate "Start server" and "Stop server" buttons on the settings page were removed in 0.7.0, #1396). If "ASR server" is set to "External server", the switches still use the "Local (speech.cpp)" engine and connect to the `speech-server` URL you set; to use a cloud speech recognition API instead, select a cloud recognizer as the engine.
+Under "Speech recognition (ASR)" in Settings, choose "Local (speech.cpp)" as "Transcription engine used for speech recognition", then under "On your PC (speech.cpp)" choose "Bundled server" as "ASR server" and set the ASR and VAD models. Turning on the Mic input or Listening switch on the main screen starts the bundled server it needs (the separate "Start server" and "Stop server" buttons on the settings page were removed in 0.7.0, #1396). If "ASR server" is set to "External server", the switches still use the "Local (speech.cpp)" engine and connect to the `speech-server` URL you set; to use a cloud speech recognition API instead, select a cloud recognizer as the engine.
 
 Listening reads the sound that goes to the chosen speakers through WASAPI loopback. While nothing is playing, the app treats it as silence.
 
@@ -62,7 +62,7 @@ The Seed-VC runtime (a Python environment built with uv) does not appear in the 
 
 The table gives values for Windows. The RVC values are estimates calculated from the sizes of the pinned files; they were not measured by downloading on Windows. The values for Linux are in the [Linux steps](local-setup-linux.md#rvcの実行環境).
 
-The runtime is stored in `vc_runtimes` in the app's data folder. If a download fails or is cancelled partway, the finished steps are skipped next time. When preparation finishes, the runtime path is applied automatically unless RVC is currently running (if it was running, or to switch back to a prepared runtime later, press "Use this runtime"). To remove the runtime, delete this folder. The uninstaller's "Delete the application data" option also removes it.
+The runtime is stored in `vc_runtimes` in the app's data folder. If a download fails or is cancelled partway, the finished steps are skipped next time. When preparation finishes, press "Use this runtime" to save the runtime path (if RVC is running when preparation finishes, stop RVC first so the button becomes available, then press "Use this runtime"). To remove the runtime, delete this folder. The uninstaller's "Delete the application data" option also removes it.
 
 Voice models are separate. Download them from the download field on the RVC settings page, or point to one whose rights you have checked.
 
@@ -163,7 +163,7 @@ GPUドライバーのキャッシュが空のとき（ドライバーを更新�
 
 ## リアルタイム字幕
 
-設定の「音声認識（ASR）」→「このPCで動かす（speech.cpp）」で、「ASRサーバー」に「同梱サーバー」を選び、ASRとVADのモデルを設定します。メイン画面のマイク入力や聞き取りのスイッチをオンにすると、必要な同梱サーバーが自動で起動します（設定画面にあった個別の「サーバーを起動」「サーバーを停止」ボタンは0.7.0で廃止しました。#1396）。「ASRサーバー」を「外部サーバー」にした場合もエンジンは「ローカル（speech.cpp）」のままで、指定したURLの`speech-server`に接続します（クラウドの音声認識APIを使う場合は、エンジン自体にクラウドの音声認識を選びます）。
+設定の「音声認識（ASR）」で「音声認識で使用するエンジン」に「ローカル（speech.cpp）」を選び、「お使いのPCで動かす（speech.cpp）」で「ASRサーバー」に「同梱サーバー」を選んでASRとVADのモデルを設定します。メイン画面のマイク入力や聞き取りのスイッチをオンにすると、必要な同梱サーバーが自動で起動します（設定画面にあった個別の「サーバーを起動」「サーバーを停止」ボタンは0.7.0で廃止しました。#1396）。「ASRサーバー」を「外部サーバー」にした場合もエンジンは「ローカル（speech.cpp）」のままで、指定したURLの`speech-server`に接続します（クラウドの音声認識APIを使う場合は、エンジン自体にクラウドの音声認識を選びます）。
 
 聞き取りはWASAPIのループバックで、選んだスピーカーに流れる音を読みます。何も再生していない間は、無音として扱います。
 
@@ -191,7 +191,7 @@ Seed-VCの実行環境（uvで作るPythonの環境）は、0.5.0では取得の
 
 表はWindowsでの値です。RVCの値は、固定したファイルの大きさから計算した目安で、Windowsで取得して測ってはいません。Linuxでの値は[Linuxの手順](local-setup-linux.md#rvcの実行環境)にあります。
 
-保存先はアプリのデータフォルダーの`vc_runtimes`です。途中で失敗したり中止したりしても、終わった手順は次回に飛ばします。準備が終わると、RVCが動作中でない限り実行環境のパスが自動で反映されます（動作中だった場合や、準備済みの実行環境へあとから戻す場合は「この実行環境を使う」を押します）。消したいときはこのフォルダーを削除します。アンインストーラーの「データを削除」でも消えます。
+保存先はアプリのデータフォルダーの`vc_runtimes`です。途中で失敗したり中止したりしても、終わった手順は次回に飛ばします。準備が終わったら「この実行環境を使う」を押して実行環境のパスを保存します（準備完了時にRVCが動作中だった場合は、先にRVCを止めてボタンが押せるようになってから「この実行環境を使う」を押します）。消したいときはこのフォルダーを削除します。アンインストーラーの「データを削除」でも消えます。
 
 声のモデルは別です。RVCの設定画面の取得欄から取得するか、権利を確認したものを指定します。
 

@@ -136,7 +136,7 @@ The only real-PC record for the 0.5.x Linux release files is the 0.5.2 AppImage 
 
 | 記録 | 版 | OS と形式 | 確かめたこと | 確かめなかったこと |
 |---|---|---|---|---|
-| [0.8.0 のリリースノート](../release-notes/0.8.0.md)の「Known issues」 | 0.8.0（公開前） | Windows の実機（VR は Steam Frame ヘッドセット併用）と Linux の実機。OS の版と配布形式の記録なし | Windows では、アプリ内 VOICEVOX の準備と読み上げ（DirectML による GPU 実行を含む）、GPU 上での同梱音声サーバーの停止、初期設定、「アップデート」ページの「更新チャンネル」、トレイメニューの「読み上げを停止」とミュート、六芒星オーバーレイがゲームのフォーカスを奪わないこと、Ctrl+Shift+R でメイン画面が再読み込みされないこと、おしゃべりAIの対話中のピル表示。Steam Frame と Windows PC では、左手のランチャーによるヘッドセット内の VR UI、モデル取得済みの状態での「経路」ウィンドウの「すべての経路を切り替え」と「音量」。Linux では、Vulkan 版の同梱 speech.cpp 0.11.4 | 本物の Gemini Live サービスとのおしゃべりAI、実機の VRChat での本物のサービスを使った代理会話、自分の vLLM-Omni サーバーへの画面共有、Windows と Linux のアプリ画面での AI の姿の表示、VRChat のアバターとのアバター連携、Windows のクラウド音声認識エンジンでの「マイク入力」のレベルメーター、Linux 実機での 0.8.0 の大半の機能 |
+| [0.8.0 のリリースノート](../release-notes/0.8.0.md)の「Known issues」 | 0.8.0（公開前） | Windows の実機（VR は Steam Frame ヘッドセット併用）と Linux の実機。OS の版と配布形式の記録なし | Windows では、アプリ内 VOICEVOX の準備と読み上げ（DirectML による GPU 実行を含む）、GPU 上での同梱音声サーバーの停止、初期設定、「アップデート」ページの「アップデートのチャンネル」、トレイメニューの「読み上げを停止」とミュート、六芒星オーバーレイがゲームのフォーカスを奪わないこと、Ctrl+Shift+R でメイン画面が再読み込みされないこと、おしゃべりAIの対話中のピル表示。Steam Frame と Windows PC では、左手のランチャーによるヘッドセット内の VR UI、モデル取得済みの状態での「経路」ウィンドウの「すべての経路を切り替え」と「音量」。Linux では、Vulkan 版の同梱 speech.cpp 0.11.4 | 本物の Gemini Live サービスとのおしゃべりAI、実機の VRChat での本物のサービスを使った代理会話、自分の vLLM-Omni サーバーへの画面共有、Windows と Linux のアプリ画面での AI の姿の表示、VRChat のアバターとのアバター連携、Windows のクラウド音声認識エンジンでの「マイク入力」のレベルメーター、Linux 実機での 0.8.0 の大半の機能 |
 
 ### 0.7 系
 

@@ -67,7 +67,7 @@ Development<br>
 - **同梱サーバー**: 同梱のspeech.cppのサーバーは、メイン画面のスイッチを入れたときや設定で「試聴」を押したときに自動で起動します。
 - **TranslateGemmaでの翻訳**: TranslateGemmaのGGUFファイルを自分で追加し、llama.cppのサーバー（Vulkan版）でお使いのPCの中で翻訳します。サーバーは同意のあとにアプリが取得します。ファイルを追加する前に、Gemmaの利用規約を確かめるチェックがあります。
 - **おしゃべりAI**: 画面を見せながら、AIと声で話します（「設定」→「おしゃべりAI」）。対話の相手は外部のサービスで、OpenAI Realtime、Gemini Live、自分で動かすvLLM-Omniのサーバーから選びます。声や画面を送るのは、「対話を始める」を押して同意したときだけです。
-- **モデルの取得**: Irodori-TTS、Qwen3-TTS、RVCの既定モデル、翻訳のモデル（M2M100、NLLB-200）と、speech.cppが扱う音声認識モデル（Qwen3-ASR、ReazonSpeech、Haas-jaなど）を、ライセンスと容量を確認して同意したうえでHugging Faceから取得できます。サイズとSHA-256を検証し、取得が終わると設定へ自動で反映します。GPUとGPUのメモリに応じて標準・軽量モデルの目安を出しますが、動作を保証するものではありません。
+- **モデルの取得**: Irodori-TTS、Qwen3-TTS、RVCの既定モデル、翻訳のモデル（M2M100、NLLB-200）と、speech.cppが扱う音声認識モデル（Qwen3-ASR、ReazonSpeech、Haas-jaなど）を、ライセンスと容量を確認して同意したうえでHugging Faceから取得できます。サイズとSHA-256を検証し、待機中なら取得完了時に設定へ自動で反映します（音声認識はマイク入力のモデルが未設定のときだけ自動反映し、設定済みならカードの「このモデルを使う」で使う入力を選びます）。GPUとGPUのメモリに応じて標準・軽量モデルの目安を出しますが、動作を保証するものではありません。
 - **Linux対応**: Waylandでのグローバルショートカット（XDG portal）、PipeWireの仮想マイクとマイク選択、AppImageでの日本語入力（fcitx/Mozc、ibus）に対応しています。VR UI、Waylandネイティブのウィンドウを共有するチャット読み取り、音声タイピングモードの貼り付け（X11/XWaylandのウィンドウ）も使えます。
 
 RVCには音声モデルのほかに実行環境、HuBERT、RMVPEが必要です。[モデル取得の仕様](/docs/internals/model-downloads.md)と、Windowsでは[Windowsで音声機能を使う](/docs/internals/local-setup-windows.md)、Linuxでは[Linuxの手順](/docs/internals/local-setup-linux.md)を参照してください。

@@ -20,7 +20,7 @@ ASTAROT puts captions, text to speech and chat reading into one app, so that peo
 - **Quick Chat.** A hotkey opens a small input box, so you can send a message without switching to the main window.
 - **Voice changer (RVC).** Your voice is changed into the voice of the model you choose. It has its own switch, separate from text to speech.
 - **Stop and mute.** Speech can be stopped, and the voice muted, from the main window or with a hotkey.
-- **Checking recognized lines before they are sent.** "Check recognized lines before sending" in Speech recognition puts what the microphone recognizes in the message box instead of sending it, so that a misheard line can be corrected or left out before anyone sees or hears it ([#1516](https://github.com/kein5/astarot/issues/1516), from 0.8.0). It is off by default, and the message box is in the main window.
+- **Checking recognized lines before they are sent.** "Check recognized lines before sending" in Speech recognition puts what the microphone recognizes in the message box without translating, reading aloud or sending it to VRChat, so that a misheard line can be corrected or left out first ([#1516](https://github.com/kein5/astarot/issues/1516), from 0.8.0). Held lines still enter the conversation log, so if the desktop caption overlay is on and you share your screen, viewers can see the unedited line on your desktop. It is off by default, and the message box is in the main window.
 - **Saved phrases (experimental).** Turn on "Saved phrases" under Settings → Experimental → Features to try, then save up to 8 phrases in advance and send and read aloud each one with its own hotkey ([#445](https://github.com/kein5/astarot/issues/445), from 0.8.0). A phrase can play a sound file you prepared (WAV) instead of being read aloud ([#1746](https://github.com/kein5/astarot/issues/1746)).
 
 ### Seeing
@@ -87,7 +87,7 @@ ASTAROT は字幕と読み上げとチャットの読み取りを1つにまと�
 - 入力の小窓（Quick Chat）：ホットキーで小さな入力欄を開きます。メイン画面に切り替えずに文を送れます。
 - ボイスチェンジャー（RVC）：自分の声を選んだモデルの声に変えて届けます。読み上げとは別のスイッチで入り切りできます。
 - 停止とミュート：読み上げの停止とミュートは、メイン画面からもホットキーからもできます。
-- 認識した文を送る前に確かめる：音声認識の「認識した文を送る前に確かめる」で、マイクで認識した文を送らずにメッセージ入力欄に入れます。聞き違えた文は、誰かが見聞きする前に直すか、送らずにおけます（[#1516](https://github.com/kein5/astarot/issues/1516)、0.8.0 から）。既定はオフで、入力欄はメイン画面にあります。
+- 認識した文を送る前に確かめる：音声認識の「認識した文を送る前に確かめる」で、マイクで認識した文を翻訳・読み上げ・VRChat 送信に回さずメッセージ入力欄に入れます。聞き違えた文は、送る前に直すか、送らずにおけます（[#1516](https://github.com/kein5/astarot/issues/1516)、0.8.0 から）。保留中の文も会話ログには出るため、デスクトップの字幕オーバーレイをオンにして画面を共有しているときは、直す前の文が共有先の画面に出ます。既定はオフで、入力欄はメイン画面にあります。
 - 定型文（実験的機能）：設定の「実験的機能」→「試せる機能」で「定型文」をオンにし、登録しておいた 8 つまでの文をそれぞれのホットキーから読み上げて送ります（[#445](https://github.com/kein5/astarot/issues/445)、0.8.0 から）。読み上げの代わりに、用意した音声ファイル（WAV）を流すこともできます（[#1746](https://github.com/kein5/astarot/issues/1746)）。
 
 #### 見えの支援

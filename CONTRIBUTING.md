@@ -60,7 +60,7 @@ When a pull request changes this flow or the release flow, it updates the diagra
 - The UI reads its text with `t()` and does not write it into the code. `tools/i18n_gate/check.mjs`, part of `python tools/dev.py check` and CI, fails on keys missing in one language, empty text, `{{variables}}` that differ between the languages, keys the UI names that do not exist, and new text hard-coded in the UI. Text that stays untranslated on purpose (product names, units) needs a reason: see [the i18n check](docs/development.md#uiの文言と翻訳の検査).
 - The brand assets are in `docs/brand/astarot/`. The app's icons and in-app logos are generated from them with `tools/astarot_app_assets.py`, and the README logos are the horizontal logo PNGs there; edit the sources in `docs/brand/astarot/`, not the generated files ([brand README](docs/brand/README.md)).
 
-Automated checks on every pull request: the model-free contract tests and the Rust backend core tests on Linux and Windows, the commit-message check, dependency review (known vulnerabilities of `moderate` severity or higher in runtime dependencies; licenses are checked separately by `cargo-deny` and `tests/voice/`), and CodeQL code scanning. Pull requests to `main` and `release/*` must pass the required checks of their rulesets before merging.
+Automated checks on every pull request: the model-free contract tests and the Rust backend core tests on Linux and Windows, the commit-message check, dependency review (known vulnerabilities of `moderate` severity or higher in runtime dependencies; Rust crate licenses are checked by `cargo-deny` and bundled notice files by `tests/voice/`, while new npm or other dependencies require manual license checks), and CodeQL code scanning. Pull requests to `main` and `release/*` must pass the required checks of their rulesets before merging.
 
 ### CodeRabbit, SonarCloud and Bencher
 
@@ -266,7 +266,7 @@ flowchart TD
 - UI は文言を `t()` で取り出し、コードに直接書きません。`python tools/dev.py check` と CI に含まれる `tools/i18n_gate/check.mjs` は、片方の言語にないキー、空の文言、言語で食い違う `{{variables}}`、UI が参照する存在しないキー、UI に新しく直書きした文言があると失敗します。わざと訳さない文字列（製品名や単位など）には理由が要ります。書き方は [i18n の検査](docs/development.md#uiの文言と翻訳の検査)にあります。
 - ブランドの素材は `docs/brand/astarot/` にあります。アプリのアイコンとアプリの中のロゴは `tools/astarot_app_assets.py` でそこから生成します。README のロゴはそこにある横長のロゴの PNG です。生成したファイルではなく `docs/brand/astarot/` の元のファイルを編集します（[ブランドの README](docs/brand/README.md)）。
 
-すべての PR で次の検査が自動で動きます。Linux と Windows でのモデルを使わない契約のテストと Rust のバックエンドの中核のテスト、コミットメッセージの検査、依存のレビュー（実行時の依存における `moderate` 以上の既知の脆弱性。ライセンスは別に `cargo-deny` と `tests/voice/` が検査します）、CodeQL のコードスキャンです。`main` と `release/*` への PR はマージの前にそれぞれのルールセットの必須の検査に通らなければなりません。
+すべての PR で次の検査が自動で動きます。Linux と Windows でのモデルを使わない契約のテストと Rust のバックエンドの中核のテスト、コミットメッセージの検査、依存のレビュー（実行時の依存における `moderate` 以上の既知の脆弱性。Rust クレートのライセンスは `cargo-deny`、同梱する通知ファイルの有無は `tests/voice/` が検査し、npm などそれ以外の依存のライセンス互換性は個別に確かめます）、CodeQL のコードスキャンです。`main` と `release/*` への PR はマージの前にそれぞれのルールセットの必須の検査に通らなければなりません。
 
 ### CodeRabbit、SonarCloud、Bencher
 
