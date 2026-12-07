@@ -493,6 +493,8 @@ User input, names received from outside, protocol identifiers and strings writte
 
 The CPUI app reads the same locale files. When `native/i18n` (`astarot-i18n`) builds, it turns them into one Fluent file per language and one Rust constant per key. Nothing it generates is committed. A view writes `tr!(keys::studio::MINIMIZE)`, and `tr!(keys::common::COPY_VERSION, version = v)` for a text with variables. A key that does not exist does not build, and neither does a variable that is missing or misspelled. The crate's tests compare every text of both languages with what i18next shows. The build stops on text it cannot turn into the same words: `$t()` nesting, a format such as `{{count, number}}`, and a key with a character other than letters, digits and `_`. The words of an error code are looked up with `astarot_i18n::errors`, which follows `src-ui/logics/errors/errorText.ts`.
 
+Text that only the CPUI screens have is under `cpui` in the locale files, in one group for each screen (`cpui.settings`, `cpui.realtime` and `cpui.vr_routes`). Text that the Tauri UI has too is used from its own key, such as `studio.minimize`. The language is one for the whole process, and before it is set a text is shown as the id of its key. A test that reads text from a CPUI screen therefore takes its turn with `astarot_i18n::testing::use_language("ja")` or `use_language("en")`.
+
 ## Checking prose (docs/writing)
 
 The rules for prose are set in [the Japanese writing guideline](writing/japanese-guideline.md) and [the English writing guideline](writing/english-guideline.md). `tools/writing_gate/check.mjs` checks the rules among them that a pattern can catch. It is part of `check --scope node`, and it runs in `check` (the light checks) and in CI as well. It shows each finding with the file, the line and the rule, marked `error` or `warning`. Only an error fails the check. A warning leaves the exit code at 0, and CI shows it as a GitHub annotation.
@@ -1188,6 +1190,8 @@ node tools/i18n_gate/check.mjs --update-baseline  # 直書きを減らしたあ�
 利用者の入力、外部から受け取った名前、プロトコルの識別子、ログだけに出す文字列は、もともと翻訳の対象ではありません。検査もそれらを画面の文言とは見なしません。キーを組み立てて渡す箇所（`` t(`backend_errors.${code}`) `` など）は固定部分しか確かめられないので、試験で補います。
 
 CPUIのアプリも同じlocalesのファイルを読みます。`native/i18n`（`astarot-i18n`）はビルドのときに、言語ごとのFluentのファイルと、キーごとのRustの定数を作ります。作ったものはコミットしません。画面では `tr!(keys::studio::MINIMIZE)` と書き、変数のある文言は `tr!(keys::common::COPY_VERSION, version = v)` と書きます。存在しないキーはビルドできません。変数が足りないときや、名前を間違えたときも同じです。このクレートの試験は、両方の言語のすべての文言を、i18nextが表示する文と比べます。同じ文にできない文言があるとビルドが止まります。`$t()` の入れ子、`{{count, number}}` のような書式、英数字と `_` 以外の文字を含むキーです。エラーコードの文言は `astarot_i18n::errors` で引きます。引き方は `src-ui/logics/errors/errorText.ts` に合わせています。
+
+CPUIの画面にしかない文言は、localesの `cpui` の下に画面ごとにまとめます（`cpui.settings`、`cpui.realtime`、`cpui.vr_routes`）。TauriのUIにもある文言は、`studio.minimize` のように、そちらのキーを使います。言語はプロセスに1つで、設定する前は文言の代わりにキーのidが出ます。そのため、CPUIの画面の文言を読む試験は `astarot_i18n::testing::use_language("ja")` か `use_language("en")` で順番を取ります。
 
 ## 文章の検査（docs/writing）
 
