@@ -10,8 +10,10 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
-use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect};
-use cpui::{Align, App, Appearance, Rect, Response, Ui, Waker, Window};
+use astarot_platform::{
+    AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect,
+};
+use cpui::{Align, App, AppControl, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
     TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState, UI_SCALING_MAX,
@@ -117,6 +119,8 @@ pub struct SettingsApp {
     theme: SegalTheme,
     font_config: FontConfig,
     appearance_initialized: bool,
+    /// Whether the inbox of `Platform::commands` can wake this app yet.
+    commands_waker_set: bool,
     close_config_on_exit: bool,
     place_saver: Mutex<PlaceSaver>,
     bench: BenchHooks,
@@ -239,6 +243,7 @@ impl SettingsApp {
             theme,
             font_config,
             appearance_initialized: false,
+            commands_waker_set: false,
             close_config_on_exit: true,
             place_saver: Mutex::new(PlaceSaver::default()),
             bench: BenchHooks::from_env(),
@@ -1272,9 +1277,71 @@ impl App for SettingsApp {
         self.shutdown_on_exit();
         true
     }
+
+    /// Runs when the app starts, when it is woken and after a window closes, also while no
+    /// window draws: carries out what the OS side left in `Platform::commands`.
+    fn update(&mut self, app: &mut AppControl<'_>) {
+        if !self.commands_waker_set {
+            self.commands_waker_set = true;
+            let waker = app.waker();
+            self.platform.commands.set_waker(Arc::new(move || waker.wake()));
+        }
+        for command in self.platform.commands.drain() {
+            match self.apply_command(command) {
+                CommandEffect::None => {}
+                CommandEffect::FocusMainWindow => app.focus_window(Window::MAIN),
+                CommandEffect::Quit => {
+                    app.quit();
+                    return;
+                }
+            }
+        }
+        if app.windows().is_empty() {
+            app.quit();
+        }
+    }
+}
+
+/// What is left for CPUI to do after [`SettingsApp::apply_command`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandEffect {
+    None,
+    /// Bring the main window to the front with the keyboard, restoring it if minimized.
+    FocusMainWindow,
+    /// Close every window and end the window loop.
+    Quit,
 }
 
 impl SettingsApp {
+    /// Carries out one command from `Platform::commands` as far as this screen can, and says
+    /// what CPUI has to do for the rest.
+    pub fn apply_command(&mut self, command: AppCommand) -> CommandEffect {
+        match command {
+            // The settings live in this window until they get one of their own.
+            AppCommand::ShowMainWindow | AppCommand::OpenSettings => {
+                if self.platform.chrome.show_window() {
+                    // The window host shows and raises it itself (a window hidden in the tray).
+                    CommandEffect::None
+                } else {
+                    CommandEffect::FocusMainWindow
+                }
+            }
+            AppCommand::Quit => {
+                self.shutdown_on_exit();
+                CommandEffect::Quit
+            }
+            AppCommand::Restart => {
+                // Only marks the request: this screen ends as for a quit. Whatever runs the window
+                // loop reads the mark once the loop has returned and starts the app again.
+                self.platform.commands.mark_restart();
+                self.shutdown_on_exit();
+                CommandEffect::Quit
+            }
+            // This screen has no stop or mute control yet, so there is nothing to press.
+            AppCommand::StopSpeech | AppCommand::ToggleMute => CommandEffect::None,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_settings_body(
         &mut self,

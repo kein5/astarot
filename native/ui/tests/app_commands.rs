@@ -1,0 +1,116 @@
+//! What the Settings app does with the commands the OS side leaves in `Platform::commands`: a
+//! second launch, the tray menu.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use astarot_core::config::secrets::MemoryStore;
+use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+use astarot_platform::{
+    AppCommand, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowChrome,
+};
+use astarot_ui::SettingsApp;
+use astarot_ui::settings::CommandEffect;
+use segal_cpui::FontConfig;
+
+fn open_temp_config(dir: &Path) -> Arc<Config> {
+    let env = Environment {
+        version: "0.8.0-cpui-test".to_string(),
+        state_dir: dir.to_path_buf(),
+        app_dir: dir.to_path_buf(),
+        data_dir: dir.to_path_buf(),
+        platform: CorePlatform::current(),
+        compute_devices: vec![Environment::cpu_device()],
+        devices: None,
+        websocket_token: Some("test-token".to_string()),
+    };
+    Config::open_with(env, MemoryStore::new())
+}
+
+/// A window host that can show its window again, as the Windows one can.
+#[derive(Default)]
+struct ShowingChrome {
+    shown: AtomicU32,
+}
+
+impl WindowChrome for ShowingChrome {
+    fn sync(&self, _metrics: ChromeMetrics, _waker: &ChromeWaker) -> ChromeInput {
+        ChromeInput::default()
+    }
+    fn request_close(&self) -> bool {
+        false
+    }
+    fn hide_window(&self) -> bool {
+        true
+    }
+    fn show_window(&self) -> bool {
+        self.shown.fetch_add(1, Ordering::SeqCst);
+        true
+    }
+}
+
+fn app_with(platform: Platform, dir: &Path) -> (SettingsApp, Arc<Config>) {
+    let config = open_temp_config(dir);
+    let app = SettingsApp::new(Arc::clone(&config), platform, FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    (app, config)
+}
+
+#[test]
+fn a_second_launch_raises_the_window_through_cpui_where_the_host_cannot() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    // No window host, as on Linux: CPUI brings the window to the front.
+    let (mut app, config) = app_with(Platform::noop("0.8.0-cpui-test", false), dir.path());
+    assert_eq!(app.apply_command(AppCommand::ShowMainWindow), CommandEffect::FocusMainWindow);
+    // The settings are in this window until they have one of their own.
+    assert_eq!(app.apply_command(AppCommand::OpenSettings), CommandEffect::FocusMainWindow);
+    config.close();
+}
+
+#[test]
+fn a_window_host_that_shows_its_window_is_asked_instead() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let chrome = Arc::new(ShowingChrome::default());
+    let mut platform = Platform::noop("0.8.0-cpui-test", false);
+    platform.chrome = chrome.clone();
+    let (mut app, config) = app_with(platform, dir.path());
+    assert_eq!(app.apply_command(AppCommand::ShowMainWindow), CommandEffect::None);
+    assert_eq!(chrome.shown.load(Ordering::SeqCst), 1);
+    config.close();
+}
+
+#[test]
+fn quit_ends_the_window_loop_and_only_restart_asks_for_a_new_run() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let platform = Platform::noop("0.8.0-cpui-test", false);
+    let commands = Arc::clone(&platform.commands);
+    let (mut app, config) = app_with(platform, dir.path());
+
+    assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
+    assert!(!commands.restart_marked(), "a quit is not followed by a new run");
+
+    assert_eq!(app.apply_command(AppCommand::Restart), CommandEffect::Quit);
+    assert!(commands.restart_marked());
+    config.close();
+}
+
+#[test]
+fn the_voice_commands_change_nothing_while_the_screen_has_no_such_controls() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut app, config) = app_with(Platform::noop("0.8.0-cpui-test", false), dir.path());
+    let before = app.snapshot();
+    assert_eq!(app.apply_command(AppCommand::StopSpeech), CommandEffect::None);
+    assert_eq!(app.apply_command(AppCommand::ToggleMute), CommandEffect::None);
+    assert_eq!(app.snapshot(), before);
+    config.close();
+}
+
+#[test]
+fn commands_sent_from_another_thread_wait_for_the_ui_thread() {
+    let platform = Platform::noop("0.8.0-cpui-test", false);
+    let from_dbus = Arc::clone(&platform.commands);
+    std::thread::spawn(move || from_dbus.send(AppCommand::ShowMainWindow)).join().unwrap();
+    assert_eq!(platform.commands.drain(), [AppCommand::ShowMainWindow]);
+}
