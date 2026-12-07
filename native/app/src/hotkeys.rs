@@ -69,7 +69,6 @@ pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[
 pub mod win32 {
     use std::collections::HashMap;
     use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::thread::JoinHandle;
 
@@ -157,8 +156,10 @@ pub mod win32 {
     /// while the UI thread is busy or the window is hidden.
     pub struct Win32Hotkeys {
         /// Each request with its mark: set when the thread could not be told of it, so that
-        /// the thread leaves it out when a later notice makes it read the requests.
-        requests: Mutex<Sender<(Request, Arc<AtomicBool>)>>,
+        /// the thread leaves it out when a later notice makes it read the requests. The mark
+        /// is held locked until the notice is known to have gone or not, so the thread cannot
+        /// carry a request out in between.
+        requests: Mutex<Sender<(Request, Arc<Mutex<bool>>)>>,
         thread_id: u32,
         thread: Option<JoinHandle<()>>,
     }
@@ -184,17 +185,23 @@ pub mod win32 {
 
         fn ask<T>(&self, request: impl FnOnce(SyncSender<T>) -> Request) -> Option<T> {
             let (reply, answer) = sync_channel(1);
-            let withdrawn = Arc::new(AtomicBool::new(false));
-            self.requests
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .send((request(reply), Arc::clone(&withdrawn)))
-                .ok()?;
-            // SAFETY: posting a message to a thread of this process, by its id.
-            if unsafe { PostThreadMessageW(self.thread_id, WM_REQUESTS, 0, 0) } == 0 {
-                // The caller is told it failed: the request must not be carried out later.
-                withdrawn.store(true, Ordering::SeqCst);
-                return None;
+            let withdrawn = Arc::new(Mutex::new(false));
+            {
+                // Locked before the request can be seen. An earlier notice may have the thread
+                // reading the requests right now: it waits here until this one's notice is
+                // known to have gone or not.
+                let mut mark = withdrawn.lock().unwrap_or_else(PoisonError::into_inner);
+                self.requests
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .send((request(reply), Arc::clone(&withdrawn)))
+                    .ok()?;
+                // SAFETY: posting a message to a thread of this process, by its id.
+                if unsafe { PostThreadMessageW(self.thread_id, WM_REQUESTS, 0, 0) } == 0 {
+                    // The caller is told it failed: the request must not be carried out later.
+                    *mark = true;
+                    return None;
+                }
             }
             answer.recv().ok()
         }
@@ -291,7 +298,7 @@ pub mod win32 {
         }
     }
 
-    fn run(requests: Receiver<(Request, Arc<AtomicBool>)>, handler: HotkeyHandler, ready: SyncSender<u32>) {
+    fn run(requests: Receiver<(Request, Arc<Mutex<bool>>)>, handler: HotkeyHandler, ready: SyncSender<u32>) {
         let mut held = Held::default();
         // SAFETY: plain message calls on this thread. The first makes the thread's message
         // queue, so that a message posted right after `ready` is not lost.
@@ -308,7 +315,7 @@ pub mod win32 {
                     }
                     WM_REQUESTS => {
                         for (request, withdrawn) in requests.try_iter() {
-                            if withdrawn.load(Ordering::SeqCst) {
+                            if *withdrawn.lock().unwrap_or_else(PoisonError::into_inner) {
                                 continue;
                             }
                             match request {
