@@ -35,7 +35,7 @@ If "Input to forward" for the voice changer is "CABLE Output", it does not start
 
 ## Mute
 
-"Mute ASTAROT's audio output" at the top of the main screen stops speech, the voice changer and the Talk AI's answer played into the virtual microphone together (Talk AI answers played on your headphones or speakers continue). While it is on, the app plays silence into the cable.
+"Mute ASTAROT's audio output" at the top of the main screen stops speech and the voice changer together, plus the Talk AI's spoken answer when the output device's name is recognized as a virtual cable (unrecognized cable names and Talk AI answers played on your headphones or speakers continue). While it is on, the app plays silence into the cable.
 
 ## Check with a test sound
 
