@@ -569,7 +569,7 @@ impl SettingsApp {
         if was_failed && self.active_save_failure.is_none() {
             self.last_error = None;
             self.status_tone = ReadoutTone::Active;
-            self.status_message = "config.json への保存が回復しました".to_string();
+            self.status_message = "設定を保存できるようになり、変更を保存しました".to_string();
         }
 
         let callback_backup = self
@@ -604,7 +604,7 @@ impl SettingsApp {
                     self.last_error = None;
                     self.status_tone = ReadoutTone::Active;
                     self.status_message = format!(
-                        "config.json へ即時保存しました（累計 {} 回）",
+                        "設定を保存しました（{} 回目）",
                         self.save_count
                     );
                     self.refresh_config_rows();
@@ -615,7 +615,7 @@ impl SettingsApp {
                     // the stale failure.
                     self.last_error = None;
                     self.status_tone = ReadoutTone::Active;
-                    self.status_message = "config.json への保存が回復しました".to_string();
+                    self.status_message = "設定を保存できるようになり、変更を保存しました".to_string();
                     self.refresh_config_rows();
                 }
             }
@@ -714,7 +714,7 @@ impl SettingsApp {
     }
 
     fn record_write_err(&mut self, key_name: &str, detail: &str) {
-        let msg = format!("{key_name} の更新をコアが拒否しました: {detail}");
+        let msg = format!("設定を変更できませんでした（{key_name}）: {detail}");
         self.last_error = Some(msg.clone());
         self.status_tone = ReadoutTone::Failed;
         self.status_message = msg;
@@ -738,7 +738,7 @@ impl SettingsApp {
         {
             Ok(stored) => {
                 self.persisted_llm_instructions = stored;
-                self.record_write_ok("翻訳への追加指示をコアへ反映しました");
+                self.record_write_ok("翻訳への追加指示を変更しました");
             }
             Err(_) => {
                 self.record_write_err(
@@ -972,13 +972,15 @@ impl App for SettingsApp {
                             ui,
                             &theme,
                             PAGE_HEADING,
-                            Some("既存コアの設定をプロセス内で直接読み書きします"),
+                            Some("このページの変更はすぐに保存されます"),
                         );
-                        ui.text(format_args!("設定ファイル: {config_path_text}"))
-                            .mono()
-                            .text_size(theme.typography.description)
-                            .text_color(theme.palette.secondary_text)
-                            .truncate();
+                        if developer_tools {
+                            ui.text(format_args!("設定ファイル: {config_path_text}"))
+                                .mono()
+                                .text_size(theme.typography.description)
+                                .text_color(theme.palette.secondary_text)
+                                .truncate();
+                        }
 
                         self.render_settings_body(
                             ui,
@@ -1028,16 +1030,18 @@ impl App for SettingsApp {
                         ui,
                         &theme,
                         PAGE_HEADING,
-                        Some("既存コアの設定をプロセス内で直接読み書きします"),
+                        Some("このページの変更はすぐに保存されます"),
                     );
 
                     let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                         ui.scroll().fill().gap(6.0).children(|ui| {
-                            ui.text(format_args!("設定ファイル: {config_path_text}"))
-                                .mono()
-                                .text_size(theme.typography.description)
-                                .text_color(theme.palette.secondary_text)
-                                .truncate();
+                            if developer_tools {
+                                ui.text(format_args!("設定ファイル: {config_path_text}"))
+                                    .mono()
+                                    .text_size(theme.typography.description)
+                                    .text_color(theme.palette.secondary_text)
+                                    .truncate();
+                            }
 
                             self.render_settings_body(
                                 ui,
@@ -1372,7 +1376,7 @@ impl SettingsApp {
             setting_group(
                 ui,
                 theme,
-                "リアルタイム音声経路（マイク → 認識 → 翻訳 → 出力）",
+                "リアルタイム音声",
                 |ui| {
                     let phase_tone = match snap.phase {
                         RealtimePhase::Listening | RealtimePhase::Translated => ReadoutTone::Active,
@@ -1437,7 +1441,7 @@ impl SettingsApp {
                         status_readout(ui, theme, ReadoutTone::Info, &preview);
                     }
 
-                    let desc = "手動操作でのみ開始します（起動時にマイクは自動有効化しません）";
+                    let desc = "押したときだけ始まります。起動時にマイクが有効になることはありません";
                     setting_row_with_focus(
                         ui,
                         theme,
@@ -1455,21 +1459,18 @@ impl SettingsApp {
                                 let start_resp = ui
                                     .button("開始")
                                     .disabled(!can_start)
-                                    .aria_label(format!("開始 — {desc}"))
                                     .response();
                                 if start_resp.clicked() {
                                     realtime_actions.start_mic = true;
                                 }
                                 let stop_resp = ui
                                     .button("停止")
-                                    .aria_label(format!("停止 — {desc}"))
                                     .response();
                                 if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
                                 }
                                 let refresh_resp = ui
                                     .button("デバイス更新")
-                                    .aria_label(format!("デバイス更新 — {desc}"))
                                     .response();
                                 if refresh_resp.clicked() {
                                     realtime_actions.refresh_mics = true;
@@ -1486,7 +1487,7 @@ impl SettingsApp {
                     setting_row_with_focus(ui, theme, "マイクデバイス", Some(desc), |ui| {
                         ui.select(&mut self.selected_mic_choice, &self.realtime_mic_options)
                             .w_fill()
-                            .aria_label(format!("マイクデバイス — {desc}"))
+                            .aria_label("マイクデバイス")
                             .response()
                             .focused()
                     });
@@ -1502,14 +1503,12 @@ impl SettingsApp {
                             ui.column().w_fill().gap(4.0).children(|ui| {
                                 let r1 = ui
                                     .checkbox(&mut self.realtime_translation, "翻訳を有効化")
-                                    .aria_label(format!("翻訳を有効化 — {desc}"))
                                     .response();
                                 if r1.changed() {
                                     realtime_actions.translation_toggled = true;
                                 }
                                 let r2 = ui
                                     .checkbox(&mut self.realtime_chatbox, "Chatbox 送信 (OSC)")
-                                    .aria_label(format!("Chatbox 送信 (OSC) — {desc}"))
                                     .response();
                                 if r2.changed() {
                                     realtime_actions.chatbox_toggled = true;
@@ -1519,14 +1518,12 @@ impl SettingsApp {
                                         &mut self.realtime_caption_overlay,
                                         "字幕オーバーレイ (Caption)",
                                     )
-                                    .aria_label(format!("字幕オーバーレイ (Caption) — {desc}"))
                                     .response();
                                 if r3.changed() {
                                     realtime_actions.caption_overlay_toggled = true;
                                 }
                                 let r4 = ui
                                     .checkbox(&mut self.realtime_tts, "TTS 音声出力")
-                                    .aria_label(format!("TTS 音声出力 — {desc}"))
                                     .response();
                                 if r4.changed() {
                                     realtime_actions.tts_toggled = true;
@@ -1542,34 +1539,34 @@ impl SettingsApp {
         }
 
         // Group 1: IME text input, translation prompt & enumerated compute devices (first setting control for Tab, after the page heading's info mark)
-        setting_group(ui, theme, "翻訳・日本語入力（IME・演算デバイス）", |ui| {
-            let desc = "LLM 翻訳のシステムプロンプト（LLM_TRANSLATION_INSTRUCTIONS）";
+        setting_group(ui, theme, "翻訳", |ui| {
+            let desc = "LLM で翻訳するときに添える指示";
             setting_row_with_focus(ui, theme, "翻訳への追加指示", Some(desc), |ui| {
                 ui.text_input(&mut self.llm_instructions)
                     .placeholder("例: 丁寧な日本語で自然な会話調に翻訳してください")
                     .w_fill()
-                    .aria_label(format!("翻訳への追加指示 — {desc}"))
+                    .aria_label("翻訳への追加指示")
                     .response()
                     .focused()
             });
 
-            let desc = "起動時に列挙した ONNX Runtime デバイス（SELECTED_TRANSLATION_COMPUTE_DEVICE）";
+            let desc = "翻訳の計算に使うデバイス";
             setting_row_with_focus(ui, theme, "翻訳演算デバイス", Some(desc), |ui| {
                 ui.select(
                     &mut self.selected_compute_device_key,
                     &self.compute_device_options,
                 )
                 .w_fill()
-                .aria_label(format!("翻訳演算デバイス — {desc}"))
+                .aria_label("翻訳演算デバイス")
                 .response()
                 .focused()
             });
 
-            let desc = "選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）";
+            let desc = "選んだデバイスで使える計算精度";
             setting_row_with_focus(ui, theme, "計算精度", Some(desc), |ui| {
                 ui.select(&mut self.compute_type, &self.compute_type_options)
                     .w_fill()
-                    .aria_label(format!("計算精度 — {desc}"))
+                    .aria_label("計算精度")
                     .response()
                     .focused()
             });
@@ -1577,16 +1574,16 @@ impl SettingsApp {
 
         // Group 2: Display, font strategy & behavior
         setting_group(ui, theme, "表示", |ui| {
-            let desc = "日本語優先フォント（FONT_FAMILY）";
-            setting_row_with_focus(ui, theme, "UI フォント（差し替え可能）", Some(desc), |ui| {
+            let desc = "画面の文字に使うフォント";
+            setting_row_with_focus(ui, theme, "UI フォント", Some(desc), |ui| {
                 ui.select(&mut self.font_family, &self.font_options)
                     .w_fill()
-                    .aria_label(format!("UI フォント（差し替え可能） — {desc}"))
+                    .aria_label("UI フォント")
                     .response()
                     .focused()
             });
 
-            let desc = "文字と余白の倍率（UI_SCALING: 40〜200%）";
+            let desc = "文字と余白の倍率（40〜200%）";
             setting_row_with_focus(ui, theme, "UI スケーリング", Some(desc), |ui| {
                 let mut focused = false;
                 ui.row()
@@ -1597,16 +1594,23 @@ impl SettingsApp {
                         let mut slider_val = self
                             .ui_scaling
                             .clamp(UI_SCALING_SLIDER_MIN, UI_SCALING_SLIDER_MAX);
+                        let said = format!("{slider_val} %");
                         let slider_resp = ui
                             .slider(
                                 &mut slider_val,
                                 UI_SCALING_SLIDER_MIN..=UI_SCALING_SLIDER_MAX,
                             )
                             .step(5)
-                            .aria_label(format!("UI スケーリング — {desc}"))
+                            .aria_label("UI スケーリング")
+                            // What a screen reader says for the value: the percentage, as the
+                            // Tauri app's slider says it.
+                            .aria_value(&said)
                             .response();
                         if slider_resp.changed() {
                             self.ui_scaling = slider_val;
+                            // The words for the value were made before the slider took the
+                            // change: draw again at once, so that they follow the number.
+                            ui.request_repaint();
                         }
                         focused = slider_resp.focused();
                         ui.text(scaling_display)
@@ -1808,17 +1812,17 @@ pub fn format_scaling_label(saved: u32, applied: i64) -> String {
 /// Formats a persistence failure reason reported by `Config::persistence_status`.
 pub fn format_save_failure_message(reason: &str) -> String {
     if reason == "load_failed" {
-        "config.json の起動時読み込みに失敗したため保存できません。原因を解消して再起動してください"
+        "設定ファイルを読み込めなかったため、変更を保存できません。原因を取り除いてから再起動してください"
             .to_string()
     } else {
-        format!("config.json の保存に失敗しました: {reason}（コアが自動再試行します）")
+        format!("設定を保存できませんでした: {reason}（自動で再試行します）")
     }
 }
 
 /// Formats the warning banner shown when a malformed `config.json` was moved aside at start-up.
 pub fn format_unreadable_backup_message(backup_path: &Path) -> String {
     format!(
-        "破損した config.json を退避し既定値で起動しました。退避先: {}",
+        "設定ファイルが壊れていたため、別の名前で残して初期設定で起動しました。残した場所: {}",
         backup_path.display()
     )
 }
