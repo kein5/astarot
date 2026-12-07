@@ -155,10 +155,11 @@ fn main() -> Result<(), cpui::Error> {
     // and its menu bring the window back, open the settings and quit. Without it the window
     // closes the app, so it is never left with no way back.
     let for_tray = platform.clone();
-    let tray_handler: TrayHandler = Arc::new(move |action| {
-        if let TrayOutcome::ForApp(action) = for_tray.tray_action(action) {
-            for_tray.commands.send(command_for(action));
-        }
+    let tray_handler: TrayHandler = Arc::new(move |action| match for_tray.tray_action(action) {
+        TrayOutcome::ForApp(action) => for_tray.commands.send(command_for(action)),
+        // The window was asked to show itself. The UI thread is told as well: it takes back a
+        // minimize the visibility hotkey asked for and the next frame would still carry out.
+        TrayOutcome::Done => for_tray.commands.send(AppCommand::ShowMainWindow),
     });
     match install_tray(MAIN_WINDOW_TITLE, default_labels(), tray_handler) {
         Ok(tray) => {
