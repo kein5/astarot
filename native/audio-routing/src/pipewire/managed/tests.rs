@@ -510,7 +510,7 @@ fn once_the_old_names_are_no_longer_read_the_core_still_retires_its_old_units() 
     // Decided on 2026-11-23 and turned off for 0.9.0 on 2026-12-07: retiring the units the old
     // core wrote has no end, so an install that skips the versions that read the old names still
     // loses the old microphone.
-    let defaults = ManagedMicrophone::with_systemctl(Box::new(|| Ok(Vec::new())), ProcessEnv::from_pairs([]), Box::new(|_, _| Ok(String::new())));
+    let defaults = ManagedMicrophone::with_systemctl(Box::new(|| Ok(Vec::new())), ProcessEnv::from_pairs::<&str, &str>([]), Box::new(|_, _| Ok(String::new())));
     assert!(!defaults.reads_legacy);
     assert!(defaults.retires_legacy);
     let mut f = fixture("period");
