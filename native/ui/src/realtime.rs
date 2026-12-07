@@ -688,6 +688,10 @@ impl RealtimeController {
                     guard.snapshot.backend_exit_code = Some(code);
                     guard.snapshot.ready = false;
                     guard.snapshot.mic_active = false;
+                    // Nothing answers the requests still counted: they are over with the backend.
+                    guard.pending_start = false;
+                    guard.in_flight_starts = 0;
+                    guard.pending_stop_request_id = None;
                     if code != 0 && !exit_shutting_down.load(Ordering::SeqCst) {
                         guard.snapshot.phase = RealtimePhase::Error;
                         guard.snapshot.last_error = Some(format!(
@@ -881,6 +885,11 @@ impl RealtimeController {
     /// `/set/disable/transcription_send` request (matched by `request_id` so unsolicited
     /// notifications from `/run/stop_realtime_asr` cannot prematurely unlock Start).
     pub fn stop_mic_pipeline(&self) {
+        // An ended backend takes no request and answers none: a stop asked for now would show a
+        // stopping that never ends. What it left behind was retired when it ended.
+        if self.state.lock().unwrap_or_else(|e| e.into_inner()).snapshot.backend_exit_code.is_some() {
+            return;
+        }
         let (stop_epoch, waker) = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.pending_start = false;
