@@ -827,6 +827,9 @@ impl SettingsApp {
         let saved = !refused
             && match self.config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, self.llm_instructions.clone()) {
                 Ok(stored) => {
+                    // The field shows what is saved: the core answers with the setting as it
+                    // stands, which another writer may have changed in the same moment.
+                    self.llm_instructions.clone_from(&stored);
                     self.persisted_llm_instructions = stored;
                     self.llm_instructions_edit_base = None;
                     true
