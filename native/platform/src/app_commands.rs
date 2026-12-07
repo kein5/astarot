@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// One thing the app is asked to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppCommand {
     /// Show the main window again, hidden or minimized, and bring it to the front.
     ShowMainWindow,
@@ -23,6 +23,8 @@ pub enum AppCommand {
     Quit,
     /// End the app and start it again, for a setting that applies from the next start.
     Restart,
+    /// A global hotkey was pressed: its action, as `HOTKEYS` names it.
+    Hotkey(crate::hotkey::HotkeyId),
 }
 
 /// Wakes the UI thread so that it reads the inbox.

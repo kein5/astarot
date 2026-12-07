@@ -385,3 +385,70 @@ fn the_constants_follow_the_groups_of_the_keys() {
         "{error}"
     );
 }
+
+#[test]
+fn a_part_of_underscores_only_gets_a_module_of_its_own() {
+    // `_` alone is not a Rust identifier, so `pub mod _` would stop the build.
+    let en = concat!(
+        "page:\n",
+        "  _:\n",
+        "    title: \"Title\"\n",
+        "    _: \"Blank\"\n",
+        "  __:\n",
+        "    title: \"Other\"\n",
+        "  _a:\n",
+        "    title: \"A\"\n",
+        "  k: \"Text\"\n",
+        "  K:\n",
+        "    title: \"Group\"\n",
+    );
+    let sources = [("en", en)];
+    let source = rust_keys(&catalog(&sources).unwrap().messages).unwrap();
+    for expected in [
+        "    pub mod k_ {",
+        "        pub const TITLE: crate::Key = crate::Key::new(\"page-_-title\", \"page._.title\", &[]);",
+        "        pub const K_: crate::Key = crate::Key::new(\"page-_-_\", \"page._._\", &[]);",
+        "    pub mod k__ {",
+        "    pub mod _a {",
+        // A text and a group of the same name: a constant and a module do not meet.
+        "    pub const K: crate::Key = crate::Key::new(\"page-k\", \"page.k\", &[]);",
+        "    pub mod k {",
+    ] {
+        assert!(source.contains(expected), "{expected}\nis not in\n{source}");
+    }
+    let modules: Vec<&str> = source
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("pub mod "))
+        .filter_map(|rest| rest.strip_suffix(" {"))
+        .collect();
+    assert_eq!(modules, ["page", "_a", "k", "k_", "k__"]);
+    assert_eq!(
+        shown(&sources, "en", || vec![
+            text("page-_-title"),
+            text("page-_-_")
+        ]),
+        ["Title", "Blank"]
+    );
+
+    // Two parts that would share a module stop the build with both keys.
+    for (first, second) in [
+        ("_", "k_"),
+        ("\"1\"", "_1"),
+        ("self", "self_"),
+        ("type", "Type"),
+    ] {
+        let en = format!("a:\n  {first}:\n    x: \"X\"\n  {second}:\n    y: \"Y\"\n");
+        let clash = catalog(&[("en", &en)]).unwrap();
+        let error = rust_keys(&clash.messages).unwrap_err();
+        let (first, second) = (first.trim_matches('"'), second.trim_matches('"'));
+        assert!(
+            error.contains(&format!("a.{first}.x"))
+                && error.contains(&format!("a.{second}.y"))
+                && error.contains("same Rust module"),
+            "{error}"
+        );
+    }
+    // The same part written the same way is one module.
+    let same = catalog(&[("en", "a:\n  b:\n    x: \"X\"\n    y: \"Y\"\n")]).unwrap();
+    assert!(rust_keys(&same.messages).is_ok());
+}
