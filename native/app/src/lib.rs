@@ -5,6 +5,7 @@
 //! Japanese fonts via [`cpui::Options::fonts`], and builds the main window options.
 
 pub mod restart;
+pub mod cli;
 pub mod single_instance;
 pub mod startup_log;
 pub mod window_chrome;
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use astarot_core::Options as CoreOptions;
+use astarot_core::config::bootstrap::BUILT_IN_GEOMETRY;
 use astarot_core::config::secrets::{MemoryStore, SECRET_SETTINGS};
 use astarot_core::config::{Config, Environment, Platform as CorePlatform};
 use astarot_core::controller::translation::Translated;
@@ -31,10 +33,12 @@ use serde_json::{Map, Value};
 pub const MAIN_WINDOW_TITLE: &str = "ASTAROT";
 /// Taskbar and Alt+Tab icon. The title bar itself shows no icon.
 const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../docs/brand/astarot/icon-32.png");
-/// Default window size matching the UI framework PoC prototype (860×640 logical px).
-pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (860.0, 640.0);
-/// Minimum usable window size (covers narrow stacking below 700 logical px).
-pub const MIN_WINDOW_SIZE: (f32, f32) = (400.0, 300.0);
+/// The window's size until it is resized, in logical pixels: the core's default of
+/// `MAIN_WINDOW_GEOMETRY` (870×654), which the Tauri app's window opens with too.
+pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (BUILT_IN_GEOMETRY.width as f32, BUILT_IN_GEOMETRY.height as f32);
+/// The smallest size the window can be given, in logical pixels: the Tauri app's main window's
+/// (`minWidth` and `minHeight` in `src-tauri/tauri.conf.json`).
+pub const MIN_WINDOW_SIZE: (f32, f32) = (400.0, 200.0);
 
 /// Resolved directories used by [`astarot_core::config::Config`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -552,8 +556,18 @@ mod tests {
         assert!(!options.transparent, "a transparent window loses its shadow and corners on Windows");
         assert_eq!(options.app_id.as_deref(), Some("io.github.kein5.astarot"));
         assert!(options.icon.is_some(), "the taskbar icon is built in");
-        assert_eq!(options.size, (860.0, 640.0));
-        assert_eq!(options.min_size, Some((400.0, 300.0)));
+        assert_eq!(options.size, (870.0, 654.0));
+        assert_eq!(options.min_size, Some((400.0, 200.0)));
+        // The same sizes as the Tauri app's main window, and as the saved default.
+        // Read when the test runs, not built in: the crate itself takes nothing from src-tauri.
+        let conf = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../src-tauri/tauri.conf.json")).expect("read tauri.conf.json");
+        let conf: Value = serde_json::from_str(&conf).expect("tauri.conf.json is JSON");
+        let window = &conf["app"]["windows"][0];
+        let size = |width: &str, height: &str| (window[width].as_f64().unwrap() as f32, window[height].as_f64().unwrap() as f32);
+        assert_eq!(options.size, size("width", "height"));
+        assert_eq!(options.min_size, Some(size("minWidth", "minHeight")));
+        let saved = config.read(keys::MAIN_WINDOW_GEOMETRY);
+        assert_eq!((saved["width"].as_f64(), saved["height"].as_f64()), (Some(870.0), Some(654.0)));
         config.close();
     }
 
