@@ -23,11 +23,13 @@ astarot-app-identity = { path = "../app-identity" }
 astarot-error-codes = { path = "../error-codes" }
 astarot-core = { path = "../core", default-features = false, features = ["onnx-translation"] }
 astarot-i18n = { path = "../i18n" }
+astarot-ops = { path = "../ops" }
 astarot-overlay = { path = "../overlay" }
 astarot-platform = { path = "../platform" }
 astarot-ui = { path = "../ui" }
 cpui = { workspace = true }
 segal-cpui = { path = "../segal-cpui" }
+semver = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -54,7 +56,6 @@ embed-resource = "=3.0.12"
 [dev-dependencies]
 astarot-adapters = { path = "../adapters" }
 astarot-audio-routing = { path = "../audio-routing", default-features = false }
-astarot-ops = { path = "../ops" }
 astarot-test-fakes = { path = "../test-fakes" }
 astarot-transcription = { path = "../transcription" }
 astarot-translation = { path = "../translation", features = ["fake-server"] }
