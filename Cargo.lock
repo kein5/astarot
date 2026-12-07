@@ -673,6 +673,7 @@ name = "astarot-ui"
 version = "0.0.0"
 dependencies = [
  "astarot-core",
+ "astarot-i18n",
  "astarot-overlay",
  "astarot-platform",
  "cpui",
@@ -685,6 +686,7 @@ dependencies = [
 name = "astarot-ui-vr"
 version = "0.0.0"
 dependencies = [
+ "astarot-i18n",
  "astarot-vr-overlay",
  "cpui",
  "segal-cpui",
