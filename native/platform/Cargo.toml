@@ -9,9 +9,15 @@ publish = false
 [lib]
 name = "astarot_platform"
 
+[dependencies]
+astarot-app-identity = { path = "../app-identity" }
+# The URL scope is matched as the Tauri shell's opener matches it.
+glob = { workspace = true }
+serde_json = { workspace = true }
+
 # Linux: the desktop's motion settings, read from the XDG desktop portal over D-Bus.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { workspace = true, features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

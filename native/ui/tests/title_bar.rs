@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use astarot_core::config::secrets::MemoryStore;
-use astarot_core::config::{Config, Environment, Platform as CorePlatform};
+use astarot_core::config::{Config, Environment, Platform as CorePlatform, keys};
 use astarot_platform::{
     ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayService, TrayState,
-    WindowChrome,
+    WindowChrome, WindowRect,
 };
 use astarot_ui::SettingsApp;
 use astarot_ui::settings::{
@@ -18,6 +18,7 @@ use astarot_ui::settings::{
 use cpui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
 use cpui::{App, Context, FrameOutput, Key, Offscreen, Window};
 use segal_cpui::{FontConfig, SegalTheme};
+use serde_json::json;
 
 fn open_temp_config(dir: &Path) -> Arc<Config> {
     let env = Environment {
@@ -67,6 +68,7 @@ impl WindowChrome for FakeChrome {
             hovered: input.hovered,
             pressed: input.pressed,
             clicked: std::mem::take(&mut input.clicked),
+            moved_to: input.moved_to.take(),
         }
     }
 
@@ -325,6 +327,42 @@ fn keyboard_and_screen_reader_reach_the_same_actions() {
     stage.ctx.input.push_key(Key::Space);
     let output = stage.frame();
     assert!(output.minimize_window, "Space on the focused minimize button minimizes");
+}
+
+#[test]
+fn window_moved_by_the_user_is_saved_as_the_tauri_app_saves_it() {
+    let chrome = FakeChrome::attached();
+    let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
+    let built_in = json!({ "x_pos": 0, "y_pos": 0, "width": 870, "height": 654 });
+    assert_eq!(stage.config.read(keys::MAIN_WINDOW_GEOMETRY), built_in, "frames alone save no place");
+
+    // The outer rectangle in physical pixels, under the names the setting has.
+    chrome.input.lock().unwrap().moved_to = Some(WindowRect { x: -1200, y: 48, width: 1088, height: 818 });
+    stage.frame();
+    let saved = json!({ "x_pos": -1200, "y_pos": 48, "width": 1088, "height": 818 });
+    // Saved by a thread of its own, so that the frame does not wait for the file.
+    let saved_soon = |config: &Config, wanted: &serde_json::Value| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while config.read(keys::MAIN_WINDOW_GEOMETRY) != *wanted && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        config.read(keys::MAIN_WINDOW_GEOMETRY)
+    };
+    assert_eq!(saved_soon(&stage.config, &saved), saved);
+    assert_eq!(stage.app.snapshot().last_error, None);
+
+    // Reported once: later frames leave the setting alone.
+    stage.frame();
+    assert_eq!(stage.config.read(keys::MAIN_WINDOW_GEOMETRY), saved);
+
+    // Several moves between two saves: the last one is what stays, and closing waits for it.
+    for x in [10, 20, 30] {
+        chrome.input.lock().unwrap().moved_to = Some(WindowRect { x, y: 48, width: 1088, height: 818 });
+        stage.frame();
+    }
+    assert!(stage.app.close_requested(Window::MAIN), "no tray: closing quits");
+    let last = json!({ "x_pos": 30, "y_pos": 48, "width": 1088, "height": 818 });
+    assert_eq!(stage.config.read(keys::MAIN_WINDOW_GEOMETRY), last, "saved by the time closing returns");
 }
 
 #[test]
