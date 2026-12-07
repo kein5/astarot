@@ -31,7 +31,8 @@
 //!   read.
 //! - A slot's request belongs to the link it was sent to. Another link does not answer it
 //!   ([`RequestSlot::poll`]), though both number their requests from one.
-//! - Once the run has ended the link is not ready, whatever the core says after its end.
+//! - Once the run has ended the link is not ready, whatever the core says after its end. A [`Watch`]
+//!   hears the readiness go as a change of the status, whether the core or the end took it away.
 //!
 //! # Threads and locks
 //!
@@ -77,7 +78,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 use astarot_core::ui_snapshot::{Changed, Slices, UiChange, UiLine, UiSnapshot};
@@ -238,17 +239,30 @@ pub struct Reply {
 
 /// What a host hears besides the link: each line as the core sent it, and the run's end.
 ///
-/// Both are called on the core's threads while it holds the order of its lines, as the functions
-/// of an [`astarot_core::Sink`] are.
+/// Both are called as the functions of an [`astarot_core::Sink`] are: on whichever thread of the
+/// core sends the line or ends the run, which is the caller's own thread for an endpoint the core
+/// answers at once.
+///
+/// What they may do is what a [waker](CoreLink::set_waker) may do: keep what they heard under a
+/// lock of their own, and wake someone. See there for what they must leave alone.
 #[derive(Clone, Default)]
 pub struct Hooks {
+    /// One line, before the link hears the change it carries. Called while the core holds the
+    /// order of its lines: the next line waits until this returns.
     pub line: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    /// The run's end, after its last line and after the link has heard it
+    /// ([`CoreLink::exit_code`] is known). The core's stop is not over until this returns, so a
+    /// wait for it from here ([`CoreLink::shutdown`]) only runs out.
     pub exit: Option<Arc<dyn Fn(i32) + Send + Sync>>,
 }
 
 struct State {
-    /// The generation of the last change taken.
+    /// The generation of the last change taken: the core's number for it, and [`State::ahead`].
     generation: u64,
+    /// How many changes the link numbered itself, which the core's numbers do not count: one once
+    /// the end took the readiness away without the core having said so, none otherwise. Every
+    /// number of the core is taken that much further on, so the changes keep their order.
+    ahead: u64,
     /// Shared, so a reader takes them out of the lock without copying them. Not ready once the
     /// run has ended.
     slices: Arc<Slices>,
@@ -320,6 +334,7 @@ impl Shared {
         Self {
             state: Mutex::new(State {
                 generation: first_generation,
+                ahead: 0,
                 slices: Arc::default(),
                 changed_at: [first_generation; SLICES.len()],
                 next_request: 1,
@@ -342,7 +357,8 @@ impl Shared {
     fn observe(&self, change: &UiChange) {
         let waker = {
             let mut state = self.lock();
-            if change.generation <= state.generation {
+            let generation = change.generation + state.ahead;
+            if generation <= state.generation {
                 return;
             }
             // An answer to a read changes no setting. Counting it would wake a screen that reads
@@ -372,18 +388,18 @@ impl Shared {
                 let kept = (read && *slice == Changed::SETTINGS)
                     || (ended && *slice == Changed::STATUS);
                 if heard.contains(*slice) && !kept {
-                    state.changed_at[index] = change.generation;
+                    state.changed_at[index] = generation;
                     changed |= *slice;
                 }
             }
-            state.generation = change.generation;
+            state.generation = generation;
             if !typed.is_empty() {
                 state.slices = Arc::new(slices.clone());
             }
             let answered = change
                 .line
                 .as_ref()
-                .is_some_and(|line| state.answer(line, change.generation));
+                .is_some_and(|line| state.answer(line, generation));
             if changed.is_empty() && !answered {
                 return;
             }
@@ -397,10 +413,11 @@ impl Shared {
     /// The snapshot read once the run has started. A change heard meanwhile is newer and stays.
     fn seed(&self, snapshot: &UiSnapshot) {
         let mut state = self.lock();
-        if snapshot.generation < state.generation {
+        let generation = snapshot.generation + state.ahead;
+        if generation < state.generation {
             return;
         }
-        state.generation = snapshot.generation;
+        state.generation = generation;
         let mut slices = snapshot.slices.clone();
         if state.exit_code.is_some() {
             slices.status.ready = false;
@@ -419,9 +436,19 @@ impl Shared {
         let waker = {
             let mut state = self.lock();
             state.exit_code = Some(exit_code);
-            // The core says "not ready" before it tells of the end; made sure of here.
+            // The core says "not ready" before it tells of the end; made sure of here. That is a
+            // change of the status like any other, so a screen that watches it reads it again. The
+            // core gave it no number: the link takes the next one, and stays that far ahead.
             if state.slices.status.ready {
                 Arc::make_mut(&mut state.slices).status.ready = false;
+                state.ahead += 1;
+                state.generation += 1;
+                let generation = state.generation;
+                for (index, slice) in SLICES.iter().enumerate() {
+                    if *slice == Changed::STATUS {
+                        state.changed_at[index] = generation;
+                    }
+                }
             }
             let generation = state.generation;
             let pending: Vec<_> = state.pending.drain().collect();
@@ -494,10 +521,70 @@ fn request_line_with_id(endpoint: &str, data: Option<&Value>, request_id: &str) 
     Value::Object(object).to_string()
 }
 
+/// How far the first [`CoreLink::shutdown`] has come.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum StopPhase {
+    #[default]
+    NotAsked,
+    /// The first call is doing what only it does.
+    Opening,
+    /// The first call has done it: the stop may be asked of the core.
+    Open,
+}
+
+/// Whose stop it is. Of the calls to [`CoreLink::shutdown`], which may come from several threads
+/// at once, the first owns the stop: it alone does what goes before the stop, and no call asks the
+/// core to stop until that is done.
+#[derive(Default)]
+struct StopOnce {
+    phase: Mutex<StopPhase>,
+    moved: Condvar,
+}
+
+impl StopOnce {
+    fn lock(&self) -> MutexGuard<'_, StopPhase> {
+        self.phase.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Runs `first` in the first call, and in no other. A later call waits until the first one's
+    /// `first` has returned, up to `deadline`. Answers whether it has: the stop may be asked then.
+    fn open(&self, deadline: Instant, first: impl FnOnce()) -> bool {
+        let mut phase = self.lock();
+        if *phase == StopPhase::NotAsked {
+            *phase = StopPhase::Opening;
+            drop(phase);
+            // Also when `first` panics: the calls after it must not wait for ever.
+            struct Opened<'a>(&'a StopOnce);
+            impl Drop for Opened<'_> {
+                fn drop(&mut self) {
+                    *self.0.lock() = StopPhase::Open;
+                    self.0.moved.notify_all();
+                }
+            }
+            let _opened = Opened(self);
+            first();
+            return true;
+        }
+        while *phase != StopPhase::Open {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            phase = self
+                .moved
+                .wait_timeout(phase, left)
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .0;
+        }
+        true
+    }
+}
+
 /// The link between the CPUI screens and one run of the core. See the [module](self).
 pub struct CoreLink {
     backend: Backend,
     shared: Arc<Shared>,
+    stop: StopOnce,
 }
 
 impl CoreLink {
@@ -535,7 +622,11 @@ impl CoreLink {
         // The settings as saved, until the first change says more. Only the typed slices: the
         // reads of every setting are not made here.
         shared.seed(&backend.ui_snapshot(false));
-        Arc::new(Self { backend, shared })
+        Arc::new(Self {
+            backend,
+            shared,
+            stop: StopOnce::default(),
+        })
     }
 
     /// The core this link listens to.
@@ -545,11 +636,29 @@ impl CoreLink {
 
     /// Who is woken when a slice changes, when a request is answered and when the run ends, so the
     /// next frame is drawn and reads them.
+    ///
+    /// The waker is called with no lock of the link held, on the thread that brought the news:
+    ///
+    /// - for a change or an answer, the core's thread that sent the line, while the core still
+    ///   holds the order of its lines (for an endpoint the core answers at once, that is the
+    ///   thread inside [`CoreLink::request`] or [`CoreLink::send`]);
+    /// - for the end, the thread that ends the run, before the core's stop is over;
+    /// - for a request sent after the end, the thread that sent it.
+    ///
+    /// So it only asks for the next frame, as the waker of a `cpui` window does, and returns. It
+    /// must not call [`CoreLink::snapshot`], send a request ([`CoreLink::request`],
+    /// [`CoreLink::send`], [`CoreLink::send_with_id`], [`RequestSlot::send`]) or wait for the end
+    /// ([`CoreLink::shutdown`]): the first two may need the order of the lines, which its thread may
+    /// be holding, and would then never return; the last waits for the thread it runs on. Reading what the
+    /// link keeps ([`CoreLink::generation`], [`CoreLink::with_slices`], [`CoreLink::take_reply`])
+    /// is safe, and is the frame's work all the same.
     pub fn set_waker(&self, waker: Waker) {
         self.shared.lock().waker = Some(waker);
     }
 
-    /// The generation of the last change taken.
+    /// The generation of the last change taken. It is the core's own number for that change,
+    /// except after an end that took the readiness away without the core having said "not ready":
+    /// the link numbers that change itself, and counts one more than the core from then on.
     pub fn generation(&self) -> u64 {
         self.shared.lock().generation
     }
@@ -647,14 +756,26 @@ impl CoreLink {
     /// write of the settings file: the settings as they are now are saved first, on the calling
     /// thread, so a limit that runs out loses none of them when the process ends right after.
     ///
+    /// Only the first call saves, and only while the run has not ended: once it has, another run
+    /// may hold the settings folder. A call that comes while the first is still saving does not
+    /// save and does not ask the core to stop before that save is over; it waits for it, and then
+    /// for the stop, within its own `limit`.
+    ///
     /// False when the limit ran out. The stop goes on then, and [`CoreLink::exit_code`] tells of
     /// its end.
     pub fn shutdown(&self, limit: Duration) -> bool {
         let deadline = Instant::now() + limit;
         let left = move || deadline.saturating_duration_since(Instant::now());
-        // Not once the run has ended: another run may hold the settings folder by then.
-        if self.exit_code().is_none() {
-            self.backend.core().config().save_now();
+        let saved = self.stop.open(deadline, || {
+            // No `shutdown` can end the run between this look and the save: none asks the core
+            // to stop before this returns.
+            if self.exit_code().is_none() {
+                self.backend.core().config().save_now();
+            }
+        });
+        if !saved {
+            // The first call is still saving, and stops the run once it has.
+            return false;
         }
         let backend = self.backend.clone();
         let (done, stopped) = std::sync::mpsc::channel();
@@ -1087,6 +1208,94 @@ mod tests {
         shared.ended(0);
         assert!(!shared.is_ready());
         assert!(!shared.lock().slices.status.ready);
+    }
+
+    #[test]
+    fn an_end_that_takes_the_readiness_away_is_a_change_of_the_status() {
+        let (shared, wakes) = counted(0);
+        let mut ready = Slices::default();
+        ready.status.ready = true;
+        shared.observe(&change(1, Changed::STATUS, &ready, None));
+        let mut watch = Watch::new();
+        watch.poll_state(&shared.lock());
+        assert!(watch.poll_state(&shared.lock()).is_empty());
+
+        // The end is heard, and the core has not said "not ready" before it.
+        shared.ended(0);
+        assert_eq!(wakes.load(Ordering::SeqCst), 2);
+        assert_eq!(shared.lock().changed_since(1), Changed::STATUS);
+        assert_eq!(
+            watch.poll_state(&shared.lock()),
+            Changed::STATUS,
+            "a screen that shows the readiness reads it again"
+        );
+        assert!(watch.poll_state(&shared.lock()).is_empty(), "once");
+        assert_eq!(shared.lock().generation, 2, "the link numbered the change");
+
+        // What the core numbers after it is still taken, one further on, and in its order.
+        ready.appearance.language = "ja".into();
+        shared.observe(&change(2, Changed::APPEARANCE, &ready, None));
+        assert_eq!(watch.poll_state(&shared.lock()), Changed::APPEARANCE);
+        assert_eq!(shared.lock().slices.appearance.language, "ja");
+        assert_eq!(shared.lock().generation, 3);
+        shared.observe(&change(2, Changed::QUICK_CHAT, &ready, None));
+        assert_eq!(shared.lock().generation, 3, "a change taken is not taken twice");
+        assert!(!shared.is_ready());
+
+        // In the usual order the core says "not ready" first, and the end adds no change.
+        let (shared, _) = counted(0);
+        shared.observe(&change(1, Changed::STATUS, &ready, None));
+        shared.observe(&change(2, Changed::STATUS, &Slices::default(), None));
+        let mut watch = Watch::new();
+        watch.poll_state(&shared.lock());
+        shared.ended(0);
+        assert!(watch.poll_state(&shared.lock()).is_empty());
+        assert_eq!(shared.lock().generation, 2, "the core's own numbers");
+    }
+
+    #[test]
+    fn only_the_first_stop_saves_and_the_others_wait_until_it_has() {
+        let far = || Instant::now() + Duration::from_secs(20);
+        let stop = Arc::new(StopOnce::default());
+        let saves = Arc::new(AtomicUsize::new(0));
+        let (entered, is_saving) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let first = {
+            let (stop, saves) = (Arc::clone(&stop), Arc::clone(&saves));
+            std::thread::spawn(move || {
+                stop.open(far(), || {
+                    entered.send(()).unwrap();
+                    // The save is held up, as by a disk that stalls.
+                    released.recv().unwrap();
+                    saves.fetch_add(1, Ordering::SeqCst);
+                })
+            })
+        };
+        is_saving.recv().unwrap();
+
+        // A call that comes meanwhile neither saves nor goes on to stop the run: its limit runs out.
+        let count = || { saves.fetch_add(1, Ordering::SeqCst); };
+        let began = Instant::now();
+        assert!(!stop.open(began + Duration::from_millis(50), count));
+        assert!(began.elapsed() >= Duration::from_millis(50));
+        assert_eq!(saves.load(Ordering::SeqCst), 0);
+
+        // One that is still waiting goes on once the save is over, and does not save either.
+        let second = {
+            let (stop, saves) = (Arc::clone(&stop), Arc::clone(&saves));
+            std::thread::spawn(move || stop.open(far(), || { saves.fetch_add(1, Ordering::SeqCst); }))
+        };
+        release.send(()).unwrap();
+        assert!(first.join().unwrap());
+        assert!(second.join().unwrap());
+        assert!(stop.open(Instant::now(), count), "and so does every call after it");
+        assert_eq!(saves.load(Ordering::SeqCst), 1, "saved once, by the first call");
+
+        // A first call that panics does not leave the others waiting.
+        let stop = Arc::new(StopOnce::default());
+        let panicking = Arc::clone(&stop);
+        assert!(std::thread::spawn(move || panicking.open(far(), || panic!("the save failed"))).join().is_err());
+        assert!(stop.open(Instant::now(), || unreachable!()));
     }
 
     #[test]
