@@ -1,10 +1,9 @@
 //! Safe minimal / no-op implementations for Phase 1 foundation and headless tests.
 
-use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::accessibility::AccessibilityService;
-use crate::dialog::{DialogKind, DialogService, FileFilter};
+use crate::dialog::{DialogKey, DialogOutcome, DialogRequestError, DialogService, PickRequest};
 use crate::hotkey::{HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
 use crate::tray::{TrayService, TrayState};
 use crate::updater::{UpdateChannel, UpdateCheckResult, UpdateService};
@@ -59,27 +58,32 @@ impl HotkeyService for NoopHotkeys {
     fn unregister_all(&self) {}
 }
 
-/// No-op dialog service that cancels all prompts without blocking.
+/// No-op dialog service: no host shows pickers, so every request is refused at once.
 #[derive(Debug, Default)]
 pub struct NoopDialogs;
 
 impl DialogService for NoopDialogs {
-    fn pick_file(
-        &self,
-        _title: &str,
-        _initial_dir: Option<&Path>,
-        _filters: &[FileFilter],
-    ) -> Option<PathBuf> {
-        None
-    }
-
-    fn pick_folder(&self, _title: &str, _initial_dir: Option<&Path>) -> Option<PathBuf> {
-        None
-    }
-
-    fn confirm(&self, _kind: DialogKind, _title: &str, _message: &str) -> bool {
+    fn is_available(&self) -> bool {
         false
     }
+
+    fn request(&self, _key: DialogKey, _request: PickRequest) -> Result<(), DialogRequestError> {
+        Err(DialogRequestError::Unavailable)
+    }
+
+    fn is_pending(&self, _key: &DialogKey) -> bool {
+        false
+    }
+
+    fn take_outcome(&self, _key: &DialogKey) -> Option<DialogOutcome> {
+        None
+    }
+
+    fn next_request(&self, _window: &str) -> Option<(DialogKey, PickRequest)> {
+        None
+    }
+
+    fn finish(&self, _key: &DialogKey, _outcome: DialogOutcome) {}
 }
 
 /// No-op updater reporting updates unavailable until packaging/updater integration lands.
@@ -144,6 +148,20 @@ mod tests {
             tray.snapshot(),
             (TrayState::InUse { active_switches: 2 }, "ASTAROT (2 on)".into(), true)
         );
+    }
+
+    #[test]
+    fn noop_dialogs_refuse_every_request_without_waiting() {
+        use crate::dialog::PickKind;
+        let dialogs = NoopDialogs;
+        let key = DialogKey::new("folder");
+        assert!(!dialogs.is_available());
+        assert_eq!(
+            dialogs.request(key.clone(), PickRequest::new(PickKind::Folder)),
+            Err(DialogRequestError::Unavailable)
+        );
+        assert!(!dialogs.is_pending(&key));
+        assert_eq!(dialogs.take_outcome(&key), None);
     }
 
     #[test]
