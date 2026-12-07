@@ -31,6 +31,8 @@
 //!   read.
 //! - A slot's request belongs to the link it was sent to. Another link does not answer it
 //!   ([`RequestSlot::poll`]), though both number their requests from one.
+//! - A [`Watch`] counts in the generations of the link it last asked. Asked with another link, it
+//!   names every slice once, as the first time: the two links number their changes apart.
 //! - Once the run has ended the link is not ready, whatever the core says after its end. A [`Watch`]
 //!   hears the readiness go as a change of the status, whether the core or the end took it away.
 //!
@@ -802,6 +804,9 @@ impl CoreLink {
 /// One screen's place in the changes: which slices changed since it last asked.
 #[derive(Clone, Debug, Default)]
 pub struct Watch {
+    /// The link last asked: every link numbers its changes by itself.
+    origin: Weak<Shared>,
+    /// The generation of that link at the last call.
     seen: Option<u64>,
 }
 
@@ -811,9 +816,18 @@ impl Watch {
     }
 
     /// The slices that changed since the last call; every slice the first time, so a screen reads
-    /// all it shows once.
+    /// all it shows once. The first call with another link than the one before is a first time
+    /// too: that link's settings are its own.
     pub fn poll(&mut self, link: &CoreLink) -> Changed {
-        self.poll_state(&link.shared.lock())
+        self.poll_shared(&link.shared)
+    }
+
+    fn poll_shared(&mut self, shared: &Arc<Shared>) -> Changed {
+        if !std::ptr::eq(Weak::as_ptr(&self.origin), Arc::as_ptr(shared)) {
+            self.origin = Arc::downgrade(shared);
+            self.seen = None;
+        }
+        self.poll_state(&shared.lock())
     }
 
     fn poll_state(&mut self, state: &State) -> Changed {
@@ -1034,6 +1048,46 @@ mod tests {
         );
         assert_eq!(shared.lock().changed_since(41), Changed::QUICK_CHAT);
         assert_eq!(wakes.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_watch_taken_to_another_link_reads_everything_there_once() {
+        let everything = SLICES
+            .iter()
+            .fold(Changed::NOTHING, |all, slice| all | *slice);
+        // The first link is far ahead of the second in its numbers, and holds other settings.
+        let first = Arc::new(Shared::new(40));
+        let second = Arc::new(Shared::new(0));
+        let mut slices = Slices::default();
+        slices.appearance.language = "ja".into();
+        second.observe(&change(3, Changed::APPEARANCE, &slices, None));
+
+        let mut watch = Watch::new();
+        assert_eq!(watch.poll_shared(&first), everything);
+        assert!(watch.poll_shared(&first).is_empty());
+        assert_eq!(
+            watch.poll_shared(&second),
+            everything,
+            "the generations of one link say nothing of another's"
+        );
+        assert!(watch.poll_shared(&second).is_empty(), "once");
+
+        // On the link it is at, the watch tells the changes apart as before.
+        slices.quick_chat.clear_on_send = false;
+        second.observe(&change(4, Changed::QUICK_CHAT, &slices, None));
+        assert_eq!(watch.poll_shared(&second), Changed::QUICK_CHAT);
+
+        // Back at the first link, whose numbers are ahead of the watch's own: everything again.
+        assert_eq!(watch.poll_shared(&first), everything);
+        assert!(watch.poll_shared(&first).is_empty());
+
+        // A copy stays where the watch was, and a link that is gone is no link the next one is.
+        let mut copy = watch.clone();
+        assert!(copy.poll_shared(&first).is_empty());
+        drop(first);
+        let third = Arc::new(Shared::new(40));
+        assert_eq!(copy.poll_shared(&third), everything);
+        assert!(format!("{copy:?}").starts_with("Watch"));
     }
 
     #[test]
