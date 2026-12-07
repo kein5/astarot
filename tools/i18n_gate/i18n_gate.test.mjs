@@ -581,3 +581,40 @@ test("Rust: the tokens keep strings, comments and lifetimes apart", () => {
         [' "g"'],
     );
 });
+
+test("Rust: a Unicode escape that is not closed is an error, and the scan goes on", () => {
+    // A file being edited: no "}" up to its end. The scan must still come to an end.
+    const open = scanRust('const A: &str = "\\u{3042');
+    assert.deepEqual(
+        open.errors.map((e) => `${e.file}:${e.line}:${e.column}: ${e.message}`),
+        ['native/ui/src/a.rs:1:18: \\u{ is not a Unicode escape: it needs 1 to 6 hex digits and a "}"'],
+    );
+    // The "}" of something else does not close it, and the text after it is still read.
+    const result = scanRust(`
+        const A: &str = "\\u{3042";
+        const B: &str = "あとの文言";
+        fn f() { g("\\u{110000}", "\\u{}", "\\u{zz}", "\\u"); }
+        const C: &str = "\\u{30_42}\\u{1F600}の文言";
+    `);
+    assert.deepEqual(
+        result.errors.map((e) => `${e.line}:${e.column}`),
+        ["2:26", "4:21", "4:35", "4:43", "4:53"],
+    );
+    assert.deepEqual(found(result), ["3:rust-text:あとの文言", "5:rust-text:あ\u{1F600}の文言"]);
+    // The other literals that are cut off by the end of the file end with it too.
+    for (const cut of [
+        '"abc',
+        '"abc\\',
+        '"\\x4',
+        'r#"abc',
+        'b"abc',
+        "b'a",
+        "b'\\",
+        "'\\",
+        "'a",
+        "/* a /* b */",
+        "// a",
+    ]) {
+        assert.deepEqual(scanRust(`const A: u8 = ${cut}`).hardcoded, [], cut);
+    }
+});

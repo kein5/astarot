@@ -84,12 +84,16 @@ const isIdentStart = (ch) => /[A-Za-z_]/.test(ch) || ch > "\x7f";
 const isIdentPart = (ch) => /[A-Za-z0-9_]/.test(ch) || ch > "\x7f";
 
 const ESCAPES = { n: "\n", r: "\r", t: "\t", "\\": "\\", 0: "\0", '"': '"', "'": "'" };
+// \u{3042}: up to six hex digits, which may have _ between them.
+const UNICODE_ESCAPE = /\\u\{((?:[0-9A-Fa-f]_*){1,6})\}/y;
 
 // Splits Rust source into the tokens the scan needs: identifiers, punctuation and string
-// literals with their value, plus the comments (for the i18n-exempt marks).
+// literals with their value, plus the comments (for the i18n-exempt marks). `errors` holds what
+// could not be read as Rust, each with its line and column.
 export const tokenize = (code) => {
     const tokens = [];
     const comments = [];
+    const errors = [];
     let i = 0;
     let line = 1;
     let lineStart = 0;
@@ -122,10 +126,21 @@ export const tokenize = (code) => {
                 value += String.fromCharCode(Number.parseInt(code.slice(i + 2, i + 4), 16));
                 advance(4);
             } else if (next === "u") {
-                const end = code.indexOf("}", i);
-                const point = Number.parseInt(code.slice(i + 3, end).replace(/_/g, ""), 16);
-                value += Number.isNaN(point) ? "" : String.fromCodePoint(point);
-                advance(end - i + 1);
+                UNICODE_ESCAPE.lastIndex = i;
+                const found = UNICODE_ESCAPE.exec(code);
+                const point = found ? Number.parseInt(found[1].replace(/_/g, ""), 16) : Number.NaN;
+                if (point <= 0x10ffff) {
+                    value += String.fromCodePoint(point);
+                    advance(found[0].length);
+                } else {
+                    // A file being edited may have no "}" at all, and the "}" of something else
+                    // does not close the escape. It is reported, and the scan goes on after "\u".
+                    errors.push({
+                        ...position(),
+                        message: '\\u{ is not a Unicode escape: it needs 1 to 6 hex digits and a "}"',
+                    });
+                    advance(2);
+                }
             } else {
                 value += ESCAPES[next] ?? next;
                 advance(2);
@@ -223,7 +238,7 @@ export const tokenize = (code) => {
             advance();
         }
     }
-    return { tokens, comments };
+    return { tokens, comments, errors };
 };
 
 const OPEN = { "(": ")", "[": "]", "{": "}" };
@@ -404,8 +419,8 @@ const isCompared = (tokens, at) => {
 export const scanRustSource = (file, code, { index, needsTranslation }) => {
     const keys = [];
     const hardcoded = [];
-    const errors = [];
-    const { tokens, comments } = tokenize(code);
+    const { tokens, comments, errors: unread } = tokenize(code);
+    const errors = unread.map((error) => ({ file, ...error }));
 
     // Lines an i18n-exempt comment covers, as in source.mjs: its own line, the next line when
     // the comment stands alone, or every line from i18n-exempt-start to i18n-exempt-end.
