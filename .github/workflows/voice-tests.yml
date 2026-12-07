@@ -259,6 +259,8 @@ jobs:
       # CPUI migration foundation crates (disconnected from the shipping Tauri shell, ADR-020 D5).
       - run: cargo test --locked --manifest-path native/segal-cpui/Cargo.toml
       - run: cargo test --locked --manifest-path native/platform/Cargo.toml
+      # The CPUI text: every text of locales/*.yml converted to Fluent and shown as i18next shows it.
+      - run: cargo test --locked --manifest-path native/i18n/Cargo.toml
       - run: cargo test --locked --manifest-path native/ui/Cargo.toml
       - run: cargo test --locked --manifest-path native/ui-vr/Cargo.toml
       - run: cargo test --locked --manifest-path native/overlay/Cargo.toml

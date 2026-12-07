@@ -56,9 +56,9 @@ const FILE_NAME =
     /\.(pth|index|gguf|onnx|bin|pt|ckpt|safetensors|json|ya?ml|txt|wav|mp3|ogg|flac|png|jpe?g|svg|ico|exe|dll|so|zip|tar|gz|log|md|html|css|js|ts)$/i;
 
 export const EXEMPT_MARK = "i18n-exempt";
-const EXEMPT_COMMENT = /i18n-exempt(?::\s*(.*\S))?/;
-const EXEMPT_START = /i18n-exempt-start(?::\s*(.*\S))?/;
-const EXEMPT_END = /i18n-exempt-end\b/;
+export const EXEMPT_COMMENT = /i18n-exempt(?::\s*(.*\S))?/;
+export const EXEMPT_START = /i18n-exempt-start(?::\s*(.*\S))?/;
+export const EXEMPT_END = /i18n-exempt-end\b/;
 
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

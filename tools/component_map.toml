@@ -175,6 +175,7 @@ paths = [
     "native/audio-routing",
     "native/browser-core-bridge",
     "native/error-codes",
+    "native/i18n",
     "native/llama-server",
     "native/model-catalog",
     "native/net-transport",
