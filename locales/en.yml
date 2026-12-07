@@ -4235,6 +4235,10 @@ talk_ai:
 # The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
 cpui:
+    # The two voice items of the tray menu, which are not shown yet (native/app/src/tray.rs).
+    tray:
+        stop_speech: "Stop speech"
+        mute: "Mute"
     # The settings screen (native/ui/src/settings.rs).
     settings:
         heading: "Settings"
@@ -4305,8 +4309,6 @@ cpui:
             instructions_placeholder: "Example: Translate into polite, natural spoken Japanese"
             compute_device: "Processing device for translation"
             compute_device_description: "The device that does the processing for translation"
-            # A device in the list that is used only after a restart.
-            compute_device_restart: "{{name}} ({{device}}:{{index}}) [restart required]"
             compute_type: "Processing type"
             compute_type_description: "Processing types the selected device can use"
         display:
@@ -4320,7 +4322,9 @@ cpui:
             foreground: "Always on top"
             auto_clear: "Clear the message box after sending"
             resend_button: "Show the resend button"
+            resend_button_description: "Point at a message you sent to see its resend button"
             update_check: "Check for updates at startup"
+            update_check_description: "Asks for a new version each time ASTAROT starts"
         # The choices of the UI font, and where the font in use comes from.
         fonts:
             default: "Default (system Japanese fonts)"

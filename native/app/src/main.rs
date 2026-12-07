@@ -15,6 +15,7 @@ use astarot_app::single_instance::{
     APP_IDENTIFIER, SecondInstanceCallback, SingleInstance, acquire, focus_window_by_title,
     single_instance_enabled,
 };
+use astarot_app::tray::{TrayError, command_for, default_labels, install_tray};
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
@@ -23,7 +24,7 @@ use astarot_app::{
 };
 use astarot_error_codes::{Detail, DiagnosticCause};
 use astarot_overlay::default_overlay_backend;
-use astarot_platform::{AppCommand, AppCommands, Platform, QueuedDialogs};
+use astarot_platform::{AppCommand, AppCommands, Platform, QueuedDialogs, TrayHandler, TrayOutcome};
 use astarot_ui::SettingsApp;
 
 fn main() -> Result<(), cpui::Error> {
@@ -123,6 +124,33 @@ fn main() -> Result<(), cpui::Error> {
     platform.commands = Arc::clone(&commands);
     if CUSTOM_TITLE_BAR {
         platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE, opening.map(|at| at.rect()));
+    }
+
+    // The tray icon. With it, closing the window hides it and the app keeps running; the icon
+    // and its menu bring the window back, open the settings and quit. Without it the window
+    // closes the app, so it is never left with no way back.
+    let for_tray = platform.clone();
+    let tray_handler: TrayHandler = Arc::new(move |action| {
+        if let TrayOutcome::ForApp(action) = for_tray.tray_action(action) {
+            for_tray.commands.send(command_for(action));
+        }
+    });
+    match install_tray(MAIN_WINDOW_TITLE, default_labels(), tray_handler) {
+        Ok(tray) => {
+            if !tray.is_available() {
+                startup_log::line("Tray icon is not shown yet: closing the window quits until it is");
+            }
+            platform.tray = tray;
+        }
+        Err(TrayError::Unsupported) => {}
+        Err(TrayError::Failed(code)) => {
+            let cause = DiagnosticCause::new("app.tray", "install");
+            let cause = match code {
+                Some(code) => cause.with(Detail::OsError(code)),
+                None => cause,
+            };
+            startup_log::report("tray_unavailable", &cause);
+        }
     }
 
     // The settings window shows the pickers queued here with CPUI's file dialogs.

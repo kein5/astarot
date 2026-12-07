@@ -33,10 +33,132 @@ pub enum TrayOutcome {
     ForApp(TrayAction),
 }
 
+/// What the tray menu's voice items can do now. The menu shows them only once the app says so
+/// with [`TrayService::set_voice`]: an item that could do nothing is not offered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TrayVoice {
+    /// Whether there is a voice to silence.
+    pub can_stop_speech: bool,
+    /// Whether the route can be muted or unmuted.
+    pub can_toggle_mute: bool,
+    /// Whether the route is muted: the mute item carries a check mark.
+    pub muted: bool,
+}
+
+/// The words of the tray menu, in the UI language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayLabels {
+    pub open_main: String,
+    pub open_settings: String,
+    pub stop_speech: String,
+    pub mute: String,
+    pub quit: String,
+}
+
+/// One line of the tray menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrayMenuEntry {
+    Item { action: TrayAction, label: String, enabled: bool, checked: bool },
+    Separator,
+}
+
+/// The tray menu, top to bottom, as every tray backend shows it. The voice items come first,
+/// so that the voice is silenced at once from the tray, and only while `voice` is known.
+pub fn tray_menu(labels: &TrayLabels, voice: Option<TrayVoice>) -> Vec<TrayMenuEntry> {
+    let item = |action, label: &str, enabled, checked| TrayMenuEntry::Item {
+        action,
+        label: label.to_owned(),
+        enabled,
+        checked,
+    };
+    let mut menu = Vec::new();
+    if let Some(voice) = voice {
+        menu.push(item(TrayAction::StopSpeech, &labels.stop_speech, voice.can_stop_speech, false));
+        menu.push(item(TrayAction::ToggleMute, &labels.mute, voice.can_toggle_mute, voice.muted));
+        menu.push(TrayMenuEntry::Separator);
+    }
+    menu.push(item(TrayAction::OpenMainWindow, &labels.open_main, true, false));
+    menu.push(item(TrayAction::OpenSettings, &labels.open_settings, true, false));
+    menu.push(TrayMenuEntry::Separator);
+    menu.push(item(TrayAction::Quit, &labels.quit, true, false));
+    menu
+}
+
+/// Receives what the user picked in the tray, on the tray's own thread.
+pub type TrayHandler = std::sync::Arc<dyn Fn(TrayAction) + Send + Sync>;
+
 /// OS tray icon integration boundary.
 pub trait TrayService: Send + Sync {
+    /// Whether an icon is in the tray. Closing the window keeps the app running only then.
     fn is_available(&self) -> bool;
     fn set_state(&self, state: TrayState);
     fn set_tooltip(&self, tooltip: &str);
     fn set_visible(&self, visible: bool);
+    /// Tells the menu what its voice items can do; `None` takes them out of the menu.
+    fn set_voice(&self, voice: Option<TrayVoice>) {
+        let _ = voice;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn labels() -> TrayLabels {
+        TrayLabels {
+            open_main: "Open ASTAROT".into(),
+            open_settings: "Open settings".into(),
+            stop_speech: "Stop speech".into(),
+            mute: "Mute".into(),
+            quit: "Quit".into(),
+        }
+    }
+
+    fn actions(menu: &[TrayMenuEntry]) -> Vec<Option<TrayAction>> {
+        menu.iter()
+            .map(|entry| match entry {
+                TrayMenuEntry::Item { action, .. } => Some(*action),
+                TrayMenuEntry::Separator => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_menu_opens_the_windows_and_quits_and_offers_no_voice_item_it_cannot_serve() {
+        let menu = tray_menu(&labels(), None);
+        assert_eq!(
+            actions(&menu),
+            [Some(TrayAction::OpenMainWindow), Some(TrayAction::OpenSettings), None, Some(TrayAction::Quit)]
+        );
+        assert!(menu.iter().all(|entry| match entry {
+            TrayMenuEntry::Item { enabled, checked, .. } => *enabled && !*checked,
+            TrayMenuEntry::Separator => true,
+        }));
+    }
+
+    #[test]
+    fn the_voice_items_come_first_and_show_what_they_can_do() {
+        let voice = TrayVoice { can_stop_speech: false, can_toggle_mute: true, muted: true };
+        let menu = tray_menu(&labels(), Some(voice));
+        assert_eq!(
+            actions(&menu),
+            [
+                Some(TrayAction::StopSpeech),
+                Some(TrayAction::ToggleMute),
+                None,
+                Some(TrayAction::OpenMainWindow),
+                Some(TrayAction::OpenSettings),
+                None,
+                Some(TrayAction::Quit)
+            ]
+        );
+        assert_eq!(
+            menu[0],
+            TrayMenuEntry::Item { action: TrayAction::StopSpeech, label: "Stop speech".into(), enabled: false, checked: false }
+        );
+        assert_eq!(
+            menu[1],
+            TrayMenuEntry::Item { action: TrayAction::ToggleMute, label: "Mute".into(), enabled: true, checked: true }
+        );
+    }
 }

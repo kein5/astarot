@@ -4222,6 +4222,10 @@ talk_ai:
 # CPUIのアプリの画面（native/ui、native/ui-vr）の文言。TauriのUIにはない画面のもの。
 # TauriのUIにもある文言は、そちらのキー（studio.minimize など）を使う。
 cpui:
+    # トレイのメニューのうち、まだ出していない音声の 2 項目（native/app/src/tray.rs）。
+    tray:
+        stop_speech: "読み上げを止める"
+        mute: "ミュートする"
     # 設定画面（native/ui/src/settings.rs）。
     settings:
         heading: "設定"
@@ -4292,8 +4296,6 @@ cpui:
             instructions_placeholder: "例: 丁寧な日本語で自然な会話調に翻訳してください"
             compute_device: "翻訳演算デバイス"
             compute_device_description: "翻訳の計算に使うデバイス"
-            # 一覧の中で、再起動のあとに使われるデバイス。
-            compute_device_restart: "{{name}} ({{device}}:{{index}}) [再起動が必要]"
             compute_type: "計算精度"
             compute_type_description: "選んだデバイスで使える計算精度"
         display:
@@ -4307,7 +4309,9 @@ cpui:
             foreground: "常に手前に表示"
             auto_clear: "送信後にメッセージ欄をクリア"
             resend_button: "再送信ボタンを表示"
+            resend_button_description: "送信したメッセージにポインターを重ねると、再送信ボタンが出ます"
             update_check: "起動時に更新を確認"
+            update_check_description: "起動のたびに新しい版を問い合わせます"
         # UIのフォントの選択肢と、使っているフォントの出どころ。
         fonts:
             default: "既定（OS の日本語フォント）"
