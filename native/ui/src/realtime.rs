@@ -15,6 +15,8 @@ use astarot_core::config::{Config, keys};
 use astarot_core::controller::audio_devices::Source;
 use astarot_core::dispatch::Dispatcher;
 use astarot_core::{Backend, Options, Sink};
+use astarot_i18n::keys::cpui::realtime as text;
+use astarot_i18n::{Key, tr};
 use astarot_overlay::{
     OverlayBackend, OverlayError, OverlayKind, OverlayManager, OverlayRect, OverlayWindowSpec,
 };
@@ -71,17 +73,17 @@ pub enum RealtimePhase {
 }
 
 impl RealtimePhase {
-    /// Short Japanese label displayed in the CPUI status readout.
-    pub fn label_ja(self) -> &'static str {
+    /// Short label displayed in the CPUI status readout, in the language of the UI.
+    pub fn label(self) -> Key {
         match self {
-            Self::Initializing => "初期化中",
-            Self::Idle => "待機",
-            Self::Starting => "開始中",
-            Self::Listening => "認識中",
-            Self::Translated => "翻訳済み",
-            Self::Stopping => "停止中",
-            Self::Stopped => "停止",
-            Self::Error => "エラー",
+            Self::Initializing => text::PHASE_INITIALIZING,
+            Self::Idle => text::PHASE_IDLE,
+            Self::Starting => text::PHASE_STARTING,
+            Self::Listening => text::PHASE_LISTENING,
+            Self::Translated => text::PHASE_TRANSLATED,
+            Self::Stopping => text::PHASE_STOPPING,
+            Self::Stopped => text::PHASE_STOPPED,
+            Self::Error => text::PHASE_ERROR,
         }
     }
 }
@@ -675,9 +677,9 @@ impl RealtimeController {
                     guard.snapshot.mic_active = false;
                     if code != 0 && !exit_shutting_down.load(Ordering::SeqCst) {
                         guard.snapshot.phase = RealtimePhase::Error;
-                        guard.snapshot.last_error = Some(format!(
-                            "バックエンドが異常終了しました（終了コード: {code}）"
-                        ));
+                        guard.snapshot.last_error = Some(
+                            tr!(text::BACKEND_EXITED, code = code.to_string()).to_string(),
+                        );
                     }
                     guard.waker.clone()
                 };
@@ -1645,7 +1647,7 @@ fn handle_backend_line(
                     guard.snapshot.last_error = Some(if status >= 400 {
                         extract_error_text(status, result)
                     } else {
-                        "自動マイク選択の解除に失敗しました".to_string()
+                        tr!(text::AUTO_MIC_OFF_FAILED).to_string()
                     });
                     guard.pending_mic_op = None;
                     guard.mic_op_in_flight = false;
@@ -1711,8 +1713,7 @@ fn handle_backend_line(
                     guard.snapshot.last_error = Some(if status >= 400 {
                         extract_error_text(status, result)
                     } else {
-                        "マイク認識を開始できませんでした（利用可能なマイクまたは設定を確認してください）"
-                            .to_string()
+                        tr!(text::MIC_START_FAILED).to_string()
                     });
                 }
             }
@@ -1756,7 +1757,7 @@ fn handle_backend_line(
                         guard.snapshot.last_error = Some(if status >= 400 {
                             extract_error_text(status, result)
                         } else {
-                            "マイク認識の停止を確認できませんでした".to_string()
+                            tr!(text::MIC_STOP_UNCONFIRMED).to_string()
                         });
                     }
                 }
@@ -1946,10 +1947,8 @@ fn handle_backend_line(
                 let mic_stopped =
                     result.get("microphone_stopped").and_then(Value::as_bool) == Some(true);
                 if mute_sync_disabled {
-                    guard.snapshot.mute_sync_notice = Some(
-                        "OSCQuery との接続不可により VRChat ミュート同期が自動解除されました（開始前に設定を確認してください）"
-                            .to_string(),
-                    );
+                    guard.snapshot.mute_sync_notice =
+                        Some(tr!(text::MUTE_SYNC_DISABLED).to_string());
                 } else if enabled {
                     guard.snapshot.mute_sync_notice = None;
                 }
@@ -2110,6 +2109,45 @@ fn apply_voice_status(snap: &mut RealtimeSnapshot, value: &Value) {
 mod tests {
     use super::*;
     use astarot_overlay::OverlayCapabilities;
+
+    #[test]
+    fn phase_labels_and_failures_follow_the_ui_language() {
+        let phases = [
+            RealtimePhase::Initializing,
+            RealtimePhase::Idle,
+            RealtimePhase::Starting,
+            RealtimePhase::Listening,
+            RealtimePhase::Translated,
+            RealtimePhase::Stopping,
+            RealtimePhase::Stopped,
+            RealtimePhase::Error,
+        ];
+        let labels = || phases.map(|phase| phase.label().to_string());
+        {
+            let _language = astarot_i18n::testing::use_language("ja");
+            assert_eq!(
+                labels(),
+                ["初期化中", "待機", "開始中", "認識中", "翻訳済み", "停止中", "停止", "エラー"]
+            );
+            assert_eq!(
+                tr!(text::BACKEND_EXITED, code = "3").to_string(),
+                "バックエンドが異常終了しました（終了コード: 3）"
+            );
+            assert_eq!(
+                tr!(text::MIC_START_FAILED).to_string(),
+                "マイク認識を開始できませんでした（利用可能なマイクまたは設定を確認してください）"
+            );
+        }
+        let _language = astarot_i18n::testing::use_language("en");
+        assert_eq!(
+            labels(),
+            ["Initializing", "Idle", "Starting", "Listening", "Translated", "Stopping", "Stopped", "Error"]
+        );
+        assert_eq!(
+            tr!(text::BACKEND_EXITED, code = "3").to_string(),
+            "The backend stopped unexpectedly (exit code: 3)."
+        );
+    }
 
     struct CountingOverlayBackend {
         shows: Arc<Mutex<Vec<String>>>,

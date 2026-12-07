@@ -15,7 +15,7 @@ use std::sync::Arc;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Config, Environment, Platform as CorePlatform, SaveOutcome, keys};
 use astarot_platform::Platform;
-use astarot_ui::settings::{format_save_failure_message, format_scaling_label};
+use astarot_ui::settings::{font_summary, format_save_failure_message, format_scaling_label};
 use astarot_ui::SettingsApp;
 use cpui::{App, Color, Context, FontWeight, Key, Offscreen};
 use segal_cpui::{FontConfig, FontStrategy, ReadoutTone, SegalTheme};
@@ -61,6 +61,7 @@ fn maybe_dump_ppm(name: &str, target: &Offscreen) {
 
 #[test]
 fn ime_preedit_clause_commit_and_ime_area_work_with_real_core_config() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     let platform = Platform::noop("0.8.0-cpui-test", true);
@@ -210,6 +211,7 @@ fn ime_preedit_clause_commit_and_ime_area_work_with_real_core_config() {
 
 #[test]
 fn settings_screen_reads_and_renders_real_persisted_values_including_narrow_layout() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     config
@@ -252,6 +254,7 @@ fn settings_screen_reads_and_renders_real_persisted_values_including_narrow_layo
 
 #[test]
 fn secret_keys_including_papago_client_id_are_redacted_and_high_ui_scaling_is_preserved() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     config
@@ -301,6 +304,7 @@ fn secret_keys_including_papago_client_id_are_redacted_and_high_ui_scaling_is_pr
 
 #[test]
 fn layout_keeps_usable_body_height_at_400x300_200_percent_and_860x640_100_percent() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     let platform = Platform::noop("0.8.0-cpui-test", true);
@@ -362,6 +366,7 @@ fn layout_keeps_usable_body_height_at_400x300_200_percent_and_860x640_100_percen
 
 #[test]
 fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_failure() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     // A directory at `config.json` causes an unreadable I/O error on both Windows and Linux,
     // triggering core's startup `load_failed` callback without scheduling retries.
@@ -417,6 +422,7 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
 
 #[test]
 fn delayed_failure_callback_cannot_resurrect_warning_after_recovery() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     let mut app = SettingsApp::new(
@@ -463,6 +469,7 @@ fn delayed_failure_callback_cannot_resurrect_warning_after_recovery() {
 
 #[test]
 fn malformed_config_backup_path_is_surfaced_to_ui() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("config.json"), "{ invalid json").expect("write malformed");
 
@@ -496,6 +503,7 @@ fn malformed_config_backup_path_is_surfaced_to_ui() {
 
 #[test]
 fn settings_compute_device_selector_binds_to_enumerated_devices_and_reconciles_compute_type() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let gpu = serde_json::json!({
         "device": "directml",
@@ -554,6 +562,7 @@ fn settings_compute_device_selector_binds_to_enumerated_devices_and_reconciles_c
 
 #[test]
 fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_from_body_regular() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
@@ -583,9 +592,9 @@ fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_f
     let font_config = FontConfig::default().with_strategy(strategy);
     let font_set = font_config.to_cpui_font_set();
     assert!(
-        font_config.summary_ja().contains("NotoSansJP[wght].ttf"),
+        font_summary(&font_config).contains("NotoSansJP[wght].ttf"),
         "summary must report bundled font: {}",
-        font_config.summary_ja()
+        font_summary(&font_config)
     );
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
 
@@ -720,6 +729,7 @@ fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_f
 /// it nor touches the saved value.
 #[test]
 fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     config.write(keys::TTS_OUTPUT_VOLUME, 200).expect("volume");
@@ -753,6 +763,7 @@ fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
 fn settings_screen_shows_the_developer_tools_only_when_asked() {
     use cpui::accesskit::Role;
 
+    let _language = astarot_i18n::testing::use_language("ja");
     let said = |developer_tools: bool| {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = open_temp_config(dir.path());
@@ -800,11 +811,74 @@ fn settings_screen_shows_the_developer_tools_only_when_asked() {
     assert!(has(&texts, "設定を読み込みました"));
 }
 
+/// With `UI_LANGUAGE` at English the screen says everything in English: its headings, the names
+/// and descriptions of its controls, the choices, the status line and the developer tools.
+#[test]
+fn settings_screen_is_in_english_when_the_ui_language_is_english() {
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    let font_config = FontConfig::default();
+    let font_set = font_config.to_cpui_font_set();
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+        .with_close_config_on_exit(false)
+        .with_bench_disabled()
+        .with_developer_tools(true);
+    let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+    let _ = ctx.frame(&mut target, &mut app);
+
+    let nodes = ctx.accessibility().nodes;
+    let texts: Vec<String> = nodes
+        .iter()
+        .flat_map(|(_, n)| [n.label(), n.value(), n.description()])
+        .flatten()
+        .map(str::to_owned)
+        .collect();
+    let has = |needle: &str| texts.iter().any(|text| text.contains(needle));
+    for words in [
+        "Settings",
+        "Translation and Japanese input (IME, processing device)",
+        "Extra instructions for translation: System prompt for LLM translation",
+        "Processing type",
+        "Display",
+        "UI scaling",
+        "Always on top",
+        "Check for updates at startup",
+        "Yu Gothic UI (Windows default)",
+        "Settings loaded | Font: System font (preferred: Yu Gothic UI) | Reduce motion: on",
+        "Saves: 0 | Scale: 100% | Settings: ",
+        "Core settings: ",
+        "Selected: none",
+    ] {
+        assert!(has(words), "{words} in {texts:?}");
+    }
+    let buttons: Vec<&str> = nodes
+        .iter()
+        .filter(|(_, n)| n.role() == Role::Button)
+        .filter_map(|(_, n)| n.label())
+        .collect();
+    for name in ["Save now", "Reload from the core", "Select"] {
+        assert!(buttons.contains(&name), "{name} in {buttons:?}");
+    }
+    let japanese = |c: char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}');
+    let left: Vec<&String> = texts.iter().filter(|text| text.chars().any(japanese)).collect();
+    assert!(left.is_empty(), "text still in Japanese: {left:?}");
+
+    assert_eq!(format_scaling_label(225, 200), "Applied 200% (saved 225%)");
+    assert!(format_save_failure_message("permission_denied").contains("permission_denied"));
+    config.close();
+}
+
 #[test]
 fn settings_screen_moves_inline_descriptions_to_tooltips() {
     use cpui::accesskit::Role;
     use std::time::{Duration, Instant};
 
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     let font_config = FontConfig::default();
@@ -927,7 +1001,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     maybe_dump_ppm("tooltip_01_hover_compute_device", &target);
 
     // Moving to the page heading shows the section_header subtitle in a tooltip.
-    ctx.input.pointer = Some(label_center(astarot_ui::settings::PAGE_HEADING));
+    ctx.input.pointer = Some(label_center(&astarot_ui::settings::PAGE_HEADING.to_string()));
     let _ = frame_at(&mut ctx, &mut target, &mut app, 276);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 292);
     assert_eq!(

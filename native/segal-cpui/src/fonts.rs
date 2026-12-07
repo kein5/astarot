@@ -45,14 +45,15 @@ pub const DEFAULT_MONO_FONTS: &[&str] = &[
 ];
 
 /// Preset Japanese-capable font choices offered in the settings UI so the strategy can be tested
-/// and swapped without recompiling.
-pub const PRESET_JAPANESE_FAMILIES: &[(&str, &str)] = &[
-    ("", "既定（同梱／OS 日本語フォント）"),
-    ("Yu Gothic UI", "Yu Gothic UI（Windows 標準）"),
-    ("BIZ UDGothic", "BIZ UDGothic（Windows UD）"),
-    ("Meiryo", "Meiryo（メイリオ）"),
-    ("IBM Plex Sans JP", "IBM Plex Sans JP"),
-    ("Noto Sans CJK JP", "Noto Sans CJK JP"),
+/// and swapped without recompiling: the values of `FONT_FAMILY`, the empty one for the default.
+/// The screen that offers them names them in the user's language.
+pub const PRESET_JAPANESE_FAMILIES: &[&str] = &[
+    "",
+    "Yu Gothic UI",
+    "BIZ UDGothic",
+    "Meiryo",
+    "IBM Plex Sans JP",
+    "Noto Sans CJK JP",
 ];
 
 /// Candidate filenames probed inside `<app_dir>/fonts/` or `<data_dir>/fonts/` when locating a
@@ -267,20 +268,6 @@ impl FontConfig {
         set.mono = mono_specs;
         set.cjk_language = Some(self.cjk_language.clone());
         set
-    }
-
-    /// Short Japanese summary of the active font strategy for status readouts.
-    pub fn summary_ja(&self) -> String {
-        match &self.strategy {
-            FontStrategy::OsJapanese => match &self.user_family {
-                Some(name) => format!("OS フォント（優先: {name}）"),
-                None => "OS 日本語フォント（既定スタック）".to_string(),
-            },
-            FontStrategy::BundledBytes { .. } => "同梱フォント（メモリ埋め込み）".to_string(),
-            FontStrategy::FontFile { path, .. } => {
-                format!("外部フォントファイル（{}）", path.display())
-            }
-        }
     }
 }
 

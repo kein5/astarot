@@ -950,6 +950,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     }
 
     // 9. Verify `SettingsApp` renders cleanly with live realtime controls and status readout.
+    let _language = astarot_i18n::testing::use_language("ja");
     let mut app = SettingsApp::new(
         realtime.config(),
         Platform::noop("0.8.0-cpui-test", true),
@@ -1051,20 +1052,62 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         err_snap.last_error
     );
 
-    // SettingsApp must render both the danger error banner and warning overlay note cleanly.
-    let mut app = SettingsApp::new(
-        realtime.config(),
-        Platform::noop("0.8.0-cpui-test", true),
-        FontConfig::default(),
-    )
-    .with_realtime(Arc::clone(&realtime))
-    .with_close_config_on_exit(false)
-    .with_bench_disabled();
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
-    let mut target = Offscreen::with_fonts(860.0, 640.0, 1.25, &FontConfig::default().to_cpui_font_set())
-        .expect("offscreen");
-    let mut ctx = Context::new(theme.to_cpui_theme());
-    assert!(ctx.frame(&mut target, &mut app).drawn);
+    // SettingsApp must render both the danger error banner and warning overlay note cleanly,
+    // in the language of the UI.
+    let japanese = [
+        "リアルタイム音声経路（マイク → 認識 → 翻訳 → 出力）",
+        "状態: エラー | 発話: 0件 | 字幕: 非対応 | Chatbox: ",
+        "音声経路エラー: ",
+        "字幕オーバーレイ注記: ",
+        "音声認識の開始／停止",
+        "開始 — 手動操作でのみ開始します（起動時にマイクは自動有効化しません）",
+        "停止 — 手動操作でのみ開始します（起動時にマイクは自動有効化しません）",
+        "デバイス更新 — 手動操作でのみ開始します（起動時にマイクは自動有効化しません）",
+        "マイクデバイス — 「自動選択（OS 既定）」で既定マイクに追従、個別選択で手動固定",
+        "出力・連携スイッチ",
+        "翻訳を有効化 — 翻訳・VRChat Chatbox (OSC)・字幕オーバーレイ・TTS を独立に切り替え",
+        "Chatbox 送信 (OSC) — 翻訳",
+        "字幕オーバーレイ (Caption) — 翻訳",
+        "TTS 音声出力 — 翻訳",
+    ];
+    let english = [
+        "Realtime voice route (microphone → recognition → translation → output)",
+        "State: Error | Utterances: 0 | Captions: Not supported | Chatbox: ",
+        "Voice route error: ",
+        "Caption overlay: ",
+        "Start or stop speech recognition",
+        "Start: Starts only when you press Start. The microphone is not turned on at startup.",
+        "Stop: Starts only when you press Start.",
+        "Refresh devices: Starts only when you press Start.",
+        "Microphone device: Automatic (system default) follows the system's default microphone.",
+        "Outputs and integrations",
+        "Translate: Turn translation, the VRChat chatbox (OSC), the caption overlay and TTS on or off separately.",
+        "Send to chatbox (OSC): Turn translation",
+        "Caption overlay: Turn translation",
+        "Speak with TTS: Turn translation",
+    ];
+    for (language, expected) in [("ja", japanese), ("en", english)] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut app = SettingsApp::new(
+            realtime.config(),
+            Platform::noop("0.8.0-cpui-test", true),
+            FontConfig::default(),
+        )
+        .with_realtime(Arc::clone(&realtime))
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.25, &FontConfig::default().to_cpui_font_set())
+            .expect("offscreen");
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        assert!(ctx.frame(&mut target, &mut app).drawn);
+        let _ = ctx.frame(&mut target, &mut app);
+        let nodes = ctx.accessibility().nodes;
+        let texts: Vec<&str> = nodes.iter().flat_map(|(_, n)| [n.label(), n.value()]).flatten().collect();
+        for words in expected {
+            assert!(texts.iter().any(|text| text.starts_with(words)), "{language}: {words} in {texts:?}");
+        }
+    }
 
     realtime.shutdown();
     assert!(
