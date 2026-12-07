@@ -10,6 +10,7 @@ pub mod app_commands;
 pub mod dialog;
 pub mod hotkey;
 pub mod noop;
+pub mod opener;
 pub mod tray;
 pub mod updater;
 pub mod window_chrome;
@@ -24,6 +25,7 @@ pub use dialog::{
 };
 pub use hotkey::{HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
 pub use noop::{NoopDialogs, NoopHotkeys, NoopTray, NoopUpdater, StaticAccessibility};
+pub use opener::{OpenUrlError, RecordingUrlOpener, ScopedUrlOpener, UrlOpener, UrlScope, system_url_opener};
 pub use tray::{TrayAction, TrayOutcome, TrayService, TrayState};
 pub use updater::{UpdateChannel, UpdateCheckResult, UpdateService};
 pub use window_chrome::{
@@ -38,6 +40,8 @@ pub struct Platform {
     pub dialogs: Arc<dyn DialogService>,
     pub updater: Arc<dyn UpdateService>,
     pub accessibility: Arc<dyn AccessibilityService>,
+    /// Opens the links the app shows, and only those, in the user's browser.
+    pub urls: Arc<dyn UrlOpener>,
     /// Window work for a title bar the app draws itself; a no-op until the host sets one.
     pub chrome: Arc<dyn WindowChrome>,
     /// What the OS side asks of the running app (a second launch, the tray, a hotkey), for the
@@ -55,6 +59,7 @@ impl Platform {
             dialogs: Arc::new(NoopDialogs),
             updater: Arc::new(NoopUpdater::new(current_version)),
             accessibility: Arc::new(OsAccessibility),
+            urls: Arc::new(system_url_opener()),
             chrome: Arc::new(NoopWindowChrome),
             commands: Arc::new(AppCommands::new()),
         }
@@ -68,6 +73,8 @@ impl Platform {
             dialogs: Arc::new(NoopDialogs),
             updater: Arc::new(NoopUpdater::new(current_version)),
             accessibility: Arc::new(StaticAccessibility::new(reduced_motion)),
+            // Opens nothing: a headless run must not start a browser.
+            urls: Arc::new(RecordingUrlOpener::default()),
             chrome: Arc::new(NoopWindowChrome),
             commands: Arc::new(AppCommands::new()),
         }
@@ -148,5 +155,8 @@ mod tests {
         assert!(!platform.tray.is_available());
         assert!(!platform.hotkeys.is_supported());
         assert!(!platform.updater.can_self_update());
+        // Links are checked against the app's scope, and none reaches a browser.
+        assert_eq!(platform.urls.open("https://example.com/"), Err(OpenUrlError::NotAllowed));
+        assert_eq!(platform.urls.open("https://github.com/kein5/astarot"), Ok(()));
     }
 }
