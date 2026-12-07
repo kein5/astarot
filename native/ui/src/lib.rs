@@ -4,8 +4,10 @@
 //! requests across a WebView IPC boundary.
 
 pub mod bench;
+pub mod dialogs;
 pub mod realtime;
 pub mod settings;
 
+pub use dialogs::DialogPump;
 pub use realtime::{MicDeviceOption, RealtimeController, RealtimePhase, RealtimeSnapshot};
 pub use settings::{LayoutMetrics, SettingsApp, SettingsSnapshot};
