@@ -278,12 +278,19 @@ mod backend {
         /// change keeps its grabs; one that can no longer be grabbed holds no keycode until the
         /// next change.
         fn remap(&mut self) {
-            for index in 0..self.held.len() {
-                let Ok(keycodes) = self.keycodes(self.held[index].chord) else { continue };
-                if keycodes == self.held[index].keycodes {
-                    continue;
-                }
-                self.ungrab(&self.held[index]);
+            // Where each chord's key is now. A chord whose mapping cannot be read stays as it is.
+            let moved: Vec<(usize, Vec<u8>)> = (0..self.held.len())
+                .filter_map(|index| {
+                    let keycodes = self.keycodes(self.held[index].chord).ok()?;
+                    (keycodes != self.held[index].keycodes).then_some((index, keycodes))
+                })
+                .collect();
+            // Every old grab of a moved chord goes first: two keys that swapped places would
+            // otherwise have one take back the keycode the other had just grabbed.
+            for (index, _) in &moved {
+                self.ungrab(&self.held[*index]);
+            }
+            for (index, keycodes) in moved {
                 self.held[index].keycodes = keycodes;
                 let accelerator = self.held[index].chord.accelerator();
                 if self.grab(&self.held[index], &accelerator).is_err() {
