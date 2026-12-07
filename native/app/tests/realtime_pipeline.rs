@@ -986,6 +986,15 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     }
     assert!(!running.iter().any(|(role, _, _)| *role == cpui::accesskit::Role::CheckBox));
     assert_eq!(disabled(&running, "停止"), Some(false), "something runs: it can be stopped");
+    // The automatic choice of the microphone is a switch of its own, and the microphone's select
+    // cannot be changed while that switch is on.
+    let automatic = realtime.snapshot().auto_mic_select;
+    assert!(running.iter().any(|(role, label, _)| *role == cpui::accesskit::Role::Switch && label == "マイクの自動選択"));
+    let select = running
+        .iter()
+        .find(|(role, label, _)| *role == cpui::accesskit::Role::ComboBox && label == "マイクデバイス")
+        .expect("the microphone's select");
+    assert_eq!(select.2, automatic, "disabled while the microphone is chosen automatically");
     assert_eq!(disabled(&running, "開始"), Some(true), "already started");
 
     // 10. Stop pipeline -> Stopped state + Caption overlay hidden.
