@@ -157,7 +157,7 @@ The time to process one block hardly goes down when the block gets shorter, beca
 
 > **Addendum** (2026-11-20, #531): The results and breakdown of an end-to-end measurement of the Windows route are in [Investigating and designing lower voice changer latency](rvc-low-latency-2026-11-20.md). On a laptop (RTX 3060 Ti), processing a 40 ms block did not meet its deadline.
 
-> **Addendum** (2026-11-20, #531): The default block length changed to "Automatic". At start, the worker measures the time for one block on the GPU and picks the shortest length that meets the deadline (40 ms or more). A length chosen under "Advanced" takes precedence over "Automatic" ([Data formats and storage](../spec/data-and-persistence.md#direct-voice-settings-voice-conversion)).
+> **Addendum** (2026-11-20, #531): The default block length changed to "Automatic". At start, the worker measures a 40 ms block on the GPU and, among 40, 60, 80, 100, 120, 160 and 200 ms, picks the shortest length that fits 1.4 times that measured time, or 200 ms if none fits. A length chosen under "Advanced" takes precedence over "Automatic" ([Data formats and storage](../spec/data-and-persistence.md#direct-voice-settings-voice-conversion)).
 
 ## Proposed targets
 
@@ -333,7 +333,7 @@ speech.cppは、余白（`prefix_padding_ms`）の2倍のあいだに次の発�
 
 > **追記**（2026-11-20、#531）：Windowsの経路を端から端まで測った結果と内訳は、[ボイスチェンジャーの低遅延化の調査と設計](rvc-low-latency-2026-11-20.md)にあります。ノートPC（RTX 3060 Ti）では、40 msのブロックの処理が間に合いませんでした。
 
-> **追記**（2026-11-20、#531）：ブロック長の既定は「自動」に変わりました。開始するときにworkerがGPUで1ブロックの時間を測り、間に合ういちばん短い長さ（40 ms以上）を選びます。「高度な設定」で選んだ長さは、自動より優先します（[データ形式と保存](../spec/data-and-persistence.md#直接音声の設定声の変換)）。
+> **追記**（2026-11-20、#531）：ブロック長の既定は「自動」に変わりました。開始するときにworkerがGPUで40 msブロックの時間を測り、40・60・80・100・120・160・200 msのうち測定時間の1.4倍が収まるいちばん短い長さを選び、どれも収まらないときは200 msを使います。「高度な設定」で選んだ長さは、自動より優先します（[データ形式と保存](../spec/data-and-persistence.md#直接音声の設定声の変換)）。
 
 ## 目標値の案
 

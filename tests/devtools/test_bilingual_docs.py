@@ -85,7 +85,7 @@ class FixtureTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.addCleanup(self.temp.cleanup)
         for name, value in (("EXEMPT", {}), ("ENGLISH_ONLY", {}), ("SHIFTED", set()), ("PAIRS", {}),
-                            ("PENDING_SKILLS", ()), ("JAPANESE_ONLY_SECTIONS", {})):
+                            ("SECTION_LINK_EXEMPT", {}), ("PENDING_SKILLS", ()), ("JAPANESE_ONLY_SECTIONS", {})):
             patcher = mock.patch.object(TOOL, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -288,6 +288,17 @@ class FixtureTests(unittest.TestCase):
         self.assertFinds("links to '../../site/ja/guide/install.mdx' under site/ja/")
         self.write("docs/internals/guide.md", GOOD.replace("はじめに。", "[対応環境](../../site/en/guide/support.md)を参照。"))
         self.assertFinds("links to '../../site/en/guide/support.md' under site/en/")
+
+    def test_inline_code_link_label_is_checked_and_multi_backtick_code_is_ignored(self):
+        self.write("docs/guide.md", GOOD.replace("Intro.", "See [`tool`](#1-始める)."))
+        self.assertFinds("docs/guide.md:5: the English version links to the Japanese heading '#1-始める'")
+        self.write("docs/guide.md", GOOD.replace("Intro.", "Example: ``a ` [start](#1-始める) ` b``."))
+        self.assertEqual(self.findings(), [])
+
+    def test_section_link_exempt_skips_accepted_adr_body(self):
+        self.write("docs/adr/adr-013-secret-store.md", GOOD.replace("Intro.", "See [start](#1-始める)."))
+        with mock.patch.object(TOOL, "SECTION_LINK_EXEMPT", {"docs/adr/adr-013-secret-store.md": "reason"}):
+            self.assertEqual(self.findings(), [])
 
     def test_main_exits_one_and_prints_the_findings(self):
         self.write("NOTES.md", "# Notes\n")

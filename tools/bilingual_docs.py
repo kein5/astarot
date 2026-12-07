@@ -87,6 +87,11 @@ SHIFTED_SUFFIX = "（日本語）"
 # GitHub shows README.md at the root, so its Japanese version is a file of its own.
 PAIRS = {"README.md": "docs/readmes/README.ja.md"}
 
+# Accepted ADRs whose bodies predate the cross-language link check and stay unedited per ADR policy.
+SECTION_LINK_EXEMPT = {
+    "docs/adr/adr-013-secret-store.md": "accepted ADR body kept unedited per ADR policy",
+}
+
 # Skills written in Japanese only while they wait for conversion. A converted skill that is still
 # listed fails the check, so that its line goes in the same pull request. #1367 converted every
 # skill there was on 2026-11-28.
@@ -109,6 +114,7 @@ LINK_TARGET = re.compile(r"\]\(([^)\s]+)\)")
 MARKDOWN_LINK = re.compile(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)\)")
 SECTION_NUMBER = re.compile(r"^(\d+(?:\.\d+)*\.?|[A-Z]\.|[A-Z]+-\d+)(?=\s)")
 CODE_SPAN = re.compile(r"`([^`]+)`")
+INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)")
 KANA = re.compile(r"[\u3040-\u30ff]")  # hiragana and katakana
 
 
@@ -289,7 +295,7 @@ def links(lines: list[str], start: int = 0, end: int | None = None) -> list[Link
                 raw = before
                 comment = True
                 break
-        scrubbed = CODE_SPAN.sub("", raw)
+        scrubbed = INLINE_CODE.sub("code", raw)
         matches = MARKDOWN_LINK.findall(scrubbed)
         if matches:
             all_targets = tuple(target for _, target in matches)
@@ -507,6 +513,7 @@ def check(root: Path) -> list[str]:
     files = markdown_files(root)
     present = set(files)
     listed = {**{path: "EXEMPT" for path in EXEMPT}, **{path: "SHIFTED" for path in SHIFTED},
+              **{path: "SECTION_LINK_EXEMPT" for path in SECTION_LINK_EXEMPT},
               **{path: "PENDING_SKILLS" for path in PENDING_SKILLS},
               **{path: "JAPANESE_ONLY_SECTIONS" for path in JAPANESE_ONLY_SECTIONS},
               **{path: "PAIRS" for path in (*PAIRS, *PAIRS.values())}}
@@ -529,6 +536,8 @@ def check(root: Path) -> list[str]:
             if item is not None:
                 layouts[item.path] = item
     for layout in layouts.values():
+        if layout.path in SECTION_LINK_EXEMPT:
+            continue
         check_section_links(root, layout, layouts, errors)
     return errors
 
