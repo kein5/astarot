@@ -575,6 +575,42 @@ test("Rust: Key::find checks the results of a match, not its patterns", () => {
     );
 });
 
+test("Rust: a literal that looks like a key is not one where it is only compared or matched", () => {
+    const { keys } = scanRust(`
+        fn keys(code: &str, kind: Kind, name: Option<&str>) {
+            Key::find(match code { "main.absent" => "main.title", _ => "voice.ok" });
+            Key::find(match code { "main.first" | "main.second" => "main.gone", _ => "voice.ok" });
+            let text = match name { Some("main.wrapped") => "main.nope", Some(["main.in", "main.list"]) => "voice.ok", _ => "voice.none" };
+            match kind { Kind::Named { code: "main.field" } => {} Kind::Other(other) if other == "main.guard" || known(other, "main.argument") => {} _ => {} }
+            if code == "main.equal" || "main.reversed" != code {}
+            while next() != "main.loop" {}
+            if let Some("main.letpattern") = name { use_key("main.inlet"); }
+            if lookup("main.called").is_some() {}
+            const CODES: [&str; 2] = ["main.title", "main.listed"];
+            let picked = "main.picked";
+            let closure = |_| "main.closure";
+            fn tail() -> &'static str { "main.tail" }
+            let later = match code { "main.before" => 1, _ => 2 }; let after = "main.after";
+        }
+    `);
+    assert.deepEqual(
+        keys.map((k) => `${k.line}: ${k.message}`),
+        [
+            '4: "main.gone" is not defined in the reference locale',
+            '5: "main.nope" is not defined in the reference locale',
+            '5: "voice.none" is not defined in the reference locale',
+            '6: "main.argument" is not defined in the reference locale',
+            '9: "main.inlet" is not defined in the reference locale',
+            '10: "main.called" is not defined in the reference locale',
+            '11: "main.listed" is not defined in the reference locale',
+            '12: "main.picked" is not defined in the reference locale',
+            '13: "main.closure" is not defined in the reference locale',
+            '14: "main.tail" is not defined in the reference locale',
+            '15: "main.after" is not defined in the reference locale',
+        ],
+    );
+});
+
 test("Rust: Key::find checks what a block gives, not what it sets on the way", () => {
     const { keys } = scanRust(`
         fn keys(flag: bool) {

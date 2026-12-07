@@ -515,6 +515,14 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
         if (frame?.close !== "}") return true;
         return frame.arms ? !frame.pattern : isTail(tokens, at);
     };
+    // Whether what comes here is a pattern: of a match arm up to its guard, or after `let` in the
+    // head of an if or a while, and inside the brackets of either.
+    const inPattern = () => {
+        const head = headHere();
+        if (head) return head.pattern;
+        const frame = stack.at(-1);
+        return frame?.arms ? frame.pattern : frame?.matched === true;
+    };
 
     for (let i = 0; i < tokens.length; i++) {
         const token = tokens[i];
@@ -548,9 +556,10 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
                 const strict =
                     (name === "find" && isPunct(tokens[i - 2], ":") && isIdent(tokens[i - 4], "Key")) ||
                     (name === null && value && stack.at(-1)?.strict === true);
-                stack.push({ close: ")", name, passes: value && (name === null || WRAPPERS.has(name)), strict });
+                const passes = value && (name === null || WRAPPERS.has(name));
+                stack.push({ close: ")", name, passes, strict, matched: inPattern() });
             } else if (token.value === "[") {
-                stack.push({ close: "]", name: null, passes: isValue(i) });
+                stack.push({ close: "]", name: null, passes: isValue(i), matched: inPattern() });
             } else if (token.value === "{") {
                 // The block of an if, a while or a match, unless the bracket is of a struct
                 // pattern after `let`.
@@ -558,6 +567,7 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
                 if (head) heads.pop();
                 // The branches of an if or a match pass their value on; a closure's body does not.
                 const passes = isValue(i) && !isPunct(before, "|");
+                const matched = inPattern();
                 stack.push({
                     close: "}",
                     name: null,
@@ -567,6 +577,7 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
                     arms: head?.match === true,
                     pattern: true,
                     armBody: isPunct(before, ">") && isPunct(tokens[i - 2], "="),
+                    matched,
                 });
             } else if (CLOSE.has(token.value)) {
                 if (stack.at(-1)?.close !== token.value) continue;
@@ -600,7 +611,10 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
             if (message) keys.push({ ...where, message });
             continue;
         }
-        if (KEY_LIKE.test(token.value) && !FILE_NAME.test(token.value)) {
+        // A literal that a condition compares with or a pattern matches names no key to look up:
+        // it only tells what the code is given. A list of names and what a branch gives are read.
+        const tested = headHere() !== null || inPattern() || isComparison(tokens, i);
+        if (!tested && KEY_LIKE.test(token.value) && !FILE_NAME.test(token.value)) {
             const namespace = token.value.slice(0, token.value.indexOf("."));
             if (index.namespaces.has(namespace)) {
                 // A string that only looks like a key may also name a group (a list of codes).
