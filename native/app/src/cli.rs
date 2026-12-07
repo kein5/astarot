@@ -64,7 +64,10 @@ mod tests {
     #[test]
     fn the_argument_is_the_one_the_installer_passes() {
         // src-tauri/nsis/template.nsi runs `"<binary>" --steamvr-unregister`.
-        let template = include_str!("../../../src-tauri/nsis/template.nsi");
+        // Read when the test runs, not built into it: the crate itself needs no file of the
+        // Tauri shell.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/nsis/template.nsi");
+        let template = std::fs::read_to_string(path).expect("the installer's template");
         assert!(template.contains(&format!(".exe\" {STEAMVR_UNREGISTER}'")));
     }
 }
