@@ -216,7 +216,6 @@ fn settings_screen_reads_and_renders_real_persisted_values_including_narrow_layo
         .write(keys::FONT_FAMILY, "BIZ UDGothic".to_string())
         .expect("font");
     config.write(keys::UI_SCALING, 115).expect("scaling");
-    config.write(keys::TTS_OUTPUT_VOLUME, 200).expect("volume");
     config.write(keys::ENABLE_FOREGROUND, true).expect("foreground");
     config
         .write(keys::AUTO_CLEAR_MESSAGE_BOX, false)
@@ -231,7 +230,6 @@ fn settings_screen_reads_and_renders_real_persisted_values_including_narrow_layo
     let snap = app.snapshot();
     assert_eq!(snap.font_family, "BIZ UDGothic");
     assert_eq!(snap.ui_scaling, 115);
-    assert_eq!(snap.tts_output_volume, 200);
     assert!(snap.foreground);
     assert!(!snap.auto_clear_message_box);
 
@@ -717,6 +715,37 @@ fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_f
     config.close();
 }
 
+/// The read-aloud volume is no setting of a settings page (`docs/spec/data-and-persistence.md`,
+/// "No settings page shows them"): the VR UI's route window changes it. The screen neither shows
+/// it nor touches the saved value.
+#[test]
+fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    config.write(keys::TTS_OUTPUT_VOLUME, 200).expect("volume");
+    let font_config = FontConfig::default();
+    let font_set = font_config.to_cpui_font_set();
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+
+    // Tall enough for every group to be laid out.
+    let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+    let _ = ctx.frame(&mut target, &mut app);
+
+    let nodes = ctx.accessibility().nodes;
+    let said = |needle: &str| {
+        nodes.iter().any(|(_, n)| {
+            [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains(needle))
+        })
+    };
+    assert!(said("UI スケーリング"), "the display group is drawn");
+    assert!(!said("読み上げの音量"));
+    assert_eq!(config.read(keys::TTS_OUTPUT_VOLUME), 200);
+}
+
 #[test]
 fn settings_screen_moves_inline_descriptions_to_tooltips() {
     use cpui::accesskit::Role;
@@ -751,7 +780,6 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
         "選択中デバイスが対応する計算精度（SELECTED_TRANSLATION_COMPUTE_TYPE）",
         "日本語優先フォント（FONT_FAMILY）",
         "文字と余白の倍率（UI_SCALING: 40〜200%）",
-        "3 段階（TTS_OUTPUT_VOLUME: 50 / 100 / 200%）",
     ];
     let nodes = ctx.accessibility().nodes;
     for desc in hidden_descriptions {
