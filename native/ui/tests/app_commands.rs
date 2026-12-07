@@ -142,13 +142,20 @@ fn where_no_host_hides_the_window_it_closes_to_the_tray_and_the_tray_opens_it_ag
     assert!(app.close_requested(Window::MAIN), "the window closes");
     assert!(app.closed_to_tray(), "and the app stays, in the tray");
 
-    // The tray's Open, a second launch and the settings item all open it again, once.
+    // The tray's Open, a second launch and the settings item all open it again.
     assert_eq!(app.apply_command(AppCommand::ShowMainWindow), CommandEffect::ReopenMainWindow);
+    // Until the window is seen open, the app still counts as closed to the tray: a window
+    // that could not be made leaves the tray able to ask again, and the app running.
+    assert!(app.closed_to_tray());
+    assert_eq!(app.apply_command(AppCommand::OpenSettings), CommandEffect::ReopenMainWindow, "asked again");
+    // The window is there.
+    app.main_window_is_open();
     assert!(!app.closed_to_tray());
     assert_eq!(app.apply_command(AppCommand::OpenSettings), CommandEffect::FocusMainWindow, "open now: raised");
 
     // Closed to the tray again, Quit ends the app.
     assert!(app.close_requested(Window::MAIN));
+    assert!(app.closed_to_tray());
     assert_eq!(app.apply_command(AppCommand::Quit), CommandEffect::Quit);
     config.close();
 }

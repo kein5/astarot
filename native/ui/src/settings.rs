@@ -360,6 +360,13 @@ impl SettingsApp {
         self.closed_to_tray
     }
 
+    /// The main window is open: it is no longer closed to the tray. Told by the app's turn
+    /// between frames when it sees the window. Not told from a frame: the frame that closes the
+    /// window to the tray may be laid out once more before the window goes.
+    pub fn main_window_is_open(&mut self) {
+        self.closed_to_tray = false;
+    }
+
     /// Whether closing the window keeps the app running in the tray: only where a tray icon is
     /// shown. Elsewhere closing quits.
     pub fn close_hides_to_tray(&self) -> bool {
@@ -1302,6 +1309,8 @@ impl App for SettingsApp {
                 return true;
             }
         }
+        // Closing for good: nothing stays in the tray.
+        self.closed_to_tray = false;
         self.shutdown_on_exit();
         true
     }
@@ -1314,9 +1323,9 @@ impl App for SettingsApp {
             let waker = app.waker();
             self.platform.commands.set_waker(Arc::new(move || waker.wake()));
         }
-        // Whether this turn asked for the main window to open again. It is not open yet when
-        // the turn ends, and the app must not take that for its last window having closed.
-        let mut reopening = false;
+        if app.windows().contains(&Window::MAIN) {
+            self.main_window_is_open();
+        }
         for command in self.platform.commands.drain() {
             match self.apply_command(command) {
                 CommandEffect::None => {}
@@ -1324,7 +1333,6 @@ impl App for SettingsApp {
                 CommandEffect::ReopenMainWindow => {
                     if let Some(options) = &self.main_window_options {
                         app.open_window(Window::MAIN, options.clone());
-                        reopening = true;
                     }
                 }
                 CommandEffect::Quit => {
@@ -1333,8 +1341,10 @@ impl App for SettingsApp {
                 }
             }
         }
-        // A window closed to the tray leaves no window open and the app running.
-        if app.windows().is_empty() && !self.closed_to_tray && !reopening {
+        // A window closed to the tray leaves no window open and the app running. That holds
+        // until the window is seen open again: a window asked for is not open yet when this
+        // turn ends, and one that could not be made leaves the tray able to ask again.
+        if app.windows().is_empty() && !self.closed_to_tray {
             app.quit();
         }
     }
@@ -1359,7 +1369,8 @@ impl SettingsApp {
         match command {
             // The settings live in this window until they get one of their own.
             AppCommand::ShowMainWindow | AppCommand::OpenSettings => {
-                if std::mem::take(&mut self.closed_to_tray) {
+                if self.closed_to_tray {
+                    // Still closed until the window is seen open ([`Self::main_window_is_open`]).
                     return CommandEffect::ReopenMainWindow;
                 }
                 if self.platform.chrome.show_window() {
