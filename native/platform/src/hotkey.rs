@@ -102,6 +102,7 @@ pub enum ChordKey {
     End,
     PageUp,
     PageDown,
+    Pause,
     ArrowUp,
     ArrowDown,
     ArrowLeft,
@@ -133,7 +134,7 @@ const SYMBOL_KEYS: [char; 11] = ['`', '-', '=', '[', ']', '\\', ';', '\'', ',', 
 impl Chord {
     /// Reads the key names the settings store for a hotkey (`HOTKEYS`): the modifiers `Ctrl`,
     /// `Shift`, `Alt`, `Super` (or `Meta`) in any order, and exactly one other key, named as the
-    /// settings screen records it (`Q`, `1`, `/`, `Space`, `Enter`, `ArrowUp`, `F5`).
+    /// settings screen records it (`Q`, `1`, `/`, `Space`, `Enter`, `ArrowUp`, `Pause`, `F5`).
     pub fn from_keys<S: AsRef<str>>(keys: &[S]) -> Result<Self, HotkeyError> {
         let invalid = || HotkeyError::InvalidAccelerator(keys.iter().map(AsRef::as_ref).collect::<Vec<_>>().join("+"));
         let shift = keys.iter().any(|name| name.as_ref() == "Shift");
@@ -187,6 +188,7 @@ impl Chord {
             ChordKey::End => "End".to_owned(),
             ChordKey::PageUp => "PageUp".to_owned(),
             ChordKey::PageDown => "PageDown".to_owned(),
+            ChordKey::Pause => "Pause".to_owned(),
             ChordKey::ArrowUp => "ArrowUp".to_owned(),
             ChordKey::ArrowDown => "ArrowDown".to_owned(),
             ChordKey::ArrowLeft => "ArrowLeft".to_owned(),
@@ -221,6 +223,7 @@ impl Chord {
             "End" => ChordKey::End,
             "PageUp" => ChordKey::PageUp,
             "PageDown" => ChordKey::PageDown,
+            "Pause" => ChordKey::Pause,
             "ArrowUp" => ChordKey::ArrowUp,
             "ArrowDown" => ChordKey::ArrowDown,
             "ArrowLeft" => ChordKey::ArrowLeft,
@@ -262,6 +265,7 @@ mod tests {
             ("Enter", ChordKey::Enter),
             ("ArrowLeft", ChordKey::ArrowLeft),
             ("PageDown", ChordKey::PageDown),
+            ("Pause", ChordKey::Pause),
             ("F1", ChordKey::Function(1)),
             ("F24", ChordKey::Function(24)),
             ("/", ChordKey::Char('/')),
@@ -280,7 +284,7 @@ mod tests {
     #[test]
     fn a_chord_written_as_an_accelerator_reads_back_as_itself() {
         // Also the forms older settings stored: a space for Space, and what Shift typed.
-        for keys in [&["Ctrl", " "][..], &["Ctrl", "Shift", "+"], &["Super", "Alt", "F7"], &["q"], &["Ctrl", "Shift", "?"], &["Alt", "ArrowUp"]] {
+        for keys in [&["Ctrl", " "][..], &["Ctrl", "Shift", "+"], &["Super", "Alt", "F7"], &["q"], &["Ctrl", "Shift", "?"], &["Alt", "ArrowUp"], &["Alt", "Pause"]] {
             let chord = Chord::from_keys(keys).unwrap();
             assert_eq!(Chord::parse(&chord.accelerator()), Ok(chord), "{keys:?} as {}", chord.accelerator());
         }
