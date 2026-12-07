@@ -34,8 +34,8 @@ sequenceDiagram
 ```
 
 - When the core writes a line other than a warning to stderr, the UI shows a persistent notification.
-- `/run/enable_ai_models` is false only when the translation engine of the selected tab is CTranslate2 and its built-in model is missing. The UI shows no notification in that case. While the conversation is empty, the conversation area shows what is missing, together with a way to set it up ([Initialization, offline use and missing capabilities](cross-cutting.md#初期化中オフライン能力の不足)).
-- For the branches on a failed spawn and on failed initialization items, and for how remounts and manual retries are handled, see [Startup and initialization](ipc-protocol.md#起動と初期化).
+- `/run/enable_ai_models` is false only when the translation engine of the selected tab is CTranslate2 and its built-in model is missing. The UI shows no notification in that case. While the conversation is empty, the conversation area shows what is missing, together with a way to set it up ([Initialization, offline use and missing capabilities](cross-cutting.md#initialization-offline-use-and-missing-capabilities)).
+- For the branches on a failed spawn and on failed initialization items, and for how remounts and manual retries are handled, see [Startup and initialization](ipc-protocol.md#startup-and-initialization).
 
 ## Changing a setting
 
@@ -119,7 +119,7 @@ sequenceDiagram
   UI->>UI: Replace the row with one that has the translations
 ```
 
-Fixing the settings, skipping stale OSC sends and handling output exceptions follow [Accepting and outputting messages](cross-cutting.md#メッセージの受付と出力). An exception in an output is reported when it happens, and the remaining processing continues.
+Fixing the settings, skipping stale OSC sends and handling output exceptions follow [Accepting and outputting messages](cross-cutting.md#accepting-and-outputting-messages). An exception in an output is reported when it happens, and the remaining processing continues.
 
 For the row's state when sending fails, see [the data format of conversation messages](data-and-persistence.md).
 
@@ -217,9 +217,9 @@ sequenceDiagram
   end
 ```
 
-Translation keys (such as `/set/data/groq_auth_key`) follow the same flow, with the error code `AUTH_…`. Preparing and applying, concurrent changes and failures of the OpenAI-compatible URL follow [Changing API keys](cross-cutting.md#apiキーの変更).
+Translation keys (such as `/set/data/groq_auth_key`) follow the same flow, with the error code `AUTH_…`. Preparing and applying, concurrent changes and failures of the OpenAI-compatible URL follow [Changing API keys](cross-cutting.md#changing-api-keys).
 
-Starting and stopping classic transcription and the volume meter, Auto selection and switching devices follow [Choosing and identifying audio devices](data-and-persistence.md#音声デバイスの選択と識別). On a device switch, the capture device that was opened is reported first, then the names before and after the change. Recording errors are detected without waiting for transcription processing, and the end is reported even when only the meter is running.
+Starting and stopping classic transcription and the volume meter, Auto selection and switching devices follow [Choosing and identifying audio devices](data-and-persistence.md#audio-device-selection-and-identification). On a device switch, the capture device that was opened is reported first, then the names before and after the change. Recording errors are detected without waiting for transcription processing, and the end is reported even when only the meter is running.
 
 ---
 

@@ -144,7 +144,7 @@ Linuxの「マイク入力」と「聞き取り」は、エンジンの選択に
 0.2以前の版が取得したWhisperのモデルはもう使いません。アプリは0.6.0からこのモデルの容量を数えたり消したりしません。空き容量を増やしたいときは、データのフォルダー（[インストール](../guide/install)の「設定とデータの場所」）の中の`weights`にある`whisper`フォルダーを消してください。
 
 ::: details 確かめた範囲
-話した人を見分ける機能は、Windows 11で、読み上げの音声で作った2〜6人の会話を使って確かめました。実際の人の声では確かめていません。結果は開発者向けの[記録](https://github.com/kein5/astarot/blob/develop/docs/records/speaker-diarization-2026-11-13.md)にあります。
+話した人を見分ける機能は、Windows 11で、読み上げの音声で作った2〜6人の会話を使って確かめました。実際の人の声では確かめていません。結果は開発者向けの[記録](https://github.com/kein5/astarot/blob/main/docs/records/speaker-diarization-2026-11-13.md)にあります。
 :::
 
 症状に合う対処は[困ったとき](../guide/troubleshooting)をご覧ください。

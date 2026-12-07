@@ -94,7 +94,7 @@ The stage was implemented with the recommended option (llama.cpp, (a) GitHub Rel
 | 3-4 | Implemented | `translategemma` in `native/translation` builds the template text and sends it to `/completion` |
 | 3-5 | Partly | `llamacpp` was added to the translation catalog's inference-engine group, and users can add their own GGUF file. The file path goes in the entry's `file` (`translation_catalog.json` is version 2 while such an entry exists). The built-in TranslateGemma entry is not listed until the (A) conversion is published (decision 3) |
 | 3-6 | Partly | Load time, memory and VRAM, time per utterance and translation quality were measured on one Windows PC ("Measurements for 3-6" below). Measurements alongside VRChat, speech recognition and TTS, and on Linux, are not done yet |
-| 3-7 | Partly | Recorded in `NOTICE.md`, the license register, [model downloads](../internals/model-downloads.md#翻訳のカタログ413) and the spec. The manual is not done yet |
+| 3-7 | Partly | Recorded in `NOTICE.md`, the license register, [model downloads](../internals/model-downloads.md#translation-catalog-413) and the spec. The manual is not done yet |
 
 ### Measurements for 3-6 (2026-11-19, Windows)
 

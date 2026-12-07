@@ -18,7 +18,7 @@ evidence:
 Status: Accepted (2026-11-18). Decides to move the storage of the keys to the OS credential store. The work is done in Issue #575, and the decisions in section 9 and what was implemented were added in section 10.
 Date: 2026-11-18
 Decision owners: The repository maintainers
-Related: Issue #575, Issue #517, PR #384, items 35 and 37 in the list of decisions needed in [Core integration](../internals/core-integration.md), [Data and persistence](../spec/data-and-persistence.md#apiキーの保存先), [Cross-cutting behavior](../spec/cross-cutting.md), [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [Names and identifiers](../internals/project-rename.md), `native/core/src/config/secrets.rs`, `NOTICE.md`
+Related: Issue #575, Issue #517, PR #384, items 35 and 37 in the list of decisions needed in [Core integration](../internals/core-integration.md), [Data and persistence](../spec/data-and-persistence.md#where-api-keys-are-stored), [Cross-cutting behavior](../spec/cross-cutting.md), [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [Names and identifiers](../internals/project-rename.md), `native/core/src/config/secrets.rs`, `NOTICE.md`
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT (ADR-011), and identifiers such as the storage locations and the app ID remain VRCT-VOX.
 

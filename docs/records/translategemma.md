@@ -10,7 +10,7 @@ This document compares the paths for using TranslateGemma for translation in the
 
 ## Purpose
 
-Add TranslateGemma, Google's LLM for translation, to the translation catalog with notes (#412). The catalog's framework came in with #413 ([model downloads](../internals/model-downloads.md#翻訳のカタログ413)). This is handled separately from adding NLLB-200 and MADLAD-400 (#411).
+Add TranslateGemma, Google's LLM for translation, to the translation catalog with notes (#412). The catalog's framework came in with #413 ([model downloads](../internals/model-downloads.md#translation-catalog-413)). This is handled separately from adding NLLB-200 and MADLAD-400 (#411).
 
 ## Facts
 
@@ -81,7 +81,7 @@ The official `chat_template.jinja` specifies the following.
 - The translation catalog's inference-engine group accepts only `onnx` as `runtime`, and its API group accepts only `openai_compatible` as `protocol` (`native/ops/src/downloads/translation_catalog.rs`).
 - Model downloads only fetch over HTTPS from fixed Hugging Face hosts and attach no user credentials (top of `native/ops/src/downloads/transport.rs`). The catalog's `Model` has no field that marks a gate.
 - LLM translation (OpenAI, OpenAI-compatible, LM Studio, Ollama and others) sends the translation instructions in the system role and the source text in the user role (`native/translation/src/providers/chat.rs`, `ollama.rs`). The instructions contain the list of supported language names, the English names of the source and target languages (such as `Japanese`) and the last 5 messages as conversation context (`prompt.rs`). Generation settings such as temperature are not sent (Ollama gets an empty `options`).
-- API keys are kept in the OS credential store ([ADR-013](../adr/adr-013-secret-store.md), [where API keys are stored](../spec/data-and-persistence.md#apiキーの保存先)).
+- API keys are kept in the OS credential store ([ADR-013](../adr/adr-013-secret-store.md), [where API keys are stored](../spec/data-and-persistence.md#where-api-keys-are-stored)).
 
 ## Comparing execution paths
 

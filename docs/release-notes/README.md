@@ -158,4 +158,4 @@ In ASTAROT 0.7.0, (the biggest change). (What users can do with it.)
 
 ## リリースの下書きとの関係
 
-「Release: verified draft」が作る下書きの本文は、`tools/changelog.py` の骨組み（Highlights、Breaking Changes、Upgrade Notes、Known Issues と変更の一覧）です。コメントの中に、リリースの下書きの確認事項の英語の部分も入ります。公開する前に、本文をこの書式のノートのファイル全体に差し替えます。手順は [CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases) と [配布候補とリリース下書き](../internals/release-candidates.md) にあります。
+「Release: verified draft」が作る下書きの本文は、`tools/changelog.py` の骨組み（Highlights、Breaking Changes、Upgrade Notes、Known Issues と変更の一覧）です。コメントの中に、リリースの下書きの確認事項の英語の部分も入ります。公開する前に、本文をこの書式のノートのファイル全体に差し替えます。手順は [CONTRIBUTING.md](../../CONTRIBUTING.md#変更履歴とリリース) と [配布候補とリリース下書き](../internals/release-candidates.md) にあります。

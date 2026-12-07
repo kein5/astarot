@@ -13,7 +13,7 @@ The Python backend, its Python environment (`.venv_linux`, `mise run setup:app`)
 
 ### Development environment
 
-The versions of Python, uv and Rust are pinned in `mise.toml` ([development guide](../development.md#用意するツール)).
+The versions of Python, uv and Rust are pinned in `mise.toml` ([development guide](../development.md#tools-to-install)).
 
 ```sh
 mise install
@@ -21,7 +21,7 @@ mise run setup:headless   # dependencies for tests without models (build/dev/hea
 mise run setup:resources  # src-tauri/bin/_internal, read by tauri dev and cargo check
 ```
 
-For `setup:resources`, see the [development guide](../development.md#tauriが読む資源を用意する).
+For `setup:resources`, see the [development guide](../development.md#preparing-the-resources-that-tauri-reads).
 
 ### Prepare the bundled server and the audio helpers
 
@@ -101,7 +101,7 @@ Voice models are separate. Download them from the download field on the RVC sett
 
 What was confirmed is the download on the PC above, and starting the RVC and Seed-VC workers with the downloaded runtimes to convert synthesized speech. Audio quality, other distributions and downloading from the released app (AppImage) have not been checked.
 
-To prepare it by hand, RVC uses the `lib/` and `assets/` layout (the same as in the [Windows steps](local-setup-windows.md#手動で用意する場合); the `.so` names follow `ort` and `nvidia_libraries` in `native/voice-conversion/src/runtime.rs`, which `rvc_runtime` combines). Seed-VC up to 0.4 followed the steps in the [Seed-VC README](https://github.com/kein5/astarot/blob/v0.5.2/integrations/seed_vc/README.md). The earlier PyTorch-based RVC runtime can no longer be used.
+To prepare it by hand, RVC uses the `lib/` and `assets/` layout (the same as in the [Windows steps](local-setup-windows.md#preparing-it-by-hand); the `.so` names follow `ort` and `nvidia_libraries` in `native/voice-conversion/src/runtime.rs`, which `rvc_runtime` combines). Seed-VC up to 0.4 followed the steps in the [Seed-VC README](https://github.com/kein5/astarot/blob/v0.5.2/integrations/seed_vc/README.md). The earlier PyTorch-based RVC runtime can no longer be used.
 
 ## Temporary virtual microphone
 

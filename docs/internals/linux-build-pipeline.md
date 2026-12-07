@@ -117,7 +117,7 @@ build/linux/artifacts/ASTAROT-<version>-linux-x64-release.manifest.json
 ```
 
 The files were named `VRCT-VOX-<version>-…` up to 0.6.x. The release candidate adds a copy of
-each file under that name for the releases of 0.7.x ([old-name copies](release-candidates.md#旧名の写し)).
+each file under that name for the releases of 0.7.x ([old-name copies](release-candidates.md#copies-under-the-old-names)).
 
 Until 0.4 the names carried the engine build (`linux-x64-vulkan`, `linux-x64-cpu`). Since 0.5.0
 `build-manifest.json` records `"variant": "linux-x64"` and both builds in `speech_builds`.
@@ -145,7 +145,7 @@ require newer glibc than the Ubuntu CI build; consult its manifest.
 Packaged Linux settings/logs go to `$XDG_CONFIG_HOME/astarot` (default `~/.config/astarot`), and
 weights and other writable data to `$XDG_DATA_HOME/astarot` (default `~/.local/share/astarot`).
 Up to 0.5.x both were named `vrct-vox`; the first start of 0.6.0 moves them and leaves links with
-the old names ([the move](../spec/data-and-persistence.md#linuxの保存先の移動)). The app keeps no
+the old names ([the move](../spec/data-and-persistence.md#moving-the-storage-folders-on-linux)). The app keeps no
 cache directory. `ASTAROT_CONFIG_DIR` and `ASTAROT_DATA_DIR` (or `VRCT_CONFIG_DIR` and
 `VRCT_DATA_DIR`) override those directories, and a directory named that way is never moved.
 Since 0.5.0 the Rust core does not read `HF_HOME` (models are stored under the settings and data directories above; [Data and persistence](../spec/data-and-persistence.md)). Existing development/Windows paths are unchanged.
@@ -174,7 +174,7 @@ change. For GUI tests also set
 The shared `NativeWebDriver` launcher passes `VRCT_CONFIG_DIR` explicitly, defaulting
 to its existing `$XDG_CONFIG_HOME/vrct-vox` location and preserving caller overrides.
 This lets release-build tests run beside the installed app: debug builds and launches
-with `VRCT_CONFIG_DIR` set bypass the [single-instance guard](../spec/ipc-protocol.md#起動と初期化).
+with `VRCT_CONFIG_DIR` set bypass the [single-instance guard](../spec/ipc-protocol.md#startup-and-initialization).
 For manual tests with isolated `XDG_*` directories, also pass `VRCT_CONFIG_DIR`
 pointing to that same config directory; changing `XDG_*` alone does not bypass the guard.
 To test duplicate-launch prevention itself, leave `VRCT_CONFIG_DIR` unset and use
@@ -310,5 +310,5 @@ ASTAROT_TEST_LINUX_ARCHIVE=/absolute/path/candidate.tar.gz \
 
 ## 一次資料
 
-- AppImageの中では、GUIのプロセスは同梱したライブラリのパス（`LD_LIBRARY_PATH`）とGTKの設定で動きます。起動スクリプトはホストの値を`ASTAROT_APPIMAGE_HOST_*`に残し、アプリが起動するプログラムではその値が元に戻ります（`astarot_app_identity::appimage`）。[AppImage](appimage.md#run)を参照してください。
+- AppImageの中では、GUIのプロセスは同梱したライブラリのパス（`LD_LIBRARY_PATH`）とGTKの設定で動きます。起動スクリプトはホストの値を`ASTAROT_APPIMAGE_HOST_*`に残し、アプリが起動するプログラムではその値が元に戻ります（`astarot_app_identity::appimage`）。[AppImage](appimage.md#実行)を参照してください。
 - [TauriのLinuxの前提条件](https://v2.tauri.app/start/prerequisites/#linux)は、ネイティブのWebKitGTKのビルドの境界を定めています。[公式のWebDriverのCI](https://v2.tauri.app/develop/tests/webdriver/ci/)はLinuxで仮想の画面を使います。

@@ -64,9 +64,9 @@ The choice left open for 20 ms blocks was decided as follows (2026-11-28, #928, 
 
 ## Measured PCs
 
-- Laptop: Intel Core i7-1255U, 32 GB of memory, Windows 11 Home Insider Preview (build 26320), NVIDIA GeForce RTX 3060 Ti 8 GB (Thunderbolt external enclosure, PCIe x4), driver 617.42. ONNX Runtime is 1.31.0 for CUDA and 1.24.4 for DirectML. The details of the environment are the same as in [Comparison of execution providers for RVC inference](rvc-execution-providers-2026-11-20.md#計測した環境).
+- Laptop: Intel Core i7-1255U, 32 GB of memory, Windows 11 Home Insider Preview (build 26320), NVIDIA GeForce RTX 3060 Ti 8 GB (Thunderbolt external enclosure, PCIe x4), driver 617.42. ONNX Runtime is 1.31.0 for CUDA and 1.24.4 for DirectML. The details of the environment are the same as in [Comparison of execution providers for RVC inference](rvc-execution-providers-2026-11-20.md#measurement-environment).
 - Model: Saisho Utane from the catalog (RVC v2, 48 kHz). No index is used.
-- The desktop PC values are taken from [Measurement results on the desktop PC](rvc-execution-providers-2026-11-20.md#デスクトップ-pc-での計測の結果2026-11-20linuxrtx-4080-supercuda) in the same record (Linux, RTX 4080 SUPER, CUDA).
+- The desktop PC values are taken from [Measurement results on the desktop PC](rvc-execution-providers-2026-11-20.md#measurement-results-on-the-desktop-pc-2026-11-20-linux-rtx-4080-super-cuda) in the same record (Linux, RTX 4080 SUPER, CUDA).
 
 ## The path and the breakdown of the delay
 
@@ -167,7 +167,7 @@ With the same method as `tools/rvc_worker_bench.py --gpu-clocks`, we sent blocks
 | 200 ms | 85.1 / 133.2 ms | 52.6 / 62.9 ms | 0 / 190 | P3 and P5, 1,140 MHz (lowest 675 MHz) |
 
 - When 20 ms and 40 ms blocks are sent at the send interval, the answers fall further and further behind, and the round trip includes the time spent in the queue. It is not the processing time itself.
-- Sent back to back, one packet took 48 to 58 ms with CUDA and 38 to 53 ms with DirectML, across the whole range from 20 ms to 200 ms. This is because feature extraction (HuBERT) reads the whole window, including 2 seconds of context, every time (the same trend as the rvc-stream measurement in [Audio pipeline latency](pipeline-latency-2026-11-18.md#声の変換rvc531)).
+- Sent back to back, one packet took 48 to 58 ms with CUDA and 38 to 53 ms with DirectML, across the whole range from 20 ms to 200 ms. This is because feature extraction (HuBERT) reads the whole window, including 2 seconds of context, every time (the same trend as the rvc-stream measurement in [Audio pipeline latency](pipeline-latency-2026-11-18.md#voice-conversion-rvc-531)).
 - The shortest block that keeps up on this PC is 80 ms with CUDA and 60 ms with DirectML. With DirectML at 60 ms, 4 of the 190 went over the block length.
 - The longer the GPU rests, the lower its clock goes. With DirectML, the clock starts to drop from 60 ms, and at 120 ms the p50 at the send interval was 25 ms longer than back to back.
 - With CUDA on the desktop PC (RTX 4080 SUPER), one packet takes 11 to 15 ms to process. The p95 of the round trip is 18.1 to 20.1 ms at 40 ms and 45.1 to 46.6 ms at 80 ms, and at 80 ms the clock had dropped to P3 to P5. On the desktop PC, 20 ms was not measured at the send interval.
@@ -217,7 +217,7 @@ The difference measured on the Steam Streaming devices was 6 to 18 ms. On device
 
 ### Room for keeping the processing on the GPU
 
-With DirectML at 80 ms on the laptop, the times of the three graphs (HuBERT, RMVPE, the synthesizer) added up to 35.8 ms (the sum of the p50 values in [Graph-only comparison](rvc-execution-providers-2026-11-20.md#グラフだけの比較)). One packet in the worker takes 46.7 ms back to back, so about 11 ms is spent outside the graphs. Outside the graphs, the worker does sample-rate conversion, feature interpolation, the crossfade, reading and writing the pipe, and copies between the CPU and the GPU. About 1 MB is copied per block, so we estimated the copy at under 1 ms even on PCIe 3.0 x4 (an estimate by calculation, with no profile taken). We think keeping the data on the GPU with IO binding would save a few ms at most. Profiling the CPU work outside the graphs first looks like the better step.
+With DirectML at 80 ms on the laptop, the times of the three graphs (HuBERT, RMVPE, the synthesizer) added up to 35.8 ms (the sum of the p50 values in [Graph-only comparison](rvc-execution-providers-2026-11-20.md#graph-only-comparison)). One packet in the worker takes 46.7 ms back to back, so about 11 ms is spent outside the graphs. Outside the graphs, the worker does sample-rate conversion, feature interpolation, the crossfade, reading and writing the pipe, and copies between the CPU and the GPU. About 1 MB is copied per block, so we estimated the copy at under 1 ms even on PCIe 3.0 x4 (an estimate by calculation, with no profile taken). We think keeping the data on the GPU with IO binding would save a few ms at most. Profiling the CPU work outside the graphs first looks like the better step.
 
 ### Crossfade
 

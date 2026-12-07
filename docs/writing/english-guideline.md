@@ -41,7 +41,7 @@ The document-specific rules in force today:
 | `CONTRIBUTING.md`, "Commit messages" | Form of commit messages: type, scope, imperative summary in lower case, footers |
 | `CONTRIBUTING.md`, "Changelog and releases", and [the release notes format](../release-notes/README.md) | Structure of the changelog and release notes, including the emoji at the start of release note headings |
 | [`DESIGN.md`](../../DESIGN.md), "The user guide (site/)" | Layout of the user guide |
-| [Spec update rules](../spec/README.md#更新の決まり) | How files in `docs/spec/` are split and written |
+| [Spec update rules](../spec/README.md#update-rules) | How files in `docs/spec/` are split and written |
 | `CONTRIBUTING.md` and the i18n quality gate (#515) | UI string keys, matching English and Japanese, placeholder checks |
 | `AGENTS.md`, "検証と完了の報告" | What a report has to contain |
 
@@ -291,7 +291,7 @@ Layout follows `DESIGN.md`, "The user guide (site/)". The text follows this sect
 
 ## Checklist
 
-When you finish, revise with humanizer, then check these points. The writing gate (`tools/writing_gate/check.mjs`, see [the development guide](../development.md#文章の検査docswriting)) checks the rules a pattern can catch: some of the habits, spelling, quotes, dashes and terms. The rest, such as putting the point first, the argument and keeping the meaning when you revise, stays with you.
+When you finish, revise with humanizer, then check these points. The writing gate (`tools/writing_gate/check.mjs`, see [the development guide](../development.md#checking-prose-docswriting)) checks the rules a pattern can catch: some of the habits, spelling, quotes, dashes and terms. The rest, such as putting the point first, the argument and keeping the meaning when you revise, stays with you.
 
 1. The point comes first, and each sentence carries one idea.
 2. Each paragraph opens with its topic. Different things are not called the same, causes come with how they work, and claims stay within the examples.

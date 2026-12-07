@@ -28,6 +28,9 @@ A bilingual file takes this form (the docs skill, section 3):
   one to one, in the same order: the same level, the same section number when the English
   heading starts with one (1., 3.1, D., P-01), the same inline code and the same emoji. The
   English headings contain no kana;
+- links in one language's section that point to a heading of the other language's section in a
+  bilingual document (apart from the link to the Japanese version) or to the other language's
+  user-guide directory under site/ (unless both language pages are linked together);
 - for a converted skill, a description in its front matter that does not start in Japanese,
   stays within the 1,024 characters of the Agent Skills format and, when it is not quoted,
   holds no ": " or " #" (YAML would read them as syntax).
@@ -103,6 +106,7 @@ SKIPPED_DIRS = {".git", "node_modules", "target", "dist", "build", ".venv"}
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
 LINK_TARGET = re.compile(r"\]\(([^)\s]+)\)")
+MARKDOWN_LINK = re.compile(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)\)")
 SECTION_NUMBER = re.compile(r"^(\d+(?:\.\d+)*\.?|[A-Z]\.|[A-Z]+-\d+)(?=\s)")
 CODE_SPAN = re.compile(r"`([^`]+)`")
 KANA = re.compile(r"[\u3040-\u30ff]")  # hiragana and katakana
@@ -112,6 +116,23 @@ class Heading(NamedTuple):
     line: int  # 1-based
     level: int
     text: str
+
+
+class Link(NamedTuple):
+    line: int  # 1-based
+    label: str
+    target: str
+    line_targets: tuple[str, ...]
+
+
+class DocLayout(NamedTuple):
+    path: str
+    english_lines: tuple[int, int]  # 0-based [start, end)
+    japanese_lines: tuple[int, int]  # 0-based [start, end)
+    english_anchors: frozenset[str]
+    japanese_anchors: frozenset[str]
+    japanese_title_anchor: str | None
+    switcher_end: int  # 1-based inclusive line limit for top switcher link
 
 
 def anchor(text: str) -> str:
@@ -238,7 +259,65 @@ def split_japanese(path: str, hs: list[Heading]) -> tuple[Heading | None, int]:
     return (titles[0] if titles else None), 0
 
 
-def check_file(root: Path, path: str, errors: list[str]) -> None:
+def links(lines: list[str], start: int = 0, end: int | None = None) -> list[Link]:
+    """Markdown links outside code fences, inline code and HTML comments in lines[start:end]."""
+    found: list[Link] = []
+    stop = len(lines) if end is None else min(end, len(lines))
+    fence = ""
+    comment = False
+    for index in range(start, stop):
+        raw = lines[index]
+        if fence:
+            stripped = raw.strip()
+            if stripped.startswith(fence) and not stripped.strip(fence[0]):
+                fence = ""
+            continue
+        if comment:
+            if "-->" not in raw:
+                continue
+            raw = raw.split("-->", 1)[1]
+            comment = False
+        match = FENCE.match(raw)
+        if match:
+            fence = match.group(1)
+            continue
+        while "<!--" in raw:
+            before, after = raw.split("<!--", 1)
+            if "-->" in after:
+                raw = before + after.split("-->", 1)[1]
+            else:
+                raw = before
+                comment = True
+                break
+        scrubbed = CODE_SPAN.sub("", raw)
+        matches = MARKDOWN_LINK.findall(scrubbed)
+        if matches:
+            all_targets = tuple(target for _, target in matches)
+            for label, target in matches:
+                found.append(Link(index + 1, label.strip(), target, all_targets))
+    return found
+
+
+def resolve_repo_target(source_path: str, file_part: str) -> str | None:
+    """Normalize a relative or root-anchored link path to a POSIX repo-relative path."""
+    if not file_part:
+        return source_path
+    base = PurePosixPath(source_path).parent
+    raw = PurePosixPath(file_part.lstrip("/")) if file_part.startswith("/") else base / PurePosixPath(file_part)
+    parts: list[str] = []
+    for part in raw.parts:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parts:
+                return None
+            parts.pop()
+        else:
+            parts.append(part)
+    return "/".join(parts)
+
+
+def check_file(root: Path, path: str, errors: list[str]) -> DocLayout | None:
     lines = (root / path).read_text(encoding="utf-8").splitlines()
     start = front_matter_end(lines)
     hs = headings(lines, start)
@@ -248,7 +327,7 @@ def check_file(root: Path, path: str, errors: list[str]) -> None:
         if not pending:
             errors.append(f"{path}:1: no Japanese version (a heading '# <title>{JA_SUFFIX}' after the "
                           f"English version and a '---' line)")
-        return
+        return None
     if pending:
         errors.append(f"{path}:1: this skill is bilingual now; remove it from PENDING_SKILLS in "
                       f"tools/bilingual_docs.py")
@@ -265,10 +344,12 @@ def check_file(root: Path, path: str, errors: list[str]) -> None:
                       f"of its own, after a blank line")
     if not any(line and line != DIVIDER for line in before):
         errors.append(f"{path}:{title.line}: no English version before the Japanese one")
-        return
+        return None
 
-    english = [h for h in hs if h.line < title.line]
-    japanese = [h for h in hs if h.line > title.line]
+    english_all = [h for h in hs if h.line < title.line]
+    japanese_all = [h for h in hs if h.line > title.line]
+    english = list(english_all)
+    japanese = list(japanese_all)
     if english and english[0].level == title.level - offset:
         english_title = english.pop(0)
         top = english_title.line
@@ -277,13 +358,14 @@ def check_file(root: Path, path: str, errors: list[str]) -> None:
     else:
         errors.append(f"{path}:{start + 1}: the English version starts without its title "
                       f"('# <title>' before the Japanese one)")
-        return
+        return None
     if not KANA.search("\n".join(lines[title.line:])):
         errors.append(f"{path}:{title.line}: the Japanese version contains no Japanese text")
 
     # The link to the Japanese version, between the English title and the English sections.
     link_end = english[0].line - 1 if english else title.line - 1
-    target = "#" + anchor(title.text)
+    ja_title_anchor = anchor(title.text)
+    target = "#" + ja_title_anchor
     if not any(target in LINK_TARGET.findall(line) for line in lines[top:link_end]):
         errors.append(f"{path}:{top + 1}: link to the Japanese version under the English title: "
                       f"[日本語版]({target})")
@@ -295,13 +377,22 @@ def check_file(root: Path, path: str, errors: list[str]) -> None:
                           f"JAPANESE_ONLY_SECTIONS in tools/bilingual_docs.py")
     japanese = [h for h in japanese if h.text not in skipped]
     compare(path, english, japanese, offset, errors)
+    return DocLayout(
+        path=path,
+        english_lines=(start, title.line - 1),
+        japanese_lines=(title.line - 1, len(lines)),
+        english_anchors=frozenset(anchor(h.text) for h in english_all),
+        japanese_anchors=frozenset(anchor(h.text) for h in [title, *japanese_all]),
+        japanese_title_anchor=ja_title_anchor,
+        switcher_end=link_end,
+    )
 
 
-def check_pair(root: Path, english_path: str, japanese_path: str, errors: list[str]) -> None:
+def check_pair(root: Path, english_path: str, japanese_path: str, errors: list[str]) -> list[DocLayout]:
     """A document kept as two files: both exist, link to each other and have the same headings."""
     if not (root / japanese_path).is_file():
         errors.append(f"{english_path}:1: its Japanese version {japanese_path} does not exist")
-        return
+        return []
     english_lines = (root / english_path).read_text(encoding="utf-8").splitlines()
     japanese_lines = (root / japanese_path).read_text(encoding="utf-8").splitlines()
     for path, lines, other in ((english_path, english_lines, japanese_path),
@@ -309,7 +400,77 @@ def check_pair(root: Path, english_path: str, japanese_path: str, errors: list[s
         targets = [target for line in lines for target in LINK_TARGET.findall(line)]
         if not any(target.split("#", 1)[0].lstrip("/").endswith(other) for target in targets):
             errors.append(f"{path}:1: no link to {other}")
-    compare(f"{english_path} and {japanese_path}", headings(english_lines), headings(japanese_lines), 0, errors)
+    en_hs = headings(english_lines)
+    ja_hs = headings(japanese_lines)
+    compare(f"{english_path} and {japanese_path}", en_hs, ja_hs, 0, errors)
+    en_anchors = frozenset(anchor(h.text) for h in en_hs)
+    ja_anchors = frozenset(anchor(h.text) for h in ja_hs)
+    return [
+        DocLayout(english_path, (0, len(english_lines)), (0, 0), en_anchors, frozenset(), None, 0),
+        DocLayout(japanese_path, (0, 0), (0, len(japanese_lines)), frozenset(), ja_anchors, None, 0),
+    ]
+
+
+def check_section_links(
+    root: Path,
+    layout: DocLayout,
+    layouts: dict[str, DocLayout],
+    errors: list[str],
+) -> None:
+    """Report cross-language anchor or site/{en,ja}/ links inside one language's section."""
+    lines = (root / layout.path).read_text(encoding="utf-8").splitlines()
+    for lang, span in (("en", layout.english_lines), ("ja", layout.japanese_lines)):
+        if span[0] >= span[1]:
+            continue
+        other_site = "site/ja/" if lang == "en" else "site/en/"
+        own_site = "site/en/" if lang == "en" else "site/ja/"
+        lang_name = "English" if lang == "en" else "Japanese"
+        other_name = "Japanese" if lang == "en" else "English"
+        for item in links(lines, span[0], span[1]):
+            raw = item.target
+            if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", raw):
+                continue
+            file_part, sep, fragment = raw.partition("#")
+            target_doc = resolve_repo_target(layout.path, file_part)
+            if target_doc is None:
+                continue
+            if target_doc.startswith(other_site):
+                counterpart = own_site + target_doc[len(other_site):]
+                same_line_resolved = {
+                    resolve_repo_target(layout.path, t.partition("#")[0])
+                    for t in item.line_targets
+                    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", t)
+                }
+                if counterpart in same_line_resolved:
+                    continue
+                errors.append(
+                    f"{layout.path}:{item.line}: the {lang_name} version links to {raw!r} under "
+                    f"{other_site}; link to {counterpart!r}"
+                )
+                continue
+            if not sep or not fragment or target_doc not in layouts:
+                continue
+            target_layout = layouts[target_doc]
+            lower_label = item.label.lower()
+            if lang == "en":
+                if (target_doc == layout.path and fragment == layout.japanese_title_anchor
+                        and item.line <= layout.switcher_end):
+                    continue
+                if item.label == "日本語版" or "japanese version" in lower_label:
+                    continue
+                if fragment in target_layout.japanese_anchors and fragment not in target_layout.english_anchors:
+                    errors.append(
+                        f"{layout.path}:{item.line}: the English version links to the Japanese heading "
+                        f"'#{fragment}' in {target_doc}; link to its English heading"
+                    )
+            else:
+                if item.label == "英語版" or "english version" in lower_label:
+                    continue
+                if fragment in target_layout.english_anchors and fragment not in target_layout.japanese_anchors:
+                    errors.append(
+                        f"{layout.path}:{item.line}: the {lang_name} version links to the {other_name} "
+                        f"heading '#{fragment}' in {target_doc}; link to its {lang_name} heading"
+                    )
 
 
 def markdown_files(root: Path) -> list[str]:
@@ -356,13 +517,19 @@ def check(root: Path) -> list[str]:
         if not any(fnmatch.fnmatchcase(path, pattern) for path in files):
             errors.append(f"{pattern}: listed in ENGLISH_ONLY in tools/bilingual_docs.py but matches no file")
     paired = set(PAIRS.values())
+    layouts: dict[str, DocLayout] = {}
     for path in files:
         if path in EXEMPT or path in paired or english_only(path):
             continue
         if path in PAIRS:
-            check_pair(root, path, PAIRS[path], errors)
+            for item in check_pair(root, path, PAIRS[path], errors):
+                layouts[item.path] = item
         else:
-            check_file(root, path, errors)
+            item = check_file(root, path, errors)
+            if item is not None:
+                layouts[item.path] = item
+    for layout in layouts.values():
+        check_section_links(root, layout, layouts, errors)
     return errors
 
 

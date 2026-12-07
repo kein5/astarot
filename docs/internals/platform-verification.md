@@ -78,17 +78,17 @@ The only real-PC record for the 0.5.x Linux release files is the 0.5.2 AppImage 
 |---|---|---|---|
 | [Windows voice verification report](../records/windows-voice-report.md) | Around the 0.1.0 betas (2026-11-07 to 11-13), Python backend | Windows 11 Insider build 26220, a development build and the frozen sidecar | TTS and speech recognition with the bundled speech.cpp, RVC and Seed-VC, input forwarding, the overlay on the real SteamVR (null driver), a real microphone, hotkeys (`SendInput`), VRChat detection, downloading the translation model, the desktop subtitle overlay |
 | [Changes not yet checked on Windows](../records/windows-pending-checks.md) | 0.1.0-beta.7, the 0.1.0 ZIP | Windows 11 | Unpacking and starting, each page of the settings, the desktop subtitle overlay, from downloading the translation model through to translating |
-| "VRChat desktop manual test" in [Benchmarks](../records/benchmarks.md#vrchatデスクトップ手動試験) | Versions with the Python backend | Linux, the virtual microphone the app creates | The virtual microphone was chosen as VRChat's input, and the voice was heard in VRChat's record and playback test. The latency inside VRChat and the transmission to other users were not checked |
-| The Platforms section of the [README](../../README.md) and [Release candidates](release-candidates.md#動く環境) | 0.4 and earlier | CachyOS (KDE Plasma, Wayland), x64 | Tests with real models (`tools/native_acceptance.py`). On Linux desktops, only KDE Plasma (Wayland) was checked |
+| "VRChat desktop manual test" in [Benchmarks](../records/benchmarks.md#vrchat-desktop-manual-test) | Versions with the Python backend | Linux, the virtual microphone the app creates | The virtual microphone was chosen as VRChat's input, and the voice was heard in VRChat's record and playback test. The latency inside VRChat and the transmission to other users were not checked |
+| The Platforms section of the [README](../../README.md) and [Release candidates](release-candidates.md#environments-it-runs-on) | 0.4 and earlier | CachyOS (KDE Plasma, Wayland), x64 | Tests with real models (`tools/native_acceptance.py`). On Linux desktops, only KDE Plasma (Wayland) was checked |
 
 ## Updating the matrix
 
-- Each time a stable or hotfix version is published, bring the matrix and this list up to the published version (0.7.0 was skipped; see the top of this list). The steps are in [Release candidates](release-candidates.md#公開したあとに対応環境の表を更新する) (#516). When a beta is checked on a real PC, add it only to the real-PC records in this list.
+- Each time a stable or hotfix version is published, bring the matrix and this list up to the published version (0.7.0 was skipped; see the top of this list). The steps are in [Release candidates](release-candidates.md#update-the-support-matrix-after-publishing) (#516). When a beta is checked on a real PC, add it only to the real-PC records in this list.
 - What is checked on a real PC (the Windows OS, the Linux packages and desktops, VR) is in the pre-release check sections of [Release candidates](release-candidates.md). It was decided on 2026-11-18 (#516).
 - A PR that changes the scope of support (packages, OS, runtime requirements, platform-specific code) states in its description the affected platforms, the environments checked, the environments not checked and the effect on backward compatibility ([PR template](../../.github/pull_request_template.md)).
 - After a real-PC check, add the record to this list first, then change the matrix cells. The record gives the version, the OS and its version, the package, and what was and was not checked. Do not write anything that identifies the PC's owner.
 - When the release file names, the containers that test the deb and rpm, or the CI runners change, update the matrix too. `tests/voice/test_support_matrix.py` checks that the release file names and the container OSes written in the workflows appear in the matrix.
-- Keep what the matrix says consistent with the [README](../../README.md), [System requirements](../../site/ja/guide/requirements.mdx) and [Install](../../site/ja/guide/install.mdx).
+- Keep what the matrix says consistent with the [README](../../README.md), [System requirements](../../site/en/guide/requirements.mdx) and [Install](../../site/en/guide/install.mdx).
 
 ---
 

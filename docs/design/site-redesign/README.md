@@ -18,7 +18,7 @@ This is a design for reworking how the user-facing site (`site/`) is built. It m
 ## The approach in brief
 
 1. The guide and the manual become one. The guide pages (under `/ja/` and `/en/`) hold the source of truth for the text, and the layout of the manual's home page approved in #371 moves to the site's home page. `/manual/` becomes a redirect page (P-01, P-02, P-03, P-04).
-2. URLs do not change. The page files stay where they are; only the sidebar and the navigation are rearranged. Every URL that released versions of the app open ([inventory](inventory.md#外から参照されているurl)) opens the same content.
+2. URLs do not change. The page files stay where they are; only the sidebar and the navigation are rearranged. Every URL that released versions of the app open ([inventory](inventory.md#urls-referenced-from-outside)) opens the same content.
 3. The names of the sidebar groups match the groups of the app's settings menu (#554) (P-08).
 4. DESIGN.md's tokens are the source of truth for color. Dark uses the same values as the app, and light uses values made by the same rule. The navy palette leaves the site (P-05).
 5. Components are built in `site/.vitepress/theme/ui/`, with the same names and `data-slot` values as shadcn/ui's components. Components that come in pairs become one (P-06).
@@ -228,7 +228,7 @@ The light values are a proposal made by the rule in DESIGN.md's "Colors". Where 
 - The link color (`--a-link`) takes the same value as `state-active` in both dark and light. DESIGN.md uses Lilac for primary actions, selected navigation and focus. A link is an action that picks a destination, so it belongs to the Lilac family.
 - The light `primary-hover` gets darker, the opposite of dark. Lightening it would drop the button's contrast against the background it sits on below 3:1.
 - The light `state-warning` and `state-failed` follow how DESIGN.md makes the dark ones: the same lightness as the light `state-active` (0.50) and a low chroma (0.10).
-- Of the manual's current light values, `--a-link` (`#6a3fd2`) and `--a-trouble` (`#8a4a9e`) do not follow this rule ([inventory](inventory.md#3つの配色が並んでいる)). They are replaced with the values in the table above.
+- Of the manual's current light values, `--a-link` (`#6a3fd2`) and `--a-trouble` (`#8a4a9e`) do not follow this rule ([inventory](inventory.md#three-palettes-side-by-side)). They are replaced with the values in the table above.
 - The values are settled in stage 3, after the site gets a check (hue, chroma, contrast) on the same criteria as `brandPalette.test.js`.
 
 Light and dark follow the OS setting, and there is a switch as well (S-01).

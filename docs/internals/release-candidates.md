@@ -86,7 +86,7 @@ A successful candidate build does not mean that everything about the release fil
 
 ### Signatures and verification
 
-- The Windows installer has no code signing signature. SmartScreen shows a warning the first time it runs ([Platform constraints](platform-constraints.md#1-コード署名), [README](../readmes/README.ja.md)).
+- The Windows installer has no code signing signature. SmartScreen shows a warning the first time it runs ([Platform constraints](platform-constraints.md#1-code-signing), [README](../readmes/README.ja.md)).
 - `.sha256`, `SHA256SUMS` and `candidate-manifest.json` are for checking that files did not change in transfer. They are not a digital signature or proof that the code is safe ([Local verification](#local-verification)).
 - Build provenance is attached only to candidates from manual runs. PR runs get none.
 - The updater signatures are added by the job that makes the draft; candidates do not have them. If `TAURI_SIGNING_PRIVATE_KEY` is missing or does not match the app's public key, no draft is made ([Updater signatures and latest.json](#updater-signatures-and-latestjson)).
@@ -159,7 +159,7 @@ So "Release: verified draft" checks the setting before anything else, and makes 
 
 ## Updater signatures and latest.json
 
-For in-app updates (#330, [App updates](../spec/external-interfaces.md#アプリの更新)), the job that makes the draft adds Tauri updater signatures to the `ASTAROT_setup.exe` and AppImage verified above (not to the copies under the old names). This signature is separate from code signing and is verified with the public key built into the app (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, key ID `1178836E5C9F510B`).
+For in-app updates (#330, [App updates](../spec/external-interfaces.md#app-updates)), the job that makes the draft adds Tauri updater signatures to the `ASTAROT_setup.exe` and AppImage verified above (not to the copies under the old names). This signature is separate from code signing and is verified with the public key built into the app (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, key ID `1178836E5C9F510B`).
 
 - The private key is the secret `TAURI_SIGNING_PRIVATE_KEY` (the contents of the key file) of the environment `release`, which only `release/*` branches may use, and its password is `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` there (empty if the key has no password). Only one step reads the secrets: the step that signs and makes `latest.json` (`tests/voice/test_security_regressions.py` checks this). Candidate builds and PR runs do not read them.
 - The signature is made with `tauri signer sign --app-version <version>`, which puts the version in the signature. The app does not install an update whose signed version differs from the version in `latest.json` (`requireSignedVersion`).
@@ -237,7 +237,7 @@ What is checked on a real PC was decided on 2026-11-18 (#516).
 
 - Of the packages, the AppImage is checked. The deb and rpm get only the container install tests, and the tar.gz only the start test on a virtual display (both in `build-linux.yml`); they are not checked on a real PC.
 - The desktop is checked on a real PC. The record states the distribution and its version, the desktop environment and the display protocol (Wayland or X11).
-- For VR, the tests that use the fake SteamVR (`FakeVr`) are enough, without a real headset or SteamVR. The `core-integration` job in `voice-tests.yml` runs them ([What CI checks](platform-verification.md#ci-が確かめていること)).
+- For VR, the tests that use the fake SteamVR (`FakeVr`) are enough, without a real headset or SteamVR. The `core-integration` job in `voice-tests.yml` runs them ([What CI checks](platform-verification.md#what-ci-checks)).
 
 Write which tests you ran and which you did not under `## 🐞 Known issues` in the release notes. Note the results together with the version, distribution, desktop environment and package. After publishing, add them to [the support matrix and the verification records](#update-the-support-matrix-after-publishing).
 
@@ -247,7 +247,7 @@ If a control could not be operated, look at `blocked-<action>.json` in the test 
 
 A condition for publishing a stable release (`X.Y.Z`) is to compare the errors during the beta period (`X.Y.Z-beta.N`) with the previous stable release and confirm that there is no notable rise. The purpose is to find failures that depend on the environment, which manual checks on real PCs alone cannot catch, before they spread with the stable release. A hotfix cut from `main` without a beta has no beta period before it, so this check is skipped and the trend after publishing is checked instead.
 
-The check uses the read-only view of ASTAROT's telemetry receiver (`vrct-vox-telemetry`, Cloudflare Workers). The maintainer manages the receiver and the view outside this repository. The reference for the format of the events the app sends and the conditions for sending them is [Usage data notices](../spec/external-interfaces.md#利用状況の通知) and [Consent and sending data outside](../spec/cross-cutting.md#同意と外部への送信).
+The check uses the read-only view of ASTAROT's telemetry receiver (`vrct-vox-telemetry`, Cloudflare Workers). The maintainer manages the receiver and the view outside this repository. The reference for the format of the events the app sends and the conditions for sending them is [Usage data notices](../spec/external-interfaces.md#usage-data) and [Consent and sending data outside](../spec/cross-cutting.md#consent-and-sending-data-out).
 
 - Two events are used: `app_started` (once a day, by UTC) and `error` (once a day per `error_code`, by UTC).
 - The fields used for counting and narrowing down are `app_version`, `event`, `error_code`, `os`, `os_version` and the time received (UTC).
@@ -291,7 +291,7 @@ After publishing, check these four points.
    ```
 
 2. The latest-release setting (`make_latest`) took effect. `gh api repos/{owner}/{repo}/releases/latest --jq .tag_name` gives `v<version>` for a stable release, and stays at the previous stable release for a beta. If it does not, PATCH `make_latest` again.
-3. The update-check Worker returns the new `latest.json`. Stable apps read the Worker listed in `plugins.updater.endpoints` in `src-tauri/tauri.conf.json`, and the Worker redirects with a 302 to `latest.json` in `releases/latest` ([App updates](../spec/external-interfaces.md#アプリの更新)). It shows `<version>` for a stable release, and the previous stable release's version for a beta.
+3. The update-check Worker returns the new `latest.json`. Stable apps read the Worker listed in `plugins.updater.endpoints` in `src-tauri/tauri.conf.json`, and the Worker redirects with a 302 to `latest.json` in `releases/latest` ([App updates](../spec/external-interfaces.md#app-updates)). It shows `<version>` for a stable release, and the previous stable release's version for a beta.
 
    ```bash
    url=$(jq -r '.plugins.updater.endpoints[0]' src-tauri/tauri.conf.json)
@@ -390,7 +390,7 @@ Downloaded files (the ZIP, its `.sha256`, the parts of a parallel download and t
 
 In a Windows update, the old version is not removed before the download, even when the default "Uninstall before installing" is chosen. The new version is unpacked into `$INSTDIR\.upd\new`, and after tar's success, the executable and the `_internal` folder are confirmed, the installer checks once more that the app is not running. New installations and `/S` and `/P` runs use the same staged replacement. "Uninstall" for the same version is an explicit removal, so it runs on the spot as before.
 
-When the installer and uninstaller look for a running app, they look for the main executable (`astarot.exe` from 0.7.0 and `vrct-vox.exe` up to 0.6.x) and for `vrct-vox-sidecar.exe`. The 0.5.0 release files have no sidecar, but an old sidecar may be running when updating from a version up to 0.4. If `vrct-vox.exe` is killed, the sidecar stays for 1 to 2 minutes until its own watchdog stops it, its executable cannot be deleted, and it may rewrite `config.json` when it exits, so the sidecar is stopped too. The new package has no sidecar, so a leftover `vrct-vox-sidecar.exe` is deleted after the replacement and on removal. In the same way, a main executable whose name is not in the package (`vrct-vox.exe` when updating from a version up to 0.6.x) is deleted after the replacement and after the shortcuts are re-pointed ([Name of the main executable](../spec/data-and-persistence.md#本体の実行ファイルの名前)).
+When the installer and uninstaller look for a running app, they look for the main executable (`astarot.exe` from 0.7.0 and `vrct-vox.exe` up to 0.6.x) and for `vrct-vox-sidecar.exe`. The 0.5.0 release files have no sidecar, but an old sidecar may be running when updating from a version up to 0.4. If `vrct-vox.exe` is killed, the sidecar stays for 1 to 2 minutes until its own watchdog stops it, its executable cannot be deleted, and it may rewrite `config.json` when it exits, so the sidecar is stopped too. The new package has no sidecar, so a leftover `vrct-vox-sidecar.exe` is deleted after the replacement and on removal. In the same way, a main executable whose name is not in the package (`vrct-vox.exe` when updating from a version up to 0.6.x) is deleted after the replacement and after the shortcuts are re-pointed ([Name of the main executable](../spec/data-and-persistence.md#name-of-the-main-executable)).
 
 tar receives its arguments in the ANSI code page, so if a user name or another part of a path has characters outside it, tar cannot open the archive or the destination given as paths in its arguments. The working directory is not an argument and is handled as Unicode. So the working directory of tar is set to `$INSTDIR\.upd\new`, the archive is moved from the per-run folder to `$INSTDIR\.upd` next to it, and tar gets an ASCII-only relative path (`..\ASTAROT.zip`). This does not depend on 8.3 names, so it works the same on volumes without 8.3 names. An archive that failed to unpack is moved back to the per-run folder and used for downloading again and for saving the `.bad` file. If `$TEMP` and the install location are on different drives, this move copies the archive, which takes time. The space check of the install drive also adds the size of the archive.
 
@@ -400,7 +400,7 @@ If the replacement fails, the added items are moved to `.upd\discard` and the ol
 
 When migrating from WiX, the old uninstaller runs after verification and unpacking. When updating an older NSIS installation in the same location, the old uninstaller does not run. When moving to another location, the old version is removed after the new version is in place, and the registry is updated after that. A failure to remove the old version is treated as a warning. The marker that the file replacement has completed is removed before the old version in the other location is removed and before the registry is updated. This is so that, even if the marker cannot be removed, the installer stops in a state where the old version can be restored.
 
-If "Delete the application data" is chosen when uninstalling, all app data in the install location is deleted: `config.json` and the files beside it (lock, backup and temporary files), `secrets.json`, `user_models.json`, `translation_catalog.json`, `transcription_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, `downloaded_models`, `vc_runtimes`, `saved_phrases`, the logs and `weights`. The reference list is in [Data and persistence](../spec/data-and-persistence.md#windowsのアンインストールで消すもの). The API keys of this installation in Credential Manager (the `store_id` entry in `secrets.json`; `ASTAROT/<id>/` and 0.6.0's `VRCT-VOX/<id>/`) are deleted too, and keys of other folders are not touched. If the keys cannot all be deleted, `secrets.json` is kept so that they can be deleted later. `translation-models` placed by the user and exported `exports` are kept. This option is not selected by default, and without it all of these are kept. A GUI step in `installer-update-tests.yml` checks with the real Credential Manager that uninstalling with this option deletes only the app data and this installation's API keys, and that without it both are kept.
+If "Delete the application data" is chosen when uninstalling, all app data in the install location is deleted: `config.json` and the files beside it (lock, backup and temporary files), `secrets.json`, `user_models.json`, `translation_catalog.json`, `transcription_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, `downloaded_models`, `vc_runtimes`, `saved_phrases`, the logs and `weights`. The reference list is in [Data and persistence](../spec/data-and-persistence.md#what-the-windows-uninstaller-removes). The API keys of this installation in Credential Manager (the `store_id` entry in `secrets.json`; `ASTAROT/<id>/` and 0.6.0's `VRCT-VOX/<id>/`) are deleted too, and keys of other folders are not touched. If the keys cannot all be deleted, `secrets.json` is kept so that they can be deleted later. `translation-models` placed by the user and exported `exports` are kept. This option is not selected by default, and without it all of these are kept. A GUI step in `installer-update-tests.yml` checks with the real Credential Manager that uninstalling with this option deletes only the app data and this installation's API keys, and that without it both are kept.
 
 The regression tests run in [installer-update-tests.yml](../../.github/workflows/installer-update-tests.yml), on manual runs and on PRs that change NSIS, the test scripts or the workflow itself. Only inside the Windows job's checkout, the download source is rewritten to a local HTTP server, and the real NSIS installer downloads and unpacks a light dummy payload. The silent tests check file replacement on success and that user data is kept, installation into a folder whose name has characters outside the ANSI code page, matching paths and hashes on each failure, rollback, recovery from an interruption, and switching to a single connection when a Range request fails. They also start a second installer while the first is stopped partway through its download, and check that the second exits with exit code 2 without changing the install location, the registry or `%TEMP%` and without network access, and that the first then succeeds. Every run checks that the downloaded files are in the per-run folder and do not remain afterwards, and that other files with the same names in `%TEMP%` are left unchanged. To check only the real tar without building an installer, use `python tests/installer/windows_update_scenarios.py --mode tar`. The GUI's default selection, and that a second installer with a window shows a message and exits with exit code 2, are checked in a separate step that uses pywinauto. This is not a test of real audio processing or of the release payload.
 
@@ -442,7 +442,7 @@ flowchart TD
 
 ベータ版、正式版、パッチ版はいずれも、各マイナー版の最初のベータで`main`から切る短命の`release/X.Y`ブランチから出します（ADR-020）。修正はまず`main`へ入れ、PRで`release/X.Y`へcherry-pickします。ベータ期間の変更凍結は`release/X.Y`だけに適用するため、`main`の開発は止まりません（[ベータ期間の変更凍結](#ベータ期間の変更凍結)）。公開済みの版へのパッチも同じ`release/X.Y`ブランチから出します（[公開済みの版を急いで直す](#公開済みの版を急いで直す)）。ベータ版も正式版も、公開の前にタグ名、リリースノート、実機での動きを人が確かめます。正式版ではこれに加えて、ベータ期間のテレメトリに目立ったエラーの増加がないことも確かめます（[公開前にベータ期間のテレメトリを確かめる](#公開前にベータ期間のテレメトリを確かめる)）。各段の手順はこの下の節にあります。
 
-リリースの流れを変えたときは、この図も同じPRで直します。参加の流れの図は[CONTRIBUTING.md](../../CONTRIBUTING.md#pull-requests)にあります。
+リリースの流れを変えたときは、この図も同じPRで直します。参加の流れの図は[CONTRIBUTING.md](../../CONTRIBUTING.md#プルリクエスト)にあります。
 
 ## ブランチとチャンネル
 
@@ -477,7 +477,7 @@ flowchart TD
 ## 候補を作る
 
 1. `release/X.Y`宛てのPRブランチで`package.json`の版を`X.Y.Z-beta.N`（ベータ）または`X.Y.Z`（正式版・パッチ）にし、`npm run update-version`で`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`Cargo.lock`、`package-lock.json`、`pyproject.toml`、`uv.lock`へ反映します。版が載る仕様の一覧（`docs/spec/reference/config-keys.md`）も同じコマンドで作り直します。
-   正式版とパッチのときだけ、続けて`npm run changelog`で`CHANGELOG.md`にこの版の節を書きます。版の変更と一緒に`chore(release): version X.Y.Z`でコミットします。分類と手順は[CONTRIBUTING.md](../../CONTRIBUTING.md#changelog-and-releases)にあります。PRをマージコミットで`release/X.Y`へ統合します。
+   正式版とパッチのときだけ、続けて`npm run changelog`で`CHANGELOG.md`にこの版の節を書きます。版の変更と一緒に`chore(release): version X.Y.Z`でコミットします。分類と手順は[CONTRIBUTING.md](../../CONTRIBUTING.md#変更履歴とリリース)にあります。PRをマージコミットで`release/X.Y`へ統合します。
    その後、`release/X.Y`で「Release: automatic draft」（`release-draft-auto.yml`）を手動実行すると（`gh workflow run release-draft-auto.yml --ref release/X.Y`）、次の2〜4と[下書きを作る](#下書きを作る)をまとめて進めます。候補を手動で1つずつ作る場合は2から進めます。
 2. GitHub Actionsの「Release: Linux candidate」を`release/X.Y`で手動実行します。0.5.0からはspeech.cppのCPU版とVulkan版を両方入れた候補を1つ作るので、選ぶものはありません。ファイル名は`ASTAROT-<version>-linux-x64-release`に`.tar.gz`、`.AppImage`、`.deb`、`.rpm`を付けたものです（0.6.xまでは`VRCT-VOX-<version>-…`、0.4までは`linux-x64-vulkan`か`linux-x64-cpu`）。
 3. 「Release: Windows candidate」を`release/X.Y`の同じコミットで手動実行し、Windows候補を作ります。このワークフローは`release/*`宛てのPRでも動きますが、下書きに使えるのは手動実行の結果だけです。
@@ -498,7 +498,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 - 候補は公開物ではありません。下書きを作れるのは、手動実行で作った候補だけです。`release/*`宛てのPRで動いた「Release: Windows candidate」の結果は使えません（[候補を作る](#候補を作る)）。
 - 候補の保存期間は7日です。過ぎたら作り直します。
 - LinuxとWindowsの候補は、同じブランチの同じコミットから作ります。コミットが進んだら、両方を作り直します（[下書きを作る](#下書きを作る)）。
-- 候補のビルドはspeech.cppとRVCのモデルを取得も同梱もしません。OCRの重みとMia2026の素材は、配布物に入っていると検査で止まります。Linuxの検査はパスとファイルの種類で調べるもので、名前を変えた重みは見分けられません（[Linuxのビルド](linux-build-pipeline.md#acceptance-and-exclusions)、[AppImage](appimage.md#acceptance-and-limits)）。
+- 候補のビルドはspeech.cppとRVCのモデルを取得も同梱もしません。OCRの重みとMia2026の素材は、配布物に入っていると検査で止まります。Linuxの検査はパスとファイルの種類で調べるもので、名前を変えた重みは見分けられません（[Linuxのビルド](linux-build-pipeline.md#受け入れ試験と除外)、[AppImage](appimage.md#受け入れ試験と制限)）。
 
 ### 署名と照合
 
@@ -520,10 +520,10 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 
 ### 動く環境
 
-- Linuxの配布物は、GitHubがホストするUbuntu 24.04で作ります。ほかのディストリビューションは別に確かめる必要があります。カーネルとglibc、GPUのドライバー、PipeWire、音声のコマンドラインツールは、AppImageでも利用者の環境に要ります。同梱の音声補助はLinux 6.9以降が必要です（[AppImage](appimage.md#acceptance-and-limits)）。
+- Linuxの配布物は、GitHubがホストするUbuntu 24.04で作ります。ほかのディストリビューションは別に確かめる必要があります。カーネルとglibc、GPUのドライバー、PipeWire、音声のコマンドラインツールは、AppImageでも利用者の環境に要ります。同梱の音声補助はLinux 6.9以降が必要です（[AppImage](appimage.md#受け入れ試験と制限)）。
 - Linuxのデスクトップでの動作確認はKDE Plasma（Wayland）だけです。LinuxのVR UIと、ヘッドセットの画面のチャット読み取りは、SteamVRの代わりになる試験用の仕組みでだけ確かめています（[README](../readmes/README.ja.md)）。
 - Linuxの配布物はx64向けです（[README](../readmes/README.ja.md)）。
-- GTK、WebKit、実行時に静的に入る依存のライセンスの確認と、ネイティブ、フロントエンド、Rustのライセンスと部品表（SBOM）の確認は、公開の前に済ませる条件です。ビルドは確かめません（[AppImage](appimage.md#acceptance-and-limits)）。
+- GTK、WebKit、実行時に静的に入る依存のライセンスの確認と、ネイティブ、フロントエンド、Rustのライセンスと部品表（SBOM）の確認は、公開の前に済ませる条件です。ビルドは確かめません（[AppImage](appimage.md#受け入れ試験と制限)）。
 
 ### 機能
 

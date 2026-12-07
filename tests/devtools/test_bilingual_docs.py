@@ -263,6 +263,32 @@ class FixtureTests(unittest.TestCase):
         with mock.patch.object(TOOL, "EXEMPT", {"GONE.md": "reason"}):
             self.assertFinds("GONE.md: listed in EXEMPT in tools/bilingual_docs.py but not found")
 
+    def test_english_section_linking_to_japanese_heading_fails(self):
+        self.write("docs/guide.md", GOOD.replace("Intro.", "See [start](#1-始める)."))
+        self.assertFinds("docs/guide.md:5: the English version links to the Japanese heading '#1-始める'")
+
+    def test_japanese_section_linking_to_english_heading_fails(self):
+        self.write("docs/guide.md", GOOD.replace("はじめに。", "[始める](#1-start) を参照。"))
+        self.assertFinds("docs/guide.md:25: the Japanese version links to the English heading '#1-start'")
+
+    def test_explicit_language_switcher_and_dual_site_links_pass(self):
+        extra_en = (
+            "Intro ([the Japanese version](#1-始める)). "
+            "See [Support](../../site/en/guide/support.md) and ([対応環境](../../site/ja/guide/support.md))."
+        )
+        extra_ja = (
+            "はじめに（[the English version](#1-start)）。"
+            "[対応環境](../../site/ja/guide/support.md)（英語は[Support](../../site/en/guide/support.md)）。"
+        )
+        self.write("docs/internals/guide.md", GOOD.replace("Intro.", extra_en).replace("はじめに。", extra_ja))
+        self.assertEqual(self.findings(), [])
+
+    def test_single_cross_language_site_link_fails_in_both_directions(self):
+        self.write("docs/internals/guide.md", GOOD.replace("Intro.", "See [Install](../../site/ja/guide/install.mdx)."))
+        self.assertFinds("links to '../../site/ja/guide/install.mdx' under site/ja/")
+        self.write("docs/internals/guide.md", GOOD.replace("はじめに。", "[対応環境](../../site/en/guide/support.md)を参照。"))
+        self.assertFinds("links to '../../site/en/guide/support.md' under site/en/")
+
     def test_main_exits_one_and_prints_the_findings(self):
         self.write("NOTES.md", "# Notes\n")
         out = io.StringIO()

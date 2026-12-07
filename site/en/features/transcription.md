@@ -144,7 +144,7 @@ The Whisper that ran inside the app went away in 0.3.0. Speech is now turned int
 Whisper models downloaded by 0.2 or earlier are no longer used. From 0.6.0 the app neither counts nor removes them. To free the space, delete the `whisper` folder in `weights` inside the data folder ("Where settings and data are stored" in [Install](../guide/install)).
 
 ::: details What was checked
-Telling speakers apart was checked on Windows 11 with conversations of two to six synthetic voices, not with human voices. The results are in the developers' [record](https://github.com/kein5/astarot/blob/develop/docs/records/speaker-diarization-2026-11-13.md) (in Japanese).
+Telling speakers apart was checked on Windows 11 with conversations of two to six synthetic voices, not with human voices. The results are in the developers' [record](https://github.com/kein5/astarot/blob/main/docs/records/speaker-diarization-2026-11-13.md) (in Japanese).
 :::
 
 See [Troubleshooting](../guide/troubleshooting) for fixes by symptom.

@@ -10,7 +10,7 @@ The speaker diarization model Nemotron 3 Diarization (NVIDIA, Q8_0, 106 MB) is l
 
 - The bundled speech.cpp 0.10.0 supports this model. No executable or dependency is added.
 - Over a realtime connection, the server returns "who spoke when" for each finalized utterance. Speakers get the labels A, B and so on, up to 8 people.
-- The license is OpenMDW-1.1. Downloading it needs no login and no agreement to terms of use. The conditions are written in the [license register](../internals/licensing.md#話者分離モデル2026-11-13).
+- The license is OpenMDW-1.1. Downloading it needs no login and no agreement to terms of use. The conditions are written in the [license register](../internals/licensing.md#speaker-diarization-model-2026-11-13).
 
 ## Candidates and why they were not chosen
 
@@ -104,7 +104,7 @@ A development build was started with a settings folder for testing and run throu
 - Two people with clearly different voices could be told apart. Similar voices sometimes end up under one speaker.
 - When the gap is shorter than 0.5 seconds, two people's words become one caption. In the audio used this time, about half of the captions were like that. In that case both labels are shown in speaking order, as "A, B". Which words belong to whom is not known.
 - Labels are assigned again for each connection. They are not tied to names.
-- A GPU is needed. It worked on the integrated GPU too, but CPU only cannot keep up. When a setup without a GPU was simulated and streamed through the same connection as the app, the caption delay piled up beyond 1 minute. So the app was changed not to request diarization from a server whose diarization model is on the CPU ([Simulating GPU configurations](windows-voice-report.md#gpuの構成の模擬2026-11-13)).
+- A GPU is needed. It worked on the integrated GPU too, but CPU only cannot keep up. When a setup without a GPU was simulated and streamed through the same connection as the app, the caption delay piled up beyond 1 minute. So the app was changed not to request diarization from a server whose diarization model is on the CPU ([Simulating GPU configurations](windows-voice-report.md#simulated-gpu-configurations-2026-11-13)).
 - Adding BGM hardly changed the results, with the sounds used this time.
 
 ## Not verified
@@ -126,7 +126,7 @@ A development build was started with a settings folder for testing and run throu
 - The wait for a caption to be finalized gets longer. Captions still being recognized (shown before they are finalized) appear as fast as before.
 - The VR caption overlay (the large log) and the captions for streaming do not show labels.
 
-> **Addendum** (2026-11-18, #447): The VR large log now shows speakers too. Labels can be given names for each session, and the names show in the message log, the desktop captions and the VR large log. Consecutive lines from the same speaker are shown as one group in the message log. The captions for streaming (WebSocket, OBS) still do not show them. The current handling is in [Data formats and storage](../spec/data-and-persistence.md#話者の名前と話者ごとのまとまり).
+> **Addendum** (2026-11-18, #447): The VR large log now shows speakers too. Labels can be given names for each session, and the names show in the message log, the desktop captions and the VR large log. Consecutive lines from the same speaker are shown as one group in the message log. The captions for streaming (WebSocket, OBS) still do not show them. The current handling is in [Data formats and storage](../spec/data-and-persistence.md#speaker-names-and-grouping-by-speaker).
 
 The scripts and audio used in the test are not in the repository.
 

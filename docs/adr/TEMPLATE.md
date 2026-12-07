@@ -20,7 +20,7 @@ Related: links to issues, pull requests, related ADRs and documents
 > - The file is `docs/adr/adr-NNN-<short English name>.md`. Use the number after the last one in the [index](README.md). Make the number in the heading match.
 > - Set `date` and `implementation_checked` in the front matter to the day you write the ADR. In `evidence`, list this ADR's own path and the files that support the values.
 > - Keep `status` at `proposed` until adoption is decided. Once it is adopted, set `accepted`, and change `implementation_status` only after you have checked the implementation. Do not set `implemented` just because the ADR was adopted.
-> - Set any value you have not checked to `unknown`; do not fill it in with a guess. The meanings of the fields and values are in the [index](README.md#項目と値).
+> - Set any value you have not checked to `unknown`; do not fill it in with a guess. The meanings of the fields and values are in the [index](README.md#fields-and-values).
 > - When you have finished writing, regenerate the index with `python tools/adr_catalog.py --write`.
 > - In the body, write the premises at the time of writing (version, OS, runtime, backend layout), so that later readers can tell which period the decision belongs to.
 
