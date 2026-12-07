@@ -794,6 +794,9 @@ impl SettingsApp {
             self.persisted_llm_instructions = self.config.translation().llm_instructions;
         }
         match self.llm_instructions_request.take() {
+            // A field nobody typed in holds nothing to save: tabbing through it must not write
+            // the text it shows over instructions saved elsewhere since.
+            Some(FieldRequest::Save) if self.llm_instructions_edit_base.is_none() => {}
             Some(FieldRequest::Save) => self.save_llm_instructions(),
             Some(FieldRequest::Revert) => {
                 self.llm_instructions = self.persisted_llm_instructions.clone();
