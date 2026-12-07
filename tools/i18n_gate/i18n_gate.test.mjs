@@ -440,6 +440,48 @@ test("Rust: keys named as strings must exist", () => {
     );
 });
 
+test("Rust: Key::find takes the base of a plural, not one of its forms", () => {
+    // The Rust index has a plural under its base only, so a form's name finds nothing there.
+    const plurals = keyIndex(
+        parseLocale(
+            'main:\n  files_one: "{{count}} file"\n  files_other: "{{count}} files"\n  jump_other: "Jump elsewhere"\n  lone_one: "One"\n',
+            "en",
+        ),
+    );
+    const options = { index: plurals, needsTranslation: makeNeedsTranslation([]) };
+    const { keys } = scanRustSource(
+        "native/ui/src/a.rs",
+        `
+        fn keys(flag: bool) {
+            Key::find("main.files"); Key::find("main.jump_other"); Key::find("main.lone_one");
+            Key::find("main.files_one"); Key::find("main.files_other");
+            Key::find(if flag { "main.files_one" } else { "main.files" });
+            Key::find("main.files_few");
+        }
+    `,
+        options,
+    );
+    assert.deepEqual(
+        keys.map((k) => `${k.line}: ${k.message}`),
+        [
+            '4: "main.files_one" is one form of the plural "main.files"; Key::find takes "main.files"',
+            '4: "main.files_other" is one form of the plural "main.files"; Key::find takes "main.files"',
+            '5: "main.files_one" is one form of the plural "main.files"; Key::find takes "main.files"',
+            '6: "main.files_few" is not defined in the reference locale',
+        ],
+    );
+    // i18next finds a form by its name, so the Tauri UI's check stays as it was.
+    const tauri = scanSource(
+        "src-ui/A.jsx",
+        't("main.files_one"); t("main.files"); t("main.jump_other"); t("main.files_few");',
+        options,
+    );
+    assert.deepEqual(
+        tauri.keys.map((k) => k.message),
+        ['"main.files_few" is not defined in the reference locale'],
+    );
+});
+
 test("Rust: the argument of Key::find is a key whatever it looks like", () => {
     const { keys, hardcoded } = scanRust(`
         fn keys() {

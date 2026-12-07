@@ -17,6 +17,7 @@
 //
 // The scanner reads tokens, not a syntax tree: enough to tell strings from comments and to know
 // which call a literal is an argument of.
+import { PLURAL_SUFFIX } from "./locales.mjs";
 import { EXEMPT_COMMENT, EXEMPT_END, EXEMPT_MARK, EXEMPT_START, resolveKey } from "./source.mjs";
 
 // Calls whose text arguments reach the screen or a screen reader: cpui's widgets and builders,
@@ -438,6 +439,16 @@ const isCompared = (tokens, at) => {
     );
 };
 
+// astarot-i18n has a plural under its base only (main.files, not main.files_one), so the name of
+// one form finds nothing there, though i18next finds it. A key that only ends like a form
+// (jump_other, with no {{count}} in its group) is a text of its own.
+const pluralFormProblem = (key, index) => {
+    const suffix = key.match(PLURAL_SUFFIX);
+    const base = suffix ? key.slice(0, -suffix[0].length) : null;
+    if (base === null || !index.leaves.has(key) || !index.plurals.has(base)) return null;
+    return `"${key}" is one form of the plural "${base}"; Key::find takes "${base}"`;
+};
+
 // Scans one file. Returns { keys: [...], hardcoded: [...], errors: [...] } in the shape
 // source.mjs's scanSource returns.
 export const scanRustSource = (file, code, { index, needsTranslation }) => {
@@ -585,7 +596,7 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
         const value = isValue(i);
         if (stack.at(-1)?.strict === true && value && !isCompared(tokens, i)) {
             // Key::find takes the name of one text, whatever the string looks like.
-            const message = resolveKey(token.value, index);
+            const message = pluralFormProblem(token.value, index) ?? resolveKey(token.value, index);
             if (message) keys.push({ ...where, message });
             continue;
         }
