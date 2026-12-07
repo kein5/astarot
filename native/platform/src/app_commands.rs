@@ -1,0 +1,168 @@
+//! What the OS side asks of the running app: a second launch, the tray menu, a hotkey.
+//!
+//! These arrive on threads of their own (a D-Bus call, the tray's message loop). They never
+//! touch a window from there. They leave an [`AppCommand`] in the inbox and wake the UI thread,
+//! which carries the command out between frames, also while no window is drawing.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// One thing the app is asked to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppCommand {
+    /// Show the main window again, hidden or minimized, and bring it to the front.
+    ShowMainWindow,
+    /// Open the settings.
+    OpenSettings,
+    /// Silence the voice that is playing.
+    StopSpeech,
+    /// Mute, or unmute while muted.
+    ToggleMute,
+    /// End the app, as closing its last window does.
+    Quit,
+    /// End the app and start it again, for a setting that applies from the next start.
+    Restart,
+}
+
+/// Wakes the UI thread so that it reads the inbox.
+pub type AppWaker = Arc<dyn Fn() + Send + Sync>;
+
+/// The inbox between the OS side and the UI thread. Cheap to share: clone the `Arc` it lives in.
+#[derive(Default)]
+pub struct AppCommands {
+    queue: Mutex<VecDeque<AppCommand>>,
+    waker: Mutex<Option<AppWaker>>,
+    /// Whether the run that is ending is to be followed by a new one.
+    restart: AtomicBool,
+}
+
+impl std::fmt::Debug for AppCommands {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppCommands").field("waiting", &self.len()).finish_non_exhaustive()
+    }
+}
+
+impl AppCommands {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Leaves `command` for the UI thread and wakes it. From any thread; never waits for the UI.
+    /// A command sent before the UI set its waker stays in the inbox until the UI first reads it.
+    pub fn send(&self, command: AppCommand) {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner).push_back(command);
+        // Cloned out of the lock: the waker runs code this type does not own.
+        let waker = self.waker.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(wake) = waker {
+            wake();
+        }
+    }
+
+    /// Sets what wakes the UI thread. The UI calls it once it can be woken.
+    pub fn set_waker(&self, waker: AppWaker) {
+        *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker);
+    }
+
+    /// Takes every waiting command, oldest first. The UI thread calls it when it is woken.
+    pub fn drain(&self) -> Vec<AppCommand> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner).drain(..).collect()
+    }
+
+    /// Notes that the app is to start again once this run has ended. The UI thread sets it as
+    /// it quits for [`AppCommand::Restart`]; the host reads it after the window loop returned.
+    pub fn mark_restart(&self) {
+        self.restart.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether the run that ended asked to be started again.
+    pub fn restart_marked(&self) -> bool {
+        self.restart.load(Ordering::SeqCst)
+    }
+
+    /// How many commands wait.
+    pub fn len(&self) -> usize {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner).len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn commands_come_out_once_in_the_order_they_were_sent() {
+        let commands = AppCommands::new();
+        assert!(commands.is_empty());
+        commands.send(AppCommand::ShowMainWindow);
+        commands.send(AppCommand::Quit);
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands.drain(), [AppCommand::ShowMainWindow, AppCommand::Quit]);
+        assert!(commands.drain().is_empty());
+    }
+
+    #[test]
+    fn every_command_wakes_the_ui_from_any_thread() {
+        let commands = Arc::new(AppCommands::new());
+        let woken = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&woken);
+        commands.set_waker(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+
+        let from_tray = Arc::clone(&commands);
+        std::thread::spawn(move || {
+            from_tray.send(AppCommand::StopSpeech);
+            from_tray.send(AppCommand::ToggleMute);
+        })
+        .join()
+        .unwrap();
+
+        assert_eq!(woken.load(Ordering::SeqCst), 2);
+        assert_eq!(commands.drain(), [AppCommand::StopSpeech, AppCommand::ToggleMute]);
+    }
+
+    #[test]
+    fn a_command_sent_before_the_ui_can_be_woken_waits_in_the_inbox() {
+        let commands = AppCommands::new();
+        commands.send(AppCommand::ShowMainWindow);
+        let woken = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&woken);
+        commands.set_waker(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert_eq!(woken.load(Ordering::SeqCst), 0, "setting the waker wakes nothing");
+        assert_eq!(commands.drain(), [AppCommand::ShowMainWindow]);
+    }
+
+    #[test]
+    fn a_restart_is_marked_only_when_asked_for() {
+        let commands = AppCommands::new();
+        assert!(!commands.restart_marked());
+        commands.send(AppCommand::Restart);
+        assert!(!commands.restart_marked(), "sending the command marks nothing: the UI does, as it quits");
+        commands.mark_restart();
+        assert!(commands.restart_marked());
+    }
+
+    #[test]
+    fn the_waker_may_send_again_without_deadlock() {
+        let commands = Arc::new(AppCommands::new());
+        let inner = Arc::clone(&commands);
+        let sent = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&sent);
+        commands.set_waker(Arc::new(move || {
+            if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                inner.send(AppCommand::Quit);
+            }
+        }));
+        commands.send(AppCommand::Restart);
+        assert_eq!(commands.drain(), [AppCommand::Restart, AppCommand::Quit]);
+    }
+}
