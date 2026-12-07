@@ -1,13 +1,16 @@
 //! CPUI views and UI state for ASTAROT.
 //!
 //! Calls `astarot-core` directly in-process with typed configuration APIs rather than serializing
-//! requests across a WebView IPC boundary.
+//! requests across a WebView IPC boundary. The core's numbered state and its endpoints reach the
+//! screens through [`core_link`].
 
 pub mod bench;
+pub mod core_link;
 pub mod dialogs;
 pub mod realtime;
 pub mod settings;
 
+pub use core_link::{CoreError, CoreLink, Reply, RequestId, RequestSlot, Watch};
 pub use dialogs::DialogPump;
 pub use realtime::{MicDeviceOption, RealtimeController, RealtimePhase, RealtimeSnapshot};
 pub use settings::{LayoutMetrics, SettingsApp, SettingsSnapshot};

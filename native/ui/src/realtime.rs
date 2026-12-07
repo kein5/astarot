@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use astarot_core::config::{Config, keys};
 use astarot_core::controller::audio_devices::Source;
 use astarot_core::dispatch::Dispatcher;
-use astarot_core::{Backend, Options, Sink};
+use astarot_core::{Backend, Options};
 use astarot_i18n::keys::cpui::realtime as text;
 use astarot_i18n::{Key, tr};
 use astarot_overlay::{
@@ -22,6 +22,8 @@ use astarot_overlay::{
 };
 use cpui::Waker;
 use serde_json::{Value, json};
+
+use crate::core_link::{CoreLink, Hooks};
 
 const DEFAULT_CAPTION_RECT: OverlayRect = OverlayRect {
     x: 120,
@@ -567,6 +569,8 @@ type CaptionOverlaySlot = Arc<CaptionOverlayHandle>;
 
 /// In-process controller driving `astarot_core::Backend` and `astarot-overlay`'s Caption window.
 pub struct RealtimeController {
+    /// Starts the core and carries every request to it and every line back (`core_link`).
+    link: Arc<CoreLink>,
     backend: Backend,
     state: Arc<Mutex<SharedState>>,
     caption_overlay: CaptionOverlaySlot,
@@ -661,17 +665,17 @@ impl RealtimeController {
         let exit_overlay = Arc::clone(&caption_overlay);
         let exit_shutting_down = Arc::clone(&shutting_down);
 
-        let sink = Sink {
-            line: Arc::new(move |raw| {
+        let hooks = Hooks {
+            line: Some(Arc::new(move |raw: &str| {
                 handle_backend_line(
-                    &raw,
+                    raw,
                     &line_state,
                     &line_overlay,
                     &line_shutting_down,
                     &line_dispatcher,
                 );
-            }),
-            exit: Arc::new(move |code| {
+            })),
+            exit: Some(Arc::new(move |code| {
                 let waker = {
                     let mut guard = exit_state.lock().unwrap_or_else(|e| e.into_inner());
                     guard.snapshot.backend_exit_code = Some(code);
@@ -689,7 +693,7 @@ impl RealtimeController {
                 if let Some(waker) = waker {
                     waker.wake();
                 }
-            }),
+            })),
         };
 
         // Revoke any queued `pending_start` synchronously the instant core detects VRChat mute-sync
@@ -705,7 +709,10 @@ impl RealtimeController {
             });
         }
 
-        let backend = Backend::start(options, sink);
+        // The link starts the core: its lines reach `handle_backend_line` through the hooks, and
+        // the screens read the core's state and send their own requests through the same link.
+        let link = CoreLink::start(options, hooks);
+        let backend = link.backend().clone();
         let _ = sink_dispatcher.set(Arc::downgrade(backend.dispatcher()));
 
         // Sync `tts_enabled` / `tts_generation` immediately when a bundled speech server stops or
@@ -758,6 +765,7 @@ impl RealtimeController {
         }
 
         Arc::new(Self {
+            link,
             backend,
             state,
             caption_overlay,
@@ -769,6 +777,12 @@ impl RealtimeController {
     /// Underlying `astarot_core::Backend`.
     pub fn backend(&self) -> &Backend {
         &self.backend
+    }
+
+    /// The link to the core this controller runs on: the core's numbered state and any endpoint,
+    /// for the screens that are not part of the voice pipeline.
+    pub fn link(&self) -> &Arc<CoreLink> {
+        &self.link
     }
 
     /// Underlying in-process `Config` shared with `SettingsApp`.
@@ -854,8 +868,7 @@ impl RealtimeController {
             } else {
                 guard.pending_start = false;
                 guard.in_flight_starts += 1;
-                self.backend
-                    .send_request("/set/enable/transcription_send", None);
+                self.link.send("/set/enable/transcription_send", None);
             }
             guard.waker.clone()
         };
@@ -884,11 +897,7 @@ impl RealtimeController {
             // Enqueue `/set/disable/transcription_send` under `self.state` so it is strictly
             // ordered after any start dispatched by `start_mic_pipeline` or a device-selection
             // reply. Non-immediate endpoints only stamp + enqueue without invoking `Sink::line`.
-            self.backend.write_line(&request_line_with_id(
-                "/set/disable/transcription_send",
-                None,
-                &req_id,
-            ));
+            self.link.send_with_id("/set/disable/transcription_send", None, &req_id);
             (stop_epoch, guard.waker.clone())
         };
         // 1. Close the caption session epoch synchronously on the fast gate (never blocks on the
@@ -898,9 +907,8 @@ impl RealtimeController {
         // 2. Dispatch immediate stop endpoints strictly BEFORE any bounded wait on the overlay
         //    worker so a stalled Wayland/X11 compositor can never delay microphone teardown.
         let mic_source = json!({ "source": "mic" });
-        self.backend
-            .send_request("/run/stop_realtime_asr", Some(&mic_source));
-        self.backend.send_request("/run/stop_voice", None);
+        self.link.send("/run/stop_realtime_asr", Some(&mic_source));
+        self.link.send("/run/stop_voice", None);
         // 3. Wait at most `op_timeout` for Hide to finish: responsive backends complete
         //    synchronously, while stalled backends time out cleanly without blocking Stop.
         if let Some(Err(err)) = self.caption_overlay.wait_hide(hide_rx) {
@@ -943,11 +951,10 @@ impl RealtimeController {
                 guard.mic_op_in_flight = true;
                 if guard.snapshot.auto_mic_select {
                     guard.pending_mic_op = Some(PendingMicOp::ManualSelect(select_endpoint, val));
-                    self.backend
-                        .send_request("/set/disable/auto_mic_select", None);
+                    self.link.send("/set/disable/auto_mic_select", None);
                 } else {
                     guard.pending_mic_op = None;
-                    self.backend.send_request(select_endpoint, Some(&val));
+                    self.link.send(select_endpoint, Some(&val));
                 }
             }
             guard.sync_mic_selection_pending();
@@ -978,7 +985,7 @@ impl RealtimeController {
                 } else {
                     "/set/disable/auto_mic_select"
                 };
-                self.backend.send_request(endpoint, None);
+                self.link.send(endpoint, None);
             }
             guard.sync_mic_selection_pending();
             guard.waker.clone()
@@ -995,15 +1002,14 @@ impl RealtimeController {
         } else {
             "/set/disable/translation"
         };
-        self.backend.send_request(endpoint, None);
+        self.link.send(endpoint, None);
     }
 
     /// Sends a text message through core's standard chat pipeline (`/run/send_message_box`:
     /// translation, VRChat Chatbox OSC, and TTS when enabled).
     pub fn send_chat_message(&self, id: &str, message: &str) {
         let payload = json!({ "id": id, "message": message });
-        self.backend
-            .send_request("/run/send_message_box", Some(&payload));
+        self.link.send("/run/send_message_box", Some(&payload));
     }
 
     /// Toggles VRChat OSC chatbox delivery (`SEND_MESSAGE_TO_VRC`).
@@ -1013,7 +1019,7 @@ impl RealtimeController {
         } else {
             "/set/disable/send_message_to_vrc"
         };
-        self.backend.send_request(endpoint, None);
+        self.link.send(endpoint, None);
     }
 
     /// Independently enables or disables TTS output via `astarot-core`'s voice controller.
@@ -1026,9 +1032,9 @@ impl RealtimeController {
                 .snapshot
                 .tts_generation;
             let payload = json!({ "generation": generation });
-            self.backend.send_request("/run/enable_tts", Some(&payload));
+            self.link.send("/run/enable_tts", Some(&payload));
         } else {
-            self.backend.send_request("/run/disable_tts", None);
+            self.link.send("/run/disable_tts", None);
         }
     }
 
@@ -1047,11 +1053,7 @@ impl RealtimeController {
                 let req_id = format!("{CAPTION_OVERLAY_REQUEST_PREFIX}{req_seq}");
                 guard.pending_caption_overlay_request_id = Some(req_id.clone());
                 guard.caption_overlay_pref_dirty = true;
-                self.backend.write_line(&request_line_with_id(
-                    "/set/enable/overlay_desktop",
-                    None,
-                    &req_id,
-                ));
+                self.link.send_with_id("/set/enable/overlay_desktop", None, &req_id);
                 (req_seq, guard.accepting_speech, guard.session_epoch)
             };
             let applied = {
@@ -1113,11 +1115,7 @@ impl RealtimeController {
                 let req_id = format!("{CAPTION_OVERLAY_REQUEST_PREFIX}{req_seq}");
                 guard.pending_caption_overlay_request_id = Some(req_id.clone());
                 guard.caption_overlay_pref_dirty = true;
-                self.backend.write_line(&request_line_with_id(
-                    "/set/disable/overlay_desktop",
-                    None,
-                    &req_id,
-                ));
+                self.link.send_with_id("/set/disable/overlay_desktop", None, &req_id);
                 req_seq
             };
             let hide_rx = {
@@ -1165,7 +1163,7 @@ impl RealtimeController {
 
     /// Sends an arbitrary core endpoint request (used by tests and advanced controls).
     pub fn send_request(&self, endpoint: &str, data: Option<&Value>) {
-        self.backend.send_request(endpoint, data);
+        self.link.send(endpoint, data);
     }
 
     /// Stops the core backend and closes any open Caption overlay cleanly.
@@ -1301,19 +1299,6 @@ fn extract_error_text(status: u16, result: &Value) -> String {
         return s.to_string();
     }
     format!("HTTP {status}")
-}
-
-fn request_line_with_id(endpoint: &str, data: Option<&Value>, request_id: &str) -> String {
-    let mut object = serde_json::Map::new();
-    object.insert("endpoint".into(), Value::String(endpoint.to_string()));
-    if let Some(data) = data {
-        object.insert(
-            "data".into(),
-            Value::String(astarot_core::protocol::encode_data(data)),
-        );
-    }
-    object.insert("request_id".into(), Value::String(request_id.to_string()));
-    Value::Object(object).to_string()
 }
 
 fn is_realtime_stale_start(result: &Value) -> bool {
