@@ -61,6 +61,17 @@ pub fn read_locale(language: &str, source: &str) -> Result<Locale, String> {
     };
     let mut entries = Vec::new();
     flatten(&file, tree, "", &mut entries)?;
+    // `a: { b: ... }` and `"a.b": ...` are one key here. i18next may show the nested text where
+    // the last one written would win here, so the two UIs could differ.
+    let mut seen = BTreeSet::new();
+    for (key, _) in &entries {
+        if !seen.insert(key.as_str()) {
+            return Err(format!(
+                "{file}: {key} is written twice (as nested keys and as a name with dots); \
+                 keep one of them"
+            ));
+        }
+    }
     Ok(Locale {
         language: language.to_owned(),
         entries,
@@ -227,8 +238,13 @@ pub fn fluent_id(key: &str) -> Result<String, String> {
     Ok(segments.join("-"))
 }
 
-/// The Fluent pattern that shows `text`, and the variables it takes.
-fn pattern(key: &str, text: &str) -> Result<(String, BTreeSet<String>), String> {
+/// How many placeables Fluent evaluates in one message (`MAX_PLACEABLES` of fluent-bundle). At
+/// the next one it stops and shows what it has so far, without the rest of the text.
+const MAX_PLACEABLES: usize = 100;
+
+/// The Fluent pattern that shows `text`, and the variables it takes. `spent` is how many
+/// placeables the message has outside this pattern (the select of a plural).
+fn pattern(key: &str, text: &str, spent: usize) -> Result<(String, BTreeSet<String>), String> {
     if text.contains("$t(") {
         return Err(format!(
             "{key}: $t() nesting is not supported by the Fluent conversion"
@@ -242,43 +258,73 @@ fn pattern(key: &str, text: &str) -> Result<(String, BTreeSet<String>), String> 
     let last = pieces.len() - 1;
     let mut out = String::new();
     let mut variables = BTreeSet::new();
+    let mut placeables = spent;
     for (index, piece) in pieces.iter().enumerate() {
         match piece {
             Piece::Interpolation(inner) => {
                 let name = variable(key, inner)?;
                 variables.insert(name.to_owned());
                 let _ = write!(out, "{{ ${name} }}");
+                placeables += 1;
             }
             Piece::Text(literal) => {
-                let count = literal.chars().count();
-                for (at, c) in literal.chars().enumerate() {
-                    // Fluent drops blanks around a pattern and reads `.`, `[` and `*` at the
-                    // start of a line as syntax, so those are written as string literals.
-                    let leading = index == 0 && at == 0 && (c.is_whitespace() || ".[*".contains(c));
-                    let trailing = index == last && at + 1 == count && c.is_whitespace();
-                    write_char(&mut out, c, leading || trailing);
+                if write_text(&mut out, literal, index == 0, index == last) {
+                    placeables += 1;
                 }
             }
         }
     }
+    if placeables > MAX_PLACEABLES {
+        return Err(format!(
+            "{key}: the text needs {placeables} Fluent placeables (its {{{{variables}}}} and the \
+             runs of text around braces and line breaks); Fluent shows a message up to its \
+             {MAX_PLACEABLES}th and drops the rest. Split the text or use fewer of them"
+        ));
+    }
     Ok((out, variables))
 }
 
-/// Writes one character of text. Braces are Fluent's placeables and a line break would end the
-/// pattern, so those and the characters asked for (`quoted`) go in as string literals.
-fn write_char(out: &mut String, c: char, quoted: bool) {
-    match c {
-        '{' | '}' => {
-            let _ = write!(out, "{{\"{c}\"}}");
+/// Writes one run of text between interpolations, and says whether it took a placeable.
+///
+/// Braces are Fluent's placeables and a line break would end the pattern. Fluent also drops
+/// blanks around a pattern and reads `.`, `[` and `*` at the start of a line as syntax. Those
+/// characters go in a string literal: one for the run, from the first of them to the last, so
+/// that a text with many braces stays within [`MAX_PLACEABLES`].
+fn write_text(out: &mut String, text: &str, first: bool, last: bool) -> bool {
+    let count = text.chars().count();
+    let quoted = |(at, c): (usize, char)| {
+        let leading = first && at == 0 && (c.is_whitespace() || ".[*".contains(c));
+        let trailing = last && at + 1 == count && c.is_whitespace();
+        (leading || trailing || c == '{' || c == '}' || c.is_control()).then_some(at)
+    };
+    let Some(from) = text.chars().enumerate().find_map(quoted) else {
+        out.push_str(text);
+        return false;
+    };
+    let to = text.chars().enumerate().filter_map(quoted).last();
+    let to = to.unwrap_or(from);
+    for (at, c) in text.chars().enumerate() {
+        if at == from {
+            out.push_str("{\"");
         }
-        c if c.is_control() => {
-            let _ = write!(out, "{{\"\\u{:04X}\"}}", u32::from(c));
+        if at < from || at > to {
+            out.push(c);
+        } else {
+            // The escapes of a Fluent string literal.
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                c if c.is_control() => {
+                    let _ = write!(out, "\\u{:04X}", u32::from(c));
+                }
+                c => out.push(c),
+            }
         }
-        c if quoted => {
-            let _ = write!(out, "{{\"{c}\"}}");
+        if at == to {
+            out.push_str("\"}");
         }
-        c => out.push(c),
     }
+    true
 }
 
 /// One locale as a Fluent file, with its messages sorted by key.
@@ -308,7 +354,8 @@ fn fluent_file(
                 "{file}: {key} is both a text and the base of the plural {key}_other"
             ));
         }
-        let (value, variables) = pattern(key, text).map_err(|error| format!("{file}: {error}"))?;
+        let (value, variables) =
+            pattern(key, text, 0).map_err(|error| format!("{file}: {error}"))?;
         messages.push((
             Message {
                 key: (*key).to_owned(),
@@ -332,7 +379,8 @@ fn fluent_file(
                 continue;
             };
             let key = format!("{base}_{category}");
-            let (form, own) = pattern(&key, text).map_err(|error| format!("{file}: {error}"))?;
+            // The select is a placeable of the message too.
+            let (form, own) = pattern(&key, text, 1).map_err(|error| format!("{file}: {error}"))?;
             variables.extend(own);
             if category == "zero" {
                 // Fluent tries the variants in order, so the number comes before the categories.

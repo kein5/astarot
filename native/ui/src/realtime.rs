@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use astarot_core::config::{Config, keys};
 use astarot_core::controller::audio_devices::Source;
 use astarot_core::dispatch::Dispatcher;
-use astarot_core::{Backend, Options, Sink};
+use astarot_core::{Backend, Options};
 use astarot_i18n::keys::cpui::realtime as text;
 use astarot_i18n::{Key, tr};
 use astarot_overlay::{
@@ -22,6 +22,8 @@ use astarot_overlay::{
 };
 use cpui::Waker;
 use serde_json::{Value, json};
+
+use crate::core_link::{CoreLink, Hooks};
 
 const DEFAULT_CAPTION_RECT: OverlayRect = OverlayRect {
     x: 120,
@@ -113,6 +115,10 @@ pub struct RealtimeSnapshot {
     pub caption_updates: u64,
     pub auto_mic_select: bool,
     pub mic_selection_pending: bool,
+    /// Whether a request to start or stop the microphone is still unanswered or waiting to be
+    /// sent. The phase can already say "stopped" or "error" then (a device error, a lost mute
+    /// sync), while the start is still on its way: only "stop" takes it back.
+    pub mic_request_pending: bool,
     pub selected_mic_id: String,
     pub selected_mic_name: String,
     pub mic_options: Vec<MicDeviceOption>,
@@ -152,10 +158,54 @@ struct SharedState {
     core_mic_generation: Option<u64>,
     session_epoch: u64,
     accepting_speech: bool,
+    /// Non-zero exit code of an unexpected backend exit, formatted lazily on snapshot/draw so an
+    /// exit that arrives before `astarot_i18n::install` still shows in the UI language.
+    backend_exit_error_code: Option<i32>,
+    /// Key of the current VRChat mute-sync notice, resolved lazily on snapshot/draw so a notice
+    /// arriving before `astarot_i18n::install` still shows in the UI language.
+    mute_sync_notice_key: Option<Key>,
     waker: Option<Waker>,
 }
 
 impl SharedState {
+    fn snapshot(&self) -> RealtimeSnapshot {
+        let mut snap = self.snapshot.clone();
+        snap.mic_request_pending = self.mic_request_pending();
+        if let Some(code) = self.backend_exit_error_code {
+            snap.last_error = Some(tr!(text::BACKEND_EXITED, code = code.to_string()).to_string());
+        }
+        if let Some(key) = self.mute_sync_notice_key {
+            snap.mute_sync_notice = Some(key.to_string());
+        }
+        snap
+    }
+    /// Whether a start is waiting to be sent or unanswered, or a stop is unanswered. Never once
+    /// the backend has ended: it answers nothing any more, so there is nothing left to take back,
+    /// and a "stop" pressed then would only show a stopping that cannot come to an end.
+    fn mic_request_pending(&self) -> bool {
+        self.snapshot.backend_exit_code.is_none()
+            && (self.pending_start || self.in_flight_starts > 0 || self.pending_stop_request_id.is_some())
+    }
+
+    /// The backend has ended with `code`: nothing answers the requests still counted, so they
+    /// are over with it, and no start or stop is left under way.
+    fn retire_ended_backend(&mut self, code: i32, shutting_down: bool) {
+        self.snapshot.backend_exit_code = Some(code);
+        self.snapshot.ready = false;
+        self.snapshot.mic_active = false;
+        self.pending_start = false;
+        self.in_flight_starts = 0;
+        self.pending_stop_request_id = None;
+        self.accepting_speech = false;
+        if code != 0 && !shutting_down {
+            self.snapshot.phase = RealtimePhase::Error;
+            self.snapshot.last_error = None;
+            self.backend_exit_error_code = Some(code);
+        } else if matches!(self.snapshot.phase, RealtimePhase::Starting | RealtimePhase::Stopping) {
+            self.snapshot.phase = RealtimePhase::Stopped;
+        }
+    }
+
     fn sync_mic_selection_pending(&mut self) {
         self.snapshot.mic_selection_pending =
             self.mic_op_in_flight || self.pending_mic_op.is_some();
@@ -567,6 +617,8 @@ type CaptionOverlaySlot = Arc<CaptionOverlayHandle>;
 
 /// In-process controller driving `astarot_core::Backend` and `astarot-overlay`'s Caption window.
 pub struct RealtimeController {
+    /// Starts the core and carries every request to it and every line back (`core_link`).
+    link: Arc<CoreLink>,
     backend: Backend,
     state: Arc<Mutex<SharedState>>,
     caption_overlay: CaptionOverlaySlot,
@@ -610,6 +662,7 @@ impl RealtimeController {
             caption_updates: 0,
             auto_mic_select: true,
             mic_selection_pending: false,
+            mic_request_pending: false,
             selected_mic_id: String::new(),
             selected_mic_name: String::new(),
             mic_options: Vec::new(),
@@ -639,6 +692,8 @@ impl RealtimeController {
             core_mic_generation: None,
             session_epoch: 0,
             accepting_speech: false,
+            backend_exit_error_code: None,
+            mute_sync_notice_key: None,
             waker: None,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
@@ -661,35 +716,27 @@ impl RealtimeController {
         let exit_overlay = Arc::clone(&caption_overlay);
         let exit_shutting_down = Arc::clone(&shutting_down);
 
-        let sink = Sink {
-            line: Arc::new(move |raw| {
+        let hooks = Hooks {
+            line: Some(Arc::new(move |raw: &str| {
                 handle_backend_line(
-                    &raw,
+                    raw,
                     &line_state,
                     &line_overlay,
                     &line_shutting_down,
                     &line_dispatcher,
                 );
-            }),
-            exit: Arc::new(move |code| {
+            })),
+            exit: Some(Arc::new(move |code| {
                 let waker = {
                     let mut guard = exit_state.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.snapshot.backend_exit_code = Some(code);
-                    guard.snapshot.ready = false;
-                    guard.snapshot.mic_active = false;
-                    if code != 0 && !exit_shutting_down.load(Ordering::SeqCst) {
-                        guard.snapshot.phase = RealtimePhase::Error;
-                        guard.snapshot.last_error = Some(
-                            tr!(text::BACKEND_EXITED, code = code.to_string()).to_string(),
-                        );
-                    }
+                    guard.retire_ended_backend(code, exit_shutting_down.load(Ordering::SeqCst));
                     guard.waker.clone()
                 };
                 exit_overlay.ack.notify_all();
                 if let Some(waker) = waker {
                     waker.wake();
                 }
-            }),
+            })),
         };
 
         // Revoke any queued `pending_start` synchronously the instant core detects VRChat mute-sync
@@ -705,7 +752,10 @@ impl RealtimeController {
             });
         }
 
-        let backend = Backend::start(options, sink);
+        // The link starts the core: its lines reach `handle_backend_line` through the hooks, and
+        // the screens read the core's state and send their own requests through the same link.
+        let link = CoreLink::start(options, hooks);
+        let backend = link.backend().clone();
         let _ = sink_dispatcher.set(Arc::downgrade(backend.dispatcher()));
 
         // Sync `tts_enabled` / `tts_generation` immediately when a bundled speech server stops or
@@ -758,6 +808,7 @@ impl RealtimeController {
         }
 
         Arc::new(Self {
+            link,
             backend,
             state,
             caption_overlay,
@@ -769,6 +820,12 @@ impl RealtimeController {
     /// Underlying `astarot_core::Backend`.
     pub fn backend(&self) -> &Backend {
         &self.backend
+    }
+
+    /// The link to the core this controller runs on: the core's numbered state and any endpoint,
+    /// for the screens that are not part of the voice pipeline.
+    pub fn link(&self) -> &Arc<CoreLink> {
+        &self.link
     }
 
     /// Underlying in-process `Config` shared with `SettingsApp`.
@@ -795,12 +852,10 @@ impl RealtimeController {
 
     /// Returns a cloned snapshot of the current realtime pipeline state.
     pub fn snapshot(&self) -> RealtimeSnapshot {
-        let mut snap = self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .snapshot
-            .clone();
+        let mut snap = {
+            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.snapshot()
+        };
         // Gate UI readiness on `Backend::is_ready()` so Start is never offered before
         // `dispatcher.open()` has opened `WAIT` endpoints or after backend shutdown begins.
         snap.ready = snap.ready && self.backend.is_ready();
@@ -854,8 +909,7 @@ impl RealtimeController {
             } else {
                 guard.pending_start = false;
                 guard.in_flight_starts += 1;
-                self.backend
-                    .send_request("/set/enable/transcription_send", None);
+                self.link.send("/set/enable/transcription_send", None);
             }
             guard.waker.clone()
         };
@@ -870,26 +924,31 @@ impl RealtimeController {
     /// `/set/disable/transcription_send` request (matched by `request_id` so unsolicited
     /// notifications from `/run/stop_realtime_asr` cannot prematurely unlock Start).
     pub fn stop_mic_pipeline(&self) {
-        let (stop_epoch, waker) = {
+        // An ended backend takes no request and answers none: a stop asked for now would show a
+        // stopping that never ends. What it left behind was retired when it ended.
+        // The captions it left on screen are still taken down. The check and the change are made
+        // under one lock, so the backend cannot end between them.
+        let (stop_epoch, waker, ended) = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.pending_start = false;
             guard.accepting_speech = false;
             guard.session_epoch += 1;
             let stop_epoch = guard.session_epoch;
-            guard.stop_request_seq += 1;
-            let req_id = format!("cpui-stop-{}", guard.stop_request_seq);
-            guard.pending_stop_request_id = Some(req_id.clone());
-            guard.snapshot.phase = RealtimePhase::Stopping;
-            guard.snapshot.caption_overlay_open = false;
-            // Enqueue `/set/disable/transcription_send` under `self.state` so it is strictly
-            // ordered after any start dispatched by `start_mic_pipeline` or a device-selection
-            // reply. Non-immediate endpoints only stamp + enqueue without invoking `Sink::line`.
-            self.backend.write_line(&request_line_with_id(
-                "/set/disable/transcription_send",
-                None,
-                &req_id,
-            ));
-            (stop_epoch, guard.waker.clone())
+            if guard.snapshot.backend_exit_code.is_some() {
+                guard.snapshot.caption_overlay_open = false;
+                (stop_epoch, guard.waker.clone(), true)
+            } else {
+                guard.stop_request_seq += 1;
+                let req_id = format!("cpui-stop-{}", guard.stop_request_seq);
+                guard.pending_stop_request_id = Some(req_id.clone());
+                guard.snapshot.phase = RealtimePhase::Stopping;
+                guard.snapshot.caption_overlay_open = false;
+                // Enqueue `/set/disable/transcription_send` under `self.state` so it is strictly
+                // ordered after any start dispatched by `start_mic_pipeline` or a device-selection
+                // reply. Non-immediate endpoints only stamp + enqueue without invoking `Sink::line`.
+                self.link.send_with_id("/set/disable/transcription_send", None, &req_id);
+                (stop_epoch, guard.waker.clone(), false)
+            }
         };
         // 1. Close the caption session epoch synchronously on the fast gate (never blocks on the
         //    overlay backend) and enqueue Hide asynchronously so no in-flight caption push from
@@ -897,10 +956,11 @@ impl RealtimeController {
         let hide_rx = self.caption_overlay.close_epoch_and_enqueue_hide(stop_epoch);
         // 2. Dispatch immediate stop endpoints strictly BEFORE any bounded wait on the overlay
         //    worker so a stalled Wayland/X11 compositor can never delay microphone teardown.
-        let mic_source = json!({ "source": "mic" });
-        self.backend
-            .send_request("/run/stop_realtime_asr", Some(&mic_source));
-        self.backend.send_request("/run/stop_voice", None);
+        if !ended {
+            let mic_source = json!({ "source": "mic" });
+            self.link.send("/run/stop_realtime_asr", Some(&mic_source));
+            self.link.send("/run/stop_voice", None);
+        }
         // 3. Wait at most `op_timeout` for Hide to finish: responsive backends complete
         //    synchronously, while stalled backends time out cleanly without blocking Stop.
         if let Some(Err(err)) = self.caption_overlay.wait_hide(hide_rx) {
@@ -943,11 +1003,10 @@ impl RealtimeController {
                 guard.mic_op_in_flight = true;
                 if guard.snapshot.auto_mic_select {
                     guard.pending_mic_op = Some(PendingMicOp::ManualSelect(select_endpoint, val));
-                    self.backend
-                        .send_request("/set/disable/auto_mic_select", None);
+                    self.link.send("/set/disable/auto_mic_select", None);
                 } else {
                     guard.pending_mic_op = None;
-                    self.backend.send_request(select_endpoint, Some(&val));
+                    self.link.send(select_endpoint, Some(&val));
                 }
             }
             guard.sync_mic_selection_pending();
@@ -978,7 +1037,7 @@ impl RealtimeController {
                 } else {
                     "/set/disable/auto_mic_select"
                 };
-                self.backend.send_request(endpoint, None);
+                self.link.send(endpoint, None);
             }
             guard.sync_mic_selection_pending();
             guard.waker.clone()
@@ -995,15 +1054,14 @@ impl RealtimeController {
         } else {
             "/set/disable/translation"
         };
-        self.backend.send_request(endpoint, None);
+        self.link.send(endpoint, None);
     }
 
     /// Sends a text message through core's standard chat pipeline (`/run/send_message_box`:
     /// translation, VRChat Chatbox OSC, and TTS when enabled).
     pub fn send_chat_message(&self, id: &str, message: &str) {
         let payload = json!({ "id": id, "message": message });
-        self.backend
-            .send_request("/run/send_message_box", Some(&payload));
+        self.link.send("/run/send_message_box", Some(&payload));
     }
 
     /// Toggles VRChat OSC chatbox delivery (`SEND_MESSAGE_TO_VRC`).
@@ -1013,7 +1071,7 @@ impl RealtimeController {
         } else {
             "/set/disable/send_message_to_vrc"
         };
-        self.backend.send_request(endpoint, None);
+        self.link.send(endpoint, None);
     }
 
     /// Independently enables or disables TTS output via `astarot-core`'s voice controller.
@@ -1026,9 +1084,9 @@ impl RealtimeController {
                 .snapshot
                 .tts_generation;
             let payload = json!({ "generation": generation });
-            self.backend.send_request("/run/enable_tts", Some(&payload));
+            self.link.send("/run/enable_tts", Some(&payload));
         } else {
-            self.backend.send_request("/run/disable_tts", None);
+            self.link.send("/run/disable_tts", None);
         }
     }
 
@@ -1047,11 +1105,7 @@ impl RealtimeController {
                 let req_id = format!("{CAPTION_OVERLAY_REQUEST_PREFIX}{req_seq}");
                 guard.pending_caption_overlay_request_id = Some(req_id.clone());
                 guard.caption_overlay_pref_dirty = true;
-                self.backend.write_line(&request_line_with_id(
-                    "/set/enable/overlay_desktop",
-                    None,
-                    &req_id,
-                ));
+                self.link.send_with_id("/set/enable/overlay_desktop", None, &req_id);
                 (req_seq, guard.accepting_speech, guard.session_epoch)
             };
             let applied = {
@@ -1113,11 +1167,7 @@ impl RealtimeController {
                 let req_id = format!("{CAPTION_OVERLAY_REQUEST_PREFIX}{req_seq}");
                 guard.pending_caption_overlay_request_id = Some(req_id.clone());
                 guard.caption_overlay_pref_dirty = true;
-                self.backend.write_line(&request_line_with_id(
-                    "/set/disable/overlay_desktop",
-                    None,
-                    &req_id,
-                ));
+                self.link.send_with_id("/set/disable/overlay_desktop", None, &req_id);
                 req_seq
             };
             let hide_rx = {
@@ -1165,7 +1215,7 @@ impl RealtimeController {
 
     /// Sends an arbitrary core endpoint request (used by tests and advanced controls).
     pub fn send_request(&self, endpoint: &str, data: Option<&Value>) {
-        self.backend.send_request(endpoint, data);
+        self.link.send(endpoint, data);
     }
 
     /// Stops the core backend and closes any open Caption overlay cleanly.
@@ -1301,19 +1351,6 @@ fn extract_error_text(status: u16, result: &Value) -> String {
         return s.to_string();
     }
     format!("HTTP {status}")
-}
-
-fn request_line_with_id(endpoint: &str, data: Option<&Value>, request_id: &str) -> String {
-    let mut object = serde_json::Map::new();
-    object.insert("endpoint".into(), Value::String(endpoint.to_string()));
-    if let Some(data) = data {
-        object.insert(
-            "data".into(),
-            Value::String(astarot_core::protocol::encode_data(data)),
-        );
-    }
-    object.insert("request_id".into(), Value::String(request_id.to_string()));
-    Value::Object(object).to_string()
 }
 
 fn is_realtime_stale_start(result: &Value) -> bool {
@@ -1682,7 +1719,10 @@ fn handle_backend_line(
             }
             "/set/enable/transcription_send" => {
                 guard.in_flight_starts = guard.in_flight_starts.saturating_sub(1);
-                if status == 200 && result.as_bool() == Some(true) {
+                if guard.snapshot.backend_exit_code.is_some() {
+                    // An answer that arrives after the backend ended opens nothing again: what
+                    // the end left on screen (the error, the stopped state) stays.
+                } else if status == 200 && result.as_bool() == Some(true) {
                     if guard.snapshot.phase == RealtimePhase::Stopping
                         || guard.pending_stop_request_id.is_some()
                     {
@@ -1733,7 +1773,10 @@ fn handle_backend_line(
                     Some(expected) => request_id == Some(expected),
                     None => true,
                 };
-                if !stop_reply_matches {
+                if guard.snapshot.backend_exit_code.is_some() {
+                    // The end retired every stop still out, so no ID is left to tell an older
+                    // answer from the latest: none of them changes what the end left on screen.
+                } else if !stop_reply_matches {
                     // Unsolicited notification (for example from immediate `/run/stop_realtime_asr`)
                     // or a superseded stop reply while our latest queued Stop request is still in
                     // flight: clear active capture/captions, but stay in `Stopping` until the
@@ -1958,9 +2001,10 @@ fn handle_backend_line(
                 let mic_stopped =
                     result.get("microphone_stopped").and_then(Value::as_bool) == Some(true);
                 if mute_sync_disabled {
-                    guard.snapshot.mute_sync_notice =
-                        Some(tr!(text::MUTE_SYNC_DISABLED).to_string());
+                    guard.mute_sync_notice_key = Some(text::MUTE_SYNC_DISABLED);
+                    guard.snapshot.mute_sync_notice = None;
                 } else if enabled {
+                    guard.mute_sync_notice_key = None;
                     guard.snapshot.mute_sync_notice = None;
                 }
                 if mute_sync_disabled || mic_stopped {
@@ -1987,6 +2031,7 @@ fn handle_backend_line(
             }
             "/set/enable/vrc_mic_mute_sync" => {
                 if status == 200 && result.as_bool() == Some(true) {
+                    guard.mute_sync_notice_key = None;
                     guard.snapshot.mute_sync_notice = None;
                 }
             }
@@ -2236,6 +2281,7 @@ mod tests {
             caption_updates: 0,
             auto_mic_select: true,
             mic_selection_pending: false,
+            mic_request_pending: false,
             selected_mic_id: String::new(),
             selected_mic_name: String::new(),
             mic_options: Vec::new(),
@@ -2264,6 +2310,8 @@ mod tests {
             core_mic_generation: None,
             session_epoch: 1,
             accepting_speech: true,
+            backend_exit_error_code: None,
+            mute_sync_notice_key: None,
             waker: None,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
@@ -2452,6 +2500,191 @@ mod tests {
     }
 
     #[test]
+    fn a_microphone_request_on_its_way_is_told_whatever_the_phase_says() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, _overlay, _shutting_down) = test_state(false, shows);
+        let mut guard = state.lock().unwrap();
+        // A device error or a lost mute sync can set these phases while a start is unanswered.
+        for phase in [RealtimePhase::Error, RealtimePhase::Stopped, RealtimePhase::Idle] {
+            guard.snapshot.phase = phase;
+            assert!(!guard.mic_request_pending(), "nothing on its way");
+            guard.pending_start = true;
+            assert!(guard.mic_request_pending(), "a start waiting to be sent");
+            guard.pending_start = false;
+            guard.in_flight_starts = 1;
+            assert!(guard.mic_request_pending(), "a start sent and not answered");
+            guard.in_flight_starts = 0;
+            guard.pending_stop_request_id = Some("cpui-stop-1".to_string());
+            assert!(guard.mic_request_pending(), "a stop sent and not answered");
+            guard.pending_stop_request_id = None;
+        }
+        // The backend has ended with a start still counted: nothing answers it any more, and
+        // there is nothing to stop.
+        guard.in_flight_starts = 1;
+        guard.snapshot.phase = RealtimePhase::Error;
+        assert!(guard.mic_request_pending());
+        guard.snapshot.backend_exit_code = Some(1);
+        assert!(!guard.mic_request_pending(), "an ended backend leaves nothing to take back");
+    }
+
+    #[test]
+    fn an_ended_backend_leaves_no_start_or_stop_under_way() {
+        for (phase, code, shutting_down, expected) in [
+            (RealtimePhase::Starting, 0, false, RealtimePhase::Stopped),
+            (RealtimePhase::Stopping, 0, false, RealtimePhase::Stopped),
+            (RealtimePhase::Stopping, 1, true, RealtimePhase::Stopped),
+            (RealtimePhase::Starting, 1, false, RealtimePhase::Error),
+            (RealtimePhase::Listening, 0, false, RealtimePhase::Listening),
+        ] {
+            let (state, _overlay, _shutting_down) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+            let mut guard = state.lock().unwrap();
+            guard.snapshot.phase = phase;
+            guard.snapshot.mic_active = true;
+            guard.accepting_speech = true;
+            guard.in_flight_starts = 1;
+            guard.pending_stop_request_id = Some("cpui-stop-1".to_string());
+            guard.retire_ended_backend(code, shutting_down);
+            assert_eq!(guard.snapshot.phase, expected, "{phase:?} ended with {code}");
+            assert_eq!(guard.snapshot.backend_exit_code, Some(code));
+            assert!(!guard.snapshot.mic_active && !guard.accepting_speech);
+            assert!(!guard.mic_request_pending());
+        }
+    }
+
+    #[test]
+    fn a_start_answered_after_the_backend_ended_opens_nothing_again() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, shows);
+        let dispatcher = OnceLock::new();
+        {
+            let mut guard = state.lock().unwrap();
+            guard.snapshot.phase = RealtimePhase::Starting;
+            guard.in_flight_starts = 1;
+            guard.retire_ended_backend(1, false);
+        }
+        let epoch = state.lock().unwrap().session_epoch;
+
+        handle_backend_line(
+            &json!({ "status": 200, "endpoint": "/set/enable/transcription_send", "result": true }).to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.snapshot.phase, RealtimePhase::Error);
+        assert!(guard.snapshot().last_error.is_some(), "the end's error stays on screen");
+        assert!(!guard.snapshot.mic_active && !guard.accepting_speech);
+        assert_eq!(guard.session_epoch, epoch, "no caption session opens");
+    }
+
+    #[test]
+    fn a_stop_answered_after_the_backend_ended_keeps_the_ends_error() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, shows);
+        let dispatcher = OnceLock::new();
+        {
+            let mut guard = state.lock().unwrap();
+            guard.snapshot.phase = RealtimePhase::Stopping;
+            guard.pending_stop_request_id = Some("cpui-stop-2".to_string());
+            guard.retire_ended_backend(1, false);
+        }
+        let said = state.lock().unwrap().snapshot().last_error;
+        assert!(said.is_some());
+
+        // An older stop's failure, and a late success: neither is about a running backend.
+        for (status, result) in [(500, json!({ "message": "stop failed" })), (200, json!(false))] {
+            handle_backend_line(
+                &json!({
+                    "status": status,
+                    "endpoint": "/set/disable/transcription_send",
+                    "result": result,
+                    "request_id": "cpui-stop-1"
+                })
+                .to_string(),
+                &state,
+                &overlay,
+                &shutting_down,
+                &dispatcher,
+            );
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.snapshot.phase, RealtimePhase::Error, "{status}");
+            assert_eq!(guard.snapshot().last_error, said, "{status}: the end's explanation stays");
+        }
+    }
+
+    #[test]
+    fn backend_exit_error_is_translated_when_read_not_when_the_backend_ends() {
+        let (state, _overlay, _shutting_down) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+        state.lock().unwrap().retire_ended_backend(101, false);
+        {
+            let _language = astarot_i18n::testing::use_language("ja");
+            assert_eq!(
+                state.lock().unwrap().snapshot().last_error.as_deref(),
+                Some("バックエンドが異常終了しました（終了コード: 101）")
+            );
+        }
+        {
+            let _language = astarot_i18n::testing::use_language("en");
+            assert_eq!(
+                state.lock().unwrap().snapshot().last_error.as_deref(),
+                Some("The ASTAROT engine stopped unexpectedly (exit code: 101).")
+            );
+        }
+    }
+
+    #[test]
+    fn mute_sync_notice_is_translated_when_read_not_when_the_line_arrives() {
+        let (state, overlay, shutting_down) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+        let dispatcher = OnceLock::new();
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/run/enable_osc_query",
+                "result": {
+                    "data": false,
+                    "disabled_functions": ["vrc_mic_mute_sync"],
+                    "microphone_stopped": false
+                }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        {
+            let _language = astarot_i18n::testing::use_language("ja");
+            assert_eq!(
+                state.lock().unwrap().snapshot().mute_sync_notice.as_deref(),
+                Some("OSCQuery との接続不可により VRChat ミュート同期が自動解除されました（開始前に設定を確認してください）")
+            );
+        }
+        {
+            let _language = astarot_i18n::testing::use_language("en");
+            assert_eq!(
+                state.lock().unwrap().snapshot().mute_sync_notice.as_deref(),
+                Some("VRChat mute sync was turned off because OSCQuery could not be reached. Check the settings before you start.")
+            );
+        }
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/set/enable/vrc_mic_mute_sync",
+                "result": true
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        assert_eq!(state.lock().unwrap().snapshot().mute_sync_notice, None);
+    }
+
+    #[test]
     fn realtime_stale_start_cancellation_does_not_surface_error() {
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(false, shows);
@@ -2541,7 +2774,7 @@ mod tests {
         {
             let guard = state.lock().unwrap();
             assert!(!guard.snapshot.mic_active);
-            assert!(guard.snapshot.mute_sync_notice.is_some());
+            assert!(guard.snapshot().mute_sync_notice.is_some());
         }
     }
 
@@ -2931,7 +3164,7 @@ mod tests {
         let guard = state.lock().unwrap();
         assert!(!guard.pending_start, "mute sync loss must revoke queued Start");
         assert_eq!(guard.snapshot.phase, RealtimePhase::Stopped);
-        assert!(guard.snapshot.mute_sync_notice.is_some());
+        assert!(guard.snapshot().mute_sync_notice.is_some());
     }
 
     #[test]
