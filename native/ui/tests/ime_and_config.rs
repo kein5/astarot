@@ -1059,6 +1059,18 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
     assert_eq!(saved(&config), SAVED, "Enter writes what the field shows");
     config.close();
 
+    // Text too long to save stays typed against what was saved then: instructions saved
+    // elsewhere after it are still the newer ones when the screen is left again.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    let _ = type_text(&mut ctx, &mut target, &mut app, &"あ".repeat(501));
+    assert!(app.close_requested(cpui::Window::MAIN));
+    assert_eq!(saved(&config), SAVED, "refused");
+    config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+    press(&mut ctx, &mut target, &mut app, Key::Backspace);
+    assert!(app.close_requested(cpui::Window::MAIN));
+    assert_eq!(saved(&config), "です・ます調で訳す", "the shortened text is older than the other save");
+    config.close();
+
     // More than 500 characters: not saved, and the field says why, with the count.
     let (_dir, config, mut app, mut target, mut ctx) = open();
     let long = type_text(&mut ctx, &mut target, &mut app, &"あ".repeat(501));

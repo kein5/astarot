@@ -809,6 +809,8 @@ impl SettingsApp {
     /// the field, in the words of the Tauri app, and stays until the text changes.
     fn save_llm_instructions(&mut self) {
         if self.llm_instructions == self.persisted_llm_instructions {
+            // Nothing of the field's own is left: the next change starts from what is saved then.
+            self.llm_instructions_edit_base = None;
             return;
         }
         let count = self.llm_instructions.chars().count();
@@ -849,15 +851,15 @@ impl SettingsApp {
         // The window may be made anew, with focus nowhere: that is not the user leaving the
         // field, and must not save what this leaves unsaved.
         self.llm_instructions_focused = false;
-        let Some(base) = self.llm_instructions_edit_base.take() else {
+        let Some(base) = self.llm_instructions_edit_base.clone() else {
             return;
         };
         let live = self.config.translation().llm_instructions;
         if live != base {
             self.persisted_llm_instructions = live;
-            self.llm_instructions_edit_base = Some(base);
             return;
         }
+        // A save that is refused keeps the text in the field and what it was typed against.
         self.persisted_llm_instructions = base;
         self.save_llm_instructions();
     }
