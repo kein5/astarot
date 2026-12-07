@@ -10,9 +10,8 @@ publish = false
 name = "astarot_platform"
 
 [dependencies]
-# The URL scope is matched as the Tauri shell's opener matches it. Already locked through
-# tauri-plugin-opener at this version.
-glob = "=0.3.4"
+# The URL scope is matched as the Tauri shell's opener matches it.
+glob = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
