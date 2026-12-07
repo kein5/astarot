@@ -1373,6 +1373,8 @@ impl SettingsApp {
                 }
             }
             AppCommand::Quit => {
+                // As closing the window: what is typed in the instructions' field is saved first.
+                self.save_llm_instructions();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
@@ -1380,6 +1382,7 @@ impl SettingsApp {
                 // Only marks the request: this screen ends as for a quit. Whatever runs the window
                 // loop reads the mark once the loop has returned and starts the app again.
                 self.platform.commands.mark_restart();
+                self.save_llm_instructions();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
