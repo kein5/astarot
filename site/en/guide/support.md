@@ -40,7 +40,7 @@ How it was checked:
 | ARM64 on Windows or Linux | None | Not supported | None | None |
 | macOS | None | Not supported | None | None |
 
-Every Windows record comes from Windows 11 Insider Preview builds (build 26320 for 0.5.1). The generally released Windows 11 has not been checked.
+Windows records that give the OS version come from Windows 11 Insider Preview builds (build 26320 for 0.5.1). The 0.6.0–0.8.0 Windows records do not give the OS version. The generally released Windows 11 has not been checked.
 
 ## Linux desktops
 

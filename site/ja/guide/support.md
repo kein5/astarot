@@ -40,7 +40,7 @@ ASTAROTがどの環境に対応していて、どこまで確かめてあるか�
 | WindowsとLinuxのARM64 | なし | 未対応 | なし | なし |
 | macOS | なし | 未対応 | なし | なし |
 
-Windowsの実機の記録はどれもWindows 11のInsider Preview版（0.5.1はbuild 26320）で取ったものです。一般向けに配信されているWindows 11では確かめていません。
+OSの版を書いたWindowsの実機の記録は、Windows 11のInsider Preview版（0.5.1はbuild 26320）で取ったものです。0.6.0〜0.8.0のWindowsの記録にはOSの版を書いていません。一般向けに配信されているWindows 11では確かめていません。
 
 ## Linuxのデスクトップ環境
 
