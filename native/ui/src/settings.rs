@@ -1706,7 +1706,7 @@ impl SettingsApp {
                     response.focused()
                 });
             };
-            switch_row(ui, main_page::FOREGROUND, None, &mut self.foreground, foreground_changed);
+            switch_row(ui, text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
             switch_row(
                 ui,
                 config_page::appearance::show_resend_button::LABEL,

@@ -4253,8 +4253,8 @@ cpui:
             compute_type_changed: "処理タイプを {{compute_type}} に変更しました"
             font_changed: "使用フォントを変更しました（{{font}}・次回起動時に適用）"
             scaling_changed: "UIサイズを {{percent}}% に変更しました"
-            foreground_on: "最前面固定をオンにしました"
-            foreground_off: "最前面固定をオフにしました"
+            foreground_on: "常に手前に表示をオンにしました"
+            foreground_off: "常に手前に表示をオフにしました"
             auto_clear_on: "送信後にメッセージ入力欄を空にする設定をオンにしました"
             auto_clear_off: "送信後にメッセージ入力欄を空にする設定をオフにしました"
             resend_button_on: "再送信ボタンの表示をオンにしました"
@@ -4299,6 +4299,7 @@ cpui:
             scaling_description: "文字と余白の倍率（40〜200%）"
             # 保存した値が適用できる範囲の外のときに、スライダーの横に出す。
             scaling_clamped: "適用 {{applied}}%（保存 {{saved}}%）"
+            foreground: "常に手前に表示"
             resend_button_description: "送信したメッセージにポインターを重ねると、再送信ボタンが出ます"
             update_check_description: "起動のたびに新しい版を問い合わせます"
         # UIのフォントの選択肢と、使っているフォントの出どころ。
