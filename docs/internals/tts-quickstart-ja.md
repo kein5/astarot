@@ -49,9 +49,9 @@ and if it does not, leave the value empty and use ordinary TTS. Saving alone doe
 Default models are available: Irodori-TTS for the Japanese slot on the TTS page, Qwen for the multilingual slot and Saisho Utane on the RVC page.
 Under "Download a default model" → "Review download", check the provider, terms of use, size and save location.
 Check the consent box and press "Agree and download". When the download and verification are complete, the model path is applied automatically unless that slot is currently running, the model or index path field has unsaved edits, or the saved path changed after the download started (from 0.7.0, #1308).
-You can cancel while it downloads. If auto-apply was skipped because the slot was running, the path field had unsaved edits when the download finished, or the saved path changed during the download (auto-apply is not retried after saving), stop the server or input concerned, finish or cancel any edit with Enter or Escape, and press "Apply model path" on the card. To switch later (such as after a restart) to another unused model already downloaded on your PC, stop the server or input concerned, finish or cancel any edit, and press "Use this model" on its card (#1263). Applying saves only the path of the model,
+You can cancel while it downloads. If auto-apply was skipped because the slot was running, the path field had unsaved edits when the download finished, or the saved path changed during the download (auto-apply is not retried after saving), stop the server or input concerned, finish or cancel any edit with Enter or Escape, and press "Apply model path" on the card. To switch later (such as after a restart) to another unused model already downloaded on your PC, stop the server or input concerned, finish or cancel any edit, and press "Use this model" on its card (#1263). Applying saves only the model path (and for RVC, its matching index path too, clearing any previously saved index path when the model has no index),
 and other fields of the form keep their values.
-Settings other than the model path are kept, and downloading or applying alone does not start a server, speech or the microphone.
+Other settings are kept, and downloading or applying alone does not start a server, speech or the microphone.
 
 Irodori-TTS is about 1.92 GB and Qwen about 1.21 GB. The RVC model and index come to about 336 MB together.
 As lighter variants, you can also choose Irodori-TTS Q8 (about 1.21 GB) and Qwen Q5 (about 874 MB).
@@ -185,9 +185,9 @@ Deviceページの **Mute now** は共通経路全体のミュートなので、
 TTSページの日本語枠にはIrodori-TTS、多言語枠にはQwen、RVCページにはSaisho Utaneの既定モデルを用意した。
 「既定モデルのダウンロード」→「取得内容を確認」で、提供元・利用条件・容量・保存先を確認する。
 同意にチェックして「同意してダウンロード」を押す。取得と検証が完了すると、その枠が動作中でなく、モデルやindexのパス欄に未保存の編集がなく、取得開始後に保存済みパスが変わっていない限り、モデルパスは自動で反映される（0.7.0から、#1308）。
-取得中は取消可能。動作中だった場合や、パス欄に未保存の編集があった場合、または取得開始後に保存済みパスが変わって自動反映が見送られた場合（保存後に自動で再試行はしない）は、対象のサーバー／入力を停止し、編集中の欄があればEnterで保存するかEscで元に戻してからカードの「モデルパスを適用」を押す。あとから（再起動後など）PCに取得済みの未使用の別モデルへ切り替える場合は、同様に対象を停止・編集を解消してからカードの「このモデルを使う」を押す（#1263）。適用で保存するのはモデルのパスだけで、
+取得中は取消可能。動作中だった場合や、パス欄に未保存の編集があった場合、または取得開始後に保存済みパスが変わって自動反映が見送られた場合（保存後に自動で再試行はしない）は、対象のサーバー／入力を停止し、編集中の欄があればEnterで保存するかEscで元に戻してからカードの「モデルパスを適用」を押す。あとから（再起動後など）PCに取得済みの未使用の別モデルへ切り替える場合は、同様に対象を停止・編集を解消してからカードの「このモデルを使う」を押す（#1263）。適用で保存するのはモデルのパスだけで（RVCモデルでは対応するindexのパスも同時に保存し、indexがないモデルでは保存済みのindexパスを空にする）、
 フォームのほかの項目はそのまま残る。
-モデルパス以外の設定は維持し、取得・適用だけではサーバー・発声・マイクを開始しない。
+それ以外の設定は維持し、取得・適用だけではサーバー・発声・マイクを開始しない。
 
 Irodori-TTSは約1.92 GB、Qwenは約1.21 GB、RVCのモデルとindexは合計約336 MB。
 軽量版としてIrodori-TTS Q8（約1.21 GB）、Qwen Q5（約874 MB）も選べる。
