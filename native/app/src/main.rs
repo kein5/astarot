@@ -8,8 +8,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use astarot_app::restart::Relaunch;
 use astarot_app::cli::{Launch, steamvr_unregister};
+use astarot_app::restart::Relaunch;
 use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
