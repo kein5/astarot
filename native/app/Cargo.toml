@@ -45,6 +45,10 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Windows: the executable's icon and version information (build.rs).
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "=3.0.12"
+
 [dev-dependencies]
 astarot-adapters = { path = "../adapters" }
 astarot-audio-routing = { path = "../audio-routing", default-features = false }
@@ -54,3 +58,7 @@ astarot-transcription = { path = "../transcription" }
 astarot-translation = { path = "../translation", features = ["fake-server"] }
 astarot-voice-conversion = { path = "../voice-conversion" }
 tempfile = { workspace = true }
+
+# tests/windows_executable.rs reads the built executable's version information.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
