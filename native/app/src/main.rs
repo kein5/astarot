@@ -9,13 +9,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use astarot_app::cli::{Launch, steamvr_unregister};
+use astarot_app::folders::settle_folders;
 use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
-    startup_log, MAIN_WINDOW_TITLE, build_environment, build_window_options, resolve_folders,
+    startup_log, MAIN_WINDOW_TITLE, build_environment, build_window_options,
     resolve_font_strategy, start_realtime_controller,
 };
 use astarot_error_codes::{Detail, DiagnosticCause};
@@ -33,10 +34,17 @@ fn main() -> Result<(), cpui::Error> {
     }
 
     let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
-    let folders = resolve_folders(&executable);
+    // The folders, before anything reads them (the log below is in one of them): the Linux
+    // packages' folders of 0.5.x move to their new names here, and the paths saved under a
+    // folder the Windows installer moved are rewritten.
+    let (folders, storage) = settle_folders(&executable);
     // The app's own log, from before the core starts until after it ends.
     startup_log::init(&folders.state_dir);
     startup_log::line("ASTAROT startup began");
+    if let Some(line) = storage {
+        // Result codes only: no path, no setting.
+        startup_log::line(&format!("Storage folders: {line}"));
+    }
 
     // Match `src-tauri`'s single-instance guard before opening `config.json` so two launches
     // (or `astarot-app` alongside `src-tauri`) cannot race and overwrite the same profile.
