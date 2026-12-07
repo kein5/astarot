@@ -205,6 +205,49 @@ fn the_forms_of_a_plural_become_one_message_that_selects_on_count() {
 }
 
 #[test]
+fn a_zero_form_is_shown_for_the_count_zero_in_every_language() {
+    // i18next looks for `_zero` first when the count is 0, also in a language whose plural rules
+    // have no "zero" category (English, Japanese).
+    let en = concat!(
+        "items_zero: \"No items\"\n",
+        "items_one: \"{{count}} item\"\n",
+        "items_other: \"{{count}} items\"\n",
+    );
+    let ja = concat!(
+        "items_zero: \"なし\"\n",
+        "items_one: \"{{count}}件\"\n",
+        "items_other: \"{{count}}件\"\n",
+    );
+    let catalog = catalog(&[("en", en), ("ja", ja)]).unwrap();
+    let keys: Vec<(&str, &[String])> = catalog
+        .messages
+        .iter()
+        .map(|m| (m.key.as_str(), m.variables.as_slice()))
+        .collect();
+    assert_eq!(keys, [("items", &["count".to_owned()][..])]);
+    let show = || {
+        vec![
+            Message::new("items").arg("count", 0).to_string(),
+            Message::new("items").arg("count", 0_usize).to_string(),
+            Message::new("items").arg("count", 0.0).to_string(),
+            Message::new("items").arg("count", 1).to_string(),
+            Message::new("items").arg("count", 2).to_string(),
+            Message::new("items").arg("count", 10).to_string(),
+        ]
+    };
+    assert_eq!(
+        shown(&[("en", en), ("ja", ja)], "en", show),
+        [
+            "No items", "No items", "No items", "1 item", "2 items", "10 items"
+        ]
+    );
+    assert_eq!(
+        shown(&[("en", en), ("ja", ja)], "ja", show),
+        ["なし", "なし", "なし", "1件", "2件", "10件"]
+    );
+}
+
+#[test]
 fn a_text_missing_from_a_language_is_shown_in_the_first_one() {
     let sources = [("en", "a: \"A\"\nb: \"B\"\n"), ("ja", "a: \"エー\"\n")];
     let lines = shown_with(&sources, "ja", &["ja: b is missing"], || {

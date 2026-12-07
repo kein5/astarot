@@ -8,6 +8,8 @@
 //! - `{{name}}` becomes `{ $name }`;
 //! - the forms of a plural (`files_one`, `files_other`) become one message `files` that selects
 //!   on `$count`. As in the gate, a group is a plural only when one of its forms uses `{{count}}`.
+//!   A `files_zero` form is also the variant of the number 0: i18next shows it for the count 0 in
+//!   every language, and the plural rules of English and Japanese never choose "zero".
 //!
 //! Anything it cannot turn into the same text stops the build with the key's name, so a locale
 //! change never reaches the CPUI app as different words.
@@ -332,6 +334,10 @@ fn fluent_file(
             let key = format!("{base}_{category}");
             let (form, own) = pattern(&key, text).map_err(|error| format!("{file}: {error}"))?;
             variables.extend(own);
+            if category == "zero" {
+                // Fluent tries the variants in order, so the number comes before the categories.
+                let _ = writeln!(value, "    [0] {form}");
+            }
             let mark = if category == "other" { "   *" } else { "    " };
             let _ = writeln!(value, "{mark}[{category}] {form}");
         }

@@ -141,7 +141,11 @@ fn every_text_of_both_languages_is_shown_as_i18next_shows_it() {
         for (base, forms) in &groups {
             let found = Key::find(base).unwrap_or_else(|| panic!("{language}: {base} has no key"));
             for count in [0_u64, 1, 2, 5, 11, 21, 101, 1_234_567] {
-                let form = &forms[category(language, count)];
+                // i18next looks for the `_zero` form first when the count is 0.
+                let form = match forms.get("zero") {
+                    Some(zero) if count == 0 => zero,
+                    _ => &forms[category(language, count)],
+                };
                 let names: BTreeSet<String> =
                     forms.values().flat_map(|text| variables(text)).collect();
                 let mut values: BTreeMap<String, String> = names
