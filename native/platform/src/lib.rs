@@ -24,7 +24,9 @@ pub use dialog::{
     DialogKey, DialogOutcome, DialogRequestError, DialogService, FileFilter, MAIN_WINDOW_SCOPE,
     PickKind, PickRequest, QueuedDialogs,
 };
-pub use hotkey::{HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
+pub use hotkey::{
+    Chord, ChordKey, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyService,
+};
 pub use noop::{NoopDialogs, NoopHotkeys, NoopTray, NoopUpdater, StaticAccessibility};
 pub use opener::{OpenUrlError, RecordingUrlOpener, ScopedUrlOpener, UrlOpener, UrlScope, system_url_opener};
 pub use tray::{

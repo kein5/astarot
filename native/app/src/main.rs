@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use astarot_app::cli::{Launch, steamvr_unregister};
 use astarot_app::folders::settle_folders;
+use astarot_app::hotkeys::{bind_saved_hotkeys, install_hotkeys};
 use astarot_app::restart::{self, Relaunch};
 use astarot_app::single_instance::{
     APP_IDENTIFIER, SecondInstanceCallback, SingleInstance, acquire, focus_window_by_title,
@@ -25,7 +26,9 @@ use astarot_app::{
 };
 use astarot_error_codes::{Detail, DiagnosticCause};
 use astarot_overlay::default_overlay_backend;
-use astarot_platform::{AppCommand, AppCommands, Platform, QueuedDialogs, TrayHandler, TrayOutcome};
+use astarot_platform::{
+    AppCommand, AppCommands, HotkeyError, Platform, QueuedDialogs, TrayHandler, TrayOutcome,
+};
 use astarot_ui::SettingsApp;
 
 fn main() -> Result<(), cpui::Error> {
@@ -63,10 +66,10 @@ fn main() -> Result<(), cpui::Error> {
         let on_second_launch: SecondInstanceCallback = Arc::new(move |_args, _cwd| {
                 // Windows raises the window by its handle from this thread. Elsewhere this is a
                 // D-Bus thread with no window to reach: the UI thread raises it through CPUI.
+                // The UI thread is told on Windows too: it takes back a minimize the visibility
+                // hotkey asked for and the next frame would still carry out.
                 focus_window_by_title(MAIN_WINDOW_TITLE);
-                if !cfg!(windows) {
-                    second_launch.send(AppCommand::ShowMainWindow);
-                }
+                second_launch.send(AppCommand::ShowMainWindow);
                 // After the window was asked: a slow disk must not hold up its coming back.
                 startup_log::line("Second launch requested; restoring main window");
         });
@@ -124,6 +127,24 @@ fn main() -> Result<(), cpui::Error> {
     platform.commands = Arc::clone(&commands);
     if CUSTOM_TITLE_BAR {
         platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE, opening.map(|at| at.rect()));
+    }
+
+    // Global hotkeys: a press leaves its action in the inbox for the UI thread. Only the
+    // actions the screen can carry out are bound, from the keys the settings hold.
+    let pressed = Arc::clone(&platform.commands);
+    platform.hotkeys = install_hotkeys(Arc::new(move |id| pressed.send(AppCommand::Hotkey(id.clone()))));
+    if platform.hotkeys.is_supported() {
+        let saved = config.hotkeys().hotkeys;
+        for (action, error) in bind_saved_hotkeys(platform.hotkeys.as_ref(), &saved, &SettingsApp::SERVED_HOTKEYS) {
+            // The action's name and the kind of failure: neither names a key the user typed.
+            let reason = match error {
+                HotkeyError::AlreadyRegistered(_) => "already_registered",
+                HotkeyError::InvalidAccelerator(_) => "invalid_keys",
+                HotkeyError::Unsupported => "unsupported",
+                HotkeyError::BackendFailure(_) => "backend",
+            };
+            startup_log::line(&format!("Hotkey not bound: {action} ({reason})"));
+        }
     }
 
     // The tray icon. With it, closing the window hides it and the app keeps running; the icon

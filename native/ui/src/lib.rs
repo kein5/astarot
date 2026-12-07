@@ -5,6 +5,7 @@
 
 pub mod bench;
 pub mod dialogs;
+pub mod hotkey_state;
 pub mod realtime;
 pub mod settings;
 
