@@ -1000,7 +1000,7 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
         let (_dir, config, mut app, mut target, mut ctx) = open();
         let typed = type_text(&mut ctx, &mut target, &mut app, "固有名詞は訳さない");
         assert_eq!(saved(&config), SAVED);
-        let _ = app.apply_command(command);
+        let _ = app.apply_command(command.clone());
         assert_eq!(saved(&config), typed, "{command:?}");
         config.close();
     }
@@ -1011,7 +1011,7 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
         let (_dir, config, mut app, mut target, mut ctx) = open();
         let typed = type_text(&mut ctx, &mut target, &mut app, "固有名詞は訳さない");
         config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
-        match command {
+        match command.clone() {
             Some(command) => drop(app.apply_command(command)),
             None => drop(app.close_requested(cpui::Window::MAIN)),
         }
