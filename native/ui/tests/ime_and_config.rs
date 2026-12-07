@@ -1067,8 +1067,17 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
     assert_eq!(saved(&config), SAVED, "refused");
     config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
     press(&mut ctx, &mut target, &mut app, Key::Backspace);
+    assert_eq!(app.snapshot().llm_instructions.chars().count(), 500, "short enough to save before the second close");
     assert!(app.close_requested(cpui::Window::MAIN));
     assert_eq!(saved(&config), "です・ます調で訳す", "the shortened text is older than the other save");
+    config.close();
+
+    // A field nobody typed in is left without a save: the text it shows is not written over
+    // instructions saved elsewhere since.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+    press(&mut ctx, &mut target, &mut app, Key::Tab);
+    assert_eq!(saved(&config), "です・ます調で訳す", "tabbing through writes nothing");
     config.close();
 
     // More than 500 characters: not saved, and the field says why, with the count.
