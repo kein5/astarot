@@ -271,6 +271,8 @@ pub mod win32 {
         rounded: bool,
         /// The color last given to the border Windows draws over a rounded window, as 0xRRGGBB.
         frame_color: Option<u32>,
+        /// How often the window was hidden: a request to show it counts only if none came since.
+        hides: usize,
         layout: Layout,
         hovered: Option<ChromeButton>,
         pressed: Option<ChromeButton>,
@@ -453,6 +455,9 @@ pub mod win32 {
             let Some(hwnd) = self.shared.hwnd() else {
                 return false;
             };
+            // A request to show the window that is still on its way was made before this: it
+            // must not bring the window back afterwards.
+            self.shared.state().hides += 1;
             unsafe {
                 ShowWindow(hwnd, SW_HIDE);
             }
@@ -466,7 +471,12 @@ pub mod win32 {
             // Posted, not done here: the caller may be the tray's thread, and showing a window
             // from another thread waits for the thread that owns it. The window shows itself
             // when it gets the message; a caller is never held up by a busy window.
-            unsafe { PostMessageW(hwnd, show_message(), 0, 0) != 0 }
+            // Without the message there is no way to ask: the caller keeps the action.
+            let Some(message) = show_message() else {
+                return false;
+            };
+            let hides = self.shared.state().hides;
+            unsafe { PostMessageW(hwnd, message, hides, 0) != 0 }
         }
     }
 
@@ -485,13 +495,16 @@ pub mod win32 {
         function.is_some_and(|is_arranged| unsafe { is_arranged(hwnd) } != 0)
     }
 
-    /// The message that asks the window to show itself, registered once with Windows.
-    fn show_message() -> u32 {
+    /// The message that asks the window to show itself, registered once with Windows. `None`
+    /// when Windows refused to register it: 0 would be `WM_NULL`, which a window takes and
+    /// ignores.
+    fn show_message() -> Option<u32> {
         static MESSAGE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-        *MESSAGE.get_or_init(|| {
+        let message = *MESSAGE.get_or_init(|| {
             let name: Vec<u16> = "astarot-app::show-main-window\0".encode_utf16().collect();
             unsafe { RegisterWindowMessageW(name.as_ptr()) }
-        })
+        });
+        (message != 0).then_some(message)
     }
 
     fn button_of(hit_code: WPARAM) -> Option<ChromeButton> {
@@ -605,11 +618,14 @@ pub mod win32 {
         reference: usize,
     ) -> LRESULT {
         let shared = unsafe { &*(reference as *const Shared) };
-        if msg == show_message() && msg != 0 {
-            // Asked through `show_window`, from any thread: back from hidden or minimized.
-            unsafe {
-                ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
-                SetForegroundWindow(hwnd);
+        if show_message() == Some(msg) {
+            // Asked through `show_window`, from any thread: back from hidden or minimized,
+            // unless the window was hidden again after the asking.
+            if shared.state().hides == wparam {
+                unsafe {
+                    ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
+                    SetForegroundWindow(hwnd);
+                }
             }
             return 0;
         }

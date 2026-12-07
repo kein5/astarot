@@ -398,6 +398,23 @@ fn tray_open_brings_back_a_window_hidden_to_the_tray() {
 }
 
 #[test]
+fn request_to_show_does_not_undo_a_later_hide() {
+    // The tray asks to open, and before the window gets to it the user closes it to the tray.
+    let window = TestWindow::new("order");
+    unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+    assert!(window.chrome.hide_window());
+    assert!(window.chrome.show_window());
+    assert!(window.chrome.hide_window());
+    window.pump();
+    assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0, "the hide came last and stands");
+    // The next request is good again.
+    assert!(window.chrome.show_window());
+    window.pump();
+    assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0);
+    assert!(window.chrome.hide_window());
+}
+
+#[test]
 fn chrome_lets_go_when_the_window_is_destroyed() {
     let window = TestWindow::new("destroy");
     window.send(WM_NCMOUSEMOVE, HTCLOSE as WPARAM, 0);
