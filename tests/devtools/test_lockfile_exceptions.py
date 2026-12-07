@@ -19,6 +19,11 @@ GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh, and 7.1.1 fixed GHSA-w3gc-668g-rf8f
 for ^7.0, which still lets a lock file rebuilt with npm's --before (the 14-day rule,
 docs/development.md) go back to 7.0.6. A test fails once a parent asks only for releases with the
 fixes, or no longer asks for cross-spawn: then its override goes.
+
+ws is not an exception either: site/motion/package.json overrides it to 8.23.0, the first release
+with the fix for GHSA-37g9-w4hg-h9qr, for @remotion/renderer (development only), which asks for
+exactly 8.21.0. A test fails once the renderer asks only for releases with the fix, or no longer
+asks for ws: then the override goes, and ws follows Remotion's updates again.
 """
 import json
 from pathlib import Path
@@ -40,6 +45,12 @@ CROSS_SPAWN_PARENTS = {"": "npm-run-all2", "site/motion": "execa"}
 # The first cross-spawn release with the fixes for GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh (both
 # 7.1.0) and GHSA-w3gc-668g-rf8f (7.1.1).
 CROSS_SPAWN_FIXED = (7, 1, 1)
+# The npm project that overrides ws (the folder of its package.json), and the package the override
+# is for.
+WS_PROJECT = "site/motion"
+WS_PARENT = "@remotion/renderer"
+# The first ws release with the fix for GHSA-37g9-w4hg-h9qr.
+WS_FIXED = (8, 23, 0)
 
 
 def lock_files():
@@ -127,12 +138,16 @@ class GlobOverrideTests(unittest.TestCase):
             self.assertGreaterEqual(version(release), GLOB_FIXED, path)
 
 
+def npm_project(folder):
+    """The lock file's packages and the manifest's overrides of an npm project."""
+    packages = json.loads((ROOT / folder / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+    overrides = json.loads((ROOT / folder / "package.json").read_text(encoding="utf-8")).get("overrides", {})
+    return packages, overrides
+
+
 class CrossSpawnOverrideTests(unittest.TestCase):
     def project(self, folder):
-        """The lock file's packages and the manifest's overrides of an npm project."""
-        packages = json.loads((ROOT / folder / "package-lock.json").read_text(encoding="utf-8"))["packages"]
-        overrides = json.loads((ROOT / folder / "package.json").read_text(encoding="utf-8")).get("overrides", {})
-        return packages, overrides
+        return npm_project(folder)
 
     def test_the_overrides_stay_only_while_a_parent_accepts_a_release_without_the_fixes(self):
         for folder, parent in CROSS_SPAWN_PARENTS.items():
@@ -154,6 +169,27 @@ class CrossSpawnOverrideTests(unittest.TestCase):
             for path, release in releases.items():
                 with self.subTest(project=folder or "(root)", path=path):
                     self.assertGreaterEqual(version(release), CROSS_SPAWN_FIXED)
+
+
+class WsOverrideTests(unittest.TestCase):
+    def setUp(self):
+        self.packages, self.overrides = npm_project(WS_PROJECT)
+
+    def test_the_override_stays_only_while_the_renderer_accepts_a_release_without_the_fix(self):
+        asked = self.packages.get(f"node_modules/{WS_PARENT}", {}).get("dependencies", {}).get("ws", "")
+        lowest = re.search(r"\d+\.\d+\.\d+", asked)
+        self.assertTrue(lowest and version(lowest.group()) < WS_FIXED,
+                        f"{WS_PARENT} no longer accepts a ws without the fix (it asks for {asked or 'nothing'}): "
+                        f"remove its ws override from {WS_PROJECT}/package.json")
+        self.assertGreaterEqual(version(self.overrides[WS_PARENT]["ws"]), WS_FIXED)
+
+    def test_every_ws_in_the_lock_file_has_the_fix(self):
+        releases = {path: package["version"] for path, package in self.packages.items()
+                    if path.rsplit("node_modules/", 1)[-1] == "ws"}
+        self.assertTrue(releases, "the lock file has no ws: remove the override and these tests")
+        for path, release in releases.items():
+            with self.subTest(path=path):
+                self.assertGreaterEqual(version(release), WS_FIXED)
 
 
 if __name__ == "__main__":

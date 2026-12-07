@@ -53,6 +53,12 @@ impl BenchHooks {
         }
     }
 
+    /// Whether the scroll benchmark is asked for: it scrolls the list of core settings, which
+    /// is drawn only with the developer tools.
+    pub fn measures_the_list(&self) -> bool {
+        self.scroll_bench
+    }
+
     /// Disabled hooks for tests.
     pub fn disabled() -> Self {
         Self {

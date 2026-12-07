@@ -161,6 +161,9 @@ pub struct SettingsApp {
     last_layout: Option<LayoutMetrics>,
     selected_row: Option<usize>,
     config_rows: Vec<ConfigRow>,
+    /// Whether the developer tools are drawn: the list of every core setting, and the buttons
+    /// that save now and read the settings again.
+    developer_tools: bool,
 
     // Optional in-process realtime audio pipeline controller (mic -> ASR -> translation -> TTS/OSC/Caption).
     realtime: Option<Arc<RealtimeController>>,
@@ -278,6 +281,7 @@ impl SettingsApp {
             last_layout: None,
             selected_row: None,
             config_rows: Vec::new(),
+            developer_tools: false,
             realtime: None,
             realtime_mic_options: Vec::new(),
             selected_mic_choice: MicChoice::Auto,
@@ -310,6 +314,22 @@ impl SettingsApp {
     pub fn with_bench_disabled(mut self) -> Self {
         self.bench = BenchHooks::disabled();
         self
+    }
+
+    /// Draws the developer tools under the settings: the list of every core setting with its
+    /// saved value, and the buttons that save now and read the settings again. They help while
+    /// the screens are being moved over; a user's screen is without them (`astarot-app` turns
+    /// them on with `ASTAROT_CPUI_DEV_TOOLS=1`).
+    #[must_use]
+    pub fn with_developer_tools(mut self, shown: bool) -> Self {
+        self.developer_tools = shown;
+        self
+    }
+
+    /// Whether the developer tools are drawn. The scroll benchmark measures the list, so it
+    /// brings them with it.
+    pub fn shows_developer_tools(&self) -> bool {
+        self.developer_tools || self.bench.measures_the_list()
     }
 
     /// Draws the Segal title bar titled `title` and the window's border, for a window opened
@@ -909,6 +929,7 @@ impl App for SettingsApp {
         let stripe = theme.palette.canvas.mix(theme.palette.text, 0.035);
         let selected_bg = theme.palette.canvas.mix(theme.palette.primary, 0.24);
         let row_count = self.config_rows.len();
+        let developer_tools = self.shows_developer_tools();
         let scaling_display = format_scaling_label(self.ui_scaling, theme.ui_scaling_percent);
         let (status_tone, status_message) = self.effective_status();
 
@@ -959,6 +980,7 @@ impl App for SettingsApp {
                             stripe,
                             selected_bg,
                             row_count,
+                            developer_tools,
                             realtime_snap.as_ref(),
                             &mut realtime_actions,
                             &mut foreground_changed,
@@ -977,6 +999,7 @@ impl App for SettingsApp {
                                     self.save_count,
                                     &scaling_display,
                                     row_count,
+                                    developer_tools,
                                     status_tone,
                                     &status_message,
                                     &mut clicked_save,
@@ -1016,6 +1039,7 @@ impl App for SettingsApp {
                                 stripe,
                                 selected_bg,
                                 row_count,
+                                developer_tools,
                                 realtime_snap.as_ref(),
                                 &mut realtime_actions,
                                 &mut foreground_changed,
@@ -1036,6 +1060,7 @@ impl App for SettingsApp {
                             self.save_count,
                             &scaling_display,
                             row_count,
+                            developer_tools,
                             status_tone,
                             &status_message,
                             &mut clicked_save,
@@ -1358,6 +1383,7 @@ impl SettingsApp {
         stripe: cpui::Color,
         selected_bg: cpui::Color,
         row_count: usize,
+        developer_tools: bool,
         realtime_snap: Option<&RealtimeSnapshot>,
         realtime_actions: &mut RealtimeActions,
         foreground_changed: &mut bool,
@@ -1658,7 +1684,10 @@ impl SettingsApp {
                 });
         });
 
-        // Virtualized list of all real core settings
+        // Developer tools: the virtualized list of all real core settings.
+        if !developer_tools {
+            return;
+        }
         let selected = self.selected_row;
         let selected_label = selected
             .and_then(|i| self.config_rows.get(i))
@@ -1710,31 +1739,35 @@ fn render_footer_bar(
     save_count: u32,
     scaling_display: &str,
     row_count: usize,
+    developer_tools: bool,
     status_tone: ReadoutTone,
     status_message: &str,
     clicked_save: &mut bool,
     clicked_reload: &mut bool,
 ) {
-    ui.row()
-        .w_fill()
-        .flex_wrap()
-        .gap(theme.spacing.small)
-        .items_center()
-        .children(|ui| {
-            if ui.button("今すぐ保存").primary().small().clicked() {
-                *clicked_save = true;
-            }
-            if ui.button("コアから再読み込み").small().clicked() {
-                *clicked_reload = true;
-            }
-            ui.text(format_args!(
-                "保存 {} 回 | 倍率 {} | 設定 {} 件",
-                save_count, scaling_display, row_count
-            ))
-            .text_size(theme.typography.readout)
-            .text_color(theme.palette.description_text);
-        });
+    if developer_tools {
+        ui.row()
+            .w_fill()
+            .flex_wrap()
+            .gap(theme.spacing.small)
+            .items_center()
+            .children(|ui| {
+                if ui.button("今すぐ保存").primary().small().clicked() {
+                    *clicked_save = true;
+                }
+                if ui.button("コアから再読み込み").small().clicked() {
+                    *clicked_reload = true;
+                }
+                ui.text(format_args!(
+                    "保存 {} 回 | 倍率 {} | 設定 {} 件",
+                    save_count, scaling_display, row_count
+                ))
+                .text_size(theme.typography.readout)
+                .text_color(theme.palette.description_text);
+            });
+    }
 
+    // Always: what was last changed, and a save that failed or a settings file set aside.
     status_readout(ui, theme, status_tone, status_message);
 }
 
