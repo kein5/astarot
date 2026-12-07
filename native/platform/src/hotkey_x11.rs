@@ -86,6 +86,37 @@ pub fn keycodes_for(wanted: u32, first_keycode: u8, per_keycode: u8, keysyms: &[
         .collect()
 }
 
+/// How global hotkeys can be had in a Linux session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeySession {
+    /// Key grabs on the root window (`X11Hotkeys`).
+    X11,
+    /// The desktop's shortcut portal (XDG GlobalShortcuts): the desktop binds the keys and
+    /// reports the presses. Its backend belongs beside this one (`hotkey_portal`) and is not
+    /// written yet, so a Wayland session has no hotkeys for now.
+    WaylandPortal,
+    /// No display: nothing to bind keys with.
+    Headless,
+}
+
+/// The kind of session, from `XDG_SESSION_TYPE` and whether `WAYLAND_DISPLAY` and `DISPLAY`
+/// are set.
+pub fn hotkey_session(session_type: Option<&str>, wayland_display: bool, display: bool) -> HotkeySession {
+    if is_x11_session(session_type, wayland_display, display) {
+        HotkeySession::X11
+    } else if wayland_display || session_type == Some("wayland") {
+        HotkeySession::WaylandPortal
+    } else {
+        HotkeySession::Headless
+    }
+}
+
+/// The kind of this process's session.
+pub fn this_hotkey_session() -> HotkeySession {
+    let set = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    hotkey_session(std::env::var("XDG_SESSION_TYPE").ok().as_deref(), set("WAYLAND_DISPLAY"), set("DISPLAY"))
+}
+
 /// Whether this session is an X11 one, where key grabs reach every window. `session_type` is
 /// `XDG_SESSION_TYPE`; `wayland_display` and `display` say whether those variables are set.
 pub fn is_x11_session(session_type: Option<&str>, wayland_display: bool, display: bool) -> bool {
@@ -429,6 +460,16 @@ mod tests {
         assert!(keycodes_for(0x71, 8, 0, &mapping).is_empty(), "a mapping without keysyms names no key");
         // A keycode past 255 does not exist.
         assert!(keycodes_for(0x71, 255, 3, &mapping[..6]).len() <= 1);
+    }
+
+    #[test]
+    fn a_wayland_session_is_told_apart_as_the_portals_and_no_display_as_none() {
+        assert_eq!(hotkey_session(Some("x11"), false, true), HotkeySession::X11);
+        assert_eq!(hotkey_session(Some("wayland"), true, true), HotkeySession::WaylandPortal, "XWayland is there too");
+        assert_eq!(hotkey_session(Some("wayland"), true, false), HotkeySession::WaylandPortal);
+        assert_eq!(hotkey_session(None, true, false), HotkeySession::WaylandPortal);
+        assert_eq!(hotkey_session(Some("tty"), false, false), HotkeySession::Headless);
+        assert_eq!(hotkey_session(None, false, false), HotkeySession::Headless);
     }
 
     #[test]

@@ -110,6 +110,11 @@ fn main() -> Result<(), cpui::Error> {
     // actions the screen can carry out are bound, from the keys the settings hold.
     let pressed = Arc::clone(&platform.commands);
     platform.hotkeys = install_hotkeys(Arc::new(move |id| pressed.send(AppCommand::Hotkey(id.clone()))));
+    #[cfg(target_os = "linux")]
+    if astarot_platform::hotkey_x11::this_hotkey_session() == astarot_platform::hotkey_x11::HotkeySession::WaylandPortal {
+        // Said once, so that keys that do nothing here are not taken for a fault.
+        startup_log::line("Hotkeys: none on a Wayland session yet (the shortcut portal is not used)");
+    }
     if platform.hotkeys.is_supported() {
         let saved = config.hotkeys().hotkeys;
         for (action, error) in bind_saved_hotkeys(platform.hotkeys.as_ref(), &saved, &SettingsApp::SERVED_HOTKEYS) {
