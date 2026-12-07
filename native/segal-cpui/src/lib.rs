@@ -32,7 +32,7 @@ pub use components::{
 };
 pub use fonts::{
     DEFAULT_LINUX_UI_FONTS, DEFAULT_MACOS_UI_FONTS, DEFAULT_MONO_FONTS, DEFAULT_WINDOWS_UI_FONTS,
-    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES,
+    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, chosen_family, packaged_font_label,
 };
 pub use themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS, ThemeColors, ThemePreset};
 pub use title_bar::{
