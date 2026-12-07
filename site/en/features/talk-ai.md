@@ -54,7 +54,7 @@ You can show your screen to OpenAI Realtime, Gemini Live, or a vLLM-Omni server 
 Open "The AI's avatar" fold on the Talk AI page to show your conversation partner as a `.vrm` model (VRM 0.x or 1.0, up to 256 MB, with textures embedded in the file) in the bottom-right or bottom-left corner of the screen during a conversation.
 
 - Turn on "Show the AI's avatar during a conversation", choose a "VRM file", and pick "Where it stands" and "Size". Check the model's terms before using it.
-- Its face and mouth follow the emoji in the answer's words and the loudness and pitch of the answer's voice. Clicks pass through the avatar to the window underneath.
+- Its face and mouth follow the emoji in the answer's words and the loudness and pitch of the answer's voice. Pointer presses pass through the avatar to the window underneath.
 - The VRM file is read on your PC only and sent nowhere. The avatar appears on the PC screen only, not in VR and not during a [proxy conversation](./talk-ai-proxy).
 
 ## Answer for you while away (proxy conversation)
