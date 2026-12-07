@@ -47,13 +47,14 @@ fn main() -> Result<(), cpui::Error> {
             APP_IDENTIFIER,
             &folders.state_dir,
             Arc::new(move |_args, _cwd| {
-                startup_log::line("Second launch requested; restoring main window");
                 // Windows raises the window by its handle from this thread. Elsewhere this is a
                 // D-Bus thread with no window to reach: the UI thread raises it through CPUI.
                 focus_window_by_title(MAIN_WINDOW_TITLE);
                 if !cfg!(windows) {
                     second_launch.send(AppCommand::ShowMainWindow);
                 }
+                // After the window was asked: a slow disk must not hold up its coming back.
+                startup_log::line("Second launch requested; restoring main window");
             }),
         ) {
             Ok(SingleInstance::Primary(guard)) => Some(guard),
