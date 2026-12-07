@@ -273,8 +273,9 @@ pub mod win32 {
         frame_color: Option<u32>,
         /// How often the window was hidden: a request to show it counts only if none came since.
         hides: usize,
-        /// Requests to show the window that `show_window` posted and the window has not seen yet.
-        pending_shows: usize,
+        /// The request to show the window that `show_window` made and the window has not seen
+        /// yet: how often the window had been hidden when it was made.
+        pending_show: Option<usize>,
         layout: Layout,
         hovered: Option<ChromeButton>,
         pressed: Option<ChromeButton>,
@@ -481,15 +482,16 @@ pub mod win32 {
             let Some(message) = show_message() else {
                 return false;
             };
-            let hides = {
+            // The request itself is kept here, with how often the window had been hidden when
+            // it was made. The message carries nothing: it only tells the window to look.
+            let before = {
                 let mut state = self.shared.state();
-                state.pending_shows += 1;
-                state.hides
+                let hides = state.hides;
+                state.pending_show.replace(hides)
             };
-            let posted = unsafe { PostMessageW(hwnd, message, hides, 0) != 0 };
+            let posted = unsafe { PostMessageW(hwnd, message, 0, 0) != 0 };
             if !posted {
-                let mut state = self.shared.state();
-                state.pending_shows = state.pending_shows.saturating_sub(1);
+                self.shared.state().pending_show = before;
             }
             posted
         }
@@ -637,12 +639,13 @@ pub mod win32 {
             // Asked through `show_window`, from any thread: back from hidden or minimized,
             // unless the window was hidden again after the asking.
             // Only a request this chrome made counts: the message's name is known to any
-            // program, and none of them may bring the window to the front through it.
+            // program, and none of them may bring the window to the front through it. What
+            // such a message carries is not read, so it can neither make a request nor use
+            // one up wrongly: at most it lets the window see its own request a little early.
             let ours = {
                 let mut state = shared.state();
-                let pending = state.pending_shows > 0;
-                state.pending_shows = state.pending_shows.saturating_sub(1);
-                pending && state.hides == wparam
+                let hides = state.hides;
+                state.pending_show.take() == Some(hides)
             };
             if ours {
                 unsafe {

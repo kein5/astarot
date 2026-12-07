@@ -432,6 +432,21 @@ fn show_message_from_elsewhere_does_nothing() {
     window.pump();
     assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0);
     assert!(window.chrome.hide_window());
+
+    // A foreign message that arrives before the chrome's own cannot use the request up,
+    // whatever it carries: the window comes back.
+    assert!(window.chrome.show_window());
+    window.send(message, 0, 0);
+    window.pump();
+    assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0, "the chrome's request was not lost");
+    // And it cannot bring back a window hidden after the request either.
+    assert!(window.chrome.hide_window());
+    assert!(window.chrome.show_window());
+    assert!(window.chrome.hide_window());
+    window.send(message, 2, 0);
+    window.send(message, 3, 0);
+    window.pump();
+    assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0, "the later hide stands");
 }
 
 #[test]
