@@ -332,10 +332,29 @@ const hasValue = (tokens, at) => {
     return isIdent(tokens[i], "const") && !(tokens[i + 1]?.type === "ident" && FN_QUALIFIERS.has(tokens[i + 1].value));
 };
 
+// Whether a "=>" comes after tokens[at] before the part of a list it stands in ends: the "}" at
+// tokens[at] then closes a struct pattern of a match arm (Kind::Named { .. } => ...), and the
+// arm's value is still to come.
+const isBeforeArrow = (tokens, at) => {
+    let depth = 0;
+    for (let i = at + 1; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (token.type !== "punct") continue;
+        if (OPEN[token.value]) depth++;
+        else if (CLOSE.has(token.value)) {
+            if (--depth < 0) return false;
+        } else if (depth === 0) {
+            if (token.value === "," || token.value === ";") return false;
+            if (token.value === "=" && isPunct(tokens[i + 1], ">")) return true;
+        }
+    }
+    return false;
+};
+
 // The index after what the attributes at tokens[at] stand on. An item or a statement runs up to
 // its ";" or through its "{...}"; a const, a static or a let always up to its ";". A match arm, a
 // field or a variant also ends at its "," (an item's generics have commas outside every bracket,
-// so an item does not).
+// so an item does not). The "{...}" of an arm's pattern does not end the arm: its value does.
 const skipItem = (tokens, at) => {
     let i = at;
     while (isPunct(tokens[i], "#")) {
@@ -346,6 +365,8 @@ const skipItem = (tokens, at) => {
     const listed = !(tokens[i]?.type === "ident" && ITEM_START.has(tokens[i].value));
     const valued = hasValue(tokens, i);
     let depth = 0;
+    // Whether the "=>" of a match arm has come: what follows is the arm's value.
+    let arrow = false;
     for (; i < tokens.length; i++) {
         const token = tokens[i];
         if (token.type !== "punct") continue;
@@ -355,8 +376,11 @@ const skipItem = (tokens, at) => {
             if (depth < 0) return i;
             // An arm's value goes on after a block: if a { ... } else { ... }, match x { ... }.len().
             const goesOn = listed && (isIdent(tokens[i + 1], "else") || isPunct(tokens[i + 1], "."));
-            if (depth === 0 && token.value === "}" && !goesOn && !valued) return i + 1;
+            if (depth !== 0 || token.value !== "}" || goesOn || valued) continue;
+            if (listed && !arrow && isBeforeArrow(tokens, i)) continue;
+            return i + 1;
         } else if (depth === 0 && (token.value === ";" || (listed && token.value === ","))) return i + 1;
+        else if (depth === 0 && token.value === "=" && isPunct(tokens[i + 1], ">")) arrow = true;
     }
     return i;
 };

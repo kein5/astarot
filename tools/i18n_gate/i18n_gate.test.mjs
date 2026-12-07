@@ -329,6 +329,43 @@ test("Rust: a test-only match arm, field or variant ends at its comma", () => {
     ]);
 });
 
+test("Rust: a test-only match arm with a struct pattern runs to the end of its value", () => {
+    const result = scanRust(`
+        fn label(kind: Kind) -> &'static str {
+            match kind {
+                #[cfg(test)]
+                Kind::Named { name: _ } => "試験の腕",
+                Kind::Real => "本物の腕",
+                #[cfg(test)]
+                Kind::Block { .. } => { "試験のブロック" }
+                Kind::Chosen { on } => if on { "入" } else { "切" },
+                #[cfg(test)]
+                Kind::A { .. } | Kind::B { inner: Inner { .. } } if kind.on() => "試験の組",
+                Kind::Next => "次の腕",
+                #[cfg(test)]
+                Kind::Built { .. } => Label { text: "試験の構造体" }.text,
+                Kind::After => "あとの腕",
+                #[cfg(test)]
+                Kind::Last { .. } => "試験の最後"
+            }
+        }
+        enum Kind {
+            #[cfg(test)]
+            Fake { label: &'static str },
+            Real,
+        }
+        const AFTER: &str = "あとの文言";
+    `);
+    assert.deepEqual(found(result), [
+        "6:rust-text:本物の腕",
+        "9:rust-text:入",
+        "9:rust-text:切",
+        "12:rust-text:次の腕",
+        "15:rust-text:あとの腕",
+        "25:rust-text:あとの文言",
+    ]);
+});
+
 test("Rust: #![cfg(test)] inside a module covers that module only", () => {
     const result = scanRust(`
         const BEFORE: &str = "前の文言";
