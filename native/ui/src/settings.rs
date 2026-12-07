@@ -1341,7 +1341,7 @@ impl SettingsApp {
         match action {
             // Minimizes the window, or brings back the window this key minimized. A second
             // press before the window was minimized takes the first one back.
-            "toggle_vrct_visibility" => match self.visibility_hotkey.press(Instant::now()) {
+            "toggle_vrct_visibility" => match self.visibility_hotkey.press(Instant::now(), self.platform.chrome.is_minimized()) {
                 VisibilityPress::Restore => self.apply_command(AppCommand::ShowMainWindow),
                 VisibilityPress::Minimize | VisibilityPress::Cancel => CommandEffect::None,
             },

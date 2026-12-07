@@ -44,11 +44,18 @@ pub struct VisibilityToggle {
 }
 
 impl VisibilityToggle {
-    /// A press of the hotkey at `now`.
-    pub fn press(&mut self, now: Instant) -> VisibilityPress {
+    /// A press of the hotkey at `now`. `minimized` says whether the window is minimized now,
+    /// where the OS tells (`None` where it does not).
+    pub fn press(&mut self, now: Instant, minimized: Option<bool>) -> VisibilityPress {
         if self.minimized_at.is_some() {
             *self = Self::default();
             return VisibilityPress::Restore;
+        }
+        if minimized == Some(true) {
+            // Minimized by hand: there is nothing to minimize, and a request kept for the next
+            // frame would minimize the window when the user brings it back.
+            self.requested_at = None;
+            return VisibilityPress::Cancel;
         }
         let waiting = self.requested_at.take().is_some_and(|at| now.saturating_duration_since(at) < MINIMIZE_WAITS);
         if waiting {
@@ -157,57 +164,72 @@ mod tests {
     fn one_press_minimizes_in_the_next_frame_and_the_next_press_restores() {
         let start = Instant::now();
         let mut toggle = VisibilityToggle::default();
-        assert_eq!(toggle.press(start), VisibilityPress::Minimize);
+        assert_eq!(toggle.press(start, None), VisibilityPress::Minimize);
         assert!(toggle.pending());
         assert!(toggle.frame(true, start), "the frame minimizes");
         assert!(!toggle.pending());
         // The same frame laid out again, still with the keyboard, changes nothing.
         assert!(!toggle.frame(true, start));
-        assert_eq!(toggle.press(start + Duration::from_secs(5)), VisibilityPress::Restore);
+        assert_eq!(toggle.press(start + Duration::from_secs(5), None), VisibilityPress::Restore);
         // Restored: the next press minimizes again.
-        assert_eq!(toggle.press(start + Duration::from_secs(6)), VisibilityPress::Minimize);
+        assert_eq!(toggle.press(start + Duration::from_secs(6), None), VisibilityPress::Minimize);
     }
 
     #[test]
     fn two_presses_before_a_frame_leave_the_window_as_it_was() {
         let start = Instant::now();
         let mut toggle = VisibilityToggle::default();
-        assert_eq!(toggle.press(start), VisibilityPress::Minimize);
-        assert_eq!(toggle.press(start), VisibilityPress::Cancel);
+        assert_eq!(toggle.press(start, None), VisibilityPress::Minimize);
+        assert_eq!(toggle.press(start, None), VisibilityPress::Cancel);
         assert!(!toggle.frame(true, start), "nothing is minimized");
-        assert_eq!(toggle.press(start), VisibilityPress::Minimize, "and the key still works");
+        assert_eq!(toggle.press(start, None), VisibilityPress::Minimize, "and the key still works");
     }
 
     #[test]
     fn a_window_the_user_brought_back_is_minimized_again_not_restored() {
         let start = Instant::now();
         let mut toggle = VisibilityToggle::default();
-        toggle.press(start);
+        toggle.press(start, None);
         assert!(toggle.frame(true, start));
         // Minimized: no keyboard. Then the user restores it from the taskbar.
         assert!(!toggle.frame(false, start));
         assert!(!toggle.frame(true, start));
-        assert_eq!(toggle.press(start), VisibilityPress::Minimize);
+        assert_eq!(toggle.press(start, None), VisibilityPress::Minimize);
     }
 
     #[test]
     fn a_window_brought_back_with_no_frame_in_between_is_minimized_by_the_next_press() {
         let start = Instant::now();
         let mut toggle = VisibilityToggle::default();
-        toggle.press(start);
+        toggle.press(start, None);
         assert!(toggle.frame(true, start));
         // The frame is laid out again before the OS minimizes the window, slowly but without
         // a long pause between two layouts: still this key's.
         for step in 1..=3 {
             assert!(!toggle.frame(true, start + Duration::from_millis(300 * step)));
         }
-        assert_eq!(toggle.press(start + Duration::from_secs(1)), VisibilityPress::Restore);
-        assert_eq!(toggle.press(start + Duration::from_secs(1)), VisibilityPress::Minimize);
+        assert_eq!(toggle.press(start + Duration::from_secs(1), None), VisibilityPress::Restore);
+        assert_eq!(toggle.press(start + Duration::from_secs(1), None), VisibilityPress::Minimize);
         assert!(toggle.frame(true, start + Duration::from_secs(1)));
         // Minimized: no frame at all. The user restores it from the taskbar, and the first
         // frame already has the keyboard.
         assert!(!toggle.frame(true, start + Duration::from_secs(5)));
-        assert_eq!(toggle.press(start + Duration::from_secs(6)), VisibilityPress::Minimize);
+        assert_eq!(toggle.press(start + Duration::from_secs(6), None), VisibilityPress::Minimize);
+    }
+
+    #[test]
+    fn a_press_on_a_window_minimized_by_hand_asks_for_nothing() {
+        let start = Instant::now();
+        let mut toggle = VisibilityToggle::default();
+        assert_eq!(toggle.press(start, Some(true)), VisibilityPress::Cancel);
+        assert!(!toggle.pending());
+        // The user brings it back a second later: the frame does not minimize it.
+        assert!(!toggle.frame(true, start + Duration::from_secs(1)));
+        // Shown, the key minimizes it as ever; and it restores the window it minimized even
+        // though that window is minimized.
+        assert_eq!(toggle.press(start + Duration::from_secs(2), Some(false)), VisibilityPress::Minimize);
+        assert!(toggle.frame(true, start + Duration::from_secs(2)));
+        assert_eq!(toggle.press(start + Duration::from_secs(3), Some(true)), VisibilityPress::Restore);
     }
 
     #[test]
@@ -215,28 +237,28 @@ mod tests {
         let start = Instant::now();
         let mut toggle = VisibilityToggle::default();
         // The window was minimized by hand: no frame comes.
-        assert_eq!(toggle.press(start), VisibilityPress::Minimize);
+        assert_eq!(toggle.press(start, None), VisibilityPress::Minimize);
         // Much later the user restores it: the old request is dropped.
         assert!(!toggle.frame(true, start + Duration::from_secs(60)));
         assert!(!toggle.pending());
         // An old request does not cancel a new press either.
-        toggle.press(start);
-        assert_eq!(toggle.press(start + Duration::from_secs(60)), VisibilityPress::Minimize);
+        toggle.press(start, None);
+        assert_eq!(toggle.press(start + Duration::from_secs(60), None), VisibilityPress::Minimize);
     }
 
     #[test]
     fn showing_the_window_by_other_means_takes_a_waiting_minimize_back() {
         let start = Instant::now();
         let mut toggle = VisibilityToggle::default();
-        toggle.press(start);
+        toggle.press(start, None);
         toggle.shown();
         assert!(!toggle.frame(true, start), "the tray's Open is not followed by a minimize");
 
         // And a window the key minimized, shown by the tray, is minimized by the next press.
-        toggle.press(start);
+        toggle.press(start, None);
         assert!(toggle.frame(true, start));
         toggle.shown();
-        assert_eq!(toggle.press(start), VisibilityPress::Minimize);
+        assert_eq!(toggle.press(start, None), VisibilityPress::Minimize);
     }
 
     #[test]

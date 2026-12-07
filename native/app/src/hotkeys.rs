@@ -88,6 +88,9 @@ pub mod win32 {
     const WM_REQUESTS: u32 = WM_APP + 1;
     /// Posted to the backend's thread: end.
     const WM_END: u32 = WM_APP + 2;
+    /// How often the thread is asked to end, and how long apart, when its queue takes no message.
+    const END_ATTEMPTS: u32 = 10;
+    const END_RETRY_EVERY: std::time::Duration = std::time::Duration::from_millis(20);
 
     /// The modifiers and the virtual key Windows registers for `chord`. Symbols are the keys of
     /// a US layout, as the settings record them.
@@ -133,6 +136,7 @@ pub mod win32 {
             ChordKey::End => 0x23,
             ChordKey::PageUp => 0x21,
             ChordKey::PageDown => 0x22,
+            ChordKey::Pause => 0x13,
             ChordKey::ArrowLeft => 0x25,
             ChordKey::ArrowUp => 0x26,
             ChordKey::ArrowRight => 0x27,
@@ -208,9 +212,24 @@ pub mod win32 {
 
     impl Drop for Win32Hotkeys {
         fn drop(&mut self) {
-            // SAFETY: as in `ask`. The thread unregisters its hotkeys as it ends.
-            unsafe { PostThreadMessageW(self.thread_id, WM_END, 0, 0) };
-            if let Some(thread) = self.thread.take() {
+            // The thread only ends on WM_END, and a full message queue refuses a post. It is
+            // asked again for a short while, as the thread empties its queue; a thread that
+            // could not be told is left behind instead of waited for, so that quitting never
+            // hangs on it. Windows drops its hotkeys with the process.
+            let mut told = false;
+            for attempt in 0..END_ATTEMPTS {
+                if attempt > 0 {
+                    std::thread::sleep(END_RETRY_EVERY);
+                }
+                // SAFETY: as in `ask`. The thread unregisters its hotkeys as it ends.
+                if unsafe { PostThreadMessageW(self.thread_id, WM_END, 0, 0) } != 0 {
+                    told = true;
+                    break;
+                }
+            }
+            if let Some(thread) = self.thread.take()
+                && told
+            {
                 let _ = thread.join();
             }
         }
@@ -394,5 +413,6 @@ mod tests {
         assert_eq!(windows_key(Chord::parse("Ctrl+'").unwrap()), (NOREPEAT | 0x2, 0xDE));
         assert_eq!(windows_key(Chord::parse("Ctrl+ArrowDown").unwrap()), (NOREPEAT | 0x2, 0x28));
         assert_eq!(windows_key(Chord::parse("Ctrl+Space").unwrap()), (NOREPEAT | 0x2, 0x20));
+        assert_eq!(windows_key(Chord::parse("Alt+Pause").unwrap()), (NOREPEAT | 0x1, 0x13));
     }
 }
