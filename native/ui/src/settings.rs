@@ -5,7 +5,8 @@
 //! settings prototype while keeping every control backed by real persisted settings.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
 use std::time::Instant;
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
@@ -118,6 +119,7 @@ pub struct SettingsApp {
     font_config: FontConfig,
     appearance_initialized: bool,
     close_config_on_exit: bool,
+    place_saver: Mutex<PlaceSaver>,
     bench: BenchHooks,
     title_bar: Option<TitleBarHost>,
 
@@ -239,6 +241,7 @@ impl SettingsApp {
             font_config,
             appearance_initialized: false,
             close_config_on_exit: true,
+            place_saver: Mutex::new(PlaceSaver::default()),
             bench: BenchHooks::from_env(),
             title_bar: None,
             llm_instructions: String::new(),
@@ -445,6 +448,8 @@ impl SettingsApp {
     }
 
     fn shutdown_on_exit(&self) {
+        // First: the window's last place must be in before the settings are closed.
+        self.place_saver.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).finish();
         if !self.close_config_on_exit {
             return;
         }
@@ -706,12 +711,9 @@ impl SettingsApp {
     /// Saves where the main window is (`MAIN_WINDOW_GEOMETRY`) as the Tauri app does: its outer
     /// rectangle in physical pixels, so either app opens the window where the other left it.
     /// Nothing is said when it works: the user moved a window, and did not change a setting.
+    /// Handed to a thread of its own ([`PlaceSaver`]): this frame does not wait for the file.
     fn save_window_place(&mut self, rect: WindowRect) {
-        let place = json!({ "x_pos": rect.x, "y_pos": rect.y, "width": rect.width, "height": rect.height });
-        match self.config.write(keys::MAIN_WINDOW_GEOMETRY, place) {
-            Ok(_) => self.refresh_config_rows(),
-            Err(_) => self.record_write_err(keys::MAIN_WINDOW_GEOMETRY.name(), "ウィンドウの位置と大きさを保存できませんでした"),
-        }
+        self.place_saver.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).save(&self.config, rect);
     }
 
     fn commit_llm_instructions(&mut self) {
@@ -1661,6 +1663,52 @@ fn render_footer_bar(
 
     // Always: what was last changed, and a save that failed or a settings file set aside.
     status_readout(ui, theme, status_tone, status_message);
+}
+
+/// Saves the main window's place away from the UI thread.
+///
+/// `MAIN_WINDOW_GEOMETRY` is a setting the core writes to the file at once, on the thread that
+/// changes it, and that write waits for the file's lock and for the disk. A frame must not: the
+/// window would stop drawing while it is being moved about. In the Tauri app the write runs on
+/// the core's request thread for the same reason.
+///
+/// One thread takes the places in order and saves only the newest it finds waiting. A failed
+/// save is reported as every failed save is, through the core's own notice.
+#[derive(Default)]
+struct PlaceSaver {
+    places: Option<mpsc::Sender<WindowRect>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl PlaceSaver {
+    fn save(&mut self, config: &Arc<Config>, rect: WindowRect) {
+        let places = self.places.get_or_insert_with(|| {
+            let (sender, receiver) = mpsc::channel::<WindowRect>();
+            let config = Arc::clone(config);
+            self.worker = Some(std::thread::spawn(move || {
+                while let Ok(mut rect) = receiver.recv() {
+                    while let Ok(newer) = receiver.try_recv() {
+                        rect = newer;
+                    }
+                    let place = json!({ "x_pos": rect.x, "y_pos": rect.y, "width": rect.width, "height": rect.height });
+                    // Refused only for a value that is no rectangle, which this one is.
+                    let _ = config.write(keys::MAIN_WINDOW_GEOMETRY, place);
+                }
+            }));
+            sender
+        });
+        // The thread ends only when this sender is dropped, so the place is always taken.
+        let _ = places.send(rect);
+    }
+
+    /// Waits until every place handed over is saved. Called before the settings are closed, so
+    /// a window moved just before the app quits is still found there the next time.
+    fn finish(&mut self) {
+        self.places = None;
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 /// Formats the applied UI scaling label, distinguishing out-of-range saved values from the

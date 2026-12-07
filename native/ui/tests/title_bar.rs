@@ -340,12 +340,29 @@ fn window_moved_by_the_user_is_saved_as_the_tauri_app_saves_it() {
     chrome.input.lock().unwrap().moved_to = Some(WindowRect { x: -1200, y: 48, width: 1088, height: 818 });
     stage.frame();
     let saved = json!({ "x_pos": -1200, "y_pos": 48, "width": 1088, "height": 818 });
-    assert_eq!(stage.config.read(keys::MAIN_WINDOW_GEOMETRY), saved);
+    // Saved by a thread of its own, so that the frame does not wait for the file.
+    let saved_soon = |config: &Config, wanted: &serde_json::Value| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while config.read(keys::MAIN_WINDOW_GEOMETRY) != *wanted && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        config.read(keys::MAIN_WINDOW_GEOMETRY)
+    };
+    assert_eq!(saved_soon(&stage.config, &saved), saved);
     assert_eq!(stage.app.snapshot().last_error, None);
 
     // Reported once: later frames leave the setting alone.
     stage.frame();
     assert_eq!(stage.config.read(keys::MAIN_WINDOW_GEOMETRY), saved);
+
+    // Several moves between two saves: the last one is what stays, and closing waits for it.
+    for x in [10, 20, 30] {
+        chrome.input.lock().unwrap().moved_to = Some(WindowRect { x, y: 48, width: 1088, height: 818 });
+        stage.frame();
+    }
+    assert!(stage.app.close_requested(Window::MAIN), "no tray: closing quits");
+    let last = json!({ "x_pos": 30, "y_pos": 48, "width": 1088, "height": 818 });
+    assert_eq!(stage.config.read(keys::MAIN_WINDOW_GEOMETRY), last, "saved by the time closing returns");
 }
 
 #[test]
