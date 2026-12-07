@@ -5,10 +5,12 @@
 //! Japanese fonts via [`cpui::Options::fonts`], and builds the main window options.
 
 pub mod cli;
+pub mod folders;
 pub mod restart;
 pub mod single_instance;
 pub mod startup_log;
 pub mod window_chrome;
+pub mod window_geometry;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -50,23 +52,10 @@ pub struct AppFolders {
 
 /// Resolves `state_dir`, `app_dir`, and `data_dir` following the same environment variable
 /// precedence (`ASTAROT_CONFIG_DIR` / `VRCT_CONFIG_DIR`, `ASTAROT_DATA_DIR` / `VRCT_DATA_DIR`)
-/// as the shipping Tauri host.
+/// as the shipping Tauri host, without moving or rewriting anything. The app's start settles
+/// the folders with [`folders::settle_folders`] instead, which also carries out the moves.
 pub fn resolve_folders(executable: &Path) -> AppFolders {
-    use astarot_app_identity::env::{CONFIG_DIR, DATA_DIR};
-    let app_dir = executable
-        .parent()
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-    let state_dir = CONFIG_DIR
-        .value_os()
-        .map_or_else(|| app_dir.clone(), PathBuf::from);
-    let data_dir = DATA_DIR
-        .value_os()
-        .map_or_else(|| app_dir.clone(), PathBuf::from);
-    AppFolders {
-        state_dir,
-        app_dir,
-        data_dir,
-    }
+    folders::folders_in_place(executable)
 }
 
 /// Builds an [`Environment`] using the same shipped-library registration and real ONNX Runtime
