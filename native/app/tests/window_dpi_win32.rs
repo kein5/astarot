@@ -18,6 +18,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows_sys::Win32::UI::HiDpi::{
     AreDpiAwarenessContextsEqual, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
@@ -125,15 +126,23 @@ fn the_running_app_handles_each_monitors_scale_itself() {
     let dpi = unsafe { GetDpiForWindow(hwnd) };
     let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
     assert_ne!(unsafe { GetWindowRect(hwnd, &mut rect) }, 0);
-    let scaled = |logical: f64| (logical * f64::from(dpi) / 96.0).round() as i32;
+    // A first launch is as large as its monitor's work area at most (the core's rule of
+    // placement), so a small or strongly scaled monitor gives a smaller window.
+    let mut monitor: MONITORINFO = unsafe { std::mem::zeroed() };
+    monitor.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+    assert_ne!(unsafe { GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut monitor) }, 0);
+    let work = (monitor.rcWork.right - monitor.rcWork.left, monitor.rcWork.bottom - monitor.rcWork.top);
+    let scaled = |logical: f64, limit: i32| ((logical * f64::from(dpi) / 96.0).round() as i32).min(limit);
     println!(
-        "awareness={awareness} per_monitor_v2={per_monitor_v2} dpi={dpi} window={}x{} at ({}, {})",
+        "awareness={awareness} per_monitor_v2={per_monitor_v2} dpi={dpi} window={}x{} at ({}, {}) work_area={}x{}",
         rect.right - rect.left,
         rect.bottom - rect.top,
         rect.left,
-        rect.top
+        rect.top,
+        work.0,
+        work.1
     );
-    assert_eq!((rect.right - rect.left, rect.bottom - rect.top), (scaled(870.0), scaled(654.0)));
+    assert_eq!((rect.right - rect.left, rect.bottom - rect.top), (scaled(870.0, work.0), scaled(654.0, work.1)));
 
     // Closed as a user closes it; `Running` stops it if that does not end it.
     unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) };
@@ -141,5 +150,8 @@ fn the_running_app_handles_each_monitors_scale_itself() {
     while app.0.try_wait().expect("wait for the app").is_none() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
     }
-    assert!(app.0.try_wait().expect("wait for the app").is_some(), "the app ended when its window was closed");
+    // Ended by itself, and as a program that ended well: a crash on the way out would end it too.
+    let status = app.0.try_wait().expect("wait for the app").expect("the app ended when its window was closed");
+    println!("exit={status}");
+    assert!(status.success(), "the app ended with {status}");
 }
