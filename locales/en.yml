@@ -4354,7 +4354,7 @@ cpui:
         phase_stopping: "Stopping"
         phase_stopped: "Stopped"
         phase_error: "Error"
-        backend_exited: "The backend stopped unexpectedly (exit code: {{code}})."
+        backend_exited: "The ASTAROT engine stopped unexpectedly (exit code: {{code}})."
         auto_mic_off_failed: "Could not turn off automatic microphone selection."
         mic_start_failed: "Could not start microphone recognition. Check that a microphone is available, and check the settings."
         mic_stop_unconfirmed: "Could not confirm that microphone recognition stopped."

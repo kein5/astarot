@@ -2145,7 +2145,7 @@ mod tests {
         );
         assert_eq!(
             tr!(text::BACKEND_EXITED, code = "3").to_string(),
-            "The backend stopped unexpectedly (exit code: 3)."
+            "The ASTAROT engine stopped unexpectedly (exit code: 3)."
         );
     }
 
