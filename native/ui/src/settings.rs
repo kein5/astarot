@@ -63,6 +63,8 @@ struct TitleBarHost {
 
 const UI_SCALING_SLIDER_MIN: u32 = UI_SCALING_MIN as u32;
 const UI_SCALING_SLIDER_MAX: u32 = UI_SCALING_MAX as u32;
+/// How far one step of the UI size slider goes, in percent (`step: 10` in `src-ui/logics/ui_configs.ts`).
+const UI_SCALING_STEP: u32 = 10;
 
 /// Thread-safe wake bridge for `Config::set_save_callbacks` and
 /// `Config::set_unreadable_backup_callback` (callbacks only wake the UI; authoritative persistence
@@ -1522,14 +1524,15 @@ impl SettingsApp {
                                 &mut slider_val,
                                 UI_SCALING_SLIDER_MIN..=UI_SCALING_SLIDER_MAX,
                             )
-                            .step(5)
+                            // 10% at a time, as the Tauri app's slider and the log's A− and A＋.
+                            .step(UI_SCALING_STEP)
                             .aria_label("UI スケーリング")
                             // What a screen reader says for the value: the percentage, as the
                             // Tauri app's slider says it.
                             .aria_value(&said)
                             .response();
                         if slider_resp.changed() {
-                            self.ui_scaling = slider_val;
+                            self.ui_scaling = onto_ui_scaling_steps(self.ui_scaling, slider_val);
                             // The words for the value were made before the slider took the
                             // change: draw again at once, so that they follow the number.
                             ui.request_repaint();
@@ -1718,6 +1721,20 @@ impl PlaceSaver {
         if let Some(ended) = self.ended.take() {
             let _ = ended.recv_timeout(PLACE_SAVE_WAIT);
         }
+    }
+}
+
+/// The size the slider's move from `old` to `new` gives. The slider goes by [`UI_SCALING_STEP`]
+/// from where it is, so from a size saved between two steps (115) it would stay between them
+/// (125, 135). The move ends on a step instead: the next one in the direction moved.
+pub fn onto_ui_scaling_steps(old: u32, new: u32) -> u32 {
+    let down = new / UI_SCALING_STEP * UI_SCALING_STEP;
+    if down == new {
+        new
+    } else if new > old {
+        down
+    } else {
+        down + UI_SCALING_STEP
     }
 }
 
