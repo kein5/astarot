@@ -3,6 +3,7 @@ import { test } from "vitest";
 
 import { checkLocales, keyIndex, parseLocale } from "./locales.mjs";
 import { makeNeedsTranslation, scanSource } from "./source.mjs";
+import { scanRustSource, tokenize } from "./rust_source.mjs";
 import { compareBaseline, countFindings } from "./baseline.mjs";
 import { findKeyLine, loadExceptions } from "./check.mjs";
 
@@ -182,4 +183,150 @@ test("allowed terms are whole words", () => {
     assert.equal(needs("items"), true);
     assert.equal(needs("VRChat settings"), true);
     assert.equal(needs("→ 0.5"), false);
+});
+
+const scanRust = (code, { file = "native/ui/src/a.rs", terms = ["ASTAROT", "TTS"] } = {}) =>
+    scanRustSource(file, code, { index, needsTranslation: makeNeedsTranslation(terms) });
+const found = (result) => result.hardcoded.map((h) => `${h.line}:${h.kind}:${h.text}`);
+
+test("Rust: Japanese text is found wherever it is written", () => {
+    const result = scanRust(`
+        pub const TITLE: &str = "設定";
+        fn status(count: usize) -> String {
+            let on = if count > 0 { "オン" } else { "オフ" };
+            // コメントの "日本語" は読まない
+            /* block "コメント" /* nested "入れ子" */ も読まない */
+            format!("保存 {count} 回: {on}")
+        }
+        const RAW: &str = r#"生の "文字列" です"#;
+        const JOINED: &str = "一行目\\
+            二行目";
+        const BYTES: &[u8] = b"\\xE8\\xA8\\xAD";
+        const KANA: char = 'あ';
+        fn lifetime<'a>(text: &'a str) -> &'a str { text }
+    `);
+    assert.deepEqual(found(result), [
+        "2:rust-text:設定",
+        "4:rust-text:オン",
+        "4:rust-text:オフ",
+        "7:rust-text:保存 {count} 回: {on}",
+        '9:rust-text:生の "文字列" です',
+        "10:rust-text:一行目二行目",
+    ]);
+    assert.deepEqual(result.errors, []);
+});
+
+test("Rust: text handed to a call that shows it is found, also through format!, Some and branches", () => {
+    const result = scanRust(`
+        fn view(ui: &mut Ui<'_>, theme: &SegalTheme, busy: bool, name: &str) {
+            ui.text("Settings file");
+            ui.button(if busy { "Please wait" } else { "Save changes" }).aria_label(format!("Save {name} now"));
+            section_header(ui, theme, "Voice routes", Some("Send and receive"));
+            ui.text(format_args!("{name}: {}", 3));
+            ui.text(config.read("Lookup Name"));
+            ui.button("ASTAROT").tooltip("settings_id");
+            setting_group(ui, theme, "Group title", |ui| {
+                let key = "Not Shown";
+                log::warn!("Failed to save");
+                ui.switch(&mut on, "Send to chatbox");
+            });
+            let label = "Plain English";
+            assert_eq!(label, "Compared Only");
+        }
+    `);
+    assert.deepEqual(found(result), [
+        "3:rust-call:text:Settings file",
+        "4:rust-call:button:Please wait",
+        "4:rust-call:button:Save changes",
+        "4:rust-call:aria_label:Save {name} now",
+        "5:rust-call:section_header:Voice routes",
+        "5:rust-call:section_header:Send and receive",
+        "9:rust-call:setting_group:Group title",
+        "12:rust-call:switch:Send to chatbox",
+    ]);
+});
+
+test("Rust: test-only code is not read", () => {
+    const result = scanRust(`
+        #[cfg(test)]
+        use helper::thing;
+        fn shown(ui: &mut Ui<'_>) { ui.text("表示する文言"); }
+        #[cfg(test)]
+        mod tests {
+            #[test]
+            fn renders() { assert_eq!(text(), "試験の文言"); let _ = [1; 2]; }
+        }
+        #[cfg(all(test, windows))]
+        fn only_in_tests() -> &'static str { "試験だけ" }
+        #[test]
+        fn alone() { let _ = "単独の試験"; }
+        #[cfg(not(test))]
+        fn outside_tests() -> &'static str { "試験の外" }
+        #[derive(Debug)]
+        struct After { label: &'static str }
+        const AFTER: After = After { label: "あとの文言" };
+    `);
+    assert.deepEqual(found(result), ["4:rust-text:表示する文言", "15:rust-text:試験の外", "18:rust-text:あとの文言"]);
+    assert.deepEqual(found(scanRust('#![cfg(test)]\nconst A: &str = "試験のファイル";\n')), []);
+});
+
+test("Rust: i18n-exempt comments with a reason are allowed", () => {
+    const result = scanRust(`
+        // i18n-exempt: a font's own name
+        const MEIRYO: &str = "メイリオ";
+        const STILL: &str = "まだ直書き";
+        const SAME_LINE: &str = "同じ行"; // i18n-exempt: sample text for measuring glyphs
+        const NEXT: &str = "次の行";
+        // i18n-exempt-start: font names
+        const A: &str = "游ゴシック";
+        const B: &str = "ヒラギノ";
+        // i18n-exempt-end
+        // i18n-exempt
+        const NO_REASON: &str = "理由なし";
+    `);
+    assert.deepEqual(
+        result.hardcoded.map((h) => h.text),
+        ["まだ直書き", "次の行", "理由なし"],
+    );
+    assert.equal(result.errors.length, 1);
+    assert.match(result.errors[0].message, /needs a reason/);
+    assert.match(scanRust("// i18n-exempt-start: open\n").errors[0].message, /without i18n-exempt-end/);
+});
+
+test("Rust: keys named as strings must exist", () => {
+    const { keys } = scanRust(`
+        fn keys() {
+            Key::find("main.title"); Key::find("main.files"); Key::find("main.missing"); Key::find("main");
+            let lists = ["main.list", "voice", "voice.gone"];
+            let file = "voice.pth"; let other = "config.toml"; let unknown = "nope.title";
+            Key::find("nope.title");
+        }
+    `);
+    assert.deepEqual(
+        keys.map((k) => `${k.line}: ${k.message}`),
+        [
+            '3: "main.missing" is not defined in the reference locale',
+            // A string that only looks like a key may name a group; Key::find takes one text.
+            '4: "voice.gone" is not defined in the reference locale',
+            '6: "nope.title" is not defined in the reference locale',
+        ],
+    );
+    assert.deepEqual(
+        scanRust('fn f() { Key::find("main.list"); }').keys.map((k) => k.message),
+        ['"main.list" names a group of keys, not one text'],
+    );
+});
+
+test("Rust: the tokens keep strings, comments and lifetimes apart", () => {
+    const { tokens, comments } = tokenize(
+        'fn f<\'a>(x: &\'a str) { g("a\\"b", r"c\\d", r##"e"#f"##, \'"\', \'\\\'\', b\'"\', b\'\\\'\', "\\u{3042}\\n"); } // "g"\n',
+    );
+    assert.deepEqual(
+        tokens.filter((t) => t.type === "string").map((t) => t.value),
+        ['a"b', "c\\d", 'e"#f', "あ\n"],
+    );
+    assert.deepEqual(
+        comments.map((c) => c.text),
+        [' "g"'],
+    );
 });

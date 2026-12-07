@@ -479,6 +479,7 @@ It checks the following:
 - Plurals (`_one`, `_other` and so on) have every form the language needs. The target of each `$t(key)` exists.
 - The keys that the UI names exist in `en.yml`. This covers `t()`, `i18n.t()`, `i18nKey`, the fixed part of a template (`main_page` in `` t(`main_page.${id}`) ``) and strings that look like keys in a known namespace.
 - There is no new hard-coded text in JSX strings, in attributes that users see (`title`, `placeholder`, `alt`, `label`, `aria-label` and others), in the `label` of options or in similar places.
+- There is no new hard-coded text in the Rust source of the CPUI crates (`native/ui`, `native/ui-vr`, `native/segal-cpui`, `native/app`, `native/platform`, `native/overlay` and `native/i18n`). The check takes two kinds of string literal as text: one with Japanese in it, wherever it stands, and any other one handed to a call that shows it, such as `ui.button("Save")`. `UI_CALLS` in `tools/i18n_gate/rust_source.mjs` lists those calls. It does not read comments, `#[cfg(test)]` items, `#[test]` functions or a crate's `tests/` folder. A string that names a key, such as the argument of `Key::find("studio.minimize")`, must exist in `en.yml`.
 
 The hard-coded text that existed when the check started is recorded in `tools/i18n_gate/baseline.json` as a count per file. The check fails when a count goes up. It also fails when a count goes down, until you rewrite the baseline with `--update-baseline`, so that removed hard-coded text does not come back.
 
@@ -489,6 +490,8 @@ A string that is not translated becomes an exception, with a reason.
 - For several consecutive lines, enclose them in `// i18n-exempt-start: reason` and `// i18n-exempt-end`.
 
 User input, names received from outside, protocol identifiers and strings written only to logs are not subject to translation in the first place, and the check does not treat them as UI text either. Where a key is built before it is passed (such as `` t(`backend_errors.${code}`) ``), only the fixed part can be checked, so tests cover the rest.
+
+The CPUI app reads the same locale files. When `native/i18n` (`astarot-i18n`) builds, it turns them into one Fluent file per language and one Rust constant per key. Nothing it generates is committed. A view writes `tr!(keys::studio::MINIMIZE)`, and `tr!(keys::common::COPY_VERSION, version = v)` for a text with variables. A key that does not exist does not build, and neither does a variable that is missing or misspelled. The crate's tests compare every text of both languages with what i18next shows. The build stops on text it cannot turn into the same words: `$t()` nesting, a format such as `{{count, number}}`, and a key with a character other than letters, digits and `_`. The words of an error code are looked up with `astarot_i18n::errors`, which follows `src-ui/logics/errors/errorText.ts`.
 
 ## Checking prose (docs/writing)
 
@@ -1172,6 +1175,7 @@ node tools/i18n_gate/check.mjs --update-baseline  # 直書きを減らしたあ�
 - 複数形（`_one`、`_other` など）に、その言語が必要とする形がそろっていること。`$t(キー)` の参照先があること。
 - UIが名指しするキーが `en.yml` にあること。`t()`、`i18n.t()`、`i18nKey`、テンプレートの固定部分（`` t(`main_page.${id}`) `` なら `main_page`）、既知の名前空間のキーに見える文字列が対象です。
 - JSXの文字列、利用者に見える属性（`title`、`placeholder`、`alt`、`label`、`aria-label` など）、選択肢の `label` などに、新しい直書きがないこと。
+- CPUIのクレート（`native/ui`、`native/ui-vr`、`native/segal-cpui`、`native/app`、`native/platform`、`native/overlay`、`native/i18n`）のRustのソースに、新しい直書きがないこと。検査が文言とみなす文字列リテラルは2種類です。日本語を含むものは、どこに書いてあっても対象です。それ以外は、`ui.button("Save")` のように、渡した文字列を表示する呼び出しの引数が対象です。その呼び出しは `tools/i18n_gate/rust_source.mjs` の `UI_CALLS` に挙げています。コメント、`#[cfg(test)]` の項目、`#[test]` の関数、クレートの `tests/` は読みません。`Key::find("studio.minimize")` の引数のようにキーを名指しする文字列は、`en.yml` にある必要があります。
 
 検査を始めたときにあった直書きは `tools/i18n_gate/baseline.json` にファイルごとの件数で記録してあります。件数が増えると失敗します。減ったときも、消した直書きが戻らないように、`--update-baseline` で基準を書き直すまで失敗します。
 
@@ -1182,6 +1186,8 @@ node tools/i18n_gate/check.mjs --update-baseline  # 直書きを減らしたあ�
 - 続く数行なら `// i18n-exempt-start: 理由` と `// i18n-exempt-end` で囲みます。
 
 利用者の入力、外部から受け取った名前、プロトコルの識別子、ログだけに出す文字列は、もともと翻訳の対象ではありません。検査もそれらを画面の文言とは見なしません。キーを組み立てて渡す箇所（`` t(`backend_errors.${code}`) `` など）は固定部分しか確かめられないので、試験で補います。
+
+CPUIのアプリも同じlocalesのファイルを読みます。`native/i18n`（`astarot-i18n`）はビルドのときに、言語ごとのFluentのファイルと、キーごとのRustの定数を作ります。作ったものはコミットしません。画面では `tr!(keys::studio::MINIMIZE)` と書き、変数のある文言は `tr!(keys::common::COPY_VERSION, version = v)` と書きます。存在しないキーはビルドできません。変数が足りないときや、名前を間違えたときも同じです。このクレートの試験は、両方の言語のすべての文言を、i18nextが表示する文と比べます。同じ文にできない文言があるとビルドが止まります。`$t()` の入れ子、`{{count, number}}` のような書式、英数字と `_` 以外の文字を含むキーです。エラーコードの文言は `astarot_i18n::errors` で引きます。引き方は `src-ui/logics/errors/errorText.ts` に合わせています。
 
 ## 文章の検査（docs/writing）
 

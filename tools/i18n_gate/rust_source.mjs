@@ -1,0 +1,384 @@
+// Scans the Rust source of the CPUI crates (native/ui and the crates it draws with) for the same
+// two things source.mjs finds in the Tauri UI:
+//  - text shown to the user that is written straight into the code instead of coming from
+//    the locales through astarot-i18n (`tr!(keys::...)`);
+//  - translation keys named as strings ("a.b.c", as Key::find takes them) that the reference
+//    locale does not define. Keys named as constants (keys::a::b::C) are checked by the compiler.
+//
+// What counts as text shown to the user:
+//  - any string literal with Japanese in it (kana or kanji), wherever it stands. The CPUI screens
+//    were first written in Japanese, so this catches the text that is there (kind "rust-text");
+//  - any other string literal handed to a call that shows its argument, such as ui.button("Save")
+//    or setting_row(ui, theme, "Label", Some("Description"), ...), also through format!(), Some()
+//    and the branches of an if or a match (kind "rust-call:<name>"). UI_CALLS lists the calls.
+// Comments, byte strings, `#[cfg(test)]` items and `#[test]` functions are not read. A literal
+// that only names something (an id, a path) or is made of the allowed terms is not text.
+//
+// The scanner reads tokens, not a syntax tree: enough to tell strings from comments and to know
+// which call a literal is an argument of.
+import { EXEMPT_COMMENT, EXEMPT_END, EXEMPT_MARK, EXEMPT_START, resolveKey } from "./source.mjs";
+
+// Calls whose text arguments reach the screen or a screen reader: cpui's widgets and builders,
+// and Segal's components (native/segal-cpui/src/components.rs).
+export const UI_CALLS = new Set([
+    "text",
+    "label",
+    "heading",
+    "title",
+    "set_title",
+    "bold",
+    "italic",
+    "link",
+    "button",
+    "checkbox",
+    "radio",
+    "switch",
+    "toggle",
+    "badge",
+    "tag",
+    "tooltip",
+    "placeholder",
+    "description",
+    "aria_label",
+    "aria_value",
+    "alt",
+    "toast",
+    "alert",
+    "alert_dialog",
+    "confirm",
+    "cancel",
+    "error",
+    "empty",
+    "field",
+    "item",
+    "action",
+    "menu",
+    "menu_item",
+    "menu_label",
+    "submenu",
+    "collapsible",
+    "sidebar_label",
+    "section_header",
+    "setting_group",
+    "setting_row",
+    "setting_row_with_focus",
+    "status_readout",
+]);
+// Calls that pass their argument on to the call around them.
+const WRAPPERS = new Set(["format!", "format_args!", "concat!", "Some", "from"]);
+
+const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
+// A literal that only names something (an id, a key, a path, a URL) is not text.
+const IDENTIFIER_LIKE = /^[a-z0-9_.\-:/#?=&%]+$/;
+const KEY_LIKE = /^[a-z][a-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
+// "config.json" is a file name, not the key json in the config namespace.
+const FILE_NAME =
+    /\.(rs|toml|lock|ftl|ttf|ttc|otf|pth|index|gguf|onnx|bin|pt|ckpt|safetensors|json|ya?ml|txt|wav|mp3|ogg|flac|png|jpe?g|svg|ico|exe|dll|so|zip|tar|gz|log|md|html|css|js|ts)$/i;
+
+const collapse = (text) => text.replace(/\s+/g, " ").trim();
+// The text of a format string without its {placeholders}; {{ and }} are literal braces.
+const withoutPlaceholders = (text) => text.replace(/\{\{|\}\}/g, " ").replace(/\{[^{}]*\}/g, " ");
+
+const isIdentStart = (ch) => /[A-Za-z_]/.test(ch) || ch > "\x7f";
+const isIdentPart = (ch) => /[A-Za-z0-9_]/.test(ch) || ch > "\x7f";
+
+const ESCAPES = { n: "\n", r: "\r", t: "\t", "\\": "\\", 0: "\0", '"': '"', "'": "'" };
+
+// Splits Rust source into the tokens the scan needs: identifiers, punctuation and string
+// literals with their value, plus the comments (for the i18n-exempt marks).
+export const tokenize = (code) => {
+    const tokens = [];
+    const comments = [];
+    let i = 0;
+    let line = 1;
+    let lineStart = 0;
+    const position = () => ({ line, column: i - lineStart + 1 });
+    const advance = (count = 1) => {
+        for (let n = 0; n < count && i < code.length; n++) {
+            if (code[i] === "\n") {
+                line++;
+                lineStart = i + 1;
+            }
+            i++;
+        }
+    };
+    // A "..." literal with its escapes, from the opening quote.
+    const cooked = () => {
+        advance();
+        let value = "";
+        while (i < code.length && code[i] !== '"') {
+            if (code[i] !== "\\") {
+                value += code[i];
+                advance();
+                continue;
+            }
+            const next = code[i + 1];
+            if (next === "\n" || next === "\r") {
+                // A backslash at the end of a line joins the lines without the indentation.
+                advance(2);
+                while (i < code.length && /\s/.test(code[i])) advance();
+            } else if (next === "x") {
+                value += String.fromCharCode(Number.parseInt(code.slice(i + 2, i + 4), 16));
+                advance(4);
+            } else if (next === "u") {
+                const end = code.indexOf("}", i);
+                const point = Number.parseInt(code.slice(i + 3, end).replace(/_/g, ""), 16);
+                value += Number.isNaN(point) ? "" : String.fromCodePoint(point);
+                advance(end - i + 1);
+            } else {
+                value += ESCAPES[next] ?? next;
+                advance(2);
+            }
+        }
+        advance();
+        return value;
+    };
+    // A r"..." or r#"..."# literal, from the first # or the quote.
+    const raw = () => {
+        let hashes = 0;
+        while (code[i] === "#") {
+            hashes++;
+            advance();
+        }
+        advance();
+        const close = `"${"#".repeat(hashes)}`;
+        const end = code.indexOf(close, i);
+        const stop = end < 0 ? code.length : end;
+        const value = code.slice(i, stop);
+        advance(stop - i + close.length);
+        return value;
+    };
+
+    while (i < code.length) {
+        const ch = code[i];
+        if (/\s/.test(ch)) {
+            advance();
+        } else if (ch === "/" && code[i + 1] === "/") {
+            const start = position();
+            const end = code.indexOf("\n", i);
+            const stop = end < 0 ? code.length : end;
+            const ownLine = /^\s*$/.test(code.slice(lineStart, i));
+            comments.push({ ...start, endLine: line, ownLine, text: code.slice(i + 2, stop) });
+            advance(stop - i);
+        } else if (ch === "/" && code[i + 1] === "*") {
+            const start = position();
+            const ownLine = /^\s*$/.test(code.slice(lineStart, i));
+            const from = i;
+            let depth = 0;
+            do {
+                if (code[i] === "/" && code[i + 1] === "*") {
+                    depth++;
+                    advance(2);
+                } else if (code[i] === "*" && code[i + 1] === "/") {
+                    depth--;
+                    advance(2);
+                } else {
+                    advance();
+                }
+            } while (depth > 0 && i < code.length);
+            comments.push({ ...start, endLine: line, ownLine, text: code.slice(from + 2, i - 2) });
+        } else if (ch === '"') {
+            const start = position();
+            tokens.push({ type: "string", value: cooked(), ...start });
+        } else if (ch === "'") {
+            // A character literal ('a', '\n', '\u{3042}') or a lifetime ('a, 'static).
+            if (code[i + 1] === "\\") {
+                // Past the escaped character, which may be a quote ('\'').
+                advance(3);
+                while (i < code.length && code[i] !== "'") advance();
+                advance();
+            } else {
+                const size = code.codePointAt(i + 1) > 0xffff ? 2 : 1;
+                if (code[i + 1 + size] === "'") advance(size + 2);
+                else advance();
+            }
+        } else if (isIdentStart(ch)) {
+            const start = position();
+            let end = i;
+            while (end < code.length && isIdentPart(code[end])) end++;
+            const name = code.slice(i, end);
+            const after = code[end];
+            const rawString = /^(r|br|cr)$/.test(name) && (after === '"' || /^#+"/.test(code.slice(end, end + 256)));
+            if (rawString) {
+                advance(end - i);
+                const value = raw();
+                // Byte and C strings are data, not text.
+                if (name === "r") tokens.push({ type: "string", value, ...start });
+            } else if (/^[bc]$/.test(name) && after === '"') {
+                advance(end - i);
+                cooked();
+            } else if (name === "b" && after === "'") {
+                // A byte literal: b'a', b'\n', b'\''.
+                advance(end - i + 1);
+                advance(code[i] === "\\" ? 2 : 1);
+                while (i < code.length && code[i] !== "'") advance();
+                advance();
+            } else {
+                advance(end - i);
+                tokens.push({ type: "ident", value: name, ...start });
+            }
+        } else {
+            tokens.push({ type: "punct", value: ch, ...position() });
+            advance();
+        }
+    }
+    return { tokens, comments };
+};
+
+const OPEN = { "(": ")", "[": "]", "{": "}" };
+const CLOSE = new Set([")", "]", "}"]);
+const isPunct = (token, value) => token?.type === "punct" && token.value === value;
+const isIdent = (token, value) => token?.type === "ident" && token.value === value;
+
+// The index after the attribute that starts at tokens[at] ("#" then "[" or "![") and whether it
+// marks test-only code: #[test], #[cfg(test)], #[cfg(all(test, ...))]; not #[cfg(not(test))].
+const readAttribute = (tokens, at) => {
+    let i = at + 1;
+    const inner = isPunct(tokens[i], "!");
+    if (inner) i++;
+    if (!isPunct(tokens[i], "[")) return null;
+    let depth = 0;
+    const names = [];
+    for (; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (token.type === "ident") names.push(token.value);
+        else if (isPunct(token, "[")) depth++;
+        else if (isPunct(token, "]") && --depth === 0) break;
+    }
+    const testOnly =
+        (names.length === 1 && names[0] === "test") ||
+        (names[0] === "cfg" && names.includes("test") && !names.includes("not"));
+    return { end: i + 1, inner, testOnly };
+};
+
+// The index after the item that starts at tokens[at]: up to its ";" or through its "{...}".
+const skipItem = (tokens, at) => {
+    let i = at;
+    while (isPunct(tokens[i], "#")) {
+        const attribute = readAttribute(tokens, i);
+        if (!attribute) break;
+        i = attribute.end;
+    }
+    let depth = 0;
+    for (; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (token.type !== "punct") continue;
+        if (OPEN[token.value]) depth++;
+        else if (CLOSE.has(token.value)) {
+            depth--;
+            if (depth === 0 && token.value === "}") return i + 1;
+            if (depth < 0) return i;
+        } else if (token.value === ";" && depth === 0) return i + 1;
+    }
+    return i;
+};
+
+// Scans one file. Returns { keys: [...], hardcoded: [...], errors: [...] } in the shape
+// source.mjs's scanSource returns.
+export const scanRustSource = (file, code, { index, needsTranslation }) => {
+    const keys = [];
+    const hardcoded = [];
+    const errors = [];
+    const { tokens, comments } = tokenize(code);
+
+    // Lines an i18n-exempt comment covers, as in source.mjs: its own line, the next line when
+    // the comment stands alone, or every line from i18n-exempt-start to i18n-exempt-end.
+    const exemptLines = new Set();
+    let blockStart = null;
+    for (const comment of comments) {
+        const where = { file, line: comment.line, column: comment.column };
+        if (EXEMPT_END.test(comment.text)) {
+            if (blockStart === null)
+                errors.push({ ...where, message: `${EXEMPT_MARK}-end without ${EXEMPT_MARK}-start` });
+            else for (let line = blockStart; line <= comment.endLine; line++) exemptLines.add(line);
+            blockStart = null;
+            continue;
+        }
+        const block = comment.text.match(EXEMPT_START);
+        const match = block ?? comment.text.match(EXEMPT_COMMENT);
+        if (!match) continue;
+        if (!match[1]) {
+            errors.push({
+                ...where,
+                message: `${EXEMPT_MARK} needs a reason: // ${block ? `${EXEMPT_MARK}-start` : EXEMPT_MARK}: <why this text is not translated>`,
+            });
+            continue;
+        }
+        if (block) {
+            if (blockStart !== null) errors.push({ ...where, message: `${EXEMPT_MARK}-start inside another one` });
+            blockStart = comment.line;
+            continue;
+        }
+        exemptLines.add(comment.endLine);
+        if (comment.ownLine) exemptLines.add(comment.endLine + 1);
+    }
+    if (blockStart !== null)
+        errors.push({ file, line: blockStart, column: 1, message: `${EXEMPT_MARK}-start without ${EXEMPT_MARK}-end` });
+
+    // The call each open bracket belongs to: its name for "(", and whether a literal inside is
+    // still an argument of the call around it.
+    const stack = [];
+    const displayedBy = () => {
+        for (let depth = stack.length - 1; depth >= 0; depth--) {
+            const frame = stack[depth];
+            if (frame.passes) continue;
+            return frame.name && UI_CALLS.has(frame.name) ? frame.name : null;
+        }
+        return null;
+    };
+
+    for (let i = 0; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (isPunct(token, "#")) {
+            const attribute = readAttribute(tokens, i);
+            if (attribute) {
+                // #![cfg(test)] covers the rest of the file.
+                if (attribute.testOnly && attribute.inner) break;
+                i = (attribute.testOnly ? skipItem(tokens, attribute.end) : attribute.end) - 1;
+                continue;
+            }
+        }
+        if (token.type === "punct") {
+            const before = tokens[i - 1];
+            if (token.value === "(") {
+                const macro = isPunct(before, "!") && tokens[i - 2]?.type === "ident";
+                const name = macro ? `${tokens[i - 2].value}!` : before?.type === "ident" ? before.value : null;
+                // A group or a tuple passes its content on, and so does a wrapper such as format!().
+                const strict = name === "find" && isPunct(tokens[i - 2], ":") && isIdent(tokens[i - 4], "Key");
+                stack.push({ close: ")", name, passes: name === null || WRAPPERS.has(name), strict });
+            } else if (token.value === "[") {
+                stack.push({ close: "]", name: null, passes: true });
+            } else if (token.value === "{") {
+                // The branches of an if or a match pass their value on; a closure's body does not.
+                stack.push({ close: "}", name: null, passes: !isPunct(before, "|") });
+            } else if (CLOSE.has(token.value)) {
+                if (stack.at(-1)?.close === token.value) stack.pop();
+            }
+            continue;
+        }
+        if (token.type !== "string" || exemptLines.has(token.line)) continue;
+
+        const text = collapse(token.value);
+        const where = { file, line: token.line, column: token.column };
+        if (KEY_LIKE.test(token.value) && !FILE_NAME.test(token.value)) {
+            const namespace = token.value.slice(0, token.value.indexOf("."));
+            const strict = stack.at(-1)?.strict === true;
+            if (strict || index.namespaces.has(namespace)) {
+                // A string that only looks like a key may also name a group (a list of codes).
+                const message = resolveKey(token.value, index, { allowBranch: !strict });
+                if (message) keys.push({ ...where, message });
+                continue;
+            }
+        }
+        if (!text) continue;
+        if (JAPANESE.test(text)) {
+            hardcoded.push({ ...where, kind: "rust-text", text });
+            continue;
+        }
+        const call = displayedBy();
+        if (call && needsTranslation(withoutPlaceholders(text)) && !IDENTIFIER_LIKE.test(text)) {
+            hardcoded.push({ ...where, kind: `rust-call:${call}`, text });
+        }
+    }
+    return { keys, hardcoded, errors };
+};

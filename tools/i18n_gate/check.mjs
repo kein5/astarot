@@ -8,7 +8,8 @@
 // It checks that locales/en.yml and locales/ja.yml have the same keys, no empty text, the
 // same {{variables}} and the plural forms each language needs; that every key the UI names
 // exists; and that the UI does not gain new text written straight into the code. Text that
-// was already hard-coded is listed in baseline.json and may only shrink.
+// was already hard-coded is listed in baseline.json and may only shrink. The UI is the Tauri
+// frontend (JS and TS) and the CPUI crates (Rust), which read the same locales.
 import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,7 @@ import yaml from "js-yaml";
 
 import { checkLocales, keyIndex, parseLocale } from "./locales.mjs";
 import { makeNeedsTranslation, scanSource } from "./source.mjs";
+import { scanRustSource } from "./rust_source.mjs";
 import { compareBaseline, countFindings } from "./baseline.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
@@ -24,6 +26,18 @@ const LANGUAGES = ["en", "ja"];
 const SOURCE_ROOTS = ["src-ui", "packages/segal/src"];
 const SOURCE_FILE = /\.(jsx?|tsx?)$/;
 const SKIPPED_FILE = /\.(test|spec)\.[jt]sx?$|\.d\.ts$/;
+// The CPUI app (ADR-020): its views, the kit and the windows they draw with, and the crate that
+// turns the locales into its text. Only src/: a crate's tests/ folder is not shown to anyone.
+const RUST_SOURCE_ROOTS = [
+    "native/app/src",
+    "native/i18n/src",
+    "native/overlay/src",
+    "native/platform/src",
+    "native/segal-cpui/src",
+    "native/ui/src",
+    "native/ui-vr/src",
+];
+const RUST_SOURCE_FILE = /\.rs$/;
 
 const toPosix = (path) => path.split(sep).join("/");
 
@@ -49,20 +63,25 @@ export const loadExceptions = (text) => {
 const isExceptedPath = (file, paths) =>
     paths.some((path) => (path.endsWith("/") ? file.startsWith(path) : file === path));
 
-const listSources = (root, paths) => {
+const listSources = (
+    root,
+    paths,
+    roots = SOURCE_ROOTS,
+    isSource = (name) => SOURCE_FILE.test(name) && !SKIPPED_FILE.test(name),
+) => {
     const files = [];
     const walk = (dir) => {
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
             const full = join(dir, entry.name);
             if (entry.isDirectory()) {
                 if (entry.name !== "node_modules") walk(full);
-            } else if (SOURCE_FILE.test(entry.name) && !SKIPPED_FILE.test(entry.name)) {
+            } else if (isSource(entry.name)) {
                 const file = toPosix(relative(root, full));
                 if (!isExceptedPath(file, paths)) files.push(file);
             }
         }
     };
-    for (const source of SOURCE_ROOTS) walk(join(root, source));
+    for (const source of roots) walk(join(root, source));
     return files.sort();
 };
 
@@ -87,9 +106,12 @@ export const runGate = (root) => {
     const index = keyIndex(locales[0]);
     const needsTranslation = makeNeedsTranslation(exceptions.terms);
     const hardcoded = [];
-    const files = listSources(root, exceptions.paths);
+    const scripts = listSources(root, exceptions.paths);
+    const rust = listSources(root, exceptions.paths, RUST_SOURCE_ROOTS, (name) => RUST_SOURCE_FILE.test(name));
+    const files = [...scripts, ...rust];
     for (const file of files) {
-        const result = scanSource(file, readFileSync(join(root, file), "utf8"), { index, needsTranslation });
+        const scan = RUST_SOURCE_FILE.test(file) ? scanRustSource : scanSource;
+        const result = scan(file, readFileSync(join(root, file), "utf8"), { index, needsTranslation });
         errors.push(
             ...result.errors,
             ...result.keys.map((item) => ({ ...item, message: `translation key ${item.message}` })),
@@ -191,11 +213,16 @@ const main = () => {
 
     for (const item of errors) annotate("error", item);
     for (const item of added) {
+        const rust = item.kind.startsWith("rust-");
+        const kind =
+            item.kind === "jsx-text" || item.kind === "rust-text"
+                ? "text"
+                : item.kind.replace(/^rust-/, "").replace(":", " ");
         annotate("error", {
             ...item,
             message:
-                `hard-coded ${item.kind === "jsx-text" ? "text" : item.kind.replace(":", " ")} "${item.text}": ` +
-                "move it to locales/en.yml and locales/ja.yml and use t(), or mark it // i18n-exempt: <reason>",
+                `hard-coded ${kind} "${item.text}": ` +
+                `move it to locales/en.yml and locales/ja.yml and use ${rust ? "tr!()" : "t()"}, or mark it // i18n-exempt: <reason>`,
         });
     }
     for (const item of fixed) {
