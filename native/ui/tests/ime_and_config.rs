@@ -746,6 +746,60 @@ fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
     assert_eq!(config.read(keys::TTS_OUTPUT_VOLUME), 200);
 }
 
+/// The list of every core setting and the buttons that save now and read the settings again
+/// are tools for work on the app: a user's screen is without them, and keeps the line that says
+/// what was changed last or that a save failed.
+#[test]
+fn settings_screen_shows_the_developer_tools_only_when_asked() {
+    use cpui::accesskit::Role;
+
+    let said = |developer_tools: bool| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_temp_config(dir.path());
+        let font_config = FontConfig::default();
+        let font_set = font_config.to_cpui_font_set();
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+            .with_close_config_on_exit(false)
+            .with_bench_disabled()
+            .with_developer_tools(developer_tools);
+        assert_eq!(app.shows_developer_tools(), developer_tools);
+        // Tall enough for everything under the settings to be laid out.
+        let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        assert!(ctx.frame(&mut target, &mut app).drawn);
+        let _ = ctx.frame(&mut target, &mut app);
+        let nodes = ctx.accessibility().nodes;
+        let buttons: Vec<String> = nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::Button)
+            .filter_map(|(_, n)| n.label().map(str::to_owned))
+            .collect();
+        let texts: Vec<String> = nodes
+            .iter()
+            .flat_map(|(_, n)| [n.label(), n.value()])
+            .flatten()
+            .map(str::to_owned)
+            .collect();
+        config.close();
+        (buttons, texts)
+    };
+    let has = |texts: &[String], needle: &str| texts.iter().any(|text| text.contains(needle));
+
+    let (buttons, texts) = said(false);
+    assert!(!buttons.iter().any(|name| name == "今すぐ保存" || name == "コアから再読み込み" || name == "選択"), "{buttons:?}");
+    assert!(!has(&texts, "コア設定一覧"));
+    assert!(!has(&texts, "AUTH_KEYS ="), "no saved value is listed");
+    assert!(has(&texts, "設定を読み込みました"), "the status line stays");
+
+    let (buttons, texts) = said(true);
+    for name in ["今すぐ保存", "コアから再読み込み", "選択"] {
+        assert!(buttons.iter().any(|button| button == name), "{name} in {buttons:?}");
+    }
+    assert!(has(&texts, "コア設定一覧"));
+    assert!(has(&texts, "AUTH_KEYS = <redacted>"));
+    assert!(has(&texts, "設定を読み込みました"));
+}
+
 #[test]
 fn settings_screen_moves_inline_descriptions_to_tooltips() {
     use cpui::accesskit::Role;

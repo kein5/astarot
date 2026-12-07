@@ -55,6 +55,8 @@ fn main() -> Result<(), cpui::Error> {
 
     let version = env!("CARGO_PKG_VERSION");
     let use_memory_secrets = std::env::var("ASTAROT_CPUI_MEMORY_SECRETS").as_deref() == Ok("1");
+    // The list of every core setting and the save and reload buttons, for work on the app.
+    let developer_tools = std::env::var("ASTAROT_CPUI_DEV_TOOLS").as_deref() == Ok("1");
 
     // Before the core opens the settings: it may save them again as soon as it starts.
     let opening = startup_opening(&folders.state_dir);
@@ -76,7 +78,9 @@ fn main() -> Result<(), cpui::Error> {
     platform.dialogs = Arc::new(QueuedDialogs::new());
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
     let options = open_at(options, opening);
-    let mut app = SettingsApp::new(config, platform, font_config).with_realtime(Arc::clone(&realtime));
+    let mut app = SettingsApp::new(config, platform, font_config)
+        .with_realtime(Arc::clone(&realtime))
+        .with_developer_tools(developer_tools);
     if CUSTOM_TITLE_BAR {
         app = app.with_custom_title_bar(MAIN_WINDOW_TITLE);
     }
