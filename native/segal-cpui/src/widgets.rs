@@ -1,0 +1,1400 @@
+//! Segal's look for widgets CPUI already has: tabs, the navigation sidebar, the combobox, the
+//! dialogs, the toasts and the progress bar.
+//!
+//! CPUI draws each of them from its theme alone. A function here declares CPUI's widget inside
+//! [`Ui::with_theme`], with the few tokens that widget reads set to Segal's colors and sizes, so
+//! nothing around the widget changes. Keyboard handling, focus and the accessibility roles stay
+//! CPUI's; what CPUI leaves out is added here: the role and name of a tab's page, of the sidebar
+//! and of its groups, and a progress bar for work of unknown length.
+//!
+//! Toasts are the exception. CPUI declares them after the app's interface, outside any scoped
+//! theme, so they are drawn with [`SegalTheme::to_cpui_theme`] as it is; [`toast`] sets their
+//! tone and [`place_toasts`] where they show.
+//!
+//! Every label is the caller's: nothing here shows text of its own.
+
+use std::fmt::Display;
+use std::hash::Hash;
+
+use cpui::accesskit::Role;
+use cpui::{
+    Color, Edges, FontWeight, IconName, Rect, Response, Sizing, Style, Theme, Toast, ToastPosition, Ui, Widget,
+};
+
+use crate::components::ReadoutTone;
+use crate::tokens::SegalTheme;
+
+/// Width of the settings' navigation rail in logical px at 100% UI scaling (`DESIGN.md` "Layout").
+pub const SIDEBAR_WIDTH_BASE: f32 = 208.0;
+
+/// How far CPUI keeps the tabs inside their bar, in logical px.
+const TAB_INSET: f32 = 3.0;
+/// Width of the focus ring CPUI draws outside a widget, in logical px.
+const FOCUS_RING: f32 = 3.0;
+/// Horizontal padding CPUI gives a row of a list, in logical px.
+const ITEM_PADDING: f32 = 8.0;
+/// Height of a sidebar group's name at 100% UI scaling.
+const GROUP_LABEL_HEIGHT_BASE: f32 = 24.0;
+/// Thickness of a progress bar, in logical px, as CPUI's.
+const PROGRESS_HEIGHT: f32 = 6.0;
+/// The part of an indeterminate progress bar that is lit, and the seconds it takes to cross.
+const PROGRESS_SEGMENT: f32 = 0.4;
+const PROGRESS_PERIOD: f32 = 1.6;
+/// Space CPUI keeps between a toast and the window's edges, in logical px.
+const TOAST_MARGIN: f32 = 16.0;
+/// The narrowest a toast stays readable, in logical px at 100% UI scaling.
+const TOAST_READABLE_BASE: f32 = 320.0;
+
+fn clear(color: Color) -> Color {
+    color.alpha(0.0)
+}
+
+fn scale(theme: &SegalTheme) -> f32 {
+    theme.ui_scaling_percent as f32 / 100.0
+}
+
+/// A container that assistive technology is told the role and the name of. CPUI's own containers
+/// carry neither.
+struct Region<F> {
+    style: Style,
+    body: F,
+}
+
+impl<F: FnOnce(&mut Ui<'_>)> Widget for Region<F> {
+    fn show(self, ui: &mut Ui<'_>) -> Response {
+        ui.container(self.style).children_with_response(self.body).1
+    }
+}
+
+fn region<R>(ui: &mut Ui<'_>, style: Style, role: Role, label: &str, body: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    let mut result = None;
+    let body = |ui: &mut Ui<'_>| result = Some(body(ui));
+    ui.add(Region { style, body }).aria_role(role).aria_label(label);
+    result.expect("a region declares its content")
+}
+
+/// The theme CPUI's tab bar is drawn with: no fill under the tabs, the selected one raised as the
+/// chosen item of the kit's toggle group is (`packages/segal/src/Toggle.css.ts`), and tabs as
+/// high as a compact control.
+fn tabs_theme(base: &Theme, theme: &SegalTheme) -> Theme {
+    let p = theme.palette;
+    Theme {
+        muted: clear(p.surface),
+        surface: p.surface_elevated,
+        shadow: clear(p.shadow),
+        foreground: p.text,
+        muted_foreground: p.secondary_text,
+        radius_sm: (theme.radii.control - 2.0).max(0.0),
+        control_height: base.control_height_sm + 2.0 * TAB_INSET,
+        ..*base
+    }
+}
+
+/// A tab bar choosing one of `tabs`, named `label` for assistive technology.
+///
+/// One hairline surrounds the tabs and the selected one is raised. Tab reaches the bar once;
+/// Left and Right change the tab, and Home and End go to the first and the last. Declare the
+/// selected tab's page after it, in [`tab_panel`].
+///
+/// The bar is as wide as its tabs and takes one row of its container. Where the tabs do not fit
+/// the container, they scroll sideways in that row, so no tab is dropped and the container is
+/// not pushed wider.
+pub fn tabs<V: PartialEq + Clone, T: Display>(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    label: &str,
+    value: &mut V,
+    tabs: &[(V, T)],
+) -> Response {
+    let scoped = tabs_theme(&ui.theme(), theme);
+    // CPUI's tabs never narrow, and a plain row of them would widen what holds it. A scroll area
+    // does not grow with what is in it. It also cuts off what is outside it, the focus ring
+    // included, so it has a ring's width of room inside and starts as far before the row: the
+    // tabs start where the row does, and the ring stays in sight.
+    ui.row().w_fill().h(scoped.control_height).children(|ui| {
+        ui.scroll()
+            .flex_row()
+            .w_fill()
+            .p(FOCUS_RING)
+            .offset(-FOCUS_RING, -FOCUS_RING)
+            .children(|ui| {
+                ui.row()
+                    .border(1.0, theme.palette.border)
+                    .rounded(theme.radii.control)
+                    .children(|ui| ui.with_theme(scoped, |ui| ui.tabs(value, tabs).aria_label(label).response()))
+            })
+    })
+}
+
+/// The page of the selected tab: a column as wide as its container, which assistive technology
+/// reads as the tab panel named `label`, the tab's own words.
+pub fn tab_panel<R>(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, body: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    let style = Style::column().w_fill().gap(theme.spacing.small);
+    region(ui, style, Role::TabPanel, label, body)
+}
+
+/// The width of the settings' navigation rail at the theme's UI scaling.
+pub fn sidebar_width(theme: &SegalTheme) -> f32 {
+    (SIDEBAR_WIDTH_BASE * scale(theme)).round()
+}
+
+/// The theme CPUI's sidebar items are drawn with: rows as high as a control, the control radius,
+/// and the selection's fill, which CPUI also shows at half strength under the pointer.
+fn sidebar_theme(base: &Theme, theme: &SegalTheme) -> Theme {
+    let p = theme.palette;
+    Theme {
+        muted: p.selected,
+        foreground: p.text,
+        muted_foreground: p.secondary_text,
+        radius_sm: theme.radii.control,
+        row_height: base.control_height,
+        ..*base
+    }
+}
+
+/// A navigation rail `width` wide and as tall as its container, on the rail's ground, named
+/// `label` for assistive technology. What does not fit scrolls.
+///
+/// Declare [`sidebar_group`]s and [`sidebar_item`]s in it. [`sidebar_width`] is the width
+/// `DESIGN.md` gives the settings' rail.
+pub fn sidebar<R>(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    label: &str,
+    width: f32,
+    body: impl FnOnce(&mut Ui<'_>) -> R,
+) -> R {
+    let style = Style::column().w(width.max(0.0)).h_fill().bg(theme.palette.rail);
+    region(ui, style, Role::Navigation, label, |ui| {
+        ui.scroll()
+            .fill()
+            .p(theme.spacing.small)
+            .gap(theme.spacing.small + theme.spacing.xsmall)
+            .children(body)
+    })
+}
+
+/// A group of sidebar items under its name, which is quieter than the items. Assistive
+/// technology reads the group by that name.
+pub fn sidebar_group<R>(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, body: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    let style = Style::column().w_fill().gap(theme.spacing.xsmall);
+    region(ui, style, Role::Group, label, |ui| {
+        ui.row()
+            .w_fill()
+            .min_h((GROUP_LABEL_HEIGHT_BASE * scale(theme)).round())
+            .px(ITEM_PADDING)
+            .items_center()
+            .children(|ui| {
+                ui.text(label)
+                    .text_size(theme.typography.description)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.palette.secondary_text)
+                    .truncate();
+            });
+        body(ui)
+    })
+}
+
+/// One page of a navigation rail: a row that sets `current` to `value` on a click, or on Space
+/// or Enter while it has the keyboard, and carries the selection's fill while they are equal.
+///
+/// The name stays on one line and ends in an ellipsis where the rail is too narrow for it.
+pub fn sidebar_item<V: PartialEq>(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    current: &mut V,
+    value: V,
+    label: &str,
+    icon: Option<IconName>,
+) -> Response {
+    let scoped = sidebar_theme(&ui.theme(), theme);
+    ui.with_theme(scoped, |ui| {
+        let item = ui.sidebar_item(current, value, label);
+        match icon {
+            Some(icon) => item.icon(icon).response(),
+            None => item.response(),
+        }
+    })
+}
+
+/// The theme CPUI's combobox is drawn with: the field's border lightens under the pointer, as the
+/// kit's field does, and the row the keys or the pointer are on takes the lists' hover ground.
+fn combobox_theme(base: &Theme, theme: &SegalTheme) -> Theme {
+    let p = theme.palette;
+    Theme {
+        surface: p.surface,
+        border: p.field_border,
+        border_strong: p.description_text,
+        muted: p.secondary_hover,
+        foreground: p.text,
+        muted_foreground: p.description_text,
+        ..*base
+    }
+}
+
+/// A choice among many that is found by name: a field as wide as its container that lists
+/// `options` under it and filters them by what is typed. `label` names it for assistive
+/// technology, and `placeholder` shows while nothing is chosen.
+///
+/// Up and Down open the list and move through it, Enter chooses, and Escape closes the list and
+/// puts the chosen option back in the field. On Escape CPUI's text field also gives the keyboard
+/// up, so the next Tab starts from the top of the window.
+pub fn combobox<V: PartialEq + Clone, T: Display>(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    label: &str,
+    placeholder: &str,
+    value: &mut V,
+    options: &[(V, T)],
+) -> Response {
+    let scoped = combobox_theme(&ui.theme(), theme);
+    ui.with_theme(scoped, |ui| {
+        // CPUI describes the text in the field as the combobox and gives it no name: a name set
+        // here goes to the field around it, which would be read as an image. As a group, the
+        // field names the combobox in it.
+        let field = ui.combobox(value, options).placeholder(placeholder).w_fill();
+        field.aria_role(Role::Group).aria_label(label).response()
+    })
+}
+
+/// The theme a dialog's panel is drawn with: the dialogs' ground and edge, the dialog radius, no
+/// shadow, and a title of the title size (`packages/segal/src/Dialog.css.ts`).
+fn dialog_theme(base: &Theme, theme: &SegalTheme) -> Theme {
+    let p = theme.palette;
+    // CPUI sets a panel's title half way between body text and a heading.
+    let title = theme.typography.title - theme.typography.body;
+    Theme {
+        surface: p.dialog,
+        border: p.dialog_border,
+        shadow: clear(p.shadow),
+        scrim: p.scrim,
+        foreground: p.text,
+        muted_foreground: p.description_text,
+        radius_lg: theme.radii.dialog,
+        font_size_heading: base.font_size + 2.0 * title,
+        ..*base
+    }
+}
+
+/// A modal dialog over the window, shown while the dialog `key` is open
+/// ([`Ui::open_dialog`], [`Ui::close_dialog`]). `title` heads it and names it for assistive
+/// technology. Returns what `body` returns, or `None` while closed.
+///
+/// The keyboard stays inside while it is open. Escape or a press on the dimmed window closes it,
+/// and the focus goes back to the widget that had it. CPUI does not move the focus into the
+/// dialog by itself: give its first control to [`focus_when_shown`].
+pub fn dialog<R>(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    key: impl Hash,
+    title: &str,
+    body: impl FnOnce(&mut Ui<'_>) -> R,
+) -> Option<R> {
+    let outer = ui.theme();
+    let scoped = dialog_theme(&outer, theme);
+    // The panel is the dialog's; what stands in it keeps the look it has anywhere else.
+    ui.with_theme(scoped, |ui| ui.dialog(key).title(title).children(|ui| ui.with_theme(outer, body)))
+}
+
+/// The words of a [`confirm_dialog`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConfirmDialog<'a> {
+    pub title: &'a str,
+    pub description: Option<&'a str>,
+    pub cancel: &'a str,
+    pub confirm: &'a str,
+    /// The action cannot be undone: the confirming button takes the danger color, and the
+    /// cancelling one the focus.
+    pub destructive: bool,
+}
+
+/// A modal question with two buttons, shown while the dialog `key` is open. Returns whether it
+/// was confirmed this frame, which also closes it.
+///
+/// The confirming button has the focus when it opens, or the cancelling one when the action is
+/// [destructive](ConfirmDialog::destructive). Escape cancels; a press outside does nothing.
+pub fn confirm_dialog(ui: &mut Ui<'_>, theme: &SegalTheme, key: impl Hash, dialog: ConfirmDialog<'_>) -> bool {
+    let scoped = dialog_theme(&ui.theme(), theme);
+    ui.with_theme(scoped, |ui| {
+        let mut alert = ui.alert_dialog(key, dialog.title).cancel(dialog.cancel).confirm(dialog.confirm);
+        if let Some(description) = dialog.description {
+            alert = alert.description(description);
+        }
+        if dialog.destructive {
+            alert = alert.danger();
+        }
+        alert.confirmed()
+    })
+}
+
+/// Gives the widget of `response` the keyboard in the frame it first appears, as the first
+/// control of a [`dialog`] takes it when the dialog opens.
+pub fn focus_when_shown(ui: &mut Ui<'_>, response: &Response) {
+    let rect = response.rect();
+    if rect.w <= 0.0 && rect.h <= 0.0 {
+        ui.focus(response);
+    }
+}
+
+/// What a [`toast`] tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastTone {
+    /// Something to know: no mark.
+    Info,
+    /// Something worked: a check in the accent color.
+    Success,
+    /// Something needs care.
+    Warning,
+    /// Something failed. Screen readers announce it at once.
+    Failed,
+}
+
+/// A notice shown for a few seconds where [`place_toasts`] put the notices. Its words are its
+/// name for assistive technology, which announces it as a status.
+///
+/// Returns CPUI's toast to set up further (a second line, an action, a key, how long it stays);
+/// it is shown when dropped. Call once per event.
+pub fn toast<'u, 'a>(ui: &'u mut Ui<'a>, tone: ToastTone, text: impl Display) -> Toast<'u, 'a> {
+    let toast = ui.toast(text);
+    match tone {
+        ToastTone::Info => toast,
+        ToastTone::Success => toast.primary().icon(IconName::Success),
+        ToastTone::Warning => toast.warning(),
+        ToastTone::Failed => toast.danger(),
+    }
+}
+
+/// Where the notices show (`DESIGN.md` "Layout": notices do not cover controls).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastPlacement {
+    /// On the main page: at the top of the conversation, under the bars and beside the rail.
+    Conversation,
+    /// In the settings: at the bottom of the content column, beside the rail.
+    Settings,
+}
+
+/// Puts the notices where `placement` has them, clear of a rail `rail_width` wide on the left
+/// and of bars `bars_height` high at the top, in logical px. Call it every frame.
+///
+/// A window too narrow for a readable notice beside the rail lets the notice slide over the rail.
+pub fn place_toasts(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    placement: ToastPlacement,
+    rail_width: f32,
+    bars_height: f32,
+) {
+    let (window, _) = ui.window_size();
+    let readable = TOAST_READABLE_BASE * scale(theme) + 2.0 * TOAST_MARGIN;
+    let left = rail_width.min(window - readable).max(0.0);
+    ui.set_toast_position(match placement {
+        ToastPlacement::Conversation => ToastPosition::TopLeft,
+        ToastPlacement::Settings => ToastPosition::BottomLeft,
+    });
+    ui.set_toast_insets(Edges {
+        left,
+        top: bars_height.max(0.0),
+        ..Edges::default()
+    });
+}
+
+/// The theme CPUI's progress bar is drawn with: the bars' groove, and the value in the tone's
+/// color.
+fn progress_theme(base: &Theme, theme: &SegalTheme, tone: ReadoutTone) -> Theme {
+    Theme {
+        muted: theme.palette.track,
+        accent: progress_fill(theme, tone),
+        ..*base
+    }
+}
+
+fn progress_fill(theme: &SegalTheme, tone: ReadoutTone) -> Color {
+    let p = theme.palette;
+    match tone {
+        ReadoutTone::Info | ReadoutTone::Active => p.primary,
+        ReadoutTone::Warning => p.state_warning,
+        ReadoutTone::Failed => p.state_failed,
+    }
+}
+
+/// A progress bar as wide as its container, named `label` for assistive technology.
+///
+/// `fraction` is how far the work is, from 0 to 1. `None` is work of unknown length: a lit part
+/// crosses the bar, and stands still in its middle under reduced motion. The tone only repeats
+/// what the words beside the bar say.
+pub fn progress(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    tone: ReadoutTone,
+    label: &str,
+    fraction: Option<f64>,
+) -> Response {
+    let Some(fraction) = fraction else {
+        return indeterminate_progress(ui, theme, tone, label);
+    };
+    let scoped = progress_theme(&ui.theme(), theme, tone);
+    ui.with_theme(scoped, |ui| ui.progress(fraction).aria_label(label).response())
+}
+
+fn indeterminate_progress(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, label: &str) -> Response {
+    let (track, fill) = (theme.palette.track, progress_fill(theme, tone));
+    let still = theme.motion.reduced || ui.theme().motion <= 0.0;
+    // Where the lit part starts, from just outside the left end to just outside the right one.
+    let start = if still {
+        (1.0 - PROGRESS_SEGMENT) / 2.0
+    } else {
+        let turn = ui.elapsed().as_secs_f32() / PROGRESS_PERIOD;
+        ui.request_repaint();
+        turn.fract() * (1.0 + PROGRESS_SEGMENT) - PROGRESS_SEGMENT
+    };
+    ui.canvas(Sizing::FILL, PROGRESS_HEIGHT)
+        .aria_role(Role::ProgressIndicator)
+        .aria_label(label)
+        .paint(|painter| {
+            let (w, h) = painter.size();
+            painter.rounded(Rect::new(0.0, 0.0, w, h), h / 2.0, track);
+            let (left, right) = ((start * w).max(0.0), ((start + PROGRESS_SEGMENT) * w).min(w));
+            if right - left >= h {
+                painter.rounded(Rect::new(left, 0.0, right - left, h), h / 2.0, fill);
+            }
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use cpui::accesskit::{AriaCurrent, Live, Node, NodeId};
+    use cpui::{App, Context, Key, Offscreen};
+
+    use super::*;
+    use crate::themes::{CUSTOM_PRESET, PRESETS, ThemeColors};
+    use crate::tokens::{SegalPalette, contrast_ratio};
+
+    const PAGES: [(u8, &str); 2] = [(0, "一行"), (1, "複数行")];
+    const LONG_PAGES: [(u8, &str); 3] =
+        [(0, "一行の字幕オーバーレイの設定"), (1, "複数行の字幕オーバーレイの設定"), (2, "位置と回転")];
+    const ENGINES: [(&str, &str); 4] = [
+        ("a", "Alpha"),
+        ("b", "Bravo"),
+        ("c", "Charlie"),
+        ("d", "お使いのPCで動かす翻訳エンジン（とても長い名前のモデル）"),
+    ];
+    const NAV: [&str; 3] = ["翻訳", "音声認識", "詳細設定"];
+    const LONG_NAV: [&str; 3] =
+        ["翻訳と言語の組み合わせの設定", "音声認識（ASR）のモデルとサーバー", "テキスト読み上げ（TTS）の詳細設定"];
+
+    const OPEN: &str = "開く";
+    const REMOVE: &str = "削除";
+    const NOTIFY: &str = "通知";
+    const REVIEW_TITLE: &str = "取得内容の確認";
+    const FETCH: &str = "取得";
+    const CLOSE: &str = "閉じる";
+    const CANCEL: &str = "キャンセル";
+    const CONFIRM: &str = "削除する";
+    const NOTICE: &str = "保存しました";
+    const NAV_LABEL: &str = "設定のページ";
+    const TABS_LABEL: &str = "字幕の種類";
+    const ENGINE_LABEL: &str = "翻訳エンジン";
+    const DOWNLOAD_LABEL: &str = "モデルの取得";
+    const START_LABEL: &str = "サーバーの起動";
+
+    /// The six widgets side by side: a rail on the left and a page of the rest.
+    struct Gallery {
+        theme: SegalTheme,
+        rail: f32,
+        /// Long Japanese labels in place of the short ones.
+        long: bool,
+        page: u8,
+        nav: u8,
+        engine: &'static str,
+        notice: ToastTone,
+        /// Where the notices show, and how high the bars above them are.
+        placement: (ToastPlacement, f32),
+        confirmed: u32,
+        /// The surface of the theme the dialog's content was declared with.
+        inner_surface: Option<Color>,
+    }
+
+    impl Gallery {
+        fn pages(&self) -> &'static [(u8, &'static str)] {
+            if self.long { &LONG_PAGES } else { &PAGES }
+        }
+
+        fn nav(&self) -> [&'static str; 3] {
+            if self.long { LONG_NAV } else { NAV }
+        }
+    }
+
+    impl App for Gallery {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let theme = self.theme;
+            let (pages, nav) = (self.pages(), self.nav());
+            place_toasts(ui, &theme, self.placement.0, self.rail, self.placement.1);
+            ui.row().fill().bg(theme.palette.canvas).children(|ui| {
+                sidebar(ui, &theme, NAV_LABEL, self.rail, |ui| {
+                    sidebar_group(ui, &theme, "会話の基本", |ui| {
+                        sidebar_item(ui, &theme, &mut self.nav, 0, nav[0], Some(IconName::Settings));
+                        sidebar_item(ui, &theme, &mut self.nav, 1, nav[1], None);
+                    });
+                    sidebar_group(ui, &theme, "アプリ", |ui| {
+                        sidebar_item(ui, &theme, &mut self.nav, 2, nav[2], None);
+                    });
+                });
+                ui.column().fill().p(16.0).gap(12.0).children(|ui| {
+                    tabs(ui, &theme, TABS_LABEL, &mut self.page, pages);
+                    tab_panel(ui, &theme, pages[self.page as usize].1, |ui| {
+                        combobox(ui, &theme, ENGINE_LABEL, "エンジンを選択", &mut self.engine, &ENGINES);
+                        progress(ui, &theme, ReadoutTone::Active, DOWNLOAD_LABEL, Some(0.4));
+                        progress(ui, &theme, ReadoutTone::Warning, START_LABEL, None);
+                        if ui.button(OPEN).clicked() {
+                            ui.open_dialog("review");
+                        }
+                        if ui.button(REMOVE).clicked() {
+                            ui.open_dialog("remove");
+                        }
+                        if ui.button(NOTIFY).clicked() {
+                            toast(ui, self.notice, NOTICE).description("設定を書き込みました");
+                        }
+                    });
+                    dialog(ui, &theme, "review", REVIEW_TITLE, |ui| {
+                        self.inner_surface = Some(ui.theme().surface);
+                        let first = ui.button(FETCH).response();
+                        focus_when_shown(ui, &first);
+                        if ui.button(CLOSE).clicked() {
+                            ui.close_dialog("review");
+                        }
+                    });
+                    let words = ConfirmDialog {
+                        title: "モデルを削除しますか",
+                        description: Some("元に戻せません"),
+                        cancel: CANCEL,
+                        confirm: CONFIRM,
+                        destructive: true,
+                    };
+                    self.confirmed += u32::from(confirm_dialog(ui, &theme, "remove", words));
+                });
+            });
+        }
+    }
+
+    struct Stage {
+        ctx: Context,
+        target: Offscreen,
+        app: Gallery,
+        start: Instant,
+        ms: u64,
+    }
+
+    impl Stage {
+        /// The gallery in the default theme, without motion, in a window wide enough for all of it.
+        fn new() -> Self {
+            Self::with(SegalTheme::dark_studio().with_reduced_motion(true), 900.0, 600.0, false)
+        }
+
+        fn with(theme: SegalTheme, width: f32, height: f32, long: bool) -> Self {
+            let app = Gallery {
+                theme,
+                rail: sidebar_width(&theme).min((width * 0.4).round()),
+                long,
+                page: 0,
+                nav: 0,
+                engine: "",
+                notice: ToastTone::Success,
+                placement: (ToastPlacement::Settings, 0.0),
+                confirmed: 0,
+                inner_surface: None,
+            };
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut stage = Self {
+                ctx,
+                target: Offscreen::new(width, height, 1.0).expect("offscreen"),
+                app,
+                start: Instant::now(),
+                ms: 0,
+            };
+            stage.frames(3);
+            stage
+        }
+
+        /// Draws `count` frames, 16 ms apart.
+        fn frames(&mut self, count: u32) {
+            for _ in 0..count {
+                self.ms += 16;
+                self.ctx.input.time = Some(self.start + Duration::from_millis(self.ms));
+                let _ = self.ctx.frame(&mut self.target, &mut self.app);
+            }
+        }
+
+        fn key(&mut self, key: Key) {
+            self.ctx.input.keys.push(key);
+            self.frames(2);
+        }
+
+        fn shift_tab(&mut self) {
+            self.ctx.input.shift = true;
+            self.ctx.input.keys.push(Key::Tab);
+            self.frames(1);
+            self.ctx.input.shift = false;
+            self.frames(1);
+        }
+
+        fn type_text(&mut self, text: &str) {
+            self.ctx.input.text.push_str(text);
+            self.frames(2);
+        }
+
+        /// Presses and releases at a point, then takes the pointer away.
+        fn click_at(&mut self, x: f32, y: f32) {
+            self.ctx.input.pointer = Some((x, y));
+            self.frames(1);
+            (self.ctx.input.pressed, self.ctx.input.down) = (true, true);
+            self.frames(1);
+            (self.ctx.input.released, self.ctx.input.down) = (true, false);
+            self.frames(1);
+            self.ctx.input.pointer = None;
+            self.frames(2);
+        }
+
+        fn click(&mut self, role: Role, label: &str) {
+            let r = self.rect(role, label);
+            self.click_at(r.x + r.w / 2.0, r.y + r.h / 2.0);
+        }
+
+        fn nodes(&self) -> Vec<(NodeId, Node)> {
+            self.ctx.accessibility().nodes
+        }
+
+        fn find(&self, role: Role, label: &str) -> Option<Node> {
+            self.nodes().into_iter().find(|(_, n)| n.role() == role && n.label() == Some(label)).map(|(_, n)| n)
+        }
+
+        fn node(&self, role: Role, label: &str) -> Node {
+            self.find(role, label).unwrap_or_else(|| panic!("no {role:?} named {label}"))
+        }
+
+        fn first(&self, role: Role) -> Option<Node> {
+            self.nodes().into_iter().find(|(_, n)| n.role() == role).map(|(_, n)| n)
+        }
+
+        fn rect(&self, role: Role, label: &str) -> Rect {
+            rect_of(&self.node(role, label))
+        }
+
+        /// The role and the name of the widget that has the keyboard.
+        fn focused(&self) -> Option<(Role, String)> {
+            let tree = self.ctx.accessibility();
+            let focus = tree.focus;
+            let node = tree.nodes.into_iter().find(|(id, n)| *id == focus && n.role() != Role::Window)?.1;
+            Some((node.role(), node.label().unwrap_or_default().to_owned()))
+        }
+
+        fn is_focused(&self, role: Role, label: &str) -> bool {
+            self.focused().is_some_and(|(r, l)| r == role && l == label)
+        }
+
+        /// Presses Tab until the widget has the keyboard.
+        fn tab_to(&mut self, role: Role, label: &str) {
+            for _ in 0..24 {
+                if self.is_focused(role, label) {
+                    return;
+                }
+                self.key(Key::Tab);
+            }
+            panic!("Tab never reached {role:?} {label}: {:?}", self.focused());
+        }
+
+        fn pixel(&self, x: f32, y: f32) -> u32 {
+            let shot = self.target.snapshot();
+            shot.pixels[(y.floor() as u32 * shot.width + x.floor() as u32) as usize] & 0x00ff_ffff
+        }
+
+        fn shot(&self) -> Vec<u32> {
+            self.target.snapshot().pixels.clone()
+        }
+
+        fn palette(&self) -> SegalPalette {
+            self.app.theme.palette
+        }
+    }
+
+    fn rect_of(node: &Node) -> Rect {
+        let b = node.bounds().expect("bounds");
+        Rect::new(b.x0 as f32, b.y0 as f32, (b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32)
+    }
+
+    fn rgb(color: Color) -> u32 {
+        let channel = |v: f32| (v * 255.0).round() as u32;
+        (channel(color.r) << 16) | (channel(color.g) << 8) | channel(color.b)
+    }
+
+    /// `over`, as translucent as it is, on the opaque `under`.
+    fn on(under: Color, over: Color) -> Color {
+        let blend = |u: f32, o: f32| u + (o - u) * over.a;
+        Color { r: blend(under.r, over.r), g: blend(under.g, over.g), b: blend(under.b, over.b), a: 1.0 }
+    }
+
+    /// Whether two pixels differ by at most `by` on every channel: a blended color is rounded.
+    fn close(a: u32, b: u32, by: u32) -> bool {
+        [16, 8, 0].into_iter().all(|shift| ((a >> shift) & 0xff).abs_diff((b >> shift) & 0xff) <= by)
+    }
+
+    #[track_caller]
+    fn assert_pixel(stage: &Stage, (x, y): (f32, f32), expected: Color, what: &str) {
+        let got = stage.pixel(x, y);
+        assert!(close(got, rgb(expected), 2), "{what} at ({x}, {y}): {got:06x}, expected {:06x}", rgb(expected));
+    }
+
+    /// The middle of the left edge of `r`, `inside` px in.
+    fn left_of(r: Rect, inside: f32) -> (f32, f32) {
+        (r.x + inside, r.y + r.h / 2.0)
+    }
+
+    /// The user's own colors that leave the least contrast for a widget, of the pairs the themes'
+    /// tests sweep, and one more.
+    const OWN_COLORS: [(u32, u32); 5] =
+        [(0x00ff00, 0xff00ff), (0x3b51d3, 0xff0000), (0xb4065f, 0x000000), (0xff00ff, 0x00ff00), (0x10272b, 0xff8800)];
+
+    /// Every preset and a theme of the user's own colors, without motion.
+    fn themes() -> impl Iterator<Item = (&'static str, SegalTheme)> {
+        let (base, accent) = OWN_COLORS[4];
+        let own = (CUSTOM_PRESET, ThemeColors::from_rgb(base, accent));
+        let named = PRESETS.iter().map(|preset| (preset.id, preset.colors));
+        named.chain([own]).map(|(name, colors)| (name, SegalTheme::from_colors(colors).with_reduced_motion(true)))
+    }
+
+    #[test]
+    fn every_widget_has_its_role_and_its_name() {
+        let mut stage = Stage::new();
+        let navigation = stage.node(Role::Navigation, NAV_LABEL);
+        assert_eq!(navigation.children().len(), 2, "two groups");
+        let group = stage.node(Role::Group, "会話の基本");
+        assert_eq!(group.children().len(), 3, "its name and two pages");
+        let current = stage.node(Role::Link, NAV[0]);
+        assert_eq!(current.aria_current(), Some(AriaCurrent::Page));
+        assert_eq!(stage.node(Role::Link, NAV[1]).aria_current(), None);
+
+        let list = stage.node(Role::TabList, TABS_LABEL);
+        assert_eq!(list.children().len(), 2);
+        assert_eq!(stage.node(Role::Tab, PAGES[0].1).is_selected(), Some(true));
+        assert_eq!(stage.node(Role::Tab, PAGES[1].1).is_selected(), Some(false));
+        // The page is named by its tab, and holds what was declared in it.
+        let panel = stage.node(Role::TabPanel, PAGES[0].1);
+        assert_eq!(panel.children().len(), 6);
+
+        // CPUI names no combobox: the field around it carries the name.
+        let field = stage.node(Role::Group, ENGINE_LABEL);
+        assert_eq!(field.children().len(), 1);
+        let combobox = stage.first(Role::ComboBox).expect("combobox");
+        assert_eq!(combobox.is_expanded(), Some(false));
+
+        let download = stage.node(Role::ProgressIndicator, DOWNLOAD_LABEL);
+        assert_eq!((download.numeric_value(), download.min_numeric_value(), download.max_numeric_value()), (Some(0.4), Some(0.0), Some(1.0)));
+        // Work of unknown length has no value.
+        assert_eq!(stage.node(Role::ProgressIndicator, START_LABEL).numeric_value(), None);
+
+        stage.click(Role::Button, OPEN);
+        let dialog = stage.node(Role::Dialog, REVIEW_TITLE);
+        assert!(dialog.is_modal());
+        stage.key(Key::Escape);
+        assert!(stage.first(Role::Dialog).is_none());
+
+        stage.click(Role::Button, NOTIFY);
+        let notice = stage.node(Role::Status, NOTICE);
+        assert_eq!(notice.live(), Some(Live::Polite));
+        assert_eq!(notice.description(), Some("設定を書き込みました"));
+    }
+
+    #[test]
+    fn a_notice_of_a_failure_is_announced_at_once() {
+        let mut stage = Stage::new();
+        stage.app.notice = ToastTone::Failed;
+        stage.click(Role::Button, NOTIFY);
+        assert_eq!(stage.node(Role::Status, NOTICE).live(), Some(Live::Assertive));
+    }
+
+    #[test]
+    fn tabs_are_one_hairline_with_the_selected_tab_raised() {
+        for (name, theme) in themes() {
+            let mut stage = Stage::with(theme, 900.0, 600.0, false);
+            let p = stage.palette();
+            let bar = stage.rect(Role::TabList, TABS_LABEL);
+            assert_eq!(bar.h, 38.0, "{name}: 32 px tabs, 2 px around them and the hairline");
+            assert_pixel(&stage, left_of(bar, 0.0), p.border, &format!("{name}: the hairline"));
+            assert_pixel(&stage, (bar.x + bar.w / 2.0, bar.y), p.border, &format!("{name}: the hairline on top"));
+            let (first, second) = (stage.rect(Role::Tab, PAGES[0].1), stage.rect(Role::Tab, PAGES[1].1));
+            assert_eq!((first.h, first.y - bar.y), (32.0, 3.0), "{name}");
+            assert_pixel(&stage, left_of(first, 3.0), p.surface_elevated, &format!("{name}: the selected tab"));
+            assert_pixel(&stage, left_of(second, 3.0), p.canvas, &format!("{name}: a tab at rest has no fill"));
+            assert_pixel(&stage, left_of(bar, 1.5), p.canvas, &format!("{name}: no fill under the tabs"));
+
+            stage.tab_to(Role::TabList, TABS_LABEL);
+            stage.key(Key::Right);
+            assert_eq!(stage.app.page, 1, "{name}");
+            assert_pixel(&stage, left_of(second, 3.0), p.surface_elevated, &format!("{name}: the mark follows"));
+            assert_pixel(&stage, left_of(first, 3.0), p.canvas, &format!("{name}: and leaves the first tab"));
+        }
+    }
+
+    #[test]
+    fn the_keyboard_moves_through_the_tabs() {
+        let mut stage = Stage::with(SegalTheme::dark_studio().with_reduced_motion(true), 900.0, 600.0, true);
+        stage.tab_to(Role::TabList, TABS_LABEL);
+        stage.key(Key::Right);
+        assert_eq!(stage.app.page, 1);
+        assert_eq!(stage.node(Role::Tab, LONG_PAGES[1].1).is_selected(), Some(true));
+        assert!(stage.find(Role::TabPanel, LONG_PAGES[1].1).is_some(), "the page is the selected tab's");
+        stage.key(Key::End);
+        assert_eq!(stage.app.page, 2);
+        stage.key(Key::Home);
+        assert_eq!(stage.app.page, 0);
+        stage.key(Key::Left);
+        assert_eq!(stage.app.page, 0, "the first tab is an end");
+        // The bar is one stop: the next Tab leaves it.
+        stage.key(Key::Tab);
+        assert_eq!(stage.focused().map(|(role, _)| role), Some(Role::ComboBox));
+        stage.shift_tab();
+        assert!(stage.is_focused(Role::TabList, TABS_LABEL));
+
+        // A press on a tab selects it too.
+        stage.click(Role::Tab, LONG_PAGES[2].1);
+        assert_eq!(stage.app.page, 2);
+    }
+
+    #[test]
+    fn tabs_too_wide_for_their_container_scroll_sideways() {
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut stage = Stage::with(theme, 480.0, 600.0, true);
+        let p = stage.palette();
+        // The page is 480 - 192 (the rail) - 2 × 16 (its padding) wide.
+        let (left, right) = (192.0 + 16.0, 480.0 - 16.0);
+        let list = stage.rect(Role::TabList, TABS_LABEL);
+        assert!(list.w > right - left, "the tabs are wider than the page: {list:?}");
+        assert_eq!((list.x, list.y, list.h), (left, 16.0, 38.0), "the tabs keep their place and their size");
+        let middle = list.y + list.h / 2.0;
+        assert_pixel(&stage, (left, middle), p.border, "the bar's hairline on the left");
+        assert_pixel(&stage, (right - 1.5, middle), p.canvas, "the tabs are cut off within the page");
+        assert_pixel(&stage, (right + 4.0, middle), p.canvas, "and nothing is drawn past it");
+        // The page under the bar keeps its width and its place.
+        let panel = stage.rect(Role::TabPanel, LONG_PAGES[0].1);
+        assert_eq!((panel.x, panel.y, panel.w), (left, 16.0 + 38.0 + 12.0, right - left));
+
+        // The keys still reach every tab, and the focus ring shows.
+        stage.tab_to(Role::TabList, TABS_LABEL);
+        let ring = stage.ctx.theme().ring;
+        assert_pixel(&stage, (left - 2.0, middle), on(p.canvas, ring), "the focus ring");
+        assert_pixel(&stage, (left + 20.0, list.y - 2.0), on(p.canvas, ring), "the focus ring above");
+        stage.key(Key::End);
+        assert_eq!(stage.app.page, 2);
+    }
+
+    #[test]
+    fn the_sidebar_is_the_rail_with_the_selected_page_filled() {
+        for (name, theme) in themes() {
+            let mut stage = Stage::with(theme, 900.0, 600.0, false);
+            let p = stage.palette();
+            let rail = stage.rect(Role::Navigation, NAV_LABEL);
+            assert_eq!((rail.x, rail.y, rail.w, rail.h), (0.0, 0.0, 208.0, 600.0), "{name}");
+            assert_pixel(&stage, (2.0, 590.0), p.rail, &format!("{name}: the rail's ground"));
+            assert_pixel(&stage, (rail.w + 2.0, 590.0), p.canvas, &format!("{name}: the page beside it"));
+            let (first, second) = (stage.rect(Role::Link, NAV[0]), stage.rect(Role::Link, NAV[1]));
+            assert_eq!((first.h, second.h), (40.0, 40.0), "{name}");
+            assert_pixel(&stage, left_of(first, 3.0), p.selected, &format!("{name}: the selected page"));
+            assert_pixel(&stage, left_of(second, 3.0), p.rail, &format!("{name}: a page at rest"));
+
+            // Under the pointer, CPUI shows the same fill at half strength.
+            stage.ctx.input.pointer = Some((second.x + second.w / 2.0, second.y + second.h / 2.0));
+            stage.frames(3);
+            assert_pixel(&stage, left_of(second, 3.0), p.rail.mix(p.selected, 0.5), &format!("{name}: under the pointer"));
+            stage.ctx.input.pointer = None;
+            stage.frames(2);
+
+            stage.click(Role::Link, NAV[1]);
+            assert_eq!(stage.app.nav, 1, "{name}");
+            assert_pixel(&stage, left_of(second, 3.0), p.selected, &format!("{name}: the page pressed"));
+            assert_pixel(&stage, left_of(first, 3.0), p.rail, &format!("{name}: the page left"));
+        }
+    }
+
+    #[test]
+    fn the_keyboard_chooses_a_page_of_the_sidebar() {
+        let mut stage = Stage::new();
+        stage.key(Key::Tab);
+        assert!(stage.is_focused(Role::Link, NAV[0]), "the rail comes first: {:?}", stage.focused());
+        stage.key(Key::Tab);
+        assert!(stage.is_focused(Role::Link, NAV[1]));
+        assert_eq!(stage.app.nav, 0, "moving the focus chooses nothing");
+        stage.key(Key::Enter);
+        assert_eq!(stage.app.nav, 1);
+        assert_eq!(stage.node(Role::Link, NAV[1]).aria_current(), Some(AriaCurrent::Page));
+        stage.key(Key::Tab);
+        stage.key(Key::Space);
+        assert_eq!(stage.app.nav, 2);
+        stage.shift_tab();
+        assert!(stage.is_focused(Role::Link, NAV[1]));
+    }
+
+    #[test]
+    fn the_combobox_is_the_field_and_lists_its_options_under_it() {
+        for (name, theme) in themes() {
+            let mut stage = Stage::with(theme, 900.0, 600.0, false);
+            let p = stage.palette();
+            let field = stage.rect(Role::Group, ENGINE_LABEL);
+            assert_eq!(field.h, 40.0, "{name}");
+            assert_pixel(&stage, left_of(field, 0.0), p.field_border, &format!("{name}: the field's border"));
+            assert_pixel(&stage, left_of(field, 4.0), p.surface, &format!("{name}: the field's fill"));
+
+            stage.tab_to(Role::ComboBox, "");
+            stage.key(Key::Down);
+            let list = rect_of(&stage.first(Role::ListBox).expect("the list"));
+            assert_eq!((list.x, list.w), (field.x, field.w), "{name}: as wide as the field");
+            assert!(list.y >= field.y + field.h, "{name}: under the field");
+            assert_pixel(&stage, left_of(list, 0.0), p.field_border, &format!("{name}: the list's edge"));
+            let (active, rest) = (stage.rect(Role::ListBoxOption, "Alpha"), stage.rect(Role::ListBoxOption, "Bravo"));
+            assert_pixel(&stage, left_of(active, 3.0), p.secondary_hover, &format!("{name}: the row the keys are on"));
+            assert_pixel(&stage, left_of(rest, 3.0), p.surface, &format!("{name}: a row at rest"));
+        }
+    }
+
+    #[test]
+    fn the_keyboard_opens_filters_chooses_and_closes_the_combobox() {
+        let mut stage = Stage::new();
+        stage.tab_to(Role::ComboBox, "");
+        let expanded = |stage: &Stage| stage.first(Role::ComboBox).and_then(|n| n.is_expanded());
+        assert_eq!(expanded(&stage), Some(false));
+        stage.key(Key::Down);
+        assert_eq!(expanded(&stage), Some(true));
+        assert_eq!(stage.first(Role::ListBox).and_then(|n| n.size_of_set()), Some(ENGINES.len()));
+        stage.key(Key::Down);
+        stage.key(Key::Enter);
+        assert_eq!(stage.app.engine, "b");
+        assert_eq!(expanded(&stage), Some(false));
+        assert_eq!(stage.first(Role::ComboBox).and_then(|n| n.value().map(str::to_owned)).as_deref(), Some("Bravo"));
+        assert_eq!(stage.node(Role::Group, ENGINE_LABEL).children().len(), 1);
+
+        // Escape closes the list and keeps the choice.
+        stage.key(Key::Down);
+        stage.key(Key::Up);
+        stage.key(Key::Escape);
+        assert_eq!(expanded(&stage), Some(false));
+        assert!(stage.first(Role::ListBox).is_none());
+        assert_eq!(stage.app.engine, "b");
+        // CPUI's text field gives the keyboard up on Escape, and nothing outside CPUI can hand it
+        // back: the next Tab starts from the top of the window. Kept here so that a CPUI that
+        // keeps the focus in the field is noticed.
+        assert_eq!(stage.focused(), None);
+        stage.key(Key::Tab);
+        assert!(stage.is_focused(Role::Link, NAV[0]), "{:?}", stage.focused());
+
+        // What is typed filters the options.
+        stage.tab_to(Role::ComboBox, "");
+        stage.type_text("ch");
+        assert_eq!(expanded(&stage), Some(true));
+        assert_eq!(stage.first(Role::ListBox).and_then(|n| n.size_of_set()), Some(1));
+        stage.key(Key::Enter);
+        assert_eq!(stage.app.engine, "c");
+        assert_eq!(expanded(&stage), Some(false));
+    }
+
+    #[test]
+    fn a_dialog_stands_on_its_own_ground_over_the_dimmed_window() {
+        for (name, theme) in themes() {
+            let mut stage = Stage::with(theme, 900.0, 600.0, false);
+            let p = stage.palette();
+            stage.click(Role::Button, OPEN);
+            let panel = stage.rect(Role::Dialog, REVIEW_TITLE);
+            assert_eq!(panel.w, 512.0, "{name}");
+            assert!(((panel.x + panel.w / 2.0) - 450.0).abs() <= 0.5, "{name}: in the middle of the window");
+            assert_pixel(&stage, left_of(panel, 0.0), p.dialog_border, &format!("{name}: the dialog's edge"));
+            assert_pixel(&stage, left_of(panel, 6.0), p.dialog, &format!("{name}: the dialog's ground"));
+            assert_pixel(&stage, (2.0, 590.0), on(p.rail, p.scrim), &format!("{name}: the rail is dimmed"));
+            assert_pixel(&stage, (880.0, 590.0), on(p.canvas, p.scrim), &format!("{name}: and so is the page"));
+            // No shadow: next to the edge, the dimmed page is as it is anywhere else.
+            let beside = (panel.x + panel.w + 2.0, panel.y + panel.h / 2.0);
+            assert_pixel(&stage, beside, on(p.canvas, p.scrim), &format!("{name}: no shadow beside it"));
+            let under = (panel.x + panel.w / 2.0, panel.y + panel.h + 3.0);
+            assert_pixel(&stage, under, on(p.canvas, p.scrim), &format!("{name}: no shadow under it"));
+            // What stands in the dialog is drawn as anywhere else.
+            assert_eq!(stage.app.inner_surface, Some(p.surface), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_dialog_keeps_the_keyboard_and_gives_it_back() {
+        let mut stage = Stage::new();
+        stage.tab_to(Role::Button, OPEN);
+        stage.key(Key::Enter);
+        assert!(stage.find(Role::Dialog, REVIEW_TITLE).is_some());
+        assert!(stage.is_focused(Role::Button, FETCH), "its first control has the keyboard: {:?}", stage.focused());
+        stage.key(Key::Tab);
+        assert!(stage.is_focused(Role::Button, CLOSE));
+        stage.key(Key::Tab);
+        assert!(stage.is_focused(Role::Button, FETCH), "Tab stays in the dialog: {:?}", stage.focused());
+        stage.shift_tab();
+        assert!(stage.is_focused(Role::Button, CLOSE), "and so does Shift+Tab: {:?}", stage.focused());
+        // Nothing behind it takes the keyboard.
+        stage.key(Key::Right);
+        assert_eq!(stage.app.page, 0);
+
+        stage.key(Key::Escape);
+        assert!(stage.first(Role::Dialog).is_none(), "Escape closes it");
+        assert!(stage.is_focused(Role::Button, OPEN), "the focus is back: {:?}", stage.focused());
+
+        // Opened again, the first control takes the keyboard again; its own button closes it.
+        stage.key(Key::Enter);
+        assert!(stage.is_focused(Role::Button, FETCH), "{:?}", stage.focused());
+        stage.key(Key::Tab);
+        stage.key(Key::Space);
+        assert!(stage.first(Role::Dialog).is_none());
+        assert!(stage.is_focused(Role::Button, OPEN), "{:?}", stage.focused());
+
+        // A press on the dimmed window closes it too.
+        stage.key(Key::Enter);
+        assert!(stage.first(Role::Dialog).is_some());
+        stage.click_at(880.0, 590.0);
+        assert!(stage.first(Role::Dialog).is_none());
+    }
+
+    #[test]
+    fn a_question_starts_on_cancel_and_answers_from_the_keyboard() {
+        let mut stage = Stage::new();
+        stage.tab_to(Role::Button, REMOVE);
+        stage.key(Key::Enter);
+        let title = "モデルを削除しますか";
+        let question = stage.node(Role::Dialog, title);
+        assert!(question.is_modal());
+        assert!(stage.is_focused(Role::Button, CANCEL), "what cannot be undone starts on cancel: {:?}", stage.focused());
+        stage.key(Key::Tab);
+        assert!(stage.is_focused(Role::Button, CONFIRM));
+        stage.key(Key::Tab);
+        assert!(stage.is_focused(Role::Button, CANCEL), "Tab stays in the question");
+
+        // A press outside does nothing, and Escape cancels.
+        stage.click_at(880.0, 590.0);
+        assert!(stage.find(Role::Dialog, title).is_some());
+        stage.key(Key::Escape);
+        assert!(stage.first(Role::Dialog).is_none());
+        assert_eq!(stage.app.confirmed, 0);
+        assert!(stage.is_focused(Role::Button, REMOVE), "the focus is back: {:?}", stage.focused());
+
+        stage.key(Key::Enter);
+        stage.key(Key::Tab);
+        assert!(stage.is_focused(Role::Button, CONFIRM));
+        stage.key(Key::Enter);
+        assert_eq!(stage.app.confirmed, 1, "confirmed once");
+        assert!(stage.first(Role::Dialog).is_none());
+        assert!(stage.is_focused(Role::Button, REMOVE), "{:?}", stage.focused());
+
+        // The question is the dialogs' ground too.
+        let p = stage.palette();
+        stage.key(Key::Enter);
+        let panel = stage.rect(Role::Dialog, title);
+        assert_pixel(&stage, left_of(panel, 6.0), p.dialog, "the question's ground");
+        assert_pixel(&stage, left_of(panel, 0.0), p.dialog_border, "the question's edge");
+    }
+
+    #[test]
+    fn a_notice_shows_beside_the_rail_and_closes_from_the_keyboard() {
+        for (name, theme) in themes() {
+            let mut stage = Stage::with(theme, 900.0, 600.0, false);
+            let p = stage.palette();
+            stage.click(Role::Button, NOTIFY);
+            let notice = stage.rect(Role::Status, NOTICE);
+            assert_eq!(notice.x, 208.0 + 16.0, "{name}: beside the rail");
+            // Its height follows the font's.
+            assert!((notice.y + notice.h - (600.0 - 16.0)).abs() < 0.01, "{name}: at the bottom of the content: {notice:?}");
+            assert_eq!(notice.w, 360.0, "{name}");
+            // CPUI draws a notice with the app's theme: the surface, the field border, the
+            // control radius.
+            assert_pixel(&stage, left_of(notice, 6.0), p.surface, &format!("{name}: the notice's ground"));
+            assert_pixel(&stage, left_of(notice, 0.0), p.field_border, &format!("{name}: the notice's edge"));
+            assert_eq!(stage.ctx.theme().radius_lg, 8.0, "{name}");
+        }
+
+        let mut stage = Stage::new();
+        stage.tab_to(Role::Button, NOTIFY);
+        stage.key(Key::Enter);
+        assert!(stage.find(Role::Status, NOTICE).is_some());
+        // The notice comes after everything else in the Tab order.
+        stage.key(Key::Tab);
+        assert_eq!(stage.focused().map(|(role, _)| role), Some(Role::Button));
+        let (_, close) = stage.focused().expect("the notice's close button");
+        assert!(![OPEN, REMOVE, NOTIFY].contains(&close.as_str()), "{close}");
+        stage.key(Key::Escape);
+        stage.frames(2);
+        assert!(stage.first(Role::Status).is_none(), "Escape closes the notice that has the keyboard");
+
+        stage.tab_to(Role::Button, NOTIFY);
+        stage.key(Key::Enter);
+        stage.key(Key::Tab);
+        stage.key(Key::Enter);
+        stage.frames(2);
+        assert!(stage.first(Role::Status).is_none(), "and so does its close button");
+    }
+
+    #[test]
+    fn a_notice_slides_over_the_rail_only_in_a_window_too_narrow_for_it() {
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        // Room for a readable notice beside the rail: it stays clear of the rail.
+        let mut stage = Stage::with(theme, 600.0, 400.0, false);
+        stage.app.rail = 200.0;
+        stage.click(Role::Button, NOTIFY);
+        let notice = stage.rect(Role::Status, NOTICE);
+        assert_eq!((notice.x, notice.w), (216.0, 360.0));
+        // Too narrow: as far over the rail as a readable notice needs, and inside the window.
+        let mut stage = Stage::with(theme, 400.0, 400.0, false);
+        stage.app.rail = 160.0;
+        stage.click(Role::Button, NOTIFY);
+        let notice = stage.rect(Role::Status, NOTICE);
+        assert_eq!((notice.x, notice.w), (64.0, 320.0));
+        // On the main page the notices are at the top, under the bars.
+        let mut stage = Stage::with(theme, 900.0, 600.0, false);
+        (stage.app.rail, stage.app.placement) = (240.0, (ToastPlacement::Conversation, 80.0));
+        stage.frames(2);
+        stage.click(Role::Button, NOTIFY);
+        let notice = stage.rect(Role::Status, NOTICE);
+        assert_eq!((notice.x, notice.y), (240.0 + 16.0, 80.0 + 16.0));
+    }
+    #[test]
+    fn progress_fills_the_groove_in_the_tones_color() {
+        for (name, theme) in themes() {
+            let stage = Stage::with(theme, 900.0, 600.0, false);
+            let p = stage.palette();
+            let bar = stage.rect(Role::ProgressIndicator, DOWNLOAD_LABEL);
+            assert_eq!(bar.h, 6.0, "{name}");
+            let at = |part: f32| (bar.x + bar.w * part, bar.y + bar.h / 2.0);
+            assert_pixel(&stage, at(0.2), p.primary, &format!("{name}: the value"));
+            assert_pixel(&stage, at(0.39), p.primary, &format!("{name}: up to the value"));
+            assert_pixel(&stage, at(0.42), p.track, &format!("{name}: the groove after it"));
+            assert_pixel(&stage, at(0.9), p.track, &format!("{name}: the groove"));
+
+            // Work of unknown length, without motion: a lit part in the middle of the groove.
+            let bar = stage.rect(Role::ProgressIndicator, START_LABEL);
+            assert_eq!(bar.h, 6.0, "{name}");
+            let at = |part: f32| (bar.x + bar.w * part, bar.y + bar.h / 2.0);
+            assert_pixel(&stage, at(0.5), p.state_warning, &format!("{name}: the lit part, in the tone's color"));
+            assert_pixel(&stage, at(0.1), p.track, &format!("{name}: the groove before it"));
+            assert_pixel(&stage, at(0.9), p.track, &format!("{name}: the groove after it"));
+        }
+    }
+
+    #[test]
+    fn keyboard_focus_shows_on_every_ground() {
+        for (name, theme) in themes() {
+            let mut stage = Stage::with(theme, 900.0, 600.0, false);
+            let p = stage.palette();
+            let ring = stage.ctx.theme().ring;
+            assert_eq!(rgb(ring), rgb(p.focus), "{name}: the ring is the focus color");
+            // CPUI draws the ring 3 px wide outside the widget.
+            let outside = |r: Rect| (r.x - 2.0, r.y + r.h / 2.0);
+
+            stage.key(Key::Tab);
+            let page = stage.rect(Role::Link, NAV[0]);
+            assert_pixel(&stage, outside(page), on(p.rail, ring), &format!("{name}: round a page of the rail"));
+            stage.tab_to(Role::TabList, TABS_LABEL);
+            assert_pixel(&stage, outside(page), p.rail, &format!("{name}: and gone from it"));
+            let bar = stage.rect(Role::TabList, TABS_LABEL);
+            assert_pixel(&stage, outside(bar), on(p.canvas, ring), &format!("{name}: round the tabs"));
+            stage.key(Key::Tab);
+            let field = stage.rect(Role::Group, ENGINE_LABEL);
+            assert_pixel(&stage, outside(field), on(p.canvas, ring), &format!("{name}: round the combobox"));
+            assert_pixel(&stage, left_of(field, 0.0), p.primary, &format!("{name}: whose border turns to the accent"));
+
+            stage.tab_to(Role::Button, OPEN);
+            stage.key(Key::Enter);
+            let first = stage.rect(Role::Button, FETCH);
+            assert_pixel(&stage, outside(first), on(p.dialog, ring), &format!("{name}: round a button in a dialog"));
+        }
+    }
+
+    #[test]
+    fn every_theme_keeps_the_widgets_readable() {
+        let own = OWN_COLORS.map(|(base, accent)| ThemeColors::from_rgb(base, accent));
+        for colors in PRESETS.iter().map(|preset| preset.colors).chain(own) {
+            let theme = SegalTheme::from_colors(colors);
+            let (p, name) = (theme.palette, format!("{} {}", colors.base_hex(), colors.accent_hex()));
+            let reaches = |a: Color, b: Color, min: f32, what: &str| {
+                assert!(contrast_ratio(a, b) >= min, "{name}: {what} {:.2}", contrast_ratio(a, b));
+            };
+            // Tabs: the selected tab's words on its fill; the others' on the grounds.
+            reaches(p.text, p.surface_elevated, 4.5, "selected tab");
+            for ground in [p.canvas, p.surface, p.rail, p.dialog] {
+                reaches(p.secondary_text, ground, 4.5, "tab at rest");
+            }
+            // Sidebar: names and icons on the rail, on the selection, and on the selection at
+            // half strength under the pointer.
+            for ground in [p.rail, p.selected, p.rail.mix(p.selected, 0.5)] {
+                reaches(p.text, ground, 4.5, "page name");
+                reaches(p.secondary_text, ground, 4.5, "page icon and group name");
+            }
+            // Combobox: the value and the placeholder in the field, the rows of the list.
+            reaches(p.text, p.surface, 4.5, "combobox value");
+            reaches(p.description_text, p.surface, 4.5, "combobox placeholder");
+            reaches(p.text, p.secondary_hover, 4.5, "combobox row under the keys");
+            reaches(p.field_border, p.surface, 3.5, "combobox border");
+            // Dialog: its title, its words and the fields in it.
+            reaches(p.text, p.dialog, 4.5, "dialog title");
+            reaches(p.description_text, p.dialog, 4.5, "dialog description");
+            reaches(p.field_border, p.dialog, 3.0, "field in a dialog");
+            // Toast: CPUI draws it on the surface.
+            reaches(p.text, p.surface, 4.5, "notice");
+            reaches(p.description_text, p.surface, 4.5, "notice's second line");
+            // Progress: the value against the groove.
+            for fill in [p.primary, p.state_warning, p.state_failed] {
+                reaches(fill, p.track, 3.0, "progress value");
+            }
+            // The focus ring, as translucent as CPUI's theme has it, on every ground a widget
+            // stands on.
+            let ring = theme.to_cpui_theme().ring;
+            for ground in [p.canvas, p.surface, p.rail, p.dialog] {
+                reaches(on(ground, ring), ground, 3.0, "focus ring");
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_overflows_or_collapses_at_any_ui_scaling_or_width() {
+        for percent in [40, 70, 100, 150, 200] {
+            for width in [320.0_f32, 480.0, 900.0] {
+                for long in [false, true] {
+                    let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+                    let mut stage = Stage::with(theme, width, 600.0, long);
+                    let at = format!("{percent}% at {width} px, long labels: {long}");
+                    let (pages, nav) = (stage.app.pages(), stage.app.nav());
+                    let check = |stage: &Stage, role: Role, label: &str| {
+                        let r = stage.rect(role, label);
+                        assert!(r.w >= 1.0 && r.h >= 1.0, "{at}: {role:?} {label} collapsed: {r:?}");
+                        assert!(r.x >= -0.5 && r.x + r.w <= width + 0.5, "{at}: {role:?} {label} leaves the window: {r:?}");
+                    };
+                    check(&stage, Role::Navigation, NAV_LABEL);
+                    let rail = stage.rect(Role::Navigation, NAV_LABEL);
+                    for name in nav {
+                        check(&stage, Role::Link, name);
+                        let page = stage.rect(Role::Link, name);
+                        assert!(page.x + page.w <= rail.x + rail.w + 0.5, "{at}: {name} leaves the rail: {page:?}");
+                        assert!(page.h >= 24.0, "{at}: {name} is too low to hit: {page:?}");
+                    }
+                    // Tabs too wide for the page scroll inside their bar: the bar is checked
+                    // in `tabs_too_wide_for_their_container_scroll_sideways`.
+                    let bar = stage.rect(Role::TabList, TABS_LABEL);
+                    assert!(bar.x >= rail.x + rail.w && bar.h >= 24.0, "{at}: the tabs: {bar:?}");
+                    for (_, name) in pages {
+                        let tab = stage.rect(Role::Tab, name);
+                        assert!(tab.w >= 1.0 && tab.h >= 24.0, "{at}: tab {name}: {tab:?}");
+                    }
+                    check(&stage, Role::TabPanel, pages[0].1);
+                    check(&stage, Role::Group, ENGINE_LABEL);
+                    check(&stage, Role::ProgressIndicator, DOWNLOAD_LABEL);
+                    check(&stage, Role::ProgressIndicator, START_LABEL);
+
+                    stage.tab_to(Role::ComboBox, "");
+                    stage.key(Key::Down);
+                    let list = rect_of(&stage.first(Role::ListBox).expect("list"));
+                    assert!(list.h >= 1.0 && list.x + list.w <= width + 0.5, "{at}: the list: {list:?}");
+                    stage.key(Key::Escape);
+
+                    stage.click(Role::Button, NOTIFY);
+                    check(&stage, Role::Status, NOTICE);
+                    stage.click(Role::Button, OPEN);
+                    check(&stage, Role::Dialog, REVIEW_TITLE);
+                    let panel = stage.rect(Role::Dialog, REVIEW_TITLE);
+                    assert!(panel.y >= -0.5 && panel.y + panel.h <= 600.5, "{at}: the dialog: {panel:?}");
+                    check(&stage, Role::Button, FETCH);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reduced_motion_stops_every_transition() {
+        // Each step is one frame after what started it, and the frames after it stay the same.
+        let settled = |stage: &mut Stage, what: &str| {
+            let first = stage.shot();
+            for frame in 0..12 {
+                stage.frames(1);
+                assert!(stage.shot() == first, "{what}: frame {frame} after it differs");
+            }
+        };
+        let still = SegalTheme::dark_studio().with_reduced_motion(true);
+        assert_eq!(still.to_cpui_theme().motion, 0.0);
+        let mut stage = Stage::with(still, 900.0, 600.0, false);
+        settled(&mut stage, "the bar of work of unknown length");
+
+        let press = |stage: &mut Stage, label: &str| {
+            let r = stage.rect(Role::Button, label);
+            stage.ctx.input.pointer = Some((r.x + 4.0, r.y + 4.0));
+            stage.frames(1);
+            (stage.ctx.input.pressed, stage.ctx.input.down) = (true, true);
+            stage.frames(1);
+            (stage.ctx.input.released, stage.ctx.input.down) = (true, false);
+            stage.frames(2);
+        };
+        press(&mut stage, OPEN);
+        assert!(stage.find(Role::Dialog, REVIEW_TITLE).is_some());
+        settled(&mut stage, "a dialog opening");
+        stage.key(Key::Escape);
+        settled(&mut stage, "a dialog closing");
+        press(&mut stage, NOTIFY);
+        assert!(stage.find(Role::Status, NOTICE).is_some());
+        settled(&mut stage, "a notice coming in");
+        stage.ctx.input.pointer = None;
+        stage.frames(2);
+        stage.tab_to(Role::TabList, TABS_LABEL);
+        stage.ctx.input.keys.push(Key::Right);
+        stage.frames(1);
+        settled(&mut stage, "the tabs' mark");
+
+        // With motion, the same steps move.
+        let moves = |stage: &mut Stage, what: &str| {
+            let first = stage.shot();
+            let moved = (0..12).any(|_| {
+                stage.frames(1);
+                stage.shot() != first
+            });
+            assert!(moved, "{what} does not move");
+        };
+        let mut stage = Stage::with(SegalTheme::dark_studio(), 900.0, 600.0, false);
+        moves(&mut stage, "the bar of work of unknown length");
+        press(&mut stage, OPEN);
+        moves(&mut stage, "a dialog opening");
+    }
+
+    /// Not a check: with `SEGAL_WIDGETS_DUMP` set, leaves pictures of the widgets to look at.
+    #[test]
+    fn dumps_the_widgets_when_asked() {
+        let Some(dir) = std::env::var_os("SEGAL_WIDGETS_DUMP") else { return };
+        let dump = |stage: &Stage, name: &str| {
+            let shot = stage.target.snapshot();
+            let mut bytes = format!("P6\n{} {}\n255\n", shot.width, shot.height).into_bytes();
+            for px in &shot.pixels {
+                bytes.extend_from_slice(&[(px >> 16) as u8, (px >> 8) as u8, *px as u8]);
+            }
+            std::fs::write(std::path::Path::new(&dir).join(format!("{name}.ppm")), bytes).expect("dump");
+        };
+        for (name, theme) in themes() {
+            let mut stage = Stage::with(theme, 900.0, 600.0, false);
+            stage.app.engine = "b";
+            stage.click(Role::Button, NOTIFY);
+            stage.tab_to(Role::TabList, TABS_LABEL);
+            dump(&stage, &format!("{name}-page"));
+            stage.key(Key::Tab);
+            stage.key(Key::Down);
+            dump(&stage, &format!("{name}-combobox"));
+            stage.key(Key::Escape);
+            stage.tab_to(Role::Button, OPEN);
+            stage.key(Key::Enter);
+            dump(&stage, &format!("{name}-dialog"));
+            stage.key(Key::Escape);
+            stage.tab_to(Role::Button, REMOVE);
+            stage.key(Key::Enter);
+            dump(&stage, &format!("{name}-question"));
+        }
+        for (percent, width) in [(40, 480.0), (200, 480.0), (150, 900.0)] {
+            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let mut stage = Stage::with(theme, width, 600.0, true);
+            stage.click(Role::Button, NOTIFY);
+            dump(&stage, &format!("long-{percent}-{width}"));
+        }
+    }
+}
