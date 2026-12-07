@@ -143,9 +143,12 @@ impl Stage {
         self.ctx.frame(&mut self.target, &mut self.app)
     }
 
-    fn button(&self, label: &str) -> Option<NodeId> {
+    /// The button named `label`: a text, or a key of the locale files in the language shown.
+    fn button(&self, label: impl ToString) -> Option<NodeId> {
+        let label = label.to_string();
         let tree = self.ctx.accessibility();
-        let mut found = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Button && n.label() == Some(label));
+        let mut found =
+            tree.nodes.iter().filter(|(_, n)| n.role() == Role::Button && n.label() == Some(label.as_str()));
         let node = found.next().map(|(id, _)| *id);
         assert!(found.next().is_none(), "{label} names one button");
         node
@@ -158,8 +161,9 @@ impl Stage {
     }
 
     /// Presses a button as a screen reader's default action does, and draws the frame.
-    fn press(&mut self, label: &str) -> FrameOutput {
-        let node = self.button(label).unwrap_or_else(|| panic!("no button named {label}"));
+    fn press(&mut self, label: impl ToString) -> FrameOutput {
+        let label = label.to_string();
+        let node = self.button(&label).unwrap_or_else(|| panic!("no button named {label}"));
         let request = ActionRequest {
             action: Action::Click,
             target_tree: TreeId::ROOT,
@@ -188,6 +192,7 @@ fn platform_with(chrome: Arc<dyn WindowChrome>, tray: bool) -> Platform {
 
 #[test]
 fn title_bar_is_drawn_only_when_asked_and_its_buttons_end_the_tab_order() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let plain = Stage::new(Platform::noop("0.8.0-cpui-test", true), false);
     for label in [TITLE_BAR_MINIMIZE, TITLE_BAR_MAXIMIZE, TITLE_BAR_CLOSE] {
         assert_eq!(plain.button(label), None, "the system's decorations need no button of ours");
@@ -201,10 +206,8 @@ fn title_bar_is_drawn_only_when_asked_and_its_buttons_end_the_tab_order() {
     stage.ctx.input.push_key(Key::Tab);
     stage.frame();
     let first = stage.focused_label().unwrap_or_default();
-    assert!(
-        ![TITLE_BAR_MINIMIZE, TITLE_BAR_MAXIMIZE, TITLE_BAR_CLOSE].contains(&first.as_str()),
-        "Tab starts in the settings, not on a window button: {first}"
-    );
+    let names = [TITLE_BAR_MINIMIZE, TITLE_BAR_MAXIMIZE, TITLE_BAR_CLOSE].map(|key| key.to_string());
+    assert!(!names.contains(&first), "Tab starts in the settings, not on a window button: {first}");
     let mut backwards = Vec::new();
     for _ in 0..4 {
         stage.ctx.input.shift = true;
@@ -215,14 +218,15 @@ fn title_bar_is_drawn_only_when_asked_and_its_buttons_end_the_tab_order() {
     stage.ctx.input.shift = false;
     assert_eq!(
         backwards[..3],
-        [TITLE_BAR_CLOSE, TITLE_BAR_MAXIMIZE, TITLE_BAR_MINIMIZE],
+        [TITLE_BAR_CLOSE, TITLE_BAR_MAXIMIZE, TITLE_BAR_MINIMIZE].map(|key| key.to_string()),
         "the window buttons are the last three stops"
     );
-    assert_ne!(backwards[3], TITLE_BAR_MINIMIZE, "before them come the settings");
+    assert_ne!(backwards[3], TITLE_BAR_MINIMIZE.to_string(), "before them come the settings");
 }
 
 #[test]
 fn border_bends_where_the_os_rounds_the_window() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let chrome = FakeChrome::attached();
     let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
     let corner = |stage: &Stage| stage.target.snapshot().pixels[0] & 0x00ff_ffff;
@@ -239,6 +243,7 @@ fn border_bends_where_the_os_rounds_the_window() {
 
 #[test]
 fn heading_names_the_page_and_leaves_the_app_name_to_the_title_bar() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let stage = Stage::new(Platform::noop("0.8.0-cpui-test", true), true);
     let tree = stage.ctx.accessibility();
     let texts: Vec<String> = tree
@@ -246,14 +251,16 @@ fn heading_names_the_page_and_leaves_the_app_name_to_the_title_bar() {
         .iter()
         .filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned))
         .collect();
-    assert!(texts.iter().any(|t| t == PAGE_HEADING), "the heading: {PAGE_HEADING}");
-    assert!(!PAGE_HEADING.contains("ASTAROT"));
+    let heading = PAGE_HEADING.to_string();
+    assert!(texts.contains(&heading), "the heading: {heading}");
+    assert!(!heading.contains("ASTAROT"));
     assert_eq!(texts.iter().filter(|t| t.as_str() == "ASTAROT").count(), 1, "the app is named once, in the title bar");
     assert!(texts.iter().all(|t| !t.starts_with("ASTAROT 設定")), "and not again in the heading");
 }
 
 #[test]
 fn chrome_learns_where_the_title_bar_is() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let chrome = FakeChrome::attached();
     let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
     let metrics = chrome.metrics.lock().unwrap().expect("synced each frame");
@@ -277,6 +284,7 @@ fn chrome_learns_where_the_title_bar_is() {
 
 #[test]
 fn os_clicks_on_the_window_buttons_minimize_and_maximize() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let chrome = FakeChrome::attached();
     let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
     chrome.click(ChromeButton::Minimize);
@@ -310,6 +318,7 @@ fn os_clicks_on_the_window_buttons_minimize_and_maximize() {
 
 #[test]
 fn keyboard_and_screen_reader_reach_the_same_actions() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let mut stage = Stage::new(Platform::noop("0.8.0-cpui-test", true), true);
     let output = stage.press(TITLE_BAR_MINIMIZE);
     assert!(output.minimize_window);
@@ -323,7 +332,7 @@ fn keyboard_and_screen_reader_reach_the_same_actions() {
         stage.frame();
     }
     stage.ctx.input.shift = false;
-    assert_eq!(stage.focused_label().as_deref(), Some(TITLE_BAR_MINIMIZE));
+    assert_eq!(stage.focused_label(), Some(TITLE_BAR_MINIMIZE.to_string()));
     stage.ctx.input.push_key(Key::Space);
     let output = stage.frame();
     assert!(output.minimize_window, "Space on the focused minimize button minimizes");
@@ -331,6 +340,7 @@ fn keyboard_and_screen_reader_reach_the_same_actions() {
 
 #[test]
 fn window_moved_by_the_user_is_saved_as_the_tauri_app_saves_it() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let chrome = FakeChrome::attached();
     let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
     let built_in = json!({ "x_pos": 0, "y_pos": 0, "width": 870, "height": 654 });
@@ -367,6 +377,7 @@ fn window_moved_by_the_user_is_saved_as_the_tauri_app_saves_it() {
 
 #[test]
 fn close_button_asks_the_os_so_that_one_guard_decides() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let chrome = FakeChrome::attached();
     let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
     chrome.click(ChromeButton::Close);
@@ -381,6 +392,7 @@ fn close_button_asks_the_os_so_that_one_guard_decides() {
 
 #[test]
 fn close_button_without_an_os_window_runs_the_same_guard_itself() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let mut stage = Stage::new(Platform::noop("0.8.0-cpui-test", true), true);
     let output = stage.press(TITLE_BAR_CLOSE);
     assert!(output.close_window, "close_requested agreed, so the window closes");
@@ -388,6 +400,7 @@ fn close_button_without_an_os_window_runs_the_same_guard_itself() {
 
 #[test]
 fn with_a_tray_icon_closing_hides_the_window_and_says_so_beforehand() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let chrome = FakeChrome::attached();
     let mut stage = Stage::new(platform_with(chrome.clone(), true), true);
     assert!(stage.app.close_hides_to_tray());
@@ -400,6 +413,7 @@ fn with_a_tray_icon_closing_hides_the_window_and_says_so_beforehand() {
 
 #[test]
 fn a_tray_icon_without_a_way_to_hide_the_window_still_lets_it_close() {
+    let _language = astarot_i18n::testing::use_language("ja");
     // Linux today: the system's decorations, and no chrome to hide the window with.
     let mut stage = Stage::new(platform_with(Arc::new(astarot_platform::NoopWindowChrome), true), false);
     assert!(stage.app.close_requested(Window::MAIN), "never a window that cannot be closed");
@@ -407,6 +421,7 @@ fn a_tray_icon_without_a_way_to_hide_the_window_still_lets_it_close() {
 
 #[test]
 fn button_names_are_the_words_of_the_japanese_locale_file() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let locale = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales/ja.yml");
     let text = std::fs::read_to_string(&locale).expect("locales/ja.yml");
     let studio = text.split("\n  studio:").nth(1).or_else(|| text.split("\nstudio:").nth(1));
@@ -418,8 +433,23 @@ fn button_names_are_the_words_of_the_japanese_locale_file() {
             .unwrap_or_else(|| panic!("studio.{key}"));
         line.split_once(':').unwrap().1.trim().trim_matches('"').to_owned()
     };
-    assert_eq!(value("minimize"), TITLE_BAR_MINIMIZE);
-    assert_eq!(value("maximize"), TITLE_BAR_MAXIMIZE);
-    assert_eq!(value("close"), TITLE_BAR_CLOSE);
-    assert_eq!(value("close_to_tray"), TITLE_BAR_CLOSE_TO_TRAY);
+    assert_eq!(value("minimize"), TITLE_BAR_MINIMIZE.to_string());
+    assert_eq!(value("maximize"), TITLE_BAR_MAXIMIZE.to_string());
+    assert_eq!(value("close"), TITLE_BAR_CLOSE.to_string());
+    assert_eq!(value("close_to_tray"), TITLE_BAR_CLOSE_TO_TRAY.to_string());
+}
+
+#[test]
+fn window_buttons_and_the_heading_are_in_english_when_the_ui_language_is_english() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let stage = Stage::new(platform_with(FakeChrome::attached(), true), true);
+    for name in ["Minimize window", "Maximize or restore window", "Close (keeps running in the tray)"] {
+        assert!(stage.button(name).is_some(), "{name}");
+    }
+    assert_eq!(PAGE_HEADING.to_string(), "Settings");
+
+    let mut plain = Stage::new(Platform::noop("0.8.0-cpui-test", true), true);
+    assert!(plain.button("Close application").is_some(), "without a tray icon the button quits");
+    let output = plain.press("Minimize window");
+    assert!(output.minimize_window);
 }

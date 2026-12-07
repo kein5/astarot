@@ -13,17 +13,17 @@ use std::sync::Arc;
 
 use astarot_platform::{AppCommand, TrayAction, TrayHandler, TrayLabels, TrayService};
 
-/// The tray menu's words: `companion.menu_main`, `companion.menu_settings` and
-/// `companion.menu_quit` in `locales/ja.yml`. Japanese, as the rest of the app's screen is until
-/// it reads the locale files. The two voice items are not shown yet (nothing serves them), so
-/// their words here are placeholders for the same step.
+/// The tray menu's words in the UI language: `companion.menu_main`, `companion.menu_settings`
+/// and `companion.menu_quit` of the locale files, as the Tauri app's tray menu. The two voice
+/// items are not shown yet (nothing serves them), so their words are placeholders for that step.
 pub fn default_labels() -> TrayLabels {
+    use astarot_i18n::keys::{companion, cpui};
     TrayLabels {
-        open_main: "ASTAROTを開く".to_owned(),
-        open_settings: "設定を開く".to_owned(),
-        stop_speech: "読み上げを止める".to_owned(),
-        mute: "ミュートする".to_owned(),
-        quit: "終了".to_owned(),
+        open_main: companion::MENU_MAIN.to_string(),
+        open_settings: companion::MENU_SETTINGS.to_string(),
+        stop_speech: cpui::tray::STOP_SPEECH.to_string(),
+        mute: cpui::tray::MUTE.to_string(),
+        quit: companion::MENU_QUIT.to_string(),
     }
 }
 
@@ -546,6 +546,7 @@ mod tests {
 
     #[test]
     fn the_menus_words_are_the_locale_files_words() {
+        let _language = astarot_i18n::testing::use_language("ja");
         let labels = default_labels();
         let ja = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales/ja.yml"))
             .expect("locales/ja.yml");

@@ -10,6 +10,7 @@ publish = false
 name = "astarot_ui_vr"
 
 [dependencies]
+astarot-i18n = { path = "../i18n" }
 astarot-vr-overlay = { path = "../vr-overlay" }
 cpui = { workspace = true }
 segal-cpui = { path = "../segal-cpui" }

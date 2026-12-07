@@ -15,6 +15,8 @@ use astarot_core::config::{Config, keys};
 use astarot_core::controller::audio_devices::Source;
 use astarot_core::dispatch::Dispatcher;
 use astarot_core::{Backend, Options};
+use astarot_i18n::keys::cpui::realtime as text;
+use astarot_i18n::{Key, tr};
 use astarot_overlay::{
     OverlayBackend, OverlayError, OverlayKind, OverlayManager, OverlayRect, OverlayWindowSpec,
 };
@@ -73,17 +75,17 @@ pub enum RealtimePhase {
 }
 
 impl RealtimePhase {
-    /// Short Japanese label displayed in the CPUI status readout.
-    pub fn label_ja(self) -> &'static str {
+    /// Short label displayed in the CPUI status readout, in the language of the UI.
+    pub fn label(self) -> Key {
         match self {
-            Self::Initializing => "初期化中",
-            Self::Idle => "待機",
-            Self::Starting => "開始中",
-            Self::Listening => "認識中",
-            Self::Translated => "翻訳済み",
-            Self::Stopping => "停止中",
-            Self::Stopped => "停止",
-            Self::Error => "エラー",
+            Self::Initializing => text::PHASE_INITIALIZING,
+            Self::Idle => text::PHASE_IDLE,
+            Self::Starting => text::PHASE_STARTING,
+            Self::Listening => text::PHASE_LISTENING,
+            Self::Translated => text::PHASE_TRANSLATED,
+            Self::Stopping => text::PHASE_STOPPING,
+            Self::Stopped => text::PHASE_STOPPED,
+            Self::Error => text::PHASE_ERROR,
         }
     }
 }
@@ -156,10 +158,27 @@ struct SharedState {
     core_mic_generation: Option<u64>,
     session_epoch: u64,
     accepting_speech: bool,
+    /// Non-zero exit code of an unexpected backend exit, formatted lazily on snapshot/draw so an
+    /// exit that arrives before `astarot_i18n::install` still shows in the UI language.
+    backend_exit_error_code: Option<i32>,
+    /// Key of the current VRChat mute-sync notice, resolved lazily on snapshot/draw so a notice
+    /// arriving before `astarot_i18n::install` still shows in the UI language.
+    mute_sync_notice_key: Option<Key>,
     waker: Option<Waker>,
 }
 
 impl SharedState {
+    fn snapshot(&self) -> RealtimeSnapshot {
+        let mut snap = self.snapshot.clone();
+        snap.mic_request_pending = self.mic_request_pending();
+        if let Some(code) = self.backend_exit_error_code {
+            snap.last_error = Some(tr!(text::BACKEND_EXITED, code = code.to_string()).to_string());
+        }
+        if let Some(key) = self.mute_sync_notice_key {
+            snap.mute_sync_notice = Some(key.to_string());
+        }
+        snap
+    }
     /// Whether a start is waiting to be sent or unanswered, or a stop is unanswered. Never once
     /// the backend has ended: it answers nothing any more, so there is nothing left to take back,
     /// and a "stop" pressed then would only show a stopping that cannot come to an end.
@@ -180,7 +199,8 @@ impl SharedState {
         self.accepting_speech = false;
         if code != 0 && !shutting_down {
             self.snapshot.phase = RealtimePhase::Error;
-            self.snapshot.last_error = Some(format!("バックエンドが異常終了しました（終了コード: {code}）"));
+            self.snapshot.last_error = None;
+            self.backend_exit_error_code = Some(code);
         } else if matches!(self.snapshot.phase, RealtimePhase::Starting | RealtimePhase::Stopping) {
             self.snapshot.phase = RealtimePhase::Stopped;
         }
@@ -672,6 +692,8 @@ impl RealtimeController {
             core_mic_generation: None,
             session_epoch: 0,
             accepting_speech: false,
+            backend_exit_error_code: None,
+            mute_sync_notice_key: None,
             waker: None,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
@@ -832,9 +854,7 @@ impl RealtimeController {
     pub fn snapshot(&self) -> RealtimeSnapshot {
         let mut snap = {
             let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            let mut snap = guard.snapshot.clone();
-            snap.mic_request_pending = guard.mic_request_pending();
-            snap
+            guard.snapshot()
         };
         // Gate UI readiness on `Backend::is_ready()` so Start is never offered before
         // `dispatcher.open()` has opened `WAIT` endpoints or after backend shutdown begins.
@@ -1675,7 +1695,7 @@ fn handle_backend_line(
                     guard.snapshot.last_error = Some(if status >= 400 {
                         extract_error_text(status, result)
                     } else {
-                        "自動マイク選択の解除に失敗しました".to_string()
+                        tr!(text::AUTO_MIC_OFF_FAILED).to_string()
                     });
                     guard.pending_mic_op = None;
                     guard.mic_op_in_flight = false;
@@ -1744,8 +1764,7 @@ fn handle_backend_line(
                     guard.snapshot.last_error = Some(if status >= 400 {
                         extract_error_text(status, result)
                     } else {
-                        "マイク認識を開始できませんでした（利用可能なマイクまたは設定を確認してください）"
-                            .to_string()
+                        tr!(text::MIC_START_FAILED).to_string()
                     });
                 }
             }
@@ -1792,7 +1811,7 @@ fn handle_backend_line(
                         guard.snapshot.last_error = Some(if status >= 400 {
                             extract_error_text(status, result)
                         } else {
-                            "マイク認識の停止を確認できませんでした".to_string()
+                            tr!(text::MIC_STOP_UNCONFIRMED).to_string()
                         });
                     }
                 }
@@ -1982,11 +2001,10 @@ fn handle_backend_line(
                 let mic_stopped =
                     result.get("microphone_stopped").and_then(Value::as_bool) == Some(true);
                 if mute_sync_disabled {
-                    guard.snapshot.mute_sync_notice = Some(
-                        "OSCQuery との接続不可により VRChat ミュート同期が自動解除されました（開始前に設定を確認してください）"
-                            .to_string(),
-                    );
+                    guard.mute_sync_notice_key = Some(text::MUTE_SYNC_DISABLED);
+                    guard.snapshot.mute_sync_notice = None;
                 } else if enabled {
+                    guard.mute_sync_notice_key = None;
                     guard.snapshot.mute_sync_notice = None;
                 }
                 if mute_sync_disabled || mic_stopped {
@@ -2013,6 +2031,7 @@ fn handle_backend_line(
             }
             "/set/enable/vrc_mic_mute_sync" => {
                 if status == 200 && result.as_bool() == Some(true) {
+                    guard.mute_sync_notice_key = None;
                     guard.snapshot.mute_sync_notice = None;
                 }
             }
@@ -2147,6 +2166,45 @@ mod tests {
     use super::*;
     use astarot_overlay::OverlayCapabilities;
 
+    #[test]
+    fn phase_labels_and_failures_follow_the_ui_language() {
+        let phases = [
+            RealtimePhase::Initializing,
+            RealtimePhase::Idle,
+            RealtimePhase::Starting,
+            RealtimePhase::Listening,
+            RealtimePhase::Translated,
+            RealtimePhase::Stopping,
+            RealtimePhase::Stopped,
+            RealtimePhase::Error,
+        ];
+        let labels = || phases.map(|phase| phase.label().to_string());
+        {
+            let _language = astarot_i18n::testing::use_language("ja");
+            assert_eq!(
+                labels(),
+                ["初期化中", "待機", "開始中", "認識中", "翻訳済み", "停止中", "停止", "エラー"]
+            );
+            assert_eq!(
+                tr!(text::BACKEND_EXITED, code = "3").to_string(),
+                "バックエンドが異常終了しました（終了コード: 3）"
+            );
+            assert_eq!(
+                tr!(text::MIC_START_FAILED).to_string(),
+                "マイク認識を開始できませんでした（利用可能なマイクまたは設定を確認してください）"
+            );
+        }
+        let _language = astarot_i18n::testing::use_language("en");
+        assert_eq!(
+            labels(),
+            ["Initializing", "Idle", "Starting", "Listening", "Translated", "Stopping", "Stopped", "Error"]
+        );
+        assert_eq!(
+            tr!(text::BACKEND_EXITED, code = "3").to_string(),
+            "The ASTAROT engine stopped unexpectedly (exit code: 3)."
+        );
+    }
+
     struct CountingOverlayBackend {
         shows: Arc<Mutex<Vec<String>>>,
         open: bool,
@@ -2252,6 +2310,8 @@ mod tests {
             core_mic_generation: None,
             session_epoch: 1,
             accepting_speech: true,
+            backend_exit_error_code: None,
+            mute_sync_notice_key: None,
             waker: None,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
@@ -2514,13 +2574,14 @@ mod tests {
 
         let guard = state.lock().unwrap();
         assert_eq!(guard.snapshot.phase, RealtimePhase::Error);
-        assert!(guard.snapshot.last_error.is_some(), "the end's error stays on screen");
+        assert!(guard.snapshot().last_error.is_some(), "the end's error stays on screen");
         assert!(!guard.snapshot.mic_active && !guard.accepting_speech);
         assert_eq!(guard.session_epoch, epoch, "no caption session opens");
     }
 
     #[test]
     fn a_stop_answered_after_the_backend_ended_keeps_the_ends_error() {
+        let _language = astarot_i18n::testing::use_language("en");
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(false, shows);
         let dispatcher = OnceLock::new();
@@ -2530,7 +2591,7 @@ mod tests {
             guard.pending_stop_request_id = Some("cpui-stop-2".to_string());
             guard.retire_ended_backend(1, false);
         }
-        let said = state.lock().unwrap().snapshot.last_error.clone();
+        let said = state.lock().unwrap().snapshot().last_error;
         assert!(said.is_some());
 
         // An older stop's failure, and a late success: neither is about a running backend.
@@ -2550,8 +2611,77 @@ mod tests {
             );
             let guard = state.lock().unwrap();
             assert_eq!(guard.snapshot.phase, RealtimePhase::Error, "{status}");
-            assert_eq!(guard.snapshot.last_error, said, "{status}: the end's explanation stays");
+            assert_eq!(guard.snapshot().last_error, said, "{status}: the end's explanation stays");
         }
+    }
+
+    #[test]
+    fn backend_exit_error_is_translated_when_read_not_when_the_backend_ends() {
+        let (state, _overlay, _shutting_down) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+        state.lock().unwrap().retire_ended_backend(101, false);
+        {
+            let _language = astarot_i18n::testing::use_language("ja");
+            assert_eq!(
+                state.lock().unwrap().snapshot().last_error.as_deref(),
+                Some("バックエンドが異常終了しました（終了コード: 101）")
+            );
+        }
+        {
+            let _language = astarot_i18n::testing::use_language("en");
+            assert_eq!(
+                state.lock().unwrap().snapshot().last_error.as_deref(),
+                Some("The ASTAROT engine stopped unexpectedly (exit code: 101).")
+            );
+        }
+    }
+
+    #[test]
+    fn mute_sync_notice_is_translated_when_read_not_when_the_line_arrives() {
+        let (state, overlay, shutting_down) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+        let dispatcher = OnceLock::new();
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/run/enable_osc_query",
+                "result": {
+                    "data": false,
+                    "disabled_functions": ["vrc_mic_mute_sync"],
+                    "microphone_stopped": false
+                }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        {
+            let _language = astarot_i18n::testing::use_language("ja");
+            assert_eq!(
+                state.lock().unwrap().snapshot().mute_sync_notice.as_deref(),
+                Some("OSCQuery との接続不可により VRChat ミュート同期が自動解除されました（開始前に設定を確認してください）")
+            );
+        }
+        {
+            let _language = astarot_i18n::testing::use_language("en");
+            assert_eq!(
+                state.lock().unwrap().snapshot().mute_sync_notice.as_deref(),
+                Some("VRChat mute sync was turned off because OSCQuery could not be reached. Check the settings before you start.")
+            );
+        }
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/set/enable/vrc_mic_mute_sync",
+                "result": true
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        assert_eq!(state.lock().unwrap().snapshot().mute_sync_notice, None);
     }
 
     #[test]
@@ -2644,7 +2774,7 @@ mod tests {
         {
             let guard = state.lock().unwrap();
             assert!(!guard.snapshot.mic_active);
-            assert!(guard.snapshot.mute_sync_notice.is_some());
+            assert!(guard.snapshot().mute_sync_notice.is_some());
         }
     }
 
@@ -3034,7 +3164,7 @@ mod tests {
         let guard = state.lock().unwrap();
         assert!(!guard.pending_start, "mute sync loss must revoke queued Start");
         assert_eq!(guard.snapshot.phase, RealtimePhase::Stopped);
-        assert!(guard.snapshot.mute_sync_notice.is_some());
+        assert!(guard.snapshot().mute_sync_notice.is_some());
     }
 
     #[test]

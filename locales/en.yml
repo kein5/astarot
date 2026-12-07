@@ -4231,3 +4231,163 @@ talk_ai:
     # that is not running than a network that is down.
     errors_local:
         talk_unreachable: "Check that vLLM-Omni is running: nothing answered at the address. Then check the server address."
+
+# The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
+# that the Tauri UI has too is used from its own key (studio.minimize and the like).
+cpui:
+    # The two voice items of the tray menu, which are not shown yet (native/app/src/tray.rs).
+    tray:
+        stop_speech: "Stop speech"
+        mute: "Mute"
+    # The settings screen (native/ui/src/settings.rs).
+    settings:
+        heading: "Settings"
+        heading_description: "Changes on this page are saved right away."
+        # A choice that is saved but is not among the ones offered.
+        current_value: "{{value}} (current setting)"
+        # The status line under the settings.
+        status:
+            loaded_motion_reduced: "Settings loaded | Font: {{font}} | Reduce motion: on"
+            loaded_motion_full: "Settings loaded | Font: {{font}} | Reduce motion: off"
+            save_recovered: "Settings can be saved again, and your changes are saved."
+            save_blocked: "The settings file could not be read, so changes cannot be saved. Fix the cause and restart ASTAROT."
+            save_failed: "Could not save the settings: {{reason}}. ASTAROT tries again by itself."
+            unreadable_backup: "The settings file was damaged, so it was kept under another name and ASTAROT started with the default settings. It was kept at: {{path}}"
+            change_failed: "Could not change the setting ({{setting}}): {{detail}}"
+            # The {{detail}} of change_failed.
+            refused_compute_device: "the processing device could not be changed"
+            refused_compute_type: "the processing type could not be changed"
+            refused_value: "the value is not valid"
+            refused_range: "the number is out of range"
+            refused_update: "the change failed"
+            instructions_changed: "Extra instructions for translation changed"
+            compute_device_changed: "Processing device for translation changed to {{device}}"
+            compute_device_changed_restart: "Processing device for translation changed to {{device}}. Restart ASTAROT to use it."
+            compute_type_changed: "Processing type for translation changed to {{compute_type}}"
+            font_changed: "UI font changed ({{font}}; used the next time ASTAROT starts)"
+            scaling_changed: "UI scaling changed to {{percent}}%"
+            foreground_on: "Always on top turned on"
+            foreground_off: "Always on top turned off"
+            auto_clear_on: "Clearing the message box after sending turned on"
+            auto_clear_off: "Clearing the message box after sending turned off"
+            resend_button_on: "Showing the resend button turned on"
+            resend_button_off: "Showing the resend button turned off"
+            update_check_on: "Checking for updates at startup turned on"
+            update_check_off: "Checking for updates at startup turned off"
+        # The group that starts and stops speech recognition and switches its outputs.
+        voice_route:
+            title: "Realtime voice"
+            summary: "State: {{state}} | Utterances: {{utterances}} | Captions: {{captions}} | Chatbox: {{chatbox}} | TTS: {{tts}}"
+            # The {{captions}} of summary. When the overlay is off it says main_page.state_text_disabled.
+            caption_unsupported: "Not supported"
+            caption_open: "Showing"
+            caption_waiting: "Waiting"
+            error: "Voice route error: {{error}}"
+            mute_sync_notice: "VRChat mute sync: {{notice}}"
+            caption_overlay_notice: "Caption overlay: {{notice}}"
+            latest_recognition: "Latest recognition: {{text}}"
+            latest_translation: "Latest translation: {{translation}} (original: {{original}})"
+            start_stop: "Start or stop speech recognition"
+            start_stop_description: "Starts only when you press Start. The microphone is not turned on at startup."
+            start: "Start"
+            stop: "Stop"
+            refresh_devices: "Refresh devices"
+            auto_mic_select: "Automatic microphone selection"
+            auto_mic_select_description: "Follows the system's default microphone when turned on."
+            microphone: "Microphone device"
+            microphone_description: "Available when automatic selection is off."
+            no_microphone: "No microphone found"
+            outputs: "Outputs and integrations"
+            outputs_description: "Turn translation, the VRChat chatbox (OSC), the caption overlay and TTS on or off separately."
+            translation: "Translate"
+            chatbox: "Send to chatbox (OSC)"
+            caption_overlay: "Caption overlay"
+            tts: "Speak with TTS"
+        translation:
+            title: "Translation"
+            instructions: "Extra instructions for translation"
+            instructions_description: "Instructions added when an LLM translates"
+            instructions_placeholder: "Example: Translate into polite, natural spoken Japanese"
+            instructions_control_characters: "Additional instructions cannot use tabs or other control characters. Remove them."
+            compute_device: "Processing device for translation"
+            compute_device_description: "The device that does the processing for translation"
+            compute_type: "Processing type"
+            compute_type_description: "Processing types the selected device can use"
+        display:
+            title: "Display"
+            font: "UI font"
+            font_description: "Font for the text on the screen"
+            scaling: "UI scaling"
+            scaling_description: "Scale of text and spacing (40–200%)"
+            # Next to the slider when the saved value is outside the range that can be applied.
+            scaling_clamped: "Applied {{applied}}% (saved {{saved}}%)"
+            foreground: "Always on top"
+            auto_clear: "Clear the message box after sending"
+            resend_button: "Show the resend button"
+            resend_button_description: "Point at a message you sent to see its resend button"
+            update_check: "Check for updates at startup"
+            update_check_description: "Asks for a new version each time ASTAROT starts"
+        # The choices of the UI font, and where the font in use comes from.
+        fonts:
+            default: "Default (system Japanese fonts)"
+            # The name of the font the app is packaged with, at the top of the choices.
+            packaged: "Bundled"
+            packaged_family: "Bundled ({{family}})"
+            yu_gothic_ui: "Yu Gothic UI (Windows default)"
+            biz_udgothic: "BIZ UDGothic (Windows UD)"
+            meiryo: "Meiryo"
+            os_preferred: "System font (preferred: {{family}})"
+            os_default: "System Japanese fonts (default stack)"
+            bundled: "Bundled font"
+            # Two fonts in the order they are used.
+            then: "{{first}}, then {{second}}"
+        # Shown only with ASTAROT_CPUI_DEV_TOOLS=1.
+        developer:
+            settings_file: "Settings file: {{path}}"
+            list_summary: "Core settings: {{total}} (virtual scrolling) / Selected: {{selected}}"
+            none_selected: "none"
+            select: "Select"
+            save_now: "Save now"
+            reload: "Reload from the core"
+            counters: "Saves: {{saves}} | Scale: {{scale}} | Settings: {{total}}"
+            saved_now: "Settings saved (save number {{saves}})"
+            reloaded: "Settings read again from the core"
+    # The state and the failures of the realtime voice route (native/ui/src/realtime.rs).
+    realtime:
+        phase_initializing: "Initializing"
+        phase_idle: "Idle"
+        phase_starting: "Starting"
+        phase_listening: "Listening"
+        phase_translated: "Translated"
+        phase_stopping: "Stopping"
+        phase_stopped: "Stopped"
+        phase_error: "Error"
+        backend_exited: "The ASTAROT engine stopped unexpectedly (exit code: {{code}})."
+        auto_mic_off_failed: "Could not turn off automatic microphone selection."
+        mic_start_failed: "Could not start microphone recognition. Check that a microphone is available, and check the settings."
+        mic_stop_unconfirmed: "Could not confirm that microphone recognition stopped."
+        mute_sync_disabled: "VRChat mute sync was turned off because OSCQuery could not be reached. Check the settings before you start."
+    # The route window of the VR panel (native/ui-vr/src/routes.rs).
+    vr_routes:
+        title: "Routes (VR panel)"
+        running: "Running"
+        all_off: "All off"
+        stop_all: "Stop all"
+        preset_conversation: "Conversation"
+        preset_captions_only: "Captions only"
+        preset_speech_only: "Read aloud only"
+        preset_voice_changer: "Voice changer"
+        locked: "The switches are locked while the settings are open on the desktop. Only Stop all works."
+        send: "Send (your voice)"
+        send_chatbox: "Send to chatbox"
+        send_translate: "Translate before sending"
+        send_tts: "Read aloud (TTS)"
+        send_rvc: "Voice changer (RVC)"
+        receive: "Receive (others' voice)"
+        receive_caption: "Show captions"
+        receive_translate: "Translate what you receive"
+        volumes: "TTS volume: {{tts}}% / RVC volume: {{rvc}}%"
+        summary: "CPUI Offscreen → PanelSurface | Stops: {{stops}} | TTS: {{tts}} / RVC: {{rvc}}"
+        # The {{tts}} and {{rvc}} of summary.
+        state_on: "ON"
+        state_off: "OFF"

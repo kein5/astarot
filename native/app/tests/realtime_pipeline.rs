@@ -950,6 +950,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     }
 
     // 9. Verify `SettingsApp` renders cleanly with live realtime controls and status readout.
+    let _language = astarot_i18n::testing::use_language("ja");
     let mut app = SettingsApp::new(
         realtime.config(),
         Platform::noop("0.8.0-cpui-test", true),
@@ -1090,20 +1091,63 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         err_snap.last_error
     );
 
-    // SettingsApp must render both the danger error banner and warning overlay note cleanly.
-    let mut app = SettingsApp::new(
-        realtime.config(),
-        Platform::noop("0.8.0-cpui-test", true),
-        FontConfig::default(),
-    )
-    .with_realtime(Arc::clone(&realtime))
-    .with_close_config_on_exit(false)
-    .with_bench_disabled();
-    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
-    let mut target = Offscreen::with_fonts(860.0, 640.0, 1.25, &FontConfig::default().to_cpui_font_set())
-        .expect("offscreen");
-    let mut ctx = Context::new(theme.to_cpui_theme());
-    assert!(ctx.frame(&mut target, &mut app).drawn);
+    // SettingsApp must render both the danger error banner and warning overlay note cleanly,
+    // in the language of the UI. A control is named by its item alone: the row's description
+    // stays with the row's info mark.
+    let japanese = [
+        "リアルタイム音声",
+        "状態: エラー | 発話: 0件 | 字幕: 非対応 | Chatbox: ",
+        "音声経路エラー: ",
+        "字幕オーバーレイ注記: ",
+        "音声認識の開始／停止",
+        "開始",
+        "停止",
+        "デバイス更新",
+        "マイクデバイス",
+        "出力・連携スイッチ",
+        "翻訳を有効化",
+        "Chatbox 送信 (OSC)",
+        "字幕オーバーレイ (Caption)",
+        "TTS 音声出力",
+    ];
+    let english = [
+        "Realtime voice",
+        "State: Error | Utterances: 0 | Captions: Not supported | Chatbox: ",
+        "Voice route error: ",
+        "Caption overlay: ",
+        "Start or stop speech recognition",
+        "Start",
+        "Stop",
+        "Refresh devices",
+        "Microphone device",
+        "Outputs and integrations",
+        "Translate",
+        "Send to chatbox (OSC)",
+        "Caption overlay",
+        "Speak with TTS",
+    ];
+    for (language, expected) in [("ja", japanese), ("en", english)] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut app = SettingsApp::new(
+            realtime.config(),
+            Platform::noop("0.8.0-cpui-test", true),
+            FontConfig::default(),
+        )
+        .with_realtime(Arc::clone(&realtime))
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.25, &FontConfig::default().to_cpui_font_set())
+            .expect("offscreen");
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        assert!(ctx.frame(&mut target, &mut app).drawn);
+        let _ = ctx.frame(&mut target, &mut app);
+        let nodes = ctx.accessibility().nodes;
+        let texts: Vec<&str> = nodes.iter().flat_map(|(_, n)| [n.label(), n.value()]).flatten().collect();
+        for words in expected {
+            assert!(texts.iter().any(|text| text.starts_with(words)), "{language}: {words} in {texts:?}");
+        }
+    }
 
     realtime.shutdown();
     assert!(

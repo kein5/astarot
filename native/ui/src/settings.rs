@@ -10,14 +10,20 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
+use astarot_i18n::keys::config_page::common::compute_device as compute_text;
+use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
+use astarot_i18n::keys::cpui::settings as text;
+use astarot_i18n::keys::{main_page, studio};
+use astarot_i18n::{Key, tr};
 use astarot_platform::{
     AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect,
 };
-use cpui::{Align, App, AppControl, Appearance, Key, Rect, Response, Ui, Waker, Window};
+use cpui::{Align, App, AppControl, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
-    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
-    TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState, UI_SCALING_MAX,
-    UI_SCALING_MIN, chosen_family, packaged_font_label, section_header, setting_group, setting_row_with_focus,
+    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme,
+    TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
+    TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, packaged_font, section_header,
+    setting_group, setting_row_with_focus,
     status_readout, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
@@ -34,28 +40,24 @@ const EXTRA_SENSITIVE_KEYS: &[&str] = &[
 ];
 
 /// Names of the window buttons, which are also their tooltips: the words of `studio.minimize`,
-/// `studio.maximize`, `studio.close` and `studio.close_to_tray` in `locales/ja.yml`. Japanese,
-/// as the rest of this screen is until it reads the locale files.
-pub const TITLE_BAR_MINIMIZE: &str = "ウィンドウを最小化";
+/// `studio.maximize`, `studio.close` and `studio.close_to_tray` in the locale files, shown in
+/// the language of the UI.
+pub const TITLE_BAR_MINIMIZE: Key = studio::MINIMIZE;
 /// One name for both states of the button: its icon shows which one a press brings.
-pub const TITLE_BAR_MAXIMIZE: &str = "ウィンドウを最大化・元に戻す";
-pub const TITLE_BAR_CLOSE: &str = "アプリを閉じる";
-pub const TITLE_BAR_CLOSE_TO_TRAY: &str = "閉じる（トレイで動き続けます）";
+pub const TITLE_BAR_MAXIMIZE: Key = studio::MAXIMIZE;
+pub const TITLE_BAR_CLOSE: Key = studio::CLOSE;
+pub const TITLE_BAR_CLOSE_TO_TRAY: Key = studio::CLOSE_TO_TRAY;
 
-/// The window buttons' names. `close_hides_to_tray` says what the close button does here, so
-/// its tooltip tells before the press.
-pub fn title_bar_labels(close_hides_to_tray: bool) -> TitleBarLabels<'static> {
-    TitleBarLabels {
-        minimize: TITLE_BAR_MINIMIZE,
-        maximize: TITLE_BAR_MAXIMIZE,
-        close: if close_hides_to_tray { TITLE_BAR_CLOSE_TO_TRAY } else { TITLE_BAR_CLOSE },
-    }
+/// The close button's name. `close_hides_to_tray` says what the button does here, so its
+/// tooltip tells before the press.
+pub fn title_bar_close_label(close_hides_to_tray: bool) -> Key {
+    if close_hides_to_tray { TITLE_BAR_CLOSE_TO_TRAY } else { TITLE_BAR_CLOSE }
 }
 
 /// The radius Windows 11 rounds a window's corners with, in logical px.
 const WINDOW_CORNER_RADIUS: f32 = 8.0;
 /// The page's heading. The window is named in its title bar, so the heading names the page.
-pub const PAGE_HEADING: &str = "設定";
+pub const PAGE_HEADING: Key = text::HEADING;
 
 /// The Segal title bar of a window opened without the system's decorations.
 struct TitleBarHost {
@@ -334,11 +336,12 @@ impl SettingsApp {
             core_link: None,
         };
         app.sync_from_config();
-        app.status_message = format!(
-            "設定を読み込みました | フォント: {} | 視差効果を減らす: {}",
-            app.font_config.summary_ja(),
-            if app.theme.motion.reduced { "有効" } else { "無効" }
-        );
+        let font = font_summary(&app.font_config);
+        app.status_message = if app.theme.motion.reduced {
+            tr!(text::status::LOADED_MOTION_REDUCED, font = font).to_string()
+        } else {
+            tr!(text::status::LOADED_MOTION_FULL, font = font).to_string()
+        };
         app.poll_persistence_status();
         app
     }
@@ -524,7 +527,7 @@ impl SettingsApp {
         }
         if options.is_empty() {
             // A select needs something to show.
-            options.push((String::new(), "マイクが見つかりません".to_string()));
+            options.push((String::new(), tr!(text::voice_route::NO_MICROPHONE).to_string()));
         }
         self.realtime_mic_options = options;
         // What the core has, unless the user's own change is still on its way to it.
@@ -681,7 +684,7 @@ impl SettingsApp {
         if was_failed && self.active_save_failure.is_none() {
             self.last_error = None;
             self.status_tone = ReadoutTone::Active;
-            self.status_message = "設定を保存できるようになり、変更を保存しました".to_string();
+            self.status_message = tr!(text::status::SAVE_RECOVERED).to_string();
         }
 
         let callback_backup = self
@@ -715,10 +718,8 @@ impl SettingsApp {
                     self.save_count += 1;
                     self.last_error = None;
                     self.status_tone = ReadoutTone::Active;
-                    self.status_message = format!(
-                        "設定を保存しました（{} 回目）",
-                        self.save_count
-                    );
+                    self.status_message =
+                        tr!(text::developer::SAVED_NOW, saves = self.save_count).to_string();
                     self.refresh_config_rows();
                 }
                 SaveOutcome::LoadBlocked | SaveOutcome::Failed { .. } => {
@@ -727,7 +728,7 @@ impl SettingsApp {
                     // the stale failure.
                     self.last_error = None;
                     self.status_tone = ReadoutTone::Active;
-                    self.status_message = "設定を保存できるようになり、変更を保存しました".to_string();
+                    self.status_message = tr!(text::status::SAVE_RECOVERED).to_string();
                     self.refresh_config_rows();
                 }
             }
@@ -818,8 +819,9 @@ impl SettingsApp {
         self.refresh_config_rows();
     }
 
-    fn record_write_err(&mut self, key_name: &str, detail: &str) {
-        let msg = format!("設定を変更できませんでした（{key_name}）: {detail}");
+    fn record_write_err(&mut self, key_name: &str, detail: Key) {
+        let msg = tr!(text::status::CHANGE_FAILED, setting = key_name, detail = detail.to_string())
+            .to_string();
         self.last_error = Some(msg.clone());
         self.status_tone = ReadoutTone::Failed;
         self.status_message = msg;
@@ -883,17 +885,17 @@ impl SettingsApp {
             };
         if saved {
             self.llm_instructions_problem = None;
-            self.record_write_ok("翻訳への追加指示を変更しました");
+            self.record_write_ok(tr!(text::status::INSTRUCTIONS_CHANGED).to_string());
         } else if count > schema::LLM_INSTRUCTIONS_MAX_CHARS {
-            self.llm_instructions_problem = Some(format!(
-                "追加の指示は1行で{}文字までです。いまは{count}文字なので、短くしてください。",
-                schema::LLM_INSTRUCTIONS_MAX_CHARS
-            ));
+            // The shared Tauri locale text says "500"; keep it in step with the schema limit.
+            const _: () = assert!(schema::LLM_INSTRUCTIONS_MAX_CHARS == 500);
+            self.llm_instructions_problem =
+                Some(tr!(instructions_error::INVALID, count = count).to_string());
         } else {
             // Short enough, and still refused: a tab or another control character, which a paste
             // can bring in. Saying "make it shorter" would send the user the wrong way.
             self.llm_instructions_problem =
-                Some("追加の指示にタブなどの制御文字は使えません。取り除いてください。".to_string());
+                Some(tr!(text::translation::INSTRUCTIONS_CONTROL_CHARACTERS).to_string());
         }
     }
 
@@ -966,21 +968,18 @@ impl SettingsApp {
                 }
                 self.compute_type_options =
                     build_compute_type_options(&stored.compute_types, &self.compute_type);
-                let suffix = if stored.restart_required {
-                    "（反映には再起動が必要です）"
+                let device = &stored.device_name;
+                self.record_write_ok(if stored.restart_required {
+                    tr!(text::status::COMPUTE_DEVICE_CHANGED_RESTART, device = device).to_string()
                 } else {
-                    ""
-                };
-                self.record_write_ok(format!(
-                    "翻訳演算デバイスを {} に変更しました{}",
-                    stored.device_name, suffix
-                ));
+                    tr!(text::status::COMPUTE_DEVICE_CHANGED, device = device).to_string()
+                });
             }
             Err(_) => {
                 self.selected_compute_device_key = self.persisted_compute_device_key.clone();
                 self.record_write_err(
                     keys::SELECTED_TRANSLATION_COMPUTE_DEVICE.name(),
-                    "演算デバイスの更新に失敗しました",
+                    text::status::REFUSED_COMPUTE_DEVICE,
                 );
             }
         }
@@ -998,13 +997,15 @@ impl SettingsApp {
             Ok(stored) => {
                 self.compute_type = stored.clone();
                 self.persisted_compute_type = stored.clone();
-                self.record_write_ok(format!("翻訳の計算精度を {stored} に変更しました"));
+                self.record_write_ok(
+                    tr!(text::status::COMPUTE_TYPE_CHANGED, compute_type = stored).to_string(),
+                );
             }
             Err(_) => {
                 self.compute_type = self.persisted_compute_type.clone();
                 self.record_write_err(
                     keys::SELECTED_TRANSLATION_COMPUTE_TYPE.name(),
-                    "計算精度の更新に失敗しました",
+                    text::status::REFUSED_COMPUTE_TYPE,
                 );
             }
         }
@@ -1019,13 +1020,13 @@ impl SettingsApp {
                 self.persisted_font_family = stored.clone();
                 self.font_config = FontConfig::from_saved_family(&stored, schema::FONT_FAMILY_DEFAULT)
                     .with_strategy(self.font_config.strategy.clone());
-                self.record_write_ok(format!(
-                    "UI フォント設定を更新しました（{}・次回起動時に適用）",
-                    self.font_config.summary_ja()
-                ));
+                self.record_write_ok(
+                    tr!(text::status::FONT_CHANGED, font = font_summary(&self.font_config))
+                        .to_string(),
+                );
             }
             Err(_) => {
-                self.record_write_err(keys::FONT_FAMILY.name(), "値が不正です");
+                self.record_write_err(keys::FONT_FAMILY.name(), text::status::REFUSED_VALUE);
             }
         }
     }
@@ -1044,10 +1045,12 @@ impl SettingsApp {
                 self.persisted_ui_scaling = stored_u32;
                 self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
                 ui.set_theme(self.theme.to_cpui_theme());
-                self.record_write_ok(format!("UI スケーリングを {stored}% に更新しました"));
+                self.record_write_ok(
+                    tr!(text::status::SCALING_CHANGED, percent = stored).to_string(),
+                );
             }
             Err(_) => {
-                self.record_write_err(keys::UI_SCALING.name(), "範囲外の数値です");
+                self.record_write_err(keys::UI_SCALING.name(), text::status::REFUSED_RANGE);
             }
         }
     }
@@ -1099,6 +1102,9 @@ impl App for SettingsApp {
 
         let theme = self.theme;
         let config_path_text = self.config.path().display().to_string();
+        let page_heading = PAGE_HEADING.to_string();
+        let heading_description = tr!(text::HEADING_DESCRIPTION).to_string();
+        let settings_file = tr!(text::developer::SETTINGS_FILE, path = config_path_text).to_string();
         let mut clicked_save = false;
         let mut clicked_reload = false;
         let mut foreground_changed = false;
@@ -1149,11 +1155,11 @@ impl App for SettingsApp {
                         section_header(
                             ui,
                             &theme,
-                            PAGE_HEADING,
-                            Some("このページの変更はすぐに保存されます"),
+                            &page_heading,
+                            Some(&heading_description),
                         );
                         if developer_tools {
-                            ui.text(format_args!("設定ファイル: {config_path_text}"))
+                            ui.text(&settings_file)
                                 .mono()
                                 .text_size(theme.typography.description)
                                 .text_color(theme.palette.secondary_text)
@@ -1207,14 +1213,14 @@ impl App for SettingsApp {
                     section_header(
                         ui,
                         &theme,
-                        PAGE_HEADING,
-                        Some("このページの変更はすぐに保存されます"),
+                        &page_heading,
+                        Some(&heading_description),
                     );
 
                     let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
                         ui.scroll().fill().gap(6.0).children(|ui| {
                             if developer_tools {
-                                ui.text(format_args!("設定ファイル: {config_path_text}"))
+                                ui.text(&settings_file)
                                     .mono()
                                     .text_size(theme.typography.description)
                                     .text_color(theme.palette.secondary_text)
@@ -1268,9 +1274,12 @@ impl App for SettingsApp {
                     ChromeButton::Maximize => TitleBarButton::Maximize,
                     ChromeButton::Close => TitleBarButton::Close,
                 };
+                let minimize = TITLE_BAR_MINIMIZE.to_string();
+                let maximize = TITLE_BAR_MAXIMIZE.to_string();
+                let close = title_bar_close_label(close_hides_to_tray).to_string();
                 let config = TitleBarConfig {
                     title: &host.title,
-                    labels: title_bar_labels(close_hides_to_tray),
+                    labels: TitleBarLabels { minimize: &minimize, maximize: &maximize, close: &close },
                     native_pointer: input.native_pointer.then(|| TitleBarPointer {
                         hovered: input.hovered.map(button),
                         pressed: input.pressed.map(button),
@@ -1321,12 +1330,13 @@ impl App for SettingsApp {
                 Ok(stored) => {
                     self.foreground = stored;
                     ui.set_always_on_top(stored);
-                    self.record_write_ok(format!(
-                        "常に手前に表示を{}にしました",
-                        if stored { "オン" } else { "オフ" }
-                    ));
+                    self.record_write_ok(if stored {
+                        tr!(text::status::FOREGROUND_ON).to_string()
+                    } else {
+                        tr!(text::status::FOREGROUND_OFF).to_string()
+                    });
                 }
-                Err(_) => self.record_write_err(keys::ENABLE_FOREGROUND.name(), "更新に失敗しました"),
+                Err(_) => self.record_write_err(keys::ENABLE_FOREGROUND.name(), text::status::REFUSED_UPDATE),
             }
         }
         if auto_clear_changed {
@@ -1336,13 +1346,14 @@ impl App for SettingsApp {
             {
                 Ok(stored) => {
                     self.auto_clear_message_box = stored;
-                    self.record_write_ok(format!(
-                        "送信後のメッセージ欄クリアを{}にしました",
-                        if stored { "オン" } else { "オフ" }
-                    ));
+                    self.record_write_ok(if stored {
+                        tr!(text::status::AUTO_CLEAR_ON).to_string()
+                    } else {
+                        tr!(text::status::AUTO_CLEAR_OFF).to_string()
+                    });
                 }
                 Err(_) => {
-                    self.record_write_err(keys::AUTO_CLEAR_MESSAGE_BOX.name(), "更新に失敗しました")
+                    self.record_write_err(keys::AUTO_CLEAR_MESSAGE_BOX.name(), text::status::REFUSED_UPDATE)
                 }
             }
         }
@@ -1353,13 +1364,14 @@ impl App for SettingsApp {
             {
                 Ok(stored) => {
                     self.show_resend_button = stored;
-                    self.record_write_ok(format!(
-                        "再送信ボタンの表示を{}にしました",
-                        if stored { "オン" } else { "オフ" }
-                    ));
+                    self.record_write_ok(if stored {
+                        tr!(text::status::RESEND_BUTTON_ON).to_string()
+                    } else {
+                        tr!(text::status::RESEND_BUTTON_OFF).to_string()
+                    });
                 }
                 Err(_) => {
-                    self.record_write_err(keys::SHOW_RESEND_BUTTON.name(), "更新に失敗しました")
+                    self.record_write_err(keys::SHOW_RESEND_BUTTON.name(), text::status::REFUSED_UPDATE)
                 }
             }
         }
@@ -1370,13 +1382,14 @@ impl App for SettingsApp {
             {
                 Ok(stored) => {
                     self.check_software_updates = stored;
-                    self.record_write_ok(format!(
-                        "起動時の更新確認を{}にしました",
-                        if stored { "オン" } else { "オフ" }
-                    ));
+                    self.record_write_ok(if stored {
+                        tr!(text::status::UPDATE_CHECK_ON).to_string()
+                    } else {
+                        tr!(text::status::UPDATE_CHECK_OFF).to_string()
+                    });
                 }
                 Err(_) => {
-                    self.record_write_err(keys::CHECK_SOFTWARE_UPDATES.name(), "更新に失敗しました")
+                    self.record_write_err(keys::CHECK_SOFTWARE_UPDATES.name(), text::status::REFUSED_UPDATE)
                 }
             }
         }
@@ -1389,7 +1402,7 @@ impl App for SettingsApp {
         if clicked_reload {
             self.sync_from_config();
             ui.set_theme(self.theme.to_cpui_theme());
-            self.record_write_ok("コアから設定を再読み込みしました");
+            self.record_write_ok(tr!(text::developer::RELOADED).to_string());
         }
 
         if let Some(ref realtime) = self.realtime {
@@ -1637,7 +1650,7 @@ impl SettingsApp {
             setting_group(
                 ui,
                 theme,
-                "リアルタイム音声",
+                &tr!(text::voice_route::TITLE).to_string(),
                 |ui| {
                     let phase_tone = match snap.phase {
                         RealtimePhase::Listening | RealtimePhase::Translated => ReadoutTone::Active,
@@ -1647,23 +1660,27 @@ impl SettingsApp {
                         | RealtimePhase::Stopping => ReadoutTone::Warning,
                         RealtimePhase::Idle | RealtimePhase::Stopped => ReadoutTone::Info,
                     };
-                    let caption_label = if !snap.caption_overlay_available {
-                        "非対応"
-                    } else if snap.caption_overlay_open {
-                        "表示中"
-                    } else if snap.caption_overlay_enabled {
-                        "待機"
-                    } else {
-                        "オフ"
+                    let on_or_off = |on: bool| {
+                        if on { main_page::STATE_TEXT_ENABLED } else { main_page::STATE_TEXT_DISABLED }
                     };
-                    let summary = format!(
-                        "状態: {} | 発話: {}件 | 字幕: {} | Chatbox: {} | TTS: {}",
-                        snap.phase.label_ja(),
-                        snap.utterance_count,
-                        caption_label,
-                        if snap.send_to_chatbox { "オン" } else { "オフ" },
-                        if snap.tts_enabled { "オン" } else { "オフ" },
-                    );
+                    let caption_label = if !snap.caption_overlay_available {
+                        text::voice_route::CAPTION_UNSUPPORTED
+                    } else if snap.caption_overlay_open {
+                        text::voice_route::CAPTION_OPEN
+                    } else if snap.caption_overlay_enabled {
+                        text::voice_route::CAPTION_WAITING
+                    } else {
+                        on_or_off(false)
+                    };
+                    let summary = tr!(
+                        text::voice_route::SUMMARY,
+                        state = snap.phase.label().to_string(),
+                        utterances = snap.utterance_count,
+                        captions = caption_label.to_string(),
+                        chatbox = on_or_off(snap.send_to_chatbox).to_string(),
+                        tts = on_or_off(snap.tts_enabled).to_string(),
+                    )
+                    .to_string();
                     status_readout(ui, theme, phase_tone, &summary);
 
                     if let Some(ref err) = snap.last_error {
@@ -1671,7 +1688,7 @@ impl SettingsApp {
                             ui,
                             theme,
                             ReadoutTone::Failed,
-                            &format!("音声経路エラー: {err}"),
+                            &tr!(text::voice_route::ERROR, error = err).to_string(),
                         );
                     }
                     if let Some(ref note) = snap.mute_sync_notice {
@@ -1679,7 +1696,7 @@ impl SettingsApp {
                             ui,
                             theme,
                             ReadoutTone::Warning,
-                            &format!("VRChat ミュート同期注意: {note}"),
+                            &tr!(text::voice_route::MUTE_SYNC_NOTICE, notice = note).to_string(),
                         );
                     }
                     if let Some(ref note) = snap.caption_overlay_note {
@@ -1687,26 +1704,29 @@ impl SettingsApp {
                             ui,
                             theme,
                             ReadoutTone::Warning,
-                            &format!("字幕オーバーレイ注記: {note}"),
+                            &tr!(text::voice_route::CAPTION_OVERLAY_NOTICE, notice = note).to_string(),
                         );
                     }
                     if !snap.latest_original.is_empty() || !snap.latest_translation.is_empty() {
                         let preview = if snap.latest_translation.is_empty() {
-                            format!("最新認識: {}", snap.latest_original)
+                            tr!(text::voice_route::LATEST_RECOGNITION, text = &snap.latest_original)
+                                .to_string()
                         } else {
-                            format!(
-                                "最新翻訳: {} （原文: {}）",
-                                snap.latest_translation, snap.latest_original
+                            tr!(
+                                text::voice_route::LATEST_TRANSLATION,
+                                translation = &snap.latest_translation,
+                                original = &snap.latest_original,
                             )
+                            .to_string()
                         };
                         status_readout(ui, theme, ReadoutTone::Info, &preview);
                     }
 
-                    let desc = "押したときだけ始まります。起動時にマイクが有効になることはありません";
+                    let desc: &str = &tr!(text::voice_route::START_STOP_DESCRIPTION).to_string();
                     setting_row_with_focus(
                         ui,
                         theme,
-                        "音声認識の開始／停止",
+                        &tr!(text::voice_route::START_STOP).to_string(),
                         Some(desc),
                         |ui| {
                             let mut focused = false;
@@ -1718,7 +1738,7 @@ impl SettingsApp {
                                         RealtimePhase::Starting | RealtimePhase::Stopping
                                     );
                                 let start_resp = ui
-                                    .button("開始")
+                                    .button(tr!(text::voice_route::START))
                                     .disabled(!can_start)
                                     .response();
                                 if start_resp.clicked() {
@@ -1729,14 +1749,14 @@ impl SettingsApp {
                                 // whatever the phase says: only "stop" takes a start back.
                                 let can_stop = stop_is_offered(snap);
                                 let stop_resp = ui
-                                    .button("停止")
+                                    .button(tr!(text::voice_route::STOP))
                                     .disabled(!can_stop)
                                     .response();
                                 if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
                                 }
                                 let refresh_resp = ui
-                                    .button("デバイス更新")
+                                    .button(tr!(text::voice_route::REFRESH_DEVICES))
                                     .response();
                                 if refresh_resp.clicked() {
                                     realtime_actions.refresh_mics = true;
@@ -1752,37 +1772,42 @@ impl SettingsApp {
                     // As on the Tauri app's Device page: a switch of its own for the automatic
                     // choice, and the microphone's select, which cannot be changed while the
                     // switch is on and then shows the microphone in use.
-                    let desc = "オンにすると、OS の既定のマイクに合わせます";
-                    setting_row_with_focus(ui, theme, "マイクの自動選択", Some(desc), |ui| {
-                        ui.switch(&mut self.auto_mic_select, "").aria_label("マイクの自動選択").response().focused()
+                    let desc: &str = &tr!(text::voice_route::AUTO_MIC_SELECT_DESCRIPTION).to_string();
+                    let label: &str = &tr!(text::voice_route::AUTO_MIC_SELECT).to_string();
+                    setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
+                        ui.switch(&mut self.auto_mic_select, "").aria_label(label).response().focused()
                     });
-                    let desc = "自動選択がオフのときに選べます";
-                    setting_row_with_focus(ui, theme, "マイクデバイス", Some(desc), |ui| {
+                    let desc: &str = &tr!(text::voice_route::MICROPHONE_DESCRIPTION).to_string();
+                    let label: &str = &tr!(text::voice_route::MICROPHONE).to_string();
+                    setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                         ui.select(&mut self.selected_mic, &self.realtime_mic_options)
                             .w_fill()
                             .disabled(self.auto_mic_select)
-                            .aria_label("マイクデバイス")
+                            .aria_label(label)
                             .response()
                             .focused()
                     });
 
-                    let desc = "翻訳・VRChat Chatbox (OSC)・字幕オーバーレイ・TTS を独立に切り替え";
+                    let desc: &str = &tr!(text::voice_route::OUTPUTS_DESCRIPTION).to_string();
                     setting_row_with_focus(
                         ui,
                         theme,
-                        "出力・連携スイッチ",
+                        &tr!(text::voice_route::OUTPUTS).to_string(),
                         Some(desc),
                         |ui| {
                             let mut focused = false;
                             ui.column().w_fill().gap(4.0).children(|ui| {
                                 let r1 = ui
-                                    .switch(&mut self.realtime_translation, "翻訳を有効化")
+                                    .switch(
+                                        &mut self.realtime_translation,
+                                        tr!(text::voice_route::TRANSLATION),
+                                    )
                                     .response();
                                 if r1.changed() {
                                     realtime_actions.translation_toggled = true;
                                 }
                                 let r2 = ui
-                                    .switch(&mut self.realtime_chatbox, "Chatbox 送信 (OSC)")
+                                    .switch(&mut self.realtime_chatbox, tr!(text::voice_route::CHATBOX))
                                     .response();
                                 if r2.changed() {
                                     realtime_actions.chatbox_toggled = true;
@@ -1790,14 +1815,14 @@ impl SettingsApp {
                                 let r3 = ui
                                     .switch(
                                         &mut self.realtime_caption_overlay,
-                                        "字幕オーバーレイ (Caption)",
+                                        tr!(text::voice_route::CAPTION_OVERLAY),
                                     )
                                     .response();
                                 if r3.changed() {
                                     realtime_actions.caption_overlay_toggled = true;
                                 }
                                 let r4 = ui
-                                    .switch(&mut self.realtime_tts, "TTS 音声出力")
+                                    .switch(&mut self.realtime_tts, tr!(text::voice_route::TTS))
                                     .response();
                                 if r4.changed() {
                                     realtime_actions.tts_toggled = true;
@@ -1813,16 +1838,17 @@ impl SettingsApp {
         }
 
         // Group 1: IME text input, translation prompt & enumerated compute devices (first setting control for Tab, after the page heading's info mark)
-        setting_group(ui, theme, "翻訳", |ui| {
-            let desc = "LLM で翻訳するときに添える指示";
-            setting_row_with_focus(ui, theme, "翻訳への追加指示", Some(desc), |ui| {
+        setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {
+            let desc: &str = &tr!(text::translation::INSTRUCTIONS_DESCRIPTION).to_string();
+            let label: &str = &tr!(text::translation::INSTRUCTIONS).to_string();
+            setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 let mut focused = false;
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                     let response = ui
                         .text_input(&mut self.llm_instructions)
-                        .placeholder("例: 丁寧な日本語で自然な会話調に翻訳してください")
+                        .placeholder(tr!(text::translation::INSTRUCTIONS_PLACEHOLDER))
                         .w_fill()
-                        .aria_label("翻訳への追加指示")
+                        .aria_label(label)
                         .response();
                     focused = response.focused();
                     if response.changed() {
@@ -1836,7 +1862,7 @@ impl SettingsApp {
                             self.llm_instructions_edit_base = Some(live);
                         }
                     }
-                    if focused && ui.key_pressed(Key::Escape) {
+                    if focused && ui.key_pressed(cpui::Key::Escape) {
                         self.llm_instructions_request = Some(FieldRequest::Revert);
                     } else if response.submitted() {
                         self.llm_instructions_request = Some(FieldRequest::Save);
@@ -1856,41 +1882,45 @@ impl SettingsApp {
                 focused
             });
 
-            let desc = "翻訳の計算に使うデバイス";
-            setting_row_with_focus(ui, theme, "翻訳演算デバイス", Some(desc), |ui| {
+            let desc: &str = &tr!(text::translation::COMPUTE_DEVICE_DESCRIPTION).to_string();
+            let label: &str = &tr!(text::translation::COMPUTE_DEVICE).to_string();
+            setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 ui.select(
                     &mut self.selected_compute_device_key,
                     &self.compute_device_options,
                 )
                 .w_fill()
-                .aria_label("翻訳演算デバイス")
+                .aria_label(label)
                 .response()
                 .focused()
             });
 
-            let desc = "選んだデバイスで使える計算精度";
-            setting_row_with_focus(ui, theme, "計算精度", Some(desc), |ui| {
+            let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
+            let label: &str = &tr!(text::translation::COMPUTE_TYPE).to_string();
+            setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 ui.select(&mut self.compute_type, &self.compute_type_options)
                     .w_fill()
-                    .aria_label("計算精度")
+                    .aria_label(label)
                     .response()
                     .focused()
             });
         });
 
         // Group 2: Display, font strategy & behavior
-        setting_group(ui, theme, "表示", |ui| {
-            let desc = "画面の文字に使うフォント";
-            setting_row_with_focus(ui, theme, "UI フォント", Some(desc), |ui| {
+        setting_group(ui, theme, &tr!(text::display::TITLE).to_string(), |ui| {
+            let desc: &str = &tr!(text::display::FONT_DESCRIPTION).to_string();
+            let label: &str = &tr!(text::display::FONT).to_string();
+            setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 ui.select(&mut self.font_family, &self.font_options)
                     .w_fill()
-                    .aria_label("UI フォント")
+                    .aria_label(label)
                     .response()
                     .focused()
             });
 
-            let desc = "文字と余白の倍率（40〜200%）";
-            setting_row_with_focus(ui, theme, "UI スケーリング", Some(desc), |ui| {
+            let desc: &str = &tr!(text::display::SCALING_DESCRIPTION).to_string();
+            let label: &str = &tr!(text::display::SCALING).to_string();
+            setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 let mut focused = false;
                 ui.row()
                     .w_fill()
@@ -1908,7 +1938,7 @@ impl SettingsApp {
                             )
                             // 10% at a time, as the Tauri app's slider and the log's A− and A＋.
                             .step(UI_SCALING_STEP)
-                            .aria_label("UI スケーリング")
+                            .aria_label(label)
                             // What a screen reader says for the value: the percentage, as the
                             // Tauri app's slider says it.
                             .aria_value(&said)
@@ -1930,34 +1960,36 @@ impl SettingsApp {
             // One row each, the item's name on the left and its switch in the control's place,
             // in the order of the Tauri app's pages. The switch carries no text of its own, so
             // it is named for assistive technology by the row.
-            let switch_row = |ui: &mut Ui<'_>, label: &str, desc: Option<&str>, value: &mut bool, changed: &mut bool| {
-                setting_row_with_focus(ui, theme, label, desc, |ui| {
-                    let response = ui.switch(value, "").aria_label(label).response();
+            let switch_row = |ui: &mut Ui<'_>, label: Key, desc: Option<Key>, value: &mut bool, changed: &mut bool| {
+                let label = label.to_string();
+                let desc = desc.map(|desc| desc.to_string());
+                setting_row_with_focus(ui, theme, &label, desc.as_deref(), |ui| {
+                    let response = ui.switch(value, "").aria_label(&label).response();
                     if response.changed() {
                         *changed = true;
                     }
                     response.focused()
                 });
             };
-            switch_row(ui, "常に手前に表示", None, &mut self.foreground, foreground_changed);
+            switch_row(ui, text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
             switch_row(
                 ui,
-                "再送信ボタンを表示",
-                Some("送信したメッセージにポインターを重ねると、再送信ボタンが出ます"),
+                text::display::RESEND_BUTTON,
+                Some(text::display::RESEND_BUTTON_DESCRIPTION),
                 &mut self.show_resend_button,
                 show_resend_changed,
             );
             switch_row(
                 ui,
-                "送信後にメッセージ欄をクリア",
+                text::display::AUTO_CLEAR,
                 None,
                 &mut self.auto_clear_message_box,
                 auto_clear_changed,
             );
             switch_row(
                 ui,
-                "起動時に更新を確認",
-                Some("起動のたびに新しい版を問い合わせます"),
+                text::display::UPDATE_CHECK,
+                Some(text::display::UPDATE_CHECK_DESCRIPTION),
                 &mut self.check_software_updates,
                 check_updates_changed,
             );
@@ -1970,11 +2002,12 @@ impl SettingsApp {
         let selected = self.selected_row;
         let selected_label = selected
             .and_then(|i| self.config_rows.get(i))
-            .map(|r| r.key.as_str())
-            .unwrap_or("なし");
-        ui.text(format_args!(
-            "コア設定一覧（{} 件・仮想スクロール） / 選択: {}",
-            row_count, selected_label
+            .map(|r| r.key.clone())
+            .unwrap_or_else(|| tr!(text::developer::NONE_SELECTED).to_string());
+        ui.text(tr!(
+            text::developer::LIST_SUMMARY,
+            total = row_count,
+            selected = selected_label,
         ))
         .text_size(theme.typography.description)
         .text_color(theme.palette.description_text);
@@ -1998,7 +2031,7 @@ impl SettingsApp {
                     .items_center()
                     .bg(bg)
                     .children(|ui| {
-                        if ui.button("選択").small().clicked() {
+                        if ui.button(tr!(text::developer::SELECT)).small().clicked() {
                             *clicked_row = Some(i);
                         }
                         ui.text(&self.config_rows[i].display)
@@ -2031,15 +2064,17 @@ fn render_footer_bar(
             .gap(theme.spacing.small)
             .items_center()
             .children(|ui| {
-                if ui.button("今すぐ保存").primary().small().clicked() {
+                if ui.button(tr!(text::developer::SAVE_NOW)).primary().small().clicked() {
                     *clicked_save = true;
                 }
-                if ui.button("コアから再読み込み").small().clicked() {
+                if ui.button(tr!(text::developer::RELOAD)).small().clicked() {
                     *clicked_reload = true;
                 }
-                ui.text(format_args!(
-                    "保存 {} 回 | 倍率 {} | 設定 {} 件",
-                    save_count, scaling_display, row_count
+                ui.text(tr!(
+                    text::developer::COUNTERS,
+                    saves = save_count,
+                    scale = scaling_display,
+                    total = row_count,
                 ))
                 .text_size(theme.typography.readout)
                 .text_color(theme.palette.description_text);
@@ -2151,26 +2186,49 @@ pub fn format_scaling_label(saved: u32, applied: i64) -> String {
     if i64::from(saved) == applied {
         format!("{applied}%")
     } else {
-        format!("適用 {applied}%（保存 {saved}%）")
+        tr!(text::display::SCALING_CLAMPED, applied = applied, saved = saved).to_string()
     }
 }
 
 /// Formats a persistence failure reason reported by `Config::persistence_status`.
 pub fn format_save_failure_message(reason: &str) -> String {
     if reason == "load_failed" {
-        "設定ファイルを読み込めなかったため、変更を保存できません。原因を取り除いてから再起動してください"
-            .to_string()
+        tr!(text::status::SAVE_BLOCKED).to_string()
     } else {
-        format!("設定を保存できませんでした: {reason}（自動で再試行します）")
+        tr!(text::status::SAVE_FAILED, reason = reason).to_string()
     }
 }
 
 /// Formats the warning banner shown when a malformed `config.json` was moved aside at start-up.
 pub fn format_unreadable_backup_message(backup_path: &Path) -> String {
-    format!(
-        "設定ファイルが壊れていたため、別の名前で残して初期設定で起動しました。残した場所: {}",
-        backup_path.display()
-    )
+    tr!(text::status::UNREADABLE_BACKUP, path = backup_path.display().to_string()).to_string()
+}
+
+/// The fonts the text is drawn with, for the status line: in the order the font set puts them,
+/// so the first one named is the one seen. A font file is named by its file name alone.
+pub fn font_summary(font: &FontConfig) -> String {
+    let packaged = packaged_font(&font.strategy).map(|packaged| match packaged {
+        PackagedFont::Embedded => tr!(text::fonts::BUNDLED).to_string(),
+        PackagedFont::File { file_name, .. } => file_name,
+    });
+    match (&font.user_family, packaged) {
+        (Some(family), Some(packaged)) => {
+            tr!(text::fonts::THEN, first = family, second = packaged).to_string()
+        }
+        (Some(family), None) => tr!(text::fonts::OS_PREFERRED, family = family).to_string(),
+        (None, Some(packaged)) => packaged,
+        (None, None) => tr!(text::fonts::OS_DEFAULT).to_string(),
+    }
+}
+
+/// The name the list of fonts shows for the font the app is packaged with.
+pub fn packaged_font_label(strategy: &FontStrategy) -> Option<String> {
+    Some(match packaged_font(strategy)? {
+        PackagedFont::Embedded => tr!(text::fonts::PACKAGED).to_string(),
+        PackagedFont::File { family, .. } => {
+            tr!(text::fonts::PACKAGED_FAMILY, family = family).to_string()
+        }
+    })
 }
 
 fn compute_device_key(device: &ComputeDevice) -> String {
@@ -2202,7 +2260,7 @@ pub fn compute_device_options(devices: &[ComputeDevice]) -> Vec<(String, String)
                 label = format!("{label}:{index}");
             }
             if device.restart_required {
-                label = format!("{label}（再起動後に使えます）");
+                label = tr!(compute_text::AFTER_RESTART, device = &label).to_string();
             }
             (compute_device_key(device), label)
         })
@@ -2238,11 +2296,11 @@ fn build_compute_type_options(
         .enumerate()
         .map(|(index, id)| {
             let label = if index == 0 && *id == "auto" {
-                "自動".to_string()
+                tr!(compute_text::TYPE_TEMPLATE_AUTO).to_string()
             } else if index == 1 {
-                format!("{id}（精度が悪く、処理は早い）")
+                tr!(compute_text::TYPE_TEMPLATE_LOW, type_name = *id).to_string()
             } else if index == last {
-                format!("{id}（精度が良く、処理は遅い）")
+                tr!(compute_text::TYPE_TEMPLATE_HIGH, type_name = *id).to_string()
             } else {
                 (*id).to_string()
             };
@@ -2250,10 +2308,10 @@ fn build_compute_type_options(
         })
         .collect();
     if options.is_empty() {
-        options.push(("auto".to_string(), "自動".to_string()));
+        options.push(("auto".to_string(), tr!(compute_text::TYPE_TEMPLATE_AUTO).to_string()));
     }
     if !current.is_empty() && !options.iter().any(|(v, _)| v == current) {
-        options.push((current.to_string(), format!("{current}（現在の設定）")));
+        options.push((current.to_string(), tr!(text::CURRENT_VALUE, value = current).to_string()));
     }
     options
 }
@@ -2264,17 +2322,30 @@ fn build_compute_type_options(
 fn build_font_options(current_family: &str, strategy: &FontStrategy) -> Vec<(String, String)> {
     let mut options: Vec<(String, String)> = PRESET_JAPANESE_FAMILIES
         .iter()
-        .filter(|(value, _)| *value != schema::FONT_FAMILY_DEFAULT)
-        .map(|(value, label)| match (value.is_empty(), packaged_font_label(strategy)) {
+        .filter(|family| **family != schema::FONT_FAMILY_DEFAULT)
+        .map(|family| match (family.is_empty(), packaged_font_label(strategy)) {
             (true, Some(packaged)) => (String::new(), packaged),
-            _ => ((*value).to_string(), (*label).to_string()),
+            _ => ((*family).to_string(), font_family_label(family)),
         })
         .collect();
     let trimmed = current_family.trim();
     if !trimmed.is_empty() && !options.iter().any(|(v, _)| v == trimmed) {
-        options.push((trimmed.to_string(), format!("{trimmed}（現在の設定）")));
+        options.push((trimmed.to_string(), tr!(text::CURRENT_VALUE, value = trimmed).to_string()));
     }
     options
+}
+
+/// The name of a preset font family in the list of choices. A family without a note is shown
+/// by its own name, which is the same in every language.
+fn font_family_label(family: &str) -> String {
+    let key = match family {
+        "" => text::fonts::DEFAULT,
+        "Yu Gothic UI" => text::fonts::YU_GOTHIC_UI,
+        "BIZ UDGothic" => text::fonts::BIZ_UDGOTHIC,
+        "Meiryo" => text::fonts::MEIRYO,
+        _ => return family.to_string(),
+    };
+    key.to_string()
 }
 
 fn is_sensitive_key(key: &str) -> bool {
@@ -2329,6 +2400,7 @@ mod tests {
 
     #[test]
     fn devices_and_precisions_are_named_as_the_tauri_app_names_them() {
+        let _language = astarot_i18n::testing::use_language("ja");
         let device = |name: &str, kind: &str, index: u32, restart: bool| ComputeDevice {
             device_name: name.to_string(),
             device: kind.to_string(),
@@ -2370,6 +2442,7 @@ mod tests {
 
     #[test]
     fn auto_mic_select_uses_auto_choice_so_saved_device_can_still_be_pinned() {
+        let _language = astarot_i18n::testing::use_language("ja");
         let dir = tempfile::tempdir().unwrap();
         let env = Environment {
             version: "0.8.0-ui-test".to_string(),

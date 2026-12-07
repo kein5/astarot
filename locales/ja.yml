@@ -4218,3 +4218,163 @@ talk_ai:
     # 自分のサーバーのとき（#1524）。アドレスが応答しないのは、ネットワークよりもサーバーが起動していないことが多い。
     errors_local:
         talk_unreachable: "vLLM-Omniのサーバーが起動しているか確かめてください。アドレスから応答がありませんでした。そのうえで、サーバーのアドレスを確かめてください。"
+
+# CPUIのアプリの画面（native/ui、native/ui-vr）の文言。TauriのUIにはない画面のもの。
+# TauriのUIにもある文言は、そちらのキー（studio.minimize など）を使う。
+cpui:
+    # トレイのメニューのうち、まだ出していない音声の 2 項目（native/app/src/tray.rs）。
+    tray:
+        stop_speech: "読み上げを止める"
+        mute: "ミュートする"
+    # 設定画面（native/ui/src/settings.rs）。
+    settings:
+        heading: "設定"
+        heading_description: "このページの変更はすぐに保存されます"
+        # 保存してあるが、選択肢にはない値。
+        current_value: "{{value}}（現在の設定）"
+        # 設定の下の、状態の行。
+        status:
+            loaded_motion_reduced: "設定を読み込みました | フォント: {{font}} | 視差効果を減らす: 有効"
+            loaded_motion_full: "設定を読み込みました | フォント: {{font}} | 視差効果を減らす: 無効"
+            save_recovered: "設定を保存できるようになり、変更を保存しました"
+            save_blocked: "設定ファイルを読み込めなかったため、変更を保存できません。原因を取り除いてから再起動してください"
+            save_failed: "設定を保存できませんでした: {{reason}}（自動で再試行します）"
+            unreadable_backup: "設定ファイルが壊れていたため、別の名前で残して初期設定で起動しました。残した場所: {{path}}"
+            change_failed: "設定を変更できませんでした（{{setting}}）: {{detail}}"
+            # change_failed の {{detail}}。
+            refused_compute_device: "演算デバイスの更新に失敗しました"
+            refused_compute_type: "計算精度の更新に失敗しました"
+            refused_value: "値が不正です"
+            refused_range: "範囲外の数値です"
+            refused_update: "更新に失敗しました"
+            instructions_changed: "翻訳への追加指示を変更しました"
+            compute_device_changed: "翻訳演算デバイスを {{device}} に変更しました"
+            compute_device_changed_restart: "翻訳演算デバイスを {{device}} に変更しました（反映には再起動が必要です）"
+            compute_type_changed: "翻訳の計算精度を {{compute_type}} に変更しました"
+            font_changed: "UI フォント設定を更新しました（{{font}}・次回起動時に適用）"
+            scaling_changed: "UI スケーリングを {{percent}}% に更新しました"
+            foreground_on: "常に手前に表示をオンにしました"
+            foreground_off: "常に手前に表示をオフにしました"
+            auto_clear_on: "送信後のメッセージ欄クリアをオンにしました"
+            auto_clear_off: "送信後のメッセージ欄クリアをオフにしました"
+            resend_button_on: "再送信ボタンの表示をオンにしました"
+            resend_button_off: "再送信ボタンの表示をオフにしました"
+            update_check_on: "起動時の更新確認をオンにしました"
+            update_check_off: "起動時の更新確認をオフにしました"
+        # 音声認識を始めたり止めたりし、出力を切り替えるまとまり。
+        voice_route:
+            title: "リアルタイム音声"
+            summary: "状態: {{state}} | 発話: {{utterances}}件 | 字幕: {{captions}} | Chatbox: {{chatbox}} | TTS: {{tts}}"
+            # summary の {{captions}}。オーバーレイがオフのときは main_page.state_text_disabled を出す。
+            caption_unsupported: "非対応"
+            caption_open: "表示中"
+            caption_waiting: "待機"
+            error: "音声経路エラー: {{error}}"
+            mute_sync_notice: "VRChat ミュート同期注意: {{notice}}"
+            caption_overlay_notice: "字幕オーバーレイ注記: {{notice}}"
+            latest_recognition: "最新認識: {{text}}"
+            latest_translation: "最新翻訳: {{translation}} （原文: {{original}}）"
+            start_stop: "音声認識の開始／停止"
+            start_stop_description: "押したときだけ始まります。起動時にマイクが有効になることはありません"
+            start: "開始"
+            stop: "停止"
+            refresh_devices: "デバイス更新"
+            auto_mic_select: "マイクの自動選択"
+            auto_mic_select_description: "オンにすると、OS の既定のマイクに合わせます"
+            microphone: "マイクデバイス"
+            microphone_description: "自動選択がオフのときに選べます"
+            no_microphone: "マイクが見つかりません"
+            outputs: "出力・連携スイッチ"
+            outputs_description: "翻訳・VRChat Chatbox (OSC)・字幕オーバーレイ・TTS を独立に切り替え"
+            translation: "翻訳を有効化"
+            chatbox: "Chatbox 送信 (OSC)"
+            caption_overlay: "字幕オーバーレイ (Caption)"
+            tts: "TTS 音声出力"
+        translation:
+            title: "翻訳"
+            instructions: "翻訳への追加指示"
+            instructions_description: "LLM で翻訳するときに添える指示"
+            instructions_placeholder: "例: 丁寧な日本語で自然な会話調に翻訳してください"
+            instructions_control_characters: "追加の指示にタブなどの制御文字は使えません。取り除いてください。"
+            compute_device: "翻訳演算デバイス"
+            compute_device_description: "翻訳の計算に使うデバイス"
+            compute_type: "計算精度"
+            compute_type_description: "選んだデバイスで使える計算精度"
+        display:
+            title: "表示"
+            font: "UI フォント"
+            font_description: "画面の文字に使うフォント"
+            scaling: "UI スケーリング"
+            scaling_description: "文字と余白の倍率（40〜200%）"
+            # 保存した値が適用できる範囲の外のときに、スライダーの横に出す。
+            scaling_clamped: "適用 {{applied}}%（保存 {{saved}}%）"
+            foreground: "常に手前に表示"
+            auto_clear: "送信後にメッセージ欄をクリア"
+            resend_button: "再送信ボタンを表示"
+            resend_button_description: "送信したメッセージにポインターを重ねると、再送信ボタンが出ます"
+            update_check: "起動時に更新を確認"
+            update_check_description: "起動のたびに新しい版を問い合わせます"
+        # UIのフォントの選択肢と、使っているフォントの出どころ。
+        fonts:
+            default: "既定（OS の日本語フォント）"
+            # アプリに同梱したフォントを、選択肢の先頭に出すときの名前。
+            packaged: "同梱"
+            packaged_family: "同梱（{{family}}）"
+            yu_gothic_ui: "Yu Gothic UI（Windows 標準）"
+            biz_udgothic: "BIZ UDGothic（Windows UD）"
+            meiryo: "Meiryo（メイリオ）"
+            os_preferred: "OS フォント（優先: {{family}}）"
+            os_default: "OS 日本語フォント（既定スタック）"
+            bundled: "同梱フォント"
+            # 使う順に並べた2つのフォント。
+            then: "{{first}}、次に {{second}}"
+        # ASTAROT_CPUI_DEV_TOOLS=1 のときだけ出る。
+        developer:
+            settings_file: "設定ファイル: {{path}}"
+            list_summary: "コア設定一覧（{{total}} 件・仮想スクロール） / 選択: {{selected}}"
+            none_selected: "なし"
+            select: "選択"
+            save_now: "今すぐ保存"
+            reload: "コアから再読み込み"
+            counters: "保存 {{saves}} 回 | 倍率 {{scale}} | 設定 {{total}} 件"
+            saved_now: "設定を保存しました（{{saves}} 回目）"
+            reloaded: "コアから設定を再読み込みしました"
+    # リアルタイム音声経路の状態と失敗（native/ui/src/realtime.rs）。
+    realtime:
+        phase_initializing: "初期化中"
+        phase_idle: "待機"
+        phase_starting: "開始中"
+        phase_listening: "認識中"
+        phase_translated: "翻訳済み"
+        phase_stopping: "停止中"
+        phase_stopped: "停止"
+        phase_error: "エラー"
+        backend_exited: "バックエンドが異常終了しました（終了コード: {{code}}）"
+        auto_mic_off_failed: "自動マイク選択の解除に失敗しました"
+        mic_start_failed: "マイク認識を開始できませんでした（利用可能なマイクまたは設定を確認してください）"
+        mic_stop_unconfirmed: "マイク認識の停止を確認できませんでした"
+        mute_sync_disabled: "OSCQuery との接続不可により VRChat ミュート同期が自動解除されました（開始前に設定を確認してください）"
+    # VRパネルの経路のウィンドウ（native/ui-vr/src/routes.rs）。
+    vr_routes:
+        title: "経路（VR パネル）"
+        running: "動作中"
+        all_off: "すべてオフ"
+        stop_all: "すべて停止"
+        preset_conversation: "会話"
+        preset_captions_only: "字幕のみ"
+        preset_speech_only: "読み上げのみ"
+        preset_voice_changer: "声質変換"
+        locked: "デスクトップ側の設定画面が開いているため切替ロック中（「すべて停止」のみ有効）"
+        send: "送信（自分の声）"
+        send_chatbox: "チャットボックスへ送信"
+        send_translate: "送信前に翻訳"
+        send_tts: "読み上げ（TTS）"
+        send_rvc: "声質変換（RVC）"
+        receive: "受信（相手の声）"
+        receive_caption: "字幕を表示"
+        receive_translate: "受信を翻訳"
+        volumes: "TTS 音量: {{tts}}% / RVC 音量: {{rvc}}%"
+        summary: "CPUI Offscreen → PanelSurface | 停止回数: {{stops}} | TTS: {{tts}} / RVC: {{rvc}}"
+        # summary の {{tts}} と {{rvc}}。
+        state_on: "ON"
+        state_off: "OFF"

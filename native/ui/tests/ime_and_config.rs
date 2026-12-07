@@ -15,7 +15,10 @@ use std::sync::Arc;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Config, Environment, Platform as CorePlatform, SaveOutcome, keys};
 use astarot_platform::Platform;
-use astarot_ui::settings::{format_save_failure_message, format_scaling_label, theme_from_config};
+use astarot_ui::settings::{
+    font_summary, format_save_failure_message, format_scaling_label, packaged_font_label,
+    theme_from_config,
+};
 use astarot_ui::SettingsApp;
 use cpui::{App, Color, Context, FontWeight, Key, Offscreen};
 use segal_cpui::{FontConfig, FontStrategy, PRESETS, ReadoutTone, SegalPalette, SegalTheme, ThemeColors};
@@ -62,6 +65,7 @@ fn maybe_dump_ppm(name: &str, target: &Offscreen) {
 
 #[test]
 fn ime_preedit_clause_commit_and_ime_area_work_with_real_core_config() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     let platform = Platform::noop("0.8.0-cpui-test", true);
@@ -220,6 +224,7 @@ fn ime_preedit_clause_commit_and_ime_area_work_with_real_core_config() {
 
 #[test]
 fn settings_screen_reads_and_renders_real_persisted_values_including_narrow_layout() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     config
@@ -262,6 +267,7 @@ fn settings_screen_reads_and_renders_real_persisted_values_including_narrow_layo
 
 #[test]
 fn secret_keys_including_papago_client_id_are_redacted_and_high_ui_scaling_is_preserved() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     config
@@ -311,6 +317,7 @@ fn secret_keys_including_papago_client_id_are_redacted_and_high_ui_scaling_is_pr
 
 #[test]
 fn layout_keeps_usable_body_height_at_400x300_200_percent_and_860x640_100_percent() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     let platform = Platform::noop("0.8.0-cpui-test", true);
@@ -372,6 +379,7 @@ fn layout_keeps_usable_body_height_at_400x300_200_percent_and_860x640_100_percen
 
 #[test]
 fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_failure() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     // A directory at `config.json` causes an unreadable I/O error on both Windows and Linux,
     // triggering core's startup `load_failed` callback without scheduling retries.
@@ -429,6 +437,7 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
 
 #[test]
 fn delayed_failure_callback_cannot_resurrect_warning_after_recovery() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     let mut app = SettingsApp::new(
@@ -475,6 +484,7 @@ fn delayed_failure_callback_cannot_resurrect_warning_after_recovery() {
 
 #[test]
 fn malformed_config_backup_path_is_surfaced_to_ui() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("config.json"), "{ invalid json").expect("write malformed");
 
@@ -508,6 +518,7 @@ fn malformed_config_backup_path_is_surfaced_to_ui() {
 
 #[test]
 fn settings_compute_device_selector_binds_to_enumerated_devices_and_reconciles_compute_type() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let gpu = serde_json::json!({
         "device": "directml",
@@ -566,6 +577,7 @@ fn settings_compute_device_selector_binds_to_enumerated_devices_and_reconciles_c
 
 #[test]
 fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_from_body_regular() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
@@ -595,9 +607,9 @@ fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_f
     let font_config = FontConfig::default().with_strategy(strategy);
     let font_set = font_config.to_cpui_font_set();
     assert!(
-        font_config.summary_ja().contains("NotoSansJP[wght].ttf"),
+        font_summary(&font_config).contains("NotoSansJP[wght].ttf"),
         "summary must report bundled font: {}",
-        font_config.summary_ja()
+        font_summary(&font_config)
     );
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
 
@@ -732,6 +744,7 @@ fn bundled_noto_sans_jp_renders_settings_screen_and_distinguishes_heading_bold_f
 /// it nor touches the saved value.
 #[test]
 fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     config.write(keys::TTS_OUTPUT_VOLUME, 200).expect("volume");
@@ -764,6 +777,7 @@ fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
 fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     use cpui::accesskit::Role;
 
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     config.write(keys::UI_SCALING, 120).expect("scaling");
@@ -849,6 +863,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
 /// the two that need a word of explanation have it on the row's info mark.
 #[test]
 fn settings_switches_stand_one_to_a_row_with_their_names() {
+    let _language = astarot_i18n::testing::use_language("ja");
     use cpui::accesskit::Role;
 
     let dir = tempfile::tempdir().expect("tempdir");
@@ -911,6 +926,7 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
 /// core would refuse is not sent, and what is wrong is said under the field.
 #[test]
 fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_back() {
+    let _language = astarot_i18n::testing::use_language("ja");
     const SAVED: &str = "敬語を使わない";
     let font_set = FontConfig::default().to_cpui_font_set();
     // A screen with saved instructions and keyboard focus in their field.
@@ -1113,6 +1129,7 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
 fn settings_screen_shows_the_developer_tools_only_when_asked() {
     use cpui::accesskit::Role;
 
+    let _language = astarot_i18n::testing::use_language("ja");
     let said = |developer_tools: bool| {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = open_temp_config(dir.path());
@@ -1160,12 +1177,96 @@ fn settings_screen_shows_the_developer_tools_only_when_asked() {
     assert!(has(&texts, "設定を読み込みました"));
 }
 
+/// With `UI_LANGUAGE` at English the screen says everything in English: its headings, the names
+/// and descriptions of its controls, the choices, the status line and the developer tools.
+#[test]
+fn settings_screen_is_in_english_when_the_ui_language_is_english() {
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    let font_config = FontConfig::default();
+    let font_set = font_config.to_cpui_font_set();
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+        .with_close_config_on_exit(false)
+        .with_bench_disabled()
+        .with_developer_tools(true);
+    let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+    let _ = ctx.frame(&mut target, &mut app);
+
+    let nodes = ctx.accessibility().nodes;
+    let texts: Vec<String> = nodes
+        .iter()
+        .flat_map(|(_, n)| [n.label(), n.value(), n.description()])
+        .flatten()
+        .map(str::to_owned)
+        .collect();
+    let has = |needle: &str| texts.iter().any(|text| text.contains(needle));
+    for words in [
+        "Settings",
+        "Translation",
+        "Extra instructions for translation",
+        "Processing device for translation",
+        "Processing type",
+        "UI font",
+        "Settings file: ",
+        "Display",
+        "UI scaling",
+        "Always on top",
+        "Check for updates at startup",
+        "Default (system Japanese fonts)",
+        "Settings loaded | Font: System Japanese fonts (default stack) | Reduce motion: on",
+        "Saves: 0 | Scale: 100% | Settings: ",
+        "Core settings: ",
+        "Selected: none",
+    ] {
+        assert!(has(words), "{words} in {texts:?}");
+    }
+    let buttons: Vec<&str> = nodes
+        .iter()
+        .filter(|(_, n)| n.role() == Role::Button)
+        .filter_map(|(_, n)| n.label())
+        .collect();
+    for name in ["Save now", "Reload from the core", "Select"] {
+        assert!(buttons.contains(&name), "{name} in {buttons:?}");
+    }
+    let japanese = |c: char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}');
+    let left: Vec<&String> = texts.iter().filter(|text| text.chars().any(japanese)).collect();
+    assert!(left.is_empty(), "text still in Japanese: {left:?}");
+    // The closed select shows only the font in use; the other choices are named in English too.
+    let fonts: Vec<&str> = app.font_options().iter().map(|(_, name)| name.as_str()).collect();
+    assert!(fonts.contains(&"BIZ UDGothic (Windows UD)"), "{fonts:?}");
+
+    assert_eq!(format_scaling_label(225, 200), "Applied 200% (saved 225%)");
+    assert!(format_save_failure_message("permission_denied").contains("permission_denied"));
+
+    // Over-long instructions say why in English too.
+    for _ in 0..2 {
+        ctx.input.push_key(Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    ctx.input.text = "a".repeat(501);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.push_key(Key::Enter);
+    let _ = ctx.frame(&mut target, &mut app);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert_eq!(
+        app.llm_instructions_problem(),
+        Some("Additional instructions are one line of up to 500 characters, and this is 501. Shorten it.")
+    );
+    config.close();
+}
+
 /// A saved font that is still the core's default is no choice of the user's: the app's packaged
 /// font is drawn first and is what the select shows, and nothing is written for it.
 #[test]
 fn a_font_never_chosen_gives_way_to_the_packaged_font() {
     use astarot_core::config::schema::FONT_FAMILY_DEFAULT;
 
+    let _language = astarot_i18n::testing::use_language("ja");
     let packaged = FontStrategy::FontFile {
         path: Path::new("fonts").join("NotoSansJP[wght].ttf"),
         fallback_os: true,
@@ -1200,11 +1301,69 @@ fn a_font_never_chosen_gives_way_to_the_packaged_font() {
     assert!(app.font_options().iter().any(|(saved, _)| saved == "Meiryo"));
     config.close();
 }
+
+/// The status line names the fonts in the order they are used, and a font file by its name
+/// without its folder. The words are those of the UI language.
+#[test]
+fn the_font_summary_and_the_packaged_font_are_named_in_the_ui_language() {
+    let file = FontStrategy::FontFile {
+        path: Path::new("some").join("deep").join("folder").join("NotoSansJP[wght].ttf"),
+        fallback_os: true,
+    };
+    static DUMMY: &[u8] = b"font-bytes";
+    let bytes = FontStrategy::BundledBytes { ui: DUMMY, mono: None, fallback_os: true };
+    let shown = || {
+        [
+            font_summary(&FontConfig::from_user_family("Yu Gothic UI").with_strategy(file.clone())),
+            font_summary(&FontConfig::default().with_strategy(file.clone())),
+            font_summary(&FontConfig::default().with_strategy(bytes.clone())),
+            font_summary(&FontConfig::from_user_family("Meiryo").with_strategy(bytes.clone())),
+            font_summary(&FontConfig::from_user_family("Meiryo")),
+            font_summary(&FontConfig::default()),
+            packaged_font_label(&bytes).expect("built-in bytes are a packaged font"),
+            packaged_font_label(&file).expect("a font file is a packaged font"),
+        ]
+    };
+    assert_eq!(packaged_font_label(&FontStrategy::OsJapanese), None);
+
+    let language = astarot_i18n::testing::use_language("ja");
+    assert_eq!(
+        shown(),
+        [
+            "Yu Gothic UI、次に NotoSansJP[wght].ttf",
+            "NotoSansJP[wght].ttf",
+            "同梱フォント",
+            "Meiryo、次に 同梱フォント",
+            "OS フォント（優先: Meiryo）",
+            "OS 日本語フォント（既定スタック）",
+            "同梱",
+            "同梱（Noto Sans JP）",
+        ]
+    );
+    drop(language);
+
+    let _language = astarot_i18n::testing::use_language("en");
+    assert_eq!(
+        shown(),
+        [
+            "Yu Gothic UI, then NotoSansJP[wght].ttf",
+            "NotoSansJP[wght].ttf",
+            "Bundled font",
+            "Meiryo, then Bundled font",
+            "System font (preferred: Meiryo)",
+            "System Japanese fonts (default stack)",
+            "Bundled",
+            "Bundled (Noto Sans JP)",
+        ]
+    );
+}
+
 #[test]
 fn settings_screen_moves_inline_descriptions_to_tooltips() {
     use cpui::accesskit::Role;
     use std::time::{Duration, Instant};
 
+    let _language = astarot_i18n::testing::use_language("ja");
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     let font_config = FontConfig::default();
@@ -1327,7 +1486,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     maybe_dump_ppm("tooltip_01_hover_compute_device", &target);
 
     // Moving to the page heading shows the section_header subtitle in a tooltip.
-    ctx.input.pointer = Some(label_center(astarot_ui::settings::PAGE_HEADING));
+    ctx.input.pointer = Some(label_center(&astarot_ui::settings::PAGE_HEADING.to_string()));
     let _ = frame_at(&mut ctx, &mut target, &mut app, 276);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 292);
     assert_eq!(
