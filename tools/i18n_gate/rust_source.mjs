@@ -298,9 +298,29 @@ const ITEM_START = new Set([
     "let",
 ]);
 
+// What stands between `const` and `fn` in a function's head.
+const FN_QUALIFIERS = new Set(["fn", "unsafe", "async", "extern"]);
+
+// Whether the item or statement at tokens[at] is a const, a static or a let: one with a value,
+// which ends at its ";" whatever blocks the value has. `const fn` is a function.
+const hasValue = (tokens, at) => {
+    let i = at;
+    if (isIdent(tokens[i], "pub")) {
+        i++;
+        // pub(crate), pub(in path)
+        if (isPunct(tokens[i], "(")) {
+            while (i < tokens.length && !isPunct(tokens[i], ")")) i++;
+            i++;
+        }
+    }
+    if (isIdent(tokens[i], "let") || isIdent(tokens[i], "static")) return true;
+    return isIdent(tokens[i], "const") && !(tokens[i + 1]?.type === "ident" && FN_QUALIFIERS.has(tokens[i + 1].value));
+};
+
 // The index after what the attributes at tokens[at] stand on. An item or a statement runs up to
-// its ";" or through its "{...}". A match arm, a field or a variant also ends at its "," (an
-// item's generics have commas outside every bracket, so an item does not).
+// its ";" or through its "{...}"; a const, a static or a let always up to its ";". A match arm, a
+// field or a variant also ends at its "," (an item's generics have commas outside every bracket,
+// so an item does not).
 const skipItem = (tokens, at) => {
     let i = at;
     while (isPunct(tokens[i], "#")) {
@@ -309,6 +329,7 @@ const skipItem = (tokens, at) => {
         i = attribute.end;
     }
     const listed = !(tokens[i]?.type === "ident" && ITEM_START.has(tokens[i].value));
+    const valued = hasValue(tokens, i);
     let depth = 0;
     for (; i < tokens.length; i++) {
         const token = tokens[i];
@@ -319,7 +340,7 @@ const skipItem = (tokens, at) => {
             if (depth < 0) return i;
             // An arm's value goes on after a block: if a { ... } else { ... }, match x { ... }.len().
             const goesOn = listed && (isIdent(tokens[i + 1], "else") || isPunct(tokens[i + 1], "."));
-            if (depth === 0 && token.value === "}" && !goesOn) return i + 1;
+            if (depth === 0 && token.value === "}" && !goesOn && !valued) return i + 1;
         } else if (depth === 0 && (token.value === ";" || (listed && token.value === ","))) return i + 1;
     }
     return i;

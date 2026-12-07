@@ -449,6 +449,27 @@ test("Rust: Key::find checks a key behind parentheses and branches", () => {
     );
 });
 
+test("Rust: a test-only const, static or let runs to its semicolon", () => {
+    const result = scanRust(`
+        #[cfg(test)]
+        const TEXT: &str = if true { "試験A" } else { "試験B" };
+        #[cfg(test)]
+        pub(crate) static TABLE: [&str; 2] = match 1 { 1 => { ["試験C", "試験D"] } _ => ["試験E", "試験F"] };
+        fn view(ui: &mut Ui<'_>, kind: Kind) {
+            #[cfg(test)]
+            let label = if kind.on() { "試験G" } else if kind.off() { "試験H" } else { "試験I" };
+            ui.text("本番の文言");
+        }
+        #[cfg(test)]
+        pub const fn helper() -> &'static str { "試験J" }
+        const AFTER: &str = "あとの文言";
+        #[cfg(test)]
+        const unsafe fn other() -> &'static str { "試験K" }
+        fn last() -> &'static str { "最後の文言" }
+    `);
+    assert.deepEqual(found(result), ["9:rust-text:本番の文言", "13:rust-text:あとの文言", "16:rust-text:最後の文言"]);
+});
+
 test("Rust: the tokens keep strings, comments and lifetimes apart", () => {
     const { tokens, comments } = tokenize(
         'fn f<\'a>(x: &\'a str) { g("a\\"b", r"c\\d", r##"e"#f"##, \'"\', \'\\\'\', b\'"\', b\'\\\'\', "\\u{3042}\\n"); } // "g"\n',
