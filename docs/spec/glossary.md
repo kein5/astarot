@@ -23,7 +23,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | Input forwarding (RVC) | Converting the microphone voice with RVC and sending it to the virtual microphone (on Windows, to the output device) | `direct_voice` |
 | Generation number | A number that advances at every stop. It keeps TTS from earlier generations from playing | `generation`, `epoch`, `_voice_generation` |
 | Chat reading | The OCR feature that reads the VRChat chatbox from the screen | `ocr_capture` |
-| Realtime speech recognition | Speech recognition that shows captions while you are still speaking. The main switch uses it on Linux, and on Windows when the bundled server is chosen | `realtime_asr`, `/run/realtime_caption` |
+| Realtime speech recognition | Speech recognition that shows captions while you are still speaking. The main switch uses it on Linux, and on Windows when Local (speech.cpp) is chosen as the speech recognition engine | `realtime_asr`, `/run/realtime_caption` |
 | Caption overlay | The display that shows the conversation in your VR view (single line, multiple lines) | `overlay_small_log`, `overlay_large_log` |
 | First-run setup | The dialog that prepares the models of the features chosen, with one consent for their downloads (#557). It opens by itself once on a new install and from "Open First-run setup" on the first screen. The UI and the user guide call it by this name in English (#1606, decided on 2026-11-30) | `first_run_setup`, `FirstRunSetupController` |
 | Mic input, Listening | What is captioned: your voice from the microphone, and the sound you hear. The main switches use these names, and so do the settings of each source (#1519) | `transcription_send`, `transcription_receive` |
@@ -33,7 +33,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | Avatar parameters | An experimental feature: the values ASTAROT sends the user's own avatar over OSC and hears from its menu's toggles (#382) | `AVATAR_PARAMETERS`, `controller/avatar.rs` |
 | Saved phrases | An experimental feature: eight slots, each sent from its hotkey or the hexagram overlay's control panel (#445). A slot's text is sent as typed text. A slot may have audio, a WAV file that plays instead of reading the text aloud, and a slot with audio and no text only plays it (#1746) | `SAVED_PHRASES`, `saved_phrase_1` to `saved_phrase_8`, `saved_phrases/` |
 | Proxy conversation | An experimental feature of Talk AI: while a session is open, the talk AI answers people around the user who call the user by name, through the user's speech into the virtual microphone (#980, #1563) | `talk_ai_proxy`, `TALK_AI_PROXY_*`, `controller/talk_ai/proxy.rs`, `native/talk-ai/src/proxy/` |
-| OSCQuery | The mechanism for finding VRChat's OSC receiver. VRC mic mute sync uses it | `tinyoscquery` |
+| OSCQuery | The mechanism for finding VRChat's OSC receiver. VRC mic mute sync uses it | `native/adapters/src/osc/` (`tinyoscquery` up to 0.5) |
 | VRC mic mute sync | The feature that does not send microphone recognition results while you are muted in VRChat | `vrc_mic_mute_sync` |
 | Mic input word filter | The feature that does not send recognition results containing words you listed | `mic_word_filter` |
 
@@ -62,7 +62,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | 入力の転送（RVC） | マイクの声をRVCで変換して仮想マイク（Windowsでは出力デバイス）へ流すこと | `direct_voice` |
 | 世代番号 | 停止のたびに進む番号。古い世代の読み上げを鳴らさないために使う | `generation`、`epoch`、`_voice_generation` |
 | チャット読み取り | VRChatのチャットボックスを画面から読み取るOCRの機能 | `ocr_capture` |
-| リアルタイム音声認識 | 話している途中から字幕を出す音声認識。Linuxと、同梱サーバーを選んだWindowsのメインスイッチが使う | `realtime_asr`、`/run/realtime_caption` |
+| リアルタイム音声認識 | 話している途中から字幕を出す音声認識。Linuxと、音声認識エンジンにローカル（speech.cpp）を選んだWindowsのメインスイッチが使う | `realtime_asr`、`/run/realtime_caption` |
 | 字幕オーバーレイ | VRの視界に会話を出す表示（一行・複数行） | `overlay_small_log`、`overlay_large_log` |
 | 初期設定 | 選んだ機能のモデルを、ダウンロードへの1回の同意で準備するダイアログ（#557）。新しく入れたときに1回だけ自分で開き、そのあとは最初の画面の「初期設定を開く」から開く。英語の画面とマニュアルでは「First-run setup」と呼ぶ（#1606、2026-11-30の決定） | `first_run_setup`、`FirstRunSetupController` |
 | マイク入力、聞き取り | 字幕にするもの。マイクからの自分の声と、聞こえている音。メイン画面のスイッチの名前で、入力ごとの設定もこの名前で呼ぶ（#1519） | `transcription_send`、`transcription_receive` |
@@ -72,6 +72,6 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | アバターのパラメーター | 実験的機能。ASTAROTがOSCで自分のアバターに送り、そのメニューのトグルから受け取る値（#382） | `AVATAR_PARAMETERS`、`controller/avatar.rs` |
 | 定型文 | 実験的機能。8つの枠で、それぞれを、ホットキーか六芒星のオーバーレイのコントロールパネルから送る（#445）。枠の文は入力と同じように送る。枠には音声を付けられ、読み上げの代わりにそのWAVファイルを流す。文がなく音声だけの枠は、音声だけを流す（#1746） | `SAVED_PHRASES`、`saved_phrase_1`〜`saved_phrase_8`、`saved_phrases/` |
 | 代理会話 | おしゃべりAIの実験的機能。セッションが開いている間、利用者の名前を呼んだ周りの人に、おしゃべりAIが利用者の読み上げで仮想マイクへ答える（#980、#1563） | `talk_ai_proxy`、`TALK_AI_PROXY_*`、`controller/talk_ai/proxy.rs`、`native/talk-ai/src/proxy/` |
-| OSCQuery | VRChatのOSCの受け口を探す仕組み。VRCマイクミュート同期に使う | `tinyoscquery` |
+| OSCQuery | VRChatのOSCの受け口を探す仕組み。VRCマイクミュート同期に使う | `native/adapters/src/osc/`（0.5までは`tinyoscquery`） |
 | VRCマイクミュート同期 | VRChatでミュートしている間、マイクの認識結果を送らない機能 | `vrc_mic_mute_sync` |
 | ワードフィルター | 指定した語を含む認識結果を送らない機能 | `mic_word_filter` |
