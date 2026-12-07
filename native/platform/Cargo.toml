@@ -15,5 +15,9 @@ astarot-app-identity = { path = "../app-identity" }
 glob = { workspace = true }
 serde_json = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The tray icon: a StatusNotifierItem and its menu on the session bus.
+zbus = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
