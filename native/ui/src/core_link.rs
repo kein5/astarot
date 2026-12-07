@@ -841,7 +841,16 @@ impl Watch {
 }
 
 /// One control's requests: only the answer to the latest one is given.
-#[derive(Clone, Debug, Default)]
+///
+/// A slot is not copied: two slots that held one request would each give it up for the other,
+/// and the one left without its answer would stay pending. A control that needs another slot
+/// makes a new one.
+///
+/// ```compile_fail
+/// let slot = astarot_ui::core_link::RequestSlot::new();
+/// let copy = slot.clone();
+/// ```
+#[derive(Debug, Default)]
 pub struct RequestSlot {
     /// The latest request and the link it was sent to: every link numbers its requests from one.
     latest: Option<(Weak<Shared>, RequestId)>,
