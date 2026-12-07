@@ -69,7 +69,8 @@ pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[
 pub mod win32 {
     use std::collections::HashMap;
     use std::sync::mpsc::{Receiver, Sender, SyncSender, channel, sync_channel};
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, PoisonError};
     use std::thread::JoinHandle;
 
     use astarot_platform::{Chord, ChordKey, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyService};
@@ -155,7 +156,9 @@ pub mod win32 {
     /// which then has to read its messages: a thread of its own does both, so a press is heard
     /// while the UI thread is busy or the window is hidden.
     pub struct Win32Hotkeys {
-        requests: Mutex<Sender<Request>>,
+        /// Each request with its mark: set when the thread could not be told of it, so that
+        /// the thread leaves it out when a later notice makes it read the requests.
+        requests: Mutex<Sender<(Request, Arc<AtomicBool>)>>,
         thread_id: u32,
         thread: Option<JoinHandle<()>>,
     }
@@ -181,9 +184,16 @@ pub mod win32 {
 
         fn ask<T>(&self, request: impl FnOnce(SyncSender<T>) -> Request) -> Option<T> {
             let (reply, answer) = sync_channel(1);
-            self.requests.lock().unwrap_or_else(PoisonError::into_inner).send(request(reply)).ok()?;
+            let withdrawn = Arc::new(AtomicBool::new(false));
+            self.requests
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .send((request(reply), Arc::clone(&withdrawn)))
+                .ok()?;
             // SAFETY: posting a message to a thread of this process, by its id.
             if unsafe { PostThreadMessageW(self.thread_id, WM_REQUESTS, 0, 0) } == 0 {
+                // The caller is told it failed: the request must not be carried out later.
+                withdrawn.store(true, Ordering::SeqCst);
                 return None;
             }
             answer.recv().ok()
@@ -281,7 +291,7 @@ pub mod win32 {
         }
     }
 
-    fn run(requests: Receiver<Request>, handler: HotkeyHandler, ready: SyncSender<u32>) {
+    fn run(requests: Receiver<(Request, Arc<AtomicBool>)>, handler: HotkeyHandler, ready: SyncSender<u32>) {
         let mut held = Held::default();
         // SAFETY: plain message calls on this thread. The first makes the thread's message
         // queue, so that a message posted right after `ready` is not lost.
@@ -297,7 +307,10 @@ pub mod win32 {
                         }
                     }
                     WM_REQUESTS => {
-                        for request in requests.try_iter() {
+                        for (request, withdrawn) in requests.try_iter() {
+                            if withdrawn.load(Ordering::SeqCst) {
+                                continue;
+                            }
                             match request {
                                 Request::Register(binding, reply) => {
                                     let _ = reply.send(held.register(binding));

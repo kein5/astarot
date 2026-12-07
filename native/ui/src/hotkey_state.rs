@@ -49,7 +49,11 @@ impl VisibilityToggle {
     pub fn press(&mut self, now: Instant, minimized: Option<bool>) -> VisibilityPress {
         if self.minimized_at.is_some() {
             *self = Self::default();
-            return VisibilityPress::Restore;
+            if minimized != Some(false) {
+                return VisibilityPress::Restore;
+            }
+            // The OS says the window is shown: the user brought it back, and no frame has
+            // told so yet. This press minimizes it, as on any shown window.
         }
         if minimized == Some(true) {
             // Minimized by hand: there is nothing to minimize, and a request kept for the next
@@ -230,6 +234,17 @@ mod tests {
         assert_eq!(toggle.press(start + Duration::from_secs(2), Some(false)), VisibilityPress::Minimize);
         assert!(toggle.frame(true, start + Duration::from_secs(2)));
         assert_eq!(toggle.press(start + Duration::from_secs(3), Some(true)), VisibilityPress::Restore);
+    }
+
+    #[test]
+    fn a_press_on_a_window_the_os_says_is_shown_again_minimizes_it() {
+        let start = Instant::now();
+        let mut toggle = VisibilityToggle::default();
+        toggle.press(start, Some(false));
+        assert!(toggle.frame(true, start));
+        // Brought back by hand, pressed before any frame of the window that is back.
+        assert_eq!(toggle.press(start + Duration::from_secs(1), Some(false)), VisibilityPress::Minimize);
+        assert!(toggle.frame(true, start + Duration::from_secs(1)), "and the frame minimizes it");
     }
 
     #[test]

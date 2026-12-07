@@ -286,6 +286,11 @@ mod backend {
                 // No key of this keyboard gives it: there is nothing to grab.
                 return Err(HotkeyError::InvalidAccelerator(binding.accelerator));
             }
+            if self.taken(None, chord, &keycodes) {
+                // Another chord of this app is on the same key with the same modifiers on this
+                // keyboard. Refused before any grab, so giving it up cannot undo the other's.
+                return Err(HotkeyError::AlreadyRegistered(binding.accelerator));
+            }
             let held = Held { id: binding.id, chord, keycodes };
             self.grab(&held, &binding.accelerator)?;
             self.held.push(held);
@@ -340,14 +345,32 @@ mod backend {
             // otherwise have one take back the keycode the other had just grabbed.
             for (index, _) in &moved {
                 self.ungrab(&self.held[*index]);
+                self.held[*index].keycodes.clear();
             }
+            // In the order they were registered. A chord that would now share a key and its
+            // modifiers with one that holds them stays without a key: the X server would let
+            // this client grab the pair twice, and a press would go to the first chord only.
             for (index, keycodes) in moved {
+                if self.taken(Some(index), self.held[index].chord, &keycodes) {
+                    continue;
+                }
                 self.held[index].keycodes = keycodes;
                 let accelerator = self.held[index].chord.accelerator();
                 if self.grab(&self.held[index], &accelerator).is_err() {
                     self.held[index].keycodes.clear();
                 }
             }
+        }
+
+        /// Whether a held chord other than `except` has one of `keycodes` with the modifiers of
+        /// `chord`.
+        fn taken(&self, except: Option<usize>, chord: Chord, keycodes: &[u8]) -> bool {
+            let mask = modifier_mask(chord);
+            self.held.iter().enumerate().any(|(index, held)| {
+                Some(index) != except
+                    && modifier_mask(held.chord) == mask
+                    && held.keycodes.iter().any(|keycode| keycodes.contains(keycode))
+            })
         }
 
         fn unregister(&mut self, id: &HotkeyId) -> Result<(), HotkeyError> {
