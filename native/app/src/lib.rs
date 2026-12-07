@@ -7,6 +7,7 @@
 pub mod cli;
 pub mod folders;
 pub mod hotkeys;
+pub mod restart;
 pub mod single_instance;
 pub mod startup_log;
 pub mod window_chrome;
