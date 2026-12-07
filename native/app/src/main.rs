@@ -179,7 +179,9 @@ fn main() -> Result<(), cpui::Error> {
     let options = open_at(options, opening);
     let mut app = SettingsApp::new(config, platform, font_config)
         .with_realtime(Arc::clone(&realtime))
-        .with_developer_tools(developer_tools);
+        .with_developer_tools(developer_tools)
+        // To open the window again where closing to the tray closes it.
+        .with_main_window_options(options.clone());
     if CUSTOM_TITLE_BAR {
         app = app.with_custom_title_bar(MAIN_WINDOW_TITLE);
     }
