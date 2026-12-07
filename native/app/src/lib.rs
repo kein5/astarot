@@ -11,6 +11,7 @@ pub mod restart;
 pub mod single_instance;
 pub mod startup_log;
 pub mod tray;
+pub mod update;
 pub mod window_chrome;
 pub mod window_geometry;
 

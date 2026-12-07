@@ -17,6 +17,7 @@ use astarot_app::single_instance::{
     single_instance_enabled,
 };
 use astarot_app::tray::{TrayError, command_for, default_labels, install_tray};
+use astarot_app::update::AppUpdater;
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
@@ -175,6 +176,9 @@ fn main() -> Result<(), cpui::Error> {
 
     // The settings window shows the pickers queued here with CPUI's file dialogs.
     platform.dialogs = Arc::new(QueuedDialogs::new());
+    // The update check, for the screen that will show it. The core's own start-up check stays
+    // off until a screen shows its answer: a check nobody sees would only reach the network.
+    platform.updater = Arc::new(AppUpdater::for_this_process(version));
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
     let options = open_at(options, opening);
     let mut app = SettingsApp::new(config, platform, font_config)
