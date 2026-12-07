@@ -836,17 +836,18 @@ impl SettingsApp {
     /// Saves what is typed when the screen is left (the window closes, the app quits or starts
     /// again). Nobody pressed a key for this save, so it gives way to a newer one: if the saved
     /// instructions are no longer the ones that were saved when the text here was first changed,
-    /// another writer changed them after it was typed, and theirs are kept and shown. Ones
-    /// changed before the typing began are older than the text, which is saved.
+    /// another writer changed them after it was typed, and theirs stay saved. The text stays in
+    /// the field: a window that only hides to the tray shows it again, for the user to save
+    /// (Enter) or to give up (Escape, which puts the newer instructions in). Ones changed
+    /// before the typing began are older than the text, which is saved.
     fn save_llm_instructions_on_leaving(&mut self) {
         let Some(base) = self.llm_instructions_edit_base.take() else {
             return;
         };
         let live = self.config.translation().llm_instructions;
         if live != base {
-            self.llm_instructions = live.clone();
             self.persisted_llm_instructions = live;
-            self.llm_instructions_problem = None;
+            self.llm_instructions_edit_base = Some(base);
             return;
         }
         self.persisted_llm_instructions = base;

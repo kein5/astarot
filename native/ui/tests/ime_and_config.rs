@@ -1016,7 +1016,14 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
             None => drop(app.close_requested(cpui::Window::MAIN)),
         }
         assert_eq!(saved(&config), "です・ます調で訳す", "{command:?}: {typed} is not written over it");
-        assert_eq!(app.snapshot().llm_instructions, "です・ます調で訳す", "{command:?}: the field shows what is saved");
+        // The text is not taken from the field: a window hidden to the tray shows it again, and
+        // Escape there puts the newer instructions in.
+        assert_eq!(app.snapshot().llm_instructions, typed, "{command:?}: the text stays in the field");
+        if command.is_none() {
+            press(&mut ctx, &mut target, &mut app, Key::Escape);
+            assert_eq!(app.snapshot().llm_instructions, "です・ます調で訳す", "Escape shows what is saved now");
+            assert_eq!(saved(&config), "です・ます調で訳す");
+        }
         config.close();
     }
 
