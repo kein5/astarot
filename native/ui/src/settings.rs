@@ -1756,8 +1756,12 @@ impl SettingsApp {
                     if response.changed() {
                         // A problem is about the text it was said of.
                         self.llm_instructions_problem = None;
-                        if self.llm_instructions_edit_base.is_none() {
-                            self.llm_instructions_edit_base = Some(self.config.translation().llm_instructions);
+                        // Typed back to what is saved, the field holds nothing of its own again.
+                        let live = self.config.translation().llm_instructions;
+                        if self.llm_instructions == live {
+                            self.llm_instructions_edit_base = None;
+                        } else if self.llm_instructions_edit_base.is_none() {
+                            self.llm_instructions_edit_base = Some(live);
                         }
                     }
                     if focused && ui.key_pressed(Key::Escape) {
