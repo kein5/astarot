@@ -24,7 +24,10 @@ pub enum TrayAction {
 /// What became of a [`TrayAction`] handed to `Platform::tray_action`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayOutcome {
-    /// The platform carried it out.
+    /// The platform took it on. For "open" this means a live main window was asked to show
+    /// itself, not that it is on screen yet: the window does so on its own thread. A window
+    /// that is destroyed before it gets there was being closed, and closing the main window
+    /// ends the application, so there is nothing left to recover.
     Done,
     /// The application has to: the action is handed back.
     ForApp(TrayAction),
