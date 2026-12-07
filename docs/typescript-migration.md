@@ -271,7 +271,7 @@ The 206 tests were moved on top of the harness in 9 pull requests, one per group
 
 - Remove `allowJs` from `tsconfig.json`. By the end of stage 7, the source and tests in `src-ui` and the 2 files in `locales` (`config`, and `useI18n`, which `@useI18n` points to) had all become TypeScript, so this work can start. The configuration files at the root of the repository (`vite.config.js`, `vitest.config.js` and others) and the scripts in `tools/` are outside the type check.
 - Tighten the type check step by step. The candidates are `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns`, `noUnusedLocals` and `noUnusedParameters`. Turn them on one at a time, and fix the errors that appear before going on to the next.
-- For lint, ESLint was replaced by Biome (`biome.json`, [development guide](development.md#uiのlintと整形biome)). `.eslintrc.json` was removed.
+- For lint, ESLint was replaced by Biome (`biome.json`, [development guide](development.md#ui-lint-and-formatting-biome)). `.eslintrc.json` was removed.
 
 ## Type strictness
 

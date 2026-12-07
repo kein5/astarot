@@ -97,4 +97,4 @@ Reports on whether speech and speech recognition run on GPUs the developers do n
 
 The result holds only the app and OS versions, the CPU and GPU names, the amount of memory, the GPU driver versions, the model names, and the times and differences measured. It holds no user name, no file location, and no text spoken or heard. The app sends nothing: you see all of it before you choose whether to send it.
 
-The records behind this page are listed in the developer page [platform verification records](https://github.com/kein5/astarot/blob/develop/docs/internals/platform-verification.md) (Japanese).
+The records behind this page are listed in the developer page [platform verification records](https://github.com/kein5/astarot/blob/main/docs/internals/platform-verification.md) (Japanese).

@@ -8,7 +8,7 @@ The record of the checks of these steps on real hardware is in the [Windows voic
 
 ## What you need
 
-- A GPU driver. The bundled speech.cpp is the Vulkan build and uses `vulkan-1.dll`, which the driver installs. Without it the server does not start. There is no CPU-only build of speech.cpp for Windows. On a PC that has `vulkan-1.dll` but where no GPU is found, "Automatic" chooses the CPU. Captions alone also ran on the CPU ([simulated GPU setups](../records/windows-voice-report.md#gpuの構成の模擬2026-11-13); the median delay was 2.7 seconds on a Core i7-1255U). When the GPU fails to compute (for example on a PC with no vendor driver and only a translation layer to Direct3D 12), a message suggests updating the driver or choosing another inference device.
+- A GPU driver. The bundled speech.cpp is the Vulkan build and uses `vulkan-1.dll`, which the driver installs. Without it the server does not start. There is no CPU-only build of speech.cpp for Windows. On a PC that has `vulkan-1.dll` but where no GPU is found, "Automatic" chooses the CPU. Captions alone also ran on the CPU ([simulated GPU setups](../records/windows-voice-report.md#simulated-gpu-configurations-2026-11-13); the median delay was 2.7 seconds on a Core i7-1255U). When the GPU fails to compute (for example on a PC with no vendor driver and only a translation layer to Direct3D 12), a message suggests updating the driver or choosing another inference device.
 - A virtual cable. Install by hand a product that pairs a playback end with a recording end, such as VB-CABLE. The app does not install it.
 - Models. Download voice models from the download fields in Settings after checking their license and size.
 - RVC runs on an NVIDIA GPU with CUDA support or on a CPU that can convert in real time. From 0.6.0 it can also use a DirectX 12 GPU through DirectML ("Voice changer (RVC)" below).
@@ -60,7 +60,7 @@ The Seed-VC runtime (a Python environment built with uv) does not appear in the 
 | Size when finished | Not measured (the extracted files total about 2.1 GB for GPU and about 0.6 GB for CPU) |
 | Python it depends on | None |
 
-The table gives values for Windows. The RVC values are estimates calculated from the sizes of the pinned files; they were not measured by downloading on Windows. The values for Linux are in the [Linux steps](local-setup-linux.md#rvcの実行環境).
+The table gives values for Windows. The RVC values are estimates calculated from the sizes of the pinned files; they were not measured by downloading on Windows. The values for Linux are in the [Linux steps](local-setup-linux.md#rvc-runtime).
 
 The runtime is stored in `vc_runtimes` in the app's data folder. If a download fails or is cancelled partway, the finished steps are skipped next time. When preparation finishes, press "Use this runtime" to save the runtime path (if RVC is running when preparation finishes, stop RVC first so the button becomes available, then press "Use this runtime"). To remove the runtime, delete this folder. The uninstaller's "Delete the application data" option also removes it.
 
@@ -117,7 +117,7 @@ When you try a version up to 0.5.x, choose to allow at the prompt. According to 
 
 ## Tests that need no models
 
-The versions of the development tools are pinned in `mise.toml` ([development guide](../development.md#用意するツール)). Install them first with `mise install`.
+The versions of the development tools are pinned in `mise.toml` ([development guide](../development.md#tools-to-install)). Install them first with `mise install`.
 
 ```powershell
 mise install

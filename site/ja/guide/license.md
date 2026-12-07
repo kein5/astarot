@@ -2,9 +2,9 @@
 
 ## ASTAROTのライセンス
 
-ASTAROTは[MIT License](https://github.com/kein5/astarot/blob/develop/LICENSE)です。元のVRCTの著作権表示と帰属表示は、そのまま残しています。
+ASTAROTは[MIT License](https://github.com/kein5/astarot/blob/main/LICENSE)です。元のVRCTの著作権表示と帰属表示は、そのまま残しています。
 
-外部エンジンとモデルの重みにはそれぞれのライセンスが適用されます。[NOTICE.md](https://github.com/kein5/astarot/blob/develop/NOTICE.md)には依存ライブラリのライセンスと、Seed-VC連携など0.4.xまで同梱していたLGPL・GPLの部品を記載しています。
+外部エンジンとモデルにはそれぞれのライセンスが適用されます。[NOTICE.md](https://github.com/kein5/astarot/blob/main/NOTICE.md)には依存ライブラリのライセンスと、Seed-VC連携など0.4.xまで同梱していたLGPL・GPLの部品を記載しています。
 
 ## モデルのライセンス
 

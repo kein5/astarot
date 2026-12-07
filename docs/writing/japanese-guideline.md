@@ -38,7 +38,7 @@ These are the document-specific rules in force now.
 | Document-specific rule | Where it takes precedence |
 |---|---|
 | [`DESIGN.md`](../../DESIGN.md), "The user guide (site/)" | How the user guide is laid out |
-| [Spec update rules](../spec/README.md#更新の決まり) | How the files in `docs/spec/` are split and written |
+| [Spec update rules](../spec/README.md#update-rules) | How the files in `docs/spec/` are split and written |
 | `CONTRIBUTING.md` and the i18n quality gate (#515) | UI string keys, matching Japanese and English, placeholder checks |
 | `AGENTS.md`, "検証と完了の報告" | What a report has to contain |
 
@@ -353,7 +353,7 @@ The layout follows `DESIGN.md`, "The user guide (site/)". The text follows the r
 
 ## Checks after writing
 
-When you finish writing, revise with yomiyasu, then check the points below. The writing gate (`tools/writing_gate/check.mjs`) checks the rules a pattern can catch: some of the expressions to avoid, orthography, punctuation and terms ([the development guide](../development.md#文章の検査docswriting)). Of the points below, a person checks the document's role, the conclusion, the argument and the revision.
+When you finish writing, revise with yomiyasu, then check the points below. The writing gate (`tools/writing_gate/check.mjs`) checks the rules a pattern can catch: some of the expressions to avoid, orthography, punctuation and terms ([the development guide](../development.md#checking-prose-docswriting)). Of the points below, a person checks the document's role, the conclusion, the argument and the revision.
 
 1. The document's role is decided, and its sentence endings are consistent.
 2. The conclusion comes first, and the first sentence of each paragraph shows its topic.

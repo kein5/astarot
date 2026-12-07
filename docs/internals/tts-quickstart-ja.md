@@ -60,7 +60,7 @@ You can switch between standard and lightweight by hand under "Model variant". T
 You can change it to 0.5 GiB for TTS alone, but this neither reserves memory nor guarantees that it works.
 You can also choose by hand when GPU information cannot be obtained. Shared memory and the CPU are kept apart from recommendations based on dedicated VRAM.
 The memory of multiple GPUs is not added together; the guidance is for the first GPU, which the engine uses by default. This is not a UI for choosing which GPU runs the model.
-Besides the model, RVC needs a runtime: ONNX Runtime (plus the CUDA and cuDNN libraries for GPU use), HuBERT and RMVPE. It does not need a Python environment (since 2026-11-15). The runtime is not part of this download section: you download it from the "RVC runtime" section on the RVC page, after a separate consent ([Windows](local-setup-windows.md#rvc), [Linux](local-setup-linux.md#rvcの実行環境)).
+Besides the model, RVC needs a runtime: ONNX Runtime (plus the CUDA and cuDNN libraries for GPU use), HuBERT and RMVPE. It does not need a Python environment (since 2026-11-15). The runtime is not part of this download section: you download it from the "RVC runtime" section on the RVC page, after a separate consent ([Windows](local-setup-windows.md#voice-changer-rvc), [Linux](local-setup-linux.md#rvc-runtime)).
 Public use of the Saisho model requires a CC BY 4.0 credit. For details, see [the download feature's specification and terms of use](model-downloads.md).
 
 ## Low-latency standby for Japanese TTS
@@ -94,7 +94,7 @@ Check the input selection after a device reconnects, too.
 Set **Device → Audio route** to **Managed virtual microphone (Linux)** and save, and automatic preparation starts.
 Check the preparation state and press **Unmute** when it is complete. The same preparation can also be started from the RVC page.
 Preparation creates and enables 3 user services. The virtual microphone stays after ASTAROT quits and is created muted at the next login.
-No administrator rights are needed. Where there is no systemd, use [the earlier manual setup](local-setup-linux.md#常駐する管理対象の仮想マイクb検証後の追加).
+No administrator rights are needed. Where there is no systemd, use [the earlier manual setup](local-setup-linux.md#persistent-managed-virtual-microphone-added-after-the-b-verification).
 
 - In ASTAROT, set **Device → Audio route** to **Managed virtual microphone (Linux)**, save and press **Unmute**.
 - Set VRChat's input to **ASTAROT Managed Virtual Microphone**.

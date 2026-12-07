@@ -112,7 +112,7 @@ Users can now choose the length of the silence in the "Realtime captions" settin
 
 On the code that already skipped the leading silence of the TTS audio, the p50 from the end of speech to the voice was 991 ms with 500 / 250 ms, 872 ms with 400 / 200 ms and 768 ms with 300 / 150 ms. With 0.4 and 0.3 seconds, the same sentence, which has no comma, split in two in all three rounds, and its CER rose from 0 to 0.16. A split sentence appears as two messages, both in the chatbox and in the TTS output. For that reason, the default stays at 0.5 seconds. The six input sentences are synthesized speech; the pauses in human speech vary more.
 
-> **Addendum** (2026-11-19, #556): The default silence that ends an utterance was set to 0.4 seconds (padding 0.2 seconds). This is the 400 / 200 ms pair in the table above: finalization comes about 100 ms earlier, and utterances are more likely to be split in the middle of a sentence. The default applies only to settings in which no silence length has been chosen. A value that a user chose and saved is not changed. 0.5 seconds remains an option. The current behavior is described in [Data formats and storage](../spec/data-and-persistence.md#音声認識の数値設定).
+> **Addendum** (2026-11-19, #556): The default silence that ends an utterance was set to 0.4 seconds (padding 0.2 seconds). This is the 400 / 200 ms pair in the table above: finalization comes about 100 ms earlier, and utterances are more likely to be split in the middle of a sentence. The default applies only to settings in which no silence length has been chosen. A value that a user chose and saved is not changed. 0.5 seconds remains an option. The current behavior is described in [Data formats and storage](../spec/data-and-persistence.md#numeric-speech-recognition-settings).
 
 ## Final comparison
 
@@ -153,11 +153,11 @@ Between the two sets of runs, every stage differed by 10 ms or less at p50 (the 
 
 The time to process one block hardly goes down when the block gets shorter, because feature extraction (HuBERT) reads the whole window, including the context, every time. In 9 of the 10 runs in the table, some block took 55 to 72 ms. A block of 80 ms still meets its deadline, but blocks of 40 ms or less fall behind. On the app's route, the 100 ms buffer of the Windows WASAPI output and the queue of converted output (up to 80 ms × 4) come on top of this. From this measurement, a block of 40 ms is expected to cut the conversion delay by about 60 ms. But that would need a mechanism that absorbs the rare slow block and a check on a real Windows machine. The default was not changed.
 
-> **Addendum** (2026-11-19, #531): The default RVC block length was set to 40 ms. It can be changed under "Advanced" from 20 to 200 ms in 20 ms steps (`RVC_BLOCK_MS`, [Data formats and storage](../spec/data-and-persistence.md#直接音声の設定声の変換)). On the GPU, a 40 ms block is converted in one pass, with a crossfade of 20 ms. No mechanism to absorb the rare slow block was added. Blocks that miss their deadline are dropped as before, and if that keeps happening, conversion stops with `vc_capture_overrun`. It has not been measured on a real Windows machine yet.
+> **Addendum** (2026-11-19, #531): The default RVC block length was set to 40 ms. It can be changed under "Advanced" from 20 to 200 ms in 20 ms steps (`RVC_BLOCK_MS`, [Data formats and storage](../spec/data-and-persistence.md#direct-voice-settings-voice-conversion)). On the GPU, a 40 ms block is converted in one pass, with a crossfade of 20 ms. No mechanism to absorb the rare slow block was added. Blocks that miss their deadline are dropped as before, and if that keeps happening, conversion stops with `vc_capture_overrun`. It has not been measured on a real Windows machine yet.
 
 > **Addendum** (2026-11-20, #531): The results and breakdown of an end-to-end measurement of the Windows route are in [Investigating and designing lower voice changer latency](rvc-low-latency-2026-11-20.md). On a laptop (RTX 3060 Ti), processing a 40 ms block did not meet its deadline.
 
-> **Addendum** (2026-11-20, #531): The default block length changed to "Automatic". At start, the worker measures the time for one block on the GPU and picks the shortest length that meets the deadline (40 ms or more). A length chosen under "Advanced" takes precedence over "Automatic" ([Data formats and storage](../spec/data-and-persistence.md#直接音声の設定声の変換)).
+> **Addendum** (2026-11-20, #531): The default block length changed to "Automatic". At start, the worker measures a 40 ms block on the GPU and, among 40, 60, 80, 100, 120, 160 and 200 ms, picks the shortest length that fits 1.4 times that measured time, or 200 ms if none fits. A length chosen under "Advanced" takes precedence over "Automatic" ([Data formats and storage](../spec/data-and-persistence.md#direct-voice-settings-voice-conversion)).
 
 ## Proposed targets
 
@@ -333,7 +333,7 @@ speech.cppは、余白（`prefix_padding_ms`）の2倍のあいだに次の発�
 
 > **追記**（2026-11-20、#531）：Windowsの経路を端から端まで測った結果と内訳は、[ボイスチェンジャーの低遅延化の調査と設計](rvc-low-latency-2026-11-20.md)にあります。ノートPC（RTX 3060 Ti）では、40 msのブロックの処理が間に合いませんでした。
 
-> **追記**（2026-11-20、#531）：ブロック長の既定は「自動」に変わりました。開始するときにworkerがGPUで1ブロックの時間を測り、間に合ういちばん短い長さ（40 ms以上）を選びます。「高度な設定」で選んだ長さは、自動より優先します（[データ形式と保存](../spec/data-and-persistence.md#直接音声の設定声の変換)）。
+> **追記**（2026-11-20、#531）：ブロック長の既定は「自動」に変わりました。開始するときにworkerがGPUで40 msブロックの時間を測り、40・60・80・100・120・160・200 msのうち測定時間の1.4倍が収まるいちばん短い長さを選び、どれも収まらないときは200 msを使います。「高度な設定」で選んだ長さは、自動より優先します（[データ形式と保存](../spec/data-and-persistence.md#直接音声の設定声の変換)）。
 
 ## 目標値の案
 

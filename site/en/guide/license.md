@@ -2,9 +2,9 @@
 
 ## ASTAROT's license
 
-ASTAROT is under the [MIT License](https://github.com/kein5/astarot/blob/develop/LICENSE). The original VRCT copyright and attribution are retained.
+ASTAROT is under the [MIT License](https://github.com/kein5/astarot/blob/main/LICENSE). The original VRCT copyright and attribution are retained.
 
-External engines and model weights have their own licenses. [NOTICE.md](https://github.com/kein5/astarot/blob/develop/NOTICE.md) lists third-party licenses and identifies the LGPL and GPL components included through 0.4.x, including the Seed-VC integration.
+External engines and model weights have their own licenses. [NOTICE.md](https://github.com/kein5/astarot/blob/main/NOTICE.md) lists third-party licenses and identifies the LGPL and GPL components included through 0.4.x, including the Seed-VC integration.
 
 ## Model licenses
 

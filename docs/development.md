@@ -33,7 +33,7 @@ Each task runs an existing CLI such as `python tools/dev.py`. Before that, mise 
 | `build:windows`, `build:linux` | `npm run build`, `python tools/build_linux.py` |
 | `mutation:changed` | `python tools/mutation_changed.py`: mutation testing of only what your branch changed, in the UI and in Rust ([Mutation testing for changed code](#mutation-testing-for-changed-code)). Not part of the checks |
 | `changelog:print` | Shows the changes for the next release without writing them |
-| `changelog:notes` | Creates the template of the release notes for a stable release at `docs/release-notes/<version>.md`. Does not overwrite an existing file ([release notes format](release-notes/README.md#雛形から書き始める)) |
+| `changelog:notes` | Creates the template of the release notes for a stable release at `docs/release-notes/<version>.md`. Does not overwrite an existing file ([release notes format](release-notes/README.md#starting-from-the-scaffold)) |
 | `dev:web` | The development server for the web UI (Vite). Not part of the checks |
 | `dev:catalog` | The component catalog of the UI kit (Storybook) at `http://localhost:6006` ([components](design/components/README.md)). Not part of the checks |
 

@@ -236,7 +236,7 @@ chmod +x ASTAROT-<version>-linux-x64-release.AppImage
 APPIMAGE_EXTRACT_AND_RUN=1 ./ASTAROT-<version>-linux-x64-release.AppImage
 ```
 
-展開して起動するには、イメージのほかに圧縮を解いた中身を置く一時的なディスクの空きが要ります。一時ファイルシステムがnoexecだと、展開したプログラムを実行できません。どちらの方式でも設定とデータは[XDGの保存先](linux-build-pipeline.md#run-and-inspect)に残ります。イメージはモデルを書き込むフォルダーにはなりません。同梱したPipeWireのテンプレートは`usr/lib/astarot/_internal/config/pipewire/`の下にあります。管理対象の音声経路には引き続き明示の[ホストでの準備](local-setup-linux.md)が要ります。ホストの音声のサービスは再起動しません。
+展開して起動するには、イメージのほかに圧縮を解いた中身を置く一時的なディスクの空きが要ります。一時ファイルシステムがnoexecだと、展開したプログラムを実行できません。どちらの方式でも設定とデータは[XDGの保存先](linux-build-pipeline.md#実行と検査)に残ります。イメージはモデルを書き込むフォルダーにはなりません。同梱したPipeWireのテンプレートは`usr/lib/astarot/_internal/config/pipewire/`の下にあります。管理対象の音声経路には引き続き明示の[ホストでの準備](local-setup-linux.md)が要ります。ホストの音声のサービスは再起動しません。
 
 linuxdeployは`libpipewire-0.3.so.0`をホストに任せます。除外の一覧が、ホストのサービスと合わせる必要のある音声のライブラリをイメージに入れないためです。GUIはこれにリンクしているので、PipeWireのないシステムではイメージが起動しませんでした（#1205）。イメージは、ビルドのホストでGUIがリンクしているファイルの写しを`usr/lib/fallback/libpipewire-0.3.so.0/`に持ちます。Cライブラリより先に何も要らないことは、ビルドで確かめます。起動の処理は、ホストのローダーがlibpipewireを見つけられないとき（`ldconfig`のキャッシュにないとき。`ldconfig`がなければ、よく使うライブラリのフォルダーにないとき）だけ、このフォルダーをGUIのライブラリの検索先の最後に足します。PipeWireのあるホストでは今までどおりホストのlibpipewireを使い、それがホストのPipeWireのモジュールを読み込みます。PipeWireがなければアプリは起動しますが、PipeWireを通しては何も鳴りません。アプリが起動するプログラムはホストのライブラリの検索先に戻るので、libpipewireにリンクしている音声の補助も、その環境では起動しません。
 
@@ -260,7 +260,7 @@ build/dev/headless-venv/bin/python -m pytest \
 
 tauri-driver 2.1.0が別の場所にあるときは、`ASTAROT_TEST_DRIVER`で指定します。`tools/display_power_guard.py`を動かすシステムのPythonにはGioが要ります。試験は実際のイメージを空白を含むパスにコピーし、FUSEと展開の両方の方式でネイティブの描画と終了、設定画面の操作を確かめます。通常起動の試験にはほかにImageMagickとxdotoolも要ります。この試験はWebDriverを使わずにアプリを起動し、5秒待ってから、ポインターを動かす前とあとに実際のX11のウィンドウを撮影します。ウィンドウの内側がどれだけ描画で埋まっているかを確かめ、終わるとポインターを元に戻します。推論に関わる部品は押しません。実際のマイクは録音せず、推論のモデルも使いません。CIはXvfbを使って展開の方式を試験します。Ubuntu 24.04でのFUSEと実際の音声の受け入れは、CIで確かめたことにしていません。
 
-WebDriverの試験も通常起動の試験も`VRCT_CONFIG_DIR`を渡すので、インストール済みのアプリとは関係なく動きます。`XDG_*`のフォルダーを分けて手でAppImageを試験するときは、`ASTAROT_CONFIG_DIR`も`$XDG_CONFIG_HOME/astarot`に設定し、状態の保存先を同じに保ちます。二重起動の防止そのものの試験とそれに要るD-Busについては、[Linuxの受け入れ試験の案内](linux-build-pipeline.md#acceptance-and-exclusions)を参照してください。
+WebDriverの試験も通常起動の試験も`VRCT_CONFIG_DIR`を渡すので、インストール済みのアプリとは関係なく動きます。`XDG_*`のフォルダーを分けて手でAppImageを試験するときは、`ASTAROT_CONFIG_DIR`も`$XDG_CONFIG_HOME/astarot`に設定し、状態の保存先を同じに保ちます。二重起動の防止そのものの試験とそれに要るD-Busについては、[Linuxの受け入れ試験の案内](linux-build-pipeline.md#受け入れ試験と除外)を参照してください。
 
 手元のCachyOS（glibc 2.44）でビルドしたものはGLIBC_2.44への参照を含み、古いディストリビューションでは動きません。リリースのイメージは、GitHubがホストするUbuntu 24.04のワークフローで作ります。ほかの対象のPCでは別に試験する必要があります。ホストのカーネルとglibc、GPUのドライバーは、引き続き必要です。音声にはホストのPipeWireと音声のコマンドラインツールが要ります。PipeWireがなくてもアプリは起動しますが、PipeWireを通しては何も鳴りません。アプリが所有する音声のヘルパーには今のところLinux 6.9以降が必要です。AppImageにしても、これらの条件はなくなりません。
 

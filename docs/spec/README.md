@@ -35,8 +35,8 @@ The product's purpose and users are in `PRODUCT.md`, its look and operation in `
 | Task | Where to read |
 |---|---|
 | Find out what an endpoint does | Find the endpoint in the [IPC endpoint list](reference/ipc-endpoints.md), then follow its route in `native/core/src/controller/routes.rs` to the core module (`native/core/src/controller/`). The Python implementation up to 0.5.x ([`src-python/controller.py`](https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py)) was removed in 0.6.0, so read it at a 0.5.x tag |
-| Add a new setting | [Settings key list](reference/config-keys.md), [Saving settings](cross-cutting.md#設定の保存), [Data formats and storage](data-and-persistence.md) |
-| Add a new error | [Error convention](error-convention.md#adding-a-failure), [Error handling](cross-cutting.md#エラーの扱い), [Error code list](reference/error-codes.md) |
+| Add a new setting | [Settings key list](reference/config-keys.md), [Saving settings](cross-cutting.md#saving-settings), [Data formats and storage](data-and-persistence.md) |
+| Add a new error | [Error convention](error-convention.md#adding-a-failure), [Error handling](cross-cutting.md#error-handling), [Error code list](reference/error-codes.md) |
 | Follow the flow of a feature | From [Use cases](use-cases.md) to [Sequences](sequences.md) |
 | Work with an outside app | [External interfaces](external-interfaces.md) |
 | Check that a change does not break anything | [Contracts](contracts.md) |
