@@ -323,9 +323,9 @@ pub mod win32 {
     }
 
     /// Opens the menu at the pointer and answers what was picked.
-    fn show_menu(hwnd: HWND, window: &Window) -> Option<TrayAction> {
+    fn show_menu(hwnd: HWND, shared: &Shared) -> Option<TrayAction> {
         let menu = {
-            let state = window.shared.state();
+            let state = shared.state();
             tray_menu(&state.labels, state.voice)
         };
         // SAFETY: the menu handle is used only here and destroyed before returning; the strings
@@ -389,9 +389,12 @@ pub mod win32 {
             WM_TRAY_ICON => {
                 // Version 4 puts the event in the low word.
                 let event = (lparam as u32) & 0xffff;
-                let action = if event == WM_CONTEXTMENU { show_menu(hwnd, window) } else { action_for_icon_event(event) };
+                // Held on its own from here: while the menu is open its loop runs this window's
+                // messages, and one of them may destroy the window and free `window`.
+                let shared = Arc::clone(&window.shared);
+                let action = if event == WM_CONTEXTMENU { show_menu(hwnd, &shared) } else { action_for_icon_event(event) };
                 if let Some(action) = action {
-                    (window.shared.handler)(action);
+                    (shared.handler)(action);
                 }
                 0
             }
