@@ -29,6 +29,7 @@ use segal_cpui::{
 use serde_json::{Value, json};
 
 use crate::bench::BenchHooks;
+use crate::hotkey_state::VisibilityPress;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
@@ -125,6 +126,15 @@ pub struct SettingsApp {
     appearance_initialized: bool,
     /// Whether the inbox of `Platform::commands` can wake this app yet.
     commands_waker_set: bool,
+    /// The visibility hotkey: what it asked for and has not happened yet.
+    visibility_hotkey: crate::hotkey_state::VisibilityToggle,
+    /// What the translation and reading-aloud hotkeys last asked for, until the core answers.
+    translation_hotkey: crate::hotkey_state::PendingSwitch,
+    tts_hotkey: crate::hotkey_state::PendingSwitch,
+    /// What the main window opens with, kept to open it again after it closed to the tray.
+    main_window_options: Option<cpui::Options>,
+    /// Whether the main window closed and the app stays in the tray.
+    closed_to_tray: bool,
     close_config_on_exit: bool,
     place_saver: Mutex<PlaceSaver>,
     bench: BenchHooks,
@@ -201,10 +211,7 @@ impl SettingsApp {
     /// Creates the Settings screen wired directly to `config` and `platform`.
     pub fn new(config: Arc<Config>, platform: Platform, font_config: FontConfig) -> Self {
         let reduced_motion = platform.accessibility.prefers_reduced_motion();
-        let initial_scaling = config.appearance().ui_scaling;
-        let theme = SegalTheme::dark_studio()
-            .with_ui_scaling(initial_scaling)
-            .with_reduced_motion(reduced_motion);
+        let theme = theme_from_config(&config, reduced_motion);
 
         let save_state = Arc::new(Mutex::new(SaveCallbackState::default()));
         {
@@ -250,6 +257,11 @@ impl SettingsApp {
             font_config,
             appearance_initialized: false,
             commands_waker_set: false,
+            visibility_hotkey: Default::default(),
+            translation_hotkey: Default::default(),
+            tts_hotkey: Default::default(),
+            main_window_options: None,
+            closed_to_tray: false,
             close_config_on_exit: true,
             place_saver: Mutex::new(PlaceSaver::default()),
             bench: BenchHooks::from_env(),
@@ -348,6 +360,26 @@ impl SettingsApp {
             waker: None,
         });
         self
+    }
+
+    /// Gives the app what its main window opens with. Where no window host can hide the window
+    /// (Linux), closing to the tray closes it, and the tray opens it again with these.
+    #[must_use]
+    pub fn with_main_window_options(mut self, options: cpui::Options) -> Self {
+        self.main_window_options = Some(options);
+        self
+    }
+
+    /// Whether the main window closed and the app stays in the tray.
+    pub fn closed_to_tray(&self) -> bool {
+        self.closed_to_tray
+    }
+
+    /// The main window is open: it is no longer closed to the tray. Told by the app's turn
+    /// between frames when it sees the window. Not told from a frame: the frame that closes the
+    /// window to the tray may be laid out once more before the window goes.
+    pub fn main_window_is_open(&mut self) {
+        self.closed_to_tray = false;
     }
 
     /// Whether closing the window keeps the app running in the tray: only where a tray icon is
@@ -457,6 +489,9 @@ impl SettingsApp {
         self.realtime_translation = snap.translation_enabled;
         self.realtime_chatbox = snap.send_to_chatbox;
         self.realtime_tts = snap.tts_enabled;
+        // What a hotkey or the screen asked for has arrived once the core reports it.
+        self.translation_hotkey.reported(snap.translation_enabled);
+        self.tts_hotkey.reported(snap.tts_enabled);
         self.realtime_caption_overlay = snap.caption_overlay_enabled;
     }
 
@@ -675,9 +710,7 @@ impl SettingsApp {
         let scaling = u32::try_from(appearance.ui_scaling).unwrap_or(100);
         self.ui_scaling = scaling;
         self.persisted_ui_scaling = scaling;
-        self.theme = SegalTheme::dark_studio()
-            .with_ui_scaling(appearance.ui_scaling)
-            .with_reduced_motion(self.platform.accessibility.prefers_reduced_motion());
+        self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
 
         self.foreground = appearance.foreground;
         self.auto_clear_message_box = messages.auto_clear_message_box;
@@ -886,9 +919,7 @@ impl SettingsApp {
                 let stored_u32 = u32::try_from(stored).unwrap_or(self.ui_scaling);
                 self.ui_scaling = stored_u32;
                 self.persisted_ui_scaling = stored_u32;
-                self.theme = SegalTheme::dark_studio()
-                    .with_ui_scaling(stored)
-                    .with_reduced_motion(self.platform.accessibility.prefers_reduced_motion());
+                self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
                 ui.set_theme(self.theme.to_cpui_theme());
                 self.record_write_ok(
                     tr!(text::status::SCALING_CHANGED, percent = stored).to_string(),
@@ -929,6 +960,11 @@ impl App for SettingsApp {
             self.shutdown_on_exit();
             ui.quit();
             return;
+        }
+
+        // The visibility hotkey minimizes here, where there is a window to ask.
+        if self.visibility_hotkey.frame(ui.window_focused(), Instant::now()) {
+            ui.minimize_window();
         }
 
         let realtime_snap = self.realtime.as_ref().map(|rt| rt.snapshot());
@@ -1268,13 +1304,16 @@ impl App for SettingsApp {
                     MicChoice::Device(_) => {}
                 }
             }
+            // The hotkeys start from what the screen asked for until the core answers it.
             if realtime_actions.translation_toggled {
+                self.translation_hotkey.ask(self.realtime_translation, Instant::now());
                 realtime.set_translation_enabled(self.realtime_translation);
             }
             if realtime_actions.chatbox_toggled {
                 realtime.set_send_to_chatbox(self.realtime_chatbox);
             }
             if realtime_actions.tts_toggled {
+                self.tts_hotkey.ask(self.realtime_tts, Instant::now());
                 realtime.set_tts_enabled(self.realtime_tts);
             }
             if realtime_actions.caption_overlay_toggled {
@@ -1308,9 +1347,20 @@ impl App for SettingsApp {
     /// system menu and the taskbar all end here. With a tray icon the window hides and the app
     /// keeps running; otherwise it shuts down.
     fn close_requested(&mut self, _window: Window) -> bool {
-        if self.close_hides_to_tray() && self.platform.chrome.hide_window() {
-            return false;
+        if self.close_hides_to_tray() {
+            if self.platform.chrome.hide_window() {
+                return false;
+            }
+            if self.main_window_options.is_some() {
+                // No window host hides it: the window closes, the app stays, and the tray opens
+                // the window again. The next window sets itself up as the first one did.
+                self.closed_to_tray = true;
+                self.appearance_initialized = false;
+                return true;
+            }
         }
+        // Closing for good: nothing stays in the tray.
+        self.closed_to_tray = false;
         self.shutdown_on_exit();
         true
     }
@@ -1323,17 +1373,28 @@ impl App for SettingsApp {
             let waker = app.waker();
             self.platform.commands.set_waker(Arc::new(move || waker.wake()));
         }
+        if app.windows().contains(&Window::MAIN) {
+            self.main_window_is_open();
+        }
         for command in self.platform.commands.drain() {
             match self.apply_command(command) {
                 CommandEffect::None => {}
                 CommandEffect::FocusMainWindow => app.focus_window(Window::MAIN),
+                CommandEffect::ReopenMainWindow => {
+                    if let Some(options) = &self.main_window_options {
+                        app.open_window(Window::MAIN, options.clone());
+                    }
+                }
                 CommandEffect::Quit => {
                     app.quit();
                     return;
                 }
             }
         }
-        if app.windows().is_empty() {
+        // A window closed to the tray leaves no window open and the app running. That holds
+        // until the window is seen open again: a window asked for is not open yet when this
+        // turn ends, and one that could not be made leaves the tray able to ask again.
+        if app.windows().is_empty() && !self.closed_to_tray {
             app.quit();
         }
     }
@@ -1345,17 +1406,65 @@ pub enum CommandEffect {
     None,
     /// Bring the main window to the front with the keyboard, restoring it if minimized.
     FocusMainWindow,
+    /// Open the main window again after it closed to the tray.
+    ReopenMainWindow,
     /// Close every window and end the window loop.
     Quit,
 }
 
 impl SettingsApp {
+    /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
+    /// bound: a key bound for nothing would be taken from every other program for no effect.
+    pub const SERVED_HOTKEYS: [&'static str; 3] = ["toggle_vrct_visibility", "toggle_translation", "toggle_tts"];
+
+    /// Carries out the hotkey action `action`, as pressing the control on the screen does.
+    fn press_hotkey(&mut self, action: &str) -> CommandEffect {
+        match action {
+            // Minimizes the window, or brings back the window this key minimized. A second
+            // press before the window was minimized takes the first one back.
+            "toggle_vrct_visibility" => match self.visibility_hotkey.press(Instant::now()) {
+                VisibilityPress::Restore => self.apply_command(AppCommand::ShowMainWindow),
+                VisibilityPress::Minimize | VisibilityPress::Cancel => CommandEffect::None,
+            },
+            // The core answers a switch a moment later: a press in between starts from what
+            // the press before it asked for, so two presses flip the switch twice.
+            "toggle_translation" => {
+                if let Some(realtime) = &self.realtime {
+                    let on = self.translation_hotkey.press(realtime.snapshot().translation_enabled, Instant::now());
+                    realtime.set_translation_enabled(on);
+                }
+                CommandEffect::None
+            }
+            "toggle_tts" => {
+                if let Some(realtime) = &self.realtime {
+                    let on = self.tts_hotkey.press(realtime.snapshot().tts_enabled, Instant::now());
+                    realtime.set_tts_enabled(on);
+                }
+                CommandEffect::None
+            }
+            // An action this screen does not serve is never bound; one that arrives anyway does
+            // nothing.
+            _ => CommandEffect::None,
+        }
+    }
+
+    /// Whether the visibility hotkey waits for a frame to minimize the window.
+    pub fn minimize_requested(&self) -> bool {
+        self.visibility_hotkey.pending()
+    }
+
     /// Carries out one command from `Platform::commands` as far as this screen can, and says
     /// what CPUI has to do for the rest.
     pub fn apply_command(&mut self, command: AppCommand) -> CommandEffect {
         match command {
             // The settings live in this window until they get one of their own.
             AppCommand::ShowMainWindow | AppCommand::OpenSettings => {
+                // Shown on purpose: a minimize that still waits for its frame is taken back.
+                self.visibility_hotkey.shown();
+                if self.closed_to_tray {
+                    // Still closed until the window is seen open ([`Self::main_window_is_open`]).
+                    return CommandEffect::ReopenMainWindow;
+                }
                 if self.platform.chrome.show_window() {
                     // The window host shows and raises it itself (a window hidden in the tray).
                     CommandEffect::None
@@ -1376,6 +1485,7 @@ impl SettingsApp {
             }
             // This screen has no stop or mute control yet, so there is nothing to press.
             AppCommand::StopSpeech | AppCommand::ToggleMute => CommandEffect::None,
+            AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
         }
     }
 
@@ -1837,6 +1947,18 @@ fn render_footer_bar(
 
     // Always: what was last changed, and a save that failed or a settings file set aside.
     status_readout(ui, theme, status_tone, status_message);
+}
+
+/// Builds the theme the settings name: the colors of `THEME` (a preset or the user's own two),
+/// the sizes of `UI_SCALING` and the reduced-motion preference. A `THEME` that names no theme
+/// this version knows gives the default one.
+pub fn theme_from_config(config: &Config, reduced_motion: bool) -> SegalTheme {
+    let appearance = config.appearance();
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let custom = &appearance.theme["custom"];
+    SegalTheme::for_setting(&text(&appearance.theme["preset"]), &text(&custom["base"]), &text(&custom["accent"]))
+        .with_ui_scaling(appearance.ui_scaling)
+        .with_reduced_motion(reduced_motion)
 }
 
 /// Saves the main window's place away from the UI thread.

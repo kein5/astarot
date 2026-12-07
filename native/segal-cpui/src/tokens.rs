@@ -1,7 +1,8 @@
 //! ASTAROT Dark Studio tokens for CPUI.
 //!
 //! Values derive from `DESIGN.md` and `src-ui/views/app/_index_css/variables.css`:
-//! Dark Plum (`#261633`), Lilac (`#a47af5`), and Off-White (`#fafafc`).
+//! Dark Plum (`#261633`), Lilac (`#a47af5`), and Off-White (`#fafafc`). The palettes of the
+//! other themes are derived from two colors in [`crate::themes`].
 
 use cpui::{Color, Theme};
 
@@ -10,7 +11,8 @@ pub const UI_SCALING_MIN: i64 = 40;
 /// Maximum allowed UI scaling percentage.
 pub const UI_SCALING_MAX: i64 = 200;
 
-/// Full semantic palette for ASTAROT Dark Studio.
+/// Full semantic palette of a theme: [`SegalPalette::dark_studio`] for the default one,
+/// [`SegalPalette::from_colors`] for any other.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SegalPalette {
     /// Main workspace background (`--vox_canvas`, Dark Plum).
@@ -21,8 +23,16 @@ pub struct SegalPalette {
     pub surface: Color,
     /// Subtle elevated fill (`--dark_850_color`).
     pub surface_elevated: Color,
+    /// Ground of a modal dialog (`--dark_875_color`).
+    pub dialog: Color,
+    /// Groove of a progress bar (`--dark_825_color`).
+    pub track: Color,
     /// Hairline dividers between working regions (`--vox_border`).
     pub border: Color,
+    /// Edge of a modal dialog (`--dark_600_color`).
+    pub dialog_border: Color,
+    /// Stronger edge, and the fill of a switch's track while it is off (`--dark_775_color`).
+    pub border_strong: Color,
     /// Outlined control and field edge (`--vox_field_border`, >= 3.5:1 on surface).
     pub field_border: Color,
     /// Primary accent fill (`--primary_600_color`, Lilac).
@@ -31,6 +41,9 @@ pub struct SegalPalette {
     pub primary_hover: Color,
     /// Pressed primary fill (`--primary_700_color`).
     pub primary_active: Color,
+    /// Fill of the selected item of a navigation list (`--primary_900_color`); the text on it
+    /// reaches 4.5:1.
+    pub selected: Color,
     /// Text and icons drawn on a primary Lilac fill (`--vox_on_primary`, Dark Plum, 5.4:1).
     pub on_primary: Color,
     /// Keyboard focus ring (`--vox_focus`).
@@ -88,11 +101,16 @@ impl SegalPalette {
             rail: Color::hex(0x1c0f27),
             surface: Color::hex(0x332341),
             surface_elevated: Color::hex(0x3f2f4e),
+            dialog: Color::hex(0x382745),
+            track: Color::hex(0x463655),
             border: Color::hex(0x4e3d5d),
+            dialog_border: Color::hex(0x988ba5),
+            border_strong: Color::hex(0x584767),
             field_border: Color::hex(0x877a94),
             primary: Color::hex(0xa47af5),
             primary_hover: Color::hex(0xb897f7),
             primary_active: Color::hex(0x9a70ea),
+            selected: Color::hex(0x4e2888),
             on_primary: Color::hex(0x261633),
             focus: Color::hex(0xd9c8fc),
             text: Color::hex(0xfafafc),
@@ -290,7 +308,7 @@ impl SegalTheme {
 
     /// Projects Segal tokens onto CPUI's global [`Theme`] so built-in CPUI widgets
     /// (`TextInput`, `Switch`, `Slider`, `Select`, `Button`, `Dialog`, `Tooltip`, `List`)
-    /// match ASTAROT Dark Studio.
+    /// match the theme.
     pub fn to_cpui_theme(&self) -> Theme {
         let p = self.palette;
         let factor = self.ui_scaling_percent as f32 / 100.0;
@@ -304,8 +322,8 @@ impl SegalTheme {
             muted_foreground: p.description_text,
             border: p.field_border,
             // CPUI's Switch paints its OFF track with `border_strong` (`paint.rs:422`), so keep it
-            // a muted dark plum (`dark_775_color`) rather than the bright focus lilac.
-            border_strong: Color::hex(0x584767),
+            // a muted step of the base color (`dark_775_color`) rather than the bright focus color.
+            border_strong: p.border_strong,
             accent: p.primary,
             accent_hover: p.primary_hover,
             accent_active: p.primary_active,
@@ -333,9 +351,13 @@ impl SegalTheme {
             text_scale: 1.0,
             radius_sm: self.radii.small,
             radius: self.radii.control,
-            radius_lg: self.radii.group,
-            control_height_sm: even(28.0),
-            control_height: even(36.0),
+            // CPUI rounds its popovers and toasts with `radius_lg`, and the kit gives both the
+            // control radius. A dialog gets `radii.dialog` from its own scoped theme.
+            radius_lg: self.radii.control,
+            // `DESIGN.md` "Components": a button and a field are 40 px high, and the compact
+            // ones beside a field 32 px (`packages/segal/src/Button.css.ts`, `Field.css.ts`).
+            control_height_sm: even(32.0),
+            control_height: even(40.0),
             control_height_lg: even(40.0),
             row_height: even(32.0),
             spacing: self.spacing.small,
@@ -401,6 +423,27 @@ mod tests {
         assert_eq!(cpui.motion, 0.0);
         assert!(cpui.font_size > SegalTypography::default_scale().body);
         assert!(cpui.spacing > SegalSpacing::default_scale().small);
+    }
+
+    #[test]
+    fn controls_and_panels_take_the_sizes_of_design_md() {
+        let at = |percent: i64| SegalTheme::dark_studio().with_ui_scaling(percent).to_cpui_theme();
+        let normal = at(100);
+        // A button and a field are 40 px high, and the compact ones beside a field 32 px.
+        assert_eq!((normal.control_height_sm, normal.control_height, normal.control_height_lg), (32.0, 40.0, 40.0));
+        assert_eq!(normal.row_height, 32.0);
+        // Controls, popovers and toasts take the control radius.
+        assert_eq!((normal.radius_sm, normal.radius, normal.radius_lg), (4.0, 8.0, 8.0));
+        assert_eq!((at(200).control_height_sm, at(200).control_height), (64.0, 80.0));
+        // At the smallest scaling a control can still be hit, and every height is even, which
+        // keeps centered text off half pixels.
+        for percent in [40, 70, 90, 110, 125, 150, 175, 200] {
+            let t = at(percent);
+            for height in [t.control_height_sm, t.control_height, t.control_height_lg, t.row_height] {
+                assert!(height >= 24.0 && height % 2.0 == 0.0, "{height} at {percent}%");
+            }
+            assert!(t.control_height_sm <= t.control_height && t.control_height <= t.control_height_lg);
+        }
     }
 
     #[test]

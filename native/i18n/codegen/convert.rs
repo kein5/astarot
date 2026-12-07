@@ -389,6 +389,9 @@ fn module_name(segment: &str) -> String {
         format!("{name}_")
     } else if KEYWORDS.contains(&name.as_str()) {
         format!("r#{name}")
+    } else if name.chars().all(|c| c == '_') {
+        // `_` alone is not an identifier. As in `constant_name`, a letter goes in front.
+        format!("k{name}")
     } else if name.starts_with(|c: char| c.is_ascii_digit()) {
         format!("_{name}")
     } else {
@@ -407,6 +410,8 @@ fn constant_name(segment: &str) -> String {
 
 #[derive(Default)]
 struct Group<'a> {
+    /// The part of the key the module is named after, and the first key that has it.
+    source: Option<(&'a str, &'a str)>,
     groups: BTreeMap<String, Group<'a>>,
     /// Constant name -> its message.
     texts: BTreeMap<String, &'a Message>,
@@ -422,7 +427,17 @@ pub fn rust_keys(messages: &[Message]) -> Result<String, String> {
         let leaf = segments.pop().unwrap_or_default();
         let mut group = &mut root;
         for segment in segments {
-            group = group.groups.entry(module_name(segment)).or_default();
+            let name = module_name(segment);
+            group = group.groups.entry(name.clone()).or_default();
+            // Two parts may turn into one name (`Type` and `type`, `1` and `_1`). Their keys
+            // would be mixed in one module, so that stops the build as two constants do.
+            let (first, key) = *group.source.get_or_insert((segment, &message.key));
+            if first != segment {
+                return Err(format!(
+                    "{key} and {} get the same Rust module {name}; rename one of them",
+                    message.key
+                ));
+            }
         }
         if let Some(first) = group.texts.insert(constant_name(leaf), message) {
             return Err(format!(

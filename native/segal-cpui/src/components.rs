@@ -107,6 +107,21 @@ fn show_focus_tooltip(
     });
 }
 
+/// The width a label's text is given so that it wraps inside its place, or `None` while it fits
+/// on one line and keeps its own width. Its place is the label column (`fixed_width`) or, in the
+/// stacked layout, the width that is left, less `reserved` for what stands beside the text.
+fn label_wrap_width(ui: &mut Ui<'_>, fixed_width: Option<f32>, reserved: f32, font: Font, text: &str) -> Option<f32> {
+    let max_text_width = match fixed_width {
+        Some(width) => Some((width - reserved).max(0.0)),
+        None => {
+            let avail = ui.available_width();
+            (avail > 0.0).then(|| (avail - reserved).max(0.0))
+        }
+    };
+    let natural_width = ui.font_system().measure(font, text).ceil();
+    max_text_width.filter(|&max_w| natural_width > max_w)
+}
+
 /// Hoverable text with a trailing info icon so [`cpui::Element::tooltip`] attaches to a real
 /// interactive container (`children_with_response` registers in `ctx.widgets`, unlike plain
 /// non-selectable `ui.text`), while constraining long labels so they wrap inside the remaining
@@ -129,16 +144,8 @@ struct TooltipLabel<'a> {
 impl Widget for TooltipLabel<'_> {
     fn show(mut self, ui: &mut Ui<'_>) -> Response {
         let reserved_icon = self.icon_size + self.icon_gap;
-        let max_text_width = match self.fixed_width {
-            Some(width) => Some((width - reserved_icon).max(0.0)),
-            None => {
-                let avail = ui.available_width();
-                (avail > 0.0).then(|| (avail - reserved_icon).max(0.0))
-            }
-        };
         let text_font = Font::ui(self.text_size).weight(self.font_weight);
-        let natural_width = ui.font_system().measure(text_font, self.text).ceil();
-        let constrained_width = max_text_width.filter(|&max_w| natural_width > max_w);
+        let constrained_width = label_wrap_width(ui, self.fixed_width, reserved_icon, text_font, self.text);
 
         let row = match self.fixed_width {
             Some(width) => ui.row().w(width).overflow_hidden(),
@@ -389,16 +396,26 @@ fn row_label(
             Some(ui.add(widget).tooltip(desc).response())
         }
         None => {
-            let col = match fixed_width {
-                None => ui.column().w_fill(),
-                Some(width) => ui.column().w(width).overflow_hidden(),
+            // The same box and the same width for the text as a label with a description gets
+            // (`TooltipLabel`), less the info mark: a row of the column's width, and a width on
+            // the text only when it has to wrap. A text that fills a fixed column instead takes
+            // no height in the row, is centred as a box of none and is cut away whole.
+            let font = Font::ui(theme.typography.body).weight(FontWeight::MEDIUM);
+            let wrap_width = label_wrap_width(ui, fixed_width, 0.0, font, label);
+            let row = match fixed_width {
+                Some(width) => ui.row().w(width).overflow_hidden(),
+                None => ui.row().w_fill(),
             };
-            col.children(|ui| {
-                ui.text(label)
-                    .w_fill()
+            row.items_center().children(|ui| {
+                let mut text = ui
+                    .text(label)
                     .text_size(theme.typography.body)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.palette.text);
+                if let Some(width) = wrap_width {
+                    text = text.w(width);
+                }
+                drop(text);
             });
             None
         }
@@ -755,6 +772,126 @@ mod tests {
         let _ = frame_at(&mut ctx, &mut target, &mut app, 348);
         let _ = frame_at(&mut ctx, &mut target, &mut app, 364);
         assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(HEADER_SUBTITLE));
+    }
+
+    /// A row without a description draws its label as a row with one does, in both layouts
+    /// (the settings screen's "always on top" and "clear the message box" rows are such rows).
+    #[test]
+    fn a_row_without_a_description_draws_its_label_in_both_layouts() {
+        use cpui::accesskit::Role;
+
+        const WITH_DESCRIPTION: &str = "再送信ボタンを表示";
+        const PLAIN: &str = "常に手前に表示";
+        const PLAIN_LONG: &str = "送信後にメッセージ欄をクリア（とても長い項目名でも切れずに折り返して全部が読めること）";
+
+        struct RowsHarness {
+            theme: SegalTheme,
+            values: [bool; 3],
+            row_available: f32,
+            row_rects: [Rect; 3],
+        }
+
+        impl App for RowsHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().p(12.0).gap(6.0).children(|ui| {
+                    setting_group(ui, &self.theme, "表示", |ui| {
+                        self.row_available = ui.available_width();
+                        let rows = [(WITH_DESCRIPTION, Some("説明")), (PLAIN, None), (PLAIN_LONG, None)];
+                        for (index, (label, description)) in rows.into_iter().enumerate() {
+                            let value = &mut self.values[index];
+                            let (_, row) = ui.column().w_fill().children_with_response(|ui| {
+                                setting_row_with_focus(ui, &self.theme, label, description, |ui| {
+                                    ui.switch(value, "").aria_label(label).response().focused()
+                                });
+                            });
+                            self.row_rects[index] = row.rect();
+                        }
+                    });
+                });
+            }
+        }
+
+        let font_set = crate::FontConfig::default().to_cpui_font_set();
+        for &scale in &[100_i64, 150, 200] {
+            let theme = SegalTheme::dark_studio().with_ui_scaling(scale);
+            // Stacked, the default window (at 100% and at 125% DPI) and a wide one.
+            for &(width, dpi) in &[(600.0_f32, 1.0_f32), (860.0, 1.0), (860.0, 1.25), (1440.0, 1.0)] {
+                let mut target = Offscreen::with_fonts(width, 700.0, dpi, &font_set).expect("offscreen");
+                let mut ctx = Context::new(theme.to_cpui_theme());
+                let mut app = RowsHarness {
+                    theme,
+                    values: [false, true, true],
+                    row_available: 0.0,
+                    row_rects: [Rect::default(); 3],
+                };
+                let _ = ctx.frame(&mut target, &mut app);
+                let out = ctx.frame(&mut target, &mut app);
+                assert!(out.drawn);
+                let at = format!("width={width} dpi={dpi} scale={scale}");
+
+                let label_width = setting_row_label_width(app.row_available, &theme);
+                let bounds_of = |ctx: &mut Context, label: &str| {
+                    ctx.accessibility()
+                        .nodes
+                        .iter()
+                        .find(|(_, n)| n.role() == Role::Label && n.value() == Some(label))
+                        .and_then(|(_, n)| n.bounds())
+                        .unwrap_or_else(|| panic!("no label text for {label:?} at {at}"))
+                };
+                let snap = target.snapshot();
+                let s = theme.palette.surface;
+                let surface =
+                    [(s.r * 255.0).round() as u8, (s.g * 255.0).round() as u8, (s.b * 255.0).round() as u8];
+                // Whether anything but the group's ground is drawn in the rectangle (logical px).
+                let inked = |x0: f64, y0: f64, x1: f64, y1: f64| -> bool {
+                    let px = |v: f64| (v * f64::from(dpi)).round().max(0.0) as u32;
+                    let (x0, x1) = (px(x0), px(x1).min(snap.width));
+                    let (y0, y1) = (px(y0), px(y1).min(snap.height));
+                    (y0..y1).any(|y| {
+                        (x0..x1).any(|x| {
+                            let argb = snap.pixels[(y * snap.width + x) as usize];
+                            let rgb = [(argb >> 16) as u8, (argb >> 8) as u8, argb as u8];
+                            rgb.iter().zip(surface).any(|(c, s)| c.abs_diff(s) > 24)
+                        })
+                    })
+                };
+
+                for (index, label) in [WITH_DESCRIPTION, PLAIN, PLAIN_LONG].into_iter().enumerate() {
+                    let bounds = bounds_of(&mut ctx, label);
+                    let row = app.row_rects[index];
+                    let (row_top, row_bottom) = (f64::from(row.y), f64::from(row.y + row.h));
+                    assert!(
+                        bounds.x1 - bounds.x0 >= f64::from(theme.typography.body)
+                            && bounds.y1 - bounds.y0 >= f64::from(theme.typography.body),
+                        "label {label:?} has no room at {at}: {bounds:?}"
+                    );
+                    assert!(
+                        bounds.y0 >= row_top - 1.0 && bounds.y1 <= row_bottom + 1.0,
+                        "label {label:?} lies outside its row at {at}: {bounds:?}, row={row:?}"
+                    );
+                    let column_right = match label_width {
+                        Some(w) => f64::from(row.x + w),
+                        None => f64::from(row.x + row.w),
+                    };
+                    assert!(
+                        bounds.x0 >= f64::from(row.x) - 1.0 && bounds.x1 <= column_right + 1.0,
+                        "label {label:?} lies outside its column at {at}: {bounds:?}, right={column_right}"
+                    );
+                    assert!(
+                        inked(bounds.x0, bounds.y0, bounds.x1, bounds.y1),
+                        "label {label:?} is not drawn at {at}: {bounds:?}"
+                    );
+                }
+                // The long name wraps inside its column: it is not cut at the column's edge.
+                if label_width.is_some() {
+                    let long = bounds_of(&mut ctx, PLAIN_LONG);
+                    assert!(
+                        long.y1 - long.y0 > f64::from(theme.typography.body) * 1.6,
+                        "a long label should wrap at {at}: {long:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

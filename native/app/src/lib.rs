@@ -6,10 +6,12 @@
 
 pub mod cli;
 pub mod folders;
+pub mod hotkeys;
 pub mod restart;
 pub mod single_instance;
 pub mod startup_log;
 pub mod tray;
+pub mod update;
 pub mod window_chrome;
 pub mod window_geometry;
 
@@ -227,7 +229,7 @@ pub fn install_ui_language(config: &Config) -> &'static str {
     astarot_i18n::install(&config.read(astarot_core::config::keys::UI_LANGUAGE))
 }
 
-/// Builds CPUI [`Options`] configured with ASTAROT Dark Studio and explicit Japanese fonts.
+/// Builds CPUI [`Options`] configured with the saved theme and explicit Japanese fonts.
 pub fn build_window_options(
     config: &Config,
     platform: &Platform,
@@ -237,9 +239,7 @@ pub fn build_window_options(
     // A saved font that is still the core's default is no choice: the packaged font goes first.
     let font_config =
         FontConfig::from_saved_family(&appearance.font_family, FONT_FAMILY_DEFAULT).with_strategy(font_strategy);
-    let theme = SegalTheme::dark_studio()
-        .with_ui_scaling(appearance.ui_scaling)
-        .with_reduced_motion(platform.accessibility.prefers_reduced_motion());
+    let theme = astarot_ui::settings::theme_from_config(config, platform.accessibility.prefers_reduced_motion());
     let cpui_theme = theme.to_cpui_theme();
 
     let mut options = Options::new(MAIN_WINDOW_TITLE)
