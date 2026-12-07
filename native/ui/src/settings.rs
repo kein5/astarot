@@ -51,7 +51,7 @@ pub fn title_bar_labels(close_hides_to_tray: bool) -> TitleBarLabels<'static> {
 /// The radius Windows 11 rounds a window's corners with, in logical px.
 const WINDOW_CORNER_RADIUS: f32 = 8.0;
 /// The page's heading. The window is named in its title bar, so the heading names the page.
-pub const PAGE_HEADING: &str = "設定（CPUI 基盤）";
+pub const PAGE_HEADING: &str = "設定";
 
 /// The Segal title bar of a window opened without the system's decorations.
 struct TitleBarHost {
