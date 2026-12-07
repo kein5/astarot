@@ -13,6 +13,7 @@ use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
+use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
     MAIN_WINDOW_TITLE, build_environment, build_window_options, resolve_folders,
     resolve_font_strategy, start_realtime_controller,
@@ -62,6 +63,8 @@ fn main() -> Result<(), cpui::Error> {
     // The list of every core setting and the save and reload buttons, for work on the app.
     let developer_tools = std::env::var("ASTAROT_CPUI_DEV_TOOLS").as_deref() == Ok("1");
 
+    // Before the core opens the settings: it may save them again as soon as it starts.
+    let opening = startup_opening(&folders.state_dir);
     let font_strategy = resolve_font_strategy(&folders);
     let realtime = start_realtime_controller(
         build_environment(&folders, version),
@@ -73,12 +76,13 @@ fn main() -> Result<(), cpui::Error> {
     let config = realtime.config();
     let mut platform = Platform::detect(version);
     if CUSTOM_TITLE_BAR {
-        platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE);
+        platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE, opening.map(|at| at.rect()));
     }
 
     // The settings window shows the pickers queued here with CPUI's file dialogs.
     platform.dialogs = Arc::new(QueuedDialogs::new());
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
+    let options = open_at(options, opening);
     let mut app = SettingsApp::new(config, platform, font_config)
         .with_realtime(Arc::clone(&realtime))
         .with_developer_tools(developer_tools);
