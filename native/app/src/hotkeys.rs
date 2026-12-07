@@ -10,7 +10,9 @@
 
 use std::sync::Arc;
 
-use astarot_platform::{HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyService, NoopHotkeys};
+use astarot_platform::{
+    Chord, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyService, NoopHotkeys,
+};
 use serde_json::Value;
 
 /// Starts the hotkey backend of this OS. `handler` is called on the backend's own thread with
@@ -50,8 +52,13 @@ pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[
         // `null`, or an action this version of the settings does not have: no key.
         let Some(names) = saved.get(action).and_then(Value::as_array) else { continue };
         let names: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
-        let binding = HotkeyBinding { id: HotkeyId((*action).to_owned()), accelerator: names.join("+") };
-        if let Err(error) = service.register(binding) {
+        // Read as key names first, so that the forms older settings stored (a space for Space,
+        // what Shift typed for a symbol) become the chord they meant; joining them with `+`
+        // would not read back.
+        let bound = Chord::from_keys(&names).and_then(|chord| {
+            service.register(HotkeyBinding { id: HotkeyId((*action).to_owned()), accelerator: chord.accelerator() })
+        });
+        if let Err(error) = bound {
             failed.push(((*action).to_owned(), error));
         }
     }
@@ -346,6 +353,23 @@ mod tests {
             "Quick Chat's key is saved but nothing serves it here, so it is left to other programs"
         );
         assert_eq!(failed, [("toggle_translation".to_owned(), HotkeyError::AlreadyRegistered("Ctrl+T".into()))]);
+    }
+
+    #[test]
+    fn keys_saved_in_older_forms_are_bound_as_the_chord_they_meant() {
+        let saved = json!({
+            "toggle_vrct_visibility": ["Ctrl", " "],
+            "toggle_translation": ["Shift", "Ctrl", "+"],
+            "toggle_tts": ["Ctrl", "Shift"],
+        });
+        let service = Recording::default();
+        let failed = bind_saved_hotkeys(&service, &saved, &["toggle_vrct_visibility", "toggle_translation", "toggle_tts"]);
+        assert_eq!(
+            *service.calls.lock().unwrap(),
+            ["unregister_all", "register toggle_vrct_visibility Ctrl+Space", "register toggle_translation Ctrl+Shift+="]
+        );
+        // Modifiers alone are no chord: told as such, and never handed to the system.
+        assert!(matches!(failed.as_slice(), [(action, HotkeyError::InvalidAccelerator(_))] if action == "toggle_tts"));
     }
 
     #[test]

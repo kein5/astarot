@@ -124,6 +124,37 @@ impl Chord {
         Self::from_keys(&names)
     }
 
+    /// The chord written as an accelerator [`Chord::parse`] reads back to the same chord:
+    /// the modifiers in a fixed order, then the key (`Ctrl+Alt+Shift+Super+Q`).
+    pub fn accelerator(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        for (held, name) in [(self.ctrl, "Ctrl"), (self.alt, "Alt"), (self.shift, "Shift"), (self.logo, "Super")] {
+            if held {
+                parts.push(name.to_owned());
+            }
+        }
+        parts.push(match self.key {
+            ChordKey::Char(character) => character.to_string(),
+            ChordKey::Function(number) => format!("F{number}"),
+            ChordKey::Space => "Space".to_owned(),
+            ChordKey::Enter => "Enter".to_owned(),
+            ChordKey::Tab => "Tab".to_owned(),
+            ChordKey::Escape => "Escape".to_owned(),
+            ChordKey::Backspace => "Backspace".to_owned(),
+            ChordKey::Delete => "Delete".to_owned(),
+            ChordKey::Insert => "Insert".to_owned(),
+            ChordKey::Home => "Home".to_owned(),
+            ChordKey::End => "End".to_owned(),
+            ChordKey::PageUp => "PageUp".to_owned(),
+            ChordKey::PageDown => "PageDown".to_owned(),
+            ChordKey::ArrowUp => "ArrowUp".to_owned(),
+            ChordKey::ArrowDown => "ArrowDown".to_owned(),
+            ChordKey::ArrowLeft => "ArrowLeft".to_owned(),
+            ChordKey::ArrowRight => "ArrowRight".to_owned(),
+        });
+        parts.join("+")
+    }
+
     fn key(name: &str, shift: bool) -> Option<ChordKey> {
         let mut characters = name.chars();
         if let (Some(character), None) = (characters.next(), characters.next()) {
@@ -204,6 +235,17 @@ mod tests {
             Ok(Chord { ctrl: true, shift: true, ..chord(ChordKey::Char('/')) })
         );
         assert!(Chord::from_keys(&["Ctrl", "?"]).is_err());
+    }
+
+    #[test]
+    fn a_chord_written_as_an_accelerator_reads_back_as_itself() {
+        // Also the forms older settings stored: a space for Space, and what Shift typed.
+        for keys in [&["Ctrl", " "][..], &["Ctrl", "Shift", "+"], &["Super", "Alt", "F7"], &["q"], &["Ctrl", "Shift", "?"], &["Alt", "ArrowUp"]] {
+            let chord = Chord::from_keys(keys).unwrap();
+            assert_eq!(Chord::parse(&chord.accelerator()), Ok(chord), "{keys:?} as {}", chord.accelerator());
+        }
+        assert_eq!(Chord::from_keys(&["Ctrl", " "]).unwrap().accelerator(), "Ctrl+Space");
+        assert_eq!(Chord::from_keys(&["Shift", "Ctrl", "+"]).unwrap().accelerator(), "Ctrl+Shift+=");
     }
 
     #[test]

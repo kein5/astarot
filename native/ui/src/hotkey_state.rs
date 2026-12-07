@@ -1,0 +1,212 @@
+//! What a hotkey press means when presses come faster than the app can show their result.
+//!
+//! A hotkey toggles: the window's visibility, translation, reading aloud. A toggle reads a state
+//! and asks for its opposite, but the state only changes later (the window is minimized by the
+//! next frame, a switch flips when the core answers). Two presses in between must still cancel
+//! out. These two small types keep what was asked for, so that the next press starts from it.
+
+use std::time::{Duration, Instant};
+
+/// How long a request to minimize waits for its frame. A window minimized by hand draws no
+/// frame: a press made then must not minimize the window when the user brings it back later.
+const MINIMIZE_WAITS: Duration = Duration::from_secs(2);
+/// How long a switch asked for is taken as on its way. Past this, the state the core reports is
+/// the truth again: the request failed or was lost.
+const SWITCH_WAITS: Duration = Duration::from_secs(3);
+
+/// What a press of the visibility hotkey asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VisibilityPress {
+    /// The window is minimized by the next frame.
+    Minimize,
+    /// A minimize that had not happened yet is taken back: the window stays as it is.
+    Cancel,
+    /// The window this key minimized comes back.
+    Restore,
+}
+
+/// The visibility hotkey: minimizes the window, and brings back the window it minimized.
+#[derive(Debug, Default)]
+pub struct VisibilityToggle {
+    /// A minimize asked for and not carried out yet, and when it was asked.
+    requested_at: Option<Instant>,
+    /// Whether this key minimized the window, so that its next press restores it.
+    minimized: bool,
+    /// Whether the window has been seen without the keyboard since this key minimized it. A
+    /// frame can still report the keyboard right after the minimize was asked for.
+    seen_unfocused: bool,
+}
+
+impl VisibilityToggle {
+    /// A press of the hotkey at `now`.
+    pub fn press(&mut self, now: Instant) -> VisibilityPress {
+        if self.minimized {
+            *self = Self::default();
+            return VisibilityPress::Restore;
+        }
+        let waiting = self.requested_at.take().is_some_and(|at| now.saturating_duration_since(at) < MINIMIZE_WAITS);
+        if waiting {
+            // The second press before the frame: back to where the first one started.
+            return VisibilityPress::Cancel;
+        }
+        self.requested_at = Some(now);
+        VisibilityPress::Minimize
+    }
+
+    /// The window was shown by something else (the tray, a second launch): nothing waits to
+    /// minimize it, and it is no longer the window this key minimized.
+    pub fn shown(&mut self) {
+        *self = Self::default();
+    }
+
+    /// One frame of the window, which has the keyboard or not. Answers whether this frame
+    /// minimizes the window.
+    pub fn frame(&mut self, focused: bool, now: Instant) -> bool {
+        if let Some(at) = self.requested_at.take() {
+            if now.saturating_duration_since(at) < MINIMIZE_WAITS {
+                self.minimized = true;
+                self.seen_unfocused = false;
+                return true;
+            }
+            // Asked while no frame was drawn, long ago: dropped.
+            return false;
+        }
+        if self.minimized {
+            if !focused {
+                self.seen_unfocused = true;
+            } else if self.seen_unfocused {
+                // The user brought the window back themselves.
+                self.minimized = false;
+                self.seen_unfocused = false;
+            }
+        }
+        false
+    }
+
+    /// Whether a minimize waits for its frame.
+    pub fn pending(&self) -> bool {
+        self.requested_at.is_some()
+    }
+}
+
+/// A switch a hotkey flips, whose new state arrives later.
+#[derive(Debug, Default)]
+pub struct PendingSwitch {
+    /// What was last asked for, and when.
+    asked: Option<(bool, Instant)>,
+}
+
+impl PendingSwitch {
+    /// A press at `now`, while the core reports the switch as `actual`. Answers what to ask
+    /// for: the opposite of what the last press asked for while that is still on its way, and
+    /// the opposite of `actual` otherwise.
+    pub fn press(&mut self, actual: bool, now: Instant) -> bool {
+        let from = match self.asked {
+            Some((target, at)) if target != actual && now.saturating_duration_since(at) < SWITCH_WAITS => target,
+            _ => actual,
+        };
+        self.asked = Some((!from, now));
+        !from
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_press_minimizes_in_the_next_frame_and_the_next_press_restores() {
+        let start = Instant::now();
+        let mut toggle = VisibilityToggle::default();
+        assert_eq!(toggle.press(start), VisibilityPress::Minimize);
+        assert!(toggle.pending());
+        assert!(toggle.frame(true, start), "the frame minimizes");
+        assert!(!toggle.pending());
+        // The same frame laid out again, still with the keyboard, changes nothing.
+        assert!(!toggle.frame(true, start));
+        assert_eq!(toggle.press(start + Duration::from_secs(5)), VisibilityPress::Restore);
+        // Restored: the next press minimizes again.
+        assert_eq!(toggle.press(start + Duration::from_secs(6)), VisibilityPress::Minimize);
+    }
+
+    #[test]
+    fn two_presses_before_a_frame_leave_the_window_as_it_was() {
+        let start = Instant::now();
+        let mut toggle = VisibilityToggle::default();
+        assert_eq!(toggle.press(start), VisibilityPress::Minimize);
+        assert_eq!(toggle.press(start), VisibilityPress::Cancel);
+        assert!(!toggle.frame(true, start), "nothing is minimized");
+        assert_eq!(toggle.press(start), VisibilityPress::Minimize, "and the key still works");
+    }
+
+    #[test]
+    fn a_window_the_user_brought_back_is_minimized_again_not_restored() {
+        let start = Instant::now();
+        let mut toggle = VisibilityToggle::default();
+        toggle.press(start);
+        assert!(toggle.frame(true, start));
+        // Minimized: no keyboard. Then the user restores it from the taskbar.
+        assert!(!toggle.frame(false, start));
+        assert!(!toggle.frame(true, start));
+        assert_eq!(toggle.press(start), VisibilityPress::Minimize);
+    }
+
+    #[test]
+    fn a_press_made_while_no_frame_is_drawn_does_not_minimize_the_window_later() {
+        let start = Instant::now();
+        let mut toggle = VisibilityToggle::default();
+        // The window was minimized by hand: no frame comes.
+        assert_eq!(toggle.press(start), VisibilityPress::Minimize);
+        // Much later the user restores it: the old request is dropped.
+        assert!(!toggle.frame(true, start + Duration::from_secs(60)));
+        assert!(!toggle.pending());
+        // An old request does not cancel a new press either.
+        toggle.press(start);
+        assert_eq!(toggle.press(start + Duration::from_secs(60)), VisibilityPress::Minimize);
+    }
+
+    #[test]
+    fn showing_the_window_by_other_means_takes_a_waiting_minimize_back() {
+        let start = Instant::now();
+        let mut toggle = VisibilityToggle::default();
+        toggle.press(start);
+        toggle.shown();
+        assert!(!toggle.frame(true, start), "the tray's Open is not followed by a minimize");
+
+        // And a window the key minimized, shown by the tray, is minimized by the next press.
+        toggle.press(start);
+        assert!(toggle.frame(true, start));
+        toggle.shown();
+        assert_eq!(toggle.press(start), VisibilityPress::Minimize);
+    }
+
+    #[test]
+    fn two_presses_before_the_core_answers_flip_the_switch_twice() {
+        let start = Instant::now();
+        let mut switch = PendingSwitch::default();
+        // Off, and still reported off after the first press.
+        assert!(switch.press(false, start), "the first press asks for on");
+        assert!(!switch.press(false, start), "the second asks for off again");
+        assert!(switch.press(false, start), "the third for on");
+    }
+
+    #[test]
+    fn once_the_core_reports_what_was_asked_the_next_press_starts_from_it() {
+        let start = Instant::now();
+        let mut switch = PendingSwitch::default();
+        assert!(switch.press(false, start));
+        // The core answered: on.
+        assert!(!switch.press(true, start + Duration::from_millis(500)));
+        // The user turned it on again on the screen meanwhile.
+        assert!(!switch.press(true, start + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn a_request_that_never_took_effect_is_forgotten() {
+        let start = Instant::now();
+        let mut switch = PendingSwitch::default();
+        assert!(switch.press(false, start));
+        // Still off long after: the request failed. The press asks for on again, not for off.
+        assert!(switch.press(false, start + Duration::from_secs(10)));
+    }
+}
