@@ -1380,21 +1380,18 @@ impl SettingsApp {
                                 let start_resp = ui
                                     .button("開始")
                                     .disabled(!can_start)
-                                    .aria_label(format!("開始 — {desc}"))
                                     .response();
                                 if start_resp.clicked() {
                                     realtime_actions.start_mic = true;
                                 }
                                 let stop_resp = ui
                                     .button("停止")
-                                    .aria_label(format!("停止 — {desc}"))
                                     .response();
                                 if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
                                 }
                                 let refresh_resp = ui
                                     .button("デバイス更新")
-                                    .aria_label(format!("デバイス更新 — {desc}"))
                                     .response();
                                 if refresh_resp.clicked() {
                                     realtime_actions.refresh_mics = true;
@@ -1411,7 +1408,7 @@ impl SettingsApp {
                     setting_row_with_focus(ui, theme, "マイクデバイス", Some(desc), |ui| {
                         ui.select(&mut self.selected_mic_choice, &self.realtime_mic_options)
                             .w_fill()
-                            .aria_label(format!("マイクデバイス — {desc}"))
+                            .aria_label("マイクデバイス")
                             .response()
                             .focused()
                     });
@@ -1427,14 +1424,12 @@ impl SettingsApp {
                             ui.column().w_fill().gap(4.0).children(|ui| {
                                 let r1 = ui
                                     .checkbox(&mut self.realtime_translation, "翻訳を有効化")
-                                    .aria_label(format!("翻訳を有効化 — {desc}"))
                                     .response();
                                 if r1.changed() {
                                     realtime_actions.translation_toggled = true;
                                 }
                                 let r2 = ui
                                     .checkbox(&mut self.realtime_chatbox, "Chatbox 送信 (OSC)")
-                                    .aria_label(format!("Chatbox 送信 (OSC) — {desc}"))
                                     .response();
                                 if r2.changed() {
                                     realtime_actions.chatbox_toggled = true;
@@ -1444,14 +1439,12 @@ impl SettingsApp {
                                         &mut self.realtime_caption_overlay,
                                         "字幕オーバーレイ (Caption)",
                                     )
-                                    .aria_label(format!("字幕オーバーレイ (Caption) — {desc}"))
                                     .response();
                                 if r3.changed() {
                                     realtime_actions.caption_overlay_toggled = true;
                                 }
                                 let r4 = ui
                                     .checkbox(&mut self.realtime_tts, "TTS 音声出力")
-                                    .aria_label(format!("TTS 音声出力 — {desc}"))
                                     .response();
                                 if r4.changed() {
                                     realtime_actions.tts_toggled = true;
@@ -1473,7 +1466,7 @@ impl SettingsApp {
                 ui.text_input(&mut self.llm_instructions)
                     .placeholder("例: 丁寧な日本語で自然な会話調に翻訳してください")
                     .w_fill()
-                    .aria_label(format!("翻訳への追加指示 — {desc}"))
+                    .aria_label("翻訳への追加指示")
                     .response()
                     .focused()
             });
@@ -1485,7 +1478,7 @@ impl SettingsApp {
                     &self.compute_device_options,
                 )
                 .w_fill()
-                .aria_label(format!("翻訳演算デバイス — {desc}"))
+                .aria_label("翻訳演算デバイス")
                 .response()
                 .focused()
             });
@@ -1494,7 +1487,7 @@ impl SettingsApp {
             setting_row_with_focus(ui, theme, "計算精度", Some(desc), |ui| {
                 ui.select(&mut self.compute_type, &self.compute_type_options)
                     .w_fill()
-                    .aria_label(format!("計算精度 — {desc}"))
+                    .aria_label("計算精度")
                     .response()
                     .focused()
             });
@@ -1506,7 +1499,7 @@ impl SettingsApp {
             setting_row_with_focus(ui, theme, "UI フォント（差し替え可能）", Some(desc), |ui| {
                 ui.select(&mut self.font_family, &self.font_options)
                     .w_fill()
-                    .aria_label(format!("UI フォント（差し替え可能） — {desc}"))
+                    .aria_label("UI フォント（差し替え可能）")
                     .response()
                     .focused()
             });
@@ -1522,13 +1515,17 @@ impl SettingsApp {
                         let mut slider_val = self
                             .ui_scaling
                             .clamp(UI_SCALING_SLIDER_MIN, UI_SCALING_SLIDER_MAX);
+                        let said = format!("{slider_val} %");
                         let slider_resp = ui
                             .slider(
                                 &mut slider_val,
                                 UI_SCALING_SLIDER_MIN..=UI_SCALING_SLIDER_MAX,
                             )
                             .step(5)
-                            .aria_label(format!("UI スケーリング — {desc}"))
+                            .aria_label("UI スケーリング")
+                            // What a screen reader says for the value: the percentage, as the
+                            // Tauri app's slider says it.
+                            .aria_value(&said)
                             .response();
                         if slider_resp.changed() {
                             self.ui_scaling = slider_val;

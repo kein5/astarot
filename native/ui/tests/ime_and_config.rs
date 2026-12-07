@@ -746,6 +746,46 @@ fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
     assert_eq!(config.read(keys::TTS_OUTPUT_VOLUME), 200);
 }
 
+/// What a screen reader says for each control: the item's name alone, as in the Tauri app, and
+/// for the slider its value. The description stays with the row's info mark.
+#[test]
+fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
+    use cpui::accesskit::Role;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    config.write(keys::UI_SCALING, 120).expect("scaling");
+    let font_config = FontConfig::default();
+    let font_set = font_config.to_cpui_font_set();
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+    let _ = ctx.frame(&mut target, &mut app);
+
+    let nodes = ctx.accessibility().nodes;
+    let named = |role: Role| -> Vec<String> {
+        nodes.iter().filter(|(_, n)| n.role() == role).filter_map(|(_, n)| n.label().map(str::to_owned)).collect()
+    };
+    let mut selects = named(Role::ComboBox);
+    selects.sort();
+    assert_eq!(selects, ["UI フォント（差し替え可能）", "翻訳演算デバイス", "計算精度"]);
+    assert_eq!(named(Role::TextInput), ["翻訳への追加指示"]);
+
+    let (_, slider) = nodes.iter().find(|(_, n)| n.role() == Role::Slider).expect("the UI size slider");
+    assert_eq!(slider.label(), Some("UI スケーリング"));
+    assert_eq!(slider.value(), Some("120 %"));
+    assert_eq!(slider.numeric_value(), Some(120.0));
+
+    // No control's name carries a description or a setting's key.
+    for (_, node) in nodes.iter().filter(|(_, n)| !matches!(n.role(), Role::Note | Role::Button | Role::Label)) {
+        let name = node.label().unwrap_or_default();
+        assert!(!name.contains(" — ") && !name.contains("UI_SCALING") && !name.contains("FONT_FAMILY"), "{name}");
+    }
+    config.close();
+}
 /// The list of every core setting and the buttons that save now and read the settings again
 /// are tools for work on the app: a user's screen is without them, and keeps the line that says
 /// what was changed last or that a save failed.
