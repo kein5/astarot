@@ -725,7 +725,7 @@ impl SettingsApp {
         {
             Ok(stored) => {
                 self.persisted_llm_instructions = stored;
-                self.record_write_ok("翻訳への追加指示を保存しました");
+                self.record_write_ok("翻訳への追加指示を変更しました");
             }
             Err(_) => {
                 self.record_write_err(
