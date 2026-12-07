@@ -10,6 +10,11 @@ use std::time::{Duration, Instant};
 /// How long a request to minimize waits for its frame. A window minimized by hand draws no
 /// frame: a press made then must not minimize the window when the user brings it back later.
 const MINIMIZE_WAITS: Duration = Duration::from_secs(2);
+/// How long after the frame that minimized the window a frame with the keyboard can still belong
+/// to it: CPUI lays one frame out several times, and the OS minimizes the window after them. A
+/// minimized window draws no frame, so a frame with the keyboard later than this is the window
+/// the user brought back.
+const MINIMIZE_SETTLES: Duration = Duration::from_millis(500);
 /// How long a switch asked for is taken as on its way. Past this, the state the core reports is
 /// the truth again: the request failed or was lost.
 const SWITCH_WAITS: Duration = Duration::from_secs(3);
@@ -30,8 +35,8 @@ pub enum VisibilityPress {
 pub struct VisibilityToggle {
     /// A minimize asked for and not carried out yet, and when it was asked.
     requested_at: Option<Instant>,
-    /// Whether this key minimized the window, so that its next press restores it.
-    minimized: bool,
+    /// When this key minimized the window, while its next press restores it.
+    minimized_at: Option<Instant>,
     /// Whether the window has been seen without the keyboard since this key minimized it. A
     /// frame can still report the keyboard right after the minimize was asked for.
     seen_unfocused: bool,
@@ -40,7 +45,7 @@ pub struct VisibilityToggle {
 impl VisibilityToggle {
     /// A press of the hotkey at `now`.
     pub fn press(&mut self, now: Instant) -> VisibilityPress {
-        if self.minimized {
+        if self.minimized_at.is_some() {
             *self = Self::default();
             return VisibilityPress::Restore;
         }
@@ -64,19 +69,20 @@ impl VisibilityToggle {
     pub fn frame(&mut self, focused: bool, now: Instant) -> bool {
         if let Some(at) = self.requested_at.take() {
             if now.saturating_duration_since(at) < MINIMIZE_WAITS {
-                self.minimized = true;
+                self.minimized_at = Some(now);
                 self.seen_unfocused = false;
                 return true;
             }
             // Asked while no frame was drawn, long ago: dropped.
             return false;
         }
-        if self.minimized {
+        if let Some(at) = self.minimized_at {
             if !focused {
                 self.seen_unfocused = true;
-            } else if self.seen_unfocused {
-                // The user brought the window back themselves.
-                self.minimized = false;
+            } else if self.seen_unfocused || now.saturating_duration_since(at) >= MINIMIZE_SETTLES {
+                // The user brought the window back themselves: it lost the keyboard and has it
+                // again, or it draws with the keyboard long after it was minimized.
+                self.minimized_at = None;
                 self.seen_unfocused = false;
             }
         }
@@ -107,6 +113,20 @@ impl PendingSwitch {
         };
         self.asked = Some((!from, now));
         !from
+    }
+
+    /// The control on the screen asked for `target` at `now`: a press that comes before the
+    /// core answers starts from it, as it does after a press.
+    pub fn ask(&mut self, target: bool, now: Instant) {
+        self.asked = Some((target, now));
+    }
+
+    /// The core reports the switch as `actual`. What was asked for has arrived once the two
+    /// agree: a change made after that is a new state, not a request still on its way.
+    pub fn reported(&mut self, actual: bool) {
+        if self.asked.is_some_and(|(target, _)| target == actual) {
+            self.asked = None;
+        }
     }
 }
 
@@ -149,6 +169,20 @@ mod tests {
         assert!(!toggle.frame(false, start));
         assert!(!toggle.frame(true, start));
         assert_eq!(toggle.press(start), VisibilityPress::Minimize);
+    }
+
+    #[test]
+    fn a_window_brought_back_with_no_frame_in_between_is_minimized_by_the_next_press() {
+        let start = Instant::now();
+        let mut toggle = VisibilityToggle::default();
+        toggle.press(start);
+        assert!(toggle.frame(true, start));
+        // The frame is laid out again before the OS minimizes the window: still this key's.
+        assert!(!toggle.frame(true, start + Duration::from_millis(20)));
+        // Minimized: no frame at all. The user restores it from the taskbar, and the first
+        // frame already has the keyboard.
+        assert!(!toggle.frame(true, start + Duration::from_secs(5)));
+        assert_eq!(toggle.press(start + Duration::from_secs(6)), VisibilityPress::Minimize);
     }
 
     #[test]
@@ -199,6 +233,35 @@ mod tests {
         assert!(!switch.press(true, start + Duration::from_millis(500)));
         // The user turned it on again on the screen meanwhile.
         assert!(!switch.press(true, start + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn a_switch_changed_on_the_screen_after_the_core_answered_is_flipped_from_the_screen() {
+        let start = Instant::now();
+        let mut switch = PendingSwitch::default();
+        assert!(switch.press(false, start));
+        // The core answered: on. Then the user turns it off on the screen.
+        switch.reported(true);
+        switch.ask(false, start + Duration::from_secs(1));
+        // Pressed before the core answers the screen (it still reports on): on again.
+        assert!(switch.press(true, start + Duration::from_secs(2)));
+
+        // And once the core has answered the screen, with the first press still recent.
+        let mut switch = PendingSwitch::default();
+        assert!(switch.press(false, start));
+        switch.reported(true);
+        switch.ask(false, start + Duration::from_secs(1));
+        switch.reported(false);
+        assert!(switch.press(false, start + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn a_request_still_on_its_way_is_kept_when_the_core_reports_the_old_state() {
+        let start = Instant::now();
+        let mut switch = PendingSwitch::default();
+        assert!(switch.press(false, start));
+        switch.reported(false);
+        assert!(!switch.press(false, start), "the second press still flips the first one back");
     }
 
     #[test]

@@ -37,7 +37,7 @@ pub use screen_share::{
 pub use tray::{TrayAction, TrayOutcome, TrayService, TrayState};
 pub use updater::{UpdateChannel, UpdateCheckResult, UpdateService};
 pub use window_chrome::{
-    ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, NoopWindowChrome, WindowChrome,
+    ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, NoopWindowChrome, WindowChrome, WindowRect,
 };
 
 /// Aggregated handle to OS platform services injected into the CPUI application layer.
