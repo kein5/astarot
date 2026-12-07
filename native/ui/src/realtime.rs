@@ -1769,7 +1769,10 @@ fn handle_backend_line(
                     Some(expected) => request_id == Some(expected),
                     None => true,
                 };
-                if !stop_reply_matches {
+                if guard.snapshot.backend_exit_code.is_some() {
+                    // The end retired every stop still out, so no ID is left to tell an older
+                    // answer from the latest: none of them changes what the end left on screen.
+                } else if !stop_reply_matches {
                     // Unsolicited notification (for example from immediate `/run/stop_realtime_asr`)
                     // or a superseded stop reply while our latest queued Stop request is still in
                     // flight: clear active capture/captions, but stay in `Stopping` until the
@@ -2529,6 +2532,41 @@ mod tests {
         assert!(guard.snapshot.last_error.is_some(), "the end's error stays on screen");
         assert!(!guard.snapshot.mic_active && !guard.accepting_speech);
         assert_eq!(guard.session_epoch, epoch, "no caption session opens");
+    }
+
+    #[test]
+    fn a_stop_answered_after_the_backend_ended_keeps_the_ends_error() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, shows);
+        let dispatcher = OnceLock::new();
+        {
+            let mut guard = state.lock().unwrap();
+            guard.snapshot.phase = RealtimePhase::Stopping;
+            guard.pending_stop_request_id = Some("cpui-stop-2".to_string());
+            guard.retire_ended_backend(1, false);
+        }
+        let said = state.lock().unwrap().snapshot.last_error.clone();
+        assert!(said.is_some());
+
+        // An older stop's failure, and a late success: neither is about a running backend.
+        for (status, result) in [(500, json!({ "message": "stop failed" })), (200, json!(false))] {
+            handle_backend_line(
+                &json!({
+                    "status": status,
+                    "endpoint": "/set/disable/transcription_send",
+                    "result": result,
+                    "request_id": "cpui-stop-1"
+                })
+                .to_string(),
+                &state,
+                &overlay,
+                &shutting_down,
+                &dispatcher,
+            );
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.snapshot.phase, RealtimePhase::Error, "{status}");
+            assert_eq!(guard.snapshot.last_error, said, "{status}: the end's explanation stays");
+        }
     }
 
     #[test]
