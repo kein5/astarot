@@ -802,11 +802,16 @@ impl SettingsApp {
         if saved {
             self.llm_instructions_problem = None;
             self.record_write_ok("翻訳への追加指示を変更しました");
-        } else {
+        } else if count > schema::LLM_INSTRUCTIONS_MAX_CHARS {
             self.llm_instructions_problem = Some(format!(
                 "追加の指示は1行で{}文字までです。いまは{count}文字なので、短くしてください。",
                 schema::LLM_INSTRUCTIONS_MAX_CHARS
             ));
+        } else {
+            // Short enough, and still refused: a tab or another control character, which a paste
+            // can bring in. Saying "make it shorter" would send the user the wrong way.
+            self.llm_instructions_problem =
+                Some("追加の指示にタブなどの制御文字は使えません。取り除いてください。".to_string());
         }
     }
 
