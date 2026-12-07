@@ -231,7 +231,7 @@ A "RVC base models" section was added to NOTICE to show where they come from.
 
 Following the owner's decision on the open items of #322, the ledger was checked against the dependencies that #344 added. `tools/rust_licenses.py` was run on develop after #344 was merged (`6fe7bd36`) and compared with the list from develop just before the merge (`131bbc3a`).
 
-The Rust executables in the release packages are still the two, `vrct-vox` and `astarot-rvc-worker`. With #344, `vrct-vox` took in the backend core (`native/core`), and with it `native/adapters`, `native/ops`, `native/speech-server` and `native/tts`, which the core uses. All of these are crates in the repository, and the list treats them as VRCT-VOX code. The app's dependencies are decided by `src-tauri/Cargo.lock`; `native/core/Cargo.lock`, which exists to test the core on its own, is not used. No crate had different versions in the two lock files. The core crates have no feature flags, and no new executable goes into the release packages (`[[bin]]` targets such as `fake-speech` are for tests).
+The Rust executables in the release packages are still the two, `vrct-vox` and `astarot-rvc-worker`. With #344, `vrct-vox` took in the backend core (`native/core`), and with it `native/adapters`, `native/ops`, `native/speech-server` and `native/tts`, which the core uses. All of these are crates in the repository, and the list treats them as VRCT-VOX code. The app's dependencies are decided by `src-tauri/Cargo.lock`; `native/core/Cargo.lock`, which exists to test the core on its own, is not used (since #1353 and #1414, the workspace shares a single root `Cargo.lock`, and from 0.8.0 `astarot-voicevox-worker` is shipped as a third Rust executable; see below). No crate had different versions in the two lock files. The core crates have no feature flags, and no new executable goes into the release packages (`[[bin]]` targets such as `fake-speech` are for tests).
 
 | Item | Windows | Linux |
 |---|---|---|
@@ -793,7 +793,7 @@ No candidate was dropped for license reasons.
 
 ## shadcn/ui (component design, 2026-11-19)
 
-The policy is now to bring the design, appearance and structure of components closer to the shadcn/ui components (DESIGN.md "Components"). The first to be aligned was the kit, an experiment with settings-screen components (`src-ui/views/kit/`): the `data-slot` names of the parts, the size and position of the chevron in select fields, the font weight of buttons and the opacity of the disabled state were matched to shadcn/ui. The code was not copied as it is: Tailwind classes were translated into vanilla-extract, and the colors are ASTAROT's tokens. The translated components are also treated as covered by the MIT copyright notice, and `NOTICE.md` carries the notice and the license text. No dependencies were added.
+The policy is now to bring the design, appearance and structure of components closer to the shadcn/ui components (DESIGN.md "Components"). The first to be aligned was the kit, an experiment with settings-screen components (`src-ui/views/kit/`, moved to `packages/segal/` in #1431): the `data-slot` names of the parts, the size and position of the chevron in select fields, the font weight of buttons and the opacity of the disabled state were matched to shadcn/ui. The code was not copied as it is: Tailwind classes were translated into vanilla-extract, and the colors are ASTAROT's tokens. The translated components are also treated as covered by the MIT copyright notice, and `NOTICE.md` carries the notice and the license text. No dependencies were added.
 
 | Item | Details |
 |---|---|
@@ -1103,7 +1103,7 @@ NOTICEに「RVC base models」の節を足して、出所を示した。
 
 #322の残課題へのオーナーの決定を受けて、台帳と#344で増えた依存を突き合わせた。#344をマージした後のdevelop（`6fe7bd36`）で`tools/rust_licenses.py`を実行し、マージ直前のdevelop（`131bbc3a`）の一覧と比べた。
 
-配布物に入るRust製の実行ファイルは、引き続き`vrct-vox`と`astarot-rvc-worker`の2つ。#344で`vrct-vox`がバックエンドの中核（`native/core`）を取り込み、中核が使う`native/adapters`、`native/ops`、`native/speech-server`、`native/tts`も一緒に入った。どれもリポジトリ内のクレートで、一覧ではVRCT-VOXのコードとして扱う。アプリの依存は`src-tauri/Cargo.lock`で決まり、中核を単独で試験するための`native/core/Cargo.lock`は使わない。2つのロックファイルで同じクレートの版が食い違う例はなかった。中核のクレートは機能フラグを持たず、配布物に入る新しい実行ファイルもない（`fake-speech`などの`[[bin]]`は試験用）。
+配布物に入るRust製の実行ファイルは、引き続き`vrct-vox`と`astarot-rvc-worker`の2つ。#344で`vrct-vox`がバックエンドの中核（`native/core`）を取り込み、中核が使う`native/adapters`、`native/ops`、`native/speech-server`、`native/tts`も一緒に入った。どれもリポジトリ内のクレートで、一覧ではVRCT-VOXのコードとして扱う。アプリの依存は`src-tauri/Cargo.lock`で決まり、中核を単独で試験するための`native/core/Cargo.lock`は使わない（#1353と#1414以降はワークスペース全体でルートの`Cargo.lock`を1つ共有し、0.8.0からは3つ目のRust製実行ファイルとして`astarot-voicevox-worker`も配布物に入る。後述）。2つのロックファイルで同じクレートの版が食い違う例はなかった。中核のクレートは機能フラグを持たず、配布物に入る新しい実行ファイルもない（`fake-speech`などの`[[bin]]`は試験用）。
 
 | 項目 | Windows | Linux |
 |---|---|---|
@@ -1664,7 +1664,7 @@ PipeWireのないシステムでも起動するように、AppImageにPipeWire�
 
 ## shadcn/ui（部品の設計、2026-11-19）
 
-部品の設計、見た目、構造を shadcn/ui の部品に寄せる方針にした（DESIGN.md「Components」）。最初に寄せたのは設定画面の部品の実験の kit（`src-ui/views/kit/`）で、パーツの `data-slot` の名前、選択欄のシェブロンの大きさと位置、ボタンの文字の太さ、使えない状態の不透明度を shadcn/ui に合わせた。コードはそのまま写さず、Tailwind のクラスを vanilla-extract に読み替え、色は ASTAROT のトークンにした。読み替えた部品も MIT の著作権表示の対象とみなし、`NOTICE.md` に表示とライセンス文を載せた。依存は増えていない。
+部品の設計、見た目、構造を shadcn/ui の部品に寄せる方針にした（DESIGN.md「Components」）。最初に寄せたのは設定画面の部品の実験の kit（`src-ui/views/kit/`。#1431で`packages/segal/`へ移動）で、パーツの `data-slot` の名前、選択欄のシェブロンの大きさと位置、ボタンの文字の太さ、使えない状態の不透明度を shadcn/ui に合わせた。コードはそのまま写さず、Tailwind のクラスを vanilla-extract に読み替え、色は ASTAROT のトークンにした。読み替えた部品も MIT の著作権表示の対象とみなし、`NOTICE.md` に表示とライセンス文を載せた。依存は増えていない。
 
 | 項目 | 内容 |
 |---|---|
@@ -1731,7 +1731,7 @@ VOICEVOX COREは、アプリのワーカー`astarot-voicevox-worker`（`native/v
 
 ## 同梱フォント Noto Sans JP（2026-12-06、ADR-020）
 
-CPUIのデスクトップ画面と字幕オーバーレイでWindowsとLinuxのどちらでも同じ日本語書体を使えるように、実行ファイルへ埋め込まず外部ファイルの可変フォントNoto Sans JP（`fonts/NotoSansJP[wght].ttf`）を無改変のまま`fonts/`に、ライセンス文書を`licenses/noto-sans-jp/`に置く。CPUI切替前の既定のTauri配布物（`ASTAROT.zip`・NSISインストーラー・Linuxの`tar.gz`・AppImage）にはこの9.15 MiBのフォントとライセンス文書を同梱せず、`--include-cpui-fonts`（または環境変数`ASTAROT_INCLUDE_CPUI_FONTS=1`）を指定した場合にだけ同梱する。フォントが同梱されていない環境では、CPUIはOSの日本語フォント（`FontStrategy::OsJapanese`）へフォールバックする。CPUIの実行ファイル（`astarot-app`）自体は、ADR-020 D5のとおりリリース配布へまだ組み込まない。
+CPUIのデスクトップ画面と字幕オーバーレイでWindowsとLinuxのどちらでも同じ日本語書体を使えるように、実行ファイルへ埋め込まず外部ファイルの可変フォントNoto Sans JP（`fonts/NotoSansJP[wght].ttf`）を無改変のまま`fonts/`に、ライセンス文書を`licenses/noto-sans-jp/`に置く。CPUI切り替え前の既定のTauri配布物（`ASTAROT.zip`・NSISインストーラー・Linuxの`tar.gz`・AppImage）にはこの9.15 MiBのフォントとライセンス文書を同梱せず、`--include-cpui-fonts`（または環境変数`ASTAROT_INCLUDE_CPUI_FONTS=1`）を指定した場合にだけ同梱する。フォントが同梱されていない環境では、CPUIはOSの日本語フォント（`FontStrategy::OsJapanese`）へフォールバックする。CPUIの実行ファイル（`astarot-app`）自体は、ADR-020 D5のとおりリリース配布へまだ組み込まない。
 
 | 項目 | 内容 |
 |---|---|

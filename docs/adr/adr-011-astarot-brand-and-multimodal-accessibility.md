@@ -23,6 +23,8 @@ Related: `PRODUCT.md`, `DESIGN.md`, `AGENTS.md`, `docs/brand/README.md`, `docs/i
 
 > **Path note** (2026-12-02): `docs/voice-stack/` was renamed `docs/internals/`. The paths in this ADR that named its files, in links and in the text, now name `docs/internals/`. The rest of the body was not changed.
 
+> **Status note** (2026-12-07): The Status line above reflects the state on 2026-11-16. Display migration (P1) across the app, repository (`kein5/astarot` from 0.5.0), documents and user guide is complete, and identifier migration (P2) was decided in [ADR-014](adr-014-internal-identifier-migration.md) and rolled out across 0.6.0–0.8.0 ([Names and identifiers](../internals/project-rename.md)). Routine integration moved from `develop` to `main` under [ADR-020](adr-020-trunk-based-development.md).
+
 ## 1. Background and purpose
 
 The current project, `kein5/VRCT-VOX`, is a desktop app that supports conversation by voice and text in VRChat and similar places. It combines speech recognition (ASR), text to speech (TTS), voice conversion (RVC and others), OCR, translation, captions and more, and in particular supports users who interact without using their voice.
@@ -207,6 +209,8 @@ Reference: `docs/brand/astarot/symbol-light.svg`（均一な幾何で作り直�
 Related: `PRODUCT.md`、`DESIGN.md`、`AGENTS.md`、`docs/brand/README.md`、`docs/internals/project-rename.md`、`docs/adr/adr-010-frontend-stack.md`、`docs/adr/README.md`
 
 > **パスの注記**（2026-12-02）：`docs/voice-stack/` を `docs/internals/` に改名した。この ADR でこのフォルダーのファイルを指していたパスは、リンクも文中のパスも `docs/internals/` に直した。ほかの本文は変えていない。
+
+> **状態の注記**（2026-12-07）：上の Status 行は 2026-11-16 時点の記録である。表示の移行（P1）はアプリ・リポジトリ（0.5.0 から `kein5/astarot`）・文書・利用者ガイドとも完了し、識別子の移行（P2）は [ADR-014](adr-014-internal-identifier-migration.md) で定めて 0.6.0〜0.8.0 で順次進めた（[名称と識別子](../internals/project-rename.md)）。また通常開発の本線は [ADR-020](adr-020-trunk-based-development.md) により `develop` から `main` へ移った。
 
 ## 1. 背景と目的
 

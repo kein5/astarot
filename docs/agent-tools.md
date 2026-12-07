@@ -115,7 +115,7 @@ None at the moment.
 ### Cua Driver
 
 - 何をする: Windowsの実機で、アプリの画面の構造（アクセシビリティツリー）を読み取り、操作する。設定値や表示を、画面を前面に出さず、フォーカスを奪わずに読める。
-- いつ使う: 実機のアプリで、設定値の反映や表示を確かめる検証。VRパネルの中は対象にしない。
+- いつ使う: 実機のアプリで、設定値の反映や表示を確かめる検証。VR UIの中は対象にしない。
 - 正本: 公開した版をWindowsの実機で確かめる手順は、`cua-driver`での設定画面の確認と報告の形を含めて、real-machine-checkスキル（[skills/real-machine-check/SKILL.md](../skills/real-machine-check/SKILL.md)）にある。その手順の外の作業は、[AGENTS.md](../AGENTS.md)の「検証と完了の報告」に従って報告する。Linuxの実機でのGUIの試験は[docs/internals/linux-build-pipeline.md](internals/linux-build-pipeline.md)にある。読み取った会話の文章や音声の内容は、記録や報告に写さない。
 
 ### Mermaid

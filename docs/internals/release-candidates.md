@@ -39,7 +39,7 @@ If the branch is not `release/X.Y`, or if the version's `X.Y` series does not ma
 
 ### Change freeze during the beta period
 
-From the time the first beta (`X.Y.0-beta.1`) of a series (`X.Y`) is cut onto `release/X.Y` until the stable release (`X.Y.0`) is published, the only changes that may merge into `release/X.Y` are fixes for problems found in the betas. The rule keeps the difference between what the betas checked and the stable release small, while leaving `main` open for ongoing development.
+From the time the first beta (`X.Y.0-beta.1`) of a series (`X.Y`) is cut onto `release/X.Y` until the stable release (`X.Y.0`) is published, the only changes that may merge into `release/X.Y` are fixes for problems found in the betas and release-preparation changes (version bumps, `CHANGELOG.md` sections and release notes). The rule keeps the difference between what the betas checked and the stable release small, while leaving `main` open for ongoing development.
 
 - The fixes that count are fixes for bugs found while checking the betas or in telemetry, fixes to building or packaging the release files, and corrections to known issues or wording.
 - Work on new features, improvements and refactoring for later versions continues to merge into `main` as usual; it is not cherry-picked to `release/X.Y`.
@@ -56,7 +56,7 @@ When a published version (`X.Y.Z`) has a bug to fix urgently, `main` may already
 4. Bump the version to `X.Y.(Z+1)` and write the changelog section and release notes as for a stable release (step 1 of [Build the candidates](#build-the-candidates), [release notes format](../release-notes/README.md)). If you add commits after the version bump, rewrite the section with `python tools/changelog.py write --force`.
 5. Merge the PR into `release/X.Y` with a merge commit. The `CHANGELOG.md` section links to the commits on the branch, so do not use squash or rebase.
 6. Run "Release: automatic draft" (`release-draft-auto.yml`) by hand on `release/X.Y` to build the candidates and prepare the draft ([Make the draft](#make-the-draft)).
-7. After publishing, update the support matrix and bring `CHANGELOG.md` and the release notes back to `main` if they were written on `release/X.Y` ([After publishing](#after-publishing)).
+7. After publishing, update the support matrix and bring `CHANGELOG.md` and the release notes (`docs/release-notes/X.Y.Z.md`) written on `release/X.Y` back to `main` via a pull request ([After publishing](#after-publishing)).
 
 ## Build the candidates
 
@@ -338,7 +338,7 @@ Because releases ship from `release/X.Y` branches under trunk-based development 
 
 - Keep `release/X.Y` while `X.Y` is the latest published stable series (including while the next series is in beta) so patches (`X.Y.Z`) can ship from it.
 - Delete the previous series' branch (`release/X.(Y-1)`) after the next series' stable release is published and no more patches are planned for it.
-- If `CHANGELOG.md` and `docs/release-notes/X.Y.Z.md` were written on `release/X.Y`, bring them back to `main` in a pull request (this can be combined with updating the support matrix above; see Decision D4 in Issue #1792).
+- After a stable or patch release is published, bring `CHANGELOG.md` and `docs/release-notes/X.Y.Z.md` written on `release/X.Y` back to `main` in a pull request (betas have neither; this can be combined with updating the support matrix above, Decision D4 in Issue #1792).
 
 ## Stop delivery when a problem is found
 
@@ -400,7 +400,7 @@ If the replacement fails, the added items are moved to `.upd\discard` and the ol
 
 When migrating from WiX, the old uninstaller runs after verification and unpacking. When updating an older NSIS installation in the same location, the old uninstaller does not run. When moving to another location, the old version is removed after the new version is in place, and the registry is updated after that. A failure to remove the old version is treated as a warning. The marker that the file replacement has completed is removed before the old version in the other location is removed and before the registry is updated. This is so that, even if the marker cannot be removed, the installer stops in a state where the old version can be restored.
 
-If "Delete the application data" is chosen when uninstalling, all app data in the install location is deleted: `config.json` and the files beside it (lock, backup and temporary files), `secrets.json`, `user_models.json`, `translation_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, `downloaded_models`, `vc_runtimes`, the logs and `weights`. The reference list is in [Data and persistence](../spec/data-and-persistence.md#windowsのアンインストールで消すもの). The API keys of this installation in Credential Manager (the `store_id` entry in `secrets.json`; `ASTAROT/<id>/` and 0.6.0's `VRCT-VOX/<id>/`) are deleted too, and keys of other folders are not touched. If the keys cannot all be deleted, `secrets.json` is kept so that they can be deleted later. `translation-models` placed by the user and exported `exports` are kept. This option is not selected by default, and without it all of these are kept. A GUI step in `installer-update-tests.yml` checks with the real Credential Manager that uninstalling with this option deletes only the app data and this installation's API keys, and that without it both are kept.
+If "Delete the application data" is chosen when uninstalling, all app data in the install location is deleted: `config.json` and the files beside it (lock, backup and temporary files), `secrets.json`, `user_models.json`, `translation_catalog.json`, `transcription_catalog.json`, `voice_mute_state.json`, `telemetry_state.json`, `downloaded_models`, `vc_runtimes`, `saved_phrases`, the logs and `weights`. The reference list is in [Data and persistence](../spec/data-and-persistence.md#windowsのアンインストールで消すもの). The API keys of this installation in Credential Manager (the `store_id` entry in `secrets.json`; `ASTAROT/<id>/` and 0.6.0's `VRCT-VOX/<id>/`) are deleted too, and keys of other folders are not touched. If the keys cannot all be deleted, `secrets.json` is kept so that they can be deleted later. `translation-models` placed by the user and exported `exports` are kept. This option is not selected by default, and without it all of these are kept. A GUI step in `installer-update-tests.yml` checks with the real Credential Manager that uninstalling with this option deletes only the app data and this installation's API keys, and that without it both are kept.
 
 The regression tests run in [installer-update-tests.yml](../../.github/workflows/installer-update-tests.yml), on manual runs and on PRs that change NSIS, the test scripts or the workflow itself. Only inside the Windows job's checkout, the download source is rewritten to a local HTTP server, and the real NSIS installer downloads and unpacks a light dummy payload. The silent tests check file replacement on success and that user data is kept, installation into a folder whose name has characters outside the ANSI code page, matching paths and hashes on each failure, rollback, recovery from an interruption, and switching to a single connection when a Range request fails. They also start a second installer while the first is stopped partway through its download, and check that the second exits with exit code 2 without changing the install location, the registry or `%TEMP%` and without network access, and that the first then succeeds. Every run checks that the downloaded files are in the per-run folder and do not remain afterwards, and that other files with the same names in `%TEMP%` are left unchanged. To check only the real tar without building an installer, use `python tests/installer/windows_update_scenarios.py --mode tar`. The GUI's default selection, and that a second installer with a window shows a message and exits with exit code 2, are checked in a separate step that uses pywinauto. This is not a test of real audio processing or of the release payload.
 
@@ -455,7 +455,7 @@ flowchart TD
 
 ### ベータ期間の変更凍結
 
-ある系統（`X.Y`）の最初のベータ版（`X.Y.0-beta.1`）で`release/X.Y`を切ってから正式版（`X.Y.0`）を公開するまでのあいだ、`release/X.Y`へマージしてよいのはベータ版で見つかった問題の修正だけです。ベータ版で確かめた中身と正式版の差を小さく保ちつつ、`main`の開発は止めないための決まりです。
+ある系統（`X.Y`）の最初のベータ版（`X.Y.0-beta.1`）で`release/X.Y`を切ってから正式版（`X.Y.0`）を公開するまでのあいだ、`release/X.Y`へマージしてよいのはベータ版で見つかった問題の修正とリリース準備の変更（版番号の更新、`CHANGELOG.md`の節、リリースノート）だけです。ベータ版で確かめた中身と正式版の差を小さく保ちつつ、`main`の開発は止めないための決まりです。
 
 - 対象に含める修正は、ベータ版の動作確認やテレメトリで見つかった不具合の修正、配布物のビルドやパッケージの修正、既知の問題や文言の訂正です。
 - 次の版に向けた新機能や改善、リファクタリングは通常どおり`main`へ統合し続け、`release/X.Y`へはcherry-pickしません。
@@ -472,7 +472,7 @@ flowchart TD
 4. 版を`X.Y.(Z+1)`へ上げ、通常の正式版と同じ手順でCHANGELOGの節とリリースノートを書きます（[候補を作る](#候補を作る)の1、[リリースノートの書式](../release-notes/README.md)）。版上げのあとにコミットを足したときは、`python tools/changelog.py write --force`で節を書き直します。
 5. `release/X.Y`へのPRはマージコミットで統合します。`CHANGELOG.md`の節はブランチ上のコミットにリンクしているため、squashやrebaseは使いません。
 6. `release/X.Y`で「Release: automatic draft」（`release-draft-auto.yml`）を手動実行し、候補の作成と下書きの準備を進めます（[下書きを作る](#下書きを作る)）。
-7. 公開後に対応環境の表を更新し、`CHANGELOG.md`とリリースノートを`release/X.Y`で書いた場合は`main`へ戻します（[公開したあと](#公開したあと)）。
+7. 公開後に対応環境の表を更新し、`release/X.Y`で書いた`CHANGELOG.md`とリリースノート（`docs/release-notes/X.Y.Z.md`）をPRで`main`へ戻します（[公開したあと](#公開したあと)）。
 
 ## 候補を作る
 
@@ -754,7 +754,7 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 - `X.Y`が最新の公開済み安定系統である間（次の系統のベータ期間を含む）は、パッチ（`X.Y.Z`）を出せるよう`release/X.Y`を保持します。
 - 次の系統の正式版を公開し、前の系統へのパッチ予定がなくなったら、前の系統の`release/X.(Y-1)`を削除します。
-- `CHANGELOG.md`と`docs/release-notes/X.Y.Z.md`を`release/X.Y`で書いた場合は、それらをPRで`main`へ取り込みます（上の対応環境の表の更新とまとめても構いません。Issue #1792の判断D4）。
+- 正式版またはパッチ版の公開後に、`release/X.Y`で書いた`CHANGELOG.md`と`docs/release-notes/X.Y.Z.md`をPRで`main`へ取り込みます（ベータ版にはどちらも作りません。上の対応環境の表の更新とまとめても構いません。Issue #1792の判断D4）。
 
 ## 問題が見つかったときに配信を止める
 
@@ -816,7 +816,7 @@ tarは引数をANSIコードページで受け取るので、ユーザー名な�
 
 WiXからの移行では検証・展開の後に旧アンインストーラーを実行します。NSISの旧版と同じ場所に更新する場合、旧アンインストーラーは実行しません。別の場所への移行では、新版の配置が成功してから旧版を削除し、その後にレジストリを更新します。旧版の削除失敗は警告として扱います。ファイルの置き換えが完了したマーカーは、別の場所の旧版削除やレジストリ更新より前に消します。マーカーを消せない場合でも、旧版を戻せる状態で停止するためです。
 
-アンインストールでアプリのデータの削除（「アプリケーションデータを削除する」）を選んだ場合は、インストール先にあるアプリのデータをすべて消します。`config.json`とその隣に置くファイル（ロック、退避ファイル、一時ファイル）、`secrets.json`、`user_models.json`、`translation_catalog.json`、`voice_mute_state.json`、`telemetry_state.json`、`downloaded_models`、`vc_runtimes`、ログ、`weights`が当たり、一覧の正本は[データと保存](../spec/data-and-persistence.md#windowsのアンインストールで消すもの)です。資格情報マネージャーにあるこのインストールのAPIキー（`secrets.json`の`store_id`の項目。`ASTAROT/<id>/`と0.6.0の`VRCT-VOX/<id>/`）も消し、ほかのフォルダーのキーには触れません。キーを消しきれなかったときは、あとで消し直せるように`secrets.json`を残します。利用者が置いた`translation-models`と、書き出した`exports`は残します。この項目は既定では選ばれておらず、選ばなければこれらは残ります。`installer-update-tests.yml`のGUIのステップが、この項目を選んだアンインストールでアプリのデータとこのインストールのAPIキーだけが消えること、選ばなければどちらも残ることを、本物の資格情報マネージャーで確かめます。
+アンインストールでアプリのデータの削除（「アプリケーションデータを削除する」）を選んだ場合は、インストール先にあるアプリのデータをすべて消します。`config.json`とその隣に置くファイル（ロック、退避ファイル、一時ファイル）、`secrets.json`、`user_models.json`、`translation_catalog.json`、`transcription_catalog.json`、`voice_mute_state.json`、`telemetry_state.json`、`downloaded_models`、`vc_runtimes`、`saved_phrases`、ログ、`weights`が当たり、一覧の正本は[データと保存](../spec/data-and-persistence.md#windowsのアンインストールで消すもの)です。資格情報マネージャーにあるこのインストールのAPIキー（`secrets.json`の`store_id`の項目。`ASTAROT/<id>/`と0.6.0の`VRCT-VOX/<id>/`）も消し、ほかのフォルダーのキーには触れません。キーを消しきれなかったときは、あとで消し直せるように`secrets.json`を残します。利用者が置いた`translation-models`と、書き出した`exports`は残します。この項目は既定では選ばれておらず、選ばなければこれらは残ります。`installer-update-tests.yml`のGUIのステップが、この項目を選んだアンインストールでアプリのデータとこのインストールのAPIキーだけが消えること、選ばなければどちらも残ることを、本物の資格情報マネージャーで確かめます。
 
 回帰試験は[installer-update-tests.yml](../../.github/workflows/installer-update-tests.yml)で実行します。手動実行と、NSIS・試験スクリプト・同ワークフローを変更するPRが対象です。Windowsジョブのcheckout内だけで取得先をローカルHTTPサーバーに書き換え、軽いダミーのペイロードを実際のNSISインストーラーで取得・展開します。サイレント試験では成功時のファイル置き換えと利用者データの保持、ANSIコードページの外の文字を含むフォルダーへのインストール、各失敗時のパス・ハッシュの一致、ロールバック、中断からの復旧、Range失敗時の単一接続への切り替えを調べます。取得の途中で止めたインストーラーがある間に2つ目を起動し、2つ目が終了コード2で終わってインストール先、レジストリ、`%TEMP%`を変えず、通信もしないこと、1つ目がそのまま成功することも調べます。どの実行でも、取得したファイルが実行ごとのフォルダーにあり、終わったあとに残らないこと、`%TEMP%`にある同じ名前のほかのファイルを変えないことを確かめます。インストーラーを作らずに実際のtarだけを確かめるときは、`python tests/installer/windows_update_scenarios.py --mode tar`を使います。GUIの既定選択と、画面のある2つ目のインストーラーがメッセージを出して終了コード2で終わることは、pywinautoを使う別ステップで確認します。これは実際の音声処理や配布用ペイロードの動作試験ではありません。
 

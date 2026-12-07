@@ -4,7 +4,7 @@
 
 `tools/build_linux.py` builds an x86_64 candidate: the `astarot` app (`vrct-vox` up to 0.6.x), which runs the Rust
 backend core (`native/core`) in its own process, and its `_internal` folder with both pinned
-speech.cpp 0.11.4 builds (Vulkan in `build/speechcpp`, CPU in `build/speechcpp-cpu`), the RVC worker, the C audio and capture helpers, the
+speech.cpp 0.11.4 builds (Vulkan in `build/speechcpp`, CPU in `build/speechcpp-cpu`), the RVC worker (`astarot-rvc-worker`), the in-app VOICEVOX worker (`astarot-voicevox-worker`), the C audio and capture helpers, SudachiDict, ONNX Runtime, OpenVR, the
 PipeWire template and the license texts (`tools/app_resources.py` lists them). Since 0.5.0
 no Python runtime is frozen or shipped. The default output is a `tar.gz`, a SHA-256 file
 and a JSON file inventory. Keep `astarot` and `_internal` together: the core finds
@@ -148,7 +148,7 @@ Up to 0.5.x both were named `vrct-vox`; the first start of 0.6.0 moves them and 
 the old names ([the move](../spec/data-and-persistence.md#linuxの保存先の移動)). The app keeps no
 cache directory. `ASTAROT_CONFIG_DIR` and `ASTAROT_DATA_DIR` (or `VRCT_CONFIG_DIR` and
 `VRCT_DATA_DIR`) override those directories, and a directory named that way is never moved.
-An explicitly supplied `HF_HOME` is respected. Existing development/Windows paths are unchanged.
+Since 0.5.0 the Rust core does not read `HF_HOME` (models are stored under the settings and data directories above; [Data and persistence](../spec/data-and-persistence.md)). Existing development/Windows paths are unchanged.
 
 Managed audio still needs the explicit PipeWire setup in `local-setup-linux.md`.
 The package carries the template at `_internal/config/pipewire/90-astarot-managed.conf`;
@@ -187,7 +187,7 @@ None of these tests record the physical microphone, contact VRChat, or load infe
 The collector and final tree/tar checks reject OCR weights, Mia2026 assets, unsafe
 links, traversal, duplicate paths, special files and uninspectable nested archives.
 These are path/type checks, not a detector for deliberately renamed weights.
-Original licenses and notices are retained. The Rust crates built into `astarot` and `astarot-rvc-worker` are listed with their
+Original licenses and notices are retained. The Rust crates built into `astarot`, `astarot-rvc-worker` and `astarot-voicevox-worker` are listed with their
 license texts in `_internal/licenses/rust/` (`tools/rust_licenses.py`, which needs
 the Cargo registry sources, so `--offline` builds need them cached). The build
 stops if a crate publishes no license text and has no reviewed entry in
@@ -227,7 +227,7 @@ These are the gates that still apply; the first releases have been published.
 
 # Linuxのビルドの手順（日本語版）
 
-`tools/build_linux.py`はx86_64の候補をビルドします。候補は`astarot`アプリ（0.6.xまでは`vrct-vox`）とその`_internal`フォルダーです。`astarot`アプリはRustのバックエンドの中核（`native/core`）を自分のプロセスの中で動かします。`_internal`には固定したspeech.cpp 0.11.4の2つのビルド（Vulkan版は`build/speechcpp`、CPU版は`build/speechcpp-cpu`）、RVCのワーカー、Cで書いた音声と取り込みのヘルパー、PipeWireのテンプレート、ライセンスの文書が入ります（`tools/app_resources.py`がこれらを列挙しています）。0.5.0からはPythonの実行環境を固めることも同梱することもありません。既定の出力は`tar.gz`、SHA-256のファイル、JSONのファイルの一覧です。`astarot`と`_internal`は一緒に置いてください。中核は実行ファイルの隣の`_internal`からspeech.cppとヘルパーを探します。検査済みのAppImageも作るときは、`--appimage --download-appimage-tools`を足します（[AppImageのビルドと受け入れ試験](appimage.md)）。CIは両方の形式をビルドします。
+`tools/build_linux.py`はx86_64の候補をビルドします。候補は`astarot`アプリ（0.6.xまでは`vrct-vox`）とその`_internal`フォルダーです。`astarot`アプリはRustのバックエンドの中核（`native/core`）を自分のプロセスの中で動かします。`_internal`には固定したspeech.cpp 0.11.4の2つのビルド（Vulkan版は`build/speechcpp`、CPU版は`build/speechcpp-cpu`）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、Cで書いた音声と取り込みのヘルパー、SudachiDict、ONNX Runtime、OpenVR、PipeWireのテンプレート、ライセンスの文書が入ります（`tools/app_resources.py`がこれらを列挙しています）。0.5.0からはPythonの実行環境を固めることも同梱することもありません。既定の出力は`tar.gz`、SHA-256のファイル、JSONのファイルの一覧です。`astarot`と`_internal`は一緒に置いてください。中核は実行ファイルの隣の`_internal`からspeech.cppとヘルパーを探します。検査済みのAppImageも作るときは、`--appimage --download-appimage-tools`を足します（[AppImageのビルドと受け入れ試験](appimage.md)）。CIは両方の形式をビルドします。
 
 CIは続けて、同じ候補のフォルダーから`.deb`と`.rpm`を作ります。コマンドは`python3 tools/linux_packages.py --candidate build/linux/candidate/ASTAROT --output-dir build/linux/artifacts`です（`dpkg-deb`と`rpmbuild`が要ります）。パッケージの名前は`astarot`です。パッケージは変更していないファイルを`/opt/astarot`の下に入れ、コマンド`/usr/bin/astarot`、デスクトップエントリ（`astarot.desktop`）、アイコン（`astarot.png`）、ライセンスの通知文書を足します。また、パッケージマネージャーで入れたことをアプリが見分けられるように、`/opt/astarot/package-manager`（`deb`か`rpm`）を書きます。0.6.xまでのパッケージの名前は`vrct-vox`で、`/opt/vrct-vox`の下に入っていました。新しいパッケージは古いパッケージを置き換えます。debは`vrct-vox`に対してconflicts、replaces、providesを宣言し、rpmはobsoletesとprovidesを宣言するので、新しいファイルを入れると古いパッケージは削除されます。0.6.xまでのコマンド`/usr/bin/vrct-vox`は、0.7.xの間は同じ実行ファイルを起動します（`tools/linux_packages.py`の`LEGACY_COMMAND_UNTIL`）。CIは先に古いパッケージの代わりになるもの（`tools/ci/legacy_linux_packages.py`）を入れ、それが置き換わることを確かめます。パッケージにはglibc（マニフェストに記録したいちばん新しい版）、GTK 3、WebKitGTK 4.1、libpipewireが要ります。Vulkanローダー（`libvulkan1`、`vulkan-loader`）、MesaのVulkanドライバー、PipeWireのツールは推奨の依存です。speech.cppのVulkan版はローダーをシステムから読み込み、同じパッケージのCPU版はローダーがなくても動くからです（[中核の統合](core-integration.md)の決定48）。`tools/ci/check_linux_package.sh`は各パッケージを推奨パッケージなしで、クリーンなUbuntu 24.04、Debian 13、Fedora 44のいずれかのコンテナに入れます。そして、GUIの実行ファイルのライブラリが解決できること、CPU版がVulkanなしで起動すること、ローダーを入れるとVulkan版が起動すること、削除で何も残らないことを確かめます。この検査はGUIを開かないので、GUIの中にあるバックエンドの中核は代わりにtar.gzとAppImageの受け入れ試験で確かめます。
 
@@ -281,7 +281,7 @@ tar -xzf ASTAROT-<version>-linux-x64-release.tar.gz
 
 アーカイブを展開すると、`ASTAROT`（0.6.xまでは`VRCT-VOX`）ができます。フォルダー全体をまとめて置いておく必要があります。WebKitGTK 4.1、GTK3、OpenSSL、PipeWireとそのツール、GPUを選ぶときのVulkanローダー、そのほかのシステムのELFの依存は、ホストが用意します。これは持ち運べるフォルダーの構成で、AppImageでも、すべてのディストリビューションで動く約束でも**ありません**。CachyOSで作ったビルドはUbuntuのCIのビルドより新しいglibcを求めることがあります。そのビルドのマニフェストを確かめてください。
 
-配布版のLinuxでは設定とログを`$XDG_CONFIG_HOME/astarot`（既定は`~/.config/astarot`）に、重みとそのほかの書き込むデータを`$XDG_DATA_HOME/astarot`（既定は`~/.local/share/astarot`）に置きます。0.5.xまではどちらも`vrct-vox`という名前でした。0.6.0の最初の起動でこれらを移し、古い名前でリンクを残します（[保存先の移動](../spec/data-and-persistence.md#linuxの保存先の移動)）。アプリはキャッシュのフォルダーを持ちません。`ASTAROT_CONFIG_DIR`と`ASTAROT_DATA_DIR`（または`VRCT_CONFIG_DIR`と`VRCT_DATA_DIR`）は、これらのフォルダーを別の場所に変えます。この方法で指定したフォルダーは移しません。明示した`HF_HOME`には従います。開発用とWindowsの既存のパスは変わりません。
+配布版のLinuxでは設定とログを`$XDG_CONFIG_HOME/astarot`（既定は`~/.config/astarot`）に、重みとそのほかの書き込むデータを`$XDG_DATA_HOME/astarot`（既定は`~/.local/share/astarot`）に置きます。0.5.xまではどちらも`vrct-vox`という名前でした。0.6.0の最初の起動でこれらを移し、古い名前でリンクを残します（[保存先の移動](../spec/data-and-persistence.md#linuxの保存先の移動)）。アプリはキャッシュのフォルダーを持ちません。`ASTAROT_CONFIG_DIR`と`ASTAROT_DATA_DIR`（または`VRCT_CONFIG_DIR`と`VRCT_DATA_DIR`）は、これらのフォルダーを別の場所に変えます。この方法で指定したフォルダーは移しません。0.5.0以降のRust中核は`HF_HOME`を読みません（モデルは上の設定・データ用フォルダー配下に保存します。[データと保存](../spec/data-and-persistence.md)）。開発用とWindowsの既存のパスは変わりません。
 
 管理対象の音声には引き続き`local-setup-linux.md`にあるPipeWireの明示の準備が要ります。パッケージは`_internal/config/pipewire/90-astarot-managed.conf`にテンプレートを持っていますが、それをインストールすることも利用者の音声のサービスを再起動することもしません。アプリが所有する音声のワーカーには、対応するPipeWireの実行環境に加えてLinux 6.9以降（PIDFD_THREAD）が要ります。利用者のRVCのモデルはこれまでどおり外にあるものを選びます。Seed-VCのアダプターとそのPythonの準備用のファイルは、もう同梱しません。
 
@@ -295,7 +295,7 @@ ASTAROT_TEST_LINUX_ARCHIVE=/absolute/path/candidate.tar.gz \
 
 `python tools/dev.py setup --scope headless`がこの試験の環境を`uv.lock`から用意します（pytestとほかの試験のツールだけで、アプリの依存は入りません）。試験は空白を含むパスに展開し、インストールしたものを読み取り専用にします。そして、Pythonのバックエンドがないこと、同梱した両方のエンジンのビルドが起動すること、インストールしたファイルのハッシュが変わっていないことを確かめます。GUIの試験では`ASTAROT_TEST_NATIVE_GUI=1`と、tauri-driver 2.1.0の実行ファイルを指す`ASTAROT_TEST_DRIVER`も設定します。共通の`NativeWebDriver`の起動処理は`VRCT_CONFIG_DIR`を明示して渡します。既定は既存の`$XDG_CONFIG_HOME/vrct-vox`で、呼び出し側が上書きした値はそのまま使います。これでリリースビルドの試験をインストール済みのアプリと並べて実行できます。デバッグビルドと、`VRCT_CONFIG_DIR`を設定した起動は、[二重起動の防止](../spec/ipc-protocol.md#起動と初期化)の対象になりません。`XDG_*`のフォルダーを分けて手で試験するときは、同じ設定のフォルダーを指す`VRCT_CONFIG_DIR`も渡します。`XDG_*`を変えるだけでは二重起動の防止の対象から外れません。二重起動の防止そのものを試験するときは、`VRCT_CONFIG_DIR`を設定せずにリリースビルドを使い、動いているD-Busのセッションバスを2回の起動で共有します。実機のデスクトップでは、システムのPythonとGioで動かす`tools/display_power_guard.py`の下で実行します。CIは`ASTAROT_TEST_XVFB=1`を明示してXvfbを使い、そのサーバーと実際の描画を確かめます。Ubuntu 24.04のCIはこれらのスモークテストを流し、音声のグラフの受け入れを確かめたことにはしていません。これらの試験はどれも実際のマイクを録音せず、VRChatに接続せず、推論のモデルも読み込みません。
 
-収集の処理と、最後のツリーとtarの検査は、OCRの重み、Mia2026の素材、安全でないリンク、パスのトラバーサル、重複したパス、特殊ファイル、中を検査できない入れ子のアーカイブを拒否します。これらはパスと種類の検査で、わざと名前を変えた重みを見つけるものではありません。元のライセンスと通知文書は残します。`astarot`と`astarot-rvc-worker`に組み込んだRustのクレートは、ライセンスの文書と一緒に`_internal/licenses/rust/`に一覧にします（`tools/rust_licenses.py`。Cargoのレジストリのソースが要るので、`--offline`のビルドではソースをキャッシュしておく必要があります）。クレートがライセンスの文書を公開しておらず、`licenses/rust/supplements.json`に確認済みの項目もないときは、ビルドが止まります。Silero v5のVADのファイルとPythonのパッケージの通知文書は、Pythonのバックエンドと一緒になくなりました。OCRの重みはいずれにしても除外します。
+収集の処理と、最後のツリーとtarの検査は、OCRの重み、Mia2026の素材、安全でないリンク、パスのトラバーサル、重複したパス、特殊ファイル、中を検査できない入れ子のアーカイブを拒否します。これらはパスと種類の検査で、わざと名前を変えた重みを見つけるものではありません。元のライセンスと通知文書は残します。`astarot`、`astarot-rvc-worker`、`astarot-voicevox-worker`に組み込んだRustのクレートは、ライセンスの文書と一緒に`_internal/licenses/rust/`に一覧にします（`tools/rust_licenses.py`。Cargoのレジストリのソースが要るので、`--offline`のビルドではソースをキャッシュしておく必要があります）。クレートがライセンスの文書を公開しておらず、`licenses/rust/supplements.json`に確認済みの項目もないときは、ビルドが止まります。Silero v5のVADのファイルとPythonのパッケージの通知文書は、Pythonのバックエンドと一緒になくなりました。OCRの重みはいずれにしても除外します。
 
 ## 残っているリリースの条件
 
