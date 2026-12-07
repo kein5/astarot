@@ -7,6 +7,7 @@
 pub mod bench;
 pub mod core_link;
 pub mod dialogs;
+pub mod hotkey_state;
 pub mod realtime;
 pub mod settings;
 

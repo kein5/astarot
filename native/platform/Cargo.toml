@@ -16,7 +16,8 @@ glob = { workspace = true }
 serde_json = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# The tray icon: a StatusNotifierItem and its menu on the session bus.
+# The tray icon (a StatusNotifierItem and its menu on the session bus) and the desktop's motion
+# settings (read from the XDG desktop portal), both over D-Bus.
 zbus = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
