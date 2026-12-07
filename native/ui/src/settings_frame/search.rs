@@ -86,12 +86,20 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[text::voice_route::START, text::voice_route::STOP, text::voice_route::REFRESH_DEVICES],
     ),
     entry(
+        "voice_route.auto_mic_select",
+        PageId::Transcription,
+        sections::VOICE_ROUTE,
+        text::voice_route::AUTO_MIC_SELECT,
+        Some(text::voice_route::AUTO_MIC_SELECT_DESCRIPTION),
+        &[],
+    ),
+    entry(
         "voice_route.microphone",
         PageId::Transcription,
         sections::VOICE_ROUTE,
         text::voice_route::MICROPHONE,
         Some(text::voice_route::MICROPHONE_DESCRIPTION),
-        &[text::voice_route::MICROPHONE_AUTO],
+        &[],
     ),
     entry(
         "voice_route.outputs",

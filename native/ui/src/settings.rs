@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
+use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
 use astarot_i18n::keys::cpui::settings as text;
 use astarot_i18n::keys::{main_page, studio};
 use astarot_i18n::{Key, tr};
@@ -144,6 +145,14 @@ pub struct SettingsApp {
     // Editable fields synchronized with `astarot_core::config::Config`.
     llm_instructions: String,
     persisted_llm_instructions: String,
+    /// The instructions that were saved when the text in the field was first changed; None`n    /// while the field holds no change of its own.
+    llm_instructions_edit_base: Option<String>,
+    /// Whether the instructions' field had keyboard focus in the last frame: leaving it saves.
+    llm_instructions_focused: bool,
+    /// What the last frame asked for the instructions' field.
+    llm_instructions_request: Option<FieldRequest>,
+    /// What is wrong with the instructions typed, said under the field until they change.
+    llm_instructions_problem: Option<String>,
     compute_devices: Vec<ComputeDevice>,
     compute_device_options: Vec<(String, String)>,
     selected_compute_device_key: String,
@@ -179,9 +188,14 @@ pub struct SettingsApp {
 
     // Optional in-process realtime audio pipeline controller (mic -> ASR -> translation -> TTS/OSC/Caption).
     realtime: Option<Arc<RealtimeController>>,
-    realtime_mic_options: Vec<(MicChoice, String)>,
-    selected_mic_choice: MicChoice,
-    persisted_mic_choice: MicChoice,
+    /// The microphones offered, as (id or name, shown name).
+    realtime_mic_options: Vec<(String, String)>,
+    /// The microphone the select shows, and the one the core has.
+    selected_mic: String,
+    persisted_mic: String,
+    /// Whether the microphone follows the system's default: the switch, and what the core has.
+    auto_mic_select: bool,
+    persisted_auto_mic_select: bool,
     realtime_translation: bool,
     realtime_chatbox: bool,
     realtime_tts: bool,
@@ -194,11 +208,19 @@ pub struct SettingsApp {
     frame: SettingsFrame,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-enum MicChoice {
-    #[default]
-    Auto,
-    Device(String),
+/// What the core lists and names as the chosen microphone when there is none (`NO_DEVICE` in
+/// `astarot-audio-routing`; the default of `SELECTED_MIC_DEVICE`).
+const NO_MIC_DEVICE: &str = "NoDevice";
+
+/// What a field that saves by itself asks for in a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FieldRequest {
+    /// Enter: save what the field shows.
+    Save,
+    /// Keyboard focus leaving the field: save what was typed in it, if anything was.
+    Leave,
+    /// Escape: put the saved text back.
+    Revert,
 }
 
 #[derive(Default)]
@@ -273,6 +295,10 @@ impl SettingsApp {
             title_bar: None,
             llm_instructions: String::new(),
             persisted_llm_instructions: String::new(),
+            llm_instructions_edit_base: None,
+            llm_instructions_focused: false,
+            llm_instructions_request: None,
+            llm_instructions_problem: None,
             compute_devices: Vec::new(),
             compute_device_options: Vec::new(),
             selected_compute_device_key: String::new(),
@@ -303,8 +329,10 @@ impl SettingsApp {
             developer_tools: false,
             realtime: None,
             realtime_mic_options: Vec::new(),
-            selected_mic_choice: MicChoice::Auto,
-            persisted_mic_choice: MicChoice::Auto,
+            selected_mic: String::new(),
+            persisted_mic: String::new(),
+            auto_mic_select: true,
+            persisted_auto_mic_select: true,
             realtime_translation: false,
             realtime_chatbox: false,
             realtime_tts: false,
@@ -485,50 +513,48 @@ impl SettingsApp {
     }
 
     fn sync_realtime_fields(&mut self, snap: &RealtimeSnapshot) {
-        let mut options: Vec<(MicChoice, String)> = Vec::with_capacity(snap.mic_options.len() + 2);
-        // Always include an explicit Auto entry so when `auto_mic_select` is active the select
-        // shows `MicChoice::Auto` rather than a saved device; choosing any physical device
-        // (including one already saved in `SELECTED_MIC_DEVICE`) therefore always registers as a
-        // concrete selection change and disables `auto_mic_select` to pin that device.
-        options.push((MicChoice::Auto, tr!(text::voice_route::MICROPHONE_AUTO).to_string()));
+        // The microphones, each once. The one in use is always among them, also when the system
+        // no longer lists it, so the select can show it.
+        let mut options: Vec<(String, String)> = Vec::with_capacity(snap.mic_options.len() + 1);
         for opt in &snap.mic_options {
-            let key = if opt.id.is_empty() {
-                opt.label.clone()
-            } else {
-                opt.id.clone()
-            };
-            if !key.is_empty() {
-                options.push((MicChoice::Device(key), opt.label.clone()));
+            let key = if opt.id.is_empty() { opt.label.clone() } else { opt.id.clone() };
+            if !key.is_empty() && key != NO_MIC_DEVICE && !options.iter().any(|(known, _)| known == &key) {
+                options.push((key, opt.label.clone()));
             }
         }
-        let active_device_key = if !snap.selected_mic_id.is_empty() {
-            snap.selected_mic_id.clone()
-        } else {
-            snap.selected_mic_name.clone()
-        };
-        if !active_device_key.is_empty()
-            && !options
+        let active = if snap.selected_mic_id.is_empty() { snap.selected_mic_name.clone() } else { snap.selected_mic_id.clone() };
+        // The core's word for "no microphone" is no microphone to offer or to show.
+        let active = if active == NO_MIC_DEVICE { String::new() } else { active };
+        if !active.is_empty() && !options.iter().any(|(key, _)| key == &active) {
+            let label = if snap.selected_mic_name.is_empty() { active.clone() } else { snap.selected_mic_name.clone() };
+            options.push((active.clone(), label));
+        }
+        // A microphone picked here and not yet answered stays too, under the name it had: the
+        // select would otherwise show nothing while the system no longer lists it.
+        let asked = snap.mic_selection_pending || self.selected_mic != self.persisted_mic;
+        if asked && !self.selected_mic.is_empty() && !options.iter().any(|(key, _)| key == &self.selected_mic) {
+            let label = self
+                .realtime_mic_options
                 .iter()
-                .any(|(choice, _)| matches!(choice, MicChoice::Device(k) if k == &active_device_key))
-        {
-            let label = if snap.selected_mic_name.is_empty() {
-                active_device_key.clone()
-            } else {
-                snap.selected_mic_name.clone()
-            };
-            options.push((MicChoice::Device(active_device_key.clone()), label));
+                .find(|(key, _)| key == &self.selected_mic)
+                .map_or_else(|| self.selected_mic.clone(), |(_, label)| label.clone());
+            options.push((self.selected_mic.clone(), label));
         }
-        let active_choice = if snap.auto_mic_select || active_device_key.is_empty() {
-            MicChoice::Auto
-        } else {
-            MicChoice::Device(active_device_key)
-        };
+        if options.is_empty() {
+            // A select needs something to show.
+            options.push((String::new(), tr!(text::voice_route::NO_MICROPHONE).to_string()));
+        }
         self.realtime_mic_options = options;
+        // What the core has, unless the user's own change is still on its way to it.
         if !snap.mic_selection_pending {
-            if self.selected_mic_choice == self.persisted_mic_choice {
-                self.selected_mic_choice = active_choice.clone();
+            if self.selected_mic == self.persisted_mic {
+                self.selected_mic = active.clone();
             }
-            self.persisted_mic_choice = active_choice;
+            self.persisted_mic = active;
+            if self.auto_mic_select == self.persisted_auto_mic_select {
+                self.auto_mic_select = snap.auto_mic_select;
+            }
+            self.persisted_auto_mic_select = snap.auto_mic_select;
         }
         self.realtime_translation = snap.translation_enabled;
         self.realtime_chatbox = snap.send_to_chatbox;
@@ -561,6 +587,11 @@ impl SettingsApp {
             // What was changed on the screen since is saved here, as nothing else will.
             let _ = self.config.try_save_now();
         }
+    }
+
+    /// What is wrong with the instructions typed, as said under their field.
+    pub fn llm_instructions_problem(&self) -> Option<&str> {
+        self.llm_instructions_problem.as_deref()
     }
 
     /// The fonts the font select offers, as (saved name, shown name).
@@ -729,6 +760,8 @@ impl SettingsApp {
 
         self.llm_instructions = translation.llm_instructions.clone();
         self.persisted_llm_instructions = translation.llm_instructions;
+        self.llm_instructions_edit_base = None;
+        self.llm_instructions_problem = None;
 
         let raw_devices = self.config.read(keys::SELECTABLE_COMPUTE_DEVICE_LIST);
         self.compute_devices = raw_devices.iter().map(ComputeDevice::from_stored).collect();
@@ -817,25 +850,92 @@ impl SettingsApp {
         self.place_saver.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).save(&self.config, rect);
     }
 
+    /// Carries out what the instructions' field asked for in this frame, as the Tauri app's
+    /// field does (`EntryWithSaveButton`): Enter and leaving the field save what is typed, and
+    /// Escape puts the saved text back. Typing alone saves nothing.
     fn commit_llm_instructions(&mut self) {
+        if self.llm_instructions_request.is_some() {
+            // What is saved now, not what this screen once read: Enter on text equal to an older
+            // save still writes it, and Escape puts the newest save back.
+            self.persisted_llm_instructions = self.config.translation().llm_instructions;
+        }
+        match self.llm_instructions_request.take() {
+            // A field nobody typed in holds nothing to save: tabbing through it must not write
+            // the text it shows over instructions saved elsewhere since.
+            Some(FieldRequest::Leave) if self.llm_instructions_edit_base.is_none() => {}
+            // Enter is the user's own word for "save this": also for text that was not typed
+            // now, when the instructions saved have changed elsewhere.
+            Some(FieldRequest::Save | FieldRequest::Leave) => self.save_llm_instructions(),
+            Some(FieldRequest::Revert) => {
+                self.llm_instructions = self.persisted_llm_instructions.clone();
+                self.llm_instructions_edit_base = None;
+                self.llm_instructions_problem = None;
+            }
+            None => {}
+        }
+    }
+
+    /// Saves the instructions typed, unless they are what is saved already. Text the core would
+    /// refuse (more than one line of 500 characters) is not sent: what is wrong is said under
+    /// the field, in the words of the Tauri app, and stays until the text changes.
+    fn save_llm_instructions(&mut self) {
         if self.llm_instructions == self.persisted_llm_instructions {
+            // Nothing of the field's own is left: the next change starts from what is saved then.
+            self.llm_instructions_edit_base = None;
             return;
         }
-        match self
-            .config
-            .write(keys::LLM_TRANSLATION_INSTRUCTIONS, self.llm_instructions.clone())
-        {
-            Ok(stored) => {
-                self.persisted_llm_instructions = stored;
-                self.record_write_ok(tr!(text::status::INSTRUCTIONS_CHANGED).to_string());
-            }
-            Err(_) => {
-                self.record_write_err(
-                    keys::LLM_TRANSLATION_INSTRUCTIONS.name(),
-                    text::status::REFUSED_TEXT,
-                );
-            }
+        let count = self.llm_instructions.chars().count();
+        let refused = count > schema::LLM_INSTRUCTIONS_MAX_CHARS || self.llm_instructions.chars().any(char::is_control);
+        let saved = !refused
+            && match self.config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, self.llm_instructions.clone()) {
+                Ok(stored) => {
+                    // The field shows what is saved: the core answers with the setting as it
+                    // stands, which another writer may have changed in the same moment.
+                    self.llm_instructions.clone_from(&stored);
+                    self.persisted_llm_instructions = stored;
+                    self.llm_instructions_edit_base = None;
+                    true
+                }
+                Err(_) => false,
+            };
+        if saved {
+            self.llm_instructions_problem = None;
+            self.record_write_ok(tr!(text::status::INSTRUCTIONS_CHANGED).to_string());
+        } else if count > schema::LLM_INSTRUCTIONS_MAX_CHARS {
+            // The shared Tauri locale text says "500"; keep it in step with the schema limit.
+            const _: () = assert!(schema::LLM_INSTRUCTIONS_MAX_CHARS == 500);
+            self.llm_instructions_problem =
+                Some(tr!(instructions_error::INVALID, count = count).to_string());
+        } else {
+            // Short enough, and still refused: a tab or another control character, which a paste
+            // can bring in. Saying "make it shorter" would send the user the wrong way.
+            self.llm_instructions_problem =
+                Some(tr!(text::translation::INSTRUCTIONS_CONTROL_CHARACTERS).to_string());
         }
+    }
+
+    /// Saves what is typed when the screen is left (the window closes, the app quits or starts
+    /// again). Nobody pressed a key for this save, so it gives way to a newer one: if the saved
+    /// instructions are no longer the ones that were saved when the text here was first changed,
+    /// another writer changed them after it was typed, and theirs stay saved. The text stays in
+    /// the field: a window that only hides to the tray shows it again, for the user to save
+    /// (Enter) or to give up (Escape, which puts the newer instructions in). Ones changed
+    /// before the typing began are older than the text, which is saved.
+    fn save_llm_instructions_on_leaving(&mut self) {
+        // The window may be made anew, with focus nowhere: that is not the user leaving the
+        // field, and must not save what this leaves unsaved.
+        self.llm_instructions_focused = false;
+        let Some(base) = self.llm_instructions_edit_base.clone() else {
+            return;
+        };
+        let live = self.config.translation().llm_instructions;
+        if live != base {
+            self.persisted_llm_instructions = live;
+            return;
+        }
+        // A save that is refused keeps the text in the field and what it was typed against.
+        self.persisted_llm_instructions = base;
+        self.save_llm_instructions();
     }
 
     fn commit_compute_device(&mut self) {
@@ -1351,15 +1451,14 @@ impl App for SettingsApp {
             if realtime_actions.refresh_mics {
                 realtime.refresh_mic_devices();
             }
-            if self.selected_mic_choice != self.persisted_mic_choice {
-                let choice = self.selected_mic_choice.clone();
-                self.persisted_mic_choice = choice.clone();
-                match choice {
-                    MicChoice::Auto => realtime.set_auto_mic_select(true),
-                    MicChoice::Device(id_or_name) if !id_or_name.is_empty() => {
-                        realtime.select_mic_device(&id_or_name);
-                    }
-                    MicChoice::Device(_) => {}
+            // The switch first: with it on, the select is disabled and has nothing to say.
+            if self.auto_mic_select != self.persisted_auto_mic_select {
+                self.persisted_auto_mic_select = self.auto_mic_select;
+                realtime.set_auto_mic_select(self.auto_mic_select);
+            } else if self.selected_mic != self.persisted_mic {
+                self.persisted_mic = self.selected_mic.clone();
+                if !self.selected_mic.is_empty() {
+                    realtime.select_mic_device(&self.selected_mic);
                 }
             }
             // The hotkeys start from what the screen asked for until the core answers it.
@@ -1405,6 +1504,8 @@ impl App for SettingsApp {
     /// system menu and the taskbar all end here. With a tray icon the window hides and the app
     /// keeps running; otherwise it shuts down.
     fn close_requested(&mut self, _window: Window) -> bool {
+        // Closing the window leaves the field too: what is typed is saved, as on leaving it.
+        self.save_llm_instructions_on_leaving();
         if self.close_hides_to_tray() {
             if self.platform.chrome.hide_window() {
                 return false;
@@ -1536,6 +1637,8 @@ impl SettingsApp {
                 CommandEffect::None
             }
             AppCommand::Quit => {
+                // As closing the window: what is typed in the instructions' field is saved first.
+                self.save_llm_instructions_on_leaving();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
@@ -1543,6 +1646,7 @@ impl SettingsApp {
                 // Only marks the request: this screen ends as for a quit. Whatever runs the window
                 // loop reads the mark once the loop has returned and starts the app again.
                 self.platform.commands.mark_restart();
+                self.save_llm_instructions_on_leaving();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
@@ -1704,11 +1808,20 @@ impl SettingsApp {
                         },
                     );
 
+                    // As on the Tauri app's Device page: a switch of its own for the automatic
+                    // choice, and the microphone's select, which cannot be changed while the
+                    // switch is on and then shows the microphone in use.
+                    let desc: &str = &tr!(text::voice_route::AUTO_MIC_SELECT_DESCRIPTION).to_string();
+                    let label: &str = &tr!(text::voice_route::AUTO_MIC_SELECT).to_string();
+                    setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
+                        ui.switch(&mut self.auto_mic_select, "").aria_label(label).response().focused()
+                    });
                     let desc: &str = &tr!(text::voice_route::MICROPHONE_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::MICROPHONE).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                        ui.select(&mut self.selected_mic_choice, &self.realtime_mic_options)
+                        ui.select(&mut self.selected_mic, &self.realtime_mic_options)
                             .w_fill()
+                            .disabled(self.auto_mic_select)
                             .aria_label(label)
                             .response()
                             .focused()
@@ -1771,12 +1884,44 @@ impl SettingsApp {
             let desc: &str = &tr!(text::translation::INSTRUCTIONS_DESCRIPTION).to_string();
             let label: &str = &tr!(text::translation::INSTRUCTIONS).to_string();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                ui.text_input(&mut self.llm_instructions)
-                    .placeholder(tr!(text::translation::INSTRUCTIONS_PLACEHOLDER))
-                    .w_fill()
-                    .aria_label(label)
-                    .response()
-                    .focused()
+                let mut focused = false;
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    let response = ui
+                        .text_input(&mut self.llm_instructions)
+                        .placeholder(tr!(text::translation::INSTRUCTIONS_PLACEHOLDER))
+                        .w_fill()
+                        .aria_label(label)
+                        .response();
+                    focused = response.focused();
+                    if response.changed() {
+                        // A problem is about the text it was said of.
+                        self.llm_instructions_problem = None;
+                        // Typed back to what is saved, the field holds nothing of its own again.
+                        let live = self.config.translation().llm_instructions;
+                        if self.llm_instructions == live {
+                            self.llm_instructions_edit_base = None;
+                        } else if self.llm_instructions_edit_base.is_none() {
+                            self.llm_instructions_edit_base = Some(live);
+                        }
+                    }
+                    if focused && ui.key_pressed(cpui::Key::Escape) {
+                        self.llm_instructions_request = Some(FieldRequest::Revert);
+                    } else if response.submitted() {
+                        self.llm_instructions_request = Some(FieldRequest::Save);
+                    } else if self.llm_instructions_focused && !focused {
+                        self.llm_instructions_request = Some(FieldRequest::Leave);
+                    }
+                    if self.llm_instructions_request.is_some() {
+                        // The request is carried out after this frame is drawn: draw the next
+                        // one at once, so the text put back or the problem said is seen.
+                        ui.request_repaint();
+                    }
+                    self.llm_instructions_focused = focused;
+                    if let Some(problem) = &self.llm_instructions_problem {
+                        ui.text(problem).text_sm().text_color(theme.palette.danger);
+                    }
+                });
+                focused
             });
 
             let desc: &str = &tr!(text::translation::COMPUTE_DEVICE_DESCRIPTION).to_string();
@@ -1803,6 +1948,10 @@ impl SettingsApp {
             });
         });
         });
+        } else if self.llm_instructions_focused {
+            self.llm_instructions_focused = false;
+            self.llm_instructions_request = Some(FieldRequest::Leave);
+            ui.request_repaint();
         }
 
         // Group 2: Display, font strategy & behavior, on the appearance page
@@ -2350,6 +2499,7 @@ mod tests {
 
     #[test]
     fn auto_mic_select_uses_auto_choice_so_saved_device_can_still_be_pinned() {
+        let _language = astarot_i18n::testing::use_language("ja");
         let dir = tempfile::tempdir().unwrap();
         let env = Environment {
             version: "0.8.0-ui-test".to_string(),
@@ -2425,18 +2575,63 @@ mod tests {
         }
 
         app.sync_realtime_fields(&snap);
-        assert_eq!(app.selected_mic_choice, MicChoice::Auto);
-        assert_eq!(app.persisted_mic_choice, MicChoice::Auto);
-        assert!(
-            app.realtime_mic_options
-                .iter()
-                .any(|(choice, _)| *choice == MicChoice::Device("mic:b".to_string())),
-            "saved Mic B must remain selectable as a concrete device choice"
+        // The switch is on, and the select shows the microphone in use, which it also offers.
+        assert!(app.auto_mic_select && app.persisted_auto_mic_select);
+        assert_eq!((app.selected_mic.as_str(), app.persisted_mic.as_str()), ("mic:b", "mic:b"));
+        assert_eq!(
+            app.realtime_mic_options,
+            [("mic:a".to_string(), "Mic A".to_string()), ("mic:b".to_string(), "Mic B".to_string())],
+            "the microphones only: the automatic choice is the switch, not an entry of the list"
         );
 
-        // User selects Mic B -> differs from `persisted_mic_choice` (Auto) so `select_mic_device`
-        // will be invoked to disable auto-select and pin Mic B.
-        app.selected_mic_choice = MicChoice::Device("mic:b".to_string());
-        assert_ne!(app.selected_mic_choice, app.persisted_mic_choice);
+        // The user turns the switch off: that differs from what the core has, so it is sent.
+        app.auto_mic_select = false;
+        assert_ne!(app.auto_mic_select, app.persisted_auto_mic_select);
+        // While that change is on its way, what the core still says does not undo it.
+        let pending = RealtimeSnapshot { mic_selection_pending: true, ..snap.clone() };
+        app.sync_realtime_fields(&pending);
+        assert!(!app.auto_mic_select);
+        // Once the core has it, the screen follows the core again.
+        app.persisted_auto_mic_select = false;
+        let manual = RealtimeSnapshot { auto_mic_select: false, ..snap.clone() };
+        app.sync_realtime_fields(&manual);
+        assert!(!app.auto_mic_select && !app.persisted_auto_mic_select);
+        app.selected_mic = "mic:a".to_string();
+        assert_ne!(app.selected_mic, app.persisted_mic, "a microphone picked by hand is sent too");
+        // A microphone picked and not yet answered stays in the select, under its name, when
+        // the system stops listing it.
+        let name_a = app.realtime_mic_options.iter().find(|(key, _)| key == "mic:a").expect("mic:a is listed").1.clone();
+        let unlisted = RealtimeSnapshot {
+            mic_selection_pending: true,
+            mic_options: manual.mic_options.iter().filter(|opt| opt.id != "mic:a").cloned().collect(),
+            ..manual.clone()
+        };
+        assert_ne!(unlisted.selected_mic_id, "mic:a", "not the one in use");
+        app.sync_realtime_fields(&unlisted);
+        assert_eq!(app.selected_mic, "mic:a");
+        assert!(app.realtime_mic_options.contains(&("mic:a".to_string(), name_a)), "{:?}", app.realtime_mic_options);
+
+        // A microphone in use that the system no longer lists stays in the select.
+        let gone = RealtimeSnapshot {
+            selected_mic_id: "mic:z".to_string(),
+            selected_mic_name: "Mic Z".to_string(),
+            ..manual
+        };
+        let mut other = SettingsApp::new(app.config.clone(), Platform::noop("0.8.0-ui-test", false), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        other.sync_realtime_fields(&gone);
+        assert!(other.realtime_mic_options.contains(&("mic:z".to_string(), "Mic Z".to_string())));
+        assert_eq!(other.selected_mic, "mic:z");
+        // With no microphone at all the select still has an entry to show.
+        // As the core says it: one entry and a chosen name that both mean "no device".
+        let none = RealtimeSnapshot {
+            selected_mic_id: String::new(),
+            selected_mic_name: "NoDevice".to_string(),
+            mic_options: vec![MicDeviceOption { id: String::new(), label: "NoDevice".to_string() }],
+            ..gone
+        };
+        other.sync_realtime_fields(&none);
+        assert_eq!(other.realtime_mic_options, [(String::new(), "マイクが見つかりません".to_string())]);
     }
 }
