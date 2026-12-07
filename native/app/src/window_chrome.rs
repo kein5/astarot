@@ -273,6 +273,8 @@ pub mod win32 {
         frame_color: Option<u32>,
         /// How often the window was hidden: a request to show it counts only if none came since.
         hides: usize,
+        /// Requests to show the window that `show_window` posted and the window has not seen yet.
+        pending_shows: usize,
         layout: Layout,
         hovered: Option<ChromeButton>,
         pressed: Option<ChromeButton>,
@@ -455,6 +457,10 @@ pub mod win32 {
             let Some(hwnd) = self.shared.hwnd() else {
                 return false;
             };
+            // Never hide a window that could not be asked back: closing then quits instead.
+            if show_message().is_none() {
+                return false;
+            }
             // A request to show the window that is still on its way was made before this: it
             // must not bring the window back afterwards.
             self.shared.state().hides += 1;
@@ -475,8 +481,17 @@ pub mod win32 {
             let Some(message) = show_message() else {
                 return false;
             };
-            let hides = self.shared.state().hides;
-            unsafe { PostMessageW(hwnd, message, hides, 0) != 0 }
+            let hides = {
+                let mut state = self.shared.state();
+                state.pending_shows += 1;
+                state.hides
+            };
+            let posted = unsafe { PostMessageW(hwnd, message, hides, 0) != 0 };
+            if !posted {
+                let mut state = self.shared.state();
+                state.pending_shows = state.pending_shows.saturating_sub(1);
+            }
+            posted
         }
     }
 
@@ -621,7 +636,15 @@ pub mod win32 {
         if show_message() == Some(msg) {
             // Asked through `show_window`, from any thread: back from hidden or minimized,
             // unless the window was hidden again after the asking.
-            if shared.state().hides == wparam {
+            // Only a request this chrome made counts: the message's name is known to any
+            // program, and none of them may bring the window to the front through it.
+            let ours = {
+                let mut state = shared.state();
+                let pending = state.pending_shows > 0;
+                state.pending_shows = state.pending_shows.saturating_sub(1);
+                pending && state.hides == wparam
+            };
+            if ours {
                 unsafe {
                     ShowWindow(hwnd, if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW });
                     SetForegroundWindow(hwnd);

@@ -20,7 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, HTCAPTION,
     HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsIconic, IsWindowVisible,
     IsZoomed,
-    MSG, PM_REMOVE, PeekMessageW, RegisterClassExW, SC_KEYMENU, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+    MSG, PM_REMOVE, PeekMessageW, RegisterClassExW, RegisterWindowMessageW, SC_KEYMENU, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
     SW_SHOWNOACTIVATE, SendMessageW, ShowWindow, WM_CLOSE, WM_MOUSEMOVE, WM_NCHITTEST,
     WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
     WM_NCRBUTTONUP, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
@@ -408,6 +408,26 @@ fn request_to_show_does_not_undo_a_later_hide() {
     window.pump();
     assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0, "the hide came last and stands");
     // The next request is good again.
+    assert!(window.chrome.show_window());
+    window.pump();
+    assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0);
+    assert!(window.chrome.hide_window());
+}
+
+#[test]
+fn show_message_from_elsewhere_does_nothing() {
+    // The message is registered by name, so any program can find and post it.
+    let window = TestWindow::new("foreign");
+    let name = wide("astarot-app::show-main-window");
+    let message = unsafe { RegisterWindowMessageW(name.as_ptr()) };
+    assert_ne!(message, 0);
+    unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+    assert!(window.chrome.hide_window());
+    for hides in 0..3 {
+        window.send(message, hides, 0);
+    }
+    assert_eq!(unsafe { IsWindowVisible(window.hwnd) }, 0, "no request of the chrome's own is pending");
+    // The chrome's own request still works afterwards.
     assert!(window.chrome.show_window());
     window.pump();
     assert_ne!(unsafe { IsWindowVisible(window.hwnd) }, 0);
