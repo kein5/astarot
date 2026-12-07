@@ -20,6 +20,7 @@ pipewire = ["astarot-core/pipewire"]
 
 [dependencies]
 astarot-app-identity = { path = "../app-identity" }
+astarot-error-codes = { path = "../error-codes" }
 astarot-core = { path = "../core", default-features = false, features = ["onnx-translation"] }
 astarot-overlay = { path = "../overlay" }
 astarot-platform = { path = "../platform" }

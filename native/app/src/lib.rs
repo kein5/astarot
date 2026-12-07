@@ -5,6 +5,7 @@
 //! Japanese fonts via [`cpui::Options::fonts`], and builds the main window options.
 
 pub mod single_instance;
+pub mod startup_log;
 pub mod window_chrome;
 
 use std::path::{Path, PathBuf};
@@ -91,11 +92,17 @@ impl Output for HeadlessOutput {
 }
 
 /// Instantiates [`astarot_core::controller::Core`] directly in-process over `config` and `services`
-/// without WebView IPC.
+/// without WebView IPC. The core writes `process.log` and `error.log` in the `logs` folder
+/// beside `config.json`, after what an earlier run of this process wrote there.
 pub fn open_core(config: Arc<Config>, services: Services) -> Arc<Core> {
+    let log = match config.path().parent() {
+        Some(state_dir) => Log::continuing(&state_dir.join("logs")),
+        // A settings file with no folder: nowhere to write.
+        None => Log::disabled(),
+    };
     Core::new(
         config,
-        Arc::new(Log::disabled()),
+        Arc::new(log),
         Arc::new(HeadlessOutput),
         services,
     )
