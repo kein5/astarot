@@ -953,6 +953,16 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
     assert_eq!(saved(&config), typed);
     config.close();
 
+    // A command to quit or to start again ends the screen as closing does: saved first.
+    for command in [astarot_platform::AppCommand::Quit, astarot_platform::AppCommand::Restart] {
+        let (_dir, config, mut app, mut target, mut ctx) = open();
+        let typed = type_text(&mut ctx, &mut target, &mut app, "固有名詞は訳さない");
+        assert_eq!(saved(&config), SAVED);
+        let _ = app.apply_command(command);
+        assert_eq!(saved(&config), typed, "{command:?}");
+        config.close();
+    }
+
     // More than 500 characters: not saved, and the field says why, with the count.
     let (_dir, config, mut app, mut target, mut ctx) = open();
     let long = type_text(&mut ctx, &mut target, &mut app, &"あ".repeat(501));
