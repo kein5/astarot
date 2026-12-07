@@ -457,6 +457,9 @@ impl SettingsApp {
         self.realtime_translation = snap.translation_enabled;
         self.realtime_chatbox = snap.send_to_chatbox;
         self.realtime_tts = snap.tts_enabled;
+        // What a hotkey or the screen asked for has arrived once the core reports it.
+        self.translation_hotkey.reported(snap.translation_enabled);
+        self.tts_hotkey.reported(snap.tts_enabled);
         self.realtime_caption_overlay = snap.caption_overlay_enabled;
     }
 
@@ -1245,13 +1248,16 @@ impl App for SettingsApp {
                     MicChoice::Device(_) => {}
                 }
             }
+            // The hotkeys start from what the screen asked for until the core answers it.
             if realtime_actions.translation_toggled {
+                self.translation_hotkey.ask(self.realtime_translation, Instant::now());
                 realtime.set_translation_enabled(self.realtime_translation);
             }
             if realtime_actions.chatbox_toggled {
                 realtime.set_send_to_chatbox(self.realtime_chatbox);
             }
             if realtime_actions.tts_toggled {
+                self.tts_hotkey.ask(self.realtime_tts, Instant::now());
                 realtime.set_tts_enabled(self.realtime_tts);
             }
             if realtime_actions.caption_overlay_toggled {
