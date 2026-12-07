@@ -23,6 +23,7 @@ use segal_cpui::{
 use serde_json::Value;
 
 use crate::bench::BenchHooks;
+use crate::hotkey_state::VisibilityPress;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
@@ -121,10 +122,11 @@ pub struct SettingsApp {
     appearance_initialized: bool,
     /// Whether the inbox of `Platform::commands` can wake this app yet.
     commands_waker_set: bool,
-    /// The visibility hotkey asked for the window to be minimized: done in the next frame.
-    minimize_requested: bool,
-    /// Whether the visibility hotkey minimized the window, so that its next press restores it.
-    minimized_by_hotkey: bool,
+    /// The visibility hotkey: what it asked for and has not happened yet.
+    visibility_hotkey: crate::hotkey_state::VisibilityToggle,
+    /// What the translation and reading-aloud hotkeys last asked for, until the core answers.
+    translation_hotkey: crate::hotkey_state::PendingSwitch,
+    tts_hotkey: crate::hotkey_state::PendingSwitch,
     close_config_on_exit: bool,
     bench: BenchHooks,
     title_bar: Option<TitleBarHost>,
@@ -247,8 +249,9 @@ impl SettingsApp {
             font_config,
             appearance_initialized: false,
             commands_waker_set: false,
-            minimize_requested: false,
-            minimized_by_hotkey: false,
+            visibility_hotkey: Default::default(),
+            translation_hotkey: Default::default(),
+            tts_hotkey: Default::default(),
             close_config_on_exit: true,
             bench: BenchHooks::from_env(),
             title_bar: None,
@@ -899,14 +902,9 @@ impl App for SettingsApp {
             return;
         }
 
-        // The visibility hotkey: a window the user brought back themselves is no longer the one
-        // the key minimized.
-        if ui.window_focused() {
-            self.minimized_by_hotkey = false;
-        }
-        if std::mem::take(&mut self.minimize_requested) {
+        // The visibility hotkey minimizes here, where there is a window to ask.
+        if self.visibility_hotkey.frame(ui.window_focused(), Instant::now()) {
             ui.minimize_window();
-            self.minimized_by_hotkey = true;
         }
 
         let realtime_snap = self.realtime.as_ref().map(|rt| rt.snapshot());
@@ -1313,24 +1311,25 @@ impl SettingsApp {
     /// Carries out the hotkey action `action`, as pressing the control on the screen does.
     fn press_hotkey(&mut self, action: &str) -> CommandEffect {
         match action {
-            // Minimizes the window, or brings back the window this key minimized.
-            "toggle_vrct_visibility" => {
-                if self.minimized_by_hotkey {
-                    self.minimized_by_hotkey = false;
-                    return self.apply_command(AppCommand::ShowMainWindow);
-                }
-                self.minimize_requested = true;
-                CommandEffect::None
-            }
+            // Minimizes the window, or brings back the window this key minimized. A second
+            // press before the window was minimized takes the first one back.
+            "toggle_vrct_visibility" => match self.visibility_hotkey.press(Instant::now()) {
+                VisibilityPress::Restore => self.apply_command(AppCommand::ShowMainWindow),
+                VisibilityPress::Minimize | VisibilityPress::Cancel => CommandEffect::None,
+            },
+            // The core answers a switch a moment later: a press in between starts from what
+            // the press before it asked for, so two presses flip the switch twice.
             "toggle_translation" => {
                 if let Some(realtime) = &self.realtime {
-                    realtime.set_translation_enabled(!realtime.snapshot().translation_enabled);
+                    let on = self.translation_hotkey.press(realtime.snapshot().translation_enabled, Instant::now());
+                    realtime.set_translation_enabled(on);
                 }
                 CommandEffect::None
             }
             "toggle_tts" => {
                 if let Some(realtime) = &self.realtime {
-                    realtime.set_tts_enabled(!realtime.snapshot().tts_enabled);
+                    let on = self.tts_hotkey.press(realtime.snapshot().tts_enabled, Instant::now());
+                    realtime.set_tts_enabled(on);
                 }
                 CommandEffect::None
             }
@@ -1342,7 +1341,7 @@ impl SettingsApp {
 
     /// Whether the visibility hotkey waits for a frame to minimize the window.
     pub fn minimize_requested(&self) -> bool {
-        self.minimize_requested
+        self.visibility_hotkey.pending()
     }
 
     /// Carries out one command from `Platform::commands` as far as this screen can, and says
@@ -1351,6 +1350,8 @@ impl SettingsApp {
         match command {
             // The settings live in this window until they get one of their own.
             AppCommand::ShowMainWindow | AppCommand::OpenSettings => {
+                // Shown on purpose: a minimize that still waits for its frame is taken back.
+                self.visibility_hotkey.shown();
                 if self.platform.chrome.show_window() {
                     // The window host shows and raises it itself (a window hidden in the tray).
                     CommandEffect::None
