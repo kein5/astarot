@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use astarot_app::cli::{Launch, steamvr_unregister};
 use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
@@ -24,6 +25,10 @@ fn main() -> Result<(), cpui::Error> {
     // SAFETY: invoked at process start before any threads or ONNX Runtime initialization,
     // matching `src-tauri/src/lib.rs` so ONNX Runtime never sends usage telemetry.
     unsafe { astarot_core::shipped_libraries::disable_onnx_runtime_telemetry() };
+    // The uninstaller's run (#1384): nothing of the app starts, and the settings stay unread.
+    if Launch::from_env() == Launch::SteamVrUnregister {
+        std::process::exit(steamvr_unregister());
+    }
 
     let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
     let folders = resolve_folders(&executable);
