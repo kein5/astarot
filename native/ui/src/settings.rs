@@ -205,8 +205,10 @@ const NO_MIC_DEVICE: &str = "NoDevice";
 /// What a field that saves by itself asks for in a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldRequest {
-    /// Enter, or keyboard focus leaving the field: save what is typed.
+    /// Enter: save what the field shows.
     Save,
+    /// Keyboard focus leaving the field: save what was typed in it, if anything was.
+    Leave,
     /// Escape: put the saved text back.
     Revert,
 }
@@ -787,8 +789,10 @@ impl SettingsApp {
         match self.llm_instructions_request.take() {
             // A field nobody typed in holds nothing to save: tabbing through it must not write
             // the text it shows over instructions saved elsewhere since.
-            Some(FieldRequest::Save) if self.llm_instructions_edit_base.is_none() => {}
-            Some(FieldRequest::Save) => self.save_llm_instructions(),
+            Some(FieldRequest::Leave) if self.llm_instructions_edit_base.is_none() => {}
+            // Enter is the user's own word for "save this": also for text that was not typed
+            // now, when the instructions saved have changed elsewhere.
+            Some(FieldRequest::Save | FieldRequest::Leave) => self.save_llm_instructions(),
             Some(FieldRequest::Revert) => {
                 self.llm_instructions = self.persisted_llm_instructions.clone();
                 self.llm_instructions_edit_base = None;
@@ -1772,8 +1776,10 @@ impl SettingsApp {
                     }
                     if focused && ui.key_pressed(Key::Escape) {
                         self.llm_instructions_request = Some(FieldRequest::Revert);
-                    } else if response.submitted() || (self.llm_instructions_focused && !focused) {
+                    } else if response.submitted() {
                         self.llm_instructions_request = Some(FieldRequest::Save);
+                    } else if self.llm_instructions_focused && !focused {
+                        self.llm_instructions_request = Some(FieldRequest::Leave);
                     }
                     if self.llm_instructions_request.is_some() {
                         // The request is carried out after this frame is drawn: draw the next
