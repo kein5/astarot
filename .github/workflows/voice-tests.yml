@@ -6,14 +6,18 @@ on:
   push:
     branches: [develop, main]
   pull_request:
+  # The merge queue checks the commit it builds with the same jobs before it merges: headless is a
+  # required check of main.
+  merge_group:
   # A branch without a pull request runs the jobs by hand.
   workflow_dispatch:
 permissions:
   contents: read
 # Each pull request has one group, so a new push to it cancels the run of the commit before it.
-# Every other run has a group of its own: pushes to develop and main run side by side and to the
-# end, as publish-badges.yml and pipeline-latency.yml take every commit's results. (One group per
-# branch would hold a push back while another runs, and drop it when a third push comes.)
+# Every other run has a group of its own: the merge queue's runs and pushes to develop and main run
+# side by side and to the end, as publish-badges.yml and pipeline-latency.yml take every commit's
+# results. (One group per branch would hold a push back while another runs, and drop it when a
+# third push comes.)
 concurrency:
   group: voice-tests-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
