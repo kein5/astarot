@@ -23,8 +23,14 @@ pub struct SegalPalette {
     pub surface: Color,
     /// Subtle elevated fill (`--dark_850_color`).
     pub surface_elevated: Color,
+    /// Ground of a modal dialog (`--dark_875_color`).
+    pub dialog: Color,
+    /// Groove of a progress bar (`--dark_825_color`).
+    pub track: Color,
     /// Hairline dividers between working regions (`--vox_border`).
     pub border: Color,
+    /// Edge of a modal dialog (`--dark_600_color`).
+    pub dialog_border: Color,
     /// Stronger edge, and the fill of a switch's track while it is off (`--dark_775_color`).
     pub border_strong: Color,
     /// Outlined control and field edge (`--vox_field_border`, >= 3.5:1 on surface).
@@ -35,6 +41,9 @@ pub struct SegalPalette {
     pub primary_hover: Color,
     /// Pressed primary fill (`--primary_700_color`).
     pub primary_active: Color,
+    /// Fill of the selected item of a navigation list (`--primary_900_color`); the text on it
+    /// reaches 4.5:1.
+    pub selected: Color,
     /// Text and icons drawn on a primary Lilac fill (`--vox_on_primary`, Dark Plum, 5.4:1).
     pub on_primary: Color,
     /// Keyboard focus ring (`--vox_focus`).
@@ -92,12 +101,16 @@ impl SegalPalette {
             rail: Color::hex(0x1c0f27),
             surface: Color::hex(0x332341),
             surface_elevated: Color::hex(0x3f2f4e),
+            dialog: Color::hex(0x382745),
+            track: Color::hex(0x463655),
             border: Color::hex(0x4e3d5d),
+            dialog_border: Color::hex(0x988ba5),
             border_strong: Color::hex(0x584767),
             field_border: Color::hex(0x877a94),
             primary: Color::hex(0xa47af5),
             primary_hover: Color::hex(0xb897f7),
             primary_active: Color::hex(0x9a70ea),
+            selected: Color::hex(0x4e2888),
             on_primary: Color::hex(0x261633),
             focus: Color::hex(0xd9c8fc),
             text: Color::hex(0xfafafc),
