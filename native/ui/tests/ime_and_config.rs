@@ -852,6 +852,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
 /// the two that need a word of explanation have it on the row's info mark.
 #[test]
 fn settings_switches_stand_one_to_a_row_with_their_names() {
+    let _language = astarot_i18n::testing::use_language("ja");
     use cpui::accesskit::Role;
 
     let dir = tempfile::tempdir().expect("tempdir");
