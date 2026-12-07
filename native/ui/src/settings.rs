@@ -1880,9 +1880,10 @@ pub fn onto_ui_scaling_steps(old: u32, new: u32) -> u32 {
 /// Whether "stop" can be pressed: while the microphone runs, is starting or stopping, or a
 /// request to start or stop it is still on its way.
 pub fn stop_is_offered(snap: &RealtimeSnapshot) -> bool {
-    snap.mic_active
-        || snap.mic_request_pending
-        || matches!(snap.phase, RealtimePhase::Starting | RealtimePhase::Stopping)
+    snap.backend_exit_code.is_none()
+        && (snap.mic_active
+            || snap.mic_request_pending
+            || matches!(snap.phase, RealtimePhase::Starting | RealtimePhase::Stopping))
 }
 
 /// Formats the applied UI scaling label, distinguishing out-of-range saved values from the
@@ -2178,6 +2179,10 @@ mod tests {
                 stop_is_offered(&RealtimeSnapshot { phase, mic_request_pending: true, ..snap.clone() }),
                 "a start still on its way can be taken back"
             );
+        }
+        // An ended backend takes no request: there is nothing a press could stop.
+        for phase in [RealtimePhase::Starting, RealtimePhase::Stopping] {
+            assert!(!stop_is_offered(&RealtimeSnapshot { phase, backend_exit_code: Some(0), ..snap.clone() }));
         }
 
         app.sync_realtime_fields(&snap);

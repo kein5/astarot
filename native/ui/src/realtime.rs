@@ -166,6 +166,24 @@ impl SharedState {
             && (self.pending_start || self.in_flight_starts > 0 || self.pending_stop_request_id.is_some())
     }
 
+    /// The backend has ended with `code`: nothing answers the requests still counted, so they
+    /// are over with it, and no start or stop is left under way.
+    fn retire_ended_backend(&mut self, code: i32, shutting_down: bool) {
+        self.snapshot.backend_exit_code = Some(code);
+        self.snapshot.ready = false;
+        self.snapshot.mic_active = false;
+        self.pending_start = false;
+        self.in_flight_starts = 0;
+        self.pending_stop_request_id = None;
+        self.accepting_speech = false;
+        if code != 0 && !shutting_down {
+            self.snapshot.phase = RealtimePhase::Error;
+            self.snapshot.last_error = Some(format!("バックエンドが異常終了しました（終了コード: {code}）"));
+        } else if matches!(self.snapshot.phase, RealtimePhase::Starting | RealtimePhase::Stopping) {
+            self.snapshot.phase = RealtimePhase::Stopped;
+        }
+    }
+
     fn sync_mic_selection_pending(&mut self) {
         self.snapshot.mic_selection_pending =
             self.mic_op_in_flight || self.pending_mic_op.is_some();
@@ -685,19 +703,7 @@ impl RealtimeController {
             exit: Arc::new(move |code| {
                 let waker = {
                     let mut guard = exit_state.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.snapshot.backend_exit_code = Some(code);
-                    guard.snapshot.ready = false;
-                    guard.snapshot.mic_active = false;
-                    // Nothing answers the requests still counted: they are over with the backend.
-                    guard.pending_start = false;
-                    guard.in_flight_starts = 0;
-                    guard.pending_stop_request_id = None;
-                    if code != 0 && !exit_shutting_down.load(Ordering::SeqCst) {
-                        guard.snapshot.phase = RealtimePhase::Error;
-                        guard.snapshot.last_error = Some(format!(
-                            "バックエンドが異常終了しました（終了コード: {code}）"
-                        ));
-                    }
+                    guard.retire_ended_backend(code, exit_shutting_down.load(Ordering::SeqCst));
                     guard.waker.clone()
                 };
                 exit_overlay.ack.notify_all();
@@ -887,29 +893,33 @@ impl RealtimeController {
     pub fn stop_mic_pipeline(&self) {
         // An ended backend takes no request and answers none: a stop asked for now would show a
         // stopping that never ends. What it left behind was retired when it ended.
-        if self.state.lock().unwrap_or_else(|e| e.into_inner()).snapshot.backend_exit_code.is_some() {
-            return;
-        }
-        let (stop_epoch, waker) = {
+        // The captions it left on screen are still taken down. The check and the change are made
+        // under one lock, so the backend cannot end between them.
+        let (stop_epoch, waker, ended) = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.pending_start = false;
             guard.accepting_speech = false;
             guard.session_epoch += 1;
             let stop_epoch = guard.session_epoch;
-            guard.stop_request_seq += 1;
-            let req_id = format!("cpui-stop-{}", guard.stop_request_seq);
-            guard.pending_stop_request_id = Some(req_id.clone());
-            guard.snapshot.phase = RealtimePhase::Stopping;
-            guard.snapshot.caption_overlay_open = false;
-            // Enqueue `/set/disable/transcription_send` under `self.state` so it is strictly
-            // ordered after any start dispatched by `start_mic_pipeline` or a device-selection
-            // reply. Non-immediate endpoints only stamp + enqueue without invoking `Sink::line`.
-            self.backend.write_line(&request_line_with_id(
-                "/set/disable/transcription_send",
-                None,
-                &req_id,
-            ));
-            (stop_epoch, guard.waker.clone())
+            if guard.snapshot.backend_exit_code.is_some() {
+                guard.snapshot.caption_overlay_open = false;
+                (stop_epoch, guard.waker.clone(), true)
+            } else {
+                guard.stop_request_seq += 1;
+                let req_id = format!("cpui-stop-{}", guard.stop_request_seq);
+                guard.pending_stop_request_id = Some(req_id.clone());
+                guard.snapshot.phase = RealtimePhase::Stopping;
+                guard.snapshot.caption_overlay_open = false;
+                // Enqueue `/set/disable/transcription_send` under `self.state` so it is strictly
+                // ordered after any start dispatched by `start_mic_pipeline` or a device-selection
+                // reply. Non-immediate endpoints only stamp + enqueue without invoking `Sink::line`.
+                self.backend.write_line(&request_line_with_id(
+                    "/set/disable/transcription_send",
+                    None,
+                    &req_id,
+                ));
+                (stop_epoch, guard.waker.clone(), false)
+            }
         };
         // 1. Close the caption session epoch synchronously on the fast gate (never blocks on the
         //    overlay backend) and enqueue Hide asynchronously so no in-flight caption push from
@@ -917,10 +927,12 @@ impl RealtimeController {
         let hide_rx = self.caption_overlay.close_epoch_and_enqueue_hide(stop_epoch);
         // 2. Dispatch immediate stop endpoints strictly BEFORE any bounded wait on the overlay
         //    worker so a stalled Wayland/X11 compositor can never delay microphone teardown.
-        let mic_source = json!({ "source": "mic" });
-        self.backend
-            .send_request("/run/stop_realtime_asr", Some(&mic_source));
-        self.backend.send_request("/run/stop_voice", None);
+        if !ended {
+            let mic_source = json!({ "source": "mic" });
+            self.backend
+                .send_request("/run/stop_realtime_asr", Some(&mic_source));
+            self.backend.send_request("/run/stop_voice", None);
+        }
         // 3. Wait at most `op_timeout` for Hide to finish: responsive backends complete
         //    synchronously, while stalled backends time out cleanly without blocking Stop.
         if let Some(Err(err)) = self.caption_overlay.wait_hide(hide_rx) {
@@ -1702,7 +1714,10 @@ fn handle_backend_line(
             }
             "/set/enable/transcription_send" => {
                 guard.in_flight_starts = guard.in_flight_starts.saturating_sub(1);
-                if status == 200 && result.as_bool() == Some(true) {
+                if guard.snapshot.backend_exit_code.is_some() {
+                    // An answer that arrives after the backend ended opens nothing again: what
+                    // the end left on screen (the error, the stopped state) stays.
+                } else if status == 200 && result.as_bool() == Some(true) {
                     if guard.snapshot.phase == RealtimePhase::Stopping
                         || guard.pending_stop_request_id.is_some()
                     {
@@ -2462,6 +2477,58 @@ mod tests {
         assert!(guard.mic_request_pending());
         guard.snapshot.backend_exit_code = Some(1);
         assert!(!guard.mic_request_pending(), "an ended backend leaves nothing to take back");
+    }
+
+    #[test]
+    fn an_ended_backend_leaves_no_start_or_stop_under_way() {
+        for (phase, code, shutting_down, expected) in [
+            (RealtimePhase::Starting, 0, false, RealtimePhase::Stopped),
+            (RealtimePhase::Stopping, 0, false, RealtimePhase::Stopped),
+            (RealtimePhase::Stopping, 1, true, RealtimePhase::Stopped),
+            (RealtimePhase::Starting, 1, false, RealtimePhase::Error),
+            (RealtimePhase::Listening, 0, false, RealtimePhase::Listening),
+        ] {
+            let (state, _overlay, _shutting_down) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+            let mut guard = state.lock().unwrap();
+            guard.snapshot.phase = phase;
+            guard.snapshot.mic_active = true;
+            guard.accepting_speech = true;
+            guard.in_flight_starts = 1;
+            guard.pending_stop_request_id = Some("cpui-stop-1".to_string());
+            guard.retire_ended_backend(code, shutting_down);
+            assert_eq!(guard.snapshot.phase, expected, "{phase:?} ended with {code}");
+            assert_eq!(guard.snapshot.backend_exit_code, Some(code));
+            assert!(!guard.snapshot.mic_active && !guard.accepting_speech);
+            assert!(!guard.mic_request_pending());
+        }
+    }
+
+    #[test]
+    fn a_start_answered_after_the_backend_ended_opens_nothing_again() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, overlay, shutting_down) = test_state(false, shows);
+        let dispatcher = OnceLock::new();
+        {
+            let mut guard = state.lock().unwrap();
+            guard.snapshot.phase = RealtimePhase::Starting;
+            guard.in_flight_starts = 1;
+            guard.retire_ended_backend(1, false);
+        }
+        let epoch = state.lock().unwrap().session_epoch;
+
+        handle_backend_line(
+            &json!({ "status": 200, "endpoint": "/set/enable/transcription_send", "result": true }).to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.snapshot.phase, RealtimePhase::Error);
+        assert!(guard.snapshot.last_error.is_some(), "the end's error stays on screen");
+        assert!(!guard.snapshot.mic_active && !guard.accepting_speech);
+        assert_eq!(guard.session_epoch, epoch, "no caption session opens");
     }
 
     #[test]
