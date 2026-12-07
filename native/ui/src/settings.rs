@@ -1459,8 +1459,9 @@ impl SettingsApp {
                                     realtime_actions.start_mic = true;
                                 }
                                 // Nothing to stop while idle: as the Tauri app's stop button.
-                                let can_stop = snap.mic_active
-                                    || matches!(snap.phase, RealtimePhase::Starting | RealtimePhase::Stopping);
+                                // A request still on its way counts as something to stop,
+                                // whatever the phase says: only "stop" takes a start back.
+                                let can_stop = stop_is_offered(snap);
                                 let stop_resp = ui
                                     .button("停止")
                                     .disabled(!can_stop)
@@ -1813,6 +1814,14 @@ pub fn onto_ui_scaling_steps(old: u32, new: u32) -> u32 {
     }
 }
 
+/// Whether "stop" can be pressed: while the microphone runs, is starting or stopping, or a
+/// request to start or stop it is still on its way.
+pub fn stop_is_offered(snap: &RealtimeSnapshot) -> bool {
+    snap.mic_active
+        || snap.mic_request_pending
+        || matches!(snap.phase, RealtimePhase::Starting | RealtimePhase::Stopping)
+}
+
 /// Formats the applied UI scaling label, distinguishing out-of-range saved values from the
 /// clamped value applied to [`SegalTheme`].
 pub fn format_scaling_label(saved: u32, applied: i64) -> String {
@@ -2051,6 +2060,7 @@ mod tests {
             caption_updates: 0,
             auto_mic_select: true,
             mic_selection_pending: false,
+            mic_request_pending: false,
             selected_mic_id: "mic:b".to_string(),
             selected_mic_name: "Mic B".to_string(),
             mic_options: vec![
@@ -2071,6 +2081,20 @@ mod tests {
             last_error: None,
             backend_exit_code: None,
         };
+
+        // "Stop" is offered while there is something to stop: a running microphone, one that is
+        // starting or stopping, and a request still on its way whatever the phase says.
+        assert!(!stop_is_offered(&snap), "idle: nothing to stop");
+        assert!(stop_is_offered(&RealtimeSnapshot { mic_active: true, ..snap.clone() }));
+        assert!(stop_is_offered(&RealtimeSnapshot { phase: RealtimePhase::Starting, ..snap.clone() }));
+        assert!(stop_is_offered(&RealtimeSnapshot { phase: RealtimePhase::Stopping, ..snap.clone() }));
+        for phase in [RealtimePhase::Error, RealtimePhase::Stopped] {
+            assert!(!stop_is_offered(&RealtimeSnapshot { phase, ..snap.clone() }));
+            assert!(
+                stop_is_offered(&RealtimeSnapshot { phase, mic_request_pending: true, ..snap.clone() }),
+                "a start still on its way can be taken back"
+            );
+        }
 
         app.sync_realtime_fields(&snap);
         assert_eq!(app.selected_mic_choice, MicChoice::Auto);

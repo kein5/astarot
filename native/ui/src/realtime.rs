@@ -111,6 +111,10 @@ pub struct RealtimeSnapshot {
     pub caption_updates: u64,
     pub auto_mic_select: bool,
     pub mic_selection_pending: bool,
+    /// Whether a request to start or stop the microphone is still unanswered or waiting to be
+    /// sent. The phase can already say "stopped" or "error" then (a device error, a lost mute
+    /// sync), while the start is still on its way: only "stop" takes it back.
+    pub mic_request_pending: bool,
     pub selected_mic_id: String,
     pub selected_mic_name: String,
     pub mic_options: Vec<MicDeviceOption>,
@@ -154,6 +158,11 @@ struct SharedState {
 }
 
 impl SharedState {
+    /// Whether a start is waiting to be sent or unanswered, or a stop is unanswered.
+    fn mic_request_pending(&self) -> bool {
+        self.pending_start || self.in_flight_starts > 0 || self.pending_stop_request_id.is_some()
+    }
+
     fn sync_mic_selection_pending(&mut self) {
         self.snapshot.mic_selection_pending =
             self.mic_op_in_flight || self.pending_mic_op.is_some();
@@ -608,6 +617,7 @@ impl RealtimeController {
             caption_updates: 0,
             auto_mic_select: true,
             mic_selection_pending: false,
+            mic_request_pending: false,
             selected_mic_id: String::new(),
             selected_mic_name: String::new(),
             mic_options: Vec::new(),
@@ -793,12 +803,12 @@ impl RealtimeController {
 
     /// Returns a cloned snapshot of the current realtime pipeline state.
     pub fn snapshot(&self) -> RealtimeSnapshot {
-        let mut snap = self
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .snapshot
-            .clone();
+        let mut snap = {
+            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut snap = guard.snapshot.clone();
+            snap.mic_request_pending = guard.mic_request_pending();
+            snap
+        };
         // Gate UI readiness on `Backend::is_ready()` so Start is never offered before
         // `dispatcher.open()` has opened `WAIT` endpoints or after backend shutdown begins.
         snap.ready = snap.ready && self.backend.is_ready();
@@ -2198,6 +2208,7 @@ mod tests {
             caption_updates: 0,
             auto_mic_select: true,
             mic_selection_pending: false,
+            mic_request_pending: false,
             selected_mic_id: String::new(),
             selected_mic_name: String::new(),
             mic_options: Vec::new(),
@@ -2411,6 +2422,27 @@ mod tests {
         );
         assert!(!guard.snapshot.tts_enabled);
         assert_eq!(guard.snapshot.tts_generation, 6);
+    }
+
+    #[test]
+    fn a_microphone_request_on_its_way_is_told_whatever_the_phase_says() {
+        let shows = Arc::new(Mutex::new(Vec::new()));
+        let (state, _overlay, _shutting_down) = test_state(false, shows);
+        let mut guard = state.lock().unwrap();
+        // A device error or a lost mute sync can set these phases while a start is unanswered.
+        for phase in [RealtimePhase::Error, RealtimePhase::Stopped, RealtimePhase::Idle] {
+            guard.snapshot.phase = phase;
+            assert!(!guard.mic_request_pending(), "nothing on its way");
+            guard.pending_start = true;
+            assert!(guard.mic_request_pending(), "a start waiting to be sent");
+            guard.pending_start = false;
+            guard.in_flight_starts = 1;
+            assert!(guard.mic_request_pending(), "a start sent and not answered");
+            guard.in_flight_starts = 0;
+            guard.pending_stop_request_id = Some("cpui-stop-1".to_string());
+            assert!(guard.mic_request_pending(), "a stop sent and not answered");
+            guard.pending_stop_request_id = None;
+        }
     }
 
     #[test]
