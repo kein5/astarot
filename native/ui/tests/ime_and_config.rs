@@ -17,10 +17,12 @@ use astarot_core::config::{Config, Environment, Platform as CorePlatform, SaveOu
 use astarot_platform::Platform;
 use astarot_ui::settings::{
     font_summary, format_save_failure_message, format_scaling_label, packaged_font_label,
+    theme_from_config,
 };
 use astarot_ui::SettingsApp;
 use cpui::{App, Color, Context, FontWeight, Key, Offscreen};
-use segal_cpui::{FontConfig, FontStrategy, ReadoutTone, SegalTheme};
+use segal_cpui::{FontConfig, FontStrategy, PRESETS, ReadoutTone, SegalPalette, SegalTheme, ThemeColors};
+use serde_json::json;
 
 fn open_temp_config(dir: &Path) -> Arc<Config> {
     let env = Environment {
@@ -881,6 +883,29 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
     let said = |needle: &str| nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains(needle)));
     assert!(said("再送信ボタンを表示: 送信したメッセージにポインターを重ねると、再送信ボタンが出ます"));
     assert!(said("起動時に更新を確認: 起動のたびに新しい版を問い合わせます"));
+
+    // Every switch has its name drawn beside it, with or without a description: level with
+    // the switch, to its left (this window is wide enough for two columns), and in ink.
+    let snap = target.snapshot();
+    for (_, switch) in nodes.iter().filter(|(_, n)| n.role() == Role::Switch) {
+        let name = switch.label().expect("a switch's name");
+        let at = switch.bounds().expect("a switch's place");
+        let label = nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Label && n.value() == Some(name))
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("no name is drawn for the switch {name:?}"));
+        assert!(label.x1 <= at.x0, "{name}: the name stands left of its switch: {label:?}, switch {at:?}");
+        let (label_middle, switch_middle) = ((label.y0 + label.y1) / 2.0, (at.y0 + at.y1) / 2.0);
+        assert!(
+            (label_middle - switch_middle).abs() <= 1.5,
+            "{name}: the name is level with its switch: {label:?}, switch {at:?}"
+        );
+        let first = snap.pixels[(label.y0 as u32 * snap.width + label.x0 as u32) as usize];
+        let inked = (label.y0 as u32..label.y1 as u32)
+            .any(|y| (label.x0 as u32..label.x1 as u32).any(|x| snap.pixels[(y * snap.width + x) as usize] != first));
+        assert!(inked, "{name}: the name is drawn: {label:?}");
+    }
     config.close();
 }
 
@@ -1240,6 +1265,76 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
         tooltip_text(&mut ctx).as_deref(),
         Some("このページの変更はすぐに保存されます")
     );
+
+    config.close();
+}
+
+#[test]
+fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    let brand = json!({ "base": "#261633", "accent": "#a47af5" });
+    config
+        .write(keys::THEME, json!({ "preset": "midnight", "custom": brand }))
+        .expect("write midnight");
+    config.write(keys::UI_SCALING, 125).expect("write ui_scaling=125");
+
+    let platform = Platform::noop("0.8.0-cpui-test", true);
+    let mut app = SettingsApp::new(Arc::clone(&config), platform, FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let midnight = PRESETS
+        .iter()
+        .find(|preset| preset.id == "midnight")
+        .expect("midnight preset")
+        .colors;
+    assert_eq!(app.theme().palette, SegalPalette::from_colors(midnight));
+    assert_ne!(app.theme().palette, SegalPalette::dark_studio());
+    // The theme's colors come with the saved size and the reduced-motion preference.
+    assert_eq!(app.theme().ui_scaling_percent, 125);
+    assert!(app.theme().motion.reduced);
+    assert_eq!(*app.theme(), theme_from_config(&config, true));
+
+    // The window starts on another theme: the first frame puts the saved one in place.
+    let mut target = Offscreen::new(860.0, 640.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+    let _ = ctx.frame(&mut target, &mut app);
+    let argb = |color: Color| {
+        let byte = |channel: f32| (channel * 255.0).round() as u32;
+        0xff00_0000 | byte(color.r) << 16 | byte(color.g) << 8 | byte(color.b)
+    };
+    let count = |pixels: &[u32], color: Color| pixels.iter().filter(|&&pixel| pixel == argb(color)).count();
+    let pixels = target.snapshot().pixels.clone();
+    assert!(
+        count(&pixels, app.theme().palette.canvas) > pixels.len() / 20,
+        "the saved theme's canvas must fill part of the window"
+    );
+    assert_eq!(count(&pixels, SegalPalette::dark_studio().canvas), 0);
+
+    // The user's own two colors, picked up when the settings are read again.
+    config
+        .write(
+            keys::THEME,
+            json!({ "preset": "custom", "custom": { "base": "#10272b", "accent": "#3fc8c2" } }),
+        )
+        .expect("write custom");
+    app.sync_from_config();
+    let custom = ThemeColors::from_rgb(0x10272b, 0x3fc8c2);
+    assert_eq!(app.theme().palette, SegalPalette::from_colors(custom));
+    assert_eq!(app.theme().ui_scaling_percent, 125);
+    assert!(app.theme().motion.reduced);
+
+    // A preset this version does not know is the default theme.
+    config
+        .write(
+            keys::THEME,
+            json!({ "preset": "a_newer_preset", "custom": { "base": "#10272b", "accent": "#3fc8c2" } }),
+        )
+        .expect("write unknown preset");
+    app.sync_from_config();
+    assert_eq!(app.theme().palette, SegalPalette::dark_studio());
+    assert_eq!(app.theme().ui_scaling_percent, 125);
 
     config.close();
 }

@@ -18,9 +18,13 @@ def test_fork_identity_and_backend_contract():
     # folder, the portals' app id and the desktop file follow it.
     assert conf["identifier"] == "io.github.kein5.astarot"
     assert conf["bundle"]["publisher"] == "kein5"
-    # A typographic apostrophe: the resource compiler step of the Tauri build writes an ASCII one
-    # as \' and the backslash then shows in the executable's properties.
-    assert "m’s software" in conf["bundle"]["copyright"]
+    # The executable's copyright line is LICENSE's copyright notices, joined into one line
+    # (decision of 2026-12-07). No apostrophe: the resource compiler step of the Tauri build
+    # writes one as \' and the backslash then shows in the executable's properties.
+    license_lines = (ROOT / "LICENSE").read_text(encoding="utf-8").splitlines()
+    notices = [line for line in license_lines[:6] if line.startswith("Copyright (c) ")]
+    assert len(notices) == 2
+    assert conf["bundle"]["copyright"] == ", ".join(notices)
     assert "'" not in conf["bundle"]["copyright"]
     # The window title is the display name (ADR-011 P1).
     assert conf["app"]["windows"][0]["title"] == "ASTAROT"
