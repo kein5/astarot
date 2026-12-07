@@ -1,0 +1,479 @@
+//! The CPUI screens' link to a running core (`astarot_ui::core_link`): the core's numbered state
+//! reaches a screen as the slices that changed, and any endpoint's answer comes back to the
+//! request that asked.
+//!
+//! The core runs in-process with stand-ins: no audio device is listed, no SteamVR runs, the API
+//! keys stay in memory and the providers are not on any network.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use astarot_app::start_realtime_controller;
+use astarot_audio_routing::graph::OutputOption;
+use astarot_audio_routing::identity::Device;
+use astarot_audio_routing::manager::{DeviceBackend, Topology, Watch as DeviceWatch};
+use astarot_audio_routing::platform::AudioPlatform;
+use astarot_audio_routing::report::Reporter;
+use astarot_audio_routing::snapshot::{DefaultMic, RawLists};
+use astarot_audio_routing::tracker::{Flow, MeterFactory, MeterSource};
+use astarot_audio_routing::virtual_mic::CableDevices;
+use astarot_core::Options;
+use astarot_core::config::secrets::MemoryStore;
+use astarot_core::config::{Environment, Platform as CorePlatform};
+use astarot_core::controller::Services;
+use astarot_core::errors::UiErrorCode;
+use astarot_core::ui_snapshot::Changed;
+use astarot_overlay::OverlayError;
+use astarot_platform::Platform;
+use astarot_ui::core_link::{CoreError, CoreLink, Hooks, RequestSlot, Watch, endpoint};
+use astarot_ui::{RealtimePhase, SettingsApp};
+use cpui::Waker;
+use segal_cpui::FontConfig;
+use serde_json::{Value, json};
+
+/// How long a wait may take on a busy machine before the test says what it saw.
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+// ------------------------------------------------------------------------- stand-ins
+
+struct NoMeters;
+impl MeterFactory for NoMeters {
+    fn available(&self) -> bool {
+        false
+    }
+    fn open(&self, _: Flow) -> Option<Box<dyn MeterSource>> {
+        None
+    }
+}
+
+struct NoWatch;
+impl DeviceWatch for NoWatch {}
+
+/// A PC with no audio device.
+#[derive(Clone)]
+struct NoAudio;
+
+impl DeviceBackend for NoAudio {
+    fn enumerate(&self) -> RawLists {
+        RawLists {
+            default_mic_device: DefaultMic::none(),
+            default_speaker_device: Device::no_device(),
+            mic_devices: Vec::new(),
+            speaker_devices: Vec::new(),
+        }
+    }
+    fn endpoint_ids(&self) -> std::collections::HashMap<String, Vec<String>> {
+        std::collections::HashMap::new()
+    }
+    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn DeviceWatch>> {
+        Some(Box::new(NoWatch))
+    }
+    fn meters(&self) -> Arc<dyn MeterFactory> {
+        Arc::new(NoMeters)
+    }
+}
+
+impl AudioPlatform for NoAudio {
+    fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
+        Arc::new(self.clone())
+    }
+    fn outputs(&self, _: &[String]) -> astarot_audio_routing::Result<Vec<OutputOption>> {
+        Ok(Vec::new())
+    }
+    fn cables(&self) -> Option<Arc<dyn CableDevices>> {
+        None
+    }
+}
+
+fn services() -> Services {
+    let mut services = Services {
+        secret_store: Arc::new(|_| MemoryStore::new()),
+        audio: Arc::new(NoAudio),
+        ..Services::default()
+    };
+    services.translation.transport = astarot_translation::http::loopback_only();
+    services.transcription.transport = astarot_translation::http::loopback_only();
+    services.translation.endpoints =
+        astarot_translation::providers::Endpoints::all_at("http://provider.invalid");
+    services.transcription.endpoints =
+        astarot_transcription::providers::Endpoints::all_at("http://provider.invalid");
+    services.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
+    services.ops.telemetry_forced_off = Arc::new(|| true);
+    services
+}
+
+fn environment(dir: &std::path::Path) -> Environment {
+    Environment {
+        version: "0.8.0-cpui-test".to_string(),
+        state_dir: dir.to_path_buf(),
+        app_dir: dir.to_path_buf(),
+        data_dir: dir.to_path_buf(),
+        platform: CorePlatform::Windows,
+        compute_devices: vec![Environment::cpu_device()],
+        devices: None,
+        websocket_token: None,
+    }
+}
+
+fn save(dir: &std::path::Path, mut settings: Value) {
+    let saved = settings.as_object_mut().expect("an object of settings");
+    saved.insert("OSC_QUERY".into(), json!(false));
+    saved.insert("SELECTED_TRANSCRIPTION_ENGINE".into(), Value::Null);
+    std::fs::write(dir.join("config.json"), settings.to_string()).expect("write config.json");
+}
+
+/// A core started through a link alone, with every line and every wake kept.
+struct Run {
+    link: Arc<CoreLink>,
+    lines: Arc<Mutex<Vec<Value>>>,
+    wakes: Arc<AtomicUsize>,
+    _dir: tempfile::TempDir,
+}
+
+impl Run {
+    fn start(settings: Value) -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        save(dir.path(), settings);
+        let mut options = Options::new(environment(dir.path()));
+        options.watchdog = None;
+        options.services = services();
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&lines);
+        let hooks = Hooks {
+            line: Some(Arc::new(move |raw: &str| {
+                let line = serde_json::from_str(raw).expect("every line is JSON");
+                kept.lock().unwrap().push(line);
+            })),
+            exit: None,
+        };
+        let link = CoreLink::start(options, hooks);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&wakes);
+        link.set_waker(Waker::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        Self {
+            link,
+            lines,
+            wakes,
+            _dir: dir,
+        }
+    }
+
+    /// Waits until the start-up has ended and everything it queued has been answered.
+    fn ready(&self) {
+        assert!(
+            self.link.backend().wait_ready(Duration::from_secs(60)),
+            "the core did not finish its start-up; lines: {:?}",
+            self.endpoints()
+        );
+        eventually("the link hears that the core is ready", || self.link.is_ready(), || {
+            format!("generation {}", self.link.generation())
+        });
+        assert!(self.link.backend().dispatcher().wait_idle(TIMEOUT));
+    }
+
+    fn endpoints(&self) -> Vec<String> {
+        let lines = self.lines.lock().unwrap();
+        lines
+            .iter()
+            .map(|line| line["endpoint"].as_str().unwrap_or("?").to_string())
+            .collect()
+    }
+
+    fn wakes(&self) -> usize {
+        self.wakes.load(Ordering::SeqCst)
+    }
+
+    /// The answer to `id`, waited for.
+    fn reply(&self, id: astarot_ui::RequestId) -> astarot_ui::Reply {
+        let mut reply = None;
+        eventually(
+            "the request is answered",
+            || {
+                reply = self.link.take_reply(id);
+                reply.is_some()
+            },
+            || format!("{id} pending: {}; lines: {:?}", self.link.is_pending(id), self.endpoints()),
+        );
+        reply.expect("answered")
+    }
+}
+
+/// Waits for `condition`, and says what the state was when it did not come.
+fn eventually(what: &str, mut condition: impl FnMut() -> bool, explain: impl FnOnce() -> String) {
+    let deadline = Instant::now() + TIMEOUT;
+    while !condition() {
+        if Instant::now() >= deadline {
+            panic!("{what} did not happen within {TIMEOUT:?}; {}", explain());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+// ------------------------------------------------------------------------- the state
+
+#[test]
+fn a_setting_written_reaches_a_screen_as_a_numbered_change_of_its_slice() {
+    let run = Run::start(json!({ "UI_LANGUAGE": "ja", "UI_SCALING": 110 }));
+    let link = &run.link;
+    // Before the start-up ends, the slices are the saved settings.
+    link.with_slices(|slices| {
+        assert_eq!(slices.appearance.language, "ja");
+        assert_eq!(slices.appearance.ui_scaling, 110);
+    });
+    let mut watch = Watch::new();
+    assert!(watch.poll(link).contains(Changed::APPEARANCE | Changed::STATUS), "a screen reads everything once");
+
+    run.ready();
+    assert!(link.changed_since(0).contains(Changed::STATUS), "the start-up's end is a change of the status");
+    watch.poll(link);
+    assert!(run.endpoints().iter().any(|endpoint| endpoint == "/run/initialization_complete"));
+    let before = link.generation();
+    let woken = run.wakes();
+    assert!(before > 0 && woken > 0);
+
+    let id = link.request(&endpoint::set_data("ui_scaling"), Some(&json!(130)));
+    let reply = run.reply(id);
+    assert_eq!(reply.outcome, Ok(json!(130)));
+    assert_eq!(reply.endpoint, "/set/data/ui_scaling");
+    assert!(reply.generation > before, "{} after {before}", reply.generation);
+    assert!(link.generation() >= reply.generation);
+    assert_eq!(link.slices().appearance.ui_scaling, 130);
+    assert!(run.wakes() > woken, "the change wakes the screen");
+    // The change is the answer's own line, and it names the slice the setting is in.
+    assert!(link.changed_since(reply.generation - 1).contains(Changed::APPEARANCE | Changed::SETTINGS));
+    assert!(!link.changed_since(reply.generation).touches(Changed::APPEARANCE));
+    let changed = watch.poll(link);
+    assert!(changed.contains(Changed::APPEARANCE | Changed::SETTINGS), "{changed:?}");
+    assert!(!changed.touches(Changed::COMPANION | Changed::QUICK_CHAT | Changed::WINDOWS | Changed::STATUS), "{changed:?}");
+
+    // A read is answered at a later generation and changes no slice.
+    let read = run.reply(link.request(&endpoint::get_data("ui_scaling"), None));
+    assert_eq!(read.outcome, Ok(json!(130)));
+    assert!(read.generation > reply.generation);
+    assert!(!watch.poll(link).touches(Changed::APPEARANCE));
+
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn starting_a_link_sends_nothing_and_turns_nothing_on() {
+    let run = Run::start(json!({}));
+    run.ready();
+    let lines = run.lines.lock().unwrap().clone();
+    assert!(!lines.is_empty());
+    for line in &lines {
+        assert!(line.get("request_id").is_none(), "a line answers a request nobody sent: {}", line["endpoint"]);
+    }
+    let config = run.link.backend().core().config();
+    assert_eq!(config.get("ENABLE_TRANSCRIPTION_SEND"), json!(false), "the microphone stays off");
+    assert_eq!(config.get("ENABLE_TRANSCRIPTION_RECEIVE"), json!(false));
+    // The snapshot a screen may open with reads the settings; it starts nothing either.
+    let snapshot = run.link.snapshot(true);
+    assert!(snapshot.settings.is_some_and(|reads| reads.contains_key("/get/data/ui_language")));
+    assert_eq!(config.get("ENABLE_TRANSCRIPTION_SEND"), json!(false));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the endpoints
+
+#[test]
+fn any_endpoints_result_or_error_comes_back_to_the_request_that_asked() {
+    let run = Run::start(json!({ "UI_LANGUAGE": "ja" }));
+    run.ready();
+    let link = &run.link;
+
+    // All at once, each under its own id.
+    let read = link.request(&endpoint::get_data("ui_language"), None);
+    let refused = link.request(&endpoint::set_data("ui_scaling"), Some(&json!("large")));
+    let unknown = link.request("/get/data/no_such_setting", None);
+    let switched = link.request(&endpoint::set_enabled("auto_clear_message_box", false), None);
+    // An endpoint the core answers at once does so before the call returns.
+    let stopped = link.request(&endpoint::run("stop_voice"), None);
+    assert!(!link.is_pending(stopped));
+
+    assert_eq!(run.reply(read).outcome, Ok(json!("ja")));
+
+    let error = run.reply(refused).outcome.expect_err("a size that is no number is refused");
+    assert_eq!(error.status(), Some(400));
+    assert_eq!(error.error_code(), Some(UiErrorCode::GeneralException.as_str()));
+    let CoreError::Refused { message, result, .. } = &error else {
+        panic!("not a refusal: {error:?}");
+    };
+    assert_eq!(message.as_deref(), Some("UI scaling must be a number"));
+    assert_eq!(result["error_code"], UiErrorCode::GeneralException.as_str());
+
+    let missing = run.reply(unknown);
+    assert_eq!(missing.endpoint, "/get/data/no_such_setting");
+    let error = missing.outcome.expect_err("an endpoint the core does not have");
+    assert_eq!((error.status(), error.error_code()), (Some(404), None));
+    assert_eq!(error.to_string(), "Invalid endpoint");
+
+    assert_eq!(run.reply(switched).outcome, Ok(json!(false)));
+    assert!(!link.with_slices(|slices| slices.quick_chat.clear_on_send));
+    assert!(run.reply(stopped).outcome.is_ok());
+
+    // Each answer is given once.
+    for id in [read, refused, unknown, switched, stopped] {
+        assert!(!link.is_pending(id));
+        assert_eq!(link.take_reply(id), None);
+    }
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn the_answer_to_an_earlier_choice_does_not_come_after_a_later_one() {
+    let run = Run::start(json!({ "UI_SCALING": 100 }));
+    run.ready();
+    let link = &run.link;
+    let mut watch = Watch::new();
+    watch.poll(link);
+    let mut scaling = RequestSlot::new();
+    assert!(!scaling.is_pending());
+
+    // The user drags a control: each step is sent, and only the last one is waited for.
+    let steps = [110, 120, 130, 140, 150];
+    let sent: Vec<_> = steps
+        .iter()
+        .map(|percent| scaling.send(link, &endpoint::set_data("ui_scaling"), Some(&json!(percent))))
+        .collect();
+    assert!(scaling.is_pending());
+    let mut reply = None;
+    eventually(
+        "the last choice is answered",
+        || {
+            reply = scaling.poll(link);
+            reply.is_some()
+        },
+        || format!("lines: {:?}", run.endpoints()),
+    );
+    let reply = reply.expect("answered");
+    assert_eq!(reply.id, *sent.last().unwrap());
+    assert_eq!(reply.outcome, Ok(json!(150)));
+    assert!(!scaling.is_pending());
+    assert_eq!(scaling.poll(link), None);
+
+    // The core answered the steps in the order they were sent, so the earlier answers have all
+    // passed: none of them is kept, and none can arrive later.
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    for earlier in &sent[..sent.len() - 1] {
+        assert!(!link.is_pending(*earlier));
+        assert_eq!(link.take_reply(*earlier), None);
+    }
+    assert_eq!(run.endpoints().iter().filter(|endpoint| *endpoint == "/set/data/ui_scaling").count(), steps.len());
+    // The state is the last choice, at the generation of its answer or later.
+    assert_eq!(link.slices().appearance.ui_scaling, 150);
+    assert!(link.generation() >= reply.generation);
+    assert!(watch.poll(link).contains(Changed::APPEARANCE));
+    assert!(link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the end
+
+#[test]
+fn the_runs_end_answers_every_request_and_leaves_nothing_waiting() {
+    let run = Run::start(json!({}));
+    run.ready();
+    let link = &run.link;
+    let woken = run.wakes();
+
+    // Sent right before the end: each is answered by the core or by the end, never left.
+    let sent: Vec<_> = (0..40)
+        .map(|_| link.request(&endpoint::get_data("ui_language"), None))
+        .collect();
+    let began = Instant::now();
+    assert!(link.shutdown(TIMEOUT), "the core did not stop in time");
+    assert!(began.elapsed() < TIMEOUT);
+    eventually("the link hears the end", || link.exit_code().is_some(), String::new);
+    assert_eq!(link.exit_code(), Some(-1));
+    assert!(!link.is_ready(), "a run that ended is not ready");
+    assert!(run.wakes() > woken, "the end wakes the screen");
+
+    for id in sent {
+        assert!(!link.is_pending(id));
+        let reply = link.take_reply(id).expect("answered, by the core or by the end");
+        match reply.outcome {
+            Ok(value) => assert_eq!(value, json!("en")),
+            Err(error) => assert_eq!(error, CoreError::RunEnded { exit_code: -1 }),
+        }
+    }
+
+    // After the end a request is answered at once, and a slot does not stay pending.
+    let woken = run.wakes();
+    let late = link.request(&endpoint::set_data("ui_scaling"), Some(&json!(150)));
+    assert!(!link.is_pending(late));
+    assert_eq!(link.take_reply(late).map(|reply| reply.outcome), Some(Err(CoreError::RunEnded { exit_code: -1 })));
+    assert!(run.wakes() > woken);
+    let mut slot = RequestSlot::new();
+    slot.send(link, &endpoint::run("stop_voice"), None);
+    assert!(slot.poll(link).is_some_and(|reply| reply.outcome.is_err()));
+    assert!(!slot.is_pending());
+    // Stopping again does not wait.
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn a_run_stopped_during_its_start_up_still_answers_what_was_sent() {
+    let run = Run::start(json!({}));
+    let link = &run.link;
+    let sent = [
+        link.request(&endpoint::get_data("ui_language"), None),
+        link.request(&endpoint::set_enabled("translation", true), None),
+    ];
+    link.shutdown(TIMEOUT);
+    eventually("the link hears the end", || link.exit_code().is_some(), String::new);
+    for id in sent {
+        assert!(link.take_reply(id).is_some(), "{id} was left without an answer");
+    }
+}
+
+// ------------------------------------------------------------------------- with the voice pipeline
+
+#[test]
+fn the_voice_pipeline_and_the_screens_share_one_link() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    save(dir.path(), json!({ "UI_LANGUAGE": "ja" }));
+    let realtime = start_realtime_controller(
+        environment(dir.path()),
+        true,
+        Some(services()),
+        Err(OverlayError::Unsupported("headless test")),
+    );
+    let app = SettingsApp::new(realtime.config(), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let link = Arc::clone(app.core_link().expect("the controller's link is attached with it"));
+    assert!(Arc::ptr_eq(&link, realtime.link()));
+    assert!(realtime.wait_ready(Duration::from_secs(60)));
+    eventually("both hear that the core is ready", || link.is_ready() && realtime.snapshot().ready, || {
+        format!("{:?}", realtime.snapshot())
+    });
+    assert_eq!(realtime.snapshot().phase, RealtimePhase::Idle);
+
+    // The controller's own requests and a screen's go out side by side, and each hears its own.
+    let mut language = RequestSlot::new();
+    language.send(&link, &endpoint::get_data("ui_language"), None);
+    realtime.set_send_to_chatbox(true);
+    realtime.stop_mic_pipeline();
+    let mut reply = None;
+    eventually(
+        "the screen's request is answered",
+        || {
+            reply = reply.take().or_else(|| language.poll(&link));
+            reply.is_some() && realtime.snapshot().phase == RealtimePhase::Stopped && realtime.snapshot().send_to_chatbox
+        },
+        || format!("{:?}", realtime.snapshot()),
+    );
+    assert_eq!(reply.expect("answered").outcome, Ok(json!("ja")));
+    assert!(!realtime.snapshot().mic_active);
+
+    // The controller's end is the link's end.
+    let pending = link.request(&endpoint::get_data("ui_scaling"), None);
+    realtime.shutdown();
+    eventually("the link hears the end", || link.exit_code().is_some(), String::new);
+    assert!(link.take_reply(pending).is_some());
+    assert_eq!(realtime.snapshot().backend_exit_code, link.exit_code());
+}
