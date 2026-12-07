@@ -320,8 +320,11 @@ fn a_setting_written_reaches_a_screen_as_a_numbered_change_of_its_slice() {
 
 #[test]
 fn a_watch_taken_to_another_link_reads_everything_there_once() {
-    let first = Run::start(json!({ "UI_LANGUAGE": "ja" }));
-    let second = Run::start(json!({ "UI_LANGUAGE": "en" }));
+    // With the check for updates on, its answer (`/run/software_update_info`) comes from a thread
+    // of its own, whenever it is done: a change of the settings that `ready` does not wait for.
+    // With the check off, the start-up says "no update" itself, before it ends.
+    let first = Run::start(json!({ "UI_LANGUAGE": "ja", "CHECK_SOFTWARE_UPDATES": false }));
+    let second = Run::start(json!({ "UI_LANGUAGE": "en", "CHECK_SOFTWARE_UPDATES": false }));
     first.ready();
     second.ready();
     // The first link is ahead of the second in its numbers: every answer is a generation.
