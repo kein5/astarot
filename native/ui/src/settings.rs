@@ -186,6 +186,10 @@ pub struct SettingsApp {
     realtime_caption_overlay: bool,
 }
 
+/// What the core lists and names as the chosen microphone when there is none (`NO_DEVICE` in
+/// `astarot-audio-routing`; the default of `SELECTED_MIC_DEVICE`).
+const NO_MIC_DEVICE: &str = "NoDevice";
+
 /// What a field that saves by itself asks for in a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldRequest {
@@ -425,11 +429,13 @@ impl SettingsApp {
         let mut options: Vec<(String, String)> = Vec::with_capacity(snap.mic_options.len() + 1);
         for opt in &snap.mic_options {
             let key = if opt.id.is_empty() { opt.label.clone() } else { opt.id.clone() };
-            if !key.is_empty() && !options.iter().any(|(known, _)| known == &key) {
+            if !key.is_empty() && key != NO_MIC_DEVICE && !options.iter().any(|(known, _)| known == &key) {
                 options.push((key, opt.label.clone()));
             }
         }
         let active = if snap.selected_mic_id.is_empty() { snap.selected_mic_name.clone() } else { snap.selected_mic_id.clone() };
+        // The core's word for "no microphone" is no microphone to offer or to show.
+        let active = if active == NO_MIC_DEVICE { String::new() } else { active };
         if !active.is_empty() && !options.iter().any(|(key, _)| key == &active) {
             let label = if snap.selected_mic_name.is_empty() { active.clone() } else { snap.selected_mic_name.clone() };
             options.push((active.clone(), label));
@@ -2175,7 +2181,13 @@ mod tests {
         assert!(other.realtime_mic_options.contains(&("mic:z".to_string(), "Mic Z".to_string())));
         assert_eq!(other.selected_mic, "mic:z");
         // With no microphone at all the select still has an entry to show.
-        let none = RealtimeSnapshot { selected_mic_id: String::new(), selected_mic_name: String::new(), mic_options: Vec::new(), ..gone };
+        // As the core says it: one entry and a chosen name that both mean "no device".
+        let none = RealtimeSnapshot {
+            selected_mic_id: String::new(),
+            selected_mic_name: "NoDevice".to_string(),
+            mic_options: vec![MicDeviceOption { id: String::new(), label: "NoDevice".to_string() }],
+            ..gone
+        };
         other.sync_realtime_fields(&none);
         assert_eq!(other.realtime_mic_options, [(String::new(), "マイクが見つかりません".to_string())]);
     }
