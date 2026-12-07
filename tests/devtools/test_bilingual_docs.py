@@ -296,6 +296,10 @@ class FixtureTests(unittest.TestCase):
         self.assertEqual(self.findings(), [])
         self.write("docs/guide.md", GOOD.replace("Intro.", "Marker `<!--` here.\nSee [start](#1-始める)."))
         self.assertFinds("docs/guide.md:6: the English version links to the Japanese heading '#1-始める'")
+        self.write("docs/guide.md", GOOD.replace("Intro.", "Literal \\` <!-- `\n[start](#1-始める)\n-->"))
+        self.assertEqual(self.findings(), [])
+        self.write("docs/guide.md", GOOD.replace("Intro.", "Literal \\\\`<!--`\n[start](#1-始める)"))
+        self.assertFinds("docs/guide.md:6: the English version links to the Japanese heading '#1-始める'")
 
     def test_section_link_exempt_skips_accepted_adr_body(self):
         self.write("docs/adr/adr-013-secret-store.md", GOOD.replace("Intro.", "See [start](#1-始める)."))

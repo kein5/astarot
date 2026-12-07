@@ -114,7 +114,6 @@ LINK_TARGET = re.compile(r"\]\(([^)\s]+)\)")
 MARKDOWN_LINK = re.compile(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)\)")
 SECTION_NUMBER = re.compile(r"^(\d+(?:\.\d+)*\.?|[A-Z]\.|[A-Z]+-\d+)(?=\s)")
 CODE_SPAN = re.compile(r"`([^`]+)`")
-INLINE_CODE = re.compile(r"(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)")
 KANA = re.compile(r"[\u3040-\u30ff]")  # hiragana and katakana
 
 
@@ -265,6 +264,60 @@ def split_japanese(path: str, hs: list[Heading]) -> tuple[Heading | None, int]:
     return (titles[0] if titles else None), 0
 
 
+def scrub_line(raw: str, comment: bool) -> tuple[str, bool]:
+    """Strip HTML comments, backslash-escaped punctuation and CommonMark code spans in order."""
+    n = len(raw)
+    i = 0
+    if comment:
+        close = raw.find("-->")
+        if close < 0:
+            return "", True
+        i = close + 3
+        comment = False
+    out: list[str] = []
+    while i < n:
+        ch = raw[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = raw[i + 1]
+            out.append("_" if nxt in "\\`[]()!<>" else raw[i:i + 2])
+            i += 2
+            continue
+        if raw.startswith("<!--", i):
+            close = raw.find("-->", i + 2)
+            if close < 0:
+                return "".join(out), True
+            i = close + 3
+            continue
+        if ch == "`":
+            j = i
+            while j < n and raw[j] == "`":
+                j += 1
+            run_len = j - i
+            k = j
+            closed_end = -1
+            while k < n:
+                if raw[k] == "`":
+                    m = k
+                    while m < n and raw[m] == "`":
+                        m += 1
+                    if m - k == run_len:
+                        closed_end = m
+                        break
+                    k = m
+                else:
+                    k += 1
+            if closed_end >= 0:
+                out.append("code")
+                i = closed_end
+            else:
+                out.append("_")
+                i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out), False
+
+
 def links(lines: list[str], start: int = 0, end: int | None = None) -> list[Link]:
     """Markdown links outside code fences, inline code and HTML comments in lines[start:end]."""
     found: list[Link] = []
@@ -278,35 +331,14 @@ def links(lines: list[str], start: int = 0, end: int | None = None) -> list[Link
             if stripped.startswith(fence) and not stripped.strip(fence[0]):
                 fence = ""
             continue
-        if comment:
-            if "-->" not in raw:
+        if not comment:
+            match = FENCE.match(raw)
+            if match:
+                fence = match.group(1)
                 continue
-            raw = raw.split("-->", 1)[1]
-            comment = False
-        match = FENCE.match(raw)
-        if match:
-            fence = match.group(1)
+        scrubbed, comment = scrub_line(raw, comment)
+        if not scrubbed:
             continue
-        parts: list[str] = []
-        while raw:
-            code_match = INLINE_CODE.search(raw)
-            comment_pos = raw.find("<!--")
-            if code_match and (comment_pos < 0 or code_match.start() < comment_pos):
-                parts.append(raw[:code_match.start()])
-                parts.append("code")
-                raw = raw[code_match.end():]
-            elif comment_pos >= 0:
-                parts.append(raw[:comment_pos])
-                after = raw[comment_pos + 4:]
-                if "-->" in after:
-                    raw = after.split("-->", 1)[1]
-                else:
-                    comment = True
-                    break
-            else:
-                parts.append(raw)
-                break
-        scrubbed = "".join(parts)
         matches = MARKDOWN_LINK.findall(scrubbed)
         if matches:
             all_targets = tuple(target for _, target in matches)
