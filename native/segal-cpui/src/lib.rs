@@ -45,6 +45,7 @@ pub use tokens::{
     UI_SCALING_MAX, UI_SCALING_MIN, contrast_ratio,
 };
 pub use widgets::{
-    ConfirmDialog, SIDEBAR_WIDTH_BASE, ToastPlacement, ToastTone, combobox, confirm_dialog, dialog, focus_when_shown,
-    place_toasts, progress, sidebar, sidebar_group, sidebar_item, sidebar_width, tab_panel, tabs, toast,
+    ConfirmDialog, SIDEBAR_COMPACT_WIDTH_BASE, SIDEBAR_WIDTH_BASE, SidebarEntry, ToastPlacement, ToastTone, combobox,
+    confirm_dialog, dialog, focus_when_shown, fold, place_toasts, progress, sidebar, sidebar_action,
+    sidebar_compact_width, sidebar_entry, sidebar_group, sidebar_group_rule, sidebar_item, sidebar_width, tab_panel, tabs, toast,
 };
