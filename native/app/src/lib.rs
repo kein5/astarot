@@ -6,6 +6,7 @@
 
 pub mod single_instance;
 pub mod window_chrome;
+pub mod window_geometry;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

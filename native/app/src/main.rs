@@ -9,6 +9,7 @@ use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
+use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
     MAIN_WINDOW_TITLE, build_environment, build_window_options, resolve_folders,
     resolve_font_strategy, start_realtime_controller,
@@ -52,6 +53,8 @@ fn main() -> Result<(), cpui::Error> {
     let version = env!("CARGO_PKG_VERSION");
     let use_memory_secrets = std::env::var("ASTAROT_CPUI_MEMORY_SECRETS").as_deref() == Ok("1");
 
+    // Before the core opens the settings: it may save them again as soon as it starts.
+    let opening = startup_opening(&folders.state_dir);
     let font_strategy = resolve_font_strategy(&folders);
     let realtime = start_realtime_controller(
         build_environment(&folders, version),
@@ -63,10 +66,11 @@ fn main() -> Result<(), cpui::Error> {
     let config = realtime.config();
     let mut platform = Platform::detect(version);
     if CUSTOM_TITLE_BAR {
-        platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE);
+        platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE, opening.map(|at| at.rect()));
     }
 
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
+    let options = open_at(options, opening);
     let mut app = SettingsApp::new(config, platform, font_config).with_realtime(Arc::clone(&realtime));
     if CUSTOM_TITLE_BAR {
         app = app.with_custom_title_bar(MAIN_WINDOW_TITLE);

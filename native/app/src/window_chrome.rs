@@ -21,6 +21,9 @@
 //!   tray's "open".
 //! - **One way to close.** The close button posts `WM_CLOSE`, as Alt+F4 and the system menu do,
 //!   so `App::close_requested` decides for all of them.
+//! - **The window's place.** The window is put where it was saved, to the pixel, when it is
+//!   found, and each later move or resize is reported through [`WindowChrome::sync`] so the
+//!   app can save it (`crate::window_geometry`).
 //!
 //! Everything is in [`win32`], behind [`astarot_platform::WindowChrome`]. Other systems keep the
 //! system's decorations and get [`NoopWindowChrome`](astarot_platform::NoopWindowChrome).
@@ -34,21 +37,25 @@
 
 use std::sync::Arc;
 
-use astarot_platform::WindowChrome;
+use astarot_platform::{WindowChrome, WindowRect};
 
 /// Whether ASTAROT draws its own title bar here. Windows only: Linux keeps the system's.
 pub const CUSTOM_TITLE_BAR: bool = cfg!(windows);
 
 /// The chrome of the main window, found by its `title` among the windows of the UI thread the
-/// first time [`WindowChrome::sync`] runs.
-pub fn main_window_chrome(title: &str) -> Arc<dyn WindowChrome> {
+/// first time [`WindowChrome::sync`] runs. The window is then put at `opening`, if one is given.
+pub fn main_window_chrome(title: &str, opening: Option<WindowRect>) -> Arc<dyn WindowChrome> {
     #[cfg(windows)]
     {
-        Arc::new(win32::Win32Chrome::for_title(title))
+        let chrome = win32::Win32Chrome::for_title(title);
+        Arc::new(match opening {
+            Some(rect) => chrome.opening_at(rect),
+            None => chrome,
+        })
     }
     #[cfg(not(windows))]
     {
-        let _ = title;
+        let _ = (title, opening);
         Arc::new(astarot_platform::NoopWindowChrome)
     }
 }
@@ -233,7 +240,7 @@ pub(crate) mod hit {
 pub mod win32 {
     use std::sync::{Arc, Mutex, MutexGuard};
 
-    use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, WindowChrome};
+    use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, WindowChrome, WindowRect};
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Dwm::{
         DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
@@ -246,7 +253,8 @@ pub mod win32 {
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DefWindowProcW, EnableMenuItem, EnumThreadWindows, GetClientRect, GetSystemMenu,
+        DefWindowProcW, EnableMenuItem, EnumThreadWindows, GetClientRect, GetSystemMenu, GetWindowRect, SWP_NOACTIVATE,
+        SWP_NOZORDER, SetWindowPos, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_WINDOWPOSCHANGED,
         GetWindowTextLengthW, GetWindowTextW, HTCAPTION, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsIconic,
         IsZoomed, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, PostMessageW, RegisterWindowMessageW, SC_CLOSE, SC_MAXIMIZE,
         SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SIZE_MINIMIZED, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow,
@@ -281,6 +289,15 @@ pub mod win32 {
         pressed: Option<ChromeButton>,
         clicked: Vec<ChromeButton>,
         waker: Option<ChromeWaker>,
+        /// Where to put the window when it is found.
+        opening: Option<WindowRect>,
+        /// Whether the user is dragging the window or one of its edges: its place is read once,
+        /// when the drag ends.
+        sizing: bool,
+        /// The window's rectangle as last read, minimized states left out.
+        rect: Option<WindowRect>,
+        /// The rectangle to report at the next `sync`: the window moved or was resized.
+        moved_to: Option<WindowRect>,
     }
 
     struct Shared {
@@ -333,6 +350,13 @@ pub mod win32 {
             }
         }
 
+        /// Puts the window at `rect` when it is found: its outer rectangle in physical pixels.
+        #[must_use]
+        pub fn opening_at(self, rect: WindowRect) -> Self {
+            self.shared.state().opening = Some(rect);
+            self
+        }
+
         /// Subclasses `hwnd`, which must belong to the calling thread. Returns whether it did.
         ///
         /// # Safety
@@ -342,6 +366,26 @@ pub mod win32 {
             if self.shared.hwnd().is_some() {
                 return false;
             }
+            // Before the subclass sees the window's messages: opening at the saved place is no
+            // move to report. CPUI was asked for the same place in its own logical pixels,
+            // which lands beside it where monitors differ in scale.
+            let opening = self.shared.state().opening.take();
+            if let Some(rect) = opening
+                && window_rect(hwnd) != Some(rect)
+            {
+                unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        std::ptr::null_mut(),
+                        rect.x,
+                        rect.y,
+                        rect.width as i32,
+                        rect.height as i32,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
+            }
+            let rect = window_rect(hwnd);
             // The window keeps one reference, given back in `WM_NCDESTROY`.
             let reference = Arc::into_raw(Arc::clone(&self.shared));
             let installed =
@@ -362,7 +406,7 @@ pub mod win32 {
                 )
             } >= 0;
             let mut state = self.shared.state();
-            (state.hwnd, state.rounded) = (hwnd as isize, rounded);
+            (state.hwnd, state.rounded, state.rect) = (hwnd as isize, rounded, rect);
             true
         }
 
@@ -444,6 +488,7 @@ pub mod win32 {
                 hovered: state.hovered,
                 pressed: state.pressed,
                 clicked: std::mem::take(&mut state.clicked),
+                moved_to: state.moved_to.take(),
             }
         }
 
@@ -510,6 +555,38 @@ pub mod win32 {
             Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, IsWindowArranged>(address))
         });
         function.is_some_and(|is_arranged| unsafe { is_arranged(hwnd) } != 0)
+    }
+
+    /// The window's outer rectangle in physical pixels, or `None` while it is minimized (Windows
+    /// then keeps it far off the screen) or cannot be read.
+    fn window_rect(hwnd: HWND) -> Option<WindowRect> {
+        let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        unsafe {
+            if IsIconic(hwnd) != 0 || GetWindowRect(hwnd, &mut rect) == 0 {
+                return None;
+            }
+        }
+        let (width, height) = (rect.right - rect.left, rect.bottom - rect.top);
+        (width > 0 && height > 0).then_some(WindowRect { x: rect.left, y: rect.top, width: width as u32, height: height as u32 })
+    }
+
+    /// Reads where the window is and, if that is new, keeps it for the next `sync` and asks for
+    /// a frame.
+    fn note_place(shared: &Shared, hwnd: HWND) {
+        let Some(rect) = window_rect(hwnd) else {
+            return;
+        };
+        let waker = {
+            let mut state = shared.state();
+            if state.rect == Some(rect) {
+                return;
+            }
+            (state.rect, state.moved_to) = (Some(rect), Some(rect));
+            state.waker.clone()
+        };
+        if let Some(wake) = waker {
+            wake();
+        }
     }
 
     /// The message that asks the window to show itself, registered once with Windows. `None`
@@ -621,7 +698,8 @@ pub mod win32 {
     ///   into the system menu, where winit would report a Space key.
     ///
     /// Only watches, and passes on: `WM_NCMOUSELEAVE`, `WM_MOUSEMOVE`, `WM_SIZE`,
-    /// `WM_SHOWWINDOW`, `WM_NCDESTROY`.
+    /// `WM_SHOWWINDOW`, `WM_ENTERSIZEMOVE`, `WM_EXITSIZEMOVE`, `WM_WINDOWPOSCHANGED`,
+    /// `WM_NCDESTROY`.
     ///
     /// # Safety
     ///
@@ -684,6 +762,21 @@ pub mod win32 {
             }
             WM_SHOWWINDOW if wparam == 0 => {
                 shared.update(|state| (state.hovered, state.pressed) = (None, None));
+            }
+            // A drag of the window or an edge is one move: its end is what counts.
+            WM_ENTERSIZEMOVE => shared.state().sizing = true,
+            WM_EXITSIZEMOVE => {
+                shared.state().sizing = false;
+                note_place(shared, hwnd);
+            }
+            // Every other way a window moves: maximize and restore, a snap from the keyboard,
+            // a program. Read after winit has seen the message.
+            WM_WINDOWPOSCHANGED => {
+                let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+                if !shared.state().sizing {
+                    note_place(shared, hwnd);
+                }
+                return result;
             }
             WM_NCLBUTTONDOWN | WM_NCLBUTTONDBLCLK => {
                 if let Some(button) = button_of(wparam) {

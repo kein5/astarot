@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
 use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
-use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform};
+use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect};
 use cpui::{Align, App, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
     FontConfig, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
@@ -18,7 +18,7 @@ use segal_cpui::{
     UI_SCALING_MIN, section_header, setting_group, setting_row_with_focus, status_readout,
     window_border_color, window_frame,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::bench::BenchHooks;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
@@ -686,6 +686,17 @@ impl SettingsApp {
         self.status_message = msg;
     }
 
+    /// Saves where the main window is (`MAIN_WINDOW_GEOMETRY`) as the Tauri app does: its outer
+    /// rectangle in physical pixels, so either app opens the window where the other left it.
+    /// Nothing is said when it works: the user moved a window, and did not change a setting.
+    fn save_window_place(&mut self, rect: WindowRect) {
+        let place = json!({ "x_pos": rect.x, "y_pos": rect.y, "width": rect.width, "height": rect.height });
+        match self.config.write(keys::MAIN_WINDOW_GEOMETRY, place) {
+            Ok(_) => self.refresh_config_rows(),
+            Err(_) => self.record_write_err(keys::MAIN_WINDOW_GEOMETRY.name(), "ウィンドウの位置と大きさを保存できませんでした"),
+        }
+    }
+
     fn commit_llm_instructions(&mut self) {
         if self.llm_instructions == self.persisted_llm_instructions {
             return;
@@ -917,6 +928,9 @@ impl App for SettingsApp {
         // The title bar and the window's border are not room for the settings.
         let mut title_bar = self.title_bar.take();
         let chrome_input = title_bar.as_mut().map(|host| self.sync_window_chrome(ui, host, &theme));
+        if let Some(rect) = chrome_input.as_ref().and_then(|input| input.moved_to) {
+            self.save_window_place(rect);
+        }
         let chrome_height = title_bar.as_ref().map_or(0.0, |_| {
             let metrics = TitleBarMetrics::new(&theme, win_w, ui.window_maximized(), ui.scale_factor());
             metrics.content_top() + 2.0 * metrics.frame_inset

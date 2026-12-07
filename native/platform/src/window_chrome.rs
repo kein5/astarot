@@ -32,6 +32,15 @@ pub struct ChromeMetrics {
     pub frame_color: u32,
 }
 
+/// A window's outer rectangle on the screen, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// What the pointer does on the window buttons, as the OS reports it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChromeInput {
@@ -44,6 +53,9 @@ pub struct ChromeInput {
     pub pressed: Option<ChromeButton>,
     /// Buttons clicked since the last call, oldest first.
     pub clicked: Vec<ChromeButton>,
+    /// Where the window is now, when it was moved or resized since the last call. Not reported
+    /// while the window is minimized, nor for the place it was opened at.
+    pub moved_to: Option<WindowRect>,
 }
 
 /// Asks for a frame from any thread, when what [`WindowChrome::sync`] returns has changed.
