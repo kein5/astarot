@@ -971,9 +971,13 @@ mod tests {
         assert!(normalize_endpoint(&endpoint(&"a".repeat(512)), "mic").is_ok());
         let long = "a".repeat(513);
         let mut refused = vec!["", "a\0b", &long, "astarot.managed.tts", "astarot.source-bridge.mic", "astarot.asr.capture.mic"];
-        // The names of 0.6.0 and earlier, while they are read (ADR-014, 2.11).
+        // The names of 0.6.0 and earlier were refused only while READS_LEGACY_NAMES was on (ADR-014, 2.11).
         if astarot_app_identity::audio_route::READS_LEGACY_NAMES {
             refused.extend(["vrct.managed.tts", "vrct.source-bridge.mic", "vrct.asr.capture.mic"]);
+        } else {
+            for legacy in ["vrct.managed.tts", "vrct.source-bridge.mic", "vrct.asr.capture.mic"] {
+                assert!(normalize_endpoint(&endpoint(legacy), "mic").is_ok(), "{legacy}");
+            }
         }
         for name in refused {
             assert_eq!(normalize_endpoint(&endpoint(name), "mic"), Err(Invalid::CaptureEndpoint), "{}", name.len());

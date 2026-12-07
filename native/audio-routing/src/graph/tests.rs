@@ -51,6 +51,14 @@ fn selection_rejects_unsafe_or_ambiguous_source() {
         }
         assert!(select_source(&data, &name).is_err(), "{fault}");
     }
+    if !audio_route::READS_LEGACY_NAMES {
+        let mut legacy_named = graph();
+        legacy_named[1]["info"]["props"]["node.name"] = json!("vrct.managed.source");
+        assert!(select_source(&legacy_named, "vrct.managed.source").is_ok());
+        let mut legacy_marked = graph();
+        legacy_marked[1]["info"]["props"]["vrct.source.bridge"] = json!("v1");
+        assert!(select_source(&legacy_marked, "external.source").is_ok());
+    }
 }
 
 #[test]

@@ -13,9 +13,9 @@
 //! wrote, and systemd loads that very file without drop-ins. Any other unit under an old name is
 //! the user's. It stays, and while the new route is missing it is reported as
 //! `managed_setup_conflict`, because a new route beside it would be a second virtual microphone.
-//! While the old names are read ([`audio_route::READS_LEGACY_NAMES`]), old nodes that are not the
-//! core's are reported the same way, and a hand-placed configuration under either name stops the
-//! automatic setup.
+//! Through 0.7.x and 0.8.x, while [`audio_route::READS_LEGACY_NAMES`] was on, old nodes that were
+//! not the core's were reported the same way, and a hand-placed configuration under either name
+//! stopped the automatic setup; from 0.9.0 only the ASTAROT names are read.
 //!
 //! What to do is decided by [`look`] (before the lock, from files and the graph) and [`decide`]
 //! (under the lock, from a [`Survey`] that also asks systemd), so the tests drive every case.
@@ -443,7 +443,7 @@ pub struct ManagedMicrophone {
     snapshot: Snapshot,
     pub env: ProcessEnv,
     pub timeout: Duration,
-    /// Whether the old names are read ([`audio_route::READS_LEGACY_NAMES`]; tests turn it off).
+    /// Whether the old names are read ([`audio_route::READS_LEGACY_NAMES`], off from 0.9.0; tests set both).
     pub reads_legacy: bool,
     /// Whether the units of the old route are retired ([`audio_route::RETIRES_LEGACY_UNITS`]).
     pub retires_legacy: bool,
