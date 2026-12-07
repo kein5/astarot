@@ -412,9 +412,9 @@ struct Group<'a> {
     texts: BTreeMap<String, &'a Message>,
 }
 
-/// The Rust source of the key constants: a module for each group of keys (`keys::studio`), a
-/// constant for each message (`keys::studio::MINIMIZE`), and `ALL`, every key sorted by its
-/// i18next key for the lookup by name.
+/// The Rust source of the key constants: a module for each group of keys (`keys::studio`) and a
+/// constant for each message (`keys::studio::MINIMIZE`). Nothing else is in it, so no key can
+/// meet a name the crate needs ([`rust_index`] is a file of its own for that reason).
 pub fn rust_keys(messages: &[Message]) -> Result<String, String> {
     let mut root = Group::default();
     for message in messages {
@@ -434,15 +434,23 @@ pub fn rust_keys(messages: &[Message]) -> Result<String, String> {
     let mut out =
         "// Generated from locales/en.yml by native/i18n/build.rs. Do not edit.\n".to_owned();
     write_group(&mut out, &root, 0);
+    Ok(out)
+}
+
+/// The Rust source of `INDEX`: every key, sorted by its i18next key for the lookup by name. The
+/// crate includes it outside the module of the constants, where a key named `index` or `all`
+/// cannot redefine it.
+pub fn rust_index(messages: &[Message]) -> String {
     let mut sorted: Vec<&Message> = messages.iter().collect();
     sorted.sort_by(|a, b| a.key.as_bytes().cmp(b.key.as_bytes()));
-    out.push_str("\n/// Every key, sorted by its i18next key.\n");
-    let _ = writeln!(out, "pub static ALL: [crate::Key; {}] = [", sorted.len());
+    let mut out =
+        "// Generated from locales/en.yml by native/i18n/build.rs. Do not edit.\n".to_owned();
+    let _ = writeln!(out, "static INDEX: [crate::Key; {}] = [", sorted.len());
     for message in sorted {
         let _ = writeln!(out, "    {},", constructor(message));
     }
     out.push_str("];\n");
-    Ok(out)
+    out
 }
 
 fn constructor(message: &Message) -> String {

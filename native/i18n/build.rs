@@ -43,6 +43,10 @@ fn generate() -> Result<(), String> {
     write(
         &out_dir.join("keys.rs"),
         &convert::rust_keys(&catalog.messages)?,
+    )?;
+    write(
+        &out_dir.join("index.rs"),
+        &convert::rust_index(&catalog.messages),
     )
 }
 

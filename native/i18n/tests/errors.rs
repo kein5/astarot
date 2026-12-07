@@ -11,7 +11,7 @@ use astarot_i18n::{Key, keys, testing};
 /// The keys directly under `list`, without the list's name.
 fn codes_of(list: &str) -> Vec<&'static str> {
     let prefix = format!("{list}.");
-    keys::ALL
+    Key::all()
         .iter()
         .filter_map(|key| key.name().strip_prefix(&prefix))
         .filter(|rest| !rest.contains('.'))

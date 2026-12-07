@@ -9,7 +9,7 @@ use cpui::i18n::{Message, Translations};
 #[path = "../codegen/convert.rs"]
 mod convert;
 
-use convert::{Catalog, Locale, convert, fluent_id, read_locale, rust_keys};
+use convert::{Catalog, Locale, convert, fluent_id, read_locale, rust_index, rust_keys};
 
 /// cpui's translations are one for the process; the tests that install some take turns.
 static TURN: Mutex<()> = Mutex::new(());
@@ -336,11 +336,15 @@ fn the_constants_follow_the_groups_of_the_keys() {
         "    pub const ASR_ERROR: crate::Key",
         "    pub const ASR_ERROR_MIC: crate::Key",
         "    pub const FILES: crate::Key = crate::Key::new(\"errors-files\", \"errors.files\", &[\"count\"]);",
-        "pub static ALL: [crate::Key; 7] = [",
     ] {
         assert!(source.contains(expected), "{expected}\nis not in\n{source}");
     }
-    // ALL is sorted by key, as the lookup by name needs: upper case before lower case.
+    // The index is sorted by key, as the lookup by name needs: upper case before lower case.
+    let index = rust_index(&catalog(&[("en", en)]).unwrap().messages);
+    assert!(
+        index.contains("static INDEX: [crate::Key; 7] = ["),
+        "{index}"
+    );
     let order: Vec<usize> = [
         "\"errors.ASR_ERROR\"",
         "\"errors.ASR_ERROR_mic\"",
@@ -348,9 +352,29 @@ fn the_constants_follow_the_groups_of_the_keys() {
         "\"page.404.404\"",
     ]
     .iter()
-    .map(|name| source.rfind(name).unwrap())
+    .map(|name| index.find(name).unwrap())
     .collect();
     assert!(order.is_sorted(), "{order:?}");
+
+    // A key at the top may have any name: the constants' file declares nothing but the constants
+    // and their modules, so `all` or `index` meets no name of the crate.
+    let top = catalog(&[(
+        "en",
+        "all: \"All\"\nindex: \"Index\"\nkeys:\n  all: \"All\"\n",
+    )]);
+    let top = rust_keys(&top.unwrap().messages).unwrap();
+    let items: Vec<&str> = top
+        .lines()
+        .filter(|line| !line.starts_with([' ', '/', '#', '}']))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            "pub const ALL: crate::Key = crate::Key::new(\"all\", \"all\", &[]);",
+            "pub const INDEX: crate::Key = crate::Key::new(\"index\", \"index\", &[]);",
+            "pub mod keys {",
+        ]
+    );
 
     let clash = catalog(&[("en", "a:\n  save: \"Save\"\n  SAVE: \"SAVE\"\n")]).unwrap();
     let error = rust_keys(&clash.messages).unwrap_err();
