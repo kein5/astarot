@@ -18,7 +18,10 @@ def test_fork_identity_and_backend_contract():
     # folder, the portals' app id and the desktop file follow it.
     assert conf["identifier"] == "io.github.kein5.astarot"
     assert conf["bundle"]["publisher"] == "kein5"
-    assert "m's software" in conf["bundle"]["copyright"]
+    # A typographic apostrophe: the resource compiler step of the Tauri build writes an ASCII one
+    # as \' and the backslash then shows in the executable's properties.
+    assert "m’s software" in conf["bundle"]["copyright"]
+    assert "'" not in conf["bundle"]["copyright"]
     # The window title is the display name (ADR-011 P1).
     assert conf["app"]["windows"][0]["title"] == "ASTAROT"
     # The backend runs inside the app: no program ships beside it and the UI starts none.

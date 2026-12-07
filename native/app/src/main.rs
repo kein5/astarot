@@ -17,7 +17,7 @@ use astarot_app::{
     resolve_font_strategy, start_realtime_controller,
 };
 use astarot_overlay::default_overlay_backend;
-use astarot_platform::Platform;
+use astarot_platform::{Platform, QueuedDialogs};
 use astarot_ui::SettingsApp;
 
 fn main() -> Result<(), cpui::Error> {
@@ -71,6 +71,8 @@ fn main() -> Result<(), cpui::Error> {
         platform.chrome = main_window_chrome(MAIN_WINDOW_TITLE);
     }
 
+    // The settings window shows the pickers queued here with CPUI's file dialogs.
+    platform.dialogs = Arc::new(QueuedDialogs::new());
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
     let mut app = SettingsApp::new(config, platform, font_config)
         .with_realtime(Arc::clone(&realtime))

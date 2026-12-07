@@ -18,6 +18,9 @@
     "remotion": "4.0.544"
   },
   "overrides": {
+    "@remotion/renderer": {
+      "ws": "8.23.0"
+    },
     "execa": {
       "cross-spawn": "7.1.2"
     }
