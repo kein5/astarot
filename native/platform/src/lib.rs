@@ -24,7 +24,10 @@ pub use dialog::{
 };
 pub use hotkey::{HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
 pub use noop::{NoopDialogs, NoopHotkeys, NoopTray, NoopUpdater, StaticAccessibility};
-pub use tray::{TrayAction, TrayOutcome, TrayService, TrayState};
+pub use tray::{
+    TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayOutcome, TrayService, TrayState, TrayVoice,
+    tray_menu,
+};
 pub use updater::{UpdateChannel, UpdateCheckResult, UpdateService};
 pub use window_chrome::{
     ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, NoopWindowChrome, WindowChrome,

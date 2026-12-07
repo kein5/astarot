@@ -6,6 +6,7 @@
 
 pub mod single_instance;
 pub mod startup_log;
+pub mod tray;
 pub mod window_chrome;
 
 use std::path::{Path, PathBuf};
@@ -29,7 +30,7 @@ use serde_json::{Map, Value};
 /// activation and the window chrome find the window by it, so they all use this constant.
 pub const MAIN_WINDOW_TITLE: &str = "ASTAROT";
 /// Taskbar and Alt+Tab icon. The title bar itself shows no icon.
-const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../docs/brand/astarot/icon-32.png");
+pub(crate) const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../docs/brand/astarot/icon-32.png");
 /// Default window size matching the UI framework PoC prototype (860×640 logical px).
 pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (860.0, 640.0);
 /// Minimum usable window size (covers narrow stacking below 700 logical px).
