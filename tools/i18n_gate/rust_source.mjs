@@ -17,6 +17,7 @@
 //
 // The scanner reads tokens, not a syntax tree: enough to tell strings from comments and to know
 // which call a literal is an argument of.
+import { PLURAL_SUFFIX } from "./locales.mjs";
 import { EXEMPT_COMMENT, EXEMPT_END, EXEMPT_MARK, EXEMPT_START, resolveKey } from "./source.mjs";
 
 // Calls whose text arguments reach the screen or a screen reader: cpui's widgets and builders,
@@ -65,12 +66,75 @@ export const UI_CALLS = new Set([
     "setting_row_with_focus",
     "status_readout",
 ]);
+// Where the text stands among the arguments of those calls, as [how many arguments, which one]
+// pairs: `ui.button(text)` is [1, 0], `ui.switch(&mut on, text)` is [2, 1]. Whatever stands there
+// is shown, also a lower-case word that reads like an id ("start"). In any other place, and in a
+// call that is not listed (`error` and `label`, which other code names its own functions), such a
+// word is taken for a name: the value of an item, the key of a dialog, the field of a Debug output.
+// A literal with more than letters in it ("settings_id", "sign-in", a path, a URL) is a name in
+// every place.
+const ONLY = [[1, 0]];
+const LAST_OF_TWO = [[2, 1]];
+const TEXT_ARGUMENTS = new Map(
+    Object.entries({
+        text: [...ONLY, [4, 2]],
+        heading: ONLY,
+        title: ONLY,
+        set_title: ONLY,
+        bold: ONLY,
+        italic: ONLY,
+        button: ONLY,
+        badge: ONLY,
+        placeholder: ONLY,
+        description: ONLY,
+        aria_label: ONLY,
+        aria_value: ONLY,
+        alt: ONLY,
+        alert: ONLY,
+        confirm: ONLY,
+        cancel: ONLY,
+        empty: ONLY,
+        field: ONLY,
+        menu: ONLY,
+        menu_item: ONLY,
+        menu_label: ONLY,
+        submenu: ONLY,
+        collapsible: ONLY,
+        sidebar_label: ONLY,
+        checkbox: LAST_OF_TWO,
+        switch: LAST_OF_TWO,
+        toggle: LAST_OF_TWO,
+        alert_dialog: LAST_OF_TWO,
+        radio: [[3, 2]],
+        tooltip: [...ONLY, ...LAST_OF_TWO],
+        item: [...ONLY, ...LAST_OF_TWO],
+        toast: [...ONLY, [3, 2]],
+        link: [[2, 0]],
+        tag: [[2, 0]],
+        action: [[2, 0]],
+        section_header: [
+            [4, 2],
+            [4, 3],
+        ],
+        setting_group: [[4, 2]],
+        setting_row: [
+            [5, 2],
+            [5, 3],
+        ],
+        setting_row_with_focus: [
+            [5, 2],
+            [5, 3],
+        ],
+        status_readout: [[4, 3]],
+    }),
+);
 // Calls that pass their argument on to the call around them.
 const WRAPPERS = new Set(["format!", "format_args!", "concat!", "Some", "from"]);
 
 const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 // A literal that only names something (an id, a key, a path, a URL) is not text.
 const IDENTIFIER_LIKE = /^[a-z0-9_.\-:/#?=&%]+$/;
+const WORD = /^[a-z]+$/;
 const KEY_LIKE = /^[a-z][a-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
 // "config.json" is a file name, not the key json in the config namespace.
 const FILE_NAME =
@@ -84,12 +148,16 @@ const isIdentStart = (ch) => /[A-Za-z_]/.test(ch) || ch > "\x7f";
 const isIdentPart = (ch) => /[A-Za-z0-9_]/.test(ch) || ch > "\x7f";
 
 const ESCAPES = { n: "\n", r: "\r", t: "\t", "\\": "\\", 0: "\0", '"': '"', "'": "'" };
+// \u{3042}: up to six hex digits, which may have _ between them.
+const UNICODE_ESCAPE = /\\u\{((?:[0-9A-Fa-f]_*){1,6})\}/y;
 
 // Splits Rust source into the tokens the scan needs: identifiers, punctuation and string
-// literals with their value, plus the comments (for the i18n-exempt marks).
+// literals with their value, plus the comments (for the i18n-exempt marks). `errors` holds what
+// could not be read as Rust, each with its line and column.
 export const tokenize = (code) => {
     const tokens = [];
     const comments = [];
+    const errors = [];
     let i = 0;
     let line = 1;
     let lineStart = 0;
@@ -122,10 +190,21 @@ export const tokenize = (code) => {
                 value += String.fromCharCode(Number.parseInt(code.slice(i + 2, i + 4), 16));
                 advance(4);
             } else if (next === "u") {
-                const end = code.indexOf("}", i);
-                const point = Number.parseInt(code.slice(i + 3, end).replace(/_/g, ""), 16);
-                value += Number.isNaN(point) ? "" : String.fromCodePoint(point);
-                advance(end - i + 1);
+                UNICODE_ESCAPE.lastIndex = i;
+                const found = UNICODE_ESCAPE.exec(code);
+                const point = found ? Number.parseInt(found[1].replace(/_/g, ""), 16) : Number.NaN;
+                if (point <= 0x10ffff) {
+                    value += String.fromCodePoint(point);
+                    advance(found[0].length);
+                } else {
+                    // A file being edited may have no "}" at all, and the "}" of something else
+                    // does not close the escape. It is reported, and the scan goes on after "\u".
+                    errors.push({
+                        ...position(),
+                        message: '\\u{ is not a Unicode escape: it needs 1 to 6 hex digits and a "}"',
+                    });
+                    advance(2);
+                }
             } else {
                 value += ESCAPES[next] ?? next;
                 advance(2);
@@ -223,7 +302,7 @@ export const tokenize = (code) => {
             advance();
         }
     }
-    return { tokens, comments };
+    return { tokens, comments, errors };
 };
 
 const OPEN = { "(": ")", "[": "]", "{": "}" };
@@ -317,10 +396,29 @@ const hasValue = (tokens, at) => {
     return isIdent(tokens[i], "const") && !(tokens[i + 1]?.type === "ident" && FN_QUALIFIERS.has(tokens[i + 1].value));
 };
 
+// Whether a "=>" comes after tokens[at] before the part of a list it stands in ends: the "}" at
+// tokens[at] then closes a struct pattern of a match arm (Kind::Named { .. } => ...), and the
+// arm's value is still to come.
+const isBeforeArrow = (tokens, at) => {
+    let depth = 0;
+    for (let i = at + 1; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (token.type !== "punct") continue;
+        if (OPEN[token.value]) depth++;
+        else if (CLOSE.has(token.value)) {
+            if (--depth < 0) return false;
+        } else if (depth === 0) {
+            if (token.value === "," || token.value === ";") return false;
+            if (token.value === "=" && isPunct(tokens[i + 1], ">")) return true;
+        }
+    }
+    return false;
+};
+
 // The index after what the attributes at tokens[at] stand on. An item or a statement runs up to
 // its ";" or through its "{...}"; a const, a static or a let always up to its ";". A match arm, a
 // field or a variant also ends at its "," (an item's generics have commas outside every bracket,
-// so an item does not).
+// so an item does not). The "{...}" of an arm's pattern does not end the arm: its value does.
 const skipItem = (tokens, at) => {
     let i = at;
     while (isPunct(tokens[i], "#")) {
@@ -331,6 +429,8 @@ const skipItem = (tokens, at) => {
     const listed = !(tokens[i]?.type === "ident" && ITEM_START.has(tokens[i].value));
     const valued = hasValue(tokens, i);
     let depth = 0;
+    // Whether the "=>" of a match arm has come: what follows is the arm's value.
+    let arrow = false;
     for (; i < tokens.length; i++) {
         const token = tokens[i];
         if (token.type !== "punct") continue;
@@ -340,8 +440,11 @@ const skipItem = (tokens, at) => {
             if (depth < 0) return i;
             // An arm's value goes on after a block: if a { ... } else { ... }, match x { ... }.len().
             const goesOn = listed && (isIdent(tokens[i + 1], "else") || isPunct(tokens[i + 1], "."));
-            if (depth === 0 && token.value === "}" && !goesOn && !valued) return i + 1;
+            if (depth !== 0 || token.value !== "}" || goesOn || valued) continue;
+            if (listed && !arrow && isBeforeArrow(tokens, i)) continue;
+            return i + 1;
         } else if (depth === 0 && (token.value === ";" || (listed && token.value === ","))) return i + 1;
+        else if (depth === 0 && token.value === "=" && isPunct(tokens[i + 1], ">")) arrow = true;
     }
     return i;
 };
@@ -399,13 +502,61 @@ const isCompared = (tokens, at) => {
     );
 };
 
+// How many arguments the call whose "(" is tokens[open] has, and which of them tokens[at] is in.
+// The commas between the parameters of a closure (|a, b|) are not counted.
+const argumentPlace = (tokens, open, at) => {
+    let depth = 0;
+    let commas = 0;
+    let position = 0;
+    // Whether nothing has come since the last comma: a "|" there opens a closure's parameters.
+    let empty = true;
+    for (let i = open + 1; i < tokens.length; i++) {
+        if (i === at) position = commas;
+        const token = tokens[i];
+        if (token.type === "punct") {
+            if (OPEN[token.value]) depth++;
+            else if (CLOSE.has(token.value)) {
+                if (--depth < 0) break;
+            } else if (depth === 0 && token.value === ",") {
+                commas++;
+                empty = true;
+                continue;
+            } else if (depth === 0 && token.value === "|" && (empty || isIdent(tokens[i - 1], "move"))) {
+                i++;
+                while (i < tokens.length && !isPunct(tokens[i], "|")) i++;
+            }
+        }
+        empty = false;
+    }
+    return { count: empty ? commas : commas + 1, position };
+};
+
+// What may stand before the "[" of an array. After any other name, a ")" or a "]" the bracket
+// is an index (map["key"]), and what stands in it names an entry.
+const BEFORE_ARRAY = new Set(["in", "return", "break", "mut", "else", "match", "if", "while", "move", "yield"]);
+const isIndex = (tokens, at) => {
+    const before = tokens[at - 1];
+    if (before?.type === "ident") return !BEFORE_ARRAY.has(before.value);
+    return isPunct(before, ")") || isPunct(before, "]");
+};
+
+// astarot-i18n has a plural under its base only (main.files, not main.files_one), so the name of
+// one form finds nothing there, though i18next finds it. A key that only ends like a form
+// (jump_other, with no {{count}} in its group) is a text of its own.
+const pluralFormProblem = (key, index) => {
+    const suffix = key.match(PLURAL_SUFFIX);
+    const base = suffix ? key.slice(0, -suffix[0].length) : null;
+    if (base === null || !index.leaves.has(key) || !index.plurals.has(base)) return null;
+    return `"${key}" is one form of the plural "${base}"; Key::find takes "${base}"`;
+};
+
 // Scans one file. Returns { keys: [...], hardcoded: [...], errors: [...] } in the shape
 // source.mjs's scanSource returns.
 export const scanRustSource = (file, code, { index, needsTranslation }) => {
     const keys = [];
     const hardcoded = [];
-    const errors = [];
-    const { tokens, comments } = tokenize(code);
+    const { tokens, comments, errors: unread } = tokenize(code);
+    const errors = unread.map((error) => ({ file, ...error }));
 
     // Lines an i18n-exempt comment covers, as in source.mjs: its own line, the next line when
     // the comment stands alone, or every line from i18n-exempt-start to i18n-exempt-end.
@@ -448,9 +599,16 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
         for (let depth = stack.length - 1; depth >= 0; depth--) {
             const frame = stack[depth];
             if (frame.passes) continue;
-            return frame.name && UI_CALLS.has(frame.name) ? frame.name : null;
+            return frame.name && UI_CALLS.has(frame.name) ? frame : null;
         }
         return null;
+    };
+    // Whether tokens[at] stands where the call of `frame` takes its text.
+    const isTextArgument = (frame, at) => {
+        const places = TEXT_ARGUMENTS.get(frame.name);
+        if (!places) return false;
+        const place = argumentPlace(tokens, frame.open, at);
+        return places.some(([count, position]) => count === place.count && position === place.position);
     };
     // The `if`, `while` and `match` whose block has not opened yet, each with the depth it stands
     // at. What comes before the block is a condition; after `let` and up to its "=", a pattern.
@@ -464,6 +622,14 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
         const frame = stack.at(-1);
         if (frame?.close !== "}") return true;
         return frame.arms ? !frame.pattern : isTail(tokens, at);
+    };
+    // Whether what comes here is a pattern: of a match arm up to its guard, or after `let` in the
+    // head of an if or a while, and inside the brackets of either.
+    const inPattern = () => {
+        const head = headHere();
+        if (head) return head.pattern;
+        const frame = stack.at(-1);
+        return frame?.arms ? frame.pattern : frame?.matched === true;
     };
 
     for (let i = 0; i < tokens.length; i++) {
@@ -498,9 +664,10 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
                 const strict =
                     (name === "find" && isPunct(tokens[i - 2], ":") && isIdent(tokens[i - 4], "Key")) ||
                     (name === null && value && stack.at(-1)?.strict === true);
-                stack.push({ close: ")", name, passes: value && (name === null || WRAPPERS.has(name)), strict });
+                const passes = value && (name === null || WRAPPERS.has(name));
+                stack.push({ close: ")", name, passes, strict, matched: inPattern(), open: i });
             } else if (token.value === "[") {
-                stack.push({ close: "]", name: null, passes: isValue(i) });
+                stack.push({ close: "]", name: null, passes: isValue(i) && !isIndex(tokens, i), matched: inPattern() });
             } else if (token.value === "{") {
                 // The block of an if, a while or a match, unless the bracket is of a struct
                 // pattern after `let`.
@@ -508,6 +675,7 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
                 if (head) heads.pop();
                 // The branches of an if or a match pass their value on; a closure's body does not.
                 const passes = isValue(i) && !isPunct(before, "|");
+                const matched = inPattern();
                 stack.push({
                     close: "}",
                     name: null,
@@ -517,6 +685,7 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
                     arms: head?.match === true,
                     pattern: true,
                     armBody: isPunct(before, ">") && isPunct(tokens[i - 2], "="),
+                    matched,
                 });
             } else if (CLOSE.has(token.value)) {
                 if (stack.at(-1)?.close !== token.value) continue;
@@ -546,11 +715,14 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
         const value = isValue(i);
         if (stack.at(-1)?.strict === true && value && !isCompared(tokens, i)) {
             // Key::find takes the name of one text, whatever the string looks like.
-            const message = resolveKey(token.value, index);
+            const message = pluralFormProblem(token.value, index) ?? resolveKey(token.value, index);
             if (message) keys.push({ ...where, message });
             continue;
         }
-        if (KEY_LIKE.test(token.value) && !FILE_NAME.test(token.value)) {
+        // A literal that a condition compares with or a pattern matches names no key to look up:
+        // it only tells what the code is given. A list of names and what a branch gives are read.
+        const tested = headHere() !== null || inPattern() || isComparison(tokens, i);
+        if (!tested && KEY_LIKE.test(token.value) && !FILE_NAME.test(token.value)) {
             const namespace = token.value.slice(0, token.value.indexOf("."));
             if (index.namespaces.has(namespace)) {
                 // A string that only looks like a key may also name a group (a list of codes).
@@ -565,8 +737,9 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
             continue;
         }
         const call = value && !isComparison(tokens, i) ? displayedBy() : null;
-        if (call && needsTranslation(withoutPlaceholders(text)) && !IDENTIFIER_LIKE.test(text)) {
-            hardcoded.push({ ...where, kind: `rust-call:${call}`, text });
+        if (!call || !needsTranslation(withoutPlaceholders(text))) continue;
+        if (!IDENTIFIER_LIKE.test(text) || (WORD.test(text) && isTextArgument(call, i))) {
+            hardcoded.push({ ...where, kind: `rust-call:${call.name}`, text });
         }
     }
     return { keys, hardcoded, errors };

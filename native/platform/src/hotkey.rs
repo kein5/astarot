@@ -1,5 +1,7 @@
 //! Global hotkey registration boundary.
 
+use std::sync::mpsc::SyncSender;
+
 /// Stable identifier for a registered global hotkey.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct HotkeyId(pub String);
@@ -44,6 +46,44 @@ pub trait HotkeyService: Send + Sync {
 /// Receives the id of a hotkey that was pressed, on the hotkey backend's own thread.
 pub type HotkeyHandler = std::sync::Arc<dyn Fn(&HotkeyId) + Send + Sync>;
 
+/// What the thread of a hotkey backend is asked to do, each with where its answer goes.
+pub enum HotkeyRequest {
+    Register(HotkeyBinding, SyncSender<Result<(), HotkeyError>>),
+    Unregister(HotkeyId, SyncSender<Result<(), HotkeyError>>),
+    UnregisterAll(SyncSender<()>),
+}
+
+/// A hotkey backend whose hotkeys belong to a thread of its own (Windows ties a hotkey to the
+/// thread that registered it; on X11 one thread holds the connection). The backend only says
+/// how a request reaches that thread; it is a [`HotkeyService`] by that alone.
+pub trait HotkeyThread: Send + Sync {
+    /// Hands the thread a request and waits for its answer. `None` when the thread is gone or
+    /// could not be told of the request.
+    fn ask<T>(&self, request: impl FnOnce(SyncSender<T>) -> HotkeyRequest) -> Option<T>;
+}
+
+impl<B: HotkeyThread> HotkeyService for B {
+    fn is_supported(&self) -> bool {
+        true
+    }
+
+    fn register(&self, binding: HotkeyBinding) -> Result<(), HotkeyError> {
+        self.ask(|reply| HotkeyRequest::Register(binding, reply)).unwrap_or_else(thread_gone)
+    }
+
+    fn unregister(&self, id: &HotkeyId) -> Result<(), HotkeyError> {
+        self.ask(|reply| HotkeyRequest::Unregister(id.clone(), reply)).unwrap_or_else(thread_gone)
+    }
+
+    fn unregister_all(&self) {
+        let _ = self.ask(HotkeyRequest::UnregisterAll);
+    }
+}
+
+fn thread_gone() -> Result<(), HotkeyError> {
+    Err(HotkeyError::BackendFailure("the hotkey thread is gone".to_owned()))
+}
+
 /// The key of a chord, apart from its modifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChordKey {
@@ -62,6 +102,7 @@ pub enum ChordKey {
     End,
     PageUp,
     PageDown,
+    Pause,
     ArrowUp,
     ArrowDown,
     ArrowLeft,
@@ -93,7 +134,7 @@ const SYMBOL_KEYS: [char; 11] = ['`', '-', '=', '[', ']', '\\', ';', '\'', ',', 
 impl Chord {
     /// Reads the key names the settings store for a hotkey (`HOTKEYS`): the modifiers `Ctrl`,
     /// `Shift`, `Alt`, `Super` (or `Meta`) in any order, and exactly one other key, named as the
-    /// settings screen records it (`Q`, `1`, `/`, `Space`, `Enter`, `ArrowUp`, `F5`).
+    /// settings screen records it (`Q`, `1`, `/`, `Space`, `Enter`, `ArrowUp`, `Pause`, `F5`).
     pub fn from_keys<S: AsRef<str>>(keys: &[S]) -> Result<Self, HotkeyError> {
         let invalid = || HotkeyError::InvalidAccelerator(keys.iter().map(AsRef::as_ref).collect::<Vec<_>>().join("+"));
         let shift = keys.iter().any(|name| name.as_ref() == "Shift");
@@ -147,6 +188,7 @@ impl Chord {
             ChordKey::End => "End".to_owned(),
             ChordKey::PageUp => "PageUp".to_owned(),
             ChordKey::PageDown => "PageDown".to_owned(),
+            ChordKey::Pause => "Pause".to_owned(),
             ChordKey::ArrowUp => "ArrowUp".to_owned(),
             ChordKey::ArrowDown => "ArrowDown".to_owned(),
             ChordKey::ArrowLeft => "ArrowLeft".to_owned(),
@@ -181,6 +223,7 @@ impl Chord {
             "End" => ChordKey::End,
             "PageUp" => ChordKey::PageUp,
             "PageDown" => ChordKey::PageDown,
+            "Pause" => ChordKey::Pause,
             "ArrowUp" => ChordKey::ArrowUp,
             "ArrowDown" => ChordKey::ArrowDown,
             "ArrowLeft" => ChordKey::ArrowLeft,
@@ -222,6 +265,7 @@ mod tests {
             ("Enter", ChordKey::Enter),
             ("ArrowLeft", ChordKey::ArrowLeft),
             ("PageDown", ChordKey::PageDown),
+            ("Pause", ChordKey::Pause),
             ("F1", ChordKey::Function(1)),
             ("F24", ChordKey::Function(24)),
             ("/", ChordKey::Char('/')),
@@ -240,7 +284,7 @@ mod tests {
     #[test]
     fn a_chord_written_as_an_accelerator_reads_back_as_itself() {
         // Also the forms older settings stored: a space for Space, and what Shift typed.
-        for keys in [&["Ctrl", " "][..], &["Ctrl", "Shift", "+"], &["Super", "Alt", "F7"], &["q"], &["Ctrl", "Shift", "?"], &["Alt", "ArrowUp"]] {
+        for keys in [&["Ctrl", " "][..], &["Ctrl", "Shift", "+"], &["Super", "Alt", "F7"], &["q"], &["Ctrl", "Shift", "?"], &["Alt", "ArrowUp"], &["Alt", "Pause"]] {
             let chord = Chord::from_keys(keys).unwrap();
             assert_eq!(Chord::parse(&chord.accelerator()), Ok(chord), "{keys:?} as {}", chord.accelerator());
         }

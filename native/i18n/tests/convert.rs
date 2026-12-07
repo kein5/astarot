@@ -138,6 +138,108 @@ fn text_that_fluent_would_read_as_syntax_is_shown_as_it_is() {
 }
 
 #[test]
+fn a_text_with_many_braces_is_shown_to_its_end() {
+    // Fluent stops showing a message at its 101st placeable. Each run of text that needs a string
+    // literal is one placeable, however many braces it holds.
+    let braces = "{item}".repeat(51);
+    let lines = "line\\n".repeat(120);
+    let en = format!(
+        concat!(
+            "a:\n",
+            "  braces: \"{braces}END\"\n",
+            "  lines: \"{lines}END\"\n",
+            "  mixed: \"{{{{name}}}}{braces}{{{{name}}}} {{ \\\"q\\\" \\\\ }} END \"\n",
+            "  n_one: \"{{{{count}}}} of {braces}END\"\n",
+            "  n_other: \"{{{{count}}}} of {braces}ENDS\"\n",
+        ),
+        braces = braces,
+        lines = lines,
+    );
+    let sources = [("en", en.as_str())];
+    let shown = shown(&sources, "en", || {
+        vec![
+            text("a-braces"),
+            text("a-lines"),
+            Message::new("a-mixed").arg("name", "N").to_string(),
+            Message::new("a-n").arg("count", 1).to_string(),
+            Message::new("a-n").arg("count", 2).to_string(),
+        ]
+    });
+    assert_eq!(
+        shown,
+        [
+            format!("{braces}END"),
+            format!("{}END", "line\n".repeat(120)),
+            format!("N{braces}N {{ \"q\" \\ }} END "),
+            format!("1 of {braces}END"),
+            format!("2 of {braces}ENDS"),
+        ]
+    );
+    // One literal for the whole run, with Fluent's escapes for `"` and `\`.
+    let catalog = catalog(&sources).unwrap();
+    let file = &catalog.fluent[0].1;
+    assert!(
+        file.contains(&format!("a-braces = {{\"{braces}\"}}END\n")),
+        "{file}"
+    );
+    assert!(
+        file.contains("{ $name } {\"{ \\\"q\\\" \\\\ } END \"}\n"),
+        "{file}"
+    );
+}
+
+#[test]
+fn a_text_with_more_placeables_than_fluent_shows_stops_the_build_with_the_key() {
+    let refused = |source: &str| catalog(&[("en", source)]).unwrap_err();
+    let values = |count: usize| "{{v}}".repeat(count);
+    let all = |id: &'static str, count: i32| {
+        move || {
+            vec![
+                Message::new(id)
+                    .arg("v", "x")
+                    .arg("count", count)
+                    .to_string(),
+            ]
+        }
+    };
+
+    // 100 placeables are shown in full.
+    let most = format!("a: \"{}END\"\n", values(100));
+    assert_eq!(
+        shown(&[("en", &most)], "en", all("a", 0)),
+        [format!("{}END", "x".repeat(100))]
+    );
+    // One more, as a variable or as text that needs a literal, is not.
+    let error = refused(&format!("a:\n  b: \"{}END\"\n", values(101)));
+    assert_eq!(
+        error,
+        "locales/en.yml: a.b: the text needs 101 Fluent placeables (its {{variables}} and the \
+         runs of text around braces and line breaks); Fluent shows a message up to its 100th \
+         and drops the rest. Split the text or use fewer of them"
+    );
+    assert!(
+        refused(&format!("a: \"}}{}END\"\n", values(100)))
+            .starts_with("locales/en.yml: a: the text needs 101 Fluent placeables")
+    );
+
+    // The select of a plural is a placeable too, so a form has one less.
+    let plural = |count: usize| {
+        format!(
+            "n_one: \"{{{{count}}}}\"\nn_other: \"{{{{count}}}}{}END\"\n",
+            values(count)
+        )
+    };
+    assert_eq!(
+        shown(&[("en", &plural(98))], "en", all("n", 2)),
+        [format!("2{}END", "x".repeat(98))]
+    );
+    assert!(
+        refused(&plural(99))
+            .starts_with("locales/en.yml: n_other: the text needs 101 Fluent placeables")
+    );
+}
+
+#[test]
 fn the_forms_of_a_plural_become_one_message_that_selects_on_count() {
     let en = concat!(
         "files_one: \"{{count}} file in {{folder}}\"\n",
@@ -287,6 +389,44 @@ fn what_cannot_become_the_same_text_stops_the_build_with_the_key() {
         refused("n: \"N\"\nn_one: \"{{count}}\"\nn_other: \"{{count}}\"\n")
             .contains("n is both a text and the base of the plural")
     );
+}
+
+#[test]
+fn a_key_written_twice_stops_the_build_with_the_file_and_the_key() {
+    let refused = |source: &str| catalog(&[("en", source)]).unwrap_err();
+    // i18next may show the nested text where the last one written would win here.
+    assert_eq!(
+        refused("a:\n  b: \"Nested\"\n\"a.b\": \"Dotted\"\n"),
+        "locales/en.yml: a.b is written twice (as nested keys and as a name with dots); \
+         keep one of them"
+    );
+    assert!(
+        refused("\"a.b\": \"Dotted\"\na:\n  b: \"Nested\"\n")
+            .starts_with("locales/en.yml: a.b is written twice")
+    );
+    assert!(
+        refused("a:\n  b:\n    c: \"Nested\"\n  \"b.c\": \"Dotted\"\n")
+            .starts_with("locales/en.yml: a.b.c is written twice")
+    );
+    // The forms of a plural are keys as any other.
+    let plural = concat!(
+        "a:\n",
+        "  n_one: \"{{count}} thing\"\n",
+        "  n_other: \"{{count}} things\"\n",
+        "\"a.n_one\": \"{{count}} item\"\n",
+    );
+    assert!(refused(plural).starts_with("locales/en.yml: a.n_one is written twice"));
+    // The other languages are held to it too, by their own file's name.
+    let ja = catalog(&[
+        ("en", "a:\n  b: \"B\"\n"),
+        ("ja", "a:\n  b: \"ビー\"\n\"a.b\": \"ビー\"\n"),
+    ])
+    .unwrap_err();
+    assert!(ja.starts_with("locales/ja.yml: a.b is written twice"));
+    // A name with dots alone is the same key as the nested one, and is fine.
+    let dotted = catalog(&[("en", "\"a.b\": \"Dotted\"\na:\n  c: \"Nested\"\n")]).unwrap();
+    let keys: Vec<&str> = dotted.messages.iter().map(|m| m.key.as_str()).collect();
+    assert_eq!(keys, ["a.b", "a.c"]);
 }
 
 #[test]

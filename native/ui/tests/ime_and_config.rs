@@ -154,8 +154,8 @@ fn ime_preedit_clause_commit_and_ime_area_work_with_real_core_config() {
     assert_eq!(app.snapshot().llm_instructions, "日本語入力");
     assert_eq!(
         config.read(keys::LLM_TRANSLATION_INSTRUCTIONS),
-        "日本語入力",
-        "committed Japanese text must be written to astarot-core Config"
+        "",
+        "typing alone saves nothing: the field saves on Enter or when it is left"
     );
     assert!(
         area_commit.x > area_empty.x + 20.0,
@@ -169,6 +169,15 @@ fn ime_preedit_clause_commit_and_ime_area_work_with_real_core_config() {
         "commit must clear composition underline and settle text"
     );
     maybe_dump_ppm("ime_05_commit", &target);
+
+    // Frame 6: Enter saves what is typed, as in the Tauri app's field.
+    ctx.input.push_key(Key::Enter);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert_eq!(
+        config.read(keys::LLM_TRANSLATION_INSTRUCTIONS),
+        "日本語入力",
+        "committed Japanese text must be written to astarot-core Config on Enter"
+    );
 
     if let Ok(shot_dir) = std::env::var("ASTAROT_CPUI_IME_SHOTS_DIR") {
         let report = format!(
@@ -403,6 +412,8 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
     ctx.input.push_key(Key::Tab);
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.text = "変更テスト".to_string();
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.push_key(Key::Enter);
     let _ = ctx.frame(&mut target, &mut app);
     assert_eq!(
         config.read(keys::LLM_TRANSLATION_INSTRUCTIONS),
@@ -852,6 +863,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
 /// the two that need a word of explanation have it on the row's info mark.
 #[test]
 fn settings_switches_stand_one_to_a_row_with_their_names() {
+    let _language = astarot_i18n::testing::use_language("ja");
     use cpui::accesskit::Role;
 
     let dir = tempfile::tempdir().expect("tempdir");
@@ -906,6 +918,207 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
             .any(|y| (label.x0 as u32..label.x1 as u32).any(|x| snap.pixels[(y * snap.width + x) as usize] != first));
         assert!(inked, "{name}: the name is drawn: {label:?}");
     }
+    config.close();
+}
+
+/// The extra instructions for translation save as the Tauri app's field saves them: on Enter
+/// and when the field is left, not while typing; Escape puts the saved text back; text the
+/// core would refuse is not sent, and what is wrong is said under the field.
+#[test]
+fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_back() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    const SAVED: &str = "敬語を使わない";
+    let font_set = FontConfig::default().to_cpui_font_set();
+    // A screen with saved instructions and keyboard focus in their field.
+    let open = || {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_temp_config(dir.path());
+        config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, SAVED.to_string()).expect("instructions");
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        let _ = ctx.frame(&mut target, &mut app);
+        // Tab 1: the heading's info mark. Tab 2: the instructions' field.
+        for _ in 0..2 {
+            ctx.input.push_key(Key::Tab);
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        (dir, config, app, target, ctx)
+    };
+    let saved = |config: &Config| -> String { config.read(keys::LLM_TRANSLATION_INSTRUCTIONS) };
+    let type_text = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, text: &str| {
+        ctx.input.text = text.to_string();
+        let _ = ctx.frame(target, app);
+        app.snapshot().llm_instructions
+    };
+    let press = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, key: Key| {
+        ctx.input.push_key(key);
+        let _ = ctx.frame(target, app);
+        let _ = ctx.frame(target, app);
+    };
+
+    // Typing changes the field, not the setting; Escape puts the saved text back.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    let typed = type_text(&mut ctx, &mut target, &mut app, "短く訳す");
+    assert!(typed.ends_with("短く訳す") && typed != SAVED, "{typed}");
+    assert_eq!(saved(&config), SAVED);
+    // The frame that takes the key asks for the next one itself: without another input the
+    // text put back would otherwise not be drawn.
+    ctx.input.push_key(Key::Escape);
+    assert!(ctx.frame(&mut target, &mut app).repaint, "Escape asks for the frame that shows the saved text");
+    press(&mut ctx, &mut target, &mut app, Key::Escape);
+    assert_eq!(app.snapshot().llm_instructions, SAVED);
+    assert_eq!(saved(&config), SAVED);
+    config.close();
+
+    // Enter saves.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    let typed = type_text(&mut ctx, &mut target, &mut app, "短く訳す");
+    press(&mut ctx, &mut target, &mut app, Key::Enter);
+    assert_eq!(saved(&config), typed);
+    assert_eq!(app.llm_instructions_problem(), None);
+    config.close();
+
+    // Leaving the field saves, as Enter does.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    let typed = type_text(&mut ctx, &mut target, &mut app, "用語は英語のまま");
+    assert_eq!(saved(&config), SAVED);
+    press(&mut ctx, &mut target, &mut app, Key::Tab);
+    assert_eq!(saved(&config), typed);
+    config.close();
+
+    // Closing the window leaves the field too.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    let typed = type_text(&mut ctx, &mut target, &mut app, "丁寧に");
+    assert_eq!(saved(&config), SAVED);
+    assert!(app.close_requested(cpui::Window::MAIN));
+    assert_eq!(saved(&config), typed);
+    config.close();
+
+    // A tab pasted in: refused too, and the field says that, not that the text is too long.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    let pasted = type_text(&mut ctx, &mut target, &mut app, "A\tB");
+    if pasted.contains('\t') {
+        press(&mut ctx, &mut target, &mut app, Key::Enter);
+        assert_eq!(saved(&config), SAVED);
+        assert_eq!(app.llm_instructions_problem(), Some("追加の指示にタブなどの制御文字は使えません。取り除いてください。"));
+    } else {
+        // The field took the tab out itself: then there is nothing to refuse.
+        press(&mut ctx, &mut target, &mut app, Key::Enter);
+        assert_eq!(app.llm_instructions_problem(), None);
+    }
+    config.close();
+
+    // A command to quit or to start again ends the screen as closing does: saved first.
+    for command in [astarot_platform::AppCommand::Quit, astarot_platform::AppCommand::Restart] {
+        let (_dir, config, mut app, mut target, mut ctx) = open();
+        let typed = type_text(&mut ctx, &mut target, &mut app, "固有名詞は訳さない");
+        assert_eq!(saved(&config), SAVED);
+        let _ = app.apply_command(command.clone());
+        assert_eq!(saved(&config), typed, "{command:?}");
+        config.close();
+    }
+
+    // Instructions saved by another writer after the text was typed are newer than it: leaving
+    // the screen does not write the older text over them.
+    for command in [None, Some(astarot_platform::AppCommand::Quit), Some(astarot_platform::AppCommand::Restart)] {
+        let (_dir, config, mut app, mut target, mut ctx) = open();
+        let typed = type_text(&mut ctx, &mut target, &mut app, "固有名詞は訳さない");
+        config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+        match command.clone() {
+            Some(command) => drop(app.apply_command(command)),
+            None => drop(app.close_requested(cpui::Window::MAIN)),
+        }
+        assert_eq!(saved(&config), "です・ます調で訳す", "{command:?}: {typed} is not written over it");
+        // The text is not taken from the field: a window hidden to the tray shows it again, and
+        // Escape there puts the newer instructions in.
+        assert_eq!(app.snapshot().llm_instructions, typed, "{command:?}: the text stays in the field");
+        if command.is_none() {
+            // A window made anew has focus nowhere: showing it is not leaving the field, and
+            // saves nothing.
+            let mut again = Context::new(app.theme().to_cpui_theme());
+            let _ = again.frame(&mut target, &mut app);
+            let _ = again.frame(&mut target, &mut app);
+            assert_eq!(saved(&config), "です・ます調で訳す", "showing the window again saves nothing");
+            assert_eq!(app.snapshot().llm_instructions, typed);
+            press(&mut ctx, &mut target, &mut app, Key::Escape);
+            assert_eq!(app.snapshot().llm_instructions, "です・ます調で訳す", "Escape shows what is saved now");
+            assert_eq!(saved(&config), "です・ます調で訳す");
+        }
+        config.close();
+    }
+
+    // Instructions another writer saved before the typing began are older than the text: it is
+    // saved over them.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+    let typed = type_text(&mut ctx, &mut target, &mut app, "固有名詞は訳さない");
+    assert!(app.close_requested(cpui::Window::MAIN));
+    assert_eq!(saved(&config), typed, "typed after the other save, so the newer of the two");
+    config.close();
+    // Enter and Escape go by what is saved now, not by what the screen once read: text typed
+    // back to an older save is written, and Escape shows the newest save.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+    let _ = type_text(&mut ctx, &mut target, &mut app, "x");
+    press(&mut ctx, &mut target, &mut app, Key::Escape);
+    assert_eq!(app.snapshot().llm_instructions, "です・ます調で訳す", "Escape shows the newest save");
+    config.close();
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+    // Tab focus selects the whole text: typing the older save replaces it with the same text.
+    let typed = type_text(&mut ctx, &mut target, &mut app, SAVED);
+    assert_eq!(typed, SAVED);
+    press(&mut ctx, &mut target, &mut app, Key::Enter);
+    assert_eq!(saved(&config), SAVED, "Enter writes what the field shows");
+    config.close();
+
+    // Text too long to save stays typed against what was saved then: instructions saved
+    // elsewhere after it are still the newer ones when the screen is left again.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    let _ = type_text(&mut ctx, &mut target, &mut app, &"あ".repeat(501));
+    assert!(app.close_requested(cpui::Window::MAIN));
+    assert_eq!(saved(&config), SAVED, "refused");
+    config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+    press(&mut ctx, &mut target, &mut app, Key::Backspace);
+    assert_eq!(app.snapshot().llm_instructions.chars().count(), 500, "short enough to save before the second close");
+    assert!(app.close_requested(cpui::Window::MAIN));
+    assert_eq!(saved(&config), "です・ます調で訳す", "the shortened text is older than the other save");
+    config.close();
+
+    // A field nobody typed in is left without a save: the text it shows is not written over
+    // instructions saved elsewhere since.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+    press(&mut ctx, &mut target, &mut app, Key::Tab);
+    assert_eq!(saved(&config), "です・ます調で訳す", "tabbing through writes nothing");
+    config.close();
+    // Enter there is the user's word for "save this": what the field shows is written.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+    press(&mut ctx, &mut target, &mut app, Key::Enter);
+    assert_eq!(saved(&config), SAVED, "Enter writes what the field shows");
+    config.close();
+
+    // More than 500 characters: not saved, and the field says why, with the count.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    let long = type_text(&mut ctx, &mut target, &mut app, &"あ".repeat(501));
+    let count = long.chars().count();
+    assert!(count > 500, "{count}");
+    press(&mut ctx, &mut target, &mut app, Key::Enter);
+    assert_eq!(saved(&config), SAVED, "the core is not asked to save what it would refuse");
+    let problem = app.llm_instructions_problem().expect("a problem is said").to_string();
+    assert_eq!(problem, format!("追加の指示は1行で500文字までです。いまは{count}文字なので、短くしてください。"));
+    let nodes = ctx.accessibility().nodes;
+    assert!(
+        nodes.iter().any(|(_, n)| n.value() == Some(problem.as_str()) || n.label() == Some(problem.as_str())),
+        "the problem is drawn under the field"
+    );
+    // The problem is about that text: it goes when the text changes.
+    press(&mut ctx, &mut target, &mut app, Key::Backspace);
+    assert_eq!(app.llm_instructions_problem(), None);
     config.close();
 }
 
@@ -1029,6 +1242,21 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
 
     assert_eq!(format_scaling_label(225, 200), "Applied 200% (saved 225%)");
     assert!(format_save_failure_message("permission_denied").contains("permission_denied"));
+
+    // Over-long instructions say why in English too.
+    for _ in 0..2 {
+        ctx.input.push_key(Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    ctx.input.text = "a".repeat(501);
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.push_key(Key::Enter);
+    let _ = ctx.frame(&mut target, &mut app);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert_eq!(
+        app.llm_instructions_problem(),
+        Some("Additional instructions are one line of up to 500 characters, and this is 501. Shorten it.")
+    );
     config.close();
 }
 
