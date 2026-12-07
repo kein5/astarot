@@ -22,7 +22,10 @@ use crate::AppFolders;
 /// Whether this build is a Linux package's (`tools/build_linux.py` sets the variable for the
 /// build). A development build keeps everything beside the executable.
 #[cfg(target_os = "linux")]
-const LINUX_BUNDLE: bool = matches!(option_env!("ASTAROT_LINUX_BUNDLE"), Some(value) if value.as_bytes() == b"1");
+const LINUX_BUNDLE: bool = match option_env!("ASTAROT_LINUX_BUNDLE") {
+    Some(value) => matches!(value.as_bytes(), [b'1']),
+    None => false,
+};
 
 /// Settles the folders for `executable` and answers them with the line for the start-up log:
 /// result codes only, never a path. `None` when nothing was looked at or moved.
