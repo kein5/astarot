@@ -23,6 +23,7 @@ use segal_cpui::{
 use serde_json::{Value, json};
 
 use crate::bench::BenchHooks;
+use crate::core_link::CoreLink;
 use crate::hotkey_state::VisibilityPress;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 
@@ -183,6 +184,9 @@ pub struct SettingsApp {
     realtime_chatbox: bool,
     realtime_tts: bool,
     realtime_caption_overlay: bool,
+
+    // Optional link to the running core: its numbered state and its endpoints, for the screens.
+    core_link: Option<Arc<CoreLink>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -300,6 +304,7 @@ impl SettingsApp {
             realtime_chatbox: false,
             realtime_tts: false,
             realtime_caption_overlay: false,
+            core_link: None,
         };
         app.sync_from_config();
         app.status_message = format!(
@@ -424,6 +429,7 @@ impl SettingsApp {
     pub fn with_realtime(mut self, realtime: Arc<RealtimeController>) -> Self {
         let snap = realtime.snapshot();
         self.sync_realtime_fields(&snap);
+        self.core_link = Some(Arc::clone(realtime.link()));
         self.realtime = Some(realtime);
         self
     }
@@ -431,6 +437,34 @@ impl SettingsApp {
     /// Returns the attached [`RealtimeController`], if any.
     pub fn realtime(&self) -> Option<&Arc<RealtimeController>> {
         self.realtime.as_ref()
+    }
+
+    /// Attaches the link to a running core, so the screens read the core's state and call its
+    /// endpoints through it. [`SettingsApp::with_realtime`] attaches its controller's link itself;
+    /// this is for a host that runs the core without the voice pipeline. Attaching sends nothing.
+    ///
+    /// The screen has one core: the one that holds the settings it edits, and the one it stops
+    /// when it closes. So a link is attached only when
+    ///
+    /// - its core holds the very `Config` this screen was made with. Two `Config`s on one file
+    ///   each write every setting they hold, so the one that saves last would take the other's
+    ///   changes back. Make the screen with `link.backend().core().config()`.
+    /// - no controller is attached, or the link is that controller's own.
+    ///
+    /// Any other link is left out, and [`SettingsApp::core_link`] stays as it was.
+    #[must_use]
+    pub fn with_core_link(mut self, link: Arc<CoreLink>) -> Self {
+        let same_settings = Arc::ptr_eq(&self.config, link.backend().core().config());
+        let same_core = self.realtime.as_ref().is_none_or(|realtime| Arc::ptr_eq(realtime.link(), &link));
+        if same_settings && same_core {
+            self.core_link = Some(link);
+        }
+        self
+    }
+
+    /// Returns the attached [`CoreLink`], if any.
+    pub fn core_link(&self) -> Option<&Arc<CoreLink>> {
+        self.core_link.as_ref()
     }
 
     fn sync_realtime_fields(&mut self, snap: &RealtimeSnapshot) {
@@ -494,10 +528,21 @@ impl SettingsApp {
         if !self.close_config_on_exit {
             return;
         }
+        // A core that ended before the screen closed the settings with it: they still take a
+        // change, but save none after that.
+        let ended = self.core_link.as_ref().is_some_and(|link| link.exit_code().is_some());
         if let Some(ref realtime) = self.realtime {
             realtime.shutdown();
+        } else if let Some(ref link) = self.core_link {
+            // As long as `RealtimeController::shutdown` waits for the core. The link's core holds
+            // the settings this screen edits (`with_core_link`), and saves them as it stops.
+            link.shutdown(std::time::Duration::from_secs(3));
         } else {
             self.config.close();
+        }
+        if ended {
+            // What was changed on the screen since is saved here, as nothing else will.
+            let _ = self.config.try_save_now();
         }
     }
 
@@ -920,6 +965,9 @@ impl App for SettingsApp {
             let waker = ui.waker();
             if let Ok(mut guard) = self.save_state.lock() {
                 guard.waker = Some(waker.clone());
+            }
+            if let Some(ref link) = self.core_link {
+                link.set_waker(waker.clone());
             }
             if let Some(ref realtime) = self.realtime {
                 realtime.set_waker(waker);
