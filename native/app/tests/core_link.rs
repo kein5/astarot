@@ -230,9 +230,11 @@ fn a_setting_written_reaches_a_screen_as_a_numbered_change_of_its_slice() {
     assert!(link.changed_since(0).contains(Changed::STATUS), "the start-up's end is a change of the status");
     watch.poll(link);
     assert!(run.endpoints().iter().any(|endpoint| endpoint == "/run/initialization_complete"));
+    // The start-up may have ended before the test's waker was set, so only the generation tells
+    // of it here.
     let before = link.generation();
     let woken = run.wakes();
-    assert!(before > 0 && woken > 0);
+    assert!(before > 0);
 
     let id = link.request(&endpoint::set_data("ui_scaling"), Some(&json!(130)));
     let reply = run.reply(id);
@@ -241,7 +243,8 @@ fn a_setting_written_reaches_a_screen_as_a_numbered_change_of_its_slice() {
     assert!(reply.generation > before, "{} after {before}", reply.generation);
     assert!(link.generation() >= reply.generation);
     assert_eq!(link.slices().appearance.ui_scaling, 130);
-    assert!(run.wakes() > woken, "the change wakes the screen");
+    // The wake comes after the answer is kept, with the link's lock released.
+    eventually("the change wakes the screen", || run.wakes() > woken, String::new);
     // The change is the answer's own line, and it names the slice the setting is in.
     assert!(link.changed_since(reply.generation - 1).contains(Changed::APPEARANCE | Changed::SETTINGS));
     assert!(!link.changed_since(reply.generation).touches(Changed::APPEARANCE));
@@ -389,7 +392,7 @@ fn the_runs_end_answers_every_request_and_leaves_nothing_waiting() {
     eventually("the link hears the end", || link.exit_code().is_some(), String::new);
     assert_eq!(link.exit_code(), Some(-1));
     assert!(!link.is_ready(), "a run that ended is not ready");
-    assert!(run.wakes() > woken, "the end wakes the screen");
+    eventually("the end wakes the screen", || run.wakes() > woken, String::new);
 
     for id in sent {
         assert!(!link.is_pending(id));
