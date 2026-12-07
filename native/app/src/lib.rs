@@ -5,7 +5,9 @@
 //! Japanese fonts via [`cpui::Options::fonts`], and builds the main window options.
 
 pub mod cli;
+pub mod folders;
 pub mod single_instance;
+pub mod startup_log;
 pub mod window_chrome;
 pub mod window_geometry;
 
@@ -14,6 +16,7 @@ use std::sync::Arc;
 
 use astarot_core::Options as CoreOptions;
 use astarot_core::config::bootstrap::BUILT_IN_GEOMETRY;
+use astarot_core::config::schema::FONT_FAMILY_DEFAULT;
 use astarot_core::config::secrets::{MemoryStore, SECRET_SETTINGS};
 use astarot_core::config::{Config, Environment, Platform as CorePlatform};
 use astarot_core::controller::translation::Translated;
@@ -49,23 +52,10 @@ pub struct AppFolders {
 
 /// Resolves `state_dir`, `app_dir`, and `data_dir` following the same environment variable
 /// precedence (`ASTAROT_CONFIG_DIR` / `VRCT_CONFIG_DIR`, `ASTAROT_DATA_DIR` / `VRCT_DATA_DIR`)
-/// as the shipping Tauri host.
+/// as the shipping Tauri host, without moving or rewriting anything. The app's start settles
+/// the folders with [`folders::settle_folders`] instead, which also carries out the moves.
 pub fn resolve_folders(executable: &Path) -> AppFolders {
-    use astarot_app_identity::env::{CONFIG_DIR, DATA_DIR};
-    let app_dir = executable
-        .parent()
-        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-    let state_dir = CONFIG_DIR
-        .value_os()
-        .map_or_else(|| app_dir.clone(), PathBuf::from);
-    let data_dir = DATA_DIR
-        .value_os()
-        .map_or_else(|| app_dir.clone(), PathBuf::from);
-    AppFolders {
-        state_dir,
-        app_dir,
-        data_dir,
-    }
+    folders::folders_in_place(executable)
 }
 
 /// Builds an [`Environment`] using the same shipped-library registration and real ONNX Runtime
@@ -96,11 +86,17 @@ impl Output for HeadlessOutput {
 }
 
 /// Instantiates [`astarot_core::controller::Core`] directly in-process over `config` and `services`
-/// without WebView IPC.
+/// without WebView IPC. The core writes `process.log` and `error.log` in the `logs` folder
+/// beside `config.json`, after what an earlier run of this process wrote there.
 pub fn open_core(config: Arc<Config>, services: Services) -> Arc<Core> {
+    let log = match config.path().parent() {
+        Some(state_dir) => Log::continuing(&state_dir.join("logs")),
+        // A settings file with no folder: nowhere to write.
+        None => Log::disabled(),
+    };
     Core::new(
         config,
-        Arc::new(Log::disabled()),
+        Arc::new(log),
         Arc::new(HeadlessOutput),
         services,
     )
@@ -228,7 +224,9 @@ pub fn build_window_options(
     font_strategy: FontStrategy,
 ) -> (Options, SegalTheme, FontConfig) {
     let appearance = config.appearance();
-    let font_config = FontConfig::from_user_family(&appearance.font_family).with_strategy(font_strategy);
+    // A saved font that is still the core's default is no choice: the packaged font goes first.
+    let font_config =
+        FontConfig::from_saved_family(&appearance.font_family, FONT_FAMILY_DEFAULT).with_strategy(font_strategy);
     let theme = SegalTheme::dark_studio()
         .with_ui_scaling(appearance.ui_scaling)
         .with_reduced_motion(platform.accessibility.prefers_reduced_motion());
@@ -297,6 +295,36 @@ mod tests {
         );
         assert_eq!(font_config.user_family.as_deref(), Some("BIZ UDGothic"));
 
+        config.close();
+    }
+
+    #[test]
+    fn window_draws_with_the_packaged_font_until_the_user_chooses_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let folders = AppFolders {
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+        };
+        let config = open_config(build_environment(&folders, "0.8.0-cpui"), true);
+        let platform = Platform::noop("0.8.0-cpui", true);
+        let packaged = || FontStrategy::FontFile {
+            path: dir.path().join("fonts").join("NotoSansJP[wght].ttf"),
+            fallback_os: true,
+        };
+        let first_font = |options: &Options| format!("{:?}", options.fonts.ui.first()).to_ascii_lowercase();
+
+        // A new profile holds the core's default family, which nobody chose.
+        assert_eq!(config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT);
+        let (options, _, font_config) = build_window_options(&config, &platform, packaged());
+        assert_eq!(font_config.user_family, None);
+        assert!(first_font(&options).contains("notosansjp[wght].ttf"), "{}", first_font(&options));
+
+        // A family the user chose comes before the packaged font.
+        config.write(keys::FONT_FAMILY, "BIZ UDGothic".to_string()).expect("write font");
+        let (options, _, font_config) = build_window_options(&config, &platform, packaged());
+        assert_eq!(font_config.user_family.as_deref(), Some("BIZ UDGothic"));
+        assert!(first_font(&options).contains("biz"), "{}", first_font(&options));
         config.close();
     }
 
