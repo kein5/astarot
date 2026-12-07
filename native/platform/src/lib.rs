@@ -26,7 +26,8 @@ pub use dialog::{
     PickKind, PickRequest, QueuedDialogs,
 };
 pub use hotkey::{
-    Chord, ChordKey, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyService,
+    Chord, ChordKey, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyRequest, HotkeyService,
+    HotkeyThread,
 };
 pub use noop::{NoopDialogs, NoopHotkeys, NoopTray, NoopUpdater, StaticAccessibility};
 pub use opener::{OpenUrlError, RecordingUrlOpener, ScopedUrlOpener, UrlOpener, UrlScope, system_url_opener};

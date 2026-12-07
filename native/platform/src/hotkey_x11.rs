@@ -111,17 +111,13 @@ mod backend {
     use x11rb::rust_connection::RustConnection;
 
     use super::{CHORD_BITS, LOCK_STATES, is_x11_session, keycodes_for, keysym, modifier_mask};
-    use crate::hotkey::{Chord, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyService};
+    use crate::hotkey::{
+        Chord, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyRequest as Request, HotkeyThread,
+    };
 
     /// How long the backend's thread sleeps between two looks at the X connection and at the
     /// requests that wait.
     const TICK: Duration = Duration::from_millis(25);
-
-    enum Request {
-        Register(HotkeyBinding, SyncSender<Result<(), HotkeyError>>),
-        Unregister(HotkeyId, SyncSender<Result<(), HotkeyError>>),
-        UnregisterAll(SyncSender<()>),
-    }
 
     /// The X11 hotkeys. One thread holds the connection: it grabs and ungrabs, and reads the key
     /// presses the server sends.
@@ -152,31 +148,14 @@ mod backend {
                 .ok()?;
             Some(Self { requests: Mutex::new(requests), ending, thread: Some(thread) })
         }
+    }
 
+    impl HotkeyThread for X11Hotkeys {
+        /// The thread looks at the requests that wait every [`TICK`].
         fn ask<T>(&self, request: impl FnOnce(SyncSender<T>) -> Request) -> Option<T> {
             let (reply, answer) = sync_channel(1);
             self.requests.lock().unwrap_or_else(PoisonError::into_inner).send(request(reply)).ok()?;
             answer.recv().ok()
-        }
-    }
-
-    impl HotkeyService for X11Hotkeys {
-        fn is_supported(&self) -> bool {
-            true
-        }
-
-        fn register(&self, binding: HotkeyBinding) -> Result<(), HotkeyError> {
-            self.ask(|reply| Request::Register(binding, reply))
-                .unwrap_or_else(|| Err(HotkeyError::BackendFailure("the hotkey thread is gone".to_owned())))
-        }
-
-        fn unregister(&self, id: &HotkeyId) -> Result<(), HotkeyError> {
-            self.ask(|reply| Request::Unregister(id.clone(), reply))
-                .unwrap_or_else(|| Err(HotkeyError::BackendFailure("the hotkey thread is gone".to_owned())))
-        }
-
-        fn unregister_all(&self) {
-            let _ = self.ask(Request::UnregisterAll);
         }
     }
 
