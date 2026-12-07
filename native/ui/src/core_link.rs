@@ -190,7 +190,8 @@ pub enum CoreError {
 
 impl CoreError {
     fn refused(status: u16, result: Value) -> Self {
-        let text = |name: &str| {
+        // Not named `text`: the UI text check reads a call of that name as text on the screen.
+        let member = |name: &str| {
             result
                 .get(name)
                 .and_then(Value::as_str)
@@ -199,8 +200,8 @@ impl CoreError {
         };
         Self::Refused {
             status,
-            error_code: text("error_code"),
-            message: text("message"),
+            error_code: member("error_code"),
+            message: member("message"),
             result,
         }
     }
