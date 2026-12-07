@@ -112,6 +112,8 @@ struct ConfigRow {
 pub struct SettingsApp {
     config: Arc<Config>,
     platform: Platform,
+    /// Shows the file and folder pickers queued for this window in `Platform::dialogs`.
+    dialog_pump: crate::dialogs::DialogPump,
     theme: SegalTheme,
     font_config: FontConfig,
     appearance_initialized: bool,
@@ -229,6 +231,7 @@ impl SettingsApp {
         let mut app = Self {
             config,
             platform,
+            dialog_pump: crate::dialogs::DialogPump::default(),
             theme,
             font_config,
             appearance_initialized: false,
@@ -1198,6 +1201,9 @@ impl App for SettingsApp {
         if window_actions.close {
             self.request_close(ui);
         }
+
+        // After everything that may have asked for a picker in this frame.
+        self.dialog_pump.pump(ui, self.platform.dialogs.as_ref());
 
         if self
             .bench

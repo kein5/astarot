@@ -16,7 +16,10 @@ pub mod window_chrome;
 use std::sync::Arc;
 
 pub use accessibility::{AccessibilityService, OsAccessibility};
-pub use dialog::{DialogKind, DialogService, FileFilter};
+pub use dialog::{
+    DialogKey, DialogOutcome, DialogRequestError, DialogService, FileFilter, MAIN_WINDOW_SCOPE,
+    PickKind, PickRequest, QueuedDialogs,
+};
 pub use hotkey::{HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
 pub use noop::{NoopDialogs, NoopHotkeys, NoopTray, NoopUpdater, StaticAccessibility};
 pub use tray::{TrayAction, TrayOutcome, TrayService, TrayState};
