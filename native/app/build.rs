@@ -28,7 +28,7 @@ mod windows {
         ("ProductName", "ASTAROT"),
         ("FileDescription", "ASTAROT"),
         ("CompanyName", "kein5"),
-        ("LegalCopyright", "Copyright m's software"),
+        ("LegalCopyright", "Copyright m’s software"),
     ];
 
     pub fn embed_resources() {
