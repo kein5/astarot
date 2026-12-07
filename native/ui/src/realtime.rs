@@ -161,6 +161,9 @@ struct SharedState {
     /// Non-zero exit code of an unexpected backend exit, formatted lazily on snapshot/draw so an
     /// exit that arrives before `astarot_i18n::install` still shows in the UI language.
     backend_exit_error_code: Option<i32>,
+    /// Key of the current VRChat mute-sync notice, resolved lazily on snapshot/draw so a notice
+    /// arriving before `astarot_i18n::install` still shows in the UI language.
+    mute_sync_notice_key: Option<Key>,
     waker: Option<Waker>,
 }
 
@@ -170,6 +173,9 @@ impl SharedState {
         snap.mic_request_pending = self.mic_request_pending();
         if let Some(code) = self.backend_exit_error_code {
             snap.last_error = Some(tr!(text::BACKEND_EXITED, code = code.to_string()).to_string());
+        }
+        if let Some(key) = self.mute_sync_notice_key {
+            snap.mute_sync_notice = Some(key.to_string());
         }
         snap
     }
@@ -687,6 +693,7 @@ impl RealtimeController {
             session_epoch: 0,
             accepting_speech: false,
             backend_exit_error_code: None,
+            mute_sync_notice_key: None,
             waker: None,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
@@ -1994,9 +2001,10 @@ fn handle_backend_line(
                 let mic_stopped =
                     result.get("microphone_stopped").and_then(Value::as_bool) == Some(true);
                 if mute_sync_disabled {
-                    guard.snapshot.mute_sync_notice =
-                        Some(tr!(text::MUTE_SYNC_DISABLED).to_string());
+                    guard.mute_sync_notice_key = Some(text::MUTE_SYNC_DISABLED);
+                    guard.snapshot.mute_sync_notice = None;
                 } else if enabled {
+                    guard.mute_sync_notice_key = None;
                     guard.snapshot.mute_sync_notice = None;
                 }
                 if mute_sync_disabled || mic_stopped {
@@ -2023,6 +2031,7 @@ fn handle_backend_line(
             }
             "/set/enable/vrc_mic_mute_sync" => {
                 if status == 200 && result.as_bool() == Some(true) {
+                    guard.mute_sync_notice_key = None;
                     guard.snapshot.mute_sync_notice = None;
                 }
             }
@@ -2302,6 +2311,7 @@ mod tests {
             session_epoch: 1,
             accepting_speech: true,
             backend_exit_error_code: None,
+            mute_sync_notice_key: None,
             waker: None,
         }));
         let shutting_down = Arc::new(AtomicBool::new(false));
@@ -2626,6 +2636,55 @@ mod tests {
     }
 
     #[test]
+    fn mute_sync_notice_is_translated_when_read_not_when_the_line_arrives() {
+        let (state, overlay, shutting_down) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+        let dispatcher = OnceLock::new();
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/run/enable_osc_query",
+                "result": {
+                    "data": false,
+                    "disabled_functions": ["vrc_mic_mute_sync"],
+                    "microphone_stopped": false
+                }
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        {
+            let _language = astarot_i18n::testing::use_language("ja");
+            assert_eq!(
+                state.lock().unwrap().snapshot().mute_sync_notice.as_deref(),
+                Some("OSCQuery との接続不可により VRChat ミュート同期が自動解除されました（開始前に設定を確認してください）")
+            );
+        }
+        {
+            let _language = astarot_i18n::testing::use_language("en");
+            assert_eq!(
+                state.lock().unwrap().snapshot().mute_sync_notice.as_deref(),
+                Some("VRChat mute sync was turned off because OSCQuery could not be reached. Check the settings before you start.")
+            );
+        }
+        handle_backend_line(
+            &json!({
+                "status": 200,
+                "endpoint": "/set/enable/vrc_mic_mute_sync",
+                "result": true
+            })
+            .to_string(),
+            &state,
+            &overlay,
+            &shutting_down,
+            &dispatcher,
+        );
+        assert_eq!(state.lock().unwrap().snapshot().mute_sync_notice, None);
+    }
+
+    #[test]
     fn realtime_stale_start_cancellation_does_not_surface_error() {
         let shows = Arc::new(Mutex::new(Vec::new()));
         let (state, overlay, shutting_down) = test_state(false, shows);
@@ -2715,7 +2774,7 @@ mod tests {
         {
             let guard = state.lock().unwrap();
             assert!(!guard.snapshot.mic_active);
-            assert!(guard.snapshot.mute_sync_notice.is_some());
+            assert!(guard.snapshot().mute_sync_notice.is_some());
         }
     }
 
@@ -3105,7 +3164,7 @@ mod tests {
         let guard = state.lock().unwrap();
         assert!(!guard.pending_start, "mute sync loss must revoke queued Start");
         assert_eq!(guard.snapshot.phase, RealtimePhase::Stopped);
-        assert!(guard.snapshot.mute_sync_notice.is_some());
+        assert!(guard.snapshot().mute_sync_notice.is_some());
     }
 
     #[test]
