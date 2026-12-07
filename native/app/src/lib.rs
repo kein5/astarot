@@ -33,11 +33,6 @@ use serde_json::{Map, Value};
 pub const MAIN_WINDOW_TITLE: &str = "ASTAROT";
 /// Taskbar and Alt+Tab icon. The title bar itself shows no icon.
 pub(crate) const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../docs/brand/astarot/icon-32.png");
-/// Default window size matching the UI framework PoC prototype (860×640 logical px).
-pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (860.0, 640.0);
-/// Minimum usable window size (covers narrow stacking below 700 logical px).
-pub const MIN_WINDOW_SIZE: (f32, f32) = (400.0, 300.0);
-const WINDOW_ICON_PNG: &[u8] = include_bytes!("../../../docs/brand/astarot/icon-32.png");
 /// The window's size until it is resized, in logical pixels: the core's default of
 /// `MAIN_WINDOW_GEOMETRY` (870×654), which the Tauri app's window opens with too.
 pub const DEFAULT_WINDOW_SIZE: (f32, f32) = (BUILT_IN_GEOMETRY.width as f32, BUILT_IN_GEOMETRY.height as f32);
