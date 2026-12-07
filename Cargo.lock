@@ -533,6 +533,8 @@ dependencies = [
 name = "astarot-platform"
 version = "0.0.0"
 dependencies = [
+ "glob",
+ "serde_json",
  "windows-sys 0.61.2",
 ]
 
