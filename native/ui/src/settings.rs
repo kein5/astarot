@@ -1529,6 +1529,9 @@ impl SettingsApp {
                             .response();
                         if slider_resp.changed() {
                             self.ui_scaling = slider_val;
+                            // The words for the value were made before the slider took the
+                            // change: draw again at once, so that they follow the number.
+                            ui.request_repaint();
                         }
                         focused = slider_resp.focused();
                         ui.text(scaling_display)

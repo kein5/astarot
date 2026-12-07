@@ -779,6 +779,22 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     assert_eq!(slider.value(), Some("120 %"));
     assert_eq!(slider.numeric_value(), Some(120.0));
 
+    // Stepped by a screen reader: once the change is drawn, the words follow the number.
+    let slider_id = nodes.iter().find(|(_, n)| n.role() == Role::Slider).map(|(id, _)| *id).expect("slider id");
+    assert!(ctx.accessibility_action(cpui::accesskit::ActionRequest {
+        action: cpui::accesskit::Action::Increment,
+        target_tree: cpui::accesskit::TreeId::ROOT,
+        target_node: slider_id,
+        data: None,
+    }));
+    // The frame that takes the step, and the one it asks for.
+    let _ = ctx.frame(&mut target, &mut app);
+    let _ = ctx.frame(&mut target, &mut app);
+    let after = ctx.accessibility().nodes;
+    let (_, slider) = after.iter().find(|(_, n)| n.role() == Role::Slider).expect("the UI size slider");
+    assert_eq!(slider.numeric_value(), Some(125.0));
+    assert_eq!(slider.value(), Some("125 %"));
+
     // No control's name carries a description or a setting's key.
     for (_, node) in nodes.iter().filter(|(_, n)| !matches!(n.role(), Role::Note | Role::Button | Role::Label)) {
         let name = node.label().unwrap_or_default();
