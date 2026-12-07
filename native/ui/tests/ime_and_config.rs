@@ -802,6 +802,44 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     }
     config.close();
 }
+/// The four switches under the display settings stand one to a row, named by their rows, and
+/// the two that need a word of explanation have it on the row's info mark.
+#[test]
+fn settings_switches_stand_one_to_a_row_with_their_names() {
+    use cpui::accesskit::Role;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    let font_config = FontConfig::default();
+    let font_set = font_config.to_cpui_font_set();
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    assert!(ctx.frame(&mut target, &mut app).drawn);
+    let _ = ctx.frame(&mut target, &mut app);
+
+    let nodes = ctx.accessibility().nodes;
+    let switches: Vec<(String, f64)> = nodes
+        .iter()
+        .filter(|(_, n)| n.role() == Role::Switch)
+        .map(|(_, n)| (n.label().unwrap_or_default().to_owned(), n.bounds().map_or(0.0, |b| b.y0)))
+        .collect();
+    let names: Vec<&str> = switches.iter().map(|(name, _)| name.as_str()).collect();
+    // In the order of the Tauri app's pages.
+    assert_eq!(names, ["常に手前に表示", "再送信ボタンを表示", "送信後にメッセージ欄をクリア", "起動時に更新を確認"]);
+    // One row each: every switch is below the one before it.
+    for pair in switches.windows(2) {
+        assert!(pair[1].1 > pair[0].1 + 1.0, "{pair:?}");
+    }
+    // What two of them do is said on their rows' info marks.
+    let said = |needle: &str| nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains(needle)));
+    assert!(said("再送信ボタンを表示: 送信したメッセージにポインターを重ねると、再送信ボタンが出ます"));
+    assert!(said("起動時に更新を確認: 起動のたびに新しい版を問い合わせます"));
+    config.close();
+}
+
 /// The list of every core setting and the buttons that save now and read the settings again
 /// are tools for work on the app: a user's screen is without them, and keeps the line that says
 /// what was changed last or that a save failed.
