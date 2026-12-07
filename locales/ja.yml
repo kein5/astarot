@@ -4313,14 +4313,18 @@ cpui:
             update_check: "起動時に更新を確認"
         # UIのフォントの選択肢と、使っているフォントの出どころ。
         fonts:
-            default: "既定（同梱／OS 日本語フォント）"
+            default: "既定（OS の日本語フォント）"
+            # アプリに同梱したフォントを、選択肢の先頭に出すときの名前。
+            packaged: "同梱"
+            packaged_family: "同梱（{{family}}）"
             yu_gothic_ui: "Yu Gothic UI（Windows 標準）"
             biz_udgothic: "BIZ UDGothic（Windows UD）"
             meiryo: "Meiryo（メイリオ）"
             os_preferred: "OS フォント（優先: {{family}}）"
             os_default: "OS 日本語フォント（既定スタック）"
-            bundled: "同梱フォント（メモリ埋め込み）"
-            file: "外部フォントファイル（{{path}}）"
+            bundled: "同梱フォント"
+            # 使う順に並べた2つのフォント。
+            then: "{{first}}、次に {{second}}"
         # ASTAROT_CPUI_DEV_TOOLS=1 のときだけ出る。
         developer:
             list_summary: "コア設定一覧（{{total}} 件・仮想スクロール） / 選択: {{selected}}"

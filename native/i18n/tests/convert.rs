@@ -9,7 +9,7 @@ use cpui::i18n::{Message, Translations};
 #[path = "../codegen/convert.rs"]
 mod convert;
 
-use convert::{Catalog, Locale, convert, fluent_id, read_locale, rust_keys};
+use convert::{Catalog, Locale, convert, fluent_id, read_locale, rust_index, rust_keys};
 
 /// cpui's translations are one for the process; the tests that install some take turns.
 static TURN: Mutex<()> = Mutex::new(());
@@ -205,6 +205,49 @@ fn the_forms_of_a_plural_become_one_message_that_selects_on_count() {
 }
 
 #[test]
+fn a_zero_form_is_shown_for_the_count_zero_in_every_language() {
+    // i18next looks for `_zero` first when the count is 0, also in a language whose plural rules
+    // have no "zero" category (English, Japanese).
+    let en = concat!(
+        "items_zero: \"No items\"\n",
+        "items_one: \"{{count}} item\"\n",
+        "items_other: \"{{count}} items\"\n",
+    );
+    let ja = concat!(
+        "items_zero: \"なし\"\n",
+        "items_one: \"{{count}}件\"\n",
+        "items_other: \"{{count}}件\"\n",
+    );
+    let catalog = catalog(&[("en", en), ("ja", ja)]).unwrap();
+    let keys: Vec<(&str, &[String])> = catalog
+        .messages
+        .iter()
+        .map(|m| (m.key.as_str(), m.variables.as_slice()))
+        .collect();
+    assert_eq!(keys, [("items", &["count".to_owned()][..])]);
+    let show = || {
+        vec![
+            Message::new("items").arg("count", 0).to_string(),
+            Message::new("items").arg("count", 0_usize).to_string(),
+            Message::new("items").arg("count", 0.0).to_string(),
+            Message::new("items").arg("count", 1).to_string(),
+            Message::new("items").arg("count", 2).to_string(),
+            Message::new("items").arg("count", 10).to_string(),
+        ]
+    };
+    assert_eq!(
+        shown(&[("en", en), ("ja", ja)], "en", show),
+        [
+            "No items", "No items", "No items", "1 item", "2 items", "10 items"
+        ]
+    );
+    assert_eq!(
+        shown(&[("en", en), ("ja", ja)], "ja", show),
+        ["なし", "なし", "なし", "1件", "2件", "10件"]
+    );
+}
+
+#[test]
 fn a_text_missing_from_a_language_is_shown_in_the_first_one() {
     let sources = [("en", "a: \"A\"\nb: \"B\"\n"), ("ja", "a: \"エー\"\n")];
     let lines = shown_with(&sources, "ja", &["ja: b is missing"], || {
@@ -293,11 +336,15 @@ fn the_constants_follow_the_groups_of_the_keys() {
         "    pub const ASR_ERROR: crate::Key",
         "    pub const ASR_ERROR_MIC: crate::Key",
         "    pub const FILES: crate::Key = crate::Key::new(\"errors-files\", \"errors.files\", &[\"count\"]);",
-        "pub static ALL: [crate::Key; 7] = [",
     ] {
         assert!(source.contains(expected), "{expected}\nis not in\n{source}");
     }
-    // ALL is sorted by key, as the lookup by name needs: upper case before lower case.
+    // The index is sorted by key, as the lookup by name needs: upper case before lower case.
+    let index = rust_index(&catalog(&[("en", en)]).unwrap().messages);
+    assert!(
+        index.contains("static INDEX: [crate::Key; 7] = ["),
+        "{index}"
+    );
     let order: Vec<usize> = [
         "\"errors.ASR_ERROR\"",
         "\"errors.ASR_ERROR_mic\"",
@@ -305,9 +352,29 @@ fn the_constants_follow_the_groups_of_the_keys() {
         "\"page.404.404\"",
     ]
     .iter()
-    .map(|name| source.rfind(name).unwrap())
+    .map(|name| index.find(name).unwrap())
     .collect();
     assert!(order.is_sorted(), "{order:?}");
+
+    // A key at the top may have any name: the constants' file declares nothing but the constants
+    // and their modules, so `all` or `index` meets no name of the crate.
+    let top = catalog(&[(
+        "en",
+        "all: \"All\"\nindex: \"Index\"\nkeys:\n  all: \"All\"\n",
+    )]);
+    let top = rust_keys(&top.unwrap().messages).unwrap();
+    let items: Vec<&str> = top
+        .lines()
+        .filter(|line| !line.starts_with([' ', '/', '#', '}']))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            "pub const ALL: crate::Key = crate::Key::new(\"all\", \"all\", &[]);",
+            "pub const INDEX: crate::Key = crate::Key::new(\"index\", \"index\", &[]);",
+            "pub mod keys {",
+        ]
+    );
 
     let clash = catalog(&[("en", "a:\n  save: \"Save\"\n  SAVE: \"SAVE\"\n")]).unwrap();
     let error = rust_keys(&clash.messages).unwrap_err();

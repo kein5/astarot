@@ -9,15 +9,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use astarot_app::cli::{Launch, steamvr_unregister};
+use astarot_app::folders::settle_folders;
 use astarot_app::single_instance::{
     APP_IDENTIFIER, SingleInstance, acquire, focus_window_by_title, single_instance_enabled,
 };
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
-    MAIN_WINDOW_TITLE, build_environment, build_window_options, install_ui_language,
-    resolve_folders, resolve_font_strategy, start_realtime_controller,
+    startup_log, MAIN_WINDOW_TITLE, build_environment, build_window_options, install_ui_language,
+    resolve_font_strategy, start_realtime_controller,
 };
+use astarot_error_codes::{Detail, DiagnosticCause};
 use astarot_overlay::default_overlay_backend;
 use astarot_platform::{Platform, QueuedDialogs};
 use astarot_ui::SettingsApp;
@@ -32,7 +34,17 @@ fn main() -> Result<(), cpui::Error> {
     }
 
     let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
-    let folders = resolve_folders(&executable);
+    // The folders, before anything reads them (the log below is in one of them): the Linux
+    // packages' folders of 0.5.x move to their new names here, and the paths saved under a
+    // folder the Windows installer moved are rewritten.
+    let (folders, storage) = settle_folders(&executable);
+    // The app's own log, from before the core starts until after it ends.
+    startup_log::init(&folders.state_dir);
+    startup_log::line("ASTAROT startup began");
+    if let Some(line) = storage {
+        // Result codes only: no path, no setting.
+        startup_log::line(&format!("Storage folders: {line}"));
+    }
 
     // Match `src-tauri`'s single-instance guard before opening `config.json` so two launches
     // (or `astarot-app` alongside `src-tauri`) cannot race and overwrite the same profile.
@@ -44,13 +56,27 @@ fn main() -> Result<(), cpui::Error> {
             APP_IDENTIFIER,
             &folders.state_dir,
             Arc::new(|_args, _cwd| {
+                startup_log::line("Second launch requested; restoring main window");
                 focus_window_by_title(MAIN_WINDOW_TITLE);
             }),
         ) {
             Ok(SingleInstance::Primary(guard)) => Some(guard),
-            Ok(SingleInstance::Secondary { .. }) => return Ok(()),
-            Err(err) => {
-                eprintln!("astarot-app: single-instance lock unavailable ({err}); continuing");
+            Ok(SingleInstance::Secondary { notified }) => {
+                startup_log::line(if notified {
+                    "ASTAROT already runs; its main window was asked to show"
+                } else {
+                    "ASTAROT already runs; it did not answer the request to show its main window"
+                });
+                return Ok(());
+            }
+            Err(error) => {
+                // The cause, not the error's text, which may name the settings folder.
+                let cause = DiagnosticCause::new("app.single_instance", "acquire");
+                let cause = match error.raw_os_error() {
+                    Some(code) => cause.with(Detail::OsError(code)),
+                    None => cause,
+                };
+                startup_log::report("single_instance_unavailable", &cause);
                 None
             }
         }
@@ -90,7 +116,15 @@ fn main() -> Result<(), cpui::Error> {
     if CUSTOM_TITLE_BAR {
         app = app.with_custom_title_bar(MAIN_WINDOW_TITLE);
     }
+    startup_log::line("Main window is ready");
     let run_result = cpui::run(options, app);
     realtime.shutdown();
+    if run_result.is_err() {
+        // Which kind of failure is in the process's exit; the text may name a file.
+        startup_log::report("window_loop_failed", &DiagnosticCause::new("app.window", "run"));
+    }
+    // The causes still waiting to be written, before the process ends.
+    startup_log::flush(std::time::Duration::from_secs(1));
+    startup_log::line("ASTAROT event loop ended");
     run_result
 }

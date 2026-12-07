@@ -11,7 +11,8 @@
 //  - any other string literal handed to a call that shows its argument, such as ui.button("Save")
 //    or setting_row(ui, theme, "Label", Some("Description"), ...), also through format!(), Some()
 //    and the branches of an if or a match (kind "rust-call:<name>"). UI_CALLS lists the calls.
-// Comments, byte strings, `#[cfg(test)]` items and `#[test]` functions are not read. A literal
+// Comments, byte strings, `#[test]` functions and what a cfg keeps to test builds (`#[cfg(test)]`,
+// `#[cfg(all(test, unix))]`; not `#[cfg(any(test, windows))]`) are not read. A literal
 // that only names something (an id, a path) or is made of the allowed terms is not text.
 //
 // The scanner reads tokens, not a syntax tree: enough to tell strings from comments and to know
@@ -230,28 +231,76 @@ const CLOSE = new Set([")", "]", "}"]);
 const isPunct = (token, value) => token?.type === "punct" && token.value === value;
 const isIdent = (token, value) => token?.type === "ident" && token.value === value;
 
+// Whether the cfg predicate that starts at tokens[at] holds in test builds only, and the index
+// after it: `test`, an all(...) with such a part, or an any(...) whose every part is one.
+// any(test, windows) also holds outside tests, and so does not(...).
+const readPredicate = (tokens, at) => {
+    const name = tokens[at]?.type === "ident" ? tokens[at].value : null;
+    if (!isPunct(tokens[at + 1], "(")) {
+        // A name, or a name with a value (feature = "x").
+        return { end: at + (isPunct(tokens[at + 1], "=") ? 3 : 1), testOnly: name === "test" };
+    }
+    const parts = [];
+    let i = at + 2;
+    while (i < tokens.length && !isPunct(tokens[i], ")")) {
+        if (isPunct(tokens[i], ",")) {
+            i++;
+            continue;
+        }
+        const part = readPredicate(tokens, i);
+        parts.push(part.testOnly);
+        i = part.end;
+    }
+    const testOnly =
+        name === "all" ? parts.some(Boolean) : name === "any" ? parts.length > 0 && parts.every(Boolean) : false;
+    return { end: i + 1, testOnly };
+};
+
 // The index after the attribute that starts at tokens[at] ("#" then "[" or "![") and whether it
-// marks test-only code: #[test], #[cfg(test)], #[cfg(all(test, ...))]; not #[cfg(not(test))].
+// marks test-only code: #[test], or a #[cfg(...)] that holds in test builds only.
 const readAttribute = (tokens, at) => {
     let i = at + 1;
     const inner = isPunct(tokens[i], "!");
     if (inner) i++;
     if (!isPunct(tokens[i], "[")) return null;
+    const first = i + 1;
     let depth = 0;
-    const names = [];
     for (; i < tokens.length; i++) {
         const token = tokens[i];
-        if (token.type === "ident") names.push(token.value);
-        else if (isPunct(token, "[")) depth++;
+        if (isPunct(token, "[")) depth++;
         else if (isPunct(token, "]") && --depth === 0) break;
     }
     const testOnly =
-        (names.length === 1 && names[0] === "test") ||
-        (names[0] === "cfg" && names.includes("test") && !names.includes("not"));
+        (isIdent(tokens[first], "test") && i === first + 1) ||
+        (isIdent(tokens[first], "cfg") && isPunct(tokens[first + 1], "(") && readPredicate(tokens, first + 2).testOnly);
     return { end: i + 1, inner, testOnly };
 };
 
-// The index after the item that starts at tokens[at]: up to its ";" or through its "{...}".
+// What an item or a statement starts with. Anything else an attribute stands on is a part of a
+// list: a match arm, a field or a variant.
+const ITEM_START = new Set([
+    "pub",
+    "fn",
+    "mod",
+    "impl",
+    "use",
+    "const",
+    "static",
+    "struct",
+    "enum",
+    "union",
+    "type",
+    "trait",
+    "unsafe",
+    "async",
+    "extern",
+    "macro_rules",
+    "let",
+]);
+
+// The index after what the attributes at tokens[at] stand on. An item or a statement runs up to
+// its ";" or through its "{...}". A match arm, a field or a variant also ends at its "," (an
+// item's generics have commas outside every bracket, so an item does not).
 const skipItem = (tokens, at) => {
     let i = at;
     while (isPunct(tokens[i], "#")) {
@@ -259,6 +308,7 @@ const skipItem = (tokens, at) => {
         if (!attribute) break;
         i = attribute.end;
     }
+    const listed = !(tokens[i]?.type === "ident" && ITEM_START.has(tokens[i].value));
     let depth = 0;
     for (; i < tokens.length; i++) {
         const token = tokens[i];
@@ -266,11 +316,39 @@ const skipItem = (tokens, at) => {
         if (OPEN[token.value]) depth++;
         else if (CLOSE.has(token.value)) {
             depth--;
-            if (depth === 0 && token.value === "}") return i + 1;
             if (depth < 0) return i;
-        } else if (token.value === ";" && depth === 0) return i + 1;
+            // An arm's value goes on after a block: if a { ... } else { ... }, match x { ... }.len().
+            const goesOn = listed && (isIdent(tokens[i + 1], "else") || isPunct(tokens[i + 1], "."));
+            if (depth === 0 && token.value === "}" && !goesOn) return i + 1;
+        } else if (depth === 0 && (token.value === ";" || (listed && token.value === ","))) return i + 1;
     }
     return i;
+};
+
+// The index of the bracket that closes the block tokens[at] is in, or the end of the file.
+const endOfBlock = (tokens, at) => {
+    let depth = 0;
+    for (let i = at; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (token.type !== "punct") continue;
+        if (OPEN[token.value]) depth++;
+        else if (CLOSE.has(token.value) && --depth < 0) return i;
+    }
+    return tokens.length;
+};
+
+// Whether the string at tokens[at] is compared or matched against (a == "x", "x" | "y" => ...)
+// rather than being the value of the expression it stands in.
+const isCompared = (tokens, at) => {
+    const [before, previous, next, after] = [tokens[at - 2], tokens[at - 1], tokens[at + 1], tokens[at + 2]];
+    const comparison = (first, second) => isPunct(second, "=") && (isPunct(first, "=") || isPunct(first, "!"));
+    return (
+        comparison(before, previous) ||
+        comparison(next, after) ||
+        isPunct(previous, "|") ||
+        isPunct(next, "|") ||
+        (isPunct(next, "=") && isPunct(after, ">"))
+    );
 };
 
 // Scans one file. Returns { keys: [...], hardcoded: [...], errors: [...] } in the shape
@@ -332,9 +410,10 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
         if (isPunct(token, "#")) {
             const attribute = readAttribute(tokens, i);
             if (attribute) {
-                // #![cfg(test)] covers the rest of the file.
-                if (attribute.testOnly && attribute.inner) break;
-                i = (attribute.testOnly ? skipItem(tokens, attribute.end) : attribute.end) - 1;
+                // #![cfg(test)] covers what it stands in: the module, or at the top the file.
+                if (attribute.testOnly && attribute.inner && stack.length === 0) break;
+                if (attribute.testOnly && attribute.inner) i = endOfBlock(tokens, attribute.end) - 1;
+                else i = (attribute.testOnly ? skipItem(tokens, attribute.end) : attribute.end) - 1;
                 continue;
             }
         }
@@ -344,13 +423,18 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
                 const macro = isPunct(before, "!") && tokens[i - 2]?.type === "ident";
                 const name = macro ? `${tokens[i - 2].value}!` : before?.type === "ident" ? before.value : null;
                 // A group or a tuple passes its content on, and so does a wrapper such as format!().
-                const strict = name === "find" && isPunct(tokens[i - 2], ":") && isIdent(tokens[i - 4], "Key");
+                // The argument of Key::find is a key ("strict"), also inside a group. Another
+                // call's argument is not: format!() puts a key together, a method takes its own.
+                const strict =
+                    (name === "find" && isPunct(tokens[i - 2], ":") && isIdent(tokens[i - 4], "Key")) ||
+                    (name === null && stack.at(-1)?.strict === true);
                 stack.push({ close: ")", name, passes: name === null || WRAPPERS.has(name), strict });
             } else if (token.value === "[") {
                 stack.push({ close: "]", name: null, passes: true });
             } else if (token.value === "{") {
                 // The branches of an if or a match pass their value on; a closure's body does not.
-                stack.push({ close: "}", name: null, passes: !isPunct(before, "|") });
+                const passes = !isPunct(before, "|");
+                stack.push({ close: "}", name: null, passes, strict: passes && stack.at(-1)?.strict === true });
             } else if (CLOSE.has(token.value)) {
                 if (stack.at(-1)?.close === token.value) stack.pop();
             }
@@ -360,12 +444,17 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
 
         const text = collapse(token.value);
         const where = { file, line: token.line, column: token.column };
+        if (stack.at(-1)?.strict === true && !isCompared(tokens, i)) {
+            // Key::find takes the name of one text, whatever the string looks like.
+            const message = resolveKey(token.value, index);
+            if (message) keys.push({ ...where, message });
+            continue;
+        }
         if (KEY_LIKE.test(token.value) && !FILE_NAME.test(token.value)) {
             const namespace = token.value.slice(0, token.value.indexOf("."));
-            const strict = stack.at(-1)?.strict === true;
-            if (strict || index.namespaces.has(namespace)) {
+            if (index.namespaces.has(namespace)) {
                 // A string that only looks like a key may also name a group (a list of codes).
-                const message = resolveKey(token.value, index, { allowBranch: !strict });
+                const message = resolveKey(token.value, index, { allowBranch: true });
                 if (message) keys.push({ ...where, message });
                 continue;
             }

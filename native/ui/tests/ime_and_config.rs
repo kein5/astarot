@@ -15,7 +15,9 @@ use std::sync::Arc;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Config, Environment, Platform as CorePlatform, SaveOutcome, keys};
 use astarot_platform::Platform;
-use astarot_ui::settings::{font_summary, format_save_failure_message, format_scaling_label};
+use astarot_ui::settings::{
+    font_summary, format_save_failure_message, format_scaling_label, packaged_font_label,
+};
 use astarot_ui::SettingsApp;
 use cpui::{App, Color, Context, FontWeight, Key, Offscreen};
 use segal_cpui::{FontConfig, FontStrategy, ReadoutTone, SegalTheme};
@@ -848,8 +850,8 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
         "UI scaling",
         "Always on top",
         "Check for updates at startup",
-        "Yu Gothic UI (Windows default)",
-        "Settings loaded | Font: System font (preferred: Yu Gothic UI) | Reduce motion: on",
+        "Default (system Japanese fonts)",
+        "Settings loaded | Font: System Japanese fonts (default stack) | Reduce motion: on",
         "Saves: 0 | Scale: 100% | Settings: ",
         "Core settings: ",
         "Selected: none",
@@ -867,10 +869,111 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
     let japanese = |c: char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}');
     let left: Vec<&String> = texts.iter().filter(|text| text.chars().any(japanese)).collect();
     assert!(left.is_empty(), "text still in Japanese: {left:?}");
+    // The closed select shows only the font in use; the other choices are named in English too.
+    let fonts: Vec<&str> = app.font_options().iter().map(|(_, name)| name.as_str()).collect();
+    assert!(fonts.contains(&"BIZ UDGothic (Windows UD)"), "{fonts:?}");
 
     assert_eq!(format_scaling_label(225, 200), "Applied 200% (saved 225%)");
     assert!(format_save_failure_message("permission_denied").contains("permission_denied"));
     config.close();
+}
+
+/// A saved font that is still the core's default is no choice of the user's: the app's packaged
+/// font is drawn first and is what the select shows, and nothing is written for it.
+#[test]
+fn a_font_never_chosen_gives_way_to_the_packaged_font() {
+    use astarot_core::config::schema::FONT_FAMILY_DEFAULT;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    let packaged = FontStrategy::FontFile {
+        path: Path::new("fonts").join("NotoSansJP[wght].ttf"),
+        fallback_os: true,
+    };
+    let open = |saved: Option<&str>| {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_temp_config(dir.path());
+        if let Some(saved) = saved {
+            config.write(keys::FONT_FAMILY, saved.to_string()).expect("font");
+        }
+        let font_config = FontConfig::from_saved_family(&config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT)
+            .with_strategy(packaged.clone());
+        let app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        (dir, config, app)
+    };
+
+    // A new profile: the setting holds the core's default.
+    let (_dir, config, app) = open(None);
+    assert_eq!(config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT);
+    assert_eq!(app.snapshot().font_family, "", "shown as not chosen");
+    let options = app.font_options();
+    assert_eq!(options[0], (String::new(), "同梱（Noto Sans JP）".to_string()));
+    assert!(options.iter().all(|(saved, _)| saved != FONT_FAMILY_DEFAULT), "a font that cannot be picked is not offered");
+    assert_eq!(config.read(keys::FONT_FAMILY), FONT_FAMILY_DEFAULT, "reading the setting writes nothing");
+    config.close();
+
+    // A font the user chose stays chosen.
+    let (_dir, config, app) = open(Some("Meiryo"));
+    assert_eq!(app.snapshot().font_family, "Meiryo");
+    assert!(app.font_options().iter().any(|(saved, _)| saved == "Meiryo"));
+    config.close();
+}
+
+/// The status line names the fonts in the order they are used, and a font file by its name
+/// without its folder. The words are those of the UI language.
+#[test]
+fn the_font_summary_and_the_packaged_font_are_named_in_the_ui_language() {
+    let file = FontStrategy::FontFile {
+        path: Path::new("some").join("deep").join("folder").join("NotoSansJP[wght].ttf"),
+        fallback_os: true,
+    };
+    static DUMMY: &[u8] = b"font-bytes";
+    let bytes = FontStrategy::BundledBytes { ui: DUMMY, mono: None, fallback_os: true };
+    let shown = || {
+        [
+            font_summary(&FontConfig::from_user_family("Yu Gothic UI").with_strategy(file.clone())),
+            font_summary(&FontConfig::default().with_strategy(file.clone())),
+            font_summary(&FontConfig::default().with_strategy(bytes.clone())),
+            font_summary(&FontConfig::from_user_family("Meiryo").with_strategy(bytes.clone())),
+            font_summary(&FontConfig::from_user_family("Meiryo")),
+            font_summary(&FontConfig::default()),
+            packaged_font_label(&bytes).expect("built-in bytes are a packaged font"),
+            packaged_font_label(&file).expect("a font file is a packaged font"),
+        ]
+    };
+    assert_eq!(packaged_font_label(&FontStrategy::OsJapanese), None);
+
+    let language = astarot_i18n::testing::use_language("ja");
+    assert_eq!(
+        shown(),
+        [
+            "Yu Gothic UI、次に NotoSansJP[wght].ttf",
+            "NotoSansJP[wght].ttf",
+            "同梱フォント",
+            "Meiryo、次に 同梱フォント",
+            "OS フォント（優先: Meiryo）",
+            "OS 日本語フォント（既定スタック）",
+            "同梱",
+            "同梱（Noto Sans JP）",
+        ]
+    );
+    drop(language);
+
+    let _language = astarot_i18n::testing::use_language("en");
+    assert_eq!(
+        shown(),
+        [
+            "Yu Gothic UI, then NotoSansJP[wght].ttf",
+            "NotoSansJP[wght].ttf",
+            "Bundled font",
+            "Meiryo, then Bundled font",
+            "System font (preferred: Meiryo)",
+            "System Japanese fonts (default stack)",
+            "Bundled",
+            "Bundled (Noto Sans JP)",
+        ]
+    );
 }
 
 #[test]

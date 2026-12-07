@@ -4326,14 +4326,18 @@ cpui:
             update_check: "Check for updates at startup"
         # The choices of the UI font, and where the font in use comes from.
         fonts:
-            default: "Default (bundled or system Japanese font)"
+            default: "Default (system Japanese fonts)"
+            # The name of the font the app is packaged with, at the top of the choices.
+            packaged: "Bundled"
+            packaged_family: "Bundled ({{family}})"
             yu_gothic_ui: "Yu Gothic UI (Windows default)"
             biz_udgothic: "BIZ UDGothic (Windows UD)"
             meiryo: "Meiryo"
             os_preferred: "System font (preferred: {{family}})"
             os_default: "System Japanese fonts (default stack)"
-            bundled: "Bundled font (embedded in memory)"
-            file: "Font file ({{path}})"
+            bundled: "Bundled font"
+            # Two fonts in the order they are used.
+            then: "{{first}}, then {{second}}"
         # Shown only with ASTAROT_CPUI_DEV_TOOLS=1.
         developer:
             list_summary: "Core settings: {{total}} (virtual scrolling) / Selected: {{selected}}"

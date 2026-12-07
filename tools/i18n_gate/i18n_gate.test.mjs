@@ -270,6 +270,91 @@ test("Rust: test-only code is not read", () => {
     assert.deepEqual(found(scanRust('#![cfg(test)]\nconst A: &str = "試験のファイル";\n')), []);
 });
 
+test("Rust: a cfg that also holds outside tests is read", () => {
+    const result = scanRust(`
+        #[cfg(any(test, windows))]
+        fn on_windows_too() -> &'static str { "試験の外でも出る" }
+        #[cfg(any(test, feature = "testing"))]
+        const SHARED: &str = "機能でも出る";
+        #[cfg(any(test))]
+        const ONLY: &str = "試験だけの定数";
+        #[cfg(all(unix, any(test, all(test, debug_assertions))))]
+        const NESTED: &str = "入れ子でも試験だけ";
+        #[cfg(all(test, not(windows)))]
+        const NOT_WINDOWS: &str = "ほかのOSの試験";
+        #[cfg(all(unix, not(test)))]
+        const RELEASED: &str = "製品の文言";
+        #[cfg_attr(test, allow(dead_code))]
+        const ATTR: &str = "属性だけ";
+    `);
+    assert.deepEqual(found(result), [
+        "3:rust-text:試験の外でも出る",
+        "5:rust-text:機能でも出る",
+        "13:rust-text:製品の文言",
+        "15:rust-text:属性だけ",
+    ]);
+});
+
+test("Rust: a test-only match arm, field or variant ends at its comma", () => {
+    const result = scanRust(`
+        fn label(kind: Kind) -> &'static str {
+            match kind {
+                #[cfg(test)]
+                Kind::Fake => "試験の腕",
+                Kind::Real => "本物の腕",
+                #[cfg(test)]
+                Kind::Block => { "試験のブロック" }
+                Kind::Chosen => if kind.on() { "入" } else { "切" },
+                #[cfg(test)]
+                Kind::Either => if kind.on() { "試験の入" } else { "試験の切" },
+                Kind::Last => "最後の腕",
+            }
+        }
+        const LABELS: Labels = Labels {
+            #[cfg(test)]
+            fake: "試験の欄",
+            real: "本物の欄",
+        };
+        #[cfg(test)]
+        fn generic<A, B>(a: A, b: B) -> &'static str { "試験の関数" }
+        const AFTER: &str = "あとの文言";
+    `);
+    assert.deepEqual(found(result), [
+        "6:rust-text:本物の腕",
+        "9:rust-text:入",
+        "9:rust-text:切",
+        "12:rust-text:最後の腕",
+        "18:rust-text:本物の欄",
+        "22:rust-text:あとの文言",
+    ]);
+});
+
+test("Rust: #![cfg(test)] inside a module covers that module only", () => {
+    const result = scanRust(`
+        const BEFORE: &str = "前の文言";
+        mod checks {
+            #![cfg(test)]
+            const INSIDE: &str = "試験のモジュール";
+            mod deeper { const DEEPER: &str = "その中"; }
+        }
+        mod shown {
+            #![allow(dead_code)]
+            const SHOWN: &str = "出る文言";
+        }
+        fn view(ui: &mut Ui<'_>) { ui.text("Shown after it"); }
+    `);
+    assert.deepEqual(found(result), [
+        "2:rust-text:前の文言",
+        "10:rust-text:出る文言",
+        "12:rust-call:text:Shown after it",
+    ]);
+    // At the top of a file it covers the file.
+    assert.deepEqual(
+        found(scanRust('#![cfg(test)]\nmod a { const A: &str = "試験"; }\nconst B: &str = "試験";\n')),
+        [],
+    );
+});
+
 test("Rust: i18n-exempt comments with a reason are allowed", () => {
     const result = scanRust(`
         // i18n-exempt: a font's own name
@@ -307,6 +392,7 @@ test("Rust: keys named as strings must exist", () => {
         [
             '3: "main.missing" is not defined in the reference locale',
             // A string that only looks like a key may name a group; Key::find takes one text.
+            '3: "main" names a group of keys, not one text',
             '4: "voice.gone" is not defined in the reference locale',
             '6: "nope.title" is not defined in the reference locale',
         ],
@@ -314,6 +400,52 @@ test("Rust: keys named as strings must exist", () => {
     assert.deepEqual(
         scanRust('fn f() { Key::find("main.list"); }').keys.map((k) => k.message),
         ['"main.list" names a group of keys, not one text'],
+    );
+});
+
+test("Rust: the argument of Key::find is a key whatever it looks like", () => {
+    const { keys, hardcoded } = scanRust(`
+        fn keys() {
+            Key::find("missing"); Key::find("main"); Key::find("voice.pth"); Key::find("Not A Key");
+            Key::find("main.title"); Key::find("");
+            let plain = ["missing", "Not A Key"];
+        }
+    `);
+    assert.deepEqual(
+        keys.map((k) => `${k.line}: ${k.message}`),
+        [
+            '3: "missing" is not defined in the reference locale',
+            '3: "main" names a group of keys, not one text',
+            '3: "voice.pth" is not defined in the reference locale',
+            '3: "Not A Key" is not defined in the reference locale',
+            '4: "" is not defined in the reference locale',
+        ],
+    );
+    assert.deepEqual(hardcoded, []);
+});
+
+test("Rust: Key::find checks a key behind parentheses and branches", () => {
+    const { keys } = scanRust(`
+        fn keys(flag: bool, kind: Kind, code: &str) {
+            Key::find(if flag { "nope.title" } else { "main.title" });
+            Key::find(("gone"));
+            Key::find(match kind { Kind::A => "voice.ok", Kind::B => { "voice.gone" } _ => "main.files" });
+            Key::find(if code == "nope.code" { "main.title" } else if "nope.other" != code { "voice.ok" } else { "main.absent" });
+            Key::find(match code { "nope.pattern" | "nope.second" => "main.title", _ => "voice.ok" });
+            Key::find(&format!("nope.{code}"));
+            Key::find(code.strip_prefix("nope.prefix").unwrap_or("nope.argument"));
+            Key::find(lookup(|name| { "nope.closure" }));
+            let later = if flag { "nope.later" } else { "main.title" };
+        }
+    `);
+    assert.deepEqual(
+        keys.map((k) => `${k.line}: ${k.message}`),
+        [
+            '3: "nope.title" is not defined in the reference locale',
+            '4: "gone" is not defined in the reference locale',
+            '5: "voice.gone" is not defined in the reference locale',
+            '6: "main.absent" is not defined in the reference locale',
+        ],
     );
 });
 

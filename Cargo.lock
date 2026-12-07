@@ -348,6 +348,7 @@ dependencies = [
  "astarot-app-identity",
  "astarot-audio-routing",
  "astarot-core",
+ "astarot-error-codes",
  "astarot-i18n",
  "astarot-ops",
  "astarot-overlay",

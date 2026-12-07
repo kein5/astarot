@@ -141,7 +141,11 @@ fn every_text_of_both_languages_is_shown_as_i18next_shows_it() {
         for (base, forms) in &groups {
             let found = Key::find(base).unwrap_or_else(|| panic!("{language}: {base} has no key"));
             for count in [0_u64, 1, 2, 5, 11, 21, 101, 1_234_567] {
-                let form = &forms[category(language, count)];
+                // i18next looks for the `_zero` form first when the count is 0.
+                let form = match forms.get("zero") {
+                    Some(zero) if count == 0 => zero,
+                    _ => &forms[category(language, count)],
+                };
                 let names: BTreeSet<String> =
                     forms.values().flat_map(|text| variables(text)).collect();
                 let mut values: BTreeMap<String, String> = names
@@ -183,7 +187,7 @@ fn the_keys_are_the_keys_of_the_reference_locale() {
             }
         }
     }
-    let actual: BTreeMap<String, BTreeSet<String>> = keys::ALL
+    let actual: BTreeMap<String, BTreeSet<String>> = Key::all()
         .iter()
         .map(|key| {
             let variables = key
@@ -195,7 +199,7 @@ fn the_keys_are_the_keys_of_the_reference_locale() {
         })
         .collect();
     assert_eq!(actual, expected);
-    assert_eq!(keys::ALL.len(), expected.len(), "no key is listed twice");
+    assert_eq!(Key::all().len(), expected.len(), "no key is listed twice");
     // Both languages have the same keys (the gate holds the locale files to that too).
     let japanese = locale("ja");
     assert_eq!(
@@ -207,7 +211,7 @@ fn the_keys_are_the_keys_of_the_reference_locale() {
 #[test]
 fn no_two_keys_share_a_fluent_id() {
     let mut ids = BTreeMap::new();
-    for key in &keys::ALL {
+    for key in Key::all() {
         assert_eq!(key.id(), key.name().replace('.', "-"), "{}", key.name());
         // An id is what cpui looks up: no `.`, which it reads as "message.attribute".
         assert!(
@@ -233,12 +237,12 @@ fn no_two_keys_share_a_fluent_id() {
 #[test]
 fn a_key_is_found_by_its_name() {
     assert!(
-        keys::ALL
+        Key::all()
             .windows(2)
             .all(|pair| pair[0].name() < pair[1].name()),
-        "ALL is sorted"
+        "the keys are sorted"
     );
-    for key in &keys::ALL {
+    for key in Key::all() {
         assert_eq!(Key::find(key.name()), Some(*key));
     }
     assert_eq!(Key::find("studio.minimize"), Some(keys::studio::MINIMIZE));

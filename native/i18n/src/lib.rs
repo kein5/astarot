@@ -46,6 +46,10 @@ pub mod keys {
     include!(concat!(env!("OUT_DIR"), "/keys.rs"));
 }
 
+// `INDEX`: every key, sorted by its name. It stands outside `keys`, where every name belongs to
+// the locale files.
+include!(concat!(env!("OUT_DIR"), "/index.rs"));
+
 const EN: &str = include_str!(concat!(env!("OUT_DIR"), "/en.ftl"));
 const JA: &str = include_str!(concat!(env!("OUT_DIR"), "/ja.ftl"));
 
@@ -137,8 +141,13 @@ impl Key {
     /// assert_eq!(Key::find("common.no_such_text"), None);
     /// ```
     pub fn find(name: &str) -> Option<Key> {
-        let index = keys::ALL.binary_search_by(|key| key.name.cmp(name)).ok()?;
-        Some(keys::ALL[index])
+        let index = INDEX.binary_search_by(|key| key.name.cmp(name)).ok()?;
+        Some(INDEX[index])
+    }
+
+    /// Every text, sorted by its name.
+    pub fn all() -> &'static [Key] {
+        &INDEX
     }
 
     /// The id of the Fluent message: the name with `-` between its parts.

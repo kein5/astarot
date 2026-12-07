@@ -152,6 +152,46 @@ impl FontStrategy {
     }
 }
 
+/// The font family the user chose, from the saved `FONT_FAMILY`: empty when the saved value is
+/// empty or still `built_in`, the value the setting starts with.
+pub fn chosen_family<'a>(saved: &'a str, built_in: &str) -> &'a str {
+    let saved = saved.trim();
+    if saved == built_in.trim() { "" } else { saved }
+}
+
+/// The font the app is packaged with, for the screens that name it in the user's language.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PackagedFont {
+    /// Font bytes built into the app, which carry no name.
+    Embedded,
+    /// A font file: its file's name alone (its folder is of no use in a status line), and the
+    /// family a list of choices offers it by.
+    File { file_name: String, family: String },
+}
+
+/// The font the app is packaged with, from its file's name: none with the system's fonts.
+pub fn packaged_font(strategy: &FontStrategy) -> Option<PackagedFont> {
+    match strategy {
+        FontStrategy::OsJapanese => None,
+        FontStrategy::BundledBytes { .. } => Some(PackagedFont::Embedded),
+        FontStrategy::FontFile { path, .. } => {
+            let file_name = path
+                .file_name()
+                .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+            let file = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+            // The variable font is NotoSansJP[wght].ttf; the alternates carry a weight's name.
+            let family = if file.starts_with("NotoSansJP") {
+                "Noto Sans JP".to_string()
+            } else if file.starts_with("IBMPlexSansJP") {
+                "IBM Plex Sans JP".to_string()
+            } else {
+                file
+            };
+            Some(PackagedFont::File { file_name, family })
+        }
+    }
+}
+
 /// Complete font selection built from persisted settings and a swappable [`FontStrategy`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontConfig {
@@ -187,6 +227,13 @@ impl FontConfig {
             user_family,
             ..Self::default()
         }
+    }
+
+    /// Builds a [`FontConfig`] from the saved `FONT_FAMILY`, where `built_in` is the value the
+    /// setting has before the user chooses a font. A saved value equal to it is no choice of the
+    /// user's: it counts as none, so the packaged font, when there is one, is drawn first.
+    pub fn from_saved_family(saved: &str, built_in: &str) -> Self {
+        Self::from_user_family(chosen_family(saved, built_in))
     }
 
     /// Overrides the underlying [`FontStrategy`] (for example to switch to bundled bytes or a
@@ -338,6 +385,62 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_fonts_come_in_the_order_they_are_used_and_a_file_is_named_without_its_folder() {
+        let file = FontStrategy::FontFile {
+            path: PathBuf::from("some").join("deep").join("folder").join("NotoSansJP[wght].ttf"),
+            fallback_os: true,
+        };
+        // A saved family comes before the packaged file, as in the font set itself.
+        let both = FontConfig::from_user_family("Yu Gothic UI").with_strategy(file.clone());
+        let set = both.to_cpui_font_set_for_platform(false, false);
+        assert_eq!(set.ui[0], FontSpec::Name("Yu Gothic UI".into()));
+        assert!(matches!(&set.ui[1], FontSpec::Path(path) if path.ends_with("NotoSansJP[wght].ttf")));
+
+        // The file is named by its name, never its folder. The words around it are the
+        // screen's, in the user's language (`font_summary` in astarot-ui).
+        let Some(PackagedFont::File { file_name, .. }) = packaged_font(&file) else {
+            panic!("a font file is a packaged font");
+        };
+        assert_eq!(file_name, "NotoSansJP[wght].ttf");
+        assert!(!file_name.contains("folder"));
+
+        static DUMMY: &[u8] = b"font-bytes";
+        let bytes = FontStrategy::BundledBytes { ui: DUMMY, mono: None, fallback_os: true };
+        assert_eq!(packaged_font(&bytes), Some(PackagedFont::Embedded));
+    }
+    #[test]
+    fn a_saved_family_that_is_still_the_built_in_one_is_no_choice() {
+        assert_eq!(chosen_family("Yu Gothic UI", "Yu Gothic UI"), "");
+        assert_eq!(chosen_family("  Yu Gothic UI ", "Yu Gothic UI"), "");
+        assert_eq!(chosen_family("", "Yu Gothic UI"), "");
+        assert_eq!(chosen_family("Meiryo", "Yu Gothic UI"), "Meiryo");
+
+        let file = FontStrategy::FontFile { path: PathBuf::from("fonts").join("NotoSansJP[wght].ttf"), fallback_os: true };
+        // Not chosen: the packaged file is drawn first, and the system's fonts fill in after it.
+        let not_chosen = FontConfig::from_saved_family("Yu Gothic UI", "Yu Gothic UI").with_strategy(file.clone());
+        assert_eq!(not_chosen.user_family, None);
+        let set = not_chosen.to_cpui_font_set_for_platform(false, false);
+        assert!(matches!(&set.ui[0], FontSpec::Path(path) if path.ends_with("NotoSansJP[wght].ttf")));
+        // Chosen: the user's font stays in front of the packaged one.
+        let chosen = FontConfig::from_saved_family("Meiryo", "Yu Gothic UI").with_strategy(file);
+        assert_eq!(chosen.user_family.as_deref(), Some("Meiryo"));
+        assert_eq!(chosen.to_cpui_font_set_for_platform(false, false).ui[0], FontSpec::Name("Meiryo".into()));
+    }
+
+    #[test]
+    fn the_packaged_font_is_offered_by_its_family_name() {
+        let file = |name: &str| FontStrategy::FontFile { path: PathBuf::from("fonts").join(name), fallback_os: true };
+        let family = |name: &str| match packaged_font(&file(name)) {
+            Some(PackagedFont::File { family, .. }) => family,
+            other => panic!("{name}: {other:?}"),
+        };
+        assert_eq!(family("NotoSansJP[wght].ttf"), "Noto Sans JP");
+        assert_eq!(family("NotoSansJP-Regular.otf"), "Noto Sans JP");
+        assert_eq!(family("IBMPlexSansJP-Regular.ttf"), "IBM Plex Sans JP");
+        assert_eq!(family("BIZUDPGothic-Regular.ttf"), "BIZUDPGothic-Regular");
+        assert_eq!(packaged_font(&FontStrategy::OsJapanese), None);
+    }
     #[test]
     fn linux_default_sets_japanese_cjk_language_and_stack() {
         let set = FontConfig::default().to_cpui_font_set_for_platform(false, false);

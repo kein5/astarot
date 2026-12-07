@@ -9,16 +9,17 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
-use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys};
+use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
 use astarot_i18n::keys::cpui::settings as text;
 use astarot_i18n::keys::{main_page, studio};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect};
 use cpui::{Align, App, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
-    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions,
-    TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState,
-    UI_SCALING_MAX, UI_SCALING_MIN, section_header, setting_group, setting_row_with_focus,
+    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme,
+    TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
+    TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, packaged_font, section_header,
+    setting_group, setting_row_with_focus,
     status_readout, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
@@ -459,6 +460,11 @@ impl SettingsApp {
         }
     }
 
+    /// The fonts the font select offers, as (saved name, shown name).
+    pub fn font_options(&self) -> &[(String, String)] {
+        &self.font_options
+    }
+
     /// Returns a snapshot of the current UI state for testing and diagnostics.
     pub fn snapshot(&self) -> SettingsSnapshot {
         let effective_error = self
@@ -651,9 +657,12 @@ impl SettingsApp {
         self.compute_type_options =
             build_compute_type_options(&selected_device.compute_types, &self.compute_type);
 
-        self.font_family = appearance.font_family.clone();
-        self.persisted_font_family = appearance.font_family;
-        self.font_options = build_font_options(&self.font_family);
+        // A saved font that is still the core's default is no choice of the user's: the select
+        // shows the first option, and nothing is written until the user picks another.
+        let chosen = chosen_family(&appearance.font_family, schema::FONT_FAMILY_DEFAULT).to_string();
+        self.font_family = chosen.clone();
+        self.persisted_font_family = chosen;
+        self.font_options = build_font_options(&self.font_family, &self.font_config.strategy);
         self.font_config = FontConfig::from_user_family(&self.font_family)
             .with_strategy(self.font_config.strategy.clone());
 
@@ -830,7 +839,7 @@ impl SettingsApp {
         match self.config.write(keys::FONT_FAMILY, self.font_family.clone()) {
             Ok(stored) => {
                 self.persisted_font_family = stored.clone();
-                self.font_config = FontConfig::from_user_family(&stored)
+                self.font_config = FontConfig::from_saved_family(&stored, schema::FONT_FAMILY_DEFAULT)
                     .with_strategy(self.font_config.strategy.clone());
                 self.record_write_ok(
                     tr!(text::status::FONT_CHANGED, font = font_summary(&self.font_config))
@@ -1778,18 +1787,31 @@ fn described(name: Key, description: &str) -> String {
     tr!(text::NAME_WITH_DESCRIPTION, name = name.to_string(), description = description).to_string()
 }
 
-/// Where the UI font comes from, for the status line.
+/// The fonts the text is drawn with, for the status line: in the order the font set puts them,
+/// so the first one named is the one seen. A font file is named by its file name alone.
 pub fn font_summary(font: &FontConfig) -> String {
-    match &font.strategy {
-        FontStrategy::OsJapanese => match &font.user_family {
-            Some(family) => tr!(text::fonts::OS_PREFERRED, family = family).to_string(),
-            None => tr!(text::fonts::OS_DEFAULT).to_string(),
-        },
-        FontStrategy::BundledBytes { .. } => tr!(text::fonts::BUNDLED).to_string(),
-        FontStrategy::FontFile { path, .. } => {
-            tr!(text::fonts::FILE, path = path.display().to_string()).to_string()
+    let packaged = packaged_font(&font.strategy).map(|packaged| match packaged {
+        PackagedFont::Embedded => tr!(text::fonts::BUNDLED).to_string(),
+        PackagedFont::File { file_name, .. } => file_name,
+    });
+    match (&font.user_family, packaged) {
+        (Some(family), Some(packaged)) => {
+            tr!(text::fonts::THEN, first = family, second = packaged).to_string()
         }
+        (Some(family), None) => tr!(text::fonts::OS_PREFERRED, family = family).to_string(),
+        (None, Some(packaged)) => packaged,
+        (None, None) => tr!(text::fonts::OS_DEFAULT).to_string(),
     }
+}
+
+/// The name the list of fonts shows for the font the app is packaged with.
+pub fn packaged_font_label(strategy: &FontStrategy) -> Option<String> {
+    Some(match packaged_font(strategy)? {
+        PackagedFont::Embedded => tr!(text::fonts::PACKAGED).to_string(),
+        PackagedFont::File { family, .. } => {
+            tr!(text::fonts::PACKAGED_FAMILY, family = family).to_string()
+        }
+    })
 }
 
 fn compute_device_key(device: &ComputeDevice) -> String {
@@ -1827,10 +1849,17 @@ fn build_compute_type_options(
     options
 }
 
-fn build_font_options(current_family: &str) -> Vec<(String, String)> {
+/// The fonts offered. The first, saved as an empty name, is "no font chosen": the packaged font
+/// when the app has one, otherwise the system's Japanese fonts. The core's default family is
+/// left out: saved, it reads as "not chosen" again, so it could not be picked.
+fn build_font_options(current_family: &str, strategy: &FontStrategy) -> Vec<(String, String)> {
     let mut options: Vec<(String, String)> = PRESET_JAPANESE_FAMILIES
         .iter()
-        .map(|family| ((*family).to_string(), font_family_label(family)))
+        .filter(|family| **family != schema::FONT_FAMILY_DEFAULT)
+        .map(|family| match (family.is_empty(), packaged_font_label(strategy)) {
+            (true, Some(packaged)) => (String::new(), packaged),
+            _ => ((*family).to_string(), font_family_label(family)),
+        })
         .collect();
     let trimmed = current_family.trim();
     if !trimmed.is_empty() && !options.iter().any(|(v, _)| v == trimmed) {
