@@ -997,6 +997,14 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
         config.close();
     }
 
+    // Instructions another writer saved before the typing began are older than the text: it is
+    // saved over them.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+    let typed = type_text(&mut ctx, &mut target, &mut app, "固有名詞は訳さない");
+    assert!(app.close_requested(cpui::Window::MAIN));
+    assert_eq!(saved(&config), typed, "typed after the other save, so the newer of the two");
+    config.close();
     // More than 500 characters: not saved, and the field says why, with the count.
     let (_dir, config, mut app, mut target, mut ctx) = open();
     let long = type_text(&mut ctx, &mut target, &mut app, &"あ".repeat(501));
