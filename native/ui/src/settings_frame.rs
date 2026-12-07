@@ -295,11 +295,12 @@ impl SettingsFrame {
         let compact = narrow && !(floats && (self.rail_hovered || self.rail_keyboard));
         let gap = theme.spacing.small;
         let mut layout = FrameLayout { narrow, compact, ..FrameLayout::default() };
+        let mut results = None;
 
         let outer = if cx.in_scroll { ui.column().w_fill() } else { ui.column().fill() };
         outer.gap(gap).children(|ui| {
             if narrow {
-                layout.search = self.search_field(ui, cx);
+                (layout.search, results) = self.search_field(ui, cx);
                 let row = if cx.in_scroll { ui.row().w_fill() } else { ui.row().fill() };
                 row.gap(gap).children(|ui| {
                     layout.menu = self.menu(ui, cx, &usage, compact, floats);
@@ -311,13 +312,18 @@ impl SettingsFrame {
                     let side = ui.column().w(sidebar_width(theme)).gap(gap);
                     let side = if cx.in_scroll { side } else { side.h_fill() };
                     side.children(|ui| {
-                        layout.search = self.search_field(ui, cx);
+                        (layout.search, results) = self.search_field(ui, cx);
                         layout.menu = self.menu(ui, cx, &usage, false, false);
                     });
                     layout.page = self.page_area(ui, cx, &usage, changed, content);
                 });
             }
         });
+        // The results are declared last, so they lie over the menu and the page.
+        match results {
+            Some(results) => self.search_results(ui, cx, layout.search, &results),
+            None => self.results_rect = Rect::default(),
+        }
         self.layout = layout;
     }
 
@@ -339,10 +345,9 @@ impl SettingsFrame {
         }
     }
 
-    /// The search field and, while it has the keyboard and words in it, the results under it.
-    /// Returns where the field is.
-    fn search_field(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>) -> Rect {
-        let theme = cx.theme;
+    /// The search field. Returns where it is and, while it has the keyboard and words in it, the
+    /// settings found, for [`Self::search_results`] to list under it.
+    fn search_field(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>) -> (Rect, Option<Vec<&'static SettingEntry>>) {
         let label = tr!(search_text::LABEL).to_string();
         let (response, region) = block(ui, Style::column().w_fill(), Role::Search, &label, |ui| {
             ui.text_input(&mut self.query)
@@ -369,13 +374,11 @@ impl SettingsFrame {
         }
         let has_query = !self.query.trim().is_empty();
         if !(self.results_open && has_query) {
-            self.results_rect = Rect::default();
-            return region.rect();
+            return (region.rect(), None);
         }
 
         let absent = cx.absent_sections;
         let results = search::search(&self.query, astarot_i18n::language(), |entry| !absent.contains(&entry.section));
-        let mut picked: Option<&'static SettingEntry> = None;
         if focused {
             let pressed = |key: Key| ui.input().keys.contains(&key);
             let count = results.len();
@@ -385,23 +388,33 @@ impl SettingsFrame {
             if count > 0 && pressed(Key::Up) {
                 self.selected = Some(self.selected.filter(|at| *at > 0).map_or(count - 1, |at| at - 1));
             }
-            if response.submitted() {
-                picked = self.selected.and_then(|at| results.get(at)).or(results.first()).copied();
+            // Enter opens the result marked, or the first one when none is.
+            let picked = self.selected.and_then(|at| results.get(at)).or(results.first()).copied();
+            if let Some(entry) = picked.filter(|_| response.submitted()) {
+                self.reveal_entry(entry);
+                ui.request_repaint();
+                return (region.rect(), None);
             }
             if pressed(Key::Escape) {
                 // The results go away and the keyboard stays in the field.
                 self.results_open = false;
                 ui.focus(&response);
                 ui.request_repaint();
-                return region.rect();
+                return (region.rect(), None);
             }
         }
         if self.selected.is_some_and(|at| at >= results.len()) {
             self.selected = None;
         }
+        (region.rect(), Some(results))
+    }
 
+    /// The settings the search found, listed under the field at `anchor`, or a line that says
+    /// that none was found. A press on a result opens it.
+    fn search_results(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, anchor: Rect, results: &[&'static SettingEntry]) {
+        let theme = cx.theme;
         let factor = scale(theme);
-        let anchor = region.rect();
+        let mut picked: Option<&'static SettingEntry> = None;
         let (window, _) = ui.window_size();
         let width = anchor.w.max((RESULTS_WIDTH_BASE * factor).min(window - 2.0 * theme.spacing.medium)).max(0.0);
         let query = self.query.clone();
@@ -431,7 +444,7 @@ impl SettingsFrame {
                                 hovered = Some(index);
                             }
                             if row.clicked() {
-                                picked = Some(entry);
+                                picked = Some(*entry);
                             }
                             if selected == Some(index) && ui.input().keys.iter().any(|key| matches!(key, Key::Down | Key::Up)) {
                                 ui.scroll_into_view(&row);
@@ -451,7 +464,6 @@ impl SettingsFrame {
             self.reveal_entry(entry);
             ui.request_repaint();
         }
-        region.rect()
     }
 
     /// The menu: the uses, then the pages in their groups, then "More pages". Returns where it

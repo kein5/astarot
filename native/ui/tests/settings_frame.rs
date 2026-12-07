@@ -959,6 +959,23 @@ fn the_icon_rail_widens_under_the_pointer_and_a_press_does_not_keep_it_wide() {
 }
 
 #[test]
+fn the_results_lie_over_the_icon_rail() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let mut stage = Stage::with(theme, 640.0, 654.0, false);
+    stage.click(Role::TextInput, "Search settings");
+    stage.type_text("ui");
+    let option = stage.rect(Role::ListBoxOption, "UI scaling");
+    let rail = stage.frame().layout().menu;
+    // The list starts under the field, which is over the whole width: its left end is where the
+    // rail is. A press there opens the result, not the rail's page under it.
+    assert!(option.x < rail.x + rail.w && option.y >= rail.y, "{option:?} {rail:?}");
+    stage.press_at(rail.x + rail.w / 2.0, option.y + option.h / 2.0);
+    assert_eq!(stage.frame().revealed_setting().map(|entry| entry.id), Some("display.scaling"));
+    assert_eq!(stage.frame().page(), PageId::Appearance);
+}
+
+#[test]
 fn long_japanese_names_stay_on_one_line_inside_the_menu() {
     let _language = astarot_i18n::testing::use_language("ja");
     for percent in [100, 200] {
