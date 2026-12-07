@@ -106,7 +106,7 @@ mod backend {
 
     use x11rb::connection::Connection;
     use x11rb::errors::ReplyError;
-    use x11rb::protocol::xproto::{ConnectionExt, GrabMode, ModMask, Window};
+    use x11rb::protocol::xproto::{ConnectionExt, GrabMode, Mapping, ModMask, Window};
     use x11rb::protocol::{ErrorKind, Event};
     use x11rb::rust_connection::RustConnection;
 
@@ -239,7 +239,15 @@ mod backend {
                 return Err(HotkeyError::InvalidAccelerator(binding.accelerator));
             }
             let held = Held { id: binding.id, chord, keycodes };
-            let mask = modifier_mask(chord);
+            self.grab(&held, &binding.accelerator)?;
+            self.held.push(held);
+            Ok(())
+        }
+
+        /// Grabs every keycode of `held` under every lock state. On a refusal, whatever part
+        /// was grabbed is given back.
+        fn grab(&self, held: &Held, accelerator: &str) -> Result<(), HotkeyError> {
+            let mask = modifier_mask(held.chord);
             for keycode in &held.keycodes {
                 for locks in LOCK_STATES {
                     let grabbed = self
@@ -250,20 +258,38 @@ mod backend {
                             cookie.check().map_err(|error| match error {
                                 // Another client holds this key with these modifiers.
                                 ReplyError::X11Error(error) if error.error_kind == ErrorKind::Access => {
-                                    HotkeyError::AlreadyRegistered(binding.accelerator.clone())
+                                    HotkeyError::AlreadyRegistered(accelerator.to_owned())
                                 }
                                 _ => HotkeyError::BackendFailure("the X server refused the grab".to_owned()),
                             })
                         });
                     if let Err(error) = grabbed {
                         // Give back whatever part of the chord was grabbed before the refusal.
-                        self.ungrab(&held);
+                        self.ungrab(held);
                         return Err(error);
                     }
                 }
             }
-            self.held.push(held);
             Ok(())
+        }
+
+        /// The keyboard's mapping changed: a grab names a keycode, not a key, so each chord is
+        /// looked up again and grabbed where its key is now. A chord whose keycodes did not
+        /// change keeps its grabs; one that can no longer be grabbed holds no keycode until the
+        /// next change.
+        fn remap(&mut self) {
+            for index in 0..self.held.len() {
+                let Ok(keycodes) = self.keycodes(self.held[index].chord) else { continue };
+                if keycodes == self.held[index].keycodes {
+                    continue;
+                }
+                self.ungrab(&self.held[index]);
+                self.held[index].keycodes = keycodes;
+                let accelerator = self.held[index].chord.accelerator();
+                if self.grab(&self.held[index], &accelerator).is_err() {
+                    self.held[index].keycodes.clear();
+                }
+            }
         }
 
         fn unregister(&mut self, id: &HotkeyId) -> Result<(), HotkeyError> {
@@ -321,6 +347,12 @@ mod backend {
                     }
                     Ok(Some(Event::KeyRelease(event))) => {
                         released_at.insert(event.detail, event.time);
+                    }
+                    // Only a change of the keys: the modifier map and the pointer's buttons do not
+                    // move a key to another keycode.
+                    Ok(Some(Event::MappingNotify(event))) if event.request == Mapping::KEYBOARD => {
+                        grabs.remap();
+                        released_at.clear();
                     }
                     Ok(Some(_)) => {}
                     Ok(None) => break,
