@@ -4312,6 +4312,8 @@ cpui:
             scaling_description: "Scale of text and spacing (40–200%)"
             # Next to the slider when the saved value is outside the range that can be applied.
             scaling_clamped: "Applied {{applied}}% (saved {{saved}}%)"
+            # The button beside the slider: the way back from a size too small or too large.
+            scaling_reset: "Back to 100%"
             resend_button_description: "Point at a message you sent to see its resend button"
             update_check_description: "Asks for a new version each time ASTAROT starts"
         # The choices of the UI font, and where the font in use comes from.
