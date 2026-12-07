@@ -9,14 +9,14 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use astarot_core::config::secrets::SECRET_SETTINGS;
-use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys};
+use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, keys, schema};
 use astarot_platform::{ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect};
 use cpui::{Align, App, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
-    FontConfig, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
+    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, ReadoutTone, SegalTheme, TitleBarActions, TitleBarButton,
     TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer, TitleBarState, UI_SCALING_MAX,
-    UI_SCALING_MIN, section_header, setting_group, setting_row_with_focus, status_readout,
-    window_border_color, window_frame,
+    UI_SCALING_MIN, chosen_family, packaged_font_label, section_header, setting_group, setting_row_with_focus,
+    status_readout, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
 
@@ -459,6 +459,11 @@ impl SettingsApp {
         }
     }
 
+    /// The fonts the font select offers, as (saved name, shown name).
+    pub fn font_options(&self) -> &[(String, String)] {
+        &self.font_options
+    }
+
     /// Returns a snapshot of the current UI state for testing and diagnostics.
     pub fn snapshot(&self) -> SettingsSnapshot {
         let effective_error = self
@@ -653,9 +658,12 @@ impl SettingsApp {
         self.compute_type_options =
             build_compute_type_options(&selected_device.compute_types, &self.compute_type);
 
-        self.font_family = appearance.font_family.clone();
-        self.persisted_font_family = appearance.font_family;
-        self.font_options = build_font_options(&self.font_family);
+        // A saved font that is still the core's default is no choice of the user's: the select
+        // shows the first option, and nothing is written until the user picks another.
+        let chosen = chosen_family(&appearance.font_family, schema::FONT_FAMILY_DEFAULT).to_string();
+        self.font_family = chosen.clone();
+        self.persisted_font_family = chosen;
+        self.font_options = build_font_options(&self.font_family, &self.font_config.strategy);
         self.font_config = FontConfig::from_user_family(&self.font_family)
             .with_strategy(self.font_config.strategy.clone());
 
@@ -832,7 +840,7 @@ impl SettingsApp {
         match self.config.write(keys::FONT_FAMILY, self.font_family.clone()) {
             Ok(stored) => {
                 self.persisted_font_family = stored.clone();
-                self.font_config = FontConfig::from_user_family(&stored)
+                self.font_config = FontConfig::from_saved_family(&stored, schema::FONT_FAMILY_DEFAULT)
                     .with_strategy(self.font_config.strategy.clone());
                 self.record_write_ok(format!(
                     "UI フォント設定を更新しました（{}・次回起動時に適用）",
@@ -1780,10 +1788,17 @@ fn build_compute_type_options(
     options
 }
 
-fn build_font_options(current_family: &str) -> Vec<(String, String)> {
+/// The fonts offered. The first, saved as an empty name, is "no font chosen": the packaged font
+/// when the app has one, otherwise the system's Japanese fonts. The core's default family is
+/// left out: saved, it reads as "not chosen" again, so it could not be picked.
+fn build_font_options(current_family: &str, strategy: &FontStrategy) -> Vec<(String, String)> {
     let mut options: Vec<(String, String)> = PRESET_JAPANESE_FAMILIES
         .iter()
-        .map(|(value, label)| ((*value).to_string(), (*label).to_string()))
+        .filter(|(value, _)| *value != schema::FONT_FAMILY_DEFAULT)
+        .map(|(value, label)| match (value.is_empty(), packaged_font_label(strategy)) {
+            (true, Some(packaged)) => (String::new(), packaged),
+            _ => ((*value).to_string(), (*label).to_string()),
+        })
         .collect();
     let trimmed = current_family.trim();
     if !trimmed.is_empty() && !options.iter().any(|(v, _)| v == trimmed) {

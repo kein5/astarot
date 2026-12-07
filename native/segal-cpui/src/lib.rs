@@ -25,7 +25,7 @@ pub use components::{
 };
 pub use fonts::{
     DEFAULT_LINUX_UI_FONTS, DEFAULT_MACOS_UI_FONTS, DEFAULT_MONO_FONTS, DEFAULT_WINDOWS_UI_FONTS,
-    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES,
+    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, chosen_family, packaged_font_label,
 };
 pub use title_bar::{
     TITLE_BAR_BUTTON_WIDTH_BASE, TITLE_BAR_HEIGHT_BASE, TitleBarActions, TitleBarButton,
