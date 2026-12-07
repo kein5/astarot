@@ -683,6 +683,65 @@ test("Rust: a literal a condition or a pattern compares with is not text of the 
     ]);
 });
 
+test("Rust: a lower-case word is text where a call takes its label", () => {
+    const result = scanRust(
+        `
+        fn view(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, kind: Kind) {
+            ui.button("start"); ui.button("Start");
+            ui.text("ready").tooltip("stop"); ui.heading(format!("saved"));
+            ui.switch(on, "mute"); ui.checkbox(on, "send"); ui.radio(&mut kind, Kind::A, "fast");
+            ui.tooltip(&response, "copy"); ui.toast("sent").action("undo", Undo);
+            setting_row(ui, theme, "volume", Some("loudness"), |ui, extra| {});
+            section_header(ui, theme, if *on { "routes" } else { "voice" }, None);
+            status_readout(ui, theme, ReadoutTone::Ok, "running"); toast(ui, ToastTone::Info, "done");
+            group.item("left", "west"); accordion.item("general"); ui.field("name");
+            ui.alert_dialog("delete-voice", "delete"); rich.link("docs", "docs-link");
+            painter.text(font, (0.0, 0.0), "drawn", color); ui.text(["first", "second"][n]);
+            ui.button("ASTAROT"); ui.button("ms"); ui.button("{count} ms"); ui.button("save_id"); ui.button("sign-in"); ui.text("docs/a.md");
+            f.debug_struct("View").field("bytes", &self.len()).field("offset", &self.offset);
+            ui.text(&config["preset"]); ui.text(&config["Preset Name"][0]); ui.text(names()["shown"]);
+            ui.text(config.read("lookup")); ui.button(icon("play"));
+            ui.error("code"); ui.label("plain"); ui.title("one", "two"); setting_row("volume");
+            ui.toast("saved_id", extra); ui.checkbox("checkbox-id", on);
+        }
+    `,
+        { terms: ["ASTAROT", "ms"] },
+    );
+    assert.deepEqual(found(result), [
+        "3:rust-call:button:start",
+        "3:rust-call:button:Start",
+        "4:rust-call:text:ready",
+        "4:rust-call:tooltip:stop",
+        "4:rust-call:heading:saved",
+        "5:rust-call:switch:mute",
+        "5:rust-call:checkbox:send",
+        "5:rust-call:radio:fast",
+        "6:rust-call:tooltip:copy",
+        "6:rust-call:toast:sent",
+        "6:rust-call:action:undo",
+        "7:rust-call:setting_row:volume",
+        "7:rust-call:setting_row:loudness",
+        "8:rust-call:section_header:routes",
+        "8:rust-call:section_header:voice",
+        "9:rust-call:status_readout:running",
+        "9:rust-call:toast:done",
+        // The value of an item, the key of a dialog or of a link are names; the text is the label.
+        "10:rust-call:item:west",
+        "10:rust-call:item:general",
+        "10:rust-call:field:name",
+        "11:rust-call:alert_dialog:delete",
+        "11:rust-call:link:docs",
+        "12:rust-call:text:drawn",
+        "12:rust-call:text:first",
+        "12:rust-call:text:second",
+        // Line 13: the allowed terms stay allowed, and a literal with more than letters in it is a
+        // name, not a word. Line 14: the field of a Debug output has two
+        // arguments. Line 15: what stands in an index names an entry. Lines 16 to 18: the argument
+        // of another call, a call whose label has no known place, and a place that is not the
+        // label's.
+    ]);
+});
+
 test("Rust: the tokens keep strings, comments and lifetimes apart", () => {
     const { tokens, comments } = tokenize(
         'fn f<\'a>(x: &\'a str) { g("a\\"b", r"c\\d", r##"e"#f"##, \'"\', \'\\\'\', b\'"\', b\'\\\'\', "\\u{3042}\\n"); } // "g"\n',

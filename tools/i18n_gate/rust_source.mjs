@@ -66,12 +66,75 @@ export const UI_CALLS = new Set([
     "setting_row_with_focus",
     "status_readout",
 ]);
+// Where the text stands among the arguments of those calls, as [how many arguments, which one]
+// pairs: `ui.button(text)` is [1, 0], `ui.switch(&mut on, text)` is [2, 1]. Whatever stands there
+// is shown, also a lower-case word that reads like an id ("start"). In any other place, and in a
+// call that is not listed (`error` and `label`, which other code names its own functions), such a
+// word is taken for a name: the value of an item, the key of a dialog, the field of a Debug output.
+// A literal with more than letters in it ("settings_id", "sign-in", a path, a URL) is a name in
+// every place.
+const ONLY = [[1, 0]];
+const LAST_OF_TWO = [[2, 1]];
+const TEXT_ARGUMENTS = new Map(
+    Object.entries({
+        text: [...ONLY, [4, 2]],
+        heading: ONLY,
+        title: ONLY,
+        set_title: ONLY,
+        bold: ONLY,
+        italic: ONLY,
+        button: ONLY,
+        badge: ONLY,
+        placeholder: ONLY,
+        description: ONLY,
+        aria_label: ONLY,
+        aria_value: ONLY,
+        alt: ONLY,
+        alert: ONLY,
+        confirm: ONLY,
+        cancel: ONLY,
+        empty: ONLY,
+        field: ONLY,
+        menu: ONLY,
+        menu_item: ONLY,
+        menu_label: ONLY,
+        submenu: ONLY,
+        collapsible: ONLY,
+        sidebar_label: ONLY,
+        checkbox: LAST_OF_TWO,
+        switch: LAST_OF_TWO,
+        toggle: LAST_OF_TWO,
+        alert_dialog: LAST_OF_TWO,
+        radio: [[3, 2]],
+        tooltip: [...ONLY, ...LAST_OF_TWO],
+        item: [...ONLY, ...LAST_OF_TWO],
+        toast: [...ONLY, [3, 2]],
+        link: [[2, 0]],
+        tag: [[2, 0]],
+        action: [[2, 0]],
+        section_header: [
+            [4, 2],
+            [4, 3],
+        ],
+        setting_group: [[4, 2]],
+        setting_row: [
+            [5, 2],
+            [5, 3],
+        ],
+        setting_row_with_focus: [
+            [5, 2],
+            [5, 3],
+        ],
+        status_readout: [[4, 3]],
+    }),
+);
 // Calls that pass their argument on to the call around them.
 const WRAPPERS = new Set(["format!", "format_args!", "concat!", "Some", "from"]);
 
 const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 // A literal that only names something (an id, a key, a path, a URL) is not text.
 const IDENTIFIER_LIKE = /^[a-z0-9_.\-:/#?=&%]+$/;
+const WORD = /^[a-z]+$/;
 const KEY_LIKE = /^[a-z][a-z0-9_]*(\.[A-Za-z0-9_]+)+$/;
 // "config.json" is a file name, not the key json in the config namespace.
 const FILE_NAME =
@@ -439,6 +502,44 @@ const isCompared = (tokens, at) => {
     );
 };
 
+// How many arguments the call whose "(" is tokens[open] has, and which of them tokens[at] is in.
+// The commas between the parameters of a closure (|a, b|) are not counted.
+const argumentPlace = (tokens, open, at) => {
+    let depth = 0;
+    let commas = 0;
+    let position = 0;
+    // Whether nothing has come since the last comma: a "|" there opens a closure's parameters.
+    let empty = true;
+    for (let i = open + 1; i < tokens.length; i++) {
+        if (i === at) position = commas;
+        const token = tokens[i];
+        if (token.type === "punct") {
+            if (OPEN[token.value]) depth++;
+            else if (CLOSE.has(token.value)) {
+                if (--depth < 0) break;
+            } else if (depth === 0 && token.value === ",") {
+                commas++;
+                empty = true;
+                continue;
+            } else if (depth === 0 && token.value === "|" && (empty || isIdent(tokens[i - 1], "move"))) {
+                i++;
+                while (i < tokens.length && !isPunct(tokens[i], "|")) i++;
+            }
+        }
+        empty = false;
+    }
+    return { count: empty ? commas : commas + 1, position };
+};
+
+// What may stand before the "[" of an array. After any other name, a ")" or a "]" the bracket
+// is an index (map["key"]), and what stands in it names an entry.
+const BEFORE_ARRAY = new Set(["in", "return", "break", "mut", "else", "match", "if", "while", "move", "yield"]);
+const isIndex = (tokens, at) => {
+    const before = tokens[at - 1];
+    if (before?.type === "ident") return !BEFORE_ARRAY.has(before.value);
+    return isPunct(before, ")") || isPunct(before, "]");
+};
+
 // astarot-i18n has a plural under its base only (main.files, not main.files_one), so the name of
 // one form finds nothing there, though i18next finds it. A key that only ends like a form
 // (jump_other, with no {{count}} in its group) is a text of its own.
@@ -498,9 +599,16 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
         for (let depth = stack.length - 1; depth >= 0; depth--) {
             const frame = stack[depth];
             if (frame.passes) continue;
-            return frame.name && UI_CALLS.has(frame.name) ? frame.name : null;
+            return frame.name && UI_CALLS.has(frame.name) ? frame : null;
         }
         return null;
+    };
+    // Whether tokens[at] stands where the call of `frame` takes its text.
+    const isTextArgument = (frame, at) => {
+        const places = TEXT_ARGUMENTS.get(frame.name);
+        if (!places) return false;
+        const place = argumentPlace(tokens, frame.open, at);
+        return places.some(([count, position]) => count === place.count && position === place.position);
     };
     // The `if`, `while` and `match` whose block has not opened yet, each with the depth it stands
     // at. What comes before the block is a condition; after `let` and up to its "=", a pattern.
@@ -557,9 +665,9 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
                     (name === "find" && isPunct(tokens[i - 2], ":") && isIdent(tokens[i - 4], "Key")) ||
                     (name === null && value && stack.at(-1)?.strict === true);
                 const passes = value && (name === null || WRAPPERS.has(name));
-                stack.push({ close: ")", name, passes, strict, matched: inPattern() });
+                stack.push({ close: ")", name, passes, strict, matched: inPattern(), open: i });
             } else if (token.value === "[") {
-                stack.push({ close: "]", name: null, passes: isValue(i), matched: inPattern() });
+                stack.push({ close: "]", name: null, passes: isValue(i) && !isIndex(tokens, i), matched: inPattern() });
             } else if (token.value === "{") {
                 // The block of an if, a while or a match, unless the bracket is of a struct
                 // pattern after `let`.
@@ -629,8 +737,9 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
             continue;
         }
         const call = value && !isComparison(tokens, i) ? displayedBy() : null;
-        if (call && needsTranslation(withoutPlaceholders(text)) && !IDENTIFIER_LIKE.test(text)) {
-            hardcoded.push({ ...where, kind: `rust-call:${call}`, text });
+        if (!call || !needsTranslation(withoutPlaceholders(text))) continue;
+        if (!IDENTIFIER_LIKE.test(text) || (WORD.test(text) && isTextArgument(call, i))) {
+            hardcoded.push({ ...where, kind: `rust-call:${call.name}`, text });
         }
     }
     return { keys, hardcoded, errors };
