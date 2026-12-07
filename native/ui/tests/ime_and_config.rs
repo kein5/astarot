@@ -1079,6 +1079,12 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
     press(&mut ctx, &mut target, &mut app, Key::Tab);
     assert_eq!(saved(&config), "です・ます調で訳す", "tabbing through writes nothing");
     config.close();
+    // Enter there is the user's word for "save this": what the field shows is written.
+    let (_dir, config, mut app, mut target, mut ctx) = open();
+    config.write(keys::LLM_TRANSLATION_INSTRUCTIONS, "です・ます調で訳す".to_string()).expect("another writer");
+    press(&mut ctx, &mut target, &mut app, Key::Enter);
+    assert_eq!(saved(&config), SAVED, "Enter writes what the field shows");
+    config.close();
 
     // More than 500 characters: not saved, and the field says why, with the count.
     let (_dir, config, mut app, mut target, mut ctx) = open();
