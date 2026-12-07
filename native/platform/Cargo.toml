@@ -9,5 +9,9 @@ publish = false
 [lib]
 name = "astarot_platform"
 
+# Linux: the desktop's motion settings, read from the XDG desktop portal over D-Bus.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { workspace = true }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }

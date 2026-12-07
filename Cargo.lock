@@ -534,6 +534,7 @@ name = "astarot-platform"
 version = "0.0.0"
 dependencies = [
  "windows-sys 0.61.2",
+ "zbus 6.5.0",
 ]
 
 [[package]]
