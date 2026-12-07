@@ -329,6 +329,43 @@ test("Rust: a test-only match arm, field or variant ends at its comma", () => {
     ]);
 });
 
+test("Rust: a test-only match arm with a struct pattern runs to the end of its value", () => {
+    const result = scanRust(`
+        fn label(kind: Kind) -> &'static str {
+            match kind {
+                #[cfg(test)]
+                Kind::Named { name: _ } => "試験の腕",
+                Kind::Real => "本物の腕",
+                #[cfg(test)]
+                Kind::Block { .. } => { "試験のブロック" }
+                Kind::Chosen { on } => if on { "入" } else { "切" },
+                #[cfg(test)]
+                Kind::A { .. } | Kind::B { inner: Inner { .. } } if kind.on() => "試験の組",
+                Kind::Next => "次の腕",
+                #[cfg(test)]
+                Kind::Built { .. } => Label { text: "試験の構造体" }.text,
+                Kind::After => "あとの腕",
+                #[cfg(test)]
+                Kind::Last { .. } => "試験の最後"
+            }
+        }
+        enum Kind {
+            #[cfg(test)]
+            Fake { label: &'static str },
+            Real,
+        }
+        const AFTER: &str = "あとの文言";
+    `);
+    assert.deepEqual(found(result), [
+        "6:rust-text:本物の腕",
+        "9:rust-text:入",
+        "9:rust-text:切",
+        "12:rust-text:次の腕",
+        "15:rust-text:あとの腕",
+        "25:rust-text:あとの文言",
+    ]);
+});
+
 test("Rust: #![cfg(test)] inside a module covers that module only", () => {
     const result = scanRust(`
         const BEFORE: &str = "前の文言";
@@ -400,6 +437,48 @@ test("Rust: keys named as strings must exist", () => {
     assert.deepEqual(
         scanRust('fn f() { Key::find("main.list"); }').keys.map((k) => k.message),
         ['"main.list" names a group of keys, not one text'],
+    );
+});
+
+test("Rust: Key::find takes the base of a plural, not one of its forms", () => {
+    // The Rust index has a plural under its base only, so a form's name finds nothing there.
+    const plurals = keyIndex(
+        parseLocale(
+            'main:\n  files_one: "{{count}} file"\n  files_other: "{{count}} files"\n  jump_other: "Jump elsewhere"\n  lone_one: "One"\n',
+            "en",
+        ),
+    );
+    const options = { index: plurals, needsTranslation: makeNeedsTranslation([]) };
+    const { keys } = scanRustSource(
+        "native/ui/src/a.rs",
+        `
+        fn keys(flag: bool) {
+            Key::find("main.files"); Key::find("main.jump_other"); Key::find("main.lone_one");
+            Key::find("main.files_one"); Key::find("main.files_other");
+            Key::find(if flag { "main.files_one" } else { "main.files" });
+            Key::find("main.files_few");
+        }
+    `,
+        options,
+    );
+    assert.deepEqual(
+        keys.map((k) => `${k.line}: ${k.message}`),
+        [
+            '4: "main.files_one" is one form of the plural "main.files"; Key::find takes "main.files"',
+            '4: "main.files_other" is one form of the plural "main.files"; Key::find takes "main.files"',
+            '5: "main.files_one" is one form of the plural "main.files"; Key::find takes "main.files"',
+            '6: "main.files_few" is not defined in the reference locale',
+        ],
+    );
+    // i18next finds a form by its name, so the Tauri UI's check stays as it was.
+    const tauri = scanSource(
+        "src-ui/A.jsx",
+        't("main.files_one"); t("main.files"); t("main.jump_other"); t("main.files_few");',
+        options,
+    );
+    assert.deepEqual(
+        tauri.keys.map((k) => k.message),
+        ['"main.files_few" is not defined in the reference locale'],
     );
 });
 
@@ -580,4 +659,41 @@ test("Rust: the tokens keep strings, comments and lifetimes apart", () => {
         comments.map((c) => c.text),
         [' "g"'],
     );
+});
+
+test("Rust: a Unicode escape that is not closed is an error, and the scan goes on", () => {
+    // A file being edited: no "}" up to its end. The scan must still come to an end.
+    const open = scanRust('const A: &str = "\\u{3042');
+    assert.deepEqual(
+        open.errors.map((e) => `${e.file}:${e.line}:${e.column}: ${e.message}`),
+        ['native/ui/src/a.rs:1:18: \\u{ is not a Unicode escape: it needs 1 to 6 hex digits and a "}"'],
+    );
+    // The "}" of something else does not close it, and the text after it is still read.
+    const result = scanRust(`
+        const A: &str = "\\u{3042";
+        const B: &str = "あとの文言";
+        fn f() { g("\\u{110000}", "\\u{}", "\\u{zz}", "\\u"); }
+        const C: &str = "\\u{30_42}\\u{1F600}の文言";
+    `);
+    assert.deepEqual(
+        result.errors.map((e) => `${e.line}:${e.column}`),
+        ["2:26", "4:21", "4:35", "4:43", "4:53"],
+    );
+    assert.deepEqual(found(result), ["3:rust-text:あとの文言", "5:rust-text:あ\u{1F600}の文言"]);
+    // The other literals that are cut off by the end of the file end with it too.
+    for (const cut of [
+        '"abc',
+        '"abc\\',
+        '"\\x4',
+        'r#"abc',
+        'b"abc',
+        "b'a",
+        "b'\\",
+        "'\\",
+        "'a",
+        "/* a /* b */",
+        "// a",
+    ]) {
+        assert.deepEqual(scanRust(`const A: u8 = ${cut}`).hardcoded, [], cut);
+    }
 });

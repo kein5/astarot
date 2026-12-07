@@ -17,6 +17,7 @@
 //
 // The scanner reads tokens, not a syntax tree: enough to tell strings from comments and to know
 // which call a literal is an argument of.
+import { PLURAL_SUFFIX } from "./locales.mjs";
 import { EXEMPT_COMMENT, EXEMPT_END, EXEMPT_MARK, EXEMPT_START, resolveKey } from "./source.mjs";
 
 // Calls whose text arguments reach the screen or a screen reader: cpui's widgets and builders,
@@ -84,12 +85,16 @@ const isIdentStart = (ch) => /[A-Za-z_]/.test(ch) || ch > "\x7f";
 const isIdentPart = (ch) => /[A-Za-z0-9_]/.test(ch) || ch > "\x7f";
 
 const ESCAPES = { n: "\n", r: "\r", t: "\t", "\\": "\\", 0: "\0", '"': '"', "'": "'" };
+// \u{3042}: up to six hex digits, which may have _ between them.
+const UNICODE_ESCAPE = /\\u\{((?:[0-9A-Fa-f]_*){1,6})\}/y;
 
 // Splits Rust source into the tokens the scan needs: identifiers, punctuation and string
-// literals with their value, plus the comments (for the i18n-exempt marks).
+// literals with their value, plus the comments (for the i18n-exempt marks). `errors` holds what
+// could not be read as Rust, each with its line and column.
 export const tokenize = (code) => {
     const tokens = [];
     const comments = [];
+    const errors = [];
     let i = 0;
     let line = 1;
     let lineStart = 0;
@@ -122,10 +127,21 @@ export const tokenize = (code) => {
                 value += String.fromCharCode(Number.parseInt(code.slice(i + 2, i + 4), 16));
                 advance(4);
             } else if (next === "u") {
-                const end = code.indexOf("}", i);
-                const point = Number.parseInt(code.slice(i + 3, end).replace(/_/g, ""), 16);
-                value += Number.isNaN(point) ? "" : String.fromCodePoint(point);
-                advance(end - i + 1);
+                UNICODE_ESCAPE.lastIndex = i;
+                const found = UNICODE_ESCAPE.exec(code);
+                const point = found ? Number.parseInt(found[1].replace(/_/g, ""), 16) : Number.NaN;
+                if (point <= 0x10ffff) {
+                    value += String.fromCodePoint(point);
+                    advance(found[0].length);
+                } else {
+                    // A file being edited may have no "}" at all, and the "}" of something else
+                    // does not close the escape. It is reported, and the scan goes on after "\u".
+                    errors.push({
+                        ...position(),
+                        message: '\\u{ is not a Unicode escape: it needs 1 to 6 hex digits and a "}"',
+                    });
+                    advance(2);
+                }
             } else {
                 value += ESCAPES[next] ?? next;
                 advance(2);
@@ -223,7 +239,7 @@ export const tokenize = (code) => {
             advance();
         }
     }
-    return { tokens, comments };
+    return { tokens, comments, errors };
 };
 
 const OPEN = { "(": ")", "[": "]", "{": "}" };
@@ -317,10 +333,29 @@ const hasValue = (tokens, at) => {
     return isIdent(tokens[i], "const") && !(tokens[i + 1]?.type === "ident" && FN_QUALIFIERS.has(tokens[i + 1].value));
 };
 
+// Whether a "=>" comes after tokens[at] before the part of a list it stands in ends: the "}" at
+// tokens[at] then closes a struct pattern of a match arm (Kind::Named { .. } => ...), and the
+// arm's value is still to come.
+const isBeforeArrow = (tokens, at) => {
+    let depth = 0;
+    for (let i = at + 1; i < tokens.length; i++) {
+        const token = tokens[i];
+        if (token.type !== "punct") continue;
+        if (OPEN[token.value]) depth++;
+        else if (CLOSE.has(token.value)) {
+            if (--depth < 0) return false;
+        } else if (depth === 0) {
+            if (token.value === "," || token.value === ";") return false;
+            if (token.value === "=" && isPunct(tokens[i + 1], ">")) return true;
+        }
+    }
+    return false;
+};
+
 // The index after what the attributes at tokens[at] stand on. An item or a statement runs up to
 // its ";" or through its "{...}"; a const, a static or a let always up to its ";". A match arm, a
 // field or a variant also ends at its "," (an item's generics have commas outside every bracket,
-// so an item does not).
+// so an item does not). The "{...}" of an arm's pattern does not end the arm: its value does.
 const skipItem = (tokens, at) => {
     let i = at;
     while (isPunct(tokens[i], "#")) {
@@ -331,6 +366,8 @@ const skipItem = (tokens, at) => {
     const listed = !(tokens[i]?.type === "ident" && ITEM_START.has(tokens[i].value));
     const valued = hasValue(tokens, i);
     let depth = 0;
+    // Whether the "=>" of a match arm has come: what follows is the arm's value.
+    let arrow = false;
     for (; i < tokens.length; i++) {
         const token = tokens[i];
         if (token.type !== "punct") continue;
@@ -340,8 +377,11 @@ const skipItem = (tokens, at) => {
             if (depth < 0) return i;
             // An arm's value goes on after a block: if a { ... } else { ... }, match x { ... }.len().
             const goesOn = listed && (isIdent(tokens[i + 1], "else") || isPunct(tokens[i + 1], "."));
-            if (depth === 0 && token.value === "}" && !goesOn && !valued) return i + 1;
+            if (depth !== 0 || token.value !== "}" || goesOn || valued) continue;
+            if (listed && !arrow && isBeforeArrow(tokens, i)) continue;
+            return i + 1;
         } else if (depth === 0 && (token.value === ";" || (listed && token.value === ","))) return i + 1;
+        else if (depth === 0 && token.value === "=" && isPunct(tokens[i + 1], ">")) arrow = true;
     }
     return i;
 };
@@ -399,13 +439,23 @@ const isCompared = (tokens, at) => {
     );
 };
 
+// astarot-i18n has a plural under its base only (main.files, not main.files_one), so the name of
+// one form finds nothing there, though i18next finds it. A key that only ends like a form
+// (jump_other, with no {{count}} in its group) is a text of its own.
+const pluralFormProblem = (key, index) => {
+    const suffix = key.match(PLURAL_SUFFIX);
+    const base = suffix ? key.slice(0, -suffix[0].length) : null;
+    if (base === null || !index.leaves.has(key) || !index.plurals.has(base)) return null;
+    return `"${key}" is one form of the plural "${base}"; Key::find takes "${base}"`;
+};
+
 // Scans one file. Returns { keys: [...], hardcoded: [...], errors: [...] } in the shape
 // source.mjs's scanSource returns.
 export const scanRustSource = (file, code, { index, needsTranslation }) => {
     const keys = [];
     const hardcoded = [];
-    const errors = [];
-    const { tokens, comments } = tokenize(code);
+    const { tokens, comments, errors: unread } = tokenize(code);
+    const errors = unread.map((error) => ({ file, ...error }));
 
     // Lines an i18n-exempt comment covers, as in source.mjs: its own line, the next line when
     // the comment stands alone, or every line from i18n-exempt-start to i18n-exempt-end.
@@ -546,7 +596,7 @@ export const scanRustSource = (file, code, { index, needsTranslation }) => {
         const value = isValue(i);
         if (stack.at(-1)?.strict === true && value && !isCompared(tokens, i)) {
             // Key::find takes the name of one text, whatever the string looks like.
-            const message = resolveKey(token.value, index);
+            const message = pluralFormProblem(token.value, index) ?? resolveKey(token.value, index);
             if (message) keys.push({ ...where, message });
             continue;
         }
