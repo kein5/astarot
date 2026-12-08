@@ -478,7 +478,17 @@ impl ModelDownloads {
     /// Draws the list of models: each with its license and size, what its download is doing,
     /// and the button that opens its review or cancels its download. Draws the review while one
     /// is open. `link` carries a press to the core; without one the list only shows.
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>, urls: &dyn UrlOpener, now: Instant) {
+    /// `stops` is told of each row's button that can be pressed: its host makes them stops of Tab,
+    /// so that Tab also reaches the rows that have scrolled out of view.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        stops: &mut dyn FnMut(&cpui::Response),
+    ) {
         if self.models.is_empty() {
             ui.text(tr!(text::LOADING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
             return;
@@ -511,12 +521,21 @@ impl ModelDownloads {
                 }
                 if job.is_some_and(Job::is_active) {
                     let cancelling = job.is_some_and(|job| job.phase == "cancelling");
-                    if ui.button(tr!(text::CANCEL)).small().outline().disabled(link.is_none() || cancelling).clicked() {
+                    let off = link.is_none() || cancelling;
+                    let stop = ui.button(tr!(text::CANCEL)).small().outline().disabled(off).response();
+                    if !off {
+                        stops(&stop);
+                    }
+                    if stop.clicked() {
                         cancel = Some(model.id.clone());
                     }
                 } else if !self.downloaded.contains(&model.id) {
                     // Opens the review only: nothing is downloaded before its Start.
-                    if ui.button(tr!(text::REVIEW)).small().outline().disabled(busy).clicked() {
+                    let open = ui.button(tr!(text::REVIEW)).small().outline().disabled(busy).response();
+                    if !busy {
+                        stops(&open);
+                    }
+                    if open.clicked() {
                         review = Some(model.id.clone());
                     }
                 }

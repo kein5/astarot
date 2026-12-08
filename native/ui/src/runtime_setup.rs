@@ -323,7 +323,17 @@ impl RuntimeSetup {
     /// Draws the list of runtimes: each with its license and size, what its setup is doing, and
     /// the button that opens its review or stops its setup. Draws the review while one is open.
     /// `link` carries a press to the core; without one the list only shows.
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>, urls: &dyn UrlOpener, now: Instant) {
+    /// `stops` is told of each row's button that can be pressed: its host makes them stops of Tab,
+    /// so that Tab also reaches the rows that have scrolled out of view.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        stops: &mut dyn FnMut(&cpui::Response),
+    ) {
         if self.runtimes.is_empty() {
             ui.text(tr!(model_text::LOADING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
             return;
@@ -358,7 +368,11 @@ impl RuntimeSetup {
                 }
                 if job.is_some_and(Job::is_active) {
                     let cancelling = job.is_some_and(|job| job.phase == "cancelling");
-                    let stop = ui.button(tr!(text::CANCEL)).small().outline().disabled(link.is_none() || cancelling).aria_label([text::CANCEL.to_string(), name.clone()].join(" · "));
+                    let off = link.is_none() || cancelling;
+                    let stop = ui.button(tr!(text::CANCEL)).small().outline().disabled(off).aria_label([text::CANCEL.to_string(), name.clone()].join(" · ")).response();
+                    if !off {
+                        stops(&stop);
+                    }
                     if stop.clicked() {
                         cancel = Some(runtime.id.clone());
                     }
@@ -368,7 +382,10 @@ impl RuntimeSetup {
                 } else if !self.installed.contains(&runtime.id) || job.is_some_and(Job::can_resume) {
                     // Opens the review only: nothing is fetched before its Start.
                     let words = if job.is_some_and(Job::can_resume) { text::RESUME } else { text::REVIEW };
-                    let open = ui.button(words.to_string()).small().outline().disabled(busy).aria_label([words.to_string(), name.clone()].join(" · "));
+                    let open = ui.button(words.to_string()).small().outline().disabled(busy).aria_label([words.to_string(), name.clone()].join(" · ")).response();
+                    if !busy {
+                        stops(&open);
+                    }
                     if open.clicked() {
                         review = Some(runtime.id.clone());
                     }

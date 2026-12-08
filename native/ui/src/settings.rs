@@ -2724,7 +2724,7 @@ impl SettingsApp {
         // The models offered for download, on the advanced page. The list only reads the catalog
         // and the state: a download starts from its review alone, after the consent.
         if page.id() == PageId::AdvancedSettings {
-            page.section(ui, sections::MODEL_DOWNLOADS, |ui, _| {
+            page.section(ui, sections::MODEL_DOWNLOADS, |ui, page| {
                 setting_group(ui, theme, &tr!(model_text::TITLE).to_string(), |ui| {
                     let now = Instant::now();
                     let link = self.core_link.clone();
@@ -2733,13 +2733,13 @@ impl SettingsApp {
                     {
                         ui.request_repaint_after(wait.max(Duration::from_millis(16)));
                     }
-                    self.downloads.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now);
+                    self.downloads.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
                 });
             });
             // The runtimes the features run on, in a section of their own under the models, so
             // that the search leads to them and not to the top of the models. The same rule
             // holds: the list only reads, and a setup starts from its review alone.
-            page.section(ui, sections::RUNTIME_SETUP, |ui, _| {
+            page.section(ui, sections::RUNTIME_SETUP, |ui, page| {
                 setting_group(ui, theme, &tr!(runtime_text::WARNING_TITLE).to_string(), |ui| {
                     let now = Instant::now();
                     let link = self.core_link.clone();
@@ -2748,7 +2748,7 @@ impl SettingsApp {
                     {
                         ui.request_repaint_after(wait.max(Duration::from_millis(16)));
                     }
-                    self.runtimes.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now);
+                    self.runtimes.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
                 });
             });
         }
