@@ -1185,6 +1185,7 @@ mod tests {
         label: frame_text::PAGE_PENDING,
         description: None,
         texts: &[],
+        names: &[],
         under: None,
         advanced: true,
     };

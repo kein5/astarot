@@ -17,6 +17,7 @@ use astarot_i18n::keys::config_page::translation::llm_translation_instructions::
 use astarot_i18n::keys::config_page::advanced_settings as telemetry_text;
 use astarot_i18n::keys::cpui::settings as text;
 use astarot_i18n::keys::model_downloads as model_text;
+use astarot_i18n::keys::vc_runtime as runtime_text;
 use astarot_i18n::keys::{app_update, common_error, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{
@@ -43,6 +44,7 @@ use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
 use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::quick_settings::QuickSettings;
+use crate::runtime_setup::RuntimeSetup;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
 use crate::telemetry::Telemetry;
@@ -232,6 +234,7 @@ pub struct SettingsApp {
     telemetry: Telemetry,
     /// The models offered for download, their review and consent, and the downloads that run.
     downloads: ModelDownloads,
+    runtimes: RuntimeSetup,
     /// Stop speech and Mute, read and pressed the same way from the control panel, the tray
     /// menu and the hotkeys.
     voice: VoiceControls,
@@ -463,6 +466,7 @@ impl SettingsApp {
             },
             telemetry: Telemetry::new(),
             downloads: ModelDownloads::new(),
+            runtimes: RuntimeSetup::new(),
             voice: VoiceControls::new(),
             tray_voice: None,
             switches: FeatureSwitches::new(),
@@ -2753,7 +2757,7 @@ impl SettingsApp {
         // The models offered for download, on the advanced page. The list only reads the catalog
         // and the state: a download starts from its review alone, after the consent.
         if page.id() == PageId::AdvancedSettings {
-            page.section(ui, sections::MODEL_DOWNLOADS, |ui, _| {
+            page.section(ui, sections::MODEL_DOWNLOADS, |ui, page| {
                 setting_group(ui, theme, &tr!(model_text::TITLE).to_string(), |ui| {
                     let now = Instant::now();
                     let link = self.core_link.clone();
@@ -2762,7 +2766,22 @@ impl SettingsApp {
                     {
                         ui.request_repaint_after(wait.max(Duration::from_millis(16)));
                     }
-                    self.downloads.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now);
+                    self.downloads.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
+                });
+            });
+            // The runtimes the features run on, in a section of their own under the models, so
+            // that the search leads to them and not to the top of the models. The same rule
+            // holds: the list only reads, and a setup starts from its review alone.
+            page.section(ui, sections::RUNTIME_SETUP, |ui, page| {
+                setting_group(ui, theme, &tr!(runtime_text::WARNING_TITLE).to_string(), |ui| {
+                    let now = Instant::now();
+                    let link = self.core_link.clone();
+                    if let Some(link) = &link
+                        && let Some(wait) = self.runtimes.poll(link, now)
+                    {
+                        ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+                    }
+                    self.runtimes.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
                 });
             });
         }

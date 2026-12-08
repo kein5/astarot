@@ -24,7 +24,7 @@ impl App for Host {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let theme = self.theme;
         ui.scroll().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
-            self.downloads.show(ui, &theme, None, &self.urls, Instant::now());
+            self.downloads.show(ui, &theme, None, &self.urls, Instant::now(), &mut |_| {});
         });
     }
 }
