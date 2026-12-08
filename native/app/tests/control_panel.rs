@@ -106,7 +106,13 @@ struct Run {
 impl Run {
     fn start() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
-        let settings = json!({ "OSC_QUERY": false, "SELECTED_TRANSCRIPTION_ENGINE": null, "CHECK_SOFTWARE_UPDATES": false });
+        // Nothing a test sends leaves the process: no message goes to a VRChat that may run here.
+        let settings = json!({
+            "OSC_QUERY": false,
+            "SELECTED_TRANSCRIPTION_ENGINE": null,
+            "CHECK_SOFTWARE_UPDATES": false,
+            "SEND_MESSAGE_TO_VRC": false,
+        });
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
@@ -483,12 +489,18 @@ fn a_switch_turned_on_before_the_cores_first_answers_waits_for_them() {
     assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
     assert!(switches.is_waiting(), "the press waits, so the app keeps taking the core's answers");
     assert!(switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).pending);
-    assert_eq!(switches.take_queued(), None, "not before the answers are in");
+    assert_eq!(switches.take_queued(&NO_INPUTS, Instant::now()), None, "not before the answers are in");
+    // A second press on the switch that waits takes the press back, and sends nothing either.
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
+    assert!(!switches.is_waiting());
+    assert!(!switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).pending);
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
+    assert!(switches.is_waiting());
 
     let mut queued = None;
     eventually("the core's answers come in", || {
         switches.poll(link, Instant::now(), &NO_INPUTS);
-        queued = switches.take_queued();
+        queued = switches.take_queued(&NO_INPUTS, Instant::now());
         queued.is_some()
     });
     assert_eq!(queued, Some(Feature::Rvc));
