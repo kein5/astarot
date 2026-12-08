@@ -28,11 +28,12 @@ use astarot_i18n::keys::vc_runtime as text;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::{FontWeight, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, progress, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, progress, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
-use crate::model_downloads::{POLL_EVERY, REQUEST_WAIT, file_size, links};
+use crate::core_link::CoreLink;
+use crate::fetch_flow::{self, Fetch, UNCONFIRMED, review_buttons, review_in};
+use crate::model_downloads::{file_size, links};
 
 const REVIEW_DIALOG: &str = "runtime-setup-review";
 
@@ -159,7 +160,7 @@ impl Job {
 
 /// The review that is open: the runtime, the version it was opened with, and the consent.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Review {
+pub(crate) struct Review {
     runtime: String,
     version: String,
     consent: bool,
@@ -171,22 +172,15 @@ struct Review {
 #[derive(Default)]
 pub struct RuntimeSetup {
     runtimes: Vec<Runtime>,
-    catalog_read: RequestSlot,
-    catalog_asked: bool,
     jobs: HashMap<String, Job>,
     installed: BTreeSet<String>,
-    state_read: RequestSlot,
-    state_asked: Option<Instant>,
-    /// The newest state taken, by the core's number for it.
-    observation: Option<u128>,
-    /// The start or the stop on its way, when it was sent, and the runtime it is about.
-    request: RequestSlot,
-    request_sent: Option<Instant>,
+    /// The reads, and the start or the stop on its way.
+    fetch: Fetch,
+    /// The runtime the start or the stop on its way is about.
     asked_of: Option<String>,
     review: Option<Review>,
     /// What the core refused of the last start or stop: its code, and the runtime's words.
     refusal: Option<(String, String)>,
-    was_ready: bool,
 }
 
 impl RuntimeSetup {
@@ -210,7 +204,7 @@ impl RuntimeSetup {
 
     /// Whether a start or a stop waits for its answer, or a setup runs.
     pub fn is_busy(&self) -> bool {
-        self.request.is_pending() || self.jobs.values().any(Job::is_active)
+        self.fetch.is_pending() || self.jobs.values().any(Job::is_active)
     }
 
     /// The runtime whose review is open.
@@ -222,66 +216,29 @@ impl RuntimeSetup {
     pub fn refusal(&self) -> Option<String> {
         self.refusal.as_ref().map(|(code, notice)| match code.as_str() {
             // The two refusals the runtimes share with the models, in the models' words.
-            "request_unconfirmed" | "consent_required" => crate::model_downloads::error_words(code),
+            UNCONFIRMED | "consent_required" => crate::model_downloads::error_words(code),
             _ => error_words(code, notice),
         })
     }
 
-    /// Once a frame while the list is shown: reads the catalog once and the state while
-    /// something runs, and takes the answers. Starts nothing. Returns how long until the next
-    /// read is due, or none while nothing runs.
+    /// Once a frame while the list is shown: reads what is due and takes the answers
+    /// ([`fetch_flow::poll`]). Starts nothing.
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
-        let ready = link.is_ready();
-        if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+        fetch_flow::poll(self, link, now)
+    }
+
+    /// The start or the stop was refused, or is unconfirmed: kept with the words of the runtime
+    /// it was about.
+    fn refused(&mut self, code: String) {
+        let notice = self.notice_of(self.asked_of.as_deref().unwrap_or_default());
+        self.refusal = Some((code, notice));
+    }
+
+    /// The start or the stop was accepted: it is no longer unconfirmed.
+    fn accepted(&mut self) {
+        if self.refusal.as_ref().is_some_and(|(code, _)| code == UNCONFIRMED) {
+            self.refusal = None;
         }
-        if !ready {
-            return None;
-        }
-        if let Some(reply) = self.catalog_read.poll(link)
-            && let Ok(catalog) = reply.outcome
-        {
-            self.take_catalog(&catalog);
-        }
-        if let Some(reply) = self.state_read.poll(link)
-            && let Ok(state) = reply.outcome
-        {
-            self.take_state(&state);
-        }
-        if let Some(reply) = self.request.poll(link) {
-            self.request_sent = None;
-            let notice = self.notice_of(self.asked_of.as_deref().unwrap_or_default());
-            match reply.outcome {
-                Ok(state) => {
-                    self.take_state(&state);
-                    // Answered after all: it is no longer unconfirmed.
-                    if self.refusal.as_ref().is_some_and(|(code, _)| code == "request_unconfirmed") {
-                        self.refusal = None;
-                    }
-                }
-                Err(error) => {
-                    self.refusal = Some((error.error_code().unwrap_or("vc_runtime_failed").to_owned(), notice));
-                    // A catalog that changed is read again, so the next review shows the new one.
-                    self.catalog_asked = false;
-                }
-            }
-        }
-        // A request the core has not answered in time is said to be unconfirmed, once. It is
-        // still waited for: the core may yet start the setup, and its answer then brings the job.
-        if self.request_sent.is_some_and(|sent| now.saturating_duration_since(sent) >= REQUEST_WAIT) {
-            self.request_sent = None;
-            self.refusal = Some(("request_unconfirmed".to_owned(), String::new()));
-        }
-        if !self.catalog_asked {
-            self.catalog_asked = true;
-            self.catalog_read.send(link, &endpoint::get_data("vc_runtime_catalog"), None);
-        }
-        let due = self.state_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY);
-        if (self.state_asked.is_none() || self.is_busy()) && due && !self.state_read.is_pending() {
-            self.state_asked = Some(now);
-            self.state_read.send(link, &endpoint::get_data("vc_runtime_state"), None);
-        }
-        self.is_busy().then(|| self.state_asked.map_or(Duration::ZERO, |asked| (asked + POLL_EVERY).saturating_duration_since(now)))
     }
 
     fn notice_of(&self, id: &str) -> String {
@@ -296,18 +253,7 @@ impl RuntimeSetup {
             .unwrap_or_default();
     }
 
-    /// Takes a state of the setups, unless a newer one was taken already: a read that set out
-    /// before a start may arrive after the start's own answer, and would take the job away.
-    fn take_state(&mut self, state: &Value) {
-        let observation = state.get("observation_id").and_then(Value::as_str).and_then(|id| id.parse::<u128>().ok());
-        if let (Some(seen), Some(new)) = (self.observation, observation)
-            && new < seen
-        {
-            return;
-        }
-        if observation.is_some() {
-            self.observation = observation;
-        }
+    fn apply_state(&mut self, state: &Value) {
         if let Some(jobs) = state.get("jobs").and_then(Value::as_object) {
             self.jobs = jobs.iter().filter_map(|(id, job)| Some((id.clone(), Job::parse(job)?))).collect();
         }
@@ -339,21 +285,16 @@ impl RuntimeSetup {
             return false;
         }
         let request = start_request(runtime, &review.version);
-        self.request.send(link, &endpoint::run("start_vc_runtime_setup"), Some(&request));
-        self.request_sent = Some(now);
         self.asked_of = Some(runtime.id.clone());
+        self.fetch.send(link, "start_vc_runtime_setup", &request, now);
         self.review = None;
         true
     }
 
     /// Stops the setup of a runtime that runs.
     pub fn cancel(&mut self, link: &CoreLink, id: &str, now: Instant) -> bool {
-        let Some(job) = self.jobs.get(id).filter(|job| job.is_active() && job.phase != "cancelling") else {
-            return false;
-        };
-        let request = json!({ "id": id, "job_id": job.job_id });
-        self.request.send(link, &endpoint::run("cancel_vc_runtime_setup"), Some(&request));
-        self.request_sent = Some(now);
+        let Some(job) = self.jobs.get(id).filter(|job| job.is_active() && job.phase != "cancelling") else { return false };
+        self.fetch.cancel(link, "cancel_vc_runtime_setup", id, &job.job_id, now);
         self.asked_of = Some(id.to_owned());
         true
     }
@@ -361,8 +302,7 @@ impl RuntimeSetup {
     /// Takes the core's answers as given, for a screen drawn without a core.
     #[doc(hidden)]
     pub fn set_for_test(&mut self, catalog: &Value, state: &Value) {
-        self.take_catalog(catalog);
-        self.take_state(state);
+        fetch_flow::given(self, catalog, state);
     }
 
     /// Opens a review without a window and sets its consent, for a test of the start without
@@ -436,26 +376,12 @@ impl RuntimeSetup {
             });
             ui.separator();
         }
-        if let Some(id) = review {
-            self.open_review(ui, &id);
-        }
-        if let (Some(id), Some(link)) = (cancel, link) {
-            self.cancel(link, &id, now);
-        }
-        self.show_review(ui, theme, link, urls, now);
+        fetch_flow::after_rows(self, ui, theme, link, urls, now, (review, cancel));
     }
 
     /// The review of the runtime being reviewed, while its dialog is open.
     fn show_review(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>, urls: &dyn UrlOpener, now: Instant) {
-        if !ui.is_dialog_open(REVIEW_DIALOG) {
-            // Closed by Escape or a press outside: the review is over, and its consent with it.
-            self.review = None;
-            return;
-        }
-        let Some(mut review) = self.review.take() else {
-            ui.close_dialog(REVIEW_DIALOG);
-            return;
-        };
+        let Some(mut review) = review_in(ui, REVIEW_DIALOG, &mut self.review) else { return };
         let Some(runtime) = self.runtimes.iter().find(|runtime| runtime.id == review.runtime).cloned() else {
             ui.close_dialog(REVIEW_DIALOG);
             return;
@@ -487,28 +413,15 @@ impl RuntimeSetup {
                 ui.text(&runtime.destination).mono().text_size(small).selectable();
 
                 ui.checkbox(&mut review.consent, tr!(text::CONSENT));
-                let agreed = review.consent;
-                ui.row().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
-                    // Back has the keyboard when the review opens: Enter then starts nothing.
-                    let back_button = ui.button(tr!(model_text::BACK)).outline().response();
-                    focus_when_shown(ui, &back_button);
-                    back = back_button.clicked();
-                    start = ui.button(tr!(text::START)).primary().disabled(!agreed || busy).clicked() && agreed;
-                });
+                let (back_words, start_words) = (model_text::BACK.to_string(), text::START.to_string());
+                (back, start) = review_buttons(ui, theme.spacing.small, &back_words, &start_words, review.consent, busy);
             });
         });
-        self.review = Some(review);
-        if back {
-            self.review = None;
-            ui.close_dialog(REVIEW_DIALOG);
-        } else if start
-            && let Some(link) = link
-            && self.start_reviewed(link, now)
-        {
-            ui.close_dialog(REVIEW_DIALOG);
-        }
+        fetch_flow::end_review(self, ui, review, (back, start), link, now);
     }
 }
+
+fetch_flow::fetched!(RuntimeSetup, Review, "vc_runtime_catalog", "vc_runtime_state", "vc_runtime_failed", REVIEW_DIALOG);
 
 #[cfg(test)]
 mod tests {

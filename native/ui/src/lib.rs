@@ -8,6 +8,7 @@ pub mod bench;
 pub mod core_link;
 pub mod dialogs;
 pub mod feature_switches;
+pub mod fetch_flow;
 pub mod hotkey_state;
 pub mod io_flow;
 pub mod language_settings;

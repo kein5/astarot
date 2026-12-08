@@ -29,15 +29,12 @@ use astarot_i18n::keys::model_downloads as text;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::{FontWeight, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, fold, progress, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, fold, progress, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
-
-/// How often the downloads' state is read while one runs or a request waits.
-pub const POLL_EVERY: Duration = Duration::from_millis(750);
-/// How long a request waits for its answer before it is given up as unconfirmed.
-pub const REQUEST_WAIT: Duration = Duration::from_secs(10);
+use crate::core_link::CoreLink;
+use crate::fetch_flow::{self, Fetch, UNCONFIRMED, review_buttons, review_in};
+pub use crate::fetch_flow::{POLL_EVERY, REQUEST_WAIT};
 
 /// The restrictions the review has words for (`model_downloads.restriction.<kind>`).
 pub const RESTRICTIONS: [&str; 7] = [
@@ -315,7 +312,7 @@ pub fn error_words(code: &str) -> String {
 /// The review that is open: the model, the catalog version it was opened with, and what is
 /// ticked.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Review {
+pub(crate) struct Review {
     model: String,
     catalog_version: String,
     consent: bool,
@@ -332,22 +329,14 @@ const REVIEW_DIALOG: &str = "model-download-review";
 pub struct ModelDownloads {
     catalog_version: String,
     models: Vec<CatalogModel>,
-    catalog_read: RequestSlot,
-    catalog_asked: bool,
     jobs: HashMap<String, Job>,
     downloaded: BTreeSet<String>,
-    state_read: RequestSlot,
-    state_asked: Option<Instant>,
-    /// The newest state taken, by the core's number for it.
-    observation: Option<u128>,
-    /// The start or the cancel on its way, and when it was sent.
-    request: RequestSlot,
-    request_sent: Option<Instant>,
+    /// The reads, and the start or the cancel on its way.
+    fetch: Fetch,
     review: Option<Review>,
     breakdown_open: bool,
     /// What the core refused of the last start or cancel, by its code.
     refusal: Option<String>,
-    was_ready: bool,
 }
 
 impl ModelDownloads {
@@ -371,7 +360,7 @@ impl ModelDownloads {
 
     /// Whether a start or a cancel waits for its answer, or a download runs.
     pub fn is_busy(&self) -> bool {
-        self.request.is_pending() || self.jobs.values().any(Job::is_active)
+        self.fetch.is_pending() || self.jobs.values().any(Job::is_active)
     }
 
     /// The model whose review is open.
@@ -384,61 +373,22 @@ impl ModelDownloads {
         self.refusal.as_deref().map(error_words)
     }
 
-    /// Once a frame while the list is shown: reads the catalog once and the state while
-    /// something runs, and takes the answers. Starts nothing. Returns how long until the next
-    /// read is due, or none while nothing runs.
+    /// Once a frame while the list is shown: reads what is due and takes the answers
+    /// ([`fetch_flow::poll`]). Starts nothing.
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
-        let ready = link.is_ready();
-        if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+        fetch_flow::poll(self, link, now)
+    }
+
+    /// The start or the cancel was refused, or is unconfirmed.
+    fn refused(&mut self, code: String) {
+        self.refusal = Some(code);
+    }
+
+    /// The start or the cancel was accepted: it is no longer unconfirmed.
+    fn accepted(&mut self) {
+        if self.refusal.as_deref() == Some(UNCONFIRMED) {
+            self.refusal = None;
         }
-        if !ready {
-            return None;
-        }
-        if let Some(reply) = self.catalog_read.poll(link)
-            && let Ok(catalog) = reply.outcome
-        {
-            self.take_catalog(&catalog);
-        }
-        if let Some(reply) = self.state_read.poll(link)
-            && let Ok(state) = reply.outcome
-        {
-            self.take_state(&state);
-        }
-        if let Some(reply) = self.request.poll(link) {
-            self.request_sent = None;
-            match reply.outcome {
-                Ok(state) => {
-                    self.take_state(&state);
-                    // Answered after all: it is no longer unconfirmed.
-                    if self.refusal.as_deref() == Some("request_unconfirmed") {
-                        self.refusal = None;
-                    }
-                }
-                Err(error) => {
-                    self.refusal = Some(error.error_code().unwrap_or("download_failed").to_owned());
-                    // A catalog that changed is read again, so the next review shows the new one.
-                    self.catalog_asked = false;
-                }
-            }
-        }
-        // A request the core has not answered in time is said to be unconfirmed, once. It is
-        // still waited for: the core may yet start the download, and its answer then brings the
-        // job. Meanwhile the state is read on, as for any request on its way.
-        if self.request_sent.is_some_and(|sent| now.saturating_duration_since(sent) >= REQUEST_WAIT) {
-            self.request_sent = None;
-            self.refusal = Some("request_unconfirmed".to_owned());
-        }
-        if !self.catalog_asked {
-            self.catalog_asked = true;
-            self.catalog_read.send(link, &endpoint::get_data("model_download_catalog"), None);
-        }
-        let due = self.state_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY);
-        if (self.state_asked.is_none() || self.is_busy()) && due && !self.state_read.is_pending() {
-            self.state_asked = Some(now);
-            self.state_read.send(link, &endpoint::get_data("model_download_state"), None);
-        }
-        self.is_busy().then(|| self.state_asked.map_or(Duration::ZERO, |asked| (asked + POLL_EVERY).saturating_duration_since(now)))
     }
 
     fn take_catalog(&mut self, catalog: &Value) {
@@ -450,18 +400,7 @@ impl ModelDownloads {
             .unwrap_or_default();
     }
 
-    /// Takes a state of the downloads, unless a newer one was taken already: a read that set out
-    /// before a start may arrive after the start's own answer, and would take the job away.
-    fn take_state(&mut self, state: &Value) {
-        let observation = state.get("observation_id").and_then(Value::as_str).and_then(|id| id.parse::<u128>().ok());
-        if let (Some(seen), Some(new)) = (self.observation, observation)
-            && new < seen
-        {
-            return;
-        }
-        if observation.is_some() {
-            self.observation = observation;
-        }
+    fn apply_state(&mut self, state: &Value) {
         if let Some(jobs) = state.get("jobs").and_then(Value::as_object) {
             self.jobs = jobs.iter().filter_map(|(id, job)| Some((id.clone(), Job::parse(job)?))).collect();
         }
@@ -496,28 +435,22 @@ impl ModelDownloads {
             return false;
         }
         let request = start_request(model, &review.catalog_version, &review.acknowledged);
-        self.request.send(link, &endpoint::run("start_model_download"), Some(&request));
-        self.request_sent = Some(now);
+        self.fetch.send(link, "start_model_download", &request, now);
         self.review = None;
         true
     }
 
     /// Cancels the download of a model that runs.
     pub fn cancel(&mut self, link: &CoreLink, id: &str, now: Instant) -> bool {
-        let Some(job) = self.jobs.get(id).filter(|job| job.is_active() && job.phase != "cancelling") else {
-            return false;
-        };
-        let request = json!({ "id": id, "job_id": job.job_id });
-        self.request.send(link, &endpoint::run("cancel_model_download"), Some(&request));
-        self.request_sent = Some(now);
+        let Some(job) = self.jobs.get(id).filter(|job| job.is_active() && job.phase != "cancelling") else { return false };
+        self.fetch.cancel(link, "cancel_model_download", id, &job.job_id, now);
         true
     }
 
     /// Takes the core's answers as given, for a screen drawn without a core.
     #[doc(hidden)]
     pub fn set_for_test(&mut self, catalog: &Value, state: &Value) {
-        self.take_catalog(catalog);
-        self.take_state(state);
+        fetch_flow::given(self, catalog, state);
     }
 
     /// Ticks the open review's boxes, for a test of the start without drawing.
@@ -590,26 +523,12 @@ impl ModelDownloads {
             });
             ui.separator();
         }
-        if let Some(id) = review {
-            self.open_review(ui, &id);
-        }
-        if let (Some(id), Some(link)) = (cancel, link) {
-            self.cancel(link, &id, now);
-        }
-        self.show_review(ui, theme, link, urls, now);
+        fetch_flow::after_rows(self, ui, theme, link, urls, now, (review, cancel));
     }
 
     /// The review of the model being reviewed, while its dialog is open.
     fn show_review(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>, urls: &dyn UrlOpener, now: Instant) {
-        if !ui.is_dialog_open(REVIEW_DIALOG) {
-            // Closed by Escape or a press outside: the review is over, and what was ticked with it.
-            self.review = None;
-            return;
-        }
-        let Some(mut review) = self.review.take() else {
-            ui.close_dialog(REVIEW_DIALOG);
-            return;
-        };
+        let Some(mut review) = review_in(ui, REVIEW_DIALOG, &mut self.review) else { return };
         let Some(model) = self.models.iter().find(|model| model.id == review.model).cloned() else {
             ui.close_dialog(REVIEW_DIALOG);
             return;
@@ -675,26 +594,12 @@ impl ModelDownloads {
                     }
                 }
                 let agreed = can_start(&model, review.consent, &review.acknowledged);
-                ui.row().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
-                    // Back has the keyboard when the review opens: Enter then starts nothing.
-                    let back_button = ui.button(tr!(text::BACK)).outline().response();
-                    focus_when_shown(ui, &back_button);
-                    back = back_button.clicked();
-                    start = ui.button(tr!(text::START)).primary().disabled(!agreed || busy).clicked() && agreed;
-                });
+                let (back_words, start_words) = (text::BACK.to_string(), text::START.to_string());
+                (back, start) = review_buttons(ui, theme.spacing.small, &back_words, &start_words, agreed, busy);
             });
         });
         self.breakdown_open = breakdown_open;
-        self.review = Some(review);
-        if back {
-            self.review = None;
-            ui.close_dialog(REVIEW_DIALOG);
-        } else if start
-            && let Some(link) = link
-            && self.start_reviewed(link, now)
-        {
-            ui.close_dialog(REVIEW_DIALOG);
-        }
+        fetch_flow::end_review(self, ui, review, (back, start), link, now);
     }
 }
 
@@ -707,6 +612,8 @@ pub(crate) fn links(ui: &mut Ui<'_>, urls: &dyn UrlOpener, list: &[String], fail
         }
     }
 }
+
+fetch_flow::fetched!(ModelDownloads, Review, "model_download_catalog", "model_download_state", "download_failed", REVIEW_DIALOG);
 
 #[cfg(test)]
 mod tests {
@@ -824,13 +731,13 @@ mod tests {
     fn an_older_state_that_arrives_late_does_not_take_a_running_job_away() {
         let mut downloads = ModelDownloads::new();
         let running = json!({ "observation_id": "200", "jobs": { "nllb": { "job_id": "j1", "action": "download", "phase": "downloading" } } });
-        downloads.take_state(&running);
+        downloads.set_for_test(&json!({}), &running);
         assert!(downloads.is_busy());
         // Read before the start, answered after it.
-        downloads.take_state(&json!({ "observation_id": "100", "jobs": {} }));
+        downloads.set_for_test(&json!({}), &json!({ "observation_id": "100", "jobs": {} }));
         assert!(downloads.job("nllb").is_some(), "the older state changes nothing");
         assert!(downloads.is_busy(), "so the state is still read, and the download can be cancelled");
-        downloads.take_state(&json!({ "observation_id": "300", "jobs": {} }));
+        downloads.set_for_test(&json!({}), &json!({ "observation_id": "300", "jobs": {} }));
         assert!(downloads.job("nllb").is_none(), "a newer one is taken");
     }
 
