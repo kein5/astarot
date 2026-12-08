@@ -23,6 +23,7 @@ pub mod settings;
 pub mod settings_frame;
 pub mod tab_stops;
 pub mod telemetry;
+pub mod virtual_mic;
 pub mod voice_controls;
 
 pub use core_link::{CoreError, CoreLink, Push, Reply, RequestId, RequestSlot, Watch};
