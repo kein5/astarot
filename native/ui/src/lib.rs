@@ -10,14 +10,16 @@ pub mod dialogs;
 pub mod feature_switches;
 pub mod hotkey_state;
 pub mod message_box;
+pub mod notices;
 pub mod panel;
+pub mod quick_settings;
 pub mod realtime;
 pub mod settings;
 pub mod settings_frame;
 pub mod tab_stops;
 pub mod voice_controls;
 
-pub use core_link::{CoreError, CoreLink, Reply, RequestId, RequestSlot, Watch};
+pub use core_link::{CoreError, CoreLink, Push, Reply, RequestId, RequestSlot, Watch};
 pub use dialogs::DialogPump;
 pub use feature_switches::{Feature, FeatureSwitches, SwitchInputs, SwitchView};
 pub use panel::{ControlPanel, PanelAction, PanelContext};

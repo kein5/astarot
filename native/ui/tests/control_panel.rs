@@ -13,6 +13,7 @@ use astarot_ui::feature_switches::Block;
 use astarot_ui::settings_frame::PageId;
 use astarot_ui::message_box::SendRules;
 use astarot_ui::panel::MessageView;
+use astarot_ui::quick_settings::QuickView;
 use astarot_ui::{ControlPanel, Feature, PanelAction, PanelContext, SwitchView};
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
@@ -24,11 +25,13 @@ struct Host {
     theme: SegalTheme,
     ready: bool,
     ended: bool,
+    startup_step: Option<u8>,
     voice: VoiceState,
     switches: Vec<SwitchView>,
     explained: Option<Feature>,
     switch_refusal: Option<String>,
     message: Option<MessageView<'static>>,
+    quick: Option<QuickView>,
     draft: String,
     /// Everything the panel asked for, in order.
     asked: Vec<PanelAction>,
@@ -43,11 +46,14 @@ impl App for Host {
                 theme: &theme,
                 ready: self.ready,
                 ended: self.ended,
+                startup_step: self.startup_step,
                 voice: &self.voice,
                 switches: &self.switches,
                 explained: self.explained,
                 switch_refusal: self.switch_refusal.as_deref(),
                 message: self.message,
+                quick: self.quick,
+                quick_refusal: None,
             },
             &mut self.draft,
         );
@@ -75,11 +81,13 @@ impl Stage {
             theme,
             ready: true,
             ended: false,
+            startup_step: None,
             voice,
             switches: Vec::new(),
             explained: None,
             switch_refusal: None,
             message: None,
+            quick: None,
             draft: String::new(),
             asked: Vec::new(),
         };
@@ -677,4 +685,65 @@ fn tab_goes_round_a_low_panel_from_its_last_control_to_its_first_and_back() {
     stage.ctx.input.shift = false;
     stage.frames(3);
     assert_eq!(stage.focused(), Some((Role::Button, last)));
+}
+#[test]
+fn while_the_core_starts_the_panel_says_so_and_how_far_it_has_come() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = with_switches(six());
+        stage.app.ready = false;
+        stage.frames(3);
+        let status = astarot_i18n::keys::studio::STARTUP_STATUS.to_string();
+        assert!(stage.says(&status), "{language}");
+        // Nothing is said of the steps before the core's first report.
+        assert!(stage.nodes().iter().all(|(_, n)| n.role() != Role::ProgressIndicator), "{language}");
+        stage.app.startup_step = Some(3);
+        stage.frames(3);
+        let step = astarot_i18n::keys::studio::STARTUP_STEP.message().arg("step", 3).arg("total", 4).to_string();
+        assert!(stage.says(&step), "{language}: {:?}", stage.names());
+        let bar = stage.nodes().into_iter().find(|(_, n)| n.role() == Role::ProgressIndicator).map(|(_, n)| n).expect("the progress");
+        assert_eq!(bar.label(), Some(astarot_i18n::keys::studio::STARTUP_LABEL.to_string().as_str()), "{language}");
+        // Ready: the progress goes, and so do its words.
+        stage.app.ready = true;
+        stage.frames(3);
+        assert!(!stage.says(&status), "{language}");
+        // Ended instead: no progress either.
+        stage.app.ready = false;
+        stage.app.ended = true;
+        stage.frames(3);
+        assert!(!stage.says(&status), "{language}");
+    }
+}
+// ---- The quick settings ----
+
+#[test]
+fn the_quick_settings_open_from_a_button_that_says_how_many_are_on() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_switches(six());
+    stage.app.quick = Some(QuickView { mute_sync: true, mute_sync_pending: false, caption_overlay: Some(false) });
+    stage.frames(3);
+    let opener = "Quick settings · 1 on";
+    assert_eq!(stage.node(Role::Button, opener).toggled(), Some(Toggled::False));
+    let sync = "VRC mic mute sync";
+    assert!(stage.find(Role::Switch, sync).is_none(), "closed until asked for");
+
+    stage.tab_to(Role::Button, opener);
+    stage.key(Key::Space);
+    assert_eq!(stage.node(Role::Switch, sync).toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Switch, "Caption overlay").toggled(), Some(Toggled::False));
+    // Each asks its host for the toggle, and shows the core's value until it changes.
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some((Role::Switch, sync.to_owned())));
+    stage.key(Key::Space);
+    stage.key(Key::Tab);
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [PanelAction::ToggleMuteSync, PanelAction::ToggleCaptionOverlay]);
+    assert_eq!(stage.node(Role::Switch, sync).toggled(), Some(Toggled::True));
+
+    // All off, and no caption overlay on this PC: its switch is not offered.
+    stage.app.quick = Some(QuickView { mute_sync: false, mute_sync_pending: true, caption_overlay: None });
+    stage.frames(3);
+    assert!(stage.find(Role::Button, "Quick settings · All off").is_some(), "{:?}", stage.names());
+    assert!(stage.find(Role::Switch, "Caption overlay").is_none());
+    assert!(stage.node(Role::Switch, sync).is_disabled(), "a change on its way takes no other");
 }

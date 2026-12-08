@@ -370,9 +370,8 @@ fn a_press_asks_the_core_and_the_switch_ends_on_the_cores_answer() {
     run.ready();
     let link = &run.link;
     let mut switches = FeatureSwitches::new();
-    switches_until("the core's answers are read", &mut switches, link, |switches| {
-        switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).block.is_some()
-    });
+    // Both of the answers a press needs: with only one of them in, the press would wait.
+    switches_until("the core's answers are read", &mut switches, link, |switches| switches.is_known());
 
     for feature in [Feature::Listening, Feature::ChatReading] {
         let before = switches.view(feature, &NO_INPUTS, Instant::now());
@@ -513,5 +512,80 @@ fn a_switch_turned_on_before_the_cores_first_answers_waits_for_them() {
     assert_eq!(switches.explained(), Some(Feature::Rvc));
     assert_eq!(run.read("direct_voice_state")["requested"], json!(false));
     assert!(!switches.is_waiting());
+    assert!(link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the notices
+
+#[test]
+fn the_cores_own_lines_reach_the_screens_as_progress_and_notices() {
+    use astarot_ui::notices::{NoticeTone, Notices, STARTUP_STEPS};
+
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut notices = Notices::new();
+    notices.poll(link);
+    // The start-up said its steps on the way; the last one is kept.
+    assert_eq!(notices.startup_step(), Some(STARTUP_STEPS));
+    assert!(notices.was_ready());
+    // Nothing went wrong while it started on this PC.
+    let at_start = notices.take();
+    assert!(at_start.iter().all(|notice| notice.tone != NoticeTone::Failed), "{at_start:?}");
+
+    // Something sent without an id that the core does not know: its refusal is a notice.
+    link.send("/run/not_an_endpoint_of_the_core", None);
+    let mut heard = Vec::new();
+    eventually("the refusal is heard", || {
+        notices.poll(link);
+        heard.extend(notices.take());
+        !heard.is_empty()
+    });
+    let _language = astarot_i18n::testing::use_language("en");
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].tone, NoticeTone::Failed);
+    assert!(!heard[0].text.is_empty());
+    // Read once: polling again brings nothing back.
+    notices.poll(link);
+    assert!(notices.take().is_empty());
+
+    // The core ends after it had started: said once, and it stays.
+    assert!(link.shutdown(TIMEOUT));
+    notices.poll(link);
+    let ended = notices.take();
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert!(ended[0].sticky);
+    notices.poll(link);
+    assert!(notices.take().is_empty(), "said once");
+}
+#[test]
+fn a_quick_setting_asks_the_core_and_ends_on_its_answer() {
+    use astarot_ui::quick_settings::QuickSettings;
+
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut quick = QuickSettings::new();
+    let before = quick.view(link, None);
+    assert!(!before.mute_sync, "off by default");
+    assert_eq!(before.caption_overlay, None, "no voice pipeline here, so no caption overlay to switch");
+    assert_eq!(before.on_count(), 0);
+
+    assert!(quick.toggle_mute_sync(link), "the change is sent");
+    assert!(quick.view(link, None).mute_sync_pending);
+    assert!(!quick.toggle_mute_sync(link), "no second change while one is on its way");
+    eventually("the core answers", || {
+        quick.poll(link);
+        !quick.view(link, None).mute_sync_pending
+    });
+    // This PC's settings have OSCQuery off, which the sync needs: the core either turns it on
+    // or refuses and says why. The switch shows the core's own value either way.
+    let after = quick.view(link, None);
+    match quick.refusal() {
+        Some(words) => {
+            assert!(!after.mute_sync, "refused, so it stays off");
+            assert!(!words.is_empty());
+        }
+        None => assert!(after.mute_sync),
+    }
     assert!(link.shutdown(TIMEOUT));
 }
