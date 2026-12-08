@@ -62,6 +62,8 @@ pub struct PanelContext<'a> {
     /// Whether the core has started and takes requests. Before that nothing can be pressed
     /// but the foot's row.
     pub ready: bool,
+    /// Whether the core has ended: it will not be ready again in this run.
+    pub ended: bool,
     pub voice: &'a VoiceState,
     /// The feature switches, in order. Empty where the host has none.
     pub switches: &'a [SwitchView],
@@ -84,7 +86,7 @@ pub struct MessageView<'a> {
 }
 
 /// The control panel's screen.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ControlPanel {
     /// The panel's controls, so that Tab goes through them also where they scroll.
     stops: TabStops,
@@ -94,13 +96,20 @@ pub struct ControlPanel {
     message_focused: bool,
 }
 
+impl Default for ControlPanel {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ControlPanel {
     pub fn new() -> Self {
-        Self::default()
+        // Every control of the panel is a stop: Tab goes round among them.
+        Self { stops: TabStops::new().closed(), stop_announced: false, message_focused: false }
     }
 
     /// Draws the panel and returns what was pressed in this frame.
-    /// draft is the message box's text, which the box edits in place.
+    /// `draft` is the message box's text, which the box edits in place.
     pub fn show(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, draft: &mut String) -> Vec<PanelAction> {
         let theme = cx.theme;
         let mut actions = Vec::new();
@@ -141,7 +150,10 @@ impl ControlPanel {
             ui.spacer();
             // The panel's state: starting, how many of the switches are on, or all off.
             let on = cx.switches.iter().filter(|switch| switch.on).count();
-            let state = if !cx.ready {
+            let state = if cx.ended {
+                // Not "starting": a core that ended does not come back in this run.
+                main_page::BACKEND_DISCONNECTED.to_string()
+            } else if !cx.ready {
                 companion::STATE_STARTING.to_string()
             } else if on > 0 {
                 tr!(companion::STATE_ACTIVE, count = on).to_string()

@@ -23,6 +23,7 @@ struct Host {
     panel: ControlPanel,
     theme: SegalTheme,
     ready: bool,
+    ended: bool,
     voice: VoiceState,
     switches: Vec<SwitchView>,
     explained: Option<Feature>,
@@ -41,6 +42,7 @@ impl App for Host {
             &PanelContext {
                 theme: &theme,
                 ready: self.ready,
+                ended: self.ended,
                 voice: &self.voice,
                 switches: &self.switches,
                 explained: self.explained,
@@ -72,6 +74,7 @@ impl Stage {
             panel: ControlPanel::new(),
             theme,
             ready: true,
+            ended: false,
             voice,
             switches: Vec::new(),
             explained: None,
@@ -297,6 +300,10 @@ fn before_the_core_is_ready_only_the_foot_can_be_pressed() {
     stage.app.ready = false;
     stage.frames(3);
     assert!(stage.says(&companion::STATE_STARTING.to_string()));
+    // A core that ended is not said to be starting.
+    stage.app.ended = true;
+    stage.frames(3);
+    assert!(stage.says("Engine disconnected") && !stage.says(&companion::STATE_STARTING.to_string()));
     assert!(stage.node(Role::Button, &mute_name()).is_disabled());
     stage.click(Role::Button, "Stop speech (1)");
     assert_eq!(stage.take_asked(), [], "nothing is sent to a core that is not ready");
@@ -349,7 +356,7 @@ fn both_controls_stay_inside_narrow_and_scaled_panels_in_both_languages() {
 // ---- The feature switches ----
 
 fn switch(feature: Feature) -> SwitchView {
-    SwitchView { feature, on: false, pending: false, block: None, status: None, level: None }
+    SwitchView { feature, on: false, pending: false, starting: false, block: None, status: None, level: None }
 }
 
 fn six() -> Vec<SwitchView> {
@@ -406,9 +413,12 @@ fn a_pending_switch_takes_no_press_unless_its_start_can_be_taken_back() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut switches = six();
     switches[2].pending = true;
-    switches[1].pending = true;
+    (switches[1].pending, switches[1].starting) = (true, true);
+    // Text to speech is on and its stop is on its way: a stop cannot be taken back.
+    (switches[4].on, switches[4].pending) = (true, true);
     let mut stage = with_switches(switches);
     assert!(stage.node(Role::Switch, &name(Feature::Listening)).is_disabled());
+    assert!(stage.node(Role::Switch, &name(Feature::Tts)).is_disabled(), "no second stop while the first is answered");
     // Mic input's start can be taken back while it is on its way.
     assert!(!stage.node(Role::Switch, &name(Feature::MicInput)).is_disabled());
     stage.click(Role::Switch, &name(Feature::MicInput));
@@ -627,4 +637,29 @@ fn the_message_box_fits_narrow_and_scaled_panels_and_is_reached_by_tab() {
             assert!(rect.y >= 0.0 && rect.y + rect.h <= height + 0.5, "{at}");
         }
     }
+}
+#[test]
+fn tab_goes_round_a_low_panel_from_its_last_control_to_its_first_and_back() {
+    let _language = astarot_i18n::testing::use_language("en");
+    // Low enough that the first and the last control are never in view together.
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 240.0, 100);
+    stage.app.switches = six();
+    stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: None });
+    stage.frames(3);
+    let (first, last) = (stop_name(), companion::QUIT.to_string());
+    stage.tab_to(Role::Button, &last);
+    let quit = stage.rect(Role::Button, &last);
+    assert!(quit.y >= 0.0 && quit.y + quit.h <= 240.5, "the last control is in view: {quit:?}");
+    // On: the first control, which was scrolled away.
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some((Role::Button, first.clone())));
+    let stop = stage.rect(Role::Button, &first);
+    assert!(stop.y >= 0.0 && stop.y + stop.h <= 240.5, "the first control came into view: {stop:?}");
+    // And back: Shift+Tab from the first lands on the last.
+    stage.ctx.input.shift = true;
+    stage.ctx.input.keys.push(Key::Tab);
+    stage.frames(1);
+    stage.ctx.input.shift = false;
+    stage.frames(3);
+    assert_eq!(stage.focused(), Some((Role::Button, last)));
 }

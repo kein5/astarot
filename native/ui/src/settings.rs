@@ -1607,6 +1607,7 @@ impl App for SettingsApp {
             }
             // The hotkeys start from what the screen asked for until the core answers it.
             if realtime_actions.translation_toggled {
+                self.switches.note_asked(Feature::Translation, self.realtime_translation, Instant::now());
                 self.translation_hotkey.ask(self.realtime_translation, Instant::now());
                 realtime.set_translation_enabled(self.realtime_translation);
             }
@@ -1614,6 +1615,7 @@ impl App for SettingsApp {
                 realtime.set_send_to_chatbox(self.realtime_chatbox);
             }
             if realtime_actions.tts_toggled {
+                self.switches.note_asked(Feature::Tts, self.realtime_tts, Instant::now());
                 self.tts_hotkey.ask(self.realtime_tts, Instant::now());
                 realtime.set_tts_enabled(self.realtime_tts);
             }
@@ -1771,15 +1773,20 @@ impl SettingsApp {
             // the press before it asked for, so two presses flip the switch twice.
             "toggle_translation" => {
                 if let Some(realtime) = &self.realtime {
-                    let on = self.translation_hotkey.press(realtime.snapshot().translation_enabled, Instant::now());
+                    let now = Instant::now();
+                    let on = self.translation_hotkey.press(realtime.snapshot().translation_enabled, now);
                     realtime.set_translation_enabled(on);
+                    // The panel's switch waits for the same answer.
+                    self.switches.note_asked(Feature::Translation, on, now);
                 }
                 CommandEffect::None
             }
             "toggle_tts" => {
                 if let Some(realtime) = &self.realtime {
-                    let on = self.tts_hotkey.press(realtime.snapshot().tts_enabled, Instant::now());
+                    let now = Instant::now();
+                    let on = self.tts_hotkey.press(realtime.snapshot().tts_enabled, now);
                     realtime.set_tts_enabled(on);
+                    self.switches.note_asked(Feature::Tts, on, now);
                 }
                 CommandEffect::None
             }
@@ -1806,9 +1813,30 @@ impl SettingsApp {
             let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
             // The answers that came since the panel last drew, so the press starts from them.
             self.switches.poll(&link, now, &inputs);
-            self.switches.press(feature, &link, self.realtime.as_deref(), &inputs, now);
+            self.press_switch_with(feature, &link, &inputs, now);
         }
         CommandEffect::None
+    }
+
+    /// Presses a switch, and tells the hotkeys of Translation and Text to speech what was asked:
+    /// a hotkey pressed before the core answers then starts from it, and takes a start back
+    /// where it would otherwise ask for it a second time.
+    fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
+        if !self.switches.press(feature, link, self.realtime.as_deref(), inputs, now) {
+            return;
+        }
+        match (feature, self.switches.asked_of(feature)) {
+            (Feature::Translation, Some(target)) => self.translation_hotkey.ask(target, now),
+            (Feature::Tts, Some(target)) => self.tts_hotkey.ask(target, now),
+            _ => {}
+        }
+    }
+
+    /// Makes the press that waited for the core's first answers, once they are in.
+    fn press_queued_switch(&mut self, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
+        if let Some(feature) = self.switches.take_queued() {
+            self.press_switch_with(feature, link, inputs, now);
+        }
     }
 
     /// Stop speech and Mute as the core has them now, for the control panel and the tray menu.
@@ -1834,6 +1862,7 @@ impl SettingsApp {
             let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
             let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
             self.switches.poll(&link, now, &inputs);
+            self.press_queued_switch(&link, &inputs, now);
         }
         Some(self.voice.next_poll(now))
     }
@@ -1874,6 +1903,7 @@ impl SettingsApp {
         // The switches read their state while the panel shows them, and only then.
         let switch_wait = link.as_ref().map(|link| {
             self.switches.poll(link, now, &inputs);
+            self.press_queued_switch(link, &inputs, now);
             self.switches.next_poll(now)
         });
         if let Some(wait) = [voice_wait, switch_wait].into_iter().flatten().min() {
@@ -1900,6 +1930,7 @@ impl SettingsApp {
             &PanelContext {
                 theme: &theme,
                 ready,
+                ended: link.as_ref().is_some_and(|link| link.exit_code().is_some()),
                 voice: self.voice.state(),
                 switches: &views,
                 explained: self.switches.explained(),
@@ -1913,7 +1944,7 @@ impl SettingsApp {
             match action {
                 PanelAction::Toggle(feature) => {
                     if let Some(link) = &link {
-                        self.switches.press(feature, link, self.realtime.as_deref(), &inputs, now);
+                        self.press_switch_with(feature, link, &inputs, now);
                     }
                     ui.request_repaint();
                 }

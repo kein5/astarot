@@ -472,3 +472,31 @@ fn a_message_is_sent_once_by_a_submit_and_blank_text_sends_nothing() {
 
     assert!(link.shutdown(TIMEOUT));
 }
+#[test]
+fn a_switch_turned_on_before_the_cores_first_answers_waits_for_them() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut switches = FeatureSwitches::new();
+    // Nothing has been read yet, as when a hotkey is pressed with no panel ever opened: the
+    // press is not sent, since the core has not said what the switch misses.
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
+    assert!(switches.is_waiting(), "the press waits, so the app keeps taking the core's answers");
+    assert!(switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).pending);
+    assert_eq!(switches.take_queued(), None, "not before the answers are in");
+
+    let mut queued = None;
+    eventually("the core's answers come in", || {
+        switches.poll(link, Instant::now(), &NO_INPUTS);
+        queued = switches.take_queued();
+        queued.is_some()
+    });
+    assert_eq!(queued, Some(Feature::Rvc));
+    // Made now, the press meets what the core said: on this PC the voice changer has no model,
+    // so nothing is turned on and the reason is shown.
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
+    assert_eq!(switches.explained(), Some(Feature::Rvc));
+    assert_eq!(run.read("direct_voice_state")["requested"], json!(false));
+    assert!(!switches.is_waiting());
+    assert!(link.shutdown(TIMEOUT));
+}

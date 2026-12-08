@@ -141,10 +141,10 @@ impl VoiceState {
         self.queued = status.get("queued").and_then(Value::as_u64).unwrap_or(0);
     }
 
-    /// Takes an answer of `/get/data/voice_audition_state`: an audition that waits or plays is
-    /// something to stop.
+    /// Takes an answer of `/get/data/voice_audition_state`: an audition that plays is something
+    /// to stop. The core says `state: "playing"` while one runs and `"idle"` otherwise.
     pub fn apply_audition(&mut self, audition: &Value) {
-        self.auditioning = matches!(audition.get("phase").and_then(Value::as_str), Some("pending" | "playing"));
+        self.auditioning = audition.get("state").and_then(Value::as_str) == Some("playing");
     }
 
     /// Says whether the virtual microphone's test tone plays, which the screen that runs it
@@ -230,7 +230,11 @@ impl VoiceState {
     /// although nothing is known to play: the state may be older than the speech, and a stop
     /// that finds nothing to stop does no harm.
     pub fn press_stop_with(&mut self, now: Instant, unseen: bool) -> bool {
-        if self.stop != StopPhase::Idle || !(unseen || self.stop_offered()) {
+        // A press that waits for its answer takes no other. One that was answered is over: its
+        // "stopped" is only being said, and speech that began since can be stopped unseen.
+        let waiting = self.stop == StopPhase::Stopping;
+        let being_said = self.stop == StopPhase::Stopped && !unseen;
+        if waiting || being_said || !(unseen || self.stop_offered()) {
             return false;
         }
         self.stop = StopPhase::Stopping;
@@ -543,17 +547,22 @@ mod tests {
         assert!(state.press_stop_with(now, true), "nothing is known to play, and the press is still sent");
         assert_eq!(state.stop_phase(), StopPhase::Stopping);
         assert!(!state.press_stop_with(now, true), "a press that waits for its answer takes no other");
+        // Answered: speech that begins while "stopped" is still said can be stopped unseen.
+        state.stop_answered(&json!({ "active": false, "queued": 0 }), now);
+        assert_eq!(state.stop_phase(), StopPhase::Stopped);
+        assert!(!state.press_stop(now), "the panel's own button waits until it has said so");
+        assert!(state.press_stop_with(now, true));
+        assert_eq!(state.stop_phase(), StopPhase::Stopping);
     }
 
     #[test]
     fn an_audition_or_the_test_tone_alone_is_something_to_stop() {
         let mut state = VoiceState::default();
-        state.apply_audition(&json!({ "phase": "playing" }));
+        // The core's own words for it (`Audition::status`).
+        state.apply_audition(&json!({ "state": "playing", "run": 3, "kind": "tts" }));
         assert!(state.can_stop(), "nothing is queued, and the audition plays");
-        state.apply_audition(&json!({ "phase": "idle" }));
+        state.apply_audition(&json!({ "state": "idle", "run": 3 }));
         assert!(!state.stop_offered());
-        state.apply_audition(&json!({ "phase": "pending" }));
-        assert!(state.can_stop());
         state.apply_audition(&json!({}));
         state.set_checking(true);
         assert!(state.can_stop(), "the virtual microphone's test tone plays");
