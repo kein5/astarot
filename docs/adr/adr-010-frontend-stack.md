@@ -1,8 +1,11 @@
 ---
 date: 2026-11-15
-status: accepted
+status: superseded
 era: python-sidecar
-validity: current
+validity: replaced
+validity_note: UI の枠組みを React に保つ決定は、ADR-021（デスクトップと VR の UI を CPUI による Rust ネイティブへ移す）が置き換えた。配布している Tauri のフロントエンドは、CPUI のアプリが置き換えるまで、この ADR のスタック（React、Vite、TypeScript、vanilla-extract、Radix UI）を保つ（ADR-021 の 2 の決定 2）。
+superseded_by:
+  - ADR-021
 implementation_status: partial
 implementation_checked: 2026-12-03
 implementation_note: src-ui の TypeScript への移行は第 7 段まで済み、JavaScript のファイルは残っていない（第 8 段の仕上げは未着手）。スタイルは vanilla-extract（.css.ts）に移り終わり、SCSS Modules のファイルは残っていない（#957）。Radix UI は、画面の部品のキット Segal（packages/segal）が @radix-ui/react-popover、@radix-ui/react-switch、@radix-ui/react-toggle、@radix-ui/react-toggle-group を使い、src-ui が @radix-ui/react-visually-hidden を使っている。
@@ -19,6 +22,8 @@ evidence:
 Status: Accepted (2026-11-15). The migration is carried out in stages toward 0.5.0.
 Date: 2026-11-15
 Related: Issue #326 (startup skeleton), Issue #327 (main screen layout audit)
+
+> **Status note** (2026-12-09): [ADR-021](adr-021-native-ui-on-cpui.md) replaced this ADR. The maintainers decided on 2026-12-05 to move the desktop and VR UI from React in Tauri's WebView to native Rust on CPUI, so the decision in section 2 to keep React as the framework no longer holds for the UI as a whole. Until the CPUI app replaces the Tauri app, the shipping Tauri frontend keeps the stack this ADR set: React, Vite, TypeScript, vanilla-extract and Radix UI. The body below has not been rewritten.
 
 ## 1. Background
 
@@ -82,6 +87,8 @@ src-ui is built with React + JavaScript (JSX), Vite and SCSS Modules. It is stil
 Status: 採用（2026-11-15）。移行は 0.5.0 に向けて段階実施。
 Date: 2026-11-15
 Related: Issue #326（起動スケルトン）、Issue #327（メイン画面レイアウト監査）
+
+> **状態の注記**（2026-12-09）：[ADR-021](adr-021-native-ui-on-cpui.md) がこの ADR を置き換えた。保守担当者は 2026-12-05 に、デスクトップと VR の UI を Tauri の WebView の React から CPUI による Rust ネイティブへ移すと決めた。そのため、2 の「フレームワークは React を維持する」という決定は、UI の全体にはもう当てはまらない。CPUI のアプリが Tauri のアプリを置き換えるまで、配布している Tauri のフロントエンドは、この ADR が決めたスタック（React、Vite、TypeScript、vanilla-extract、Radix UI）を保つ。以下の本文は書き換えていない。
 
 ## 1. 背景
 
