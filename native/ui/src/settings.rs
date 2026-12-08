@@ -45,6 +45,7 @@ use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
 use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::quick_settings::QuickSettings;
+use crate::captions_page::CaptionsPage;
 use crate::vrchat_page::VrchatPage;
 use crate::runtime_setup::RuntimeSetup;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
@@ -255,6 +256,8 @@ pub struct SettingsApp {
     quick: QuickSettings,
     /// The VRChat page of the settings.
     vrchat: VrchatPage,
+    /// The "Captions and VR" page of the settings.
+    captions: CaptionsPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -485,6 +488,7 @@ impl SettingsApp {
             notices: Notices::new(),
             quick: QuickSettings::new(),
             vrchat: VrchatPage::new(),
+            captions: CaptionsPage::new(),
             page_to_open: None,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
@@ -2792,6 +2796,15 @@ impl SettingsApp {
             if let Some(open) = self.vrchat.show(ui, theme, page, &self.config, link.as_deref()) {
                 self.page_to_open = Some(open);
             }
+        }
+
+        // The captions of the headset, starting with SteamVR, and the VR UI.
+        if page.id() == PageId::Vr {
+            let link = self.core_link.clone();
+            if let Some(link) = &link {
+                self.captions.poll(link, Instant::now());
+            }
+            self.captions.show(ui, theme, page, &self.config, link.as_deref());
         }
 
         // The virtual microphone, on the text to speech page: its row is shown only where a

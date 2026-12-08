@@ -14,6 +14,7 @@ use astarot_i18n::keys::config_page::others as vrchat_text;
 use astarot_platform::Platform;
 use astarot_ui::SettingsApp;
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SETTINGS, SettingsFrame};
+use astarot_ui::captions_page::{CaptionsPage, SteamVr};
 use astarot_ui::vrchat_page::{OscReception, VrchatPage};
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
@@ -39,6 +40,7 @@ struct Host {
     config: Arc<Config>,
     theme: SegalTheme,
     vrchat: VrchatPage,
+    captions: CaptionsPage,
     /// The pages a row asked to open, in order.
     opened: Vec<PageId>,
 }
@@ -53,6 +55,7 @@ impl App for Host {
         ui.column().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
             frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
                 PageId::Vrchat => self.opened.extend(self.vrchat.show(ui, &theme, page, &config, None)),
+                PageId::Vr => self.captions.show(ui, &theme, page, &config, None),
                 _ => page.pending(ui),
             });
         });
@@ -78,7 +81,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 1600.0, 1.0).expect("offscreen");
@@ -298,4 +301,70 @@ fn a_pointer_of_the_settings_window_opens_its_page_at_either_height_of_the_windo
         frames(&mut ctx, &mut app, 4);
         assert_eq!(app.settings_frame().page(), PageId::Ocr, "at height {height}");
     }
+}
+
+// ------------------------------------------------------------------------- the "Captions and VR" page
+
+#[test]
+fn the_headsets_captions_and_the_vr_ui_are_at_the_head_of_the_page_in_vr() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Vr);
+    // A new profile is used in VR and on the desktop: nothing is kept away.
+    for name in ["Show captions (single line)", "Show captions (multiple lines)", "Show the VR UI"] {
+        assert_eq!(stage.node(Role::Switch, name).toggled(), Some(Toggled::False), "{name}");
+    }
+    // Where SteamVR cannot start the app, or before the core has said, its row is not shown.
+    assert!(stage.find(Role::Switch, "Start with SteamVR").is_none());
+    // The launcher is put back only while the VR UI is on.
+    assert!(!stage.says("Reset the launcher position and size"));
+    stage.app.config.write(keys::OVERLAY_VR_PANEL, true).expect("saved");
+    stage.frames(3);
+    assert_eq!(stage.node(Role::Switch, "Show the VR UI").toggled(), Some(Toggled::True));
+    assert!(stage.find(Role::Button, "Reset the launcher position and size: Reset to default").is_some(), "{:?}", stage.labels(Role::Button));
+
+    // What SteamVR holds, and why it cannot be changed while SteamVR does not run.
+    stage.app.captions.set_for_test(true, Some(SteamVr::Available { enabled: true }));
+    stage.frames(3);
+    assert_eq!(stage.node(Role::Switch, "Start with SteamVR").toggled(), Some(Toggled::True));
+    stage.app.captions.set_for_test(true, Some(SteamVr::Unavailable { reason: "steamvr_not_running".into() }));
+    stage.frames(3);
+    assert_eq!(stage.node(Role::Switch, "Start with SteamVR").toggled(), Some(Toggled::False));
+    assert!(stage.says("Start SteamVR to change this."));
+
+    // Showing the translation only and voice typing are behind "More settings".
+    assert!(stage.find(Role::Switch, "Voice typing mode").is_none());
+    stage.open_more();
+    assert_eq!(stage.node(Role::Switch, "Show only translated messages").toggled(), Some(Toggled::False));
+    assert_eq!(stage.node(Role::Switch, "Voice typing mode").toggled(), Some(Toggled::False));
+    assert!(!stage.says("Not used on the desktop"));
+}
+
+#[test]
+fn on_the_desktop_alone_the_headsets_settings_are_kept_behind_more_settings() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Vr);
+    stage.app.config.write(keys::USAGE_ENVIRONMENT, "desktop".to_string()).expect("saved");
+    stage.frames(3);
+    let single = "Show captions (single line)";
+    assert!(stage.find(Role::Switch, single).is_none(), "kept away until asked for");
+    stage.open_more();
+    assert!(stage.says("VR headset (SteamVR) · Not used on the desktop"));
+    assert!(stage.find(Role::Switch, single).is_some());
+    assert!(stage.find(Role::Switch, "Show the VR UI").is_some());
+
+    // One of them on brings them back to the head of the page, whatever the use.
+    stage.click(Role::Button, "More settings");
+    assert!(stage.find(Role::Switch, single).is_none());
+    stage.app.config.write(keys::OVERLAY_LARGE_LOG, true).expect("saved");
+    stage.frames(3);
+    assert!(stage.find(Role::Switch, single).is_some());
+    assert_eq!(stage.node(Role::Switch, "Show captions (multiple lines)").toggled(), Some(Toggled::True));
+
+    // A search result leads to them where they are: behind the fold, it opens the fold.
+    stage.app.config.write(keys::OVERLAY_LARGE_LOG, false).expect("saved");
+    stage.frames(3);
+    assert!(stage.find(Role::Switch, single).is_none());
+    assert!(stage.app.frame.open_setting("vr.overlay_small_log"));
+    stage.frames(4);
+    assert!(stage.find(Role::Switch, single).is_some(), "{:?}", stage.labels(Role::Switch));
 }

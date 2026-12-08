@@ -147,12 +147,50 @@ pub fn land(ui: &mut Ui<'_>, page: &mut PageUi<'_>, id: &str, control: &Response
 /// Under a row's control: why it cannot be changed now, and what the core refused of its last
 /// change.
 pub fn said_under(ui: &mut Ui<'_>, theme: &SegalTheme, blocked: Option<&str>, refusal: Option<&str>) {
-    if let Some(why) = blocked {
+    // A reason without words still blocks the row; nothing is said for it.
+    if let Some(why) = blocked.filter(|why| !why.is_empty()) {
         status_readout(ui, theme, ReadoutTone::Warning, why);
     }
     if let Some(refusal) = refusal {
         status_readout(ui, theme, ReadoutTone::Failed, refusal);
     }
+}
+
+/// A row with one button that asks the core to do something once, such as putting a thing back
+/// where it was.
+pub struct ButtonRow<'a> {
+    /// The row's id among the settings the search finds.
+    pub id: &'static str,
+    pub label: Key,
+    pub description: Option<Key>,
+    /// What the button says.
+    pub button: Key,
+    /// Why it cannot be pressed now, in words.
+    pub blocked: Option<&'a str>,
+}
+
+/// Draws a row with a button. Answers whether it was pressed: its host sends what it does, with
+/// [`Writes::send`] under the row's id, so that the row waits for the answer and says a refusal.
+pub fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &Writes, ready: bool, row: ButtonRow<'_>) -> bool {
+    let label = row.label.to_string();
+    let description = row.description.map(|key| key.to_string());
+    let disabled = !ready || writes.is_pending(row.id) || row.blocked.is_some();
+    let mut pressed = false;
+    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+        let mut focused = false;
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            // The button's own words say what it does; its name adds what it does it to.
+            let words = row.button.to_string();
+            let said = [label.as_str(), words.as_str()].join(": ");
+            let response = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).response();
+            land(ui, page, row.id, &response, disabled);
+            pressed = response.clicked() && !disabled;
+            focused = response.focused();
+            said_under(ui, theme, row.blocked, writes.refusal(row.id));
+        });
+        focused
+    });
+    pressed
 }
 
 /// A row that leads to another page of the settings: what is set there, and the button that
