@@ -37,6 +37,8 @@ pub mod sections {
     pub const VRCHAT_CHATBOX: &str = "vrchat_chatbox";
     /// How the app works with VRChat: the notification sound, forwarding, mute sync, the check.
     pub const VRCHAT_MORE: &str = "vrchat_more";
+    /// The formats of the messages sent to VRChat, each with its preview.
+    pub const VRCHAT_FORMATS: &str = "vrchat_formats";
     /// The caption overlays of the VR headset.
     pub const VR_CAPTIONS: &str = "vr_captions";
     /// Whether SteamVR starts the app.
@@ -79,6 +81,17 @@ const fn entry(id: &'static str, page: PageId, section: &'static str, label: Key
 /// The names of the runtimes in the core's catalog (`native/voice-conversion/src/runtime.rs`), as
 /// their rows show them. A test with the core's own catalog keeps the two alike.
 pub const RUNTIME_NAMES: &[&str] = &["RVC", "ONNX Runtime · CUDA", "ONNX Runtime · DirectML", "llama.cpp · Vulkan", "VOICEVOX CORE"];
+
+/// The words of a message format's editor that both formats are found by.
+const FORMAT_TEXTS: &[Key] = &[
+    config_page::others::SECTION_LABEL_MESSAGE_FORMATS,
+    config_page::others::message_format_common::example_view::TITLE,
+    config_page::others::message_format_common::settings::BEFORE_ORIGINAL,
+    config_page::others::message_format_common::settings::AFTER_ORIGINAL,
+    config_page::others::message_format_common::settings::BETWEEN,
+    config_page::others::message_format_common::settings::BEFORE_TRANSLATION,
+    config_page::others::message_format_common::settings::AFTER_TRANSLATION,
+];
 
 /// Every setting the search finds, in the order of the menu's pages and of their rows.
 pub const SETTINGS: &[SettingEntry] = &[
@@ -201,6 +214,28 @@ pub const SETTINGS: &[SettingEntry] = &[
             config_page::others::vrchat_presence_check::LABEL,
             Some(config_page::others::vrchat_presence_check::DESC),
             &[],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vrchat.send_message_format",
+            PageId::Vrchat,
+            sections::VRCHAT_FORMATS,
+            config_page::others::send_message_format::LABEL,
+            Some(config_page::others::send_message_format::DESC),
+            FORMAT_TEXTS,
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vrchat.received_message_format",
+            PageId::Vrchat,
+            sections::VRCHAT_FORMATS,
+            config_page::others::received_message_format::LABEL,
+            Some(config_page::others::received_message_format::DESC),
+            FORMAT_TEXTS,
         )
     },
     // What is used in the headset is kept behind "More settings" while the app is used on the

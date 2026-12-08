@@ -14,6 +14,7 @@ pub mod hotkey_state;
 pub mod io_flow;
 pub mod language_settings;
 pub mod message_box;
+pub mod message_format;
 pub mod model_downloads;
 pub mod notices;
 pub mod panel;

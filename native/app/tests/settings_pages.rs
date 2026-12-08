@@ -6,12 +6,68 @@
 
 mod support;
 
+use std::sync::Arc;
 use std::time::Instant;
 
-use astarot_core::config::keys;
-use astarot_ui::core_link::endpoint;
+use astarot_core::config::{Config, keys};
+use astarot_ui::core_link::{CoreLink, endpoint};
+use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
 use astarot_ui::vrchat_page::{Presence, VrchatPage};
-use support::{Run, TIMEOUT, eventually};
+use cpui::accesskit::{Role, Toggled};
+use cpui::{App, Key, Ui};
+use segal_cpui::SegalTheme;
+use support::{Run, Stage, TIMEOUT, eventually};
+
+/// Hosts the frame of the settings over a running core, as the settings window does.
+struct Host {
+    frame: SettingsFrame,
+    link: Arc<CoreLink>,
+    theme: SegalTheme,
+    vrchat: VrchatPage,
+}
+
+impl Host {
+    fn config(&self) -> &Config {
+        self.link.backend().core().config()
+    }
+}
+
+impl App for Host {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        let theme = self.theme;
+        let (width, _) = ui.window_size();
+        let link = Arc::clone(&self.link);
+        let config = link.backend().core().config();
+        let cx = FrameContext { theme: &theme, config, core: Some(&link), width, in_scroll: false, absent_sections: &[], kept_pages: &[] };
+        let mut frame = std::mem::take(&mut self.frame);
+        ui.column().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
+            frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
+                PageId::Vrchat => {
+                    self.vrchat.poll(&link, config, Instant::now());
+                    if let Some(open) = self.vrchat.show(ui, &theme, page, config, Some(&link)) {
+                        page_opened(open);
+                    }
+                }
+                _ => page.pending(ui),
+            });
+        });
+        self.frame = frame;
+    }
+}
+
+/// A pointer to another page was pressed: nothing to do in these tests.
+fn page_opened(_: PageId) {}
+
+/// The settings on `page` over the core of `run`, in a window high enough for the whole page.
+fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
+    let config = run.link.backend().core().config();
+    config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
+    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let mut frame = SettingsFrame::new();
+    frame.open_page(page);
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new() };
+    Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
+}
 
 // ------------------------------------------------------------------------- the VRChat page
 
@@ -83,4 +139,99 @@ fn vrchat_is_not_looked_for_while_the_settings_rule_the_check_out() {
     assert_eq!(page.presence(config), Presence::CheckOff);
     config.write(keys::SEND_MESSAGE_TO_VRC, false).expect("the setting is saved");
     assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn a_message_format_is_saved_whole_and_the_default_is_the_cores_own() {
+    use astarot_core::config::SettingValue;
+    use astarot_ui::message_format::{FormatKind, default_format};
+
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let config = link.backend().core().config();
+    // What "Reset to default" writes is what a new profile has.
+    assert_eq!(config.read(keys::SEND_MESSAGE_FORMAT_PARTS), default_format());
+    assert_eq!(config.read(keys::RECEIVED_MESSAGE_FORMAT_PARTS), default_format());
+
+    let mut page = VrchatPage::new();
+    page.poll(link, config, Instant::now());
+    let mut format = default_format();
+    format.message.prefix = "[".into();
+    format.message.suffix = "]".into();
+    format.translation.separator = " / ".into();
+    format.translation_first = true;
+    let kind = FormatKind::Send;
+    assert!(page.writes_mut().send(link, kind.id(), &endpoint::set_data(kind.name()), Some(&format.to_stored())));
+    eventually("the core answers", || {
+        page.poll(link, config, Instant::now());
+        !page.writes_mut().is_pending(kind.id())
+    });
+    assert_eq!(page.writes_mut().refusal(kind.id()), None);
+    assert_eq!(config.read(keys::SEND_MESSAGE_FORMAT_PARTS), format);
+    assert_eq!(config.read(keys::RECEIVED_MESSAGE_FORMAT_PARTS), default_format(), "the other format is left as it was");
+
+    // A format with a part missing is refused whole: the saved one stays, and the row says so.
+    let kind = FormatKind::Received;
+    let broken = serde_json::json!({ "message": { "prefix": "" }, "separator": "\n" });
+    assert!(page.writes_mut().send(link, kind.id(), &endpoint::set_data(kind.name()), Some(&broken)));
+    eventually("the core answers", || {
+        page.poll(link, config, Instant::now());
+        !page.writes_mut().is_pending(kind.id())
+    });
+    assert!(page.writes_mut().refusal(kind.id()).is_some());
+    assert_eq!(config.read(keys::RECEIVED_MESSAGE_FORMAT_PARTS), default_format());
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn the_vrchat_page_is_used_with_the_keyboard_and_saves_what_is_typed() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Vrchat);
+
+    // A switch at the head of the page: Tab reaches it, Space asks the core, and the row shows
+    // the saved value once the core has answered.
+    let only = "Send only translated messages";
+    stage.tab_to(Role::Switch, only);
+    assert_eq!(stage.node(Role::Switch, only).toggled(), Some(Toggled::False));
+    stage.key(Key::Space);
+    stage.frames_until("the core saves it", |stage| stage.app.config().read(keys::SEND_ONLY_TRANSLATED_MESSAGES));
+    stage.frames_until("the row is free again", |stage| !stage.node(Role::Switch, only).is_disabled());
+    assert_eq!(stage.node(Role::Switch, only).toggled(), Some(Toggled::True));
+
+    // The mute sync cannot be used here (OSCQuery is off): its switch says why and takes no press.
+    stage.click(Role::Button, "More settings");
+    assert!(stage.node(Role::Switch, "VRC mic mute sync").is_disabled());
+    assert!(stage.says("Not available while OSCQuery is off. Turn it on in Advanced settings."));
+
+    // A text of the format that is sent: typed, shown in the preview at once, saved on Enter.
+    let before = "Before the original";
+    stage.click(Role::TextInput, before);
+    stage.type_text("[");
+    assert!(stage.says("[Hello"), "the preview follows what is typed");
+    assert_eq!(stage.app.config().read(keys::SEND_MESSAGE_FORMAT_PARTS).message.prefix, "", "not saved while it is typed");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the format", |stage| stage.app.config().read(keys::SEND_MESSAGE_FORMAT_PARTS).message.prefix == "[");
+
+    // Escape puts the saved text back, and nothing is sent.
+    stage.frames_until("the fields take a press again", |stage| !stage.node(Role::TextInput, before).is_disabled());
+    stage.type_text("((");
+    assert_eq!(stage.node(Role::TextInput, before).value(), Some("[(("));
+    stage.key(Key::Escape);
+    assert_eq!(stage.node(Role::TextInput, before).value(), Some("["));
+    assert_eq!(stage.app.config().read(keys::SEND_MESSAGE_FORMAT_PARTS).message.prefix, "[");
+
+    // Leaving the editor saves what was typed; a line break is typed as `\n`.
+    stage.click(Role::TextInput, "After the original");
+    stage.type_text("]\\n");
+    stage.click(Role::Switch, only);
+    stage.frames_until("the core saves the format", |stage| stage.app.config().read(keys::SEND_MESSAGE_FORMAT_PARTS).message.suffix == "]\n");
+
+    // The order is saved at once, and so is the reset.
+    stage.frames_until("the editor takes a press again", |stage| !stage.node(Role::Button, "Swap the order (now Original first)").is_disabled());
+    stage.click(Role::Button, "Swap the order (now Original first)");
+    stage.frames_until("the core saves the order", |stage| stage.app.config().read(keys::SEND_MESSAGE_FORMAT_PARTS).translation_first);
+    assert!(run.link.shutdown(TIMEOUT));
 }

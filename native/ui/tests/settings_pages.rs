@@ -84,7 +84,7 @@ impl Stage {
         let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
-        let target = Offscreen::new(900.0, 1600.0, 1.0).expect("offscreen");
+        let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
         let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0, _dir: dir };
         stage.frames(3);
         stage
@@ -238,6 +238,8 @@ fn a_search_result_leads_into_the_vrchat_pages_fold() {
             "vrchat.send_received_message_to_vrc",
             "vrchat.vrc_mic_mute_sync",
             "vrchat.vrchat_presence_check",
+            "vrchat.send_message_format",
+            "vrchat.received_message_format",
         ]
     );
     // A result that is inside "More settings" opens the page and the fold around it.
@@ -248,6 +250,46 @@ fn a_search_result_leads_into_the_vrchat_pages_fold() {
     // Without a core the switch takes no keyboard, so the result lands on its section's head.
     stage.key(Key::Tab);
     assert!(stage.focused().is_some());
+}
+
+#[test]
+fn a_message_format_shows_its_preview_and_its_texts() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Vrchat);
+    stage.open_more();
+    assert!(stage.says("Message format (send)") && stage.says("Message format (received)"));
+    // The preview of the default format: the original, then its translation on the next line.
+    assert!(stage.says("Original + translation"));
+    assert!(stage.says("Hello") && stage.says("こんにちは"));
+    // The examples kept for later are behind their own fold, for the format that is sent.
+    assert!(!stage.says("Translation only (multi-language)") || stage.find(Role::Button, "More examples (3)").is_some());
+    assert!(stage.find(Role::Button, "More examples (3)").is_some(), "{:?}", stage.labels(Role::Button));
+
+    // A line break is shown as it is typed. Both formats have the five texts; only the one
+    // that is sent has the text between several translations.
+    let fields = stage.labels(Role::TextInput);
+    for name in ["Before the original", "After the original", "Between original and translation", "Before the translation", "After the translation"] {
+        assert_eq!(fields.iter().filter(|field| field.as_str() == name).count(), 2, "{name}: {fields:?}");
+    }
+    assert_eq!(fields.iter().filter(|field| field.as_str() == "Between translations").count(), 1);
+    let between = stage.node(Role::TextInput, "Between original and translation");
+    assert_eq!(between.value(), Some("\\n"));
+    // Without a core nothing can be changed.
+    assert!(between.is_disabled());
+    assert!(stage.node(Role::Button, "Swap the order (now Original first)").is_disabled());
+
+    // The saved order shows in the button and in the order of the fields.
+    let mut format = stage.app.config.read(keys::SEND_MESSAGE_FORMAT_PARTS);
+    format.translation_first = true;
+    format.message.prefix = "「".into();
+    format.message.suffix = "」".into();
+    stage.app.config.write(keys::SEND_MESSAGE_FORMAT_PARTS, format).expect("saved");
+    stage.frames(3);
+    assert!(stage.find(Role::Button, "Swap the order (now Translation first)").is_some(), "{:?}", stage.labels(Role::Button));
+    assert!(stage.says("「Hello」"), "the preview follows what is saved");
+    let fields = stage.labels(Role::TextInput);
+    let at = |name: &str| fields.iter().position(|field| field == name).expect("the field");
+    assert!(at("Before the translation") < at("Before the original"), "{fields:?}");
 }
 
 #[test]

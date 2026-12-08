@@ -9,6 +9,8 @@
 //!   off or while OSCQuery is off; the readout then says which of them it is.
 //! - The switches are plain settings: sending, sending the translation only, the notification
 //!   sound, forwarding what is heard, the mute sync and the check itself.
+//! - The two message formats, of what is sent and of what is forwarded, are edited with a
+//!   preview ([`message_format`](crate::message_format)).
 //! - VRC mic mute sync needs OSC reception. While the core says it is not ready
 //!   (`/run/enable_osc_query`), the switch takes no press and says why.
 //! - What is set on another page is named with the way there: the OSC destination, the speech
@@ -28,6 +30,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
 use serde_json::Value;
 
 use crate::core_link::{CoreLink, Push, RequestSlot, endpoint};
+use crate::message_format::{FormatEditor, FormatKind};
 use crate::setting_rows::{SwitchRow, Writes, page_pointer, switch_row};
 use crate::settings_frame::{PageId, PageUi, sections};
 
@@ -130,15 +133,31 @@ impl OscReception {
 }
 
 /// The page over a [`CoreLink`].
-#[derive(Default)]
 pub struct VrchatPage {
     writes: Writes,
+    send_format: FormatEditor,
+    received_format: FormatEditor,
     /// The core's last answer about VRChat; none until it has answered.
     presence: Option<String>,
     presence_read: RequestSlot,
     asked: Option<Instant>,
     reception: OscReception,
     was_ready: bool,
+}
+
+impl Default for VrchatPage {
+    fn default() -> Self {
+        Self {
+            writes: Writes::new(),
+            send_format: FormatEditor::new(FormatKind::Send),
+            received_format: FormatEditor::new(FormatKind::Received),
+            presence: None,
+            presence_read: RequestSlot::new(),
+            asked: None,
+            reception: OscReception::default(),
+            was_ready: false,
+        }
+    }
 }
 
 impl VrchatPage {
@@ -215,6 +234,7 @@ impl VrchatPage {
         let mut open = None;
         let presence = self.presence(config);
         let writes = &mut self.writes;
+        let (send_format, received_format) = (&mut self.send_format, &mut self.received_format);
         page.section(ui, sections::VRCHAT_CHATBOX, |ui, page| {
             setting_group(ui, theme, &tr!(page_text::SECTION_LABEL_CHATBOX).to_string(), |ui| {
                 // Whether a message sent now can arrive: the first thing to check on this page.
@@ -319,6 +339,12 @@ impl VrchatPage {
                             blocked: None,
                         },
                     );
+                });
+            });
+            page.section(ui, sections::VRCHAT_FORMATS, |ui, page| {
+                setting_group(ui, theme, &tr!(text::SECTION_LABEL_MESSAGE_FORMATS).to_string(), |ui| {
+                    send_format.show(ui, theme, page, config, link, writes);
+                    received_format.show(ui, theme, page, config, link, writes);
                 });
             });
             // What is set on other pages, with the way there.
