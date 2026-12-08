@@ -216,3 +216,17 @@ fn several_cables_are_chosen_among_and_a_guide_closed_is_done() {
     assert!(!stage.app.guide.is_open());
     assert!(stage.app.actions.is_empty());
 }
+
+#[test]
+fn closing_the_guide_forgets_what_the_test_found() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let heard = Check::Done(CheckResult { heard: true, stopped: false, peak_dbfs: Some(-6.0) });
+    let mut stage = Stage::open(found(true), heard);
+    assert!(stage.says("The cable works."));
+    stage.click(Role::Button, &text::DONE.to_string());
+    assert_eq!(*stage.app.guide.check(), Check::Idle);
+    // Opened again, it says nothing of a test that was not run on the cable it shows now.
+    stage.click(Role::Button, &text::entry::OPEN.to_string());
+    assert!(stage.app.guide.is_open());
+    assert!(!stage.says("The cable works."));
+}

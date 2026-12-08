@@ -1212,6 +1212,13 @@ impl App for SettingsApp {
         } else {
             &[]
         };
+        // Whether a virtual cable is needed here is read once, whichever page is open: the
+        // search then finds the guide from any page. Reading it plays nothing.
+        if let Some(link) = self.core_link.clone()
+            && self.virtual_mic.status().is_none()
+        {
+            self.virtual_mic.poll(&link, Instant::now());
+        }
         // The sections this run does not draw: the search leaves their settings out.
         let mut absent_sections = Vec::new();
         if realtime_snap.is_none() {

@@ -431,6 +431,9 @@ impl VirtualMic {
         self.open = false;
         self.chosen = None;
         self.link_failed = false;
+        // What the test found belongs to the cable it was run on: the guide opens again on the
+        // preferred cable, which may be another one.
+        self.check = Check::Idle;
     }
 }
 
