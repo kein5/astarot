@@ -1434,11 +1434,6 @@ impl App for SettingsApp {
                             &mut list_response,
                         );
                         });
-                        // A row of the page led to another page: it is shown from the next frame.
-                        if let Some(page) = self.page_to_open.take() {
-                            frame.open_page(page);
-                            ui.request_repaint();
-                        }
 
                         let (_, f_resp) =
                             ui.column().w_fill().gap(6.0).children_with_response(|ui| {
@@ -1564,6 +1559,12 @@ impl App for SettingsApp {
         };
         self.title_bar = title_bar;
         self.frame = frame;
+        // A row of the page led to another page: it is shown from the next frame, whichever of
+        // the two layouts drew the page.
+        if let Some(page) = self.page_to_open.take() {
+            self.frame.open_page(page);
+            ui.request_repaint();
+        }
         if self.frame.take_config_written() {
             self.refresh_config_rows();
         }

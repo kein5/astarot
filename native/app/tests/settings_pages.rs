@@ -122,7 +122,12 @@ fn vrchat_is_not_looked_for_while_the_settings_rule_the_check_out() {
     assert_eq!(page.poll(link, config, Instant::now()), None, "no look is due");
     assert_eq!(page.presence(config), Presence::SendingOff);
     // What the core said of OSC reception while it started is read from its own lines: with
-    // OSCQuery off it is not ready, and the mute sync says that it cannot be used.
+    // OSCQuery off it is not ready, and the mute sync says that it cannot be used. The core
+    // says it from a thread of its own, which may end after the start-up has.
+    eventually("the core says whether OSC reception is ready", || {
+        page.poll(link, config, Instant::now());
+        page.reception().ready.is_some()
+    });
     assert_eq!(page.reception().ready, Some(false), "{:?}", page.reception());
     assert!(page.reception().blocks_mute_sync().is_some());
 
