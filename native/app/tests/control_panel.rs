@@ -370,9 +370,8 @@ fn a_press_asks_the_core_and_the_switch_ends_on_the_cores_answer() {
     run.ready();
     let link = &run.link;
     let mut switches = FeatureSwitches::new();
-    switches_until("the core's answers are read", &mut switches, link, |switches| {
-        switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).block.is_some()
-    });
+    // Both of the answers a press needs: with only one of them in, the press would wait.
+    switches_until("the core's answers are read", &mut switches, link, |switches| switches.is_known());
 
     for feature in [Feature::Listening, Feature::ChatReading] {
         let before = switches.view(feature, &NO_INPUTS, Instant::now());
@@ -489,7 +488,7 @@ fn a_switch_turned_on_before_the_cores_first_answers_waits_for_them() {
     assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
     assert!(switches.is_waiting(), "the press waits, so the app keeps taking the core's answers");
     assert!(switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).pending);
-    assert_eq!(switches.take_queued(&NO_INPUTS, Instant::now()), None, "not before the answers are in");
+    assert_eq!(switches.take_queued(&NO_INPUTS, Instant::now()), [], "not before the answers are in");
     // A second press on the switch that waits takes the press back, and sends nothing either.
     assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
     assert!(!switches.is_waiting());
@@ -497,13 +496,16 @@ fn a_switch_turned_on_before_the_cores_first_answers_waits_for_them() {
     assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
     assert!(switches.is_waiting());
 
-    let mut queued = None;
+    // The switch shows that its press waits, and can be pressed to take it back.
+    let waiting = switches.view(Feature::Rvc, &NO_INPUTS, Instant::now());
+    assert!(waiting.waiting && waiting.pressable());
+    let mut queued = Vec::new();
     eventually("the core's answers come in", || {
         switches.poll(link, Instant::now(), &NO_INPUTS);
         queued = switches.take_queued(&NO_INPUTS, Instant::now());
-        queued.is_some()
+        !queued.is_empty()
     });
-    assert_eq!(queued, Some(Feature::Rvc));
+    assert_eq!(queued, [Feature::Rvc]);
     // Made now, the press meets what the core said: on this PC the voice changer has no model,
     // so nothing is turned on and the reason is shown.
     assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));

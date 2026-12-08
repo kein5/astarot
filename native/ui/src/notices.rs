@@ -128,7 +128,9 @@ fn told(push: &Push) -> Option<Notice> {
                 _ => return None,
             };
             let text = words(key, result, &[("old", name("old_device")), ("new", name("new_device"))]);
-            Some(Notice { tone: NoticeTone::Warning, text, key: push.endpoint.clone(), sticky: false, replaces: None })
+            // The microphone's and the speaker's are two notices: one does not take the other's place.
+            let source = result.get("source").and_then(Value::as_str).unwrap_or_default();
+            Some(Notice { tone: NoticeTone::Warning, text, key: [push.endpoint.as_str(), source].join(":"), sticky: false, replaces: None })
         }
         "/run/translation_compute_device_fallback" => {
             let device = field(result, "requested").unwrap_or_default();
@@ -208,7 +210,8 @@ impl Notices {
                 self.add(notice);
             }
         }
-        self.was_ready |= link.is_ready();
+        // The link keeps that the core had started, also when it ended before this was polled.
+        self.was_ready |= link.was_ready();
         // A core that ended after it had started is said once, and stays said.
         if let Some(code) = link.exit_code().filter(|_| self.was_ready && !self.end_told) {
             self.end_told = true;
