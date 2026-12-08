@@ -40,7 +40,7 @@ These are the document-specific rules in force now.
 | [`DESIGN.md`](../../DESIGN.md), "The user guide (site/)" | How the user guide is laid out |
 | [Spec update rules](../spec/README.md#update-rules) | How the files in `docs/spec/` are split and written |
 | `CONTRIBUTING.md` and the i18n quality gate (#515) | UI string keys, matching Japanese and English, placeholder checks |
-| `AGENTS.md`, "検証と完了の報告" | What a report has to contain |
+| `AGENTS.md`, "Verification and completion reports" | What a report has to contain |
 
 When you find a conflict between this document and a document-specific rule, resolve it by adding an exception to this document.
 
@@ -339,7 +339,7 @@ The layout follows `DESIGN.md`, "The user guide (site/)". The text follows the r
 
 ## Agent reports
 
-`AGENTS.md`, "検証と完了の報告", decides what a report contains. This section decides how to write it.
+`AGENTS.md`, "Verification and completion reports", decides what a report contains. This section decides how to write it.
 
 - Put the outcome in the first one or two sentences. Make it clear from the start whether the work is done, stopped or waiting for a decision.
 - Keep what you verified apart from what you infer. Do not settle something you did not verify with 「〜のはずです」 ("it should be ..."); write 「確かめていません」 ("not verified") and give the reason.
@@ -414,7 +414,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 | [`DESIGN.md`](../../DESIGN.md)の「The user guide (site/)」 | 利用者向けガイドの組み方 |
 | [機能仕様書の更新の決まり](../spec/README.md#更新の決まり) | `docs/spec/`の文書の分け方と書き方 |
 | `CONTRIBUTING.md`と、i18nの品質ゲート（#515） | 画面の文言のキー、日英の対応、補間変数の検査 |
-| `AGENTS.md`の「検証と完了の報告」 | 報告に書く項目 |
+| `AGENTS.md`の「Verification and completion reports」 | 報告に書く項目 |
 
 この文書と個別のルールの食い違いに気づいたら、この文書の側に例外を書き足して解消します。
 
@@ -713,7 +713,7 @@ PRの本文は開発者向け文書と報告文の両方に当たります。両
 
 ## エージェントの報告文
 
-報告に書く項目は`AGENTS.md`の「検証と完了の報告」が正本です。この章はその書き方を決めます。
+報告に書く項目は`AGENTS.md`の「Verification and completion reports」が正本です。この章はその書き方を決めます。
 
 - 結論を最初の1〜2文に書きます。終わったのか、止まっているのか、判断を待っているのかが最初に分かるようにします。
 - 確かめたことと推測を分けて書きます。確かめていないことを「〜のはずです」で済ませず、「確かめていません」と書いて理由を添えます。
