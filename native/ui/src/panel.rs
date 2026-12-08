@@ -468,17 +468,27 @@ impl ControlPanel {
             }
         });
         ui.text(tr!(main_page::TRANSLATOR)).text_size(small).text_color(quiet);
-        let mut engine = view.engine.clone();
-        let field = ui.select(&mut engine, &view.engines).w_fill().disabled(locked).aria_label(tr!(main_page::TRANSLATOR)).response();
+        // A button that lists every translator under it: the one in use is checked, and the ones
+        // that cannot be chosen now are greyed and take no press, as in the shipping app. A
+        // select cannot grey one of its options, so this is a menu.
+        let in_use = view.engine_name();
+        let said = [main_page::TRANSLATOR.to_string(), in_use.clone()].join(": ");
+        let field = ui.button(&in_use).small().outline().self_stretch().disabled(locked).aria_label(&said).response();
         if !locked {
             self.stops.add(&field);
         }
-        if engine != view.engine {
-            actions.push(PanelAction::SetTranslator(engine));
-        }
-        if view.some_engines_unavailable {
-            // The translators that cannot be chosen are not listed; this says that there are some.
-            ui.text(tr!(main_page::translator_selector::UNAVAILABLE_REASON)).text_size(small).text_color(quiet);
+        ui.dropdown_menu(&field).children(|ui| {
+            for choice in &view.engines {
+                let chosen = choice.id == view.engine;
+                let item = ui.menu_item(&choice.name).checked(chosen).disabled(!choice.available).response();
+                if item.clicked() && choice.available && !chosen {
+                    actions.push(PanelAction::SetTranslator(choice.id.clone()));
+                }
+            }
+        });
+        if view.some_engines_unavailable() {
+            // Why the greyed ones cannot be chosen, and where that is set up.
+            ui.text(tr!(main_page::translator_selector::UNAVAILABLE_HINT)).text_size(small).text_color(quiet);
         }
         if let Some(refusal) = cx.language_refusal {
             status_readout(ui, theme, ReadoutTone::Failed, refusal);

@@ -99,15 +99,35 @@ pub struct LanguageView {
     pub languages: Vec<(String, String)>,
     /// The translator of the preset in use.
     pub engine: String,
-    /// The translators that can be chosen now: their ids and names.
-    pub engines: Vec<(String, String)>,
-    /// Whether some translators are not offered for these languages or settings.
-    pub some_engines_unavailable: bool,
+    /// Every translator, in the shipping app's order: the ones that cannot be chosen now are
+    /// listed too, and shown as such.
+    pub engines: Vec<EngineChoice>,
     /// A change waits for the core's answer: the controls take no other.
     pub busy: bool,
 }
 
+/// A translator in the list of a preset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineChoice {
+    pub id: String,
+    /// Its name as the user sees it.
+    pub name: String,
+    /// Whether it can be chosen now. One that cannot does not work with these languages or
+    /// the current settings (no key, not connected, no model).
+    pub available: bool,
+}
+
 impl LanguageView {
+    /// Whether some translators cannot be chosen for these languages or settings.
+    pub fn some_engines_unavailable(&self) -> bool {
+        self.engines.iter().any(|choice| !choice.available)
+    }
+
+    /// The name of the translator in use.
+    pub fn engine_name(&self) -> String {
+        self.engines.iter().find(|choice| choice.id == self.engine).map_or_else(|| engine_label(&self.engine), |choice| choice.name.clone())
+    }
+
     /// Whether another target can be added, and whether the last one can be removed.
     pub fn can_add_target(&self) -> bool {
         self.targets.iter().skip(1).any(|(_, used)| !used)
@@ -271,15 +291,20 @@ impl LanguageSettings {
         }
         let engine = self.saved.engines.as_ref().and_then(|engines| engines.get(tab)).and_then(Value::as_str).unwrap_or(LOCAL_ENGINE).to_owned();
         let selectable = self.selectable_engines.clone().unwrap_or_default();
-        let mut engines: Vec<(String, String)> =
-            ENGINE_NAMES.iter().filter(|(id, _)| selectable.iter().any(|known| known == id)).map(|(id, _)| ((*id).to_owned(), engine_label(id))).collect();
+        let can_choose = |id: &str| selectable.iter().any(|known| known == id);
+        // Every translator this screen names, in its order, once the core has said which can be
+        // chosen: before that none is listed as one that cannot.
+        let mut engines: Vec<EngineChoice> = ENGINE_NAMES
+            .iter()
+            .filter(|_| self.selectable_engines.is_some())
+            .map(|(id, _)| EngineChoice { id: (*id).to_owned(), name: engine_label(id), available: can_choose(id) })
+            .collect();
         // One the core offers that this list does not name yet, and the one in use, are shown too.
         for id in selectable.iter().chain(std::iter::once(&engine)) {
-            if !engines.iter().any(|(known, _)| known == id) {
-                engines.push((id.clone(), engine_label(id)));
+            if !engines.iter().any(|choice| choice.id == *id) {
+                engines.push(EngineChoice { id: id.clone(), name: engine_label(id), available: self.selectable_engines.is_none() || can_choose(id) });
             }
         }
-        let some_engines_unavailable = self.selectable_engines.is_some() && ENGINE_NAMES.iter().any(|(id, _)| !selectable.iter().any(|known| known == id));
         Some(LanguageView {
             preset,
             yours: yours.key(),
@@ -287,7 +312,6 @@ impl LanguageSettings {
             languages,
             engine,
             engines,
-            some_engines_unavailable,
             busy: self.write.is_pending() || self.settling,
         })
     }
@@ -439,10 +463,31 @@ mod tests {
         // A saved language the list does not hold is still among the choices.
         assert!(view.languages.iter().any(|(_, label)| label == "French (France)"));
         assert_eq!(view.engine, "CTranslate2");
-        let names: Vec<&str> = view.engines.iter().map(|(_, name)| name.as_str()).collect();
-        assert_eq!(names, ["AI translation (local)", "DeepL API"], "the local one is named as its section of the settings");
-        assert!(view.some_engines_unavailable);
+        // Every translator is listed, in the shipping app's order; the two the core offers can
+        // be chosen, and the others are there as ones that cannot.
+        assert_eq!(view.engines.len(), ENGINE_NAMES.len());
+        let offered: Vec<&str> = view.engines.iter().filter(|choice| choice.available).map(|choice| choice.name.as_str()).collect();
+        assert_eq!(offered, ["AI translation (local)", "DeepL API"], "the local one is named as its section of the settings");
+        assert_eq!(view.engines[0].id, LOCAL_ENGINE);
+        assert!(view.some_engines_unavailable());
+        assert_eq!(view.engine_name(), "AI translation (local)");
         assert!(!view.busy);
+    }
+
+    #[test]
+    fn the_translator_in_use_is_listed_also_when_it_cannot_be_chosen_or_has_no_name_here() {
+        let mut settings = LanguageSettings::new();
+        let (yours, targets, _) = slots();
+        // In use, but not among the ones the core offers now (its key was removed).
+        let engines = json!({ "1": "DeepL_API", "2": "CTranslate2", "3": "CTranslate2" });
+        settings.set_for_test("1", yours.clone(), targets.clone(), engines, &["CTranslate2", "Brand_New_API"], &[]);
+        let view = settings.view().expect("loaded");
+        let of = |id: &str| view.engines.iter().find(|choice| choice.id == id).expect("listed").clone();
+        assert!(!of("DeepL_API").available);
+        assert!(of("CTranslate2").available);
+        // One the core offers that this screen has no name for is listed last, by its id.
+        assert_eq!(view.engines.last().map(|choice| (choice.name.as_str(), choice.available)), Some(("Brand_New_API", true)));
+        assert_eq!(view.engines.iter().filter(|choice| choice.id == "DeepL_API").count(), 1);
     }
 
     #[test]
