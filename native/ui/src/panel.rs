@@ -2,22 +2,31 @@
 //!
 //! It is the shipping app's control panel (`src-ui/views/companion_panel/CompanionPanel.tsx`),
 //! under the same names. At its top are Stop speech and Mute, so that the voice can be silenced
-//! at once and apart from every switch ([`crate::voice_controls`]). At its foot, a row that
-//! opens the settings, closes the panel or quits the app.
+//! at once and apart from every switch ([`crate::voice_controls`]). Under them are the six
+//! feature switches ([`crate::feature_switches`]): each shows the state the core reports, says
+//! what it is doing, and, pressed while something it needs is missing, says why it cannot turn
+//! on and where to set it up. At its foot, a row that opens the settings, closes the panel or
+//! quits the app.
 //!
 //! The panel is a screen and nothing else: it is drawn from the state it is given and says
 //! what was pressed ([`PanelAction`]). The window that hosts it carries the presses out, so the
 //! panel is the same in a window of its own, in a test, and wherever else it is put.
 
-use astarot_i18n::keys::{companion, voice_ui};
+use astarot_i18n::keys::{companion, main_page, voice_ui};
 use astarot_i18n::tr;
-use cpui::{FontWeight, Key, Style, Ui};
+use cpui::{FontWeight, Key, Rect, Style, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, focus_tooltip, group, status_readout};
 
+use crate::feature_switches::{Feature, SwitchView};
+use crate::settings_frame::PageId;
+use crate::tab_stops::TabStops;
 use crate::voice_controls::{StopPhase, VoiceState};
 
 /// The panel's name, which is the app's. Not translated, as in the shipping app's panel.
 const PANEL_NAME: &str = "ASTAROT";
+
+/// The lowest panel, in logical px at 100% UI scaling, whose switches scroll on their own.
+const PINNED_MIN_HEIGHT: f32 = 380.0;
 
 /// What was pressed on the panel, for its host to carry out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +35,10 @@ pub enum PanelAction {
     StopSpeech,
     /// Mute, or unmute while muted.
     ToggleMute,
+    /// A feature switch was pressed: on, off, or, while it is blocked, to say why.
+    Toggle(Feature),
+    /// Open the settings on a page: where a blocked switch is set up.
+    OpenSettingsPage(PageId),
     OpenSettings,
     /// Close the panel only: the app goes on.
     Close,
@@ -40,32 +53,50 @@ pub struct PanelContext<'a> {
     /// but the foot's row.
     pub ready: bool,
     pub voice: &'a VoiceState,
+    /// The feature switches, in order. Empty where the host has none.
+    pub switches: &'a [SwitchView],
+    /// The blocked switch whose reason is shown.
+    pub explained: Option<Feature>,
+    /// What the core refused of the last press of a switch, in words.
+    pub switch_refusal: Option<&'a str>,
 }
 
 /// The control panel's screen.
 #[derive(Debug, Default)]
-pub struct ControlPanel;
+pub struct ControlPanel {
+    /// The switches' controls, so that Tab goes through them also where they scroll.
+    stops: TabStops,
+}
 
 impl ControlPanel {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     /// Draws the panel and returns what was pressed in this frame.
     pub fn show(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>) -> Vec<PanelAction> {
         let theme = cx.theme;
         let mut actions = Vec::new();
-        ui.column()
-            .fill()
-            .p(theme.spacing.medium)
-            .gap(theme.spacing.medium)
-            .bg(theme.palette.canvas)
-            .children(|ui| {
-                self.header(ui, cx);
-                self.voice_actions(ui, cx, &mut actions);
-                ui.spacer();
-                self.footer(ui, cx, &mut actions);
-            });
+        self.stops.begin();
+        // A panel high enough keeps the stop, the mute and the foot in place while the switches
+        // scroll between them. A lower one scrolls as a whole, so that no part of it is left
+        // with no room at all.
+        let (_, height) = ui.window_size();
+        let scale = theme.ui_scaling_percent as f32 / 100.0;
+        let whole = height < PINNED_MIN_HEIGHT * scale;
+        let outer = if whole { ui.scroll() } else { ui.column() };
+        outer.fill().p(theme.spacing.medium).gap(theme.spacing.medium).bg(theme.palette.canvas).children(|ui| {
+            self.header(ui, cx);
+            self.voice_actions(ui, cx, &mut actions);
+            if whole {
+                self.switches(ui, cx, &mut actions);
+            } else {
+                ui.scroll().fill().children(|ui| self.switches(ui, cx, &mut actions));
+            }
+            self.footer(ui, cx, &mut actions);
+        });
+        // Tab goes through every control, also the ones scrolled out of view.
+        self.stops.end(ui);
         // Escape closes the panel, as in the shipping app.
         if ui.key_pressed(Key::Escape) {
             actions.push(PanelAction::Close);
@@ -79,16 +110,25 @@ impl ControlPanel {
             // i18n-exempt: the app's name
             ui.heading(PANEL_NAME).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
             ui.spacer();
-            if !cx.ready {
-                ui.text(tr!(companion::STATE_STARTING))
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.secondary_text);
+            // The panel's state: starting, how many of the switches are on, or all off.
+            let on = cx.switches.iter().filter(|switch| switch.on).count();
+            let state = if !cx.ready {
+                companion::STATE_STARTING.to_string()
+            } else if on > 0 {
+                tr!(companion::STATE_ACTIVE, count = on).to_string()
+            } else if cx.switches.is_empty() {
+                String::new()
+            } else {
+                companion::STATE_IDLE.to_string()
+            };
+            if !state.is_empty() {
+                ui.text(state).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
             }
         });
     }
 
     /// Stop speech and Mute, side by side, as one group under the shipping app's name for it.
-    fn voice_actions(&self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
+    fn voice_actions(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
         let theme = cx.theme;
         let voice = cx.voice;
         let group_name = voice_ui::STOP_ACTIONS.to_string();
@@ -110,6 +150,7 @@ impl ControlPanel {
                 .tooltip(&stop_scope)
                 .response();
             focus_tooltip(ui, &stop, &stop_scope, theme.spacing.medium);
+            self.stops.add(&stop);
             if stop.clicked() && can_stop {
                 actions.push(PanelAction::StopSpeech);
             }
@@ -129,6 +170,7 @@ impl ControlPanel {
                 .tooltip(&mute_scope)
                 .response();
             focus_tooltip(ui, &mute, &mute_scope, theme.spacing.medium);
+            self.stops.add(&mute);
             if mute.changed() {
                 actions.push(PanelAction::ToggleMute);
             }
@@ -142,18 +184,98 @@ impl ControlPanel {
         }
     }
 
-    fn footer(&self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
+    /// The feature switches, one row each: the name and what it is doing on the left, the
+    /// switch on the right.
+    fn switches(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
         let theme = cx.theme;
-        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-            if ui.button(tr!(companion::OPEN_SETTINGS)).small().outline().clicked() {
-                actions.push(PanelAction::OpenSettings);
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            for switch in cx.switches {
+                self.switch_row(ui, cx, switch, actions);
             }
-            if ui.button(tr!(companion::CLOSE)).small().outline().clicked() {
-                actions.push(PanelAction::Close);
-            }
-            if ui.button(tr!(companion::QUIT)).small().outline().clicked() {
-                actions.push(PanelAction::Quit);
+            if let Some(refusal) = cx.switch_refusal {
+                status_readout(ui, theme, ReadoutTone::Failed, refusal);
             }
         });
     }
+
+    fn switch_row(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, switch: &SwitchView, actions: &mut Vec<PanelAction>) {
+        let theme = cx.theme;
+        let name = switch.feature.label().to_string();
+        let blocked = switch.block.is_some();
+        // What assistive technology reads: the name, and that it needs setting up while blocked.
+        let said = if blocked {
+            let needs = companion::UNAVAILABLE.to_string();
+            let separator = companion::LIST_SEPARATOR.to_string();
+            [name.as_str(), needs.as_str()].join(&separator)
+        } else {
+            name.clone()
+        };
+        let status = if blocked { Some(companion::UNAVAILABLE.to_string()) } else { switch.status.map(|key| key.to_string()) };
+        ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
+            ui.column().w_fill().children(|ui| {
+                ui.text(&name).text_size(theme.typography.body).truncate();
+                if let Some(status) = &status {
+                    ui.text(status).text_size(theme.typography.description).text_color(theme.palette.secondary_text).truncate();
+                }
+            });
+            if let Some(level) = switch.level {
+                level_meter(ui, theme, level);
+            }
+            // The switch shows the core's state. A blocked one stays pressable: its press says
+            // why it cannot turn on.
+            let mut shown = switch.on;
+            let response = ui
+                .switch(&mut shown, "")
+                .disabled(!cx.ready || !switch.pressable())
+                .aria_label(&said)
+                .response();
+            self.stops.add(&response);
+            if response.changed() {
+                actions.push(PanelAction::Toggle(switch.feature));
+            }
+        });
+        if let Some(block) = switch.block.as_ref().filter(|_| cx.explained == Some(switch.feature)) {
+            status_readout(ui, theme, ReadoutTone::Warning, &block.words());
+            let page = block.page(switch.feature);
+            let open = tr!(main_page::feature_settings::OPEN_PAGE, page = page.label().to_string()).to_string();
+            let open = ui.button(open).small().outline().response();
+            self.stops.add(&open);
+            if open.clicked() {
+                actions.push(PanelAction::OpenSettingsPage(page));
+            }
+        }
+    }
+
+    fn footer(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
+        let theme = cx.theme;
+        let buttons = [
+            (companion::OPEN_SETTINGS, PanelAction::OpenSettings),
+            (companion::CLOSE, PanelAction::Close),
+            (companion::QUIT, PanelAction::Quit),
+        ];
+        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+            for (name, action) in buttons {
+                let button = ui.button(name.to_string()).small().outline().response();
+                self.stops.add(&button);
+                if button.clicked() {
+                    actions.push(action);
+                }
+            }
+        });
+    }
+}
+
+/// Mic input's small meter: how loud the microphone is while it is heard, `level` 0 to 1. The
+/// words beside it say that the microphone is heard, so the meter itself is for the eye only.
+fn level_meter(ui: &mut Ui<'_>, theme: &SegalTheme, level: f32) {
+    const WIDTH: f32 = 40.0;
+    const HEIGHT: f32 = 4.0;
+    let (track, fill) = (theme.palette.track, theme.palette.state_active);
+    ui.canvas(WIDTH, HEIGHT).rounded(HEIGHT / 2.0).paint(|painter| {
+        painter.rounded(Rect::new(0.0, 0.0, WIDTH, HEIGHT), HEIGHT / 2.0, track);
+        let lit = (WIDTH * level.clamp(0.0, 1.0)).round();
+        if lit > 0.0 {
+            painter.rounded(Rect::new(0.0, 0.0, lit, HEIGHT), HEIGHT / 2.0, fill);
+        }
+    });
 }

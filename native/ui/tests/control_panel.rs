@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use astarot_i18n::keys::{companion, voice, voice_ui};
 use astarot_ui::voice_controls::{VoiceAction, VoiceState};
-use astarot_ui::{ControlPanel, PanelAction, PanelContext};
+use astarot_ui::feature_switches::Block;
+use astarot_ui::settings_frame::PageId;
+use astarot_ui::{ControlPanel, Feature, PanelAction, PanelContext, SwitchView};
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
 use segal_cpui::SegalTheme;
@@ -20,6 +22,9 @@ struct Host {
     theme: SegalTheme,
     ready: bool,
     voice: VoiceState,
+    switches: Vec<SwitchView>,
+    explained: Option<Feature>,
+    switch_refusal: Option<String>,
     /// Everything the panel asked for, in order.
     asked: Vec<PanelAction>,
 }
@@ -27,7 +32,17 @@ struct Host {
 impl App for Host {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let theme = self.theme;
-        let actions = self.panel.show(ui, &PanelContext { theme: &theme, ready: self.ready, voice: &self.voice });
+        let actions = self.panel.show(
+            ui,
+            &PanelContext {
+                theme: &theme,
+                ready: self.ready,
+                voice: &self.voice,
+                switches: &self.switches,
+                explained: self.explained,
+                switch_refusal: self.switch_refusal.as_deref(),
+            },
+        );
         self.asked.extend(actions);
     }
 }
@@ -47,7 +62,16 @@ impl Stage {
 
     fn sized(voice: VoiceState, width: f32, height: f32, scaling: i64) -> Self {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true).with_ui_scaling(scaling);
-        let app = Host { panel: ControlPanel::new(), theme, ready: true, voice, asked: Vec::new() };
+        let app = Host {
+            panel: ControlPanel::new(),
+            theme,
+            ready: true,
+            voice,
+            switches: Vec::new(),
+            explained: None,
+            switch_refusal: None,
+            asked: Vec::new(),
+        };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(width, height, 1.0).expect("offscreen");
@@ -302,6 +326,156 @@ fn both_controls_stay_inside_narrow_and_scaled_panels_in_both_languages() {
                 assert!(rect.x >= 0.0 && rect.x + rect.w <= width + 0.5, "{at}");
             }
             assert!(stop.x + stop.w <= mute.x + 0.5, "the two do not overlap; {at}");
+        }
+    }
+}
+
+// ---- The feature switches ----
+
+fn switch(feature: Feature) -> SwitchView {
+    SwitchView { feature, on: false, pending: false, block: None, status: None, level: None }
+}
+
+fn six() -> Vec<SwitchView> {
+    Feature::ALL.iter().map(|feature| switch(*feature)).collect()
+}
+
+fn with_switches(switches: Vec<SwitchView>) -> Stage {
+    let mut stage = Stage::new(VoiceState::default());
+    stage.app.switches = switches;
+    stage.frames(3);
+    stage
+}
+
+fn name(feature: Feature) -> String {
+    feature.label().to_string()
+}
+
+#[test]
+fn the_six_switches_are_listed_in_order_under_their_names_in_both_languages() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let stage = with_switches(six());
+        let listed: Vec<String> = stage.names().into_iter().filter(|(role, _)| *role == Role::Switch).map(|(_, name)| name).collect();
+        let expected: Vec<String> = Feature::ALL.iter().map(|feature| name(*feature)).collect();
+        assert_eq!(listed, expected, "{language}");
+        assert!(stage.says(&companion::STATE_IDLE.to_string()), "{language}: all off");
+    }
+}
+
+#[test]
+fn a_switch_shows_the_reported_state_and_asks_for_its_toggle() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut switches = six();
+    switches[0].on = true;
+    switches[4].on = true;
+    let mut stage = with_switches(switches);
+    assert!(stage.says("In use (2 on)"), "{:?}", stage.names());
+    assert_eq!(stage.node(Role::Switch, &name(Feature::Translation)).toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Switch, &name(Feature::Listening)).toggled(), Some(Toggled::False));
+
+    stage.click(Role::Switch, &name(Feature::Listening));
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::Listening)]);
+    // The press changes nothing by itself: the switch shows the core's state.
+    assert_eq!(stage.node(Role::Switch, &name(Feature::Listening)).toggled(), Some(Toggled::False));
+
+    // By the keyboard, and turning off what is on.
+    stage.tab_to(Role::Switch, &name(Feature::Translation));
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::Translation)]);
+}
+
+#[test]
+fn a_pending_switch_takes_no_press_unless_its_start_can_be_taken_back() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut switches = six();
+    switches[2].pending = true;
+    switches[1].pending = true;
+    let mut stage = with_switches(switches);
+    assert!(stage.node(Role::Switch, &name(Feature::Listening)).is_disabled());
+    // Mic input's start can be taken back while it is on its way.
+    assert!(!stage.node(Role::Switch, &name(Feature::MicInput)).is_disabled());
+    stage.click(Role::Switch, &name(Feature::MicInput));
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::MicInput)]);
+}
+
+#[test]
+fn a_blocked_switch_says_that_it_needs_setup_and_its_press_shows_why_and_where() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let block = Block { reason: "ocr_models".into(), action: Some("ocr_models".into()), missing: Vec::new() };
+    let mut switches = six();
+    switches[3].block = Some(block.clone());
+    let mut stage = with_switches(switches);
+    let said = "Chat reading (OCR), Needs setup";
+    let blocked = stage.node(Role::Switch, said);
+    assert!(!blocked.is_disabled(), "a blocked switch stays pressable, so that it can say why");
+    assert!(!stage.says(&block.words()), "the reason is not shown before the press");
+    stage.click(Role::Switch, said);
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::ChatReading)]);
+
+    // The host shows the reason of the switch that was pressed.
+    stage.app.explained = Some(Feature::ChatReading);
+    stage.frames(3);
+    assert!(stage.says(&block.words()), "{:?}", stage.names());
+    // Reached by Tab right after its switch, also where the panel scrolls.
+    stage.tab_to(Role::Switch, said);
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some((Role::Button, "Open Chat reading (OCR) settings".to_owned())));
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [PanelAction::OpenSettingsPage(PageId::Ocr)]);
+}
+
+#[test]
+fn mic_input_says_what_it_is_doing_and_that_it_stays_on_while_muted() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut switches = six();
+    switches[1].on = true;
+    switches[1].status = Some(astarot_i18n::keys::realtime::STATE_HEARING);
+    switches[1].level = Some(0.4);
+    let mut stage = with_switches(switches.clone());
+    assert!(stage.says("Hearing the microphone"), "{:?}", stage.names());
+
+    switches[1].status = Some(astarot_i18n::keys::main_page::MIC_INPUT_MUTED);
+    stage.app.switches = switches;
+    stage.app.voice = muted("muted");
+    stage.frames(3);
+    assert!(stage.says("Still on while muted"), "{:?}", stage.names());
+    assert_eq!(stage.node(Role::Switch, &name(Feature::MicInput)).toggled(), Some(Toggled::True), "Mute turns no switch off");
+}
+
+#[test]
+fn a_refused_switch_is_said_under_the_switches_and_nothing_is_pressable_before_the_core_is_ready() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = with_switches(six());
+    stage.app.switch_refusal = Some("refused, in words".into());
+    stage.app.ready = false;
+    stage.frames(3);
+    assert!(stage.says("refused, in words"));
+    for feature in Feature::ALL {
+        assert!(stage.node(Role::Switch, &name(feature)).is_disabled(), "{feature:?}");
+    }
+}
+
+#[test]
+fn the_switches_fit_narrow_and_scaled_panels_in_both_languages() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        for (width, height, scaling) in [(280.0, 240.0, 100), (340.0, 420.0, 100), (340.0, 420.0, 150), (280.0, 300.0, 200)] {
+            let mut switches = six();
+            switches[1].on = true;
+            switches[1].status = Some(astarot_i18n::keys::realtime::STATE_HEARING);
+            switches[1].level = Some(1.0);
+            let mut stage = Stage::sized(VoiceState::default(), width, height, scaling);
+            stage.app.switches = switches;
+            stage.frames(3);
+            // Every switch is reached by Tab, also where the panel scrolls, and is then in sight.
+            for feature in Feature::ALL {
+                stage.tab_to(Role::Switch, &name(feature));
+                let rect = stage.rect(Role::Switch, &name(feature));
+                let at = format!("{language} {width}x{height} at {scaling}%: {feature:?} {rect:?}");
+                assert!(rect.w > 0.0 && rect.x >= 0.0 && rect.x + rect.w <= width + 0.5, "{at}");
+                assert!(rect.y >= 0.0 && rect.y + rect.h <= height + 0.5, "{at}");
+            }
         }
     }
 }
