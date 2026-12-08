@@ -102,7 +102,7 @@ The step "Known vulnerabilities (osv-scanner)" in the `checks` job of `repo-chec
 1. Read the table at the end of the step's log: the advisory, the package and its version, the fixed version and the lock file.
 2. Check that no open pull request fixes it already (`gh pr list --search "<advisory ID>"`). If one does, follow that one instead.
 3. Update the package to a fixed version in that lock file. For an indirect npm dependency, use `overrides` in its `package.json`, as #1678 and #1704 did. When no fixed version can be used yet, list the advisory in `osv-scanner.toml` with the reason and a review date (`ignoreUntil`).
-4. A fixed version is often younger than the 14 days that `docs/development.md` asks of a version. Then write the exception under "Decisions needed" in the pull request, as #960 and #1704 did.
+4. A fixed version is often younger than the 14 days that `docs/development.md` asks of a version. An update to the version that fixes the advisory does not wait for the 14 days and needs no decision of its own (the exception in `docs/development.md`, decided on 2026-12-09). Before that decision, #960 and #1704 asked for one each time.
 5. Check `NOTICE.md` and the license register, as `AGENTS.md` asks whenever the dependencies change.
 
 The weekly summary (`tools/ci_failures.py`) does not count the daily run, so it does not find this red. Look at the runs of `main` and of the daily run themselves.
@@ -206,7 +206,7 @@ PR #1079 はREADMEのシールド・CIワークフロー・テスト概要文書
 1. ステップのログの最後の表で、勧告、パッケージとその版、直った版、ロックファイルを確かめます。
 2. 直すPRがもう開いていないかを確かめます（`gh pr list --search "<勧告のID>"`）。開いていれば、そちらを進めます。
 3. そのロックファイルで、パッケージを直った版に上げます。npmの間接の依存は、#1678と#1704のように、その `package.json` の `overrides` で上げます。使える直った版がまだなければ、`osv-scanner.toml` に理由と見直す日（`ignoreUntil`）を書いて例外にします。
-4. 直った版は、`docs/development.md` が版に求める公開から14日に満たないことがよくあります。そのときは、#960と#1704のように、例外にすることをPRの「判断が要ること」に書きます。
+4. 直った版は、`docs/development.md` が版に求める公開から14日に満たないことがよくあります。勧告を直す版への更新は、14日を待たず、個別の判断も要りません（`docs/development.md` の例外。2026-12-09の決定）。この決定の前は、#960と#1704のように、毎回判断を求めていました。
 5. 依存を変えたら、`AGENTS.md` のとおり `NOTICE.md` とライセンス台帳を確かめます。
 
 週次の集計（`tools/ci_failures.py`）は定期の実行を数えないので、この赤は集計では見つかりません。`main` と定期の実行の結果を、直接見ます。

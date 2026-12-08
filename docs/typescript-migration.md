@@ -39,7 +39,7 @@ git ls-files src-ui | grep -E '\.(js|jsx|mjs)$' | grep -v -E '\.test\.|/logics/t
 | 5 | JSX in `logics` (from `.jsx` to `.tsx`) | Done |
 | 6 | `views` | Done |
 | 7 | Tests and the test harness | Done. No JavaScript is left in `src-ui` or `locales` |
-| 8 | Finishing (remove `allowJs` and tighten the checks) | Not started |
+| 8 | Finishing (remove `allowJs` and tighten the checks) | Not started. On hold until it is decided when the CPUI app ships (decision of 2026-12-09) |
 
 ### Stage 1: leaf modules in `logics`
 
@@ -269,6 +269,8 @@ The 206 tests were moved on top of the harness in 9 pull requests, one per group
 
 ### Stage 8: finishing
 
+This stage is on hold (decision of 2026-12-09). The desktop and VR UI is moving to native Rust on CPUI (`AGENTS.md`, "UI"), and the React UI that this stage would tighten is retired when the CPUI app replaces the Tauri app. Do not start the items below until it is decided when the CPUI app ships. Once that is decided, decide again whether to do this stage.
+
 - Remove `allowJs` from `tsconfig.json`. By the end of stage 7, the source and tests in `src-ui` and the 2 files in `locales` (`config`, and `useI18n`, which `@useI18n` points to) had all become TypeScript, so this work can start. The configuration files at the root of the repository (`vite.config.js`, `vitest.config.js` and others) and the scripts in `tools/` are outside the type check.
 - Tighten the type check step by step. The candidates are `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitReturns`, `noUnusedLocals` and `noUnusedParameters`. Turn them on one at a time, and fix the errors that appear before going on to the next.
 - For lint, ESLint was replaced by Biome (`biome.json`, [development guide](development.md#ui-lint-and-formatting-biome)). `.eslintrc.json` was removed.
@@ -369,7 +371,7 @@ git ls-files src-ui | grep -E '\.(js|jsx|mjs)$' | grep -v -E '\.test\.|/logics/t
 | 5 | `logics` の中の JSX（`.jsx` から `.tsx` へ） | 済み |
 | 6 | `views` | 済み |
 | 7 | 試験とテスト用のハーネス | 済み。`src-ui` と `locales` に JavaScript は残っていない |
-| 8 | 仕上げ（`allowJs` を外し、検査を強める） | 未着手 |
+| 8 | 仕上げ（`allowJs` を外し、検査を強める） | 未着手。CPUI のアプリを配布する時期が決まるまで止める（2026-12-09 の決定） |
 
 ### 第 1 段：`logics` の葉のモジュール
 
@@ -598,6 +600,8 @@ ADR-010 のとおり、画面を触る作業に合わせて移すのが基本で
 - 2026-11-20 の決定で、これらをハーネスに寄せました。`unchecked` は 2 つの使い方（`Test data:` と `On purpose:` のコメントを付ける）だけに残し、90 か所になりました。ハーネスの補助関数は下の「試験のハーネス」にあります。
 
 ### 第 8 段：仕上げ
+
+この段は止めています（2026-12-09 の決定）。デスクトップと VR の UI は、CPUI による Rust ネイティブへ移している途中です（`AGENTS.md` の「UI」）。この段が検査を強める React の UI は、CPUI のアプリが Tauri のアプリを置き換えたときになくなります。CPUI のアプリを配布する時期が決まるまで、下の項目には着手しません。時期が決まったら、この段を進めるかをもう一度決めます。
 
 - `tsconfig.json` から `allowJs` を外します。第 7 段までで、`src-ui` のソースと試験、`locales` の 2 本（`config`、`@useI18n` が指す `useI18n`）はすべて TypeScript になったので、着手できます。リポジトリの直下の設定（`vite.config.js`、`vitest.config.js` など）と `tools/` のスクリプトは、型検査の対象の外です。
 - 型の検査を段階的に強めます。候補は `noUncheckedIndexedAccess`、`exactOptionalPropertyTypes`、`noImplicitReturns`、`noUnusedLocals`、`noUnusedParameters` です。1 つずつ有効にし、出たエラーを直してから次に進みます。
