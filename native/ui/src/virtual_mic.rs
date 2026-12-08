@@ -163,6 +163,9 @@ pub struct VirtualMic {
     chosen: Option<String>,
     check: Check,
     check_request: RequestSlot,
+    /// The cable the test was started on, by its playback end: what the test found is shown
+    /// for that cable only.
+    checked: Option<String>,
     /// Whether the cable's download page could not be opened.
     link_failed: bool,
     was_ready: bool,
@@ -263,6 +266,16 @@ impl VirtualMic {
         searching.then(|| self.asked.map_or(Duration::ZERO, |asked| (asked + REDETECT_EVERY).saturating_duration_since(now)))
     }
 
+    /// What the test found, for the cable shown now: nothing of a test that was run on another
+    /// cable, as when the one it ran on is no longer in the list.
+    fn shown_check(&self) -> Check {
+        let shown = self.cable().map(|cable| cable.playback.as_str());
+        match &self.checked {
+            Some(checked) if self.check != Check::Running && shown != Some(checked.as_str()) => Check::Idle,
+            _ => self.check.clone(),
+        }
+    }
+
     /// Opens the guide. The cables are looked for again at once.
     pub fn open_guide(&mut self, ui: &mut Ui<'_>) {
         self.open = true;
@@ -278,6 +291,10 @@ impl VirtualMic {
             return false;
         }
         self.check = Check::Running;
+        // The cable is held from here on: a list read meanwhile may prefer another one, and
+        // the test's answer is about this one.
+        self.chosen = Some(playback.clone());
+        self.checked = Some(playback.clone());
         self.check_request.send(link, &endpoint::run("virtual_mic_test"), Some(&json!({ "playback": playback })));
         true
     }
@@ -335,7 +352,7 @@ impl VirtualMic {
         let (mut close, mut open_page, mut start, mut open_tts) = (false, false, false, false);
         let mut chosen = cable.as_ref().map(|cable| cable.playback.clone()).unwrap_or_default();
         let before = chosen.clone();
-        let check = self.check.clone();
+        let check = self.shown_check();
         let link_failed = self.link_failed;
         let title = tr!(text::TITLE).to_string();
         dialog(ui, theme, GUIDE_DIALOG, &title, |ui| {
@@ -415,6 +432,11 @@ impl VirtualMic {
                 });
             });
         });
+        // Escape closes the dialog inside its own drawing. Not while the test runs: its answer
+        // would come to a guide that is closed, and be dropped unseen.
+        if running && !ui.is_dialog_open(GUIDE_DIALOG) {
+            ui.open_dialog(GUIDE_DIALOG);
+        }
         if chosen != before && !running {
             // Another cable: what the test found of the one before says nothing of it.
             self.chosen = Some(chosen);
@@ -445,6 +467,7 @@ impl VirtualMic {
         // What the test found belongs to the cable it was run on: the guide opens again on the
         // preferred cable, which may be another one.
         self.check = Check::Idle;
+        self.checked = None;
     }
 }
 
@@ -530,6 +553,27 @@ mod tests {
         assert_eq!(unset.preferred().map(|cable| cable.playback.as_str()), Some("CABLE-A Input"));
         assert!(!unset.output_is(&unset.cables[0]));
         assert_eq!(MicStatus::default().preferred(), None);
+    }
+
+    #[test]
+    fn what_a_test_found_is_shown_only_for_the_cable_it_ran_on() {
+        let status = |cables: Value| MicStatus::parse(&json!({ "supported": true, "cables": cables, "error": null, "tts_output": null, "tts_output_is_cable": false })).expect("a status");
+        let heard = Check::Done(CheckResult { heard: true, stopped: false, peak_dbfs: Some(-6.0) });
+        let mut guide = VirtualMic { status: Some(status(json!([cable("CABLE-A Input"), cable("CABLE-B Input")]))), ..VirtualMic::default() };
+        // As a test started on A leaves it: A is held, also when a later list prefers another.
+        guide.chosen = Some("CABLE-A Input".into());
+        guide.checked = Some("CABLE-A Input".into());
+        guide.check = heard.clone();
+        guide.status = Some(status(json!([cable("CABLE-B Input"), cable("CABLE-A Input")])));
+        assert_eq!(guide.cable().map(|cable| cable.playback.as_str()), Some("CABLE-A Input"));
+        assert_eq!(guide.shown_check(), heard);
+        // A is gone from the list: B is shown, and nothing is said of A's test under B's name.
+        guide.status = Some(status(json!([cable("CABLE-B Input")])));
+        assert_eq!(guide.cable().map(|cable| cable.playback.as_str()), Some("CABLE-B Input"));
+        assert_eq!(guide.shown_check(), Check::Idle);
+        // While the test runs it is shown as running whatever the list says.
+        guide.check = Check::Running;
+        assert_eq!(guide.shown_check(), Check::Running);
     }
 
     #[test]
