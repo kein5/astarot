@@ -22,8 +22,9 @@ use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::Services;
 use astarot_platform::{AppCommand, HotkeyId, Platform, TrayService, TrayState, TrayVoice};
 use astarot_ui::core_link::{CoreLink, Hooks, endpoint};
+use astarot_ui::message_box::{MessageBox, SendRules};
 use astarot_ui::settings::CommandEffect;
-use astarot_ui::{SettingsApp, StopPhase, VoiceControls};
+use astarot_ui::{Feature, FeatureSwitches, SettingsApp, StopPhase, SwitchInputs, VoiceControls};
 use segal_cpui::FontConfig;
 use serde_json::{Value, json};
 
@@ -105,7 +106,13 @@ struct Run {
 impl Run {
     fn start() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
-        let settings = json!({ "OSC_QUERY": false, "SELECTED_TRANSCRIPTION_ENGINE": null, "CHECK_SOFTWARE_UPDATES": false });
+        // Nothing a test sends leaves the process: no message goes to a VRChat that may run here.
+        let settings = json!({
+            "OSC_QUERY": false,
+            "SELECTED_TRANSCRIPTION_ENGINE": null,
+            "CHECK_SOFTWARE_UPDATES": false,
+            "SEND_MESSAGE_TO_VRC": false,
+        });
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
@@ -292,8 +299,17 @@ fn the_tray_menu_and_the_hotkeys_press_the_same_mute_and_the_tray_is_told() {
     });
     assert!(!tray.last().expect("told again").muted);
 
-    // The hotkey's stop is the same press, and asks for no window either.
+    // The hotkey's stop is the same press: once the first stop has been said, it sends one more
+    // stop to the core, whatever the last read says, and asks for no window either.
+    eventually("the first stop has been said", || {
+        app.sync_voice();
+        app.voice().state().stop_phase() == StopPhase::Idle
+    });
+    let stops = |run: &Run| received(run).iter().filter(|endpoint| endpoint.as_str() == "/run/stop_voice").count();
+    let before = stops(&run);
     assert_eq!(app.apply_command(AppCommand::Hotkey(HotkeyId("stop_voice".into()))), CommandEffect::None);
+    assert_eq!(app.voice().state().stop_phase(), StopPhase::Stopped);
+    assert_eq!(stops(&run), before + 1, "the hotkey's press reached the core");
 
     // The panel has a command of its own, which the app's turn carries out.
     assert_eq!(app.apply_command(AppCommand::OpenControlPanel), CommandEffect::OpenControlPanel);
@@ -301,4 +317,383 @@ fn the_tray_menu_and_the_hotkeys_press_the_same_mute_and_the_tray_is_told() {
     assert!(SettingsApp::SERVED_HOTKEYS.contains(&"toggle_voice_mute"));
 
     assert!(run.link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the switches
+
+const NO_INPUTS: SwitchInputs<'static> = SwitchInputs { realtime: None, muted: false };
+
+/// Polls the switches as frames do until `condition` holds.
+fn switches_until(what: &str, switches: &mut FeatureSwitches, link: &CoreLink, mut condition: impl FnMut(&FeatureSwitches) -> bool) {
+    eventually(what, || {
+        switches.poll(link, Instant::now(), &NO_INPUTS);
+        condition(switches)
+    });
+}
+
+#[test]
+fn drawing_the_switches_turns_nothing_on_and_a_blocked_press_sends_nothing() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut switches = FeatureSwitches::new();
+    // The core says what each switch misses on a PC with no audio device and no model.
+    switches_until("the core answers which switches are blocked", &mut switches, link, |switches| {
+        switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).block.is_some()
+    });
+    for _ in 0..5 {
+        switches.poll(link, Instant::now(), &NO_INPUTS);
+    }
+    let views = switches.views(&NO_INPUTS, Instant::now());
+    assert!(views.iter().all(|view| !view.on && !view.pending), "{views:?}");
+    assert_eq!(run.read("voice_status")["tts_enabled"], json!(false), "reading the switches turned nothing on");
+    assert_eq!(run.read("direct_voice_state")["requested"], json!(false));
+
+    // The voice changer has no model: the press turns nothing on and shows why instead.
+    let rvc = switches.view(Feature::Rvc, &NO_INPUTS, Instant::now());
+    let block = rvc.block.expect("blocked");
+    assert!(!block.words().is_empty());
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()), "nothing is sent");
+    assert_eq!(switches.explained(), Some(Feature::Rvc));
+    assert_eq!(switches.refusal(), None);
+    assert_eq!(run.read("direct_voice_state")["requested"], json!(false));
+    // Pressed again, the reason is put away.
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
+    assert_eq!(switches.explained(), None);
+
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn a_press_asks_the_core_and_the_switch_ends_on_the_cores_answer() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut switches = FeatureSwitches::new();
+    // Both of the answers a press needs: with only one of them in, the press would wait.
+    switches_until("the core's answers are read", &mut switches, link, |switches| switches.is_known());
+
+    for feature in [Feature::Listening, Feature::ChatReading] {
+        let before = switches.view(feature, &NO_INPUTS, Instant::now());
+        if before.block.is_some() {
+            // Blocked on this PC: covered by the test above.
+            continue;
+        }
+        assert!(switches.press(feature, link, None, &NO_INPUTS, Instant::now()), "{feature:?}: the press is sent");
+        switches_until("the press is answered", &mut switches, link, |switches| {
+            !switches.view(feature, &NO_INPUTS, Instant::now()).pending
+        });
+        let after = switches.view(feature, &NO_INPUTS, Instant::now());
+        // On this PC there is nothing to listen to and nothing to read: the core refuses, and
+        // says why; were it to accept, the switch would show on. Never both, never neither.
+        match switches.refusal() {
+            Some(refusal) => {
+                assert_eq!(refusal.feature, feature);
+                assert!(!after.on, "{feature:?}: a refused switch stays off");
+                assert!(!refusal.words().is_empty());
+            }
+            None => assert!(after.on, "{feature:?}: accepted, so it is on"),
+        }
+        if after.on {
+            assert!(switches.press(feature, link, None, &NO_INPUTS, Instant::now()));
+            switches_until("the switch is off again", &mut switches, link, |switches| {
+                let view = switches.view(feature, &NO_INPUTS, Instant::now());
+                !view.on && !view.pending
+            });
+        }
+    }
+    // Without the voice pipeline, its three switches take no press.
+    assert!(!switches.press(Feature::MicInput, link, None, &NO_INPUTS, Instant::now()));
+
+    assert!(link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the message box
+
+/// The request lines the core was handed, by endpoint, from its log.
+fn received(run: &Run) -> Vec<String> {
+    assert!(run.link.backend().core().log().flush(TIMEOUT), "the log was not written");
+    let log = std::fs::read_to_string(run._dir.path().join("logs").join("process.log")).unwrap_or_default();
+    log.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(&line[line.find('{')?..]).ok())
+        .filter(|record| record["data"].get("receive_data").is_some())
+        .map(|record| record["log"].as_str().unwrap_or("?").to_owned())
+        .collect()
+}
+
+#[test]
+fn a_message_is_sent_once_by_a_submit_and_blank_text_sends_nothing() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut message = MessageBox::new();
+    let rules = SendRules::default();
+
+    // Blank text: nothing goes, and the box is emptied.
+    message.text = "   ".into();
+    assert!(!message.submit(link, rules));
+    assert_eq!(message.text, "");
+
+    // Typing shows VRChat's typing indicator, asked for once while it goes on.
+    message.text = "h".into();
+    let now = Instant::now();
+    message.edited(link, now);
+    message.text = "hello".into();
+    message.edited(link, now + Duration::from_millis(300));
+    // Emptied and typed again within two seconds: the indicator goes at once, and is not asked
+    // for a second time yet.
+    message.text.clear();
+    message.edited(link, now + Duration::from_millis(400));
+    message.text = "hello".into();
+    message.edited(link, now + Duration::from_millis(500));
+
+    assert!(message.submit(link, rules), "the message is sent");
+    assert!(message.is_sending());
+    assert_eq!(message.text, "", "the box is emptied, as the setting says");
+    message.text = "second".into();
+    assert!(!message.submit(link, rules), "no other message goes while one is on its way");
+    assert_eq!(message.text, "second");
+    eventually("the core answers the message", || {
+        message.poll(link);
+        !message.is_sending()
+    });
+    assert_eq!(message.failure(), None, "the core took the message");
+
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    let received = received(&run);
+    let count = |endpoint: &str| received.iter().filter(|line| line.as_str() == endpoint).count();
+    assert_eq!(count("/run/send_message_box"), 1, "{received:?}");
+    assert_eq!(count("/run/typing_message_box"), 1, "{received:?}");
+    assert_eq!(count("/run/stop_typing_message_box"), 1, "emptying the box takes the indicator away, once; {received:?}");
+
+    // With "keep the text" chosen, the box keeps what was sent.
+    message.text = "kept".into();
+    assert!(message.submit(link, SendRules { clear_on_send: false, ..rules }));
+    assert_eq!(message.text, "kept");
+    eventually("the core answers", || {
+        message.poll(link);
+        !message.is_sending()
+    });
+
+    assert!(link.shutdown(TIMEOUT));
+}
+#[test]
+fn a_switch_turned_on_before_the_cores_first_answers_waits_for_them() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut switches = FeatureSwitches::new();
+    // Nothing has been read yet, as when a hotkey is pressed with no panel ever opened: the
+    // press is not sent, since the core has not said what the switch misses.
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
+    assert!(switches.is_waiting(), "the press waits, so the app keeps taking the core's answers");
+    assert!(switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).pending);
+    assert_eq!(switches.take_queued(&NO_INPUTS, Instant::now()), [], "not before the answers are in");
+    // A second press on the switch that waits takes the press back, and sends nothing either.
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
+    assert!(!switches.is_waiting());
+    assert!(!switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).pending);
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
+    assert!(switches.is_waiting());
+
+    // The switch shows that its press waits, and can be pressed to take it back.
+    let waiting = switches.view(Feature::Rvc, &NO_INPUTS, Instant::now());
+    assert!(waiting.waiting && waiting.pressable());
+    let mut queued = Vec::new();
+    eventually("the core's answers come in", || {
+        switches.poll(link, Instant::now(), &NO_INPUTS);
+        queued = switches.take_queued(&NO_INPUTS, Instant::now());
+        !queued.is_empty()
+    });
+    assert_eq!(queued, [Feature::Rvc]);
+    // Made now, the press meets what the core said: on this PC the voice changer has no model,
+    // so nothing is turned on and the reason is shown.
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
+    assert_eq!(switches.explained(), Some(Feature::Rvc));
+    assert_eq!(run.read("direct_voice_state")["requested"], json!(false));
+    assert!(!switches.is_waiting());
+    assert!(link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the notices
+
+#[test]
+fn the_cores_own_lines_reach_the_screens_as_progress_and_notices() {
+    use astarot_ui::notices::{NoticeTone, Notices, STARTUP_STEPS};
+
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut notices = Notices::new();
+    notices.poll(link);
+    // The start-up said its steps on the way; the last one is kept.
+    assert_eq!(notices.startup_step(), Some(STARTUP_STEPS));
+    assert!(notices.was_ready());
+    // Nothing went wrong while it started on this PC.
+    let at_start = notices.take();
+    assert!(at_start.iter().all(|notice| notice.tone != NoticeTone::Failed), "{at_start:?}");
+
+    // Something sent without an id that the core does not know: its refusal is a notice.
+    link.send("/run/not_an_endpoint_of_the_core", None);
+    let mut heard = Vec::new();
+    eventually("the refusal is heard", || {
+        notices.poll(link);
+        heard.extend(notices.take());
+        !heard.is_empty()
+    });
+    let _language = astarot_i18n::testing::use_language("en");
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].tone, NoticeTone::Failed);
+    assert!(!heard[0].text.is_empty());
+    // Read once: polling again brings nothing back.
+    notices.poll(link);
+    assert!(notices.take().is_empty());
+
+    // The core ends after it had started: said once, and it stays.
+    assert!(link.shutdown(TIMEOUT));
+    notices.poll(link);
+    let ended = notices.take();
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert!(ended[0].sticky);
+    notices.poll(link);
+    assert!(notices.take().is_empty(), "said once");
+}
+#[test]
+fn a_quick_setting_asks_the_core_and_ends_on_its_answer() {
+    use astarot_ui::quick_settings::QuickSettings;
+
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut quick = QuickSettings::new();
+    let before = quick.view(link, None);
+    assert!(!before.mute_sync, "off by default");
+    assert_eq!(before.caption_overlay, None, "no voice pipeline here, so no caption overlay to switch");
+    assert_eq!(before.on_count(), 0);
+
+    assert!(quick.toggle_mute_sync(link), "the change is sent");
+    assert!(quick.view(link, None).mute_sync_pending);
+    assert!(!quick.toggle_mute_sync(link), "no second change while one is on its way");
+    eventually("the core answers", || {
+        quick.poll(link);
+        !quick.view(link, None).mute_sync_pending
+    });
+    // This PC's settings have OSCQuery off, which the sync needs: the core either turns it on
+    // or refuses and says why. The switch shows the core's own value either way.
+    let after = quick.view(link, None);
+    match quick.refusal() {
+        Some(words) => {
+            assert!(!after.mute_sync, "refused, so it stays off");
+            assert!(!words.is_empty());
+        }
+        None => assert!(after.mute_sync),
+    }
+    assert!(link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the inputs and outputs
+#[test]
+fn the_inputs_and_outputs_are_read_only_while_open_and_keep_the_times_of_a_message() {
+    use astarot_ui::io_flow::{GpuView, IoFlow};
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut flow = IoFlow::new();
+    // Closed: nothing is asked of the core, and nothing is shown.
+    assert_eq!(flow.poll(link, Instant::now(), false), None);
+    assert!(flow.view().lanes.is_empty());
+
+    // A chat message is measured by the core, which reports its times by itself. Nothing
+    // leaves the process: sending to VRChat is off in this run's settings.
+    let id = link.request(&endpoint::run("send_message_box"), Some(&json!({ "id": "flow-1", "message": "hello" })));
+    eventually("the message is answered", || link.take_reply(id).is_some());
+    eventually("the core reports the message's times", || {
+        flow.poll(link, Instant::now(), false);
+        !flow.traces().is_empty()
+    });
+    assert!(flow.view().lanes.is_empty(), "still closed");
+
+    // Open: the routes are read, and the chat shows the message that was measured.
+    eventually("the routes are read", || {
+        assert!(flow.poll(link, Instant::now(), true).is_some());
+        !flow.view().lanes.is_empty()
+    });
+    let view = flow.view();
+    assert_eq!(view.lanes.iter().map(|lane| lane.name.as_str()).collect::<Vec<_>>(), ["Your voice", "Chat"]);
+    let chat = &view.lanes[1];
+    assert_eq!(chat.latest.as_deref(), Some("Latest: “hello”"));
+    assert!(chat.total.is_some(), "{chat:?}");
+    assert_eq!(chat.origin.as_deref(), Some("Counted from when the chat was accepted"));
+    // The microphone is off in this run, and the lane says so.
+    assert!(view.lanes[0].note.is_some());
+    // The GPUs' memory is answered too, whatever this PC has: a reading, or words in its place.
+    eventually("the GPUs' memory is read", || {
+        flow.poll(link, Instant::now(), true);
+        flow.view().gpu != GpuView::Words("Reading the VRAM in use.".into())
+    });
+
+    // Closed again: what was read is dropped, and the times are kept.
+    assert_eq!(flow.poll(link, Instant::now(), false), None);
+    assert!(flow.view().lanes.is_empty());
+    assert_eq!(flow.traces().len(), 1);
+    assert!(link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the language settings
+#[test]
+fn the_language_settings_change_one_thing_at_a_time_through_the_core() {
+    use astarot_ui::language_settings::LanguageSettings;
+
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut languages = LanguageSettings::new();
+    assert_eq!(languages.view(), None, "nothing is shown before the core's choices are in");
+    assert!(!languages.swap(link), "and nothing can be changed");
+    let settle = |languages: &mut LanguageSettings, what: &str| {
+        eventually(what, || {
+            languages.poll(link, Instant::now());
+            // Busy until the values read after the change are in, so what is looked at next is
+            // the core's state after it.
+            languages.view().is_some_and(|view| !view.busy)
+        });
+        languages.view().expect("loaded")
+    };
+    let first = settle(&mut languages, "the core's choices are read");
+    assert_eq!(first.preset, 0);
+    assert!(!first.languages.is_empty(), "the languages that can be chosen are listed");
+    assert!(first.engines.iter().any(|(id, _)| *id == first.engine), "the translator in use is among the choices");
+    let used = |view: &astarot_ui::language_settings::LanguageView| view.targets.iter().filter(|(_, used)| *used).count();
+    assert_eq!(used(&first), 1);
+
+    // One change at a time.
+    assert!(languages.swap(link));
+    assert!(!languages.set_preset(link, 1), "no other change while one is on its way");
+    let swapped = settle(&mut languages, "the swap is answered");
+    assert_eq!(languages.refusal(), None);
+    assert_eq!(swapped.yours, first.targets[0].0, "your language is what the first target was");
+    assert_eq!(swapped.targets[0].0, first.yours);
+    assert_eq!(run.read("selected_tab_no"), json!("1"), "the preset is as it was");
+
+    // Another preset's targets as they are before the changes, for what follows to leave alone.
+    let other_before = run.read("selected_target_languages")["2"].clone();
+    // A second target is added, and removed again; it keeps its language.
+    assert!(languages.set_target_count(link, true));
+    let added = settle(&mut languages, "the target is added");
+    assert_eq!(used(&added), 2);
+    assert!(languages.set_target_count(link, false));
+    let removed = settle(&mut languages, "the target is removed");
+    assert_eq!(used(&removed), 1);
+    assert_eq!(removed.targets[1].0, added.targets[1].0);
+    assert!(!languages.set_target_count(link, false), "the first target cannot be removed");
+    // A change names only its own slot: the other presets' targets are not sent back.
+    let others = run.read("selected_target_languages");
+    assert_eq!(others["2"], other_before);
+    assert!(others["1"]["2"]["language"].is_string(), "the slot that was turned off keeps its language: {others}");
+
+    // Another preset.
+    assert!(languages.set_preset(link, 2));
+    let third = settle(&mut languages, "the preset is changed");
+    assert_eq!(third.preset, 2);
+    assert_eq!(run.read("selected_tab_no"), json!("3"));
+    assert!(link.shutdown(TIMEOUT));
 }
