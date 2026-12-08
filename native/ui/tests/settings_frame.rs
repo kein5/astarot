@@ -163,7 +163,7 @@ impl Stage {
             field: String::new(),
             advanced_switch: false,
             drawn: Vec::new(),
-            absent_sections: vec![sections::VOICE_ROUTE],
+            absent_sections: vec![sections::VOICE_ROUTE, sections::VIRTUAL_MIC],
         };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);

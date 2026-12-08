@@ -1,0 +1,601 @@
+//! The virtual microphone guide: how to get a virtual cable, whether one is found, and a test
+//! sound that says whether the cable carries the voice.
+//!
+//! On Windows the app cannot make a virtual microphone, so text to speech and the voice
+//! changer need a virtual cable installed apart from it. The rules are the shipping app's
+//! (`VirtualMicGuideController.tsx`, `useVirtualMic.ts`, `virtualMic.ts`):
+//!
+//! - The guide never opens by itself. It opens from its row, and changes no setting and no
+//!   device choice.
+//! - While it is open and no cable is found, it looks again every three seconds
+//!   (`/get/data/virtual_mic_status`), so a cable installed meanwhile is found without a press.
+//! - With a cable found, a test sound is played into it on a press
+//!   (`/run/virtual_mic_test`), and the guide says whether it came out of the recording end.
+//!   Nothing recorded is kept. The guide cannot be closed while the test runs.
+//! - The download page of the cable opens in the browser; the app downloads nothing itself.
+//!
+//! One thing differs for now: the shipping app's meter follows the level while the test runs,
+//! from lines the core sends by itself. Those lines do not reach this screen yet, so the meter
+//! shows the loudest level of the finished test.
+
+use std::time::{Duration, Instant};
+
+use astarot_i18n::keys::{model_downloads, virtual_mic as text};
+use astarot_i18n::{Key, tr};
+use astarot_platform::UrlOpener;
+use cpui::accesskit::Role;
+use cpui::{FontWeight, Rect, Ui};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, progress, status_readout};
+use serde_json::{Value, json};
+
+use crate::core_link::{CoreLink, RequestSlot, endpoint};
+
+/// The cable's own download page. It is in the allow-list of links the app may open.
+pub const VB_CABLE_URL: &str = "https://vb-audio.com/Cable/";
+/// How often the cables are looked for while the guide is open and none is found.
+pub const REDETECT_EVERY: Duration = Duration::from_millis(3000);
+/// MME cuts device names at this many characters.
+const MME_NAME_LIMIT: usize = 31;
+/// The quietest level the meter shows, in dBFS (`METER_FLOOR_DBFS` of the core).
+const METER_FLOOR_DBFS: f64 = -60.0;
+const GUIDE_DIALOG: &str = "virtual-mic-guide";
+/// The refusals of a test that have words of their own.
+const CHECK_ERRORS: [&str; 6] = [
+    "virtual_mic_voice_muted",
+    "virtual_mic_recording_unavailable",
+    "virtual_mic_playback_unavailable",
+    "virtual_mic_missing",
+    "virtual_mic_check_busy",
+    "audio_devices_unavailable",
+];
+
+/// The device name inside a backend identity (`["host", "name"]`), or the text itself.
+fn device_name(identity: &str) -> String {
+    match serde_json::from_str::<Value>(identity) {
+        Ok(Value::Array(parts)) if parts.len() == 2 => parts[1].as_str().map_or_else(|| identity.to_owned(), str::to_owned),
+        _ => identity.to_owned(),
+    }
+}
+
+/// Whether two names or identities are one device, whichever host lists them: the same name, or
+/// a name cut at MME's limit that the other one begins with.
+pub fn same_output(first: &str, second: &str) -> bool {
+    let (one, other) = (device_name(first), device_name(second));
+    let (short, long) = if other.chars().count() < one.chars().count() { (&other, &one) } else { (&one, &other) };
+    short == long || (short.chars().count() == MME_NAME_LIMIT && long.starts_with(short.as_str()))
+}
+
+/// A virtual cable: its two ends, and the names they are shown under.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cable {
+    pub playback: String,
+    pub recording: String,
+    pub playback_label: String,
+    pub recording_label: String,
+}
+
+/// What the core says of the virtual cables (`/get/data/virtual_mic_status`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct MicStatus {
+    /// Whether this PC is one where a cable is needed and can be checked (Windows).
+    pub supported: bool,
+    pub cables: Vec<Cable>,
+    /// Whether the list of audio devices could not be read.
+    pub list_failed: bool,
+    pub tts_output: Option<String>,
+    pub tts_output_is_cable: bool,
+}
+
+impl MicStatus {
+    pub fn parse(value: &Value) -> Option<Self> {
+        let supported = value.get("supported")?.as_bool()?;
+        let field = |cable: &Value, name: &str| cable.get(name).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_owned);
+        let cables = value
+            .get("cables")?
+            .as_array()?
+            .iter()
+            .map(|cable| {
+                Some(Cable {
+                    playback: field(cable, "playback")?,
+                    recording: field(cable, "recording")?,
+                    playback_label: field(cable, "playback_label")?,
+                    recording_label: field(cable, "recording_label")?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            supported,
+            cables,
+            list_failed: value.get("error").and_then(Value::as_str).is_some_and(|error| !error.is_empty()),
+            tts_output: value.get("tts_output").and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_owned),
+            tts_output_is_cable: value.get("tts_output_is_cable").and_then(Value::as_bool) == Some(true),
+        })
+    }
+
+    /// Which cable to check: the one text to speech already plays into, or else the first found.
+    pub fn preferred(&self) -> Option<&Cable> {
+        let output = self.tts_output.as_deref().filter(|_| self.tts_output_is_cable);
+        output.and_then(|output| self.cables.iter().find(|cable| same_output(&cable.playback, output))).or(self.cables.first())
+    }
+
+    /// Whether text to speech plays into `cable`, and not only into some cable.
+    pub fn output_is(&self, cable: &Cable) -> bool {
+        self.tts_output_is_cable && self.tts_output.as_deref().is_some_and(|output| same_output(&cable.playback, output))
+    }
+}
+
+/// What a finished test found.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CheckResult {
+    /// Whether the test sound came out of the recording end.
+    pub heard: bool,
+    /// Whether Stop speech or Mute ended the test.
+    pub stopped: bool,
+    pub peak_dbfs: Option<f64>,
+}
+
+impl CheckResult {
+    /// The loudest level of the test on the meter, 0 to 1.
+    pub fn level(&self) -> f32 {
+        self.peak_dbfs.filter(|peak| peak.is_finite()).map_or(0.0, |peak| ((peak - METER_FLOOR_DBFS) / -METER_FLOOR_DBFS).clamp(0.0, 1.0) as f32)
+    }
+}
+
+/// The test of a cable.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Check {
+    #[default]
+    Idle,
+    Running,
+    Done(CheckResult),
+    /// The core refused the test, with its code.
+    Failed(String),
+}
+
+/// The guide over a [`CoreLink`].
+#[derive(Default)]
+pub struct VirtualMic {
+    status: Option<MicStatus>,
+    status_read: RequestSlot,
+    asked: Option<Instant>,
+    open: bool,
+    /// The cable chosen to check, by its playback end, where there are several.
+    chosen: Option<String>,
+    check: Check,
+    check_request: RequestSlot,
+    /// The cable the test was started on, by its playback end: what the test found is shown
+    /// for that cable only.
+    checked: Option<String>,
+    /// Whether the cable's download page could not be opened.
+    link_failed: bool,
+    was_ready: bool,
+    /// Whether the guide offers the way to the setting where the text to speech output is
+    /// chosen. Off until the settings have that item: the button would lead to a page that
+    /// cannot change it. Its host turns it on with [`Self::offer_output_setting`].
+    offers_output_setting: bool,
+}
+
+/// What a press on the guide asks of its host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuideAction {
+    /// Open the text to speech settings, where the output device is chosen.
+    OpenTtsSettings,
+}
+
+impl VirtualMic {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Shows or hides the button that opens the text to speech settings while the output is
+    /// not on the cable. Hidden by default; to be turned on by the host once those settings
+    /// have the item that chooses the output device.
+    pub fn offer_output_setting(&mut self, offered: bool) {
+        self.offers_output_setting = offered;
+    }
+
+    pub fn status(&self) -> Option<&MicStatus> {
+        self.status.as_ref()
+    }
+
+    pub fn check(&self) -> &Check {
+        &self.check
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// Whether the test sound plays now: Stop speech can end it.
+    pub fn is_checking(&self) -> bool {
+        self.check == Check::Running
+    }
+
+    /// The cable the guide checks: the one chosen, or the preferred one.
+    pub fn cable(&self) -> Option<&Cable> {
+        let status = self.status.as_ref()?;
+        self.chosen.as_deref().and_then(|chosen| status.cables.iter().find(|cable| cable.playback == chosen)).or_else(|| status.preferred())
+    }
+
+    /// Once a frame while the row or the guide is shown: reads the cables once, again every
+    /// three seconds while the guide is open and none is found, and takes the test's answer.
+    /// Plays nothing. Returns how long until the next look is due, while one is.
+    pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
+        let ready = link.is_ready();
+        if ready != self.was_ready {
+            *self = Self { was_ready: ready, offers_output_setting: self.offers_output_setting, ..Self::default() };
+        }
+        if !ready {
+            return None;
+        }
+        if let Some(reply) = self.status_read.poll(link)
+            && let Ok(status) = reply.outcome
+        {
+            let found_before = self.status.as_ref().is_some_and(|status| !status.cables.is_empty());
+            self.status = MicStatus::parse(&status).or(self.status.take());
+            let found = self.status.as_ref().is_some_and(|status| !status.cables.is_empty());
+            // Just found: the list may hold more than the look that found it (the saved output).
+            if self.open && found && !found_before {
+                self.asked = None;
+            }
+        }
+        if let Some(reply) = self.check_request.poll(link) {
+            self.check = match reply.outcome {
+                Ok(result) => match (result.get("heard").and_then(Value::as_bool), result.get("stopped").and_then(Value::as_bool)) {
+                    (Some(heard), Some(stopped)) => {
+                        Check::Done(CheckResult { heard, stopped, peak_dbfs: result.get("peak_dbfs").and_then(Value::as_f64) })
+                    }
+                    _ => Check::Failed("other".to_owned()),
+                },
+                Err(error) => Check::Failed(error.error_code().unwrap_or("other").to_owned()),
+            };
+        }
+        // A test whose request is gone without an answer (the link was replaced under it) has
+        // ended: said as a failure, so that the test can be run again and the guide closed.
+        if self.check == Check::Running && !self.check_request.is_pending() {
+            self.check = Check::Failed("other".to_owned());
+        }
+        let searching = self.open && self.status.as_ref().is_none_or(|status| status.cables.is_empty());
+        let due = match self.asked {
+            None => true,
+            Some(asked) => searching && now.saturating_duration_since(asked) >= REDETECT_EVERY,
+        };
+        if due && !self.status_read.is_pending() {
+            self.asked = Some(now);
+            self.status_read.send(link, &endpoint::get_data("virtual_mic_status"), None);
+        }
+        if self.is_checking() {
+            // The test's answer wakes the screen; a frame now and then keeps its bar moving.
+            return Some(Duration::from_millis(100));
+        }
+        searching.then(|| self.asked.map_or(Duration::ZERO, |asked| (asked + REDETECT_EVERY).saturating_duration_since(now)))
+    }
+
+    /// What the test found, for the cable shown now: nothing of a test that was run on another
+    /// cable, as when the one it ran on is no longer in the list.
+    fn shown_check(&self) -> Check {
+        let shown = self.cable().map(|cable| cable.playback.as_str());
+        match &self.checked {
+            Some(checked) if self.check != Check::Running && shown != Some(checked.as_str()) => Check::Idle,
+            _ => self.check.clone(),
+        }
+    }
+
+    /// Opens the guide. The cables are looked for again at once.
+    pub fn open_guide(&mut self, ui: &mut Ui<'_>) {
+        self.open = true;
+        self.asked = None;
+        self.link_failed = false;
+        ui.open_dialog(GUIDE_DIALOG);
+    }
+
+    /// Plays the test sound into the cable shown. True when the test was started.
+    pub fn start_check(&mut self, link: &CoreLink) -> bool {
+        let Some(playback) = self.cable().map(|cable| cable.playback.clone()) else { return false };
+        if self.is_checking() || !link.is_ready() {
+            return false;
+        }
+        self.check = Check::Running;
+        // The cable is held from here on: a list read meanwhile may prefer another one, and
+        // the test's answer is about this one.
+        self.chosen = Some(playback.clone());
+        self.checked = Some(playback.clone());
+        self.check_request.send(link, &endpoint::run("virtual_mic_test"), Some(&json!({ "playback": playback })));
+        true
+    }
+
+    /// Takes the core's status as given, for a screen drawn without a core.
+    #[doc(hidden)]
+    pub fn set_for_test(&mut self, status: MicStatus, check: Check) {
+        self.status = Some(status);
+        self.asked = Some(Instant::now());
+        self.check = check;
+    }
+
+    /// The row's content in the settings: what the guide is for now, and the button that opens
+    /// it. Draws nothing where no cable is needed. Returns whether the button has the keyboard.
+    pub fn show_entry(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) -> bool {
+        let found = self.status.as_ref().is_some_and(|status| !status.cables.is_empty());
+        let mut focused = false;
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            let words = if found { text::entry::FOUND } else { text::entry::MISSING };
+            ui.text(words.to_string()).text_size(theme.typography.description).text_color(theme.palette.description_text);
+            let button = ui.button(tr!(text::entry::OPEN)).small().outline().response();
+            focused = button.focused();
+            if button.clicked() {
+                self.open_guide(ui);
+            }
+        });
+        focused
+    }
+
+    /// Whether the guide's row is shown: only where a cable is needed and can be checked.
+    pub fn is_supported(&self) -> bool {
+        self.status.as_ref().is_some_and(|status| status.supported)
+    }
+
+    /// Draws the guide while it is open. `link` carries the test to the core; `urls` opens the
+    /// cable's download page.
+    pub fn show_guide(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>, urls: &dyn UrlOpener) -> Option<GuideAction> {
+        if !self.open {
+            return None;
+        }
+        let running = self.is_checking();
+        if !ui.is_dialog_open(GUIDE_DIALOG) {
+            if running {
+                // Not while the test runs: its late answer would be taken for a later test's.
+                ui.open_dialog(GUIDE_DIALOG);
+            } else {
+                self.close();
+                return None;
+            }
+        }
+        let status = self.status.clone().unwrap_or_default();
+        let cable = self.cable().cloned();
+        let small = theme.typography.description;
+        let quiet = theme.palette.secondary_text;
+        let (mut close, mut open_page, mut start, mut open_tts) = (false, false, false, false);
+        let mut chosen = cable.as_ref().map(|cable| cable.playback.clone()).unwrap_or_default();
+        let before = chosen.clone();
+        let check = self.shown_check();
+        let link_failed = self.link_failed;
+        let title = tr!(text::TITLE).to_string();
+        dialog(ui, theme, GUIDE_DIALOG, &title, |ui| {
+            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                ui.text(tr!(text::PURPOSE));
+                ui.text(tr!(text::NOT_NEEDED)).text_size(small);
+                let Some(cable) = &cable else {
+                    // No cable yet: how to get one, and that the guide keeps looking.
+                    ui.heading(tr!(text::install::HEADING)).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
+                    ui.text(tr!(text::install::DOWNLOAD)).text_size(small);
+                    ui.text(tr!(text::install::SETUP)).text_size(small);
+                    ui.text(tr!(text::install::RESTART)).text_size(small);
+                    ui.text(tr!(text::install::THIRD_PARTY)).text_size(small).text_color(quiet);
+                    let looking = if status.list_failed { text::install::LIST_ERROR } else { text::install::SEARCHING };
+                    status_readout(ui, theme, ReadoutTone::Info, &looking.to_string());
+                    if link_failed {
+                        status_readout(ui, theme, ReadoutTone::Failed, &tr!(model_downloads::LINK_ERROR).to_string());
+                        // i18n-exempt: a URL to copy
+                        ui.text(VB_CABLE_URL).mono().text_size(small).selectable();
+                    }
+                    ui.row().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
+                        close = ui.button(tr!(text::CLOSE)).outline().clicked();
+                        let page = ui.button(tr!(text::install::OPEN_PAGE)).primary().response();
+                        focus_when_shown(ui, &page);
+                        open_page = page.clicked();
+                    });
+                    return;
+                };
+                let (playback, recording) = (&cable.playback_label, &cable.recording_label);
+
+                ui.heading(tr!(text::found::HEADING)).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
+                if status.cables.len() > 1 {
+                    let options: Vec<(String, String)> =
+                        status.cables.iter().map(|cable| (cable.playback.clone(), cable.playback_label.clone())).collect();
+                    ui.select(&mut chosen, &options).w_fill().disabled(running).aria_label(tr!(text::found::CHOOSE));
+                }
+                let ends = [(text::found::PLAYBACK, playback), (text::found::RECORDING, recording)];
+                for (name, value) in ends {
+                    let line = [name.to_string(), value.clone()].join(": ");
+                    ui.text(line).text_size(small);
+                }
+                let on_cable = status.output_is(cable);
+                let output = if on_cable {
+                    tr!(text::found::OUTPUT_SET, playback = playback).to_string()
+                } else {
+                    tr!(text::found::OUTPUT_UNSET, playback = playback).to_string()
+                };
+                ui.text(output).text_size(small);
+                if !on_cable && self.offers_output_setting {
+                    open_tts = ui.button(tr!(text::found::OPEN_TTS)).small().outline().disabled(running).clicked();
+                }
+
+                ui.heading(tr!(text::test::HEADING)).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
+                ui.text(tr!(text::test::WHAT, playback = playback, recording = recording)).text_size(small);
+                ui.text(tr!(text::test::HEARD_BY_OTHERS)).text_size(small).text_color(quiet);
+                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                    let words = if running { text::test::RUNNING } else { text::test::START };
+                    let play = ui.button(words.to_string()).primary().disabled(running).response();
+                    focus_when_shown(ui, &play);
+                    start = play.clicked();
+                    let meter = tr!(text::test::METER, recording = recording).to_string();
+                    match &check {
+                        Check::Running => {
+                            progress(ui, theme, ReadoutTone::Info, &meter, None);
+                        }
+                        Check::Done(result) => level_meter(ui, theme, &meter, result.level()),
+                        _ => level_meter(ui, theme, &meter, 0.0),
+                    }
+                });
+                check_outcome(ui, theme, &check, playback, recording);
+
+                ui.heading(tr!(text::vrchat::HEADING)).text_size(theme.typography.subheading).font_weight(FontWeight::SEMIBOLD);
+                ui.text(tr!(text::vrchat::SELECT, recording = recording)).text_size(small);
+                ui.text(tr!(text::vrchat::CONFIRM)).text_size(small);
+                ui.row().w_fill().justify_end().children(|ui| {
+                    close = ui.button(tr!(text::DONE)).outline().disabled(running).clicked();
+                });
+            });
+        });
+        // Escape closes the dialog inside its own drawing. Not while the test runs: its answer
+        // would come to a guide that is closed, and be dropped unseen.
+        if running && !ui.is_dialog_open(GUIDE_DIALOG) {
+            ui.open_dialog(GUIDE_DIALOG);
+        }
+        if chosen != before && !running {
+            // Another cable: what the test found of the one before says nothing of it.
+            self.chosen = Some(chosen);
+            self.check = Check::Idle;
+        }
+        if open_page {
+            self.link_failed = urls.open(VB_CABLE_URL).is_err();
+        }
+        if start && let Some(link) = link {
+            self.start_check(link);
+        }
+        if open_tts && !running {
+            self.close();
+            ui.close_dialog(GUIDE_DIALOG);
+            return Some(GuideAction::OpenTtsSettings);
+        }
+        if close && !running {
+            self.close();
+            ui.close_dialog(GUIDE_DIALOG);
+        }
+        None
+    }
+
+    fn close(&mut self) {
+        self.open = false;
+        self.chosen = None;
+        self.link_failed = false;
+        // What the test found belongs to the cable it was run on: the guide opens again on the
+        // preferred cable, which may be another one.
+        self.check = Check::Idle;
+        self.checked = None;
+    }
+}
+
+/// What the test found, in words: that it reached the recording end, that it did not and what
+/// to check, that it was stopped, or why it could not run.
+fn check_outcome(ui: &mut Ui<'_>, theme: &SegalTheme, check: &Check, playback: &str, recording: &str) {
+    let small = theme.typography.description;
+    match check {
+        Check::Idle | Check::Running => {}
+        Check::Failed(code) => {
+            let known = if CHECK_ERRORS.contains(&code.as_str()) { code.as_str() } else { "other" };
+            let words = Key::find(&format!("virtual_mic.test.error.{known}")).map_or_else(String::new, |key| {
+                let mut message = key.message();
+                for variable in key.variables() {
+                    message = message.arg(*variable, if *variable == "playback" { playback.to_owned() } else { recording.to_owned() });
+                }
+                message.to_string()
+            });
+            status_readout(ui, theme, ReadoutTone::Failed, &words);
+        }
+        Check::Done(result) if result.stopped => status_readout(ui, theme, ReadoutTone::Info, &tr!(text::test::STOPPED).to_string()),
+        Check::Done(result) if result.heard => {
+            status_readout(ui, theme, ReadoutTone::Active, &tr!(text::test::HEARD, recording = recording).to_string());
+        }
+        Check::Done(_) => {
+            status_readout(ui, theme, ReadoutTone::Failed, &tr!(text::test::NOT_HEARD, recording = recording).to_string());
+            ui.text(tr!(text::test::HINT_VOLUME, playback = playback, recording = recording)).text_size(small);
+            ui.text(tr!(text::test::HINT_RESTART)).text_size(small);
+        }
+    }
+}
+
+/// The level of the recording end, 0 to 1, as a meter assistive technology reads in percent.
+fn level_meter(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, level: f32) {
+    const HEIGHT: f32 = 6.0;
+    let (track, fill) = (theme.palette.track, theme.palette.state_active);
+    let level = level.clamp(0.0, 1.0);
+    ui.canvas(cpui::Sizing::FILL, HEIGHT)
+        .rounded(HEIGHT / 2.0)
+        .aria_role(Role::Meter)
+        .aria_label(label)
+        .aria_range(f64::from((level * 100.0).round()), 0.0, 100.0)
+        .paint(|painter| {
+            let (width, _) = painter.size();
+            painter.rounded(Rect::new(0.0, 0.0, width, HEIGHT), HEIGHT / 2.0, track);
+            let lit = (width * level).round();
+            if lit > 0.0 {
+                painter.rounded(Rect::new(0.0, 0.0, lit, HEIGHT), HEIGHT / 2.0, fill);
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cable(playback: &str) -> Value {
+        json!({ "playback": playback, "recording": "CABLE Output", "playback_label": playback, "recording_label": "CABLE Output" })
+    }
+
+    #[test]
+    fn a_name_cut_short_by_mme_is_the_same_device() {
+        assert!(same_output("CABLE Input (VB-Audio Virtual Cable)", "CABLE Input (VB-Audio Virtual Cable)"));
+        // 31 characters, as MME cuts it, against the whole name under another host.
+        assert!(same_output("[\"MME\", \"CABLE Input (VB-Audio Virtual C\"]", "[\"Windows WASAPI\", \"CABLE Input (VB-Audio Virtual Cable)\"]"));
+        assert!(!same_output("CABLE Input", "CABLE Input (VB-Audio Virtual Cable)"), "a shorter name that is not MME's cut is another device");
+        assert!(!same_output("CABLE-A Input", "CABLE-B Input"));
+    }
+
+    #[test]
+    fn the_cable_to_check_is_the_one_speech_plays_into_or_else_the_first() {
+        let status = MicStatus::parse(&json!({
+            "supported": true, "cables": [cable("CABLE-A Input"), cable("CABLE-B Input")],
+            "error": null, "tts_output": "[\"MME\", \"CABLE-B Input\"]", "tts_output_is_cable": true,
+        }))
+        .expect("a status");
+        let preferred = status.preferred().expect("a cable");
+        assert_eq!(preferred.playback, "CABLE-B Input");
+        assert!(status.output_is(preferred));
+        assert!(!status.output_is(&status.cables[0]), "speech plays into the other cable, not into this one");
+
+        let unset = MicStatus { tts_output: Some("Speakers".into()), tts_output_is_cable: false, ..status.clone() };
+        assert_eq!(unset.preferred().map(|cable| cable.playback.as_str()), Some("CABLE-A Input"));
+        assert!(!unset.output_is(&unset.cables[0]));
+        assert_eq!(MicStatus::default().preferred(), None);
+    }
+
+    #[test]
+    fn what_a_test_found_is_shown_only_for_the_cable_it_ran_on() {
+        let status = |cables: Value| MicStatus::parse(&json!({ "supported": true, "cables": cables, "error": null, "tts_output": null, "tts_output_is_cable": false })).expect("a status");
+        let heard = Check::Done(CheckResult { heard: true, stopped: false, peak_dbfs: Some(-6.0) });
+        let mut guide = VirtualMic { status: Some(status(json!([cable("CABLE-A Input"), cable("CABLE-B Input")]))), ..VirtualMic::default() };
+        // As a test started on A leaves it: A is held, also when a later list prefers another.
+        guide.chosen = Some("CABLE-A Input".into());
+        guide.checked = Some("CABLE-A Input".into());
+        guide.check = heard.clone();
+        guide.status = Some(status(json!([cable("CABLE-B Input"), cable("CABLE-A Input")])));
+        assert_eq!(guide.cable().map(|cable| cable.playback.as_str()), Some("CABLE-A Input"));
+        assert_eq!(guide.shown_check(), heard);
+        // A is gone from the list: B is shown, and nothing is said of A's test under B's name.
+        guide.status = Some(status(json!([cable("CABLE-B Input")])));
+        assert_eq!(guide.cable().map(|cable| cable.playback.as_str()), Some("CABLE-B Input"));
+        assert_eq!(guide.shown_check(), Check::Idle);
+        // While the test runs it is shown as running whatever the list says.
+        guide.check = Check::Running;
+        assert_eq!(guide.shown_check(), Check::Running);
+    }
+
+    #[test]
+    fn a_status_that_does_not_fit_is_not_taken() {
+        assert_eq!(MicStatus::parse(&json!({ "supported": true })), None);
+        assert_eq!(MicStatus::parse(&json!({ "supported": true, "cables": [{ "playback": "x" }] })), None, "a cable without both ends");
+        let none = MicStatus::parse(&json!({ "supported": false, "cables": [], "error": "audio_devices_unavailable" })).expect("a status");
+        assert!(!none.supported && none.list_failed);
+    }
+
+    #[test]
+    fn the_meter_shows_the_loudest_level_of_the_test() {
+        let level = |peak: Option<f64>| CheckResult { heard: true, stopped: false, peak_dbfs: peak }.level();
+        assert_eq!(level(Some(0.0)), 1.0);
+        assert_eq!(level(Some(-30.0)), 0.5);
+        assert_eq!(level(Some(-90.0)), 0.0);
+        assert_eq!(level(None), 0.0);
+        assert_eq!(level(Some(f64::NEG_INFINITY)), 0.0);
+    }
+}

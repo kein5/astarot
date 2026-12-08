@@ -16,6 +16,7 @@ use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
 use astarot_i18n::keys::config_page::advanced_settings as telemetry_text;
 use astarot_i18n::keys::cpui::settings as text;
+use astarot_i18n::keys::virtual_mic::entry as virtual_mic_text;
 use astarot_i18n::keys::model_downloads as model_text;
 use astarot_i18n::keys::vc_runtime as runtime_text;
 use astarot_i18n::keys::{app_update, common_error, config_page, main_page, studio, voice_ui};
@@ -47,6 +48,7 @@ use crate::quick_settings::QuickSettings;
 use crate::runtime_setup::RuntimeSetup;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
+use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::voice_controls::{POLL_EVERY, VoiceControls};
 
@@ -230,6 +232,8 @@ pub struct SettingsApp {
     /// The menu of pages, the search and the page open now. It knows nothing of this window.
     frame: SettingsFrame,
 
+    /// The virtual microphone guide: whether a virtual cable is found, and its test sound.
+    virtual_mic: VirtualMic,
     /// The one-time notice about usage data, and the setting that changes the choice.
     telemetry: Telemetry,
     /// The models offered for download, their review and consent, and the downloads that run.
@@ -461,9 +465,10 @@ impl SettingsApp {
             core_link: None,
             frame: {
                 let mut frame = SettingsFrame::new();
-                frame.set_absent_sections(&[sections::VOICE_ROUTE]);
+                frame.set_absent_sections(&[sections::VOICE_ROUTE, sections::VIRTUAL_MIC]);
                 frame
             },
+            virtual_mic: VirtualMic::new(),
             telemetry: Telemetry::new(),
             downloads: ModelDownloads::new(),
             runtimes: RuntimeSetup::new(),
@@ -1353,13 +1358,28 @@ impl App for SettingsApp {
         } else {
             &[]
         };
+        // Whether a virtual cable is needed here is read once, whichever page is open: the
+        // search then finds the guide from any page. Reading it plays nothing.
+        if let Some(link) = self.core_link.clone()
+            && self.virtual_mic.status().is_none()
+        {
+            self.virtual_mic.poll(&link, Instant::now());
+        }
+        // The sections this run does not draw: the search leaves their settings out.
+        let mut absent_sections = Vec::new();
+        if realtime_snap.is_none() {
+            absent_sections.push(sections::VOICE_ROUTE);
+        }
+        if !self.virtual_mic.is_supported() {
+            absent_sections.push(sections::VIRTUAL_MIC);
+        }
         let frame_cx = FrameContext {
             theme: &theme,
             config: &frame_config,
             core: frame_core.as_deref(),
             width: win_w,
             in_scroll: use_unified_scroll,
-            absent_sections: if realtime_snap.is_some() { &[] } else { &[sections::VOICE_ROUTE] },
+            absent_sections: &absent_sections,
             kept_pages,
         };
 
@@ -1687,6 +1707,20 @@ impl App for SettingsApp {
         }
         if window_actions.close {
             self.request_close(ui);
+        }
+
+        // The virtual microphone guide, over the settings while it is open. It keeps looking for
+        // a cable and takes its test's answer whichever page is open under it.
+        if self.virtual_mic.is_open()
+            && let Some(link) = self.core_link.clone()
+        {
+            if let Some(wait) = self.virtual_mic.poll(&link, Instant::now()) {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            let action = self.virtual_mic.show_guide(ui, &theme, Some(&link), self.platform.urls.as_ref());
+            if action == Some(GuideAction::OpenTtsSettings) {
+                self.frame.open_page(PageId::Tts);
+            }
         }
 
         // The one-time notice about usage data: asked of the core once it is ready, and shown
@@ -2731,6 +2765,25 @@ impl SettingsApp {
         } else if self.ui_scaling_held {
             self.ui_scaling_held = false;
             ui.request_repaint();
+        }
+
+        // The virtual microphone, on the text to speech page: its row is shown only where a
+        // virtual cable is needed (Windows). The row reads the cables; nothing plays before the
+        // guide's own button is pressed.
+        if page.id() == PageId::Tts
+            && let Some(link) = self.core_link.clone()
+        {
+            if let Some(wait) = self.virtual_mic.poll(&link, Instant::now()) {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            if self.virtual_mic.is_supported() {
+                page.section(ui, sections::VIRTUAL_MIC, |ui, _| {
+                    setting_group(ui, theme, &tr!(virtual_mic_text::LABEL).to_string(), |ui| {
+                        let label: &str = &tr!(virtual_mic_text::LABEL).to_string();
+                        setting_row_with_focus(ui, theme, label, None, |ui| self.virtual_mic.show_entry(ui, theme));
+                    });
+                });
+            }
         }
 
         // Usage data, on the advanced page: the switch, and what gets sent.

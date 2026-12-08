@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, main_page, model_downloads, telemetry_contents, vc_runtime};
+use astarot_i18n::keys::{app_update, config_page, main_page, model_downloads, telemetry_contents, vc_runtime, virtual_mic};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -25,6 +25,8 @@ pub mod sections {
     pub const TRANSLATION: &str = "translation";
     /// The font, the UI size and the window's behavior.
     pub const DISPLAY: &str = "display";
+    /// The virtual microphone guide, where a virtual cable is needed.
+    pub const VIRTUAL_MIC: &str = "virtual_mic";
     /// Whether usage data is sent, and what is sent.
     pub const TELEMETRY: &str = "telemetry";
     /// The models offered for download, each with its review and consent.
@@ -128,6 +130,14 @@ pub const SETTINGS: &[SettingEntry] = &[
             text::voice_route::CAPTION_OVERLAY,
             main_page::TTS,
         ],
+    ),
+    entry(
+        "voice_cable.guide",
+        PageId::Tts,
+        sections::VIRTUAL_MIC,
+        virtual_mic::entry::LABEL,
+        Some(virtual_mic::entry::FOUND),
+        &[virtual_mic::entry::OPEN, virtual_mic::entry::MISSING],
     ),
     entry(
         "display.font",
@@ -378,7 +388,8 @@ mod tests {
     #[test]
     fn a_section_the_screen_does_not_draw_is_left_out() {
         let _language = astarot_i18n::testing::use_language("en");
-        let without_voice = search("microphone", "en", |entry| entry.section != sections::VOICE_ROUTE);
+        let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
+        let without_voice = search("microphone", "en", drawn);
         assert!(without_voice.is_empty());
         assert_eq!(found("microphone device", "en"), ["voice_route.microphone"]);
     }
