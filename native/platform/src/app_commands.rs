@@ -19,6 +19,8 @@ pub enum AppCommand {
     MainWindowShown,
     /// Open the settings.
     OpenSettings,
+    /// Open the control panel, or bring it to the front when it is open.
+    OpenControlPanel,
     /// Silence the voice that is playing.
     StopSpeech,
     /// Mute, or unmute while muted.

@@ -16,6 +16,8 @@ pub enum TrayState {
 pub enum TrayAction {
     OpenMainWindow,
     OpenSettings,
+    /// Open the control panel, or bring it to the front.
+    OpenControlPanel,
     StopSpeech,
     ToggleMute,
     Quit,
@@ -50,6 +52,7 @@ pub struct TrayVoice {
 pub struct TrayLabels {
     pub open_main: String,
     pub open_settings: String,
+    pub open_panel: String,
     pub stop_speech: String,
     pub mute: String,
     pub quit: String,
@@ -63,7 +66,8 @@ pub enum TrayMenuEntry {
 }
 
 /// The tray menu, top to bottom, as every tray backend shows it. The voice items come first,
-/// so that the voice is silenced at once from the tray, and only while `voice` is known.
+/// so that the voice is silenced at once from the tray, and only while `voice` is known. The
+/// control panel has a line of its own under the windows, as in the shipping app's menu.
 pub fn tray_menu(labels: &TrayLabels, voice: Option<TrayVoice>) -> Vec<TrayMenuEntry> {
     let item = |action, label: &str, enabled, checked| TrayMenuEntry::Item {
         action,
@@ -79,6 +83,8 @@ pub fn tray_menu(labels: &TrayLabels, voice: Option<TrayVoice>) -> Vec<TrayMenuE
     }
     menu.push(item(TrayAction::OpenMainWindow, &labels.open_main, true, false));
     menu.push(item(TrayAction::OpenSettings, &labels.open_settings, true, false));
+    menu.push(TrayMenuEntry::Separator);
+    menu.push(item(TrayAction::OpenControlPanel, &labels.open_panel, true, false));
     menu.push(TrayMenuEntry::Separator);
     menu.push(item(TrayAction::Quit, &labels.quit, true, false));
     menu
@@ -108,6 +114,7 @@ mod tests {
         TrayLabels {
             open_main: "Open ASTAROT".into(),
             open_settings: "Open settings".into(),
+            open_panel: "Open the ASTAROT control panel".into(),
             stop_speech: "Stop speech".into(),
             mute: "Mute".into(),
             quit: "Quit".into(),
@@ -128,7 +135,14 @@ mod tests {
         let menu = tray_menu(&labels(), None);
         assert_eq!(
             actions(&menu),
-            [Some(TrayAction::OpenMainWindow), Some(TrayAction::OpenSettings), None, Some(TrayAction::Quit)]
+            [
+                Some(TrayAction::OpenMainWindow),
+                Some(TrayAction::OpenSettings),
+                None,
+                Some(TrayAction::OpenControlPanel),
+                None,
+                Some(TrayAction::Quit)
+            ]
         );
         assert!(menu.iter().all(|entry| match entry {
             TrayMenuEntry::Item { enabled, checked, .. } => *enabled && !*checked,
@@ -148,6 +162,8 @@ mod tests {
                 None,
                 Some(TrayAction::OpenMainWindow),
                 Some(TrayAction::OpenSettings),
+                None,
+                Some(TrayAction::OpenControlPanel),
                 None,
                 Some(TrayAction::Quit)
             ]

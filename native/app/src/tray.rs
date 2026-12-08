@@ -13,16 +13,18 @@ use std::sync::Arc;
 
 use astarot_platform::{AppCommand, TrayAction, TrayHandler, TrayLabels, TrayService};
 
-/// The tray menu's words in the UI language: `companion.menu_main`, `companion.menu_settings`
-/// and `companion.menu_quit` of the locale files, as the Tauri app's tray menu. The two voice
-/// items are not shown yet (nothing serves them), so their words are placeholders for that step.
+/// The tray menu's words in the UI language, as the Tauri app's tray menu has them:
+/// `companion.menu_main`, `companion.menu_settings`, `companion.menu_panel` and
+/// `companion.menu_quit` of the locale files, and for the two voice items the names of the
+/// controls they press (`voice_ui.topbar_stop`, `voice_ui.mute_row`).
 pub fn default_labels() -> TrayLabels {
-    use astarot_i18n::keys::{companion, cpui};
+    use astarot_i18n::keys::{companion, voice_ui};
     TrayLabels {
         open_main: companion::MENU_MAIN.to_string(),
         open_settings: companion::MENU_SETTINGS.to_string(),
-        stop_speech: cpui::tray::STOP_SPEECH.to_string(),
-        mute: cpui::tray::MUTE.to_string(),
+        open_panel: companion::MENU_PANEL.to_string(),
+        stop_speech: voice_ui::TOPBAR_STOP.to_string(),
+        mute: voice_ui::MUTE_ROW.to_string(),
         quit: companion::MENU_QUIT.to_string(),
     }
 }
@@ -32,6 +34,7 @@ pub fn command_for(action: TrayAction) -> AppCommand {
     match action {
         TrayAction::OpenMainWindow => AppCommand::ShowMainWindow,
         TrayAction::OpenSettings => AppCommand::OpenSettings,
+        TrayAction::OpenControlPanel => AppCommand::OpenControlPanel,
         TrayAction::StopSpeech => AppCommand::StopSpeech,
         TrayAction::ToggleMute => AppCommand::ToggleMute,
         TrayAction::Quit => AppCommand::Quit,
@@ -551,7 +554,12 @@ mod tests {
         let ja = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales/ja.yml"))
             .expect("locales/ja.yml");
         for (key, word) in
-            [("menu_main", &labels.open_main), ("menu_settings", &labels.open_settings), ("menu_quit", &labels.quit)]
+            [
+                ("menu_main", &labels.open_main),
+                ("menu_settings", &labels.open_settings),
+                ("menu_panel", &labels.open_panel),
+                ("menu_quit", &labels.quit),
+            ]
         {
             assert!(ja.contains(&format!("    {key}: \"{word}\"")), "companion.{key} is not {word:?}");
         }
@@ -561,6 +569,7 @@ mod tests {
     fn every_tray_action_has_its_command() {
         assert_eq!(command_for(TrayAction::OpenMainWindow), AppCommand::ShowMainWindow);
         assert_eq!(command_for(TrayAction::OpenSettings), AppCommand::OpenSettings);
+        assert_eq!(command_for(TrayAction::OpenControlPanel), AppCommand::OpenControlPanel);
         assert_eq!(command_for(TrayAction::StopSpeech), AppCommand::StopSpeech);
         assert_eq!(command_for(TrayAction::ToggleMute), AppCommand::ToggleMute);
         assert_eq!(command_for(TrayAction::Quit), AppCommand::Quit);
@@ -580,8 +589,10 @@ mod tests {
         assert_eq!(action_for_command(&menu, 3), None, "a separator");
         assert_eq!(action_for_command(&menu, 4), Some(TrayAction::OpenMainWindow));
         assert_eq!(action_for_command(&menu, 5), Some(TrayAction::OpenSettings));
-        assert_eq!(action_for_command(&menu, 7), Some(TrayAction::Quit));
-        assert_eq!(action_for_command(&menu, 8), None, "past the end");
+        assert_eq!(action_for_command(&menu, 6), None, "a separator");
+        assert_eq!(action_for_command(&menu, 7), Some(TrayAction::OpenControlPanel));
+        assert_eq!(action_for_command(&menu, 9), Some(TrayAction::Quit));
+        assert_eq!(action_for_command(&menu, 10), None, "past the end");
     }
 
     #[cfg(windows)]
