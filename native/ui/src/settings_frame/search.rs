@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, main_page, model_downloads};
+use astarot_i18n::keys::{app_update, config_page, main_page, model_downloads, vc_runtime};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -166,6 +166,15 @@ pub const SETTINGS: &[SettingEntry] = &[
         model_downloads::TITLE,
         Some(model_downloads::HELP),
         &[model_downloads::REVIEW],
+    ),
+    // The runtimes are listed under the models, in the same section.
+    entry(
+        "runtimes.catalog",
+        PageId::AdvancedSettings,
+        sections::MODEL_DOWNLOADS,
+        vc_runtime::WARNING_TITLE,
+        None,
+        &[vc_runtime::REVIEW, vc_runtime::RESUME, vc_runtime::INSTALLED],
     ),
 ];
 

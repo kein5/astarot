@@ -128,12 +128,17 @@ impl Run {
     fn received(&self) -> Vec<String> {
         assert!(self.link.backend().dispatcher().wait_idle(TIMEOUT));
         assert!(self.link.backend().core().log().flush(TIMEOUT), "the log was not written");
-        let log = std::fs::read_to_string(self.dir.path().join("logs").join("process.log")).unwrap_or_default();
-        log.lines()
+        // A log that cannot be read is no proof that nothing was sent: the test fails on it.
+        let log = std::fs::read_to_string(self.dir.path().join("logs").join("process.log")).expect("the core's log is read");
+        let received: Vec<String> = log
+            .lines()
             .filter_map(|line| serde_json::from_str::<Value>(&line[line.find('{')?..]).ok())
             .filter(|record| record["data"].get("receive_data").is_some())
             .map(|record| record["log"].as_str().unwrap_or("?").to_owned())
-            .collect()
+            .collect();
+        // The catalog's read is always there, so an empty list would mean the log is not the one.
+        assert!(received.iter().any(|endpoint| endpoint.contains("_catalog")), "the log shows no read of a catalog: {received:?}");
+        received
     }
 }
 

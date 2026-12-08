@@ -408,7 +408,13 @@ impl ModelDownloads {
         if let Some(reply) = self.request.poll(link) {
             self.request_sent = None;
             match reply.outcome {
-                Ok(state) => self.take_state(&state),
+                Ok(state) => {
+                    self.take_state(&state);
+                    // Answered after all: it is no longer unconfirmed.
+                    if self.refusal.as_deref() == Some("request_unconfirmed") {
+                        self.refusal = None;
+                    }
+                }
                 Err(error) => {
                     self.refusal = Some(error.error_code().unwrap_or("download_failed").to_owned());
                     // A catalog that changed is read again, so the next review shows the new one.

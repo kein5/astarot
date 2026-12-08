@@ -235,3 +235,15 @@ fn a_setup_that_ended_says_how_and_goes_on_through_a_new_review() {
     assert_eq!(stage.node(Role::CheckBox, &text::CONSENT.to_string()).toggled(), Some(Toggled::False));
 }
 
+
+#[test]
+fn a_runtime_that_waits_for_a_restart_offers_no_other_download() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let waiting = json!({ "observation_id": "4", "installed": {}, "jobs": {
+        "onnxruntime-directml": { "job_id": "j1", "phase": "restart_required", "step": 4, "steps": 4 },
+    } });
+    let stage = Stage::new(waiting);
+    assert!(stage.says("Restart ASTAROT."), "{:?}", stage.names());
+    assert!(stage.named(Role::Button, &review_name(DIRECTML)).is_empty(), "fetching again in this run would change nothing");
+    assert!(!stage.node(Role::Button, &review_name("VOICEVOX")).is_disabled(), "another runtime can still be reviewed");
+}

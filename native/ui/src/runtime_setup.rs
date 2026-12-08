@@ -252,7 +252,13 @@ impl RuntimeSetup {
             self.request_sent = None;
             let notice = self.notice_of(self.asked_of.as_deref().unwrap_or_default());
             match reply.outcome {
-                Ok(state) => self.take_state(&state),
+                Ok(state) => {
+                    self.take_state(&state);
+                    // Answered after all: it is no longer unconfirmed.
+                    if self.refusal.as_ref().is_some_and(|(code, _)| code == "request_unconfirmed") {
+                        self.refusal = None;
+                    }
+                }
                 Err(error) => {
                     self.refusal = Some((error.error_code().unwrap_or("vc_runtime_failed").to_owned(), notice));
                     // A catalog that changed is read again, so the next review shows the new one.
@@ -416,6 +422,9 @@ impl RuntimeSetup {
                     if stop.clicked() {
                         cancel = Some(runtime.id.clone());
                     }
+                } else if job.is_some_and(|job| job.phase == "restart_required") {
+                    // Fetched, and waiting for the next start to take the place of the libraries in
+                    // use: fetching again in this run would change nothing.
                 } else if !self.installed.contains(&runtime.id) || job.is_some_and(Job::can_resume) {
                     // Opens the review only: nothing is fetched before its Start.
                     let words = if job.is_some_and(Job::can_resume) { text::RESUME } else { text::REVIEW };
