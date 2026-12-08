@@ -1,7 +1,5 @@
 # ASTAROT guide for development agents
 
-[日本語版](#astarot-開発エージェント向けガイド日本語版)
-
 ASTAROT (formerly VRCT-VOX) is a desktop app for VRChat that combines speech recognition (ASR), text to speech (TTS), voice conversion (RVC), chat reading (OCR) and translation. Its React 19 UI runs on Tauri, and the backend is the Rust core (`native/core`), which runs inside the app's process. From 0.5.0 the packages contain no Python. The Python backend (`src-python/`) was removed in 0.6.0. The record of the port is in `docs/internals/core-integration.md`. The app's display name is ASTAROT (ADR-011). The repository was renamed to `kein5/astarot` at the stable release of 0.5.0. The executable names, the app ID and the storage locations for each OS are in `docs/internals/project-rename.md`. The project is derived from [VRCT](https://github.com/misyaguziya/VRCT), and tracking upstream or staying compatible with it is not a goal.
 
 This document is the starting point for work. For details, read the authoritative documents in the table below.
@@ -39,11 +37,12 @@ Reading only what is relevant is enough. You do not need to read everything ever
 
 ## English and Japanese
 
-For every document and every piece of agent reference material in this repository, the English version is authoritative and the Japanese version is derived from it. This covers the root `*.md`, `docs/` (the specification in `docs/spec/`, the ADRs and the writing guidelines in `docs/writing/` included) and `skills/`. Where the two versions differ, the English prevails. Pull requests and issues are written mainly in Japanese instead (below).
+For every document in this repository that people read, the English version is authoritative and the Japanese version is derived from it. This covers the root `*.md` and `docs/` (the specification in `docs/spec/`, the ADRs and the writing guidelines in `docs/writing/` included). Where the two versions differ, the English prevails. Pull requests and issues are written mainly in Japanese instead (below).
 
+- The documents that only agents read are in English only and have no Japanese version (decisions of 2026-12-09). These are this file, the skills in `skills/` and the list of the tools agents use (`docs/agent-tools.md`). The one exception is the `jp-writing` skill: its title and its body are in Japanese, because a skill for writing Japanese reads more naturally in Japanese. Its description is in English, as every skill's is.
 - Make a change in the English version first. The Japanese version follows in the same pull request. A pull request that changes only the Japanese version is acceptable only as a translation fix that brings the Japanese in line with the English.
 - A document keeps both versions in one file: the English version with a link to the Japanese version under its title, then a `---` line, then the Japanese version under `# <title>（日本語版）`. Section 3 of the `docs` skill describes the form.
-- `python tools/bilingual_docs.py --check`, which runs in `check --scope tooling` and in CI, checks that each bilingual file has both versions and that their headings match, in the same order. It cannot tell whether the two versions say the same thing. The rule above and review cover that.
+- `python tools/bilingual_docs.py --check`, which runs in `check --scope tooling` and in CI, checks that each bilingual file has both versions and that their headings match, in the same order. For the English-only files above, it reads only the titles, the headings and each skill's description. It fails when the title of a Japanese version or a heading in Japanese comes back to an English-only file, and when a skill's description is empty, holds Japanese, is too long or is written in one of the ways the check knows to break its YAML (`docs/development.md`, "Checking bilingual documents", lists them). It does not parse the front matter as YAML, so other mistakes in it pass. It tells Japanese by its kana alone, so a heading or a description in kanji only passes it. It does not read the body text of these files, and for a bilingual file it cannot tell whether the two versions say the same thing. The rule above and review cover what the check does not.
 - Pull request descriptions, and the issue bodies and comments that agents (sessions) write, such as records of decisions, are in Japanese, with the key points in English at the top (decision of 2026-12-02). The English is a summary of a few sentences, not a translation of the whole. The form of a pull request description is in the `pull-request` skill, and an issue body or a comment follows the same idea. Issues and comments that people write may be in English or Japanese; they need not carry both. Reports that outside users file from the issue templates may also stay in one language, as before. Pull requests and issues written before the decision keep their split form (all of the English, then a `---` line, then all of the Japanese) and are not rewritten.
 - `NOTICE.md` and other legal texts stay in English only. The user guide (`site/`) keeps a page for each language, and the UI text in `locales/` has its own check (`tools/i18n_gate`).
 - `CHANGELOG.md` and the release notes (`docs/release-notes/<version>.md` and the pre-release notes of a beta) are in English only, because a Japanese version made them too long (decision of 2026-11-29). `CHANGELOG.md` has no Japanese version at all. The release notes are in English only from 0.7.0; the notes up to 0.6.0 keep their Japanese versions as they are, and those are not updated. The format of the notes is in `docs/release-notes/README.md`, and `tools/bilingual_docs.py` lists these files in `ENGLISH_ONLY`.
@@ -117,12 +116,12 @@ Skills that set out work procedures are in `skills/`. `.claude/skills` and `.age
 - `adr`: when you write a design decision as an ADR, read one, correct its state or replace it
 - `pull-request`: from cutting a branch to merging into main, including the pull request description, the conditions for merging, stacked pull requests and hotfixes cherry-picked to `release/X.Y`
 - `release`: version bumps, release notes, drafts, publishing and post-publish checks from `release/X.Y` branches
-- `jp-writing`: writing and revising Japanese text. Release notes are in English only, so it does not cover them.
+- `jp-writing`: writing and revising Japanese text. Release notes are in English only, so it does not cover them. This skill is written in Japanese.
 - `e2e`: running the native GUI acceptance tests (`tools/native_acceptance.py`) and the SERGULATH real-machine E2E suite, posting results, and connecting them to the test overview and E2E badge
 - `real-machine-check`: post-release verification on a real Windows PC, covering installer checks, placement and registry migration, user data preservation, SERGULATH update-channel checks, and `cua-driver` UI checks
 - `ci-triage`: triaging failing or warning CI checks on pull requests and main, including Bencher Report alerts, flaky test tracking in Issue #1073, and rerun scope selection
 - `release-notes`: writing, revising and checking the release notes of a stable release or a beta, including the range of pull requests, UI text and settings locations, wording for users, and putting the notes into the draft. The notes are in English only
-- `docs`: deciding which documents a change has to update and updating them, including the generated spec lists, the English and Japanese versions in one file, dated records, and the user guide's pages and screenshots
+- `docs`: deciding which documents a change has to update and updating them, including the generated spec lists, the English and Japanese versions in one file, the documents kept in one language, dated records, and the user guide's pages and screenshots
 - `testing`: choosing the layer for a test, writing tests that do not flake, choosing which checks to run, and running and reporting mutation testing for changed code and at milestones (#550)
 
 In a clone set up not to create symbolic links (the default of Git on Windows), each link becomes a file that holds one line. In that case, read `skills/<name>/SKILL.md` directly. When a skill and another document disagree, do not decide mechanically that one of them is right; check, then fix it in the same pull request.
@@ -137,7 +136,7 @@ The details are in the authoritative document for each. Only the main points are
 - **User actions and consent**: Download a model only after showing its license and size and getting consent. Make sure a UI change does not by itself turn on a microphone, download a model, send a message or change an audio route.
 - **Audio AI runtimes**: Bring in a new audio AI model first as an upstream contribution to speech.cpp. Add an app-specific inference engine or a separate runtime only when you have confirmed both a technical reason the existing foundation cannot do it and a clear advantage in performance, maintenance and distribution costs, and an ADR for that exception has approved it. The split is: audio AI inference (ASR, TTS, VAD, speaker, speech enhancement) goes to speech.cpp; OCR and local translation to ONNX Runtime; audio input and output and non-AI DSP to Rust and the OS; and control specific to the app, such as captions and OSC, to the app. As a managed exception, RVC keeps its ONNX Runtime implementation, and moving it is not required. The steps, non-functional requirements and verification are in ADR-012 (`docs/adr/adr-012-audio-ai-runtime-consolidation.md`).
 - **Stop and independent controls**: Keep the behavior of stop and mute, the separate switches for TTS and RVC, Quick Chat, the VR UI and hotkeys (`PRODUCT.md`, `DESIGN.md`).
-- **UI**: The project is migrating the desktop and VR UI to native Rust (`cpui` and `segal-cpui`), keeping unfinished screens disconnected from the shipping app on `main` (ADR-020 D5). ADR-021 records the decision and what a CPUI screen keeps: the policy, the colors, the roles, the names and the way settings save. During the transition, the shipping Tauri frontend keeps React 19, vanilla-extract, Jotai and i18next. Its staged move to TypeScript and Radix UI follows ADR-010, section 2, which ADR-021 keeps for that frontend. For TypeScript, the state of each stage is in `docs/typescript-migration.md`, and the conventions are in `docs/development.md`. Do not bring in remote fonts. Put the text the app shows in `locales/`, and always update both `en.yml` and `ja.yml`. The text check in `check` (`tools/i18n_gate/check.mjs`) blocks missing keys, interpolation variables that differ and text hard-coded into the UI. Give a reason for any string left untranslated on purpose (`docs/development.md`, section "UIの文言と翻訳の検査" on checks of UI text and translations). Keyboard operation, visible focus, long Japanese text and narrow windows are also part of what you check. The shipping Tauri UI is expected to run on both WebView2 on Windows and WebKitGTK on Linux. Use features that are Baseline Widely available as they are, and use newer features only with feature detection and a fallback display.
+- **UI**: The project is migrating the desktop and VR UI to native Rust (`cpui` and `segal-cpui`), keeping unfinished screens disconnected from the shipping app on `main` (ADR-020 D5). ADR-021 records the decision and what a CPUI screen keeps: the policy, the colors, the roles, the names and the way settings save. During the transition, the shipping Tauri frontend keeps React 19, vanilla-extract, Jotai and i18next. Its staged move to TypeScript and Radix UI follows ADR-010, section 2, which ADR-021 keeps for that frontend. For TypeScript, the state of each stage is in `docs/typescript-migration.md`, and the conventions are in `docs/development.md`. Do not bring in remote fonts. Put the text the app shows in `locales/`, and always update both `en.yml` and `ja.yml`. The text check in `check` (`tools/i18n_gate/check.mjs`) blocks missing keys, interpolation variables that differ and text hard-coded into the UI. Give a reason for any string left untranslated on purpose (`docs/development.md`, section "Checking UI text and translations"). Keyboard operation, visible focus, long Japanese text and narrow windows are also part of what you check. The shipping Tauri UI is expected to run on both WebView2 on Windows and WebKitGTK on Linux. Use features that are Baseline Widely available as they are, and use newer features only with feature detection and a fallback display.
 - **Parallel work**: When you have split the work with another session, do not edit or commit files outside the scope you agreed on.
 
 ## Updating AGENTS.md itself
@@ -148,154 +147,3 @@ The details are in the authoritative document for each. Only the main points are
 - When you add a condition to protect, write out the specification, behavior or compatibility to keep, rather than forbidding changes file by file, wherever you can.
 - You may tidy up temporary notes and duplicated explanations. Do not, however, delete protection conditions agreed with the user without asking.
 - Do not write here test counts, the latest commit, a list of what is unimplemented at a given time, performance figures on a particular PC, design proposals that have not been adopted, or instructions for one-off work.
-
----
-
-# ASTAROT 開発エージェント向けガイド（日本語版）
-
-ASTAROT（旧名 VRCT-VOX）は、VRChat 向けに音声認識（ASR）、読み上げ（TTS）、声質変換（RVC）、チャット読み取り（OCR）、翻訳をまとめたデスクトップアプリです。React 19 の UI を Tauri で動かし、バックエンドは Rust の中核（`native/core`）がアプリのプロセスの中で受け持ちます。0.5.0 から配布物に Python は入りません。Python のバックエンド（`src-python/`）は 0.6.0 で消しました。移植の記録は `docs/internals/core-integration.md` にあります。アプリの表示名は ASTAROT です（ADR-011）。リポジトリは 0.5.0 の正式公開時に `kein5/astarot` へ改名しました。実行ファイル名、アプリ ID、OS ごとの保存先は `docs/internals/project-rename.md` にあります。[VRCT](https://github.com/misyaguziya/VRCT) から派生したプロジェクトで、上流の追従や互換性は目標にしていません。
-
-この文書は作業の入口です。詳しい内容は、下の表の正本を読んでください。
-
-## 作業の基本姿勢
-
-- 依頼の目的と範囲に沿って、必要な設計変更やリファクタリングは自分で判断して進めてよい。特定のファイルやモジュールを変更禁止にしたり、事前承認を必須にしたりはしていない。
-- ただし、依頼にない機能追加や全面的な作り直し、外部への操作まで許されているわけではない。ユーザーの指示、公開・送信・配布の方針、ライセンスの条件は守る。
-- 作業を始める前に、ブランチ、HEAD、未コミットの差分を確認する。自分が作っていない変更は消したり戻したりしない。
-- リポジトリのドキュメントと既存のコードが食い違っているときは、既存のコードの書き方に合わせる。最後の返事で、見つけたドキュメントとコードの食い違いをすべて挙げる。
-- 方針は書き方と分けて扱う。実装が方針（「既存の重要な境界」や ADR にあるものなど）を破っているように見えるときは、どちらかを機械的に正しいと決めない。説明が古いだけなのか、実装が方針を破っているのかを確かめる。判断できないときは未決として報告する。
-- `docs/records/` には日付付きの検証記録が、`docs/design/` には提案が残っている。`docs/internals/` の文書にも、日付付きの節が多い。「未公開」「次工程」「今回」などの言葉は、書いた時点の状態を指す。採用済みの方針と区別して読む。
-- 自分の PR では、CodeRabbit のレビューコメントを全部読むこと。指摘は直すか、直さない理由をスレッドに返信してからマージすること。SonarCloud と Bencher を含めた詳しい説明は `CONTRIBUTING.md` の「CodeRabbit、SonarCloud、Bencher」にある。
-
-## 変更の対象ごとに読む資料
-
-関係するものだけを読めば十分です。毎回すべてを読む必要はありません。
-
-| 変更の対象 | 先に読む資料 |
-|---|---|
-| 製品の目的、守る機能、利用者の使い方 | `PRODUCT.md` |
-| 機能、API（IPCのエンドポイント）、データ形式、横断的な振る舞い、契約 | `docs/spec/README.md`（一覧は `mise run spec` で作り直す。`tools/spec_core_catalog.json`、`src-ui/logics/ipc/codecs/core_payloads.json`、`src-ui/logics/ipc/route_manifest.json` を書き出してから `python tools/spec_catalog.py --write` と `python tools/spec_diagrams.py --write` を流す） |
-| UI の見た目、操作、アクセシビリティ | `DESIGN.md` |
-| 開発環境、検証コマンド、コミット形式 | `docs/development.md` |
-| 英語の文章（文書、画面の文言、リリースノート、コミットメッセージ、PR と Issue、作業の報告） | `docs/writing/english-guideline.md` |
-| 日本語の文章（文書、画面の文言、PR と Issue、作業の報告） | `docs/writing/japanese-guideline.md` |
-| 起動、ビルド、CI、配布候補 | `docs/readme_build.md`、`docs/internals/release-candidates.md` |
-| ブランチ、PR、依存、ダウンロードするモデル、表示する文言 | `CONTRIBUTING.md` |
-| 同梱物、モデル、依存ライブラリのライセンス | `NOTICE.md`、`docs/internals/licensing.md` |
-| Rust のバックエンド中核と、Python からの移植の記録 | `docs/internals/core-integration.md` |
-| 名前、識別子、保存先、上流 VRCT との関係 | `docs/internals/project-rename.md`、`docs/internals/publication-and-upstream.md`、ASTAROT への改名は `docs/adr/adr-011-astarot-brand-and-multimodal-accessibility.md` |
-| モデル取得の画面と同意 | `docs/internals/model-downloads.md` |
-| Linux のビルド、AppImage、実機での GUI 試験 | `docs/internals/linux-build-pipeline.md`、`docs/internals/appimage.md` |
-| 設計判断（ADR） | `docs/adr/README.md`（索引、項目の意味、新しい ADR の書き方）と各 ADR。状態は冒頭の front matter で確かめる |
-
-## 英語と日本語
-
-このリポジトリのすべての文書とエージェントの参考情報は、英語版を正本とし、日本語版は英語版から作る副産物とします。対象は、ルートの `*.md`、`docs/`（`docs/spec/` の仕様、ADR、`docs/writing/` の文章のガイドラインを含む）、`skills/` です。2つの版が食い違うときは、英語版が優先します。PR と Issue は文書と違い、日本語を主体に書きます（下の項目）。
-
-- 変更は、まず英語版に入れます。日本語版は同じ PR で英語版に合わせます。日本語版だけを変える PR は、日本語を英語に合わせる翻訳の修正のときに限ります。
-- 文書は1つのファイルに両方の版を載せます。英語版の題の下に日本語版へのリンクを置き、`---` の行のあとに `# <題>（日本語版）` で日本語版を続けます。形は `docs` スキルの 3 にあります。
-- `python tools/bilingual_docs.py --check` が、2か国語のファイルに両方の版があることと、見出しが同じ順に一致することを確かめます。`check --scope tooling` と CI で動きます。2つの版が同じことを言っているかは確かめられません。そこは上の決まりとレビューで担います。
-- PR の本文と、エージェント（セッション）が書く Issue の本文と、判断の記録などエージェントが書くコメントは、日本語で書き、冒頭に英語の要点を添えます（2026-12-02 の決定）。英語は数文の要約で、全体の訳ではありません。PR の本文の形は `pull-request` スキルにあり、Issue の本文とコメントも同じ考え方で書きます。人が書く Issue とコメントは、英語でも日本語でも構いません（2か国語は求めません）。外部の利用者が Issue のテンプレートから出す報告も、今までどおり片方の言語で構いません。決定より前の PR と Issue は分割形（英語の全体、`---` の行、日本語の全体）のままにし、書き直しません。
-- `NOTICE.md` などの法的な文書は、英語のみのままです。利用者ガイド（`site/`）は言語ごとのページのままで、画面の文言（`locales/`）には専用の検査（`tools/i18n_gate`）があります。
-- `CHANGELOG.md` とリリースノート（`docs/release-notes/<版>.md` と、ベータ版のプレリリースのノート）は、英語だけで書きます。日本語版を載せると長くなりすぎるためです（2026-11-29 の決定）。`CHANGELOG.md` には日本語版を置きません。リリースノートは 0.7.0 から英語だけです。0.6.0 までのノートの日本語版はそのまま残し、更新しません。ノートの書式は `docs/release-notes/README.md` にあり、`tools/bilingual_docs.py` はこれらのファイルを `ENGLISH_ONLY` に挙げています。
-
-## 開発と検証の入口
-
-入口は `python tools/dev.py` です。Node、Rust、Python、uv、Cocogitto の版は `mise.toml` で固定していて、`mise install` で入ります。よく使う手順は mise のタスクにしてあり（`mise run doctor`、`mise run check`、`mise run check:voice` など。一覧は `mise tasks`）、中身は同じ `tools/dev.py` です。npm のスクリプトにはこの近道を置かず、npm でないと動かないもの（Vite、Tauri、Vitest、型チェック、アプリの起動とビルド）だけを残しています。スコープの一覧、準備の手順、終了コードは `docs/development.md` と `--help` で確かめてください。
-
-```sh
-python tools/dev.py doctor                  # 足りない道具や依存を表示する
-python tools/dev.py setup --scope headless  # モデルなしの試験に使う依存を準備する
-python tools/dev.py check                   # 軽量チェック（tooling、node、lint）
-```
-
-UI の監査、文章の推敲、実機での画面の確認、図の作成などに使う道具は `docs/agent-tools.md` にまとめています。
-
-変更したら、軽量チェックと、変更した箇所に対応するスコープを実行します。影響が広いときは、検証を足します。
-
-| 変更したもの | 追加で実行するもの |
-|---|---|
-| Python の道具とその試験（`tools/`、`tests/voice/`）、配布の検査 | `check --scope voice`（Linux では C コンパイラー、pkg-config、PipeWire の開発ファイルが要ります） |
-| UI（`src-ui/`）、そのキットのSegal（`packages/segal/`）、文言 | `check --scope ui` |
-| Rust のバックエンド中核（`native/core`）と `native/` のクレート、Tauri（`src-tauri/`） | `check --scope rust`（対象のクレートは `tools/dev.py` の `NATIVE_CRATES`。ほかのクレートは `cargo test --manifest-path native/<crate>/Cargo.toml`） |
-| 画面から中核を通る流れ（`src-ui/` と `native/core` の両方にかかる変更）、結合テスト（`tests/integration/`、`native/browser-core-bridge`） | `check --scope integration`（先に `setup --scope integration`。ADR-017） |
-| 複数の領域、統合の前 | `check --scope all` |
-| コミット | `check --scope commits --base origin/main` |
-
-- ブラウザ試験、ネイティブ GUI 試験、実機での音声やモデル推論の確認は、別の手順で明示して実行します。手順は上の資料の各節にあります。通常の `check` には含まれません。
-- 実機で GUI を試験している間にディスプレイが消えると、描画が止まり、失敗の原因を取り違えます。Linux のデスクトップでは `tools/display_power_guard.py` の下で実行します（`docs/internals/linux-build-pipeline.md`）。
-- 文書だけを変えたときなど、影響が小さい場合は、検証もそれに見合った範囲で構いません。
-
-## 検証と完了の報告
-
-- 軽量チェックが通っても、全テストや実機での確認が通ったことにはなりません。
-- 成功、失敗、スキップ、未実行、環境不足を分けて書きます。失敗は出力の要点を添えます。
-- 完了の報告には、次の 4 点を書きます。
-  - 変更の要点
-  - 実行した検証と、その結果
-  - 実行しなかった検証と、その理由
-  - 残っている懸念
-- 計測した値には、計測した環境と条件を添えます。ある PC での性能を、一般的な保証として書きません。
-- 報告の文章は、英語なら `docs/writing/english-guideline.md` の「Agent reports」に、日本語なら `docs/writing/japanese-guideline.md` の「エージェントの報告文」に従って書きます。
-
-## コミットと変更履歴
-
-人の開発者と同じ規約です。種別の表、例、分類の基準、リリースの手順は `CONTRIBUTING.md` の「Commit messages」と「Changelog and releases」にあります。
-
-- コミットメッセージは Conventional Commits 1.0.0 で、英語で書きます。形は `<type>(<scope>)!: <summary>` です。要約は命令形で、先頭を小文字にし、句点を付けません。変わったことを、影響を受ける人の言葉で書きます。
-- 種別は変更の中身で選びます。利用者ができることが増えたら `feat`、利用者が出会う不具合の修正は `fix`、開発の道具や CI だけの変更は `feat(dev)`、`ci`、`build`、`chore` などです。
-- 設定、ファイルの形式、IPC や OSC の契約、対応する環境が前と同じに使えなくなるときは、`!` と `BREAKING CHANGE:` のフッターで明示します。フッターには利用者や開発者がすることを書きます。
-- 種別だけでは CHANGELOG の分類がずれるときは `Changelog: user`、`Changelog: security`、`Changelog: internal`、`Changelog: skip` のフッターを付けます。
-- commit-msg フックが入っていない環境もあります。コミットする前に `cog verify "<メッセージ>"` で確かめ、`python tools/dev.py check --scope commits --base origin/main` も通します。
-- `CHANGELOG.md` は `tools/changelog.py` が書くファイルで、載せるのは正式版だけです。正式版のリリースの準備を頼まれたとき以外は編集しません。書いた節を直すときは、まず `python tools/changelog.py print` の結果と比べます。ベータ版の変更は GitHub のプレリリースのノートに載せ、CHANGELOG には書きません。
-- `cog bump` は使いません。タグを作らず、タグを push しません。タグは保守担当者が GitHub Releases の下書きを公開したときにできます。
-- リリースの準備を頼まれたら、`package.json` の版、`npm run update-version` の順に進めます。正式版のときだけ、続けて `npm run changelog` を実行します。`chore(release): version X.Y.Z` で1つのコミットにします。
-
-## 設計判断の記録（ADR）
-
-書き方と項目の意味の正本は `docs/adr/README.md` です。ここには要点だけを挙げます。
-
-- ADR は `docs/adr/` だけに置きます。新しい ADR は `docs/adr/TEMPLATE.md` から作り、番号は使い直しません。
-- 冒頭の front matter で、採用の状態（`status`）と実装の確認状況（`implementation_status`）を分けて書きます。`accepted` だけを根拠に実装済みとはみなしません。裏付けのない値は作らず、確かめていなければ `unknown` にします。
-- 古い ADR を読むときは、先に `era`（書いた時点の前提）と `validity`（いまも有効か、実装の方式だけが変わったか、後続の ADR で置き換えられたか）を見ます。本文は書いた時点の記録なので、決めたことと理由は書き換えず、変わったことは front matter、注記、後続の ADR で示します。パスと用語の機械的な直しは、注記なしで本文を直します。
-- ADR を足したり front matter を変えたりしたら、`python tools/adr_catalog.py --write` で索引の表を作り直します。`check` の `tooling` が `--check` で、番号の重複、項目と値、裏付けのパス、リンク、表の古さを確かめます。
-- ファイルの移動やメタデータだけの変更と、判断の内容を変える変更は、別のプルリクエストに分けます。
-
-## スキル
-
-作業の手順をまとめたスキルを `skills/` に置いています。`.claude/skills` と `.agents/skills` は `skills/` へのシンボリックリンクです。作業が当てはまるときは、スキルを読んでから進めます。
-
-- `adr`: 設計判断を ADR に書く、読む、状態を直す、置き換えるとき
-- `pull-request`: ブランチを切ってから main にマージするまで。PR の本文、マージの条件、積み重ねた PR、`release/X.Y` へ cherry-pick するホットフィックスを含む
-- `release`: `release/X.Y` ブランチでの版上げ、リリースノート、下書き、公開、公開後の確認
-- `jp-writing`: 日本語の文章の執筆と推敲。リリースノートは英語だけなので対象外
-- `e2e`: 実機のGUIの受け入れ試験（`tools/native_acceptance.py`）とSERGULATHの実機のE2Eの実行、結果の報告、試験の概要とE2Eのシールドへのつなぎ方
-- `real-machine-check`: 公開のあとのWindowsの実機での確認。インストーラー、配置とレジストリの移行、利用者のデータの引き継ぎ、SERGULATHでの更新のチャンネルの確認、`cua-driver`での画面の確認
-- `ci-triage`: PRとmainのCIの失敗や警告の切り分け。Bencher Reportの警告、Issue #1073でのフレーキーな試験の記録、再実行の単位の選び方
-- `release-notes`: 正式版とベータ版のリリースノートの執筆、推敲、検査。範囲のPR、画面の文言と設定の場所、利用者向けの言い回し、下書きへの反映。ノートは英語だけで書く
-- `docs`: 変更から直す文書を決めて直す手順。生成する仕様の一覧、1つのファイルに載せる英語版と日本語版、日付付きの記録、マニュアルのページと写真
-- `testing`: 試験の層の選び方、揺らがない試験の書き方、流す検査の選び方、変更した部分と節目の変異テストの回し方と報告（#550）
-
-シンボリックリンクを作らない設定の clone（Windows の Git の既定）では、リンクが中身 1 行のファイルになります。そのときは `skills/<名前>/SKILL.md` を直接読みます。スキルとほかの文書が食い違うときは、どちらかを機械的に正しいと決めず、確かめてから同じ PR で直します。
-
-## 既存の重要な境界
-
-詳しい内容は、それぞれの正本にあります。ここには要点だけを挙げます。
-
-- **外部への操作**: 上流 VRCT への連絡、取り込みの打診、PR の作成（draft を含む）は、明示の指示がある場合だけ行います（`publication-and-upstream.md`）。push、PR、Release の公開、Hugging Face へのアップロードは、依頼の範囲に含まれているときに行います。Release は保守担当者が確認してから公開します（`release-candidates.md`）。
-- **配布物とライセンス**: 上流のチャット吹き出し検出モデルを含む OCR の重み、許諾のないモデル、Mia2026 の音声を配布物に入れません。依存や同梱物を変えたら、`NOTICE.md` とライセンス台帳を確認します。ダウンロードできるモデルは、版、サイズ、SHA-256、ライセンスを固定してカタログに載せます。読み上げ、声、OCR のモデルはモデルカタログ（`native/model-catalog`）に載せ、ダウンロード（`native/ops/src/downloads/catalog.rs`）とチャット読み取り（`native/ocr-runtime/src/models.rs`）の両方がそこを読みます。音声認識とローカル翻訳のモデルは `native/ops/data/` のデータに載せます。非商用など制限のあるライセンスのモデルは既定にしません。
-- **互換性**: 内部識別子の `VRCT`、設定の形式、IPC と OSC の契約は、名前を変えるという理由だけで一括置換しません。保存先やアプリ ID などの識別子を変えるときは、移行の処理も用意します（`project-rename.md`）。
-- **ユーザーの操作と同意**: モデルの取得は、ライセンスとサイズを示して同意を得てから行います。UI の変更によって、マイクの有効化、モデルの取得、メッセージの送信、音声経路の変更が勝手に起きないようにします。
-- **音声 AI のランタイム**: 新しい音声 AI モデルは、まず speech.cpp への上流の貢献で入れます。アプリ固有の推論エンジンや独立したランタイムは、既存の基盤で実現できない技術的な理由と、性能・保守・配布のコストでの明確な優位性の両方を確かめ、例外ごとの ADR で承認したときだけ足します。分担は、音声 AI の推論（ASR、TTS、VAD、話者、音声強調）が speech.cpp、OCR とローカル翻訳が ONNX Runtime、音声の入出力と AI でない DSP が Rust と OS の機能、字幕や OSC など固有の制御がアプリです。RVC は管理対象の例外として ONNX Runtime の実装を続け、移行は義務にしません。手順、非機能要件、検証は ADR-012（`docs/adr/adr-012-audio-ai-runtime-consolidation.md`）にあります。
-- **停止と独立した制御**: 停止・ミュート、TTS と RVC の独立したスイッチ、Quick Chat、VR パネル、ホットキーの振る舞いを保ちます（`PRODUCT.md`、`DESIGN.md`）。
-- **UI**: デスクトップと VR の UI は Rust ネイティブ（`cpui`、`segal-cpui`）へ全面移行を進めており、未完成の画面は `main` 上で配布中のアプリから切り離して置きます（ADR-020 D5）。この決定と、CPUI の画面が守るもの（方針、色、役割、名前、保存の振る舞い）は ADR-021 にあります。移行期間中、配布中の Tauri フロントエンドは React 19、vanilla-extract、Jotai、i18next の構成を保ちます。TypeScript と Radix UI への段階移行は ADR-010 の 2 のとおりで、ADR-021 がこのフロントエンドについてそれを保っています。TypeScript の各段の状態は `docs/typescript-migration.md` に、規約は `docs/development.md` にあります。リモートのフォントは入れません。表示する文言は `locales/` に置き、`en.yml` と `ja.yml` は必ず更新します。キーの不足、補間変数の食い違い、UI への直書きは `check` に含まれる文言の検査（`tools/i18n_gate/check.mjs`）が止めます。わざと訳さない文字列には理由を書きます（`docs/development.md` の「UIの文言と翻訳の検査」）。キーボード操作、フォーカスの表示、長い日本語の表示、狭いウィンドウも確認の対象です。配布中の Tauri の UI は Windows の WebView2 と Linux の WebKitGTK の両方で動くことを前提にします。Baseline Widely available の機能はそのまま使い、それより新しい機能は機能検出と代わりの表示を付けたときだけ使います。
-- **並行作業**: 別のセッションと担当を分けているときは、合意した範囲の外のファイルを編集・コミットしません。
-
-## AGENTS.md 自体の更新
-
-- パス、コマンド、参照先の訂正や、既存方針の範囲内での事実の訂正は、関連する作業のついでに更新してかまいません。
-- 新しい禁止事項、保護する対象、事前承認のルールを足すことや、既存のルールを強めることは、まずユーザーに提案するだけにします。
-- 既存の禁止事項や承認の境界を緩める変更も、単なる事実の訂正としては扱いません。
-- 保護したい条件を足すときは、できるだけファイル単位の変更禁止ではなく、守るべき仕様、振る舞い、互換性を具体的に書きます。
-- 一時的な注意や重複した説明は整理してかまいません。ただし、ユーザーと合意した保護の条件は、無断で削除しません。
-- テストの件数、最新のコミット、その時点の未実装の一覧、特定の PC での性能値、採用前の設計案、一度限りの作業の指示は、ここに書きません。

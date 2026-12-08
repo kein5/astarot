@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Check that the bilingual documents carry both versions with the same section structure.
 
-The English version of every document and every piece of agent reference material is the
-authoritative one, and the Japanese version is made from it (AGENTS.md, "English and Japanese").
-A bilingual file takes this form (the docs skill, section 3):
+The English version of every document that people read is the authoritative one, and the
+Japanese version is made from it (AGENTS.md, "English and Japanese"). The documents that only
+agents read (AGENTS.md, the skills and docs/agent-tools.md) are in English only. The skill for
+writing Japanese alone keeps its title and its body in Japanese; its description is in English,
+as every skill's is (decisions of 2026-12-09). A bilingual file takes this form (the docs skill,
+section 3):
 
     # <title>
     [日本語版](#<the anchor of the Japanese title>)
@@ -19,8 +22,8 @@ A bilingual file takes this form (the docs skill, section 3):
 --check reads the root *.md, docs/ and skills/ and reports, for each file:
 
 - a file with no Japanese version (an H1 ending in "（日本語版）"), unless it is listed below
-  as exempt, as English only (the release notes and the changelog), as a skill not yet converted,
-  or as one of the paired README files;
+  as exempt, as English only (the release notes and the changelog), as read by agents only, as
+  written in Japanese, or as one of the paired README files;
 - a Japanese version without the divider (a line "---" after a blank line) before its title,
   an English version that is missing or comes second, and a missing link from the English
   title to the Japanese title;
@@ -31,9 +34,15 @@ A bilingual file takes this form (the docs skill, section 3):
 - links in one language's section that point to a heading of the other language's section in a
   bilingual document (apart from the link to the Japanese version) or to the other language's
   user-guide directory under site/ (unless both language pages are linked together);
-- for a converted skill, a description in its front matter that does not start in Japanese,
-  stays within the 1,024 characters of the Agent Skills format and, when it is not quoted,
-  holds no ": " or " #" (YAML would read them as syntax).
+- for a file read by agents only, a Japanese version that came back (an H1 ending in
+  "（日本語版）") and a heading in Japanese; for the skill written in Japanese, a title that still
+  ends in "（日本語版）" and a body with no Japanese in it;
+- for a skill, a description in its front matter that is missing or empty, holds Japanese (the
+  skill written in Japanese included), goes over the 1,024 characters of the Agent Skills
+  format, opens with a quote that does not close where the value ends or, when it is not quoted,
+  holds ": " or " #" or starts with one of YAML's indicators such as "[" (YAML would read them as
+  syntax). The value is read whole, over the lines it runs over. The front matter is not parsed
+  as YAML, so its other mistakes pass.
 
 What it cannot check: whether the two versions say the same thing. A machine cannot judge that
 two sentences in different languages mean the same, so the check stops at the structure. The
@@ -92,18 +101,32 @@ SECTION_LINK_EXEMPT = {
     "docs/adr/adr-013-secret-store.md": "accepted ADR body kept unedited per ADR policy",
 }
 
-# Skills written in Japanese only while they wait for conversion. A converted skill that is still
-# listed fails the check, so that its line goes in the same pull request. #1367 converted every
-# skill there was on 2026-11-28.
-PENDING_SKILLS: tuple[str, ...] = ()
+# AGENTS.md, the skills and the list of the tools agents use are read by agents only, so they are
+# in English only and carry no Japanese version (decisions of 2026-12-09). The patterns match
+# paths as fnmatch does, so "*" crosses "/" too. A file that matches is not compared with
+# anything: the check only keeps a Japanese version from coming back, and reads a skill's
+# description.
+AGENT_ONLY = {
+    "AGENTS.md": "read by agents only; English only",
+    "skills/*.md": "read by agents only; English only",
+    "docs/agent-tools.md": "read by agents only; English only",
+}
+
+# The skill for writing Japanese keeps its title and its body in Japanese, because that reads more
+# naturally for it. Its description is in English, as every skill's is (the same decisions). An
+# entry here takes precedence over AGENT_ONLY.
+JAPANESE_ONLY = {
+    "skills/jp-writing/SKILL.md": "the skill for writing Japanese",
+}
 
 # Sections that exist only in the Japanese version. Each is left out of the comparison until its
 # English version is written; the check fails once the heading is gone, so that the entry goes too.
 JAPANESE_ONLY_SECTIONS: dict[str, tuple[str, ...]] = {}
 
-# The Agent Skills format's limit for a skill's description, which the English and the Japanese
-# share once a skill carries both.
+# The Agent Skills format's limit for a skill's description.
 DESCRIPTION_LIMIT = 1024
+# The characters that cannot start a YAML scalar written without quotes.
+PLAIN_SCALAR_INDICATORS = frozenset("[]{},#&*!|>%@`")
 
 SCOPE_DIRS = ("docs", "skills")
 SKIPPED_DIRS = {".git", "node_modules", "target", "dist", "build", ".venv"}
@@ -229,28 +252,96 @@ def compare(path: str, english: list[Heading], japanese: list[Heading], offset: 
             return
 
 
+def quoted_scalar(first: str, following: list[str]) -> tuple[str, bool]:
+    """The text of the quoted YAML scalar that `first` opens, and whether it closes where the value ends.
+
+    A quoted scalar may run over the lines that follow it, and YAML folds them into one line. It ends at
+    the next quote of its kind that is not escaped ('' in single quotes, a backslash in double quotes),
+    and only a comment may follow that quote on its line.
+    """
+    quote, parts = first[0], []
+    for line in [first[1:], *(next_line.strip() for next_line in following)]:
+        piece, at = [], 0
+        while at < len(line):
+            if quote == '"' and line[at] == "\\":
+                piece.append(line[at:at + 2])
+                at += 2
+            elif quote == "'" and line[at:at + 2] == "''":
+                piece.append("'")
+                at += 2
+            elif line[at] == quote:
+                rest = line[at + 1:]
+                parts.append("".join(piece))
+                return " ".join(parts), not rest.strip() or re.match(r"\s+#", rest) is not None
+            else:
+                piece.append(line[at])
+                at += 1
+        parts.append("".join(piece))
+    return " ".join(parts), False
+
+
+def continuation(following: list[str]) -> list[str]:
+    """The lines a plain or block YAML scalar runs over after its first: the indented lines, and the
+    blank lines between them, which hold nothing."""
+    lines = takewhile(lambda line: not line.strip() or line.startswith((" ", "\t")), following)
+    return [line.strip() for line in lines if line.strip()]
+
+
+def value_start(first: str, following: list[str]) -> tuple[str, list[str]]:
+    """Where a key's value starts, and the lines after that. A value may start on a line after its
+    key's, further in than the key, and the blank lines before it hold nothing. Its form (quoted, a
+    block or plain) is read from the line it starts on."""
+    if first:
+        return first, following
+    for at, line in enumerate(following):
+        if line.strip():
+            return (line.strip(), following[at + 1:]) if line.startswith((" ", "\t")) else ("", [])
+    return "", []
+
+
 def check_skill_description(path: str, lines: list[str], end: int, errors: list[str]) -> None:
-    """A converted skill's description leads in English and stays within the format's limit."""
+    """A skill's description is in English, whatever language its body is in, and stays within the
+    format's limit. The value is read whole, over all the lines it runs over. The front matter is not
+    parsed as YAML: only the mistakes below are caught."""
     body = lines[1:max(end - 1, 1)]
     for index, line in enumerate(body):
         match = re.match(r"description:\s*(.*)$", line)
         if not match:
             continue
-        text = match.group(1).strip()
-        if text in (">", ">-", "|", "|-"):  # a block scalar: the indented lines that follow
-            text = " ".join(next_line.strip() for next_line in
-                            takewhile(lambda next_line: next_line.startswith((" ", "\t")), body[index + 1:]))
-        elif text[:1] not in ("'", '"') and (": " in text or " #" in text):
-            # In a plain YAML scalar ": " starts a mapping and " #" a comment, so a strict parser
-            # stops there or rejects the front matter.
-            errors.append(f"{path}:{index + 2}: the description holds ': ' or ' #', which YAML reads as "
-                          f"syntax; reword it or quote the whole value")
+        text, rest = value_start(match.group(1).strip(), body[index + 1:])
+        # A block scalar is the indented lines that follow its header, and a comment may follow the header.
+        if re.fullmatch(r"[>|][0-9+-]{0,2}(\s+#.*)?", text):
+            text = " ".join(continuation(rest))
+        elif text[:1] in ("'", '"'):
+            # One that never closes, or closes before the value ends, breaks the front matter, and the
+            # skill does not load.
+            quote = text[0]
+            text, closed = quoted_scalar(text, rest)
+            if not closed:
+                errors.append(f"{path}:{index + 2}: the description opens with {quote} and that quote does not "
+                              f"close at the end of the value, so YAML rejects the front matter")
+        else:
+            # A plain scalar runs over the indented lines that follow it too, and YAML folds them into
+            # one line. In it ": " starts a mapping and " #" a comment, so a strict parser stops there
+            # or rejects the front matter.
+            text = " ".join([text, *continuation(rest)]).strip()
+            if ": " in text or " #" in text:
+                errors.append(f"{path}:{index + 2}: the description holds ': ' or ' #', which YAML reads as "
+                              f"syntax; reword it or quote the whole value")
+            # Nor can a plain scalar start with one of YAML's indicators: "[" opens a list, "`" is
+            # reserved, "- " an entry of a list, and so on.
+            if text[:1] in PLAIN_SCALAR_INDICATORS or re.match(r"[-?:](\s|$)", text):
+                errors.append(f"{path}:{index + 2}: the description starts with {text[0]!r}, which YAML reads as "
+                              f"syntax; reword it or quote the whole value")
         text = text.strip("'\"")
+        if not text:
+            errors.append(f"{path}:{index + 2}: the description is empty")
         if len(text) > DESCRIPTION_LIMIT:
             errors.append(f"{path}:{index + 2}: the description has {len(text)} characters; the limit is "
                           f"{DESCRIPTION_LIMIT}")
-        if not text[:1].isascii():
-            errors.append(f"{path}:{index + 2}: the description starts in Japanese; put the English first")
+        if KANA.search(text):
+            errors.append(f"{path}:{index + 2}: the description holds Japanese; every skill's description "
+                          f"is in English")
         return
     errors.append(f"{path}:1: no description in the front matter")
 
@@ -371,17 +462,10 @@ def check_file(root: Path, path: str, errors: list[str]) -> DocLayout | None:
     start = front_matter_end(lines)
     hs = headings(lines, start)
     title, offset = split_japanese(path, hs)
-    pending = path in PENDING_SKILLS
     if title is None:
-        if not pending:
-            errors.append(f"{path}:1: no Japanese version (a heading '# <title>{JA_SUFFIX}' after the "
-                          f"English version and a '---' line)")
+        errors.append(f"{path}:1: no Japanese version (a heading '# <title>{JA_SUFFIX}' after the "
+                      f"English version and a '---' line)")
         return None
-    if pending:
-        errors.append(f"{path}:1: this skill is bilingual now; remove it from PENDING_SKILLS in "
-                      f"tools/bilingual_docs.py")
-    if path.startswith("skills/"):
-        check_skill_description(path, lines, start, errors)
     if len([h for h in hs if h.level == title.level and h.text == title.text]) > 1:
         errors.append(f"{path}:{title.line}: more than one Japanese title {title.text!r}")
 
@@ -435,6 +519,32 @@ def check_file(root: Path, path: str, errors: list[str]) -> DocLayout | None:
         japanese_title_anchor=ja_title_anchor,
         switcher_end=link_end,
     )
+
+
+def check_single_language(root: Path, path: str, japanese: bool, errors: list[str]) -> None:
+    """A file kept in one language: the other version has not come back, and a skill's
+    description is in English."""
+    lines = (root / path).read_text(encoding="utf-8").splitlines()
+    start = front_matter_end(lines)
+    hs = headings(lines, start)
+    title, _ = split_japanese(path, hs)
+    if japanese:
+        if title is not None:
+            errors.append(f"{path}:{title.line}: this file's title and body are in Japanese (JAPANESE_ONLY "
+                          f"in tools/bilingual_docs.py); drop '{JA_SUFFIX}' from its title")
+        if not KANA.search("\n".join(lines[start:])):
+            errors.append(f"{path}:1: listed in JAPANESE_ONLY in tools/bilingual_docs.py but contains no "
+                          f"Japanese text")
+    else:
+        if title is not None:
+            errors.append(f"{path}:{title.line}: this file is in English only (AGENT_ONLY in "
+                          f"tools/bilingual_docs.py); remove its Japanese version")
+        for heading in hs:
+            if heading is not title and KANA.search(heading.text):
+                errors.append(f"{path}:{heading.line}: an English-only file has a heading in Japanese: "
+                              f"{heading.text!r}")
+    if PurePosixPath(path).name == "SKILL.md":
+        check_skill_description(path, lines, start, errors)
 
 
 def check_pair(root: Path, english_path: str, japanese_path: str, errors: list[str]) -> list[DocLayout]:
@@ -551,25 +661,33 @@ def english_only(path: str) -> bool:
     return any(fnmatch.fnmatchcase(path, pattern) for pattern in ENGLISH_ONLY)
 
 
+def agent_only(path: str) -> bool:
+    return path not in JAPANESE_ONLY and any(fnmatch.fnmatchcase(path, pattern) for pattern in AGENT_ONLY)
+
+
 def check(root: Path) -> list[str]:
     errors: list[str] = []
     files = markdown_files(root)
     present = set(files)
     listed = {**{path: "EXEMPT" for path in EXEMPT}, **{path: "SHIFTED" for path in SHIFTED},
               **{path: "SECTION_LINK_EXEMPT" for path in SECTION_LINK_EXEMPT},
-              **{path: "PENDING_SKILLS" for path in PENDING_SKILLS},
+              **{path: "JAPANESE_ONLY" for path in JAPANESE_ONLY},
               **{path: "JAPANESE_ONLY_SECTIONS" for path in JAPANESE_ONLY_SECTIONS},
               **{path: "PAIRS" for path in (*PAIRS, *PAIRS.values())}}
     for path, table in sorted(listed.items()):
         if path not in present:
             errors.append(f"{path}: listed in {table} in tools/bilingual_docs.py but not found")
-    for pattern in sorted(ENGLISH_ONLY):
-        if not any(fnmatch.fnmatchcase(path, pattern) for path in files):
-            errors.append(f"{pattern}: listed in ENGLISH_ONLY in tools/bilingual_docs.py but matches no file")
+    for table, patterns in (("ENGLISH_ONLY", ENGLISH_ONLY), ("AGENT_ONLY", AGENT_ONLY)):
+        for pattern in sorted(patterns):
+            if not any(fnmatch.fnmatchcase(path, pattern) for path in files):
+                errors.append(f"{pattern}: listed in {table} in tools/bilingual_docs.py but matches no file")
     paired = set(PAIRS.values())
     layouts: dict[str, DocLayout] = {}
     for path in files:
         if path in EXEMPT or path in paired or english_only(path):
+            continue
+        if path in JAPANESE_ONLY or agent_only(path):
+            check_single_language(root, path, path in JAPANESE_ONLY, errors)
             continue
         if path in PAIRS:
             for item in check_pair(root, path, PAIRS[path], errors):
@@ -588,7 +706,8 @@ def check(root: Path) -> list[str]:
 def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", required=True,
-                        help="exit 1 when a bilingual document lacks a version or its headings differ")
+                        help="exit 1 when a bilingual document lacks a version or its headings differ, "
+                             "or a single-language file carries the other language")
     parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")

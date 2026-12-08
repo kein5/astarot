@@ -43,7 +43,7 @@ The document-specific rules in force today:
 | [`DESIGN.md`](../../DESIGN.md), "The user guide (site/)" | Layout of the user guide |
 | [Spec update rules](../spec/README.md#update-rules) | How files in `docs/spec/` are split and written |
 | `CONTRIBUTING.md` and the i18n quality gate (#515) | UI string keys, matching English and Japanese, placeholder checks |
-| `AGENTS.md`, "検証と完了の報告" | What a report has to contain |
+| `AGENTS.md`, "Verification and completion reports" | What a report has to contain |
 
 When you find a conflict between this file and a document-specific rule, add the exception to this file.
 
@@ -277,7 +277,7 @@ Layout follows `DESIGN.md`, "The user guide (site/)". The text follows this sect
 
 ## Agent reports
 
-`AGENTS.md`, "検証と完了の報告", decides what a report contains. This section decides how to write it.
+`AGENTS.md`, "Verification and completion reports", decides what a report contains. This section decides how to write it.
 
 - Put the outcome in the first sentence or two: done, blocked, or waiting for a decision.
 - Keep what you verified apart from what you infer. Write "not verified" and the reason instead of "this should work".
@@ -352,7 +352,7 @@ When you finish, revise with humanizer, then check these points. The writing gat
 | [`DESIGN.md`](../../DESIGN.md)の「The user guide (site/)」 | 利用者向けガイドの組み方 |
 | [機能仕様書の更新の決まり](../spec/README.md#更新の決まり) | `docs/spec/`の文書の分け方と書き方 |
 | `CONTRIBUTING.md`とi18nの品質ゲート（#515） | 画面の文言のキー、英語と日本語の対応、補間変数の検査 |
-| `AGENTS.md`の「検証と完了の報告」 | 報告に書かなければならないこと |
+| `AGENTS.md`の「Verification and completion reports」 | 報告に書かなければならないこと |
 
 この文書と個別のルールの食い違いに気づいたら、その例外をこの文書に書き足します。
 
@@ -586,7 +586,7 @@ ASTAROTや変更を説明するときに、情報を伝えず褒めるだけの�
 
 ## エージェントの報告文
 
-報告に書く項目は`AGENTS.md`の「検証と完了の報告」が決めます。この章はその書き方を決めます。
+報告に書く項目は`AGENTS.md`の「Verification and completion reports」が決めます。この章はその書き方を決めます。
 
 - 結果を最初の1〜2文に書きます。終わったのか、止まっているのか、判断を待っているのかを書きます。
 - 確かめたことと推測を分けて書きます。「this should work」で済ませず、「not verified」と書いて理由を添えます。

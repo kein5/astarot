@@ -51,10 +51,15 @@ impl App for Host {
                     }
                 }
                 PageId::Vr => {
+                    self.vrchat.left(config, Some(&link));
                     self.captions.poll(&link, Instant::now());
                     self.captions.show(ui, &theme, page, config, Some(&link));
                 }
-                _ => page.pending(ui),
+                _ => {
+                    // As the settings window does for a page that is no longer shown.
+                    self.vrchat.left(config, Some(&link));
+                    page.pending(ui);
+                }
             });
         });
         self.frame = frame;
@@ -234,6 +239,17 @@ fn the_vrchat_page_is_used_with_the_keyboard_and_saves_what_is_typed() {
     stage.type_text("]\\n");
     stage.click(Role::Switch, only);
     stage.frames_until("the core saves the format", |stage| stage.app.config().read(keys::SEND_MESSAGE_FORMAT_PARTS).message.suffix == "]\n");
+
+    // Another page chosen while a text is typed and not saved: it is saved as the page goes.
+    stage.frames_until("the fields take a press again", |stage| !stage.node(Role::TextInput, before).is_disabled());
+    stage.click(Role::TextInput, before);
+    stage.type_text("<");
+    assert_eq!(stage.app.config().read(keys::SEND_MESSAGE_FORMAT_PARTS).message.prefix, "[");
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames_until("the core saves what was typed", |stage| stage.app.config().read(keys::SEND_MESSAGE_FORMAT_PARTS).message.prefix == "[<");
+    // Back on the page, its fold is open as it was left.
+    stage.app.frame.open_page(PageId::Vrchat);
+    stage.frames(3);
 
     // The order is saved at once, and so is the reset.
     stage.frames_until("the editor takes a press again", |stage| !stage.node(Role::Button, "Swap the order (now Original first)").is_disabled());
