@@ -150,7 +150,13 @@ mod tests {
         assert_eq!(chrome.0.load(std::sync::atomic::Ordering::SeqCst), 1);
 
         // The rest of the menu is the application's.
-        for action in [TrayAction::OpenSettings, TrayAction::StopSpeech, TrayAction::ToggleMute, TrayAction::Quit] {
+        for action in [
+            TrayAction::OpenSettings,
+            TrayAction::OpenControlPanel,
+            TrayAction::StopSpeech,
+            TrayAction::ToggleMute,
+            TrayAction::Quit,
+        ] {
             assert_eq!(platform.tray_action(action), TrayOutcome::ForApp(action));
         }
         assert_eq!(chrome.0.load(std::sync::atomic::Ordering::SeqCst), 1, "only Open shows the window");
