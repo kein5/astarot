@@ -16,6 +16,7 @@ use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
 use astarot_i18n::keys::cpui::settings as text;
 use astarot_i18n::keys::model_downloads as model_text;
+use astarot_i18n::keys::vc_runtime as runtime_text;
 use astarot_i18n::keys::{app_update, common_error, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{
@@ -2733,8 +2734,15 @@ impl SettingsApp {
                         ui.request_repaint_after(wait.max(Duration::from_millis(16)));
                     }
                     self.downloads.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now);
-                    // The runtimes the features run on, under the models. The same rule holds:
-                    // the list only reads, and a setup starts from its review alone.
+                });
+            });
+            // The runtimes the features run on, in a section of their own under the models, so
+            // that the search leads to them and not to the top of the models. The same rule
+            // holds: the list only reads, and a setup starts from its review alone.
+            page.section(ui, sections::RUNTIME_SETUP, |ui, _| {
+                setting_group(ui, theme, &tr!(runtime_text::WARNING_TITLE).to_string(), |ui| {
+                    let now = Instant::now();
+                    let link = self.core_link.clone();
                     if let Some(link) = &link
                         && let Some(wait) = self.runtimes.poll(link, now)
                     {

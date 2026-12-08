@@ -120,7 +120,14 @@ impl Fetch {
             self.state_asked = Some(now);
             self.state_read.send(link, &endpoint::get_data(state), None);
         }
-        busy.then(|| self.state_asked.map_or(Duration::ZERO, |asked| (asked + POLL_EVERY).saturating_duration_since(now)))
+        // A read on its way is not sent again: its answer wakes the screen, so until then no
+        // frame is asked for sooner than the next read would be.
+        let wait = if self.state_read.is_pending() && due {
+            POLL_EVERY
+        } else {
+            self.state_asked.map_or(Duration::ZERO, |asked| (asked + POLL_EVERY).saturating_duration_since(now))
+        };
+        busy.then_some(wait)
     }
 
     /// Sends a start or a stop (`/run/<name>`).

@@ -251,6 +251,10 @@ fn showing_the_runtimes_reads_the_catalog_and_starts_no_setup() {
     assert!(runtimes.runtimes().iter().all(|runtime| runtime.download_bytes > 0 && runtime.disk_bytes > 0), "every runtime names its sizes");
     assert!(runtimes.runtimes().iter().all(|runtime| !runtime.destination.is_empty()), "every runtime names where it is saved");
     assert!(runtimes.runtimes().iter().all(|runtime| runtimes.job(&runtime.id).is_none()), "nothing runs");
+    // The search finds each runtime by the name its row shows.
+    for runtime in runtimes.runtimes() {
+        assert!(astarot_ui::settings_frame::search::RUNTIME_NAMES.contains(&runtime.name.as_str()), "the search does not know {:?}", runtime.name);
+    }
     // A review without the consent sends nothing either.
     let id = runtimes.runtimes()[0].id.clone();
     runtimes.review_for_test(&id, None, false);
