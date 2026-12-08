@@ -72,6 +72,8 @@ const UI_SCALING_SLIDER_MIN: u32 = UI_SCALING_MIN as u32;
 const UI_SCALING_SLIDER_MAX: u32 = UI_SCALING_MAX as u32;
 /// How far one step of the UI size slider goes, in percent (`step: 10` in `src-ui/logics/ui_configs.ts`).
 const UI_SCALING_STEP: u32 = 10;
+/// The UI size the app starts with, and the one "back to 100%" gives.
+const UI_SCALING_DEFAULT: u32 = 100;
 
 /// Thread-safe wake bridge for `Config::set_save_callbacks` and
 /// `Config::set_unreadable_backup_callback` (callbacks only wake the UI; authoritative persistence
@@ -167,6 +169,9 @@ pub struct SettingsApp {
     font_options: Vec<(String, String)>,
     ui_scaling: u32,
     persisted_ui_scaling: u32,
+    /// Whether the pointer holds the UI size slider. The size chosen while it does is saved and
+    /// applied once the slider is let go, so the screen does not change size under the pointer.
+    ui_scaling_held: bool,
     foreground: bool,
     auto_clear_message_box: bool,
     show_resend_button: bool,
@@ -311,6 +316,7 @@ impl SettingsApp {
             font_options: Vec::new(),
             ui_scaling: 100,
             persisted_ui_scaling: 100,
+            ui_scaling_held: false,
             foreground: false,
             auto_clear_message_box: true,
             show_resend_button: false,
@@ -1349,7 +1355,11 @@ impl App for SettingsApp {
         self.commit_compute_device();
         self.commit_compute_type();
         self.commit_font_family();
-        self.commit_ui_scaling(ui);
+        // A slider saves when it is let go (DESIGN.md): a step by the keyboard or by assistive
+        // technology holds nothing, and is saved at once.
+        if !self.ui_scaling_held {
+            self.commit_ui_scaling(ui);
+        }
 
         if foreground_changed {
             match self.config.write(keys::ENABLE_FOREGROUND, self.foreground) {
@@ -1993,10 +2003,22 @@ impl SettingsApp {
                             // change: draw again at once, so that they follow the number.
                             ui.request_repaint();
                         }
-                        focused = slider_resp.focused();
-                        ui.text(scaling_display)
+                        self.ui_scaling_held = slider_resp.pressed();
+                        // While the slider is held, the size it will give when let go.
+                        let held_display = self.ui_scaling_held.then(|| format!("{}%", self.ui_scaling));
+                        ui.text(held_display.as_deref().unwrap_or(scaling_display))
                             .text_align(Align::End)
                             .text_color(theme.palette.secondary_text);
+                        // The way back from a size too small or too large to work with.
+                        let reset_resp = ui
+                            .button(tr!(text::display::SCALING_RESET))
+                            .small()
+                            .disabled(self.ui_scaling == UI_SCALING_DEFAULT)
+                            .response();
+                        if reset_resp.clicked() {
+                            self.ui_scaling = UI_SCALING_DEFAULT;
+                        }
+                        focused = slider_resp.focused() || reset_resp.focused();
                     });
                 focused
             });
