@@ -11,6 +11,7 @@ pub mod hotkey_state;
 pub mod realtime;
 pub mod settings;
 pub mod settings_frame;
+pub mod telemetry;
 
 pub use core_link::{CoreError, CoreLink, Reply, RequestId, RequestSlot, Watch};
 pub use dialogs::DialogPump;

@@ -13,6 +13,7 @@ use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, key
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
+use astarot_i18n::keys::config_page::advanced_settings as telemetry_text;
 use astarot_i18n::keys::cpui::settings as text;
 use astarot_i18n::keys::{app_update, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
@@ -34,6 +35,7 @@ use crate::core_link::CoreLink;
 use crate::hotkey_state::VisibilityPress;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
+use crate::telemetry::Telemetry;
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
 const EXTRA_SENSITIVE_KEYS: &[&str] = &[
@@ -214,6 +216,9 @@ pub struct SettingsApp {
 
     /// The menu of pages, the search and the page open now. It knows nothing of this window.
     frame: SettingsFrame,
+
+    /// The one-time notice about usage data, and the setting that changes the choice.
+    telemetry: Telemetry,
 }
 
 /// What the core lists and names as the chosen microphone when there is none (`NO_DEVICE` in
@@ -353,6 +358,7 @@ impl SettingsApp {
                 frame.set_absent_sections(&[sections::VOICE_ROUTE]);
                 frame
             },
+            telemetry: Telemetry::new(),
         };
         app.sync_from_config();
         app.startup_font_family = app.persisted_font_family.clone();
@@ -1540,6 +1546,13 @@ impl App for SettingsApp {
             self.request_close(ui);
         }
 
+        // The one-time notice about usage data: asked of the core once it is ready, and shown
+        // over the settings while an answer is pending. Nothing is sent before the answer.
+        if let Some(link) = self.core_link.clone() {
+            self.telemetry.poll(&link);
+            self.telemetry.show_notice(ui, &theme, Some(&link));
+        }
+
         // After everything that may have asked for a picker in this frame.
         self.dialog_pump.pump(ui, self.platform.dialogs.as_ref());
 
@@ -2130,6 +2143,18 @@ impl SettingsApp {
         } else if self.ui_scaling_held {
             self.ui_scaling_held = false;
             ui.request_repaint();
+        }
+
+        // Usage data, on the advanced page: the switch, and what gets sent.
+        if page.id() == PageId::AdvancedSettings {
+            page.section(ui, sections::TELEMETRY, |ui, _| {
+                setting_group(ui, theme, &tr!(telemetry_text::SECTION_LABEL_TELEMETRY).to_string(), |ui| {
+                    let link = self.core_link.clone();
+                    let label: &str = &tr!(telemetry_text::telemetry::LABEL).to_string();
+                    let desc: &str = &tr!(telemetry_text::telemetry::LEAD).to_string();
+                    setting_row_with_focus(ui, theme, label, Some(desc), |ui| self.telemetry.show_setting(ui, theme, link.as_deref()));
+                });
+            });
         }
 
         // A page this screen has nothing for yet says so.
