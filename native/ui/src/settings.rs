@@ -348,7 +348,11 @@ impl SettingsApp {
             realtime_tts: false,
             realtime_caption_overlay: false,
             core_link: None,
-            frame: SettingsFrame::new(),
+            frame: {
+                let mut frame = SettingsFrame::new();
+                frame.set_absent_sections(&[sections::VOICE_ROUTE]);
+                frame
+            },
         };
         app.sync_from_config();
         app.startup_font_family = app.persisted_font_family.clone();
@@ -477,6 +481,7 @@ impl SettingsApp {
         self.sync_realtime_fields(&snap);
         self.core_link = Some(Arc::clone(realtime.link()));
         self.realtime = Some(realtime);
+        self.frame.set_absent_sections(&[]);
         self
     }
 
@@ -1194,6 +1199,13 @@ impl App for SettingsApp {
         let mut frame = std::mem::take(&mut self.frame);
         let frame_config = Arc::clone(&self.config);
         let frame_core = self.core_link.clone();
+        // While the microphone can be stopped, keep its page in the menu regardless of the uses
+        // picked so the Stop button remains reachable.
+        let kept_pages: &[PageId] = if realtime_snap.as_ref().is_some_and(stop_is_offered) {
+            &[PageId::Transcription]
+        } else {
+            &[]
+        };
         let frame_cx = FrameContext {
             theme: &theme,
             config: &frame_config,
@@ -1201,6 +1213,7 @@ impl App for SettingsApp {
             width: win_w,
             in_scroll: use_unified_scroll,
             absent_sections: if realtime_snap.is_some() { &[] } else { &[sections::VOICE_ROUTE] },
+            kept_pages,
         };
 
         let mut content = |ui: &mut Ui<'_>| {

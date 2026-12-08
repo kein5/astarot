@@ -777,16 +777,18 @@ fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
     let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.0, &font_set).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     assert!(ctx.frame(&mut target, &mut app).drawn);
-    open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
-
-    let nodes = ctx.accessibility().nodes;
-    let said = |needle: &str| {
-        nodes.iter().any(|(_, n)| {
+    let said = |ctx: &mut Context, needle: &str| {
+        ctx.accessibility().nodes.iter().any(|(_, n)| {
             [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains(needle))
         })
     };
-    assert!(said("UIサイズ"), "the display group is drawn");
-    assert!(!said("読み上げの音量"));
+    open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
+    assert!(said(&mut ctx, "UIサイズ"), "the display group is drawn");
+    assert!(!said(&mut ctx, "読み上げの音量"));
+    for page in [PageId::Translation, PageId::Transcription] {
+        open_page(&mut ctx, &mut target, &mut app, page);
+        assert!(!said(&mut ctx, "読み上げの音量"), "{page:?}");
+    }
     assert_eq!(config.read(keys::TTS_OUTPUT_VOLUME), 200);
 }
 

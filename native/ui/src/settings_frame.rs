@@ -124,9 +124,12 @@ pub struct FrameContext<'a> {
     /// page as one: a window too low for them to scroll on their own. The frame then takes the
     /// height of what it shows and the icon rail does not widen.
     pub in_scroll: bool,
-    /// The sections of [`sections`] the host does not draw now. The search leaves their
-    /// settings out.
+    /// The sections of [`sections`] the host does not draw now. The search and
+    /// [`SettingsFrame::open_setting`] leave their settings out.
     pub absent_sections: &'a [&'static str],
+    /// Pages the host keeps in the menu regardless of the uses picked, such as the speech
+    /// recognition page while the microphone can be stopped.
+    pub kept_pages: &'a [PageId],
 }
 
 /// Where the parts of the frame were laid out in the last frame, for layout tests.
@@ -168,6 +171,8 @@ pub struct SettingsFrame {
     selected: Option<usize>,
     search_was_focused: bool,
     results_rect: Rect,
+    results_pointer: Option<(f32, f32)>,
+    results_hovered: Option<usize>,
     usage_open: bool,
     more_pages: bool,
     /// The pages whose "More settings" fold is open.
@@ -175,6 +180,10 @@ pub struct SettingsFrame {
     /// The other folds that are open, by their page and their key.
     folds_open: HashSet<(PageId, &'static str)>,
     reveal: Option<Reveal>,
+    /// Sections the host does not draw now, kept in sync with [`FrameContext::absent_sections`].
+    absent_sections: Vec<&'static str>,
+    /// The page drawn in the previous frame, so switching pages starts with every core slice.
+    shown_page: Option<PageId>,
     /// The page changed: its scroll area starts from the top.
     to_top: bool,
     rail_hovered: bool,
@@ -216,13 +225,24 @@ impl SettingsFrame {
         self.focus_open_row = true;
     }
 
+    /// Records which sections of [`sections`] the host does not draw now, so
+    /// [`Self::open_setting`] can reject them even before the first [`Self::show`].
+    pub fn set_absent_sections(&mut self, sections: &[&'static str]) {
+        self.absent_sections.clear();
+        self.absent_sections.extend_from_slice(sections);
+    }
+
     /// Opens the page of a setting on that setting, as a search result does: the folds around it
     /// open, its section comes into view and is marked for a moment, and the keyboard moves
-    /// there. Returns `false` for an id that is no setting of [`SETTINGS`].
+    /// there. Returns `false` for an id that is no setting of [`SETTINGS`] or whose section the
+    /// host does not draw now.
     pub fn open_setting(&mut self, id: &str) -> bool {
         let Some(entry) = SettingEntry::find(id) else {
             return false;
         };
+        if self.absent_sections.contains(&entry.section) {
+            return false;
+        }
         self.reveal_entry(entry);
         true
     }
@@ -277,11 +297,28 @@ impl SettingsFrame {
         content: &mut dyn FnMut(&mut Ui<'_>, &mut PageUi<'_>),
     ) {
         let theme = cx.theme;
-        let usage = Usage::read(cx.config);
+        self.set_absent_sections(cx.absent_sections);
+        let mut usage = Usage::read(cx.config);
+        for page in cx.kept_pages {
+            if !usage.surfaced.contains(page) {
+                usage.surfaced.push(*page);
+            }
+        }
         // A page that went away with its experimental feature gives way to the page with the
         // feature's switch.
         if !usage.has_page(self.page) {
             self.open_page(PageId::ExperimentalFeatures);
+        }
+        if self.reveal.is_some_and(|reveal| {
+            cx.absent_sections.contains(&reveal.entry.section) || !usage.has_page(reveal.entry.page)
+        }) {
+            self.reveal = None;
+        }
+        // Switching to a page starts a fresh watch so the page reads every slice it shows even if
+        // a change happened while another page was open.
+        if self.shown_page != Some(self.page) {
+            self.shown_page = Some(self.page);
+            self.watch = Watch::new();
         }
         let changed = cx.core.map_or(Changed::NOTHING, |link| self.watch.poll(link));
         self.expire_reveal(ui);
@@ -296,18 +333,21 @@ impl SettingsFrame {
         let gap = theme.spacing.small;
         let mut layout = FrameLayout { narrow, compact, ..FrameLayout::default() };
         let mut results = None;
+        // When the icon rail cannot widen (narrow + short window), the uses lists open in the
+        // page column instead of the narrow rail.
+        let usage_in_page = compact && !floats;
 
         let outer = if cx.in_scroll { ui.column().w_fill() } else { ui.column().fill() };
         outer.gap(gap).children(|ui| {
             if narrow {
                 (layout.search, results) = self.search_field(ui, cx);
-                let row = if cx.in_scroll { ui.row().w_fill() } else { ui.row().fill() };
+                let row = if cx.in_scroll { ui.row().w_fill().items_start() } else { ui.row().fill() };
                 row.gap(gap).children(|ui| {
                     layout.menu = self.menu(ui, cx, &usage, compact, floats);
-                    layout.page = self.page_area(ui, cx, &usage, changed, content);
+                    layout.page = self.page_area(ui, cx, &usage, changed, usage_in_page, content);
                 });
             } else {
-                let row = if cx.in_scroll { ui.row().w_fill() } else { ui.row().fill() };
+                let row = if cx.in_scroll { ui.row().w_fill().items_start() } else { ui.row().fill() };
                 row.gap(gap).children(|ui| {
                     let side = ui.column().w(sidebar_width(theme)).gap(gap);
                     let side = if cx.in_scroll { side } else { side.h_fill() };
@@ -315,14 +355,18 @@ impl SettingsFrame {
                         (layout.search, results) = self.search_field(ui, cx);
                         layout.menu = self.menu(ui, cx, &usage, false, false);
                     });
-                    layout.page = self.page_area(ui, cx, &usage, changed, content);
+                    layout.page = self.page_area(ui, cx, &usage, changed, false, content);
                 });
             }
         });
         // The results are declared last, so they lie over the menu and the page.
         match results {
             Some(results) => self.search_results(ui, cx, layout.search, &results),
-            None => self.results_rect = Rect::default(),
+            None => {
+                self.results_rect = Rect::default();
+                self.results_hovered = None;
+                self.results_pointer = ui.pointer();
+            }
         }
         self.layout = layout;
     }
@@ -452,13 +496,29 @@ impl SettingsFrame {
                         }
                     });
                 });
+                // Announce the active result to assistive technology while keyboard focus stays
+                // in the search field (CPUI's public API does not expose aria-selected).
+                if let Some(entry) = selected.and_then(|at| results.get(at)) {
+                    let active = entry.label.to_string();
+                    ui.canvas(Sizing::FILL, 0.0).aria_role(Role::Status).aria_label(&active).paint(|_| {});
+                }
             });
         self.results_rect = panel.rect();
-        if let Some(index) = hovered.filter(|_| ui.pointer().is_some()) {
-            if self.selected != Some(index) {
-                self.selected = Some(index);
-                ui.request_repaint();
+        // Update selection on hover only when the pointer moves onto a different row, so a
+        // stationary pointer does not pull keyboard Down/Up selection back.
+        let pointer = ui.pointer();
+        let pointer_moved = pointer.is_some() && pointer != self.results_pointer;
+        self.results_pointer = pointer;
+        if pointer_moved && hovered != self.results_hovered {
+            if let Some(index) = hovered {
+                if self.selected != Some(index) {
+                    self.selected = Some(index);
+                    ui.request_repaint();
+                }
             }
+            self.results_hovered = hovered;
+        } else if hovered.is_none() {
+            self.results_hovered = None;
         }
         if let Some(entry) = picked {
             self.reveal_entry(entry);
@@ -482,7 +542,7 @@ impl SettingsFrame {
                 let rail = if compact { rail } else { rail.shadow(16.0, 4.0, theme.palette.shadow) };
                 rail.children(|ui| {
                     ui.scroll().fill().p(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
-                        focused = self.menu_items(ui, cx, usage, compact);
+                        focused = self.menu_items(ui, cx, usage, compact, floats);
                     });
                 });
             } else {
@@ -492,12 +552,12 @@ impl SettingsFrame {
             Rect::new(place.x, place.y, width, place.h)
         } else if cx.in_scroll {
             let rail = ui.column().w(width).bg(theme.palette.rail).p(theme.spacing.small).gap(theme.spacing.small);
-            let (_, response) = rail.children_with_response(|ui| focused = self.menu_items(ui, cx, usage, compact));
+            let (_, response) = rail.children_with_response(|ui| focused = self.menu_items(ui, cx, usage, compact, floats));
             response.rect()
         } else {
             let (_, response) = ui.column().w_fill().h_fill().bg(theme.palette.rail).children_with_response(|ui| {
                 ui.scroll().fill().p(theme.spacing.small).gap(theme.spacing.small).children(|ui| {
-                    focused = self.menu_items(ui, cx, usage, compact);
+                    focused = self.menu_items(ui, cx, usage, compact, floats);
                 });
             });
             response.rect()
@@ -517,11 +577,11 @@ impl SettingsFrame {
     }
 
     /// The content of the menu. Returns whether one of its controls has the keyboard.
-    fn menu_items(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, usage: &Usage, compact: bool) -> bool {
+    fn menu_items(&mut self, ui: &mut Ui<'_>, cx: &FrameContext<'_>, usage: &Usage, compact: bool, floats: bool) -> bool {
         let theme = cx.theme;
         // Every control of the menu that takes the keyboard, in the order Tab goes through them.
         let mut stops: Vec<Response> = Vec::new();
-        self.usage_selector(ui, cx, usage, compact, &mut stops);
+        self.usage_selector(ui, cx, usage, compact, floats, &mut stops);
         let shown = usage.menu_pages(self.page, self.more_pages);
         let tucked = usage.tucked_count(self.page);
         let open = self.page;
@@ -619,6 +679,7 @@ impl SettingsFrame {
         cx: &FrameContext<'_>,
         usage: &Usage,
         compact: bool,
+        floats: bool,
         stops: &mut Vec<Response>,
     ) {
         let theme = cx.theme;
@@ -633,15 +694,19 @@ impl SettingsFrame {
         };
         let name = tr!(usage_presets::BUTTON_LABEL, names = &summary).to_string();
         if compact {
-            // The icon rail has no room for the words and closes the lists.
-            self.usage_open = false;
+            // A floating icon rail closes its inline lists once collapsed back to icons.
+            // When the rail cannot widen (`!floats`, narrow + short window), keep `usage_open`
+            // so the lists can be shown in the page column.
+            if floats {
+                self.usage_open = false;
+            }
         } else {
             ui.text(tr!(usage_presets::TITLE))
                 .text_size(theme.typography.description)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.palette.secondary_text);
         }
-        let open = self.usage_open && usage.purposes.is_some();
+        let open = !compact && self.usage_open && usage.purposes.is_some();
         // A row of the rail, which names the uses picked on one line and keeps to the rail's
         // width; what the uses do is its tooltip.
         let entry = SidebarEntry { label: &summary, name: &name, icon: Some(IconName::Filter), compact };
@@ -652,7 +717,22 @@ impl SettingsFrame {
             self.usage_open = !self.usage_open;
             ui.request_repaint();
         }
-        let Some(picked) = usage.picked().filter(|_| open) else {
+        if open {
+            self.usage_lists(ui, cx, usage, Some(stops));
+        }
+    }
+
+    /// The two lists of the uses (where the app is used and what for), drawn either inside the
+    /// wide rail or in the page column when the rail cannot widen.
+    fn usage_lists(
+        &mut self,
+        ui: &mut Ui<'_>,
+        cx: &FrameContext<'_>,
+        usage: &Usage,
+        mut stops: Option<&mut Vec<Response>>,
+    ) {
+        let theme = cx.theme;
+        let Some(picked) = usage.picked() else {
             return;
         };
 
@@ -666,7 +746,10 @@ impl SettingsFrame {
                 // The words stand beside the button, where they wrap inside the rail.
                 ui.row().w_fill().gap(theme.spacing.small).items_start().children(|ui| {
                     let button = ui.radio(&mut environment, choice, "").aria_label(&words);
-                    stops.push(button.tooltip(choice.description()).response());
+                    let resp = button.tooltip(choice.description()).response();
+                    if let Some(stops) = stops.as_deref_mut() {
+                        stops.push(resp);
+                    }
                     ui.text(&words).w_fill();
                 });
             }
@@ -693,7 +776,9 @@ impl SettingsFrame {
                         .tooltip(purpose.description())
                         .disabled(last)
                         .response();
-                    stops.push(response);
+                    if let Some(stops) = stops.as_deref_mut() {
+                        stops.push(response);
+                    }
                     if response.changed() {
                         toggled = Some(purpose);
                     }
@@ -717,12 +802,30 @@ impl SettingsFrame {
         cx: &FrameContext<'_>,
         usage: &Usage,
         changed: Changed,
+        usage_in_page: bool,
         content: &mut dyn FnMut(&mut Ui<'_>, &mut PageUi<'_>),
     ) -> Rect {
         let theme = cx.theme;
         let page = self.page;
         let to_top = std::mem::take(&mut self.to_top);
+        let show_usage_panel = usage_in_page && self.usage_open && usage.purposes.is_some();
         let mut body = |ui: &mut Ui<'_>| {
+            if show_usage_panel {
+                ui.column()
+                    .w_fill()
+                    .p(theme.spacing.small)
+                    .gap(theme.spacing.small)
+                    .bg(theme.palette.surface)
+                    .border(1.0, theme.palette.border)
+                    .rounded(theme.radii.group)
+                    .children(|ui| {
+                        ui.text(tr!(usage_presets::TITLE))
+                            .text_size(theme.typography.description)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.palette.secondary_text);
+                        self.usage_lists(ui, cx, usage, None);
+                    });
+            }
             // The page's own name, the bracket included, which assistive technology reads as
             // the heading.
             let heading = ui
@@ -751,6 +854,11 @@ impl SettingsFrame {
                 };
                 content(ui, &mut page_ui);
             });
+            // If the page did not draw the target section (e.g. an absent or unimplemented
+            // section), drop the reveal so it does not stay stuck.
+            if self.reveal.is_some_and(|reveal| reveal.entry.page == page && reveal.focus) {
+                self.reveal = None;
+            }
         };
         if cx.in_scroll {
             let (_, response) = ui.column().w_fill().gap(theme.spacing.small).children_with_response(&mut body);
@@ -797,7 +905,8 @@ impl<'f> PageUi<'f> {
     }
 
     /// The slices of the core's state that changed since the frame before; every slice the first
-    /// time. Nothing without a link.
+    /// time a page is shown, including after switching back to it from another page. Nothing
+    /// without a link.
     pub fn changed(&self) -> Changed {
         self.changed
     }

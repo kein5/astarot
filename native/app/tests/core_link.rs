@@ -912,7 +912,15 @@ impl App for FramedPage {
         let link = Arc::clone(&self.link);
         let config = Arc::clone(link.backend().core().config());
         let (width, _) = ui.window_size();
-        let cx = FrameContext { theme: &theme, config: &config, core: Some(&link), width, in_scroll: false, absent_sections: &[] };
+        let cx = FrameContext {
+            theme: &theme,
+            config: &config,
+            core: Some(&link),
+            width,
+            in_scroll: false,
+            absent_sections: &[],
+            kept_pages: &[],
+        };
         let mut frame = std::mem::take(&mut self.frame);
         ui.column().fill().children(|ui| {
             frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
@@ -931,10 +939,9 @@ impl App for FramedPage {
 #[test]
 fn the_settings_frame_gives_its_pages_the_link_and_asks_nothing_of_the_core() {
     let _language = astarot_i18n::testing::use_language("en");
-    let run = Run::start(json!({ "UI_SCALING": 120 }));
+    let run = Run::start(json!({ "UI_SCALING": 120, "CHECK_SOFTWARE_UPDATES": false }));
     run.ready();
-    let requests = |run: &Run| run.lines.lock().unwrap().iter().filter(|line| line.get("request_id").is_some()).count();
-    assert_eq!(requests(&run), 0);
+    assert!(run.received().is_empty(), "start-up sent no requests: {:?}", run.received());
 
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut app = FramedPage { frame: SettingsFrame::new(), link: Arc::clone(&run.link), theme, given: Vec::new(), scaling: None };
@@ -967,7 +974,8 @@ fn the_settings_frame_gives_its_pages_the_link_and_asks_nothing_of_the_core() {
     ctx.input.text.push_str("font");
     draw(&mut ctx, &mut app);
     assert_eq!(app.frame.query(), "font");
-    assert_eq!(requests(&run), 0, "the frame sent a request: {:?}", run.endpoints());
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert!(run.received().is_empty(), "the frame sent a request: {:?}", run.received());
     let config = run.link.backend().core().config();
     assert_eq!(config.get("ENABLE_TRANSCRIPTION_SEND"), json!(false), "the microphone stays off");
     assert_eq!(config.get("ENABLE_TRANSCRIPTION_RECEIVE"), json!(false));
@@ -979,6 +987,19 @@ fn the_settings_frame_gives_its_pages_the_link_and_asks_nothing_of_the_core() {
     draw(&mut ctx, &mut app);
     assert!(app.given.iter().any(|(_, changed)| changed.touches(Changed::APPEARANCE)), "{:?}", app.given);
     assert_eq!(app.scaling, Some(150));
-    assert_eq!(requests(&run), 1, "only the request the test sent");
+
+    // Switching to another page after a change was consumed on an earlier page still hands
+    // every slice on the new page's first frame, so it reads the latest value.
+    app.given.clear();
+    app.scaling = None;
+    app.frame.open_page(PageId::Appearance);
+    draw(&mut ctx, &mut app);
+    assert_eq!(app.given[0].0, PageId::Appearance);
+    assert!(app.given[0].1.touches(Changed::APPEARANCE), "{:?}", app.given);
+    assert_eq!(app.scaling, Some(150));
+    assert!(app.given.last().is_some_and(|(_, changed)| changed.is_empty()), "{:?}", app.given);
+
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(run.received(), ["/set/data/ui_scaling"], "only the request the test sent");
     assert!(run.link.shutdown(TIMEOUT));
 }

@@ -221,9 +221,14 @@ pub fn sidebar_item<V: PartialEq>(
 /// rail a narrow window shows, which widens over the page for the pointer and the keyboard).
 pub const SIDEBAR_COMPACT_WIDTH_BASE: f32 = 56.0;
 
+/// Minimum inner width of a compact sidebar row so CPUI's fixed horizontal item padding (8 px on
+/// each side) and 13 px icon fit without clipping at low UI scaling.
+const SIDEBAR_COMPACT_ITEM_MIN_WIDTH: f32 = 29.0;
+
 /// The width of the settings' icon rail at the theme's UI scaling.
 pub fn sidebar_compact_width(theme: &SegalTheme) -> f32 {
-    (SIDEBAR_COMPACT_WIDTH_BASE * scale(theme)).round()
+    let min_width = (2.0 * theme.spacing.small + SIDEBAR_COMPACT_ITEM_MIN_WIDTH).ceil();
+    (SIDEBAR_COMPACT_WIDTH_BASE * scale(theme)).round().max(min_width)
 }
 
 /// A group of sidebar items in the icon rail, which has no room for the group's name: a hairline
@@ -347,7 +352,7 @@ pub fn fold<R>(
             })
         });
     *open = section == Some(0);
-    result
+    if *open { result } else { None }
 }
 /// The theme CPUI's combobox is drawn with: the field's border lightens under the pointer, as the
 /// kit's field does, and the row the keys or the pointer are on takes the lists' hover ground.
@@ -1544,6 +1549,7 @@ mod tests {
         page: u8,
         pressed: u32,
         open: bool,
+        fold_returned: Option<()>,
     }
 
     impl App for RailAndFold {
@@ -1569,7 +1575,7 @@ mod tests {
                     self.pressed += u32::from(pressed);
                 });
                 ui.column().fill().p(16.0).gap(12.0).children(|ui| {
-                    fold(ui, &theme, FOLD, &mut self.open, |ui| {
+                    self.fold_returned = fold(ui, &theme, FOLD, &mut self.open, |ui| {
                         ui.button(INSIDE);
                     });
                     ui.button(CLOSE);
@@ -1646,7 +1652,7 @@ mod tests {
 
     fn rail_and_fold(compact: bool, reduced_motion: bool) -> Bench<RailAndFold> {
         let theme = SegalTheme::dark_studio().with_reduced_motion(reduced_motion);
-        Bench::new(theme, RailAndFold { theme, compact, page: 1, pressed: 0, open: false })
+        Bench::new(theme, RailAndFold { theme, compact, page: 1, pressed: 0, open: false, fold_returned: None })
     }
 
     #[test]
@@ -1669,7 +1675,11 @@ mod tests {
         assert_eq!((wide.y, wide.h), (narrow.y, narrow.h));
         assert_eq!(wide.w, sidebar_width(&full.app.theme) - 16.0);
         assert_eq!(narrow.w, sidebar_compact_width(&icons.app.theme) - 16.0);
+        assert_eq!(sidebar_compact_width(&SegalTheme::dark_studio().with_ui_scaling(100)), 56.0);
         assert_eq!(sidebar_compact_width(&SegalTheme::dark_studio().with_ui_scaling(200)), 112.0);
+        // At 40% scale the rail keeps room for its padding plus CPUI's item padding and 13 px icon.
+        let low = SegalTheme::dark_studio().with_ui_scaling(40);
+        assert!(sidebar_compact_width(&low) >= 2.0 * low.spacing.small + 29.0);
     }
 
     #[test]
@@ -1733,5 +1743,14 @@ mod tests {
         };
         assert!(settles_at_once(true), "under reduced motion the fold is open in the next frame");
         assert!(!settles_at_once(false), "with motion what follows it moves down over some frames");
+
+        // While closing with motion enabled, `fold` returns `None` at once as documented.
+        let mut bench = rail_and_fold(false, false);
+        bench.app.open = true;
+        bench.frames(60);
+        assert!(bench.app.fold_returned.is_some());
+        bench.app.open = false;
+        bench.frames(1);
+        assert!(bench.app.fold_returned.is_none(), "closed fold must return None even while shrinking");
     }
 }

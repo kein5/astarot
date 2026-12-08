@@ -112,6 +112,7 @@ impl App for Host {
             width,
             in_scroll: self.in_scroll,
             absent_sections: &[sections::VOICE_ROUTE],
+            kept_pages: &[],
         };
         let mut frame = std::mem::take(&mut self.frame);
         let in_scroll = self.in_scroll;
@@ -482,7 +483,8 @@ fn the_search_narrows_the_settings_and_a_result_opens_its_page() {
     stage.key(Key::Down);
     stage.key(Key::Down);
     stage.key(Key::Up);
-    // Down, Down, Down wrapped to the first; Up wrapped to the last.
+    // Down, Down, Down wrapped to the first; Up wrapped to the last, announced via Status.
+    assert!(stage.find(Role::Status, "UIサイズ").is_some());
     stage.key(Key::Enter);
     assert_eq!(stage.frame().page(), PageId::Appearance);
     assert_eq!(stage.frame().revealed_setting().map(|entry| entry.id), Some("display.scaling"));
@@ -547,6 +549,13 @@ fn a_result_leads_to_the_control_that_names_its_setting() {
     assert_eq!(stage.frame().page(), PageId::Appearance);
     assert!(stage.is_focused(Role::Button, DISPLAY_BUTTON), "{:?}", stage.focused());
     assert!(!stage.app.frame.open_setting("no.such.setting"));
+    // Once the previous reveal expires, an absent section is rejected and leaves no stuck reveal.
+    stage.wait(3000);
+    assert!(stage.frame().revealed_setting().is_none());
+    let before = stage.frame().page();
+    assert!(!stage.app.frame.open_setting("voice_route.microphone"));
+    assert_eq!(stage.frame().page(), before);
+    assert!(stage.frame().revealed_setting().is_none());
 }
 
 #[test]
@@ -1180,4 +1189,39 @@ fn the_frame_is_drawn_for_a_look() {
         ctx.input.keys.push(Key::Enter);
         let _ = ctx.frame(target, app);
     });
+}
+
+#[test]
+fn resting_the_pointer_over_a_result_does_not_pull_keyboard_selection_back() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new();
+    stage.click(Role::TextInput, "Search settings");
+    stage.type_text("text");
+    assert_eq!(stage.labels(Role::ListBoxOption), ["Font family", "UI size"]);
+    let first = stage.rect(Role::ListBoxOption, "Font family");
+    stage.move_to(first.x + first.w / 2.0, first.y + first.h / 2.0);
+    // With the pointer resting on row 0, Down selects row 1 and Enter opens row 1.
+    stage.key(Key::Down);
+    assert!(stage.find(Role::Status, "UI size").is_some());
+    stage.key(Key::Enter);
+    assert_eq!(stage.frame().revealed_setting().map(|entry| entry.id), Some("display.scaling"));
+    assert_eq!(stage.frame().page(), PageId::Appearance);
+}
+
+#[test]
+fn narrow_short_window_can_still_open_and_change_the_uses() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    // Narrow AND inside the host's unified scroll area (400×300), so the rail stays compact.
+    let mut stage = Stage::with(theme, 400.0, 300.0, true);
+    assert!(stage.frame().layout().compact);
+    let uses = "Used for: VR and desktop · Everything. Choose the features the main page and this menu show";
+    stage.click(Role::Button, uses);
+    assert!(stage.find(Role::RadioGroup, "Where").is_some(), "uses radio group opens in compact+scroll mode");
+    assert!(stage.find(Role::Group, "What for").is_some(), "uses purpose group opens in compact+scroll mode");
+    stage.click(Role::RadioButton, "Desktop");
+    assert_eq!(stage.app.config.read(keys::USAGE_ENVIRONMENT), "desktop");
+    // Clicking the uses button again closes the panel (its label now names Desktop).
+    stage.click(Role::Button, "Used for: Desktop · Everything. Choose the features the main page and this menu show");
+    assert!(stage.find(Role::RadioGroup, "Where").is_none());
 }

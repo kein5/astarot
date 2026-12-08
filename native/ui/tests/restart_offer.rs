@@ -110,9 +110,7 @@ fn a_change_that_waits_for_a_restart_is_marked_on_its_row_and_offers_the_restart
         ctx.input.push_key(Key::Tab);
         let _ = ctx.frame(&mut target, &mut app);
         let tree = ctx.accessibility();
-        if tree.focus.and_then(|id| tree.nodes.iter().find(|(nid, _)| *nid == id)).and_then(|(_, n)| n.label())
-            == Some("使用フォント")
-        {
+        if tree.nodes.iter().find(|(nid, _)| *nid == tree.focus).and_then(|(_, n)| n.label()) == Some("使用フォント") {
             break;
         }
     }
