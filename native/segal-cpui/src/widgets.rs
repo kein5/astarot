@@ -73,6 +73,12 @@ fn region<R>(ui: &mut Ui<'_>, style: Style, role: Role, label: &str, body: impl 
     result.expect("a region declares its content")
 }
 
+/// Controls that belong together, laid out by `style` and named `label` for assistive technology,
+/// which reads them as one group. The group shows no name of its own.
+pub fn group<R>(ui: &mut Ui<'_>, style: Style, label: &str, body: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    region(ui, style, Role::Group, label, body)
+}
+
 /// The theme CPUI's tab bar is drawn with: no fill under the tabs, the selected one raised as the
 /// chosen item of the kit's toggle group is (`packages/segal/src/Toggle.css.ts`), and tabs as
 /// high as a compact control.
