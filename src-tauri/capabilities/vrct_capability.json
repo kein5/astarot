@@ -55,6 +55,8 @@
                 { "url": "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/**" },
                 { "url": "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.Gpu.Windows/**" },
                 { "url": "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.Gpu.Linux/**" },
+                { "url": "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/**" },
+                { "url": "https://www.nuget.org/packages/Microsoft.AI.DirectML/**" },
                 { "url": "https://docs.nvidia.com/deeplearning/cudnn/**" },
                 { "url": "https://github.com/ggml-org/llama.cpp/**" },
                 { "url": "https://github.com/llvm/llvm-project/blob/llvmorg-20.1.8/openmp/LICENSE.TXT" },
