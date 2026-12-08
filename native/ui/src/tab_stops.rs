@@ -7,17 +7,27 @@
 //! way back), so the Tab that follows finds it. The settings' menu has done the same for its own
 //! rows; this is that rule for any list of controls.
 //!
-//! It only scrolls: it never moves the focus, and a pointer that scrolls the area is not
-//! followed.
+//! It only scrolls: it never moves the focus. It scrolls when the keyboard arrives at a control
+//! and when another control takes the place after it, not every frame, so the pointer can still
+//! scroll the area while the keyboard rests.
 
-use cpui::{Response, Ui};
+use cpui::{Id, Response, Ui};
 
 /// The controls of one scroll area, and where the keyboard last was among them.
 #[derive(Debug, Default)]
 pub struct TabStops {
     stops: Vec<Response>,
-    /// The stop that had the keyboard in the last frame.
-    last: Option<usize>,
+    /// The stop that had the keyboard in the last frame: its place, itself, the way the
+    /// keyboard came to it, and the neighbour that was brought into view for it.
+    last: Option<Last>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Last {
+    at: usize,
+    stop: Id,
+    back: bool,
+    neighbour: Option<Id>,
 }
 
 impl TabStops {
@@ -38,21 +48,37 @@ impl TabStops {
     /// Ends the frame, after the last stop was added: brings the neighbour of the stop the
     /// keyboard just reached into view. Returns whether one of the stops has the keyboard.
     pub fn end(&mut self, ui: &mut Ui<'_>) -> bool {
-        let at = self.stops.iter().position(Response::focused);
-        if let Some(neighbour) = neighbour(self.last, at, self.stops.len()) {
-            ui.scroll_into_view(&self.stops[neighbour]);
+        let Some(at) = self.stops.iter().position(Response::focused) else {
+            self.last = None;
+            return false;
+        };
+        let stop = self.stops[at].id();
+        // The way the keyboard came: kept while it stays on the same control.
+        let back = match self.last {
+            Some(last) if last.stop == stop => last.back,
+            Some(last) => last.at > at,
+            None => false,
+        };
+        let neighbour = neighbour(at, back, self.stops.len());
+        let neighbour_id = neighbour.map(|index| self.stops[index].id());
+        // Brought into view when the keyboard arrives, and again when another control took the
+        // neighbour's place (a button that appeared under the control). Not every frame: the
+        // pointer may scroll the area while the keyboard rests.
+        let arrived = self.last.is_none_or(|last| last.stop != stop);
+        let replaced = self.last.is_some_and(|last| last.neighbour != neighbour_id);
+        if let Some(index) = neighbour.filter(|_| arrived || replaced) {
+            ui.scroll_into_view(&self.stops[index]);
         }
-        self.last = at;
-        at.is_some()
+        self.last = Some(Last { at, stop, back, neighbour: neighbour_id });
+        true
     }
 }
 
-/// The stop to bring into view when the keyboard moved from `before` to `at` among `count`
-/// stops: the one after `at`, or the one before it when the keyboard came back from further on.
-/// None while the keyboard stays where it was, is elsewhere, or is at the end it moved towards.
-fn neighbour(before: Option<usize>, at: Option<usize>, count: usize) -> Option<usize> {
-    let at = at.filter(|at| before != Some(*at))?;
-    if before.is_some_and(|before| before > at) { at.checked_sub(1) } else { Some(at + 1).filter(|next| *next < count) }
+/// The stop to keep in view for the keyboard at `at` among `count` stops: the one after it,
+/// or the one before it when the keyboard came `back` from further on. None at the end it
+/// moved towards.
+fn neighbour(at: usize, back: bool, count: usize) -> Option<usize> {
+    if back { at.checked_sub(1) } else { Some(at + 1).filter(|next| *next < count) }
 }
 
 #[cfg(test)]
@@ -60,18 +86,11 @@ mod tests {
     use super::neighbour;
 
     #[test]
-    fn the_next_stop_comes_into_view_on_the_way_forward_and_the_one_before_on_the_way_back() {
-        assert_eq!(neighbour(None, Some(0), 4), Some(1), "arriving from outside goes on forward");
-        assert_eq!(neighbour(Some(0), Some(1), 4), Some(2));
-        assert_eq!(neighbour(Some(2), Some(3), 4), None, "nothing after the last stop");
-        assert_eq!(neighbour(Some(3), Some(2), 4), Some(1));
-        assert_eq!(neighbour(Some(1), Some(0), 4), None, "nothing before the first stop");
-    }
-
-    #[test]
-    fn nothing_scrolls_while_the_keyboard_stays_or_is_elsewhere() {
-        assert_eq!(neighbour(Some(2), Some(2), 4), None);
-        assert_eq!(neighbour(Some(2), None, 4), None);
-        assert_eq!(neighbour(None, None, 4), None);
+    fn the_next_stop_is_kept_in_view_on_the_way_forward_and_the_one_before_on_the_way_back() {
+        assert_eq!(neighbour(0, false, 4), Some(1));
+        assert_eq!(neighbour(1, false, 4), Some(2));
+        assert_eq!(neighbour(3, false, 4), None, "nothing after the last stop");
+        assert_eq!(neighbour(2, true, 4), Some(1));
+        assert_eq!(neighbour(0, true, 4), None, "nothing before the first stop");
     }
 }

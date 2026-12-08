@@ -419,14 +419,20 @@ fn a_pending_switch_takes_no_press_unless_its_start_can_be_taken_back() {
 fn a_blocked_switch_says_that_it_needs_setup_and_its_press_shows_why_and_where() {
     let _language = astarot_i18n::testing::use_language("en");
     let block = Block { reason: "ocr_models".into(), action: Some("ocr_models".into()), missing: Vec::new() };
+    // At the panel's own size, and where the button under the switch starts out of view: in a
+    // lower panel whose switches scroll, and in one that scrolls as a whole.
+    for height in [420.0, 390.0, 300.0] {
     let mut switches = six();
     switches[3].block = Some(block.clone());
-    let mut stage = with_switches(switches);
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, height, 100);
+    stage.app.switches = switches;
+    stage.frames(3);
     let said = "Chat reading (OCR), Needs setup";
     let blocked = stage.node(Role::Switch, said);
     assert!(!blocked.is_disabled(), "a blocked switch stays pressable, so that it can say why");
     assert!(!stage.says(&block.words()), "the reason is not shown before the press");
-    stage.click(Role::Switch, said);
+    stage.tab_to(Role::Switch, said);
+    stage.key(Key::Space);
     assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::ChatReading)]);
 
     // The host shows the reason of the switch that was pressed.
@@ -436,9 +442,10 @@ fn a_blocked_switch_says_that_it_needs_setup_and_its_press_shows_why_and_where()
     // Reached by Tab right after its switch, also where the panel scrolls.
     stage.tab_to(Role::Switch, said);
     stage.key(Key::Tab);
-    assert_eq!(stage.focused(), Some((Role::Button, "Open Chat reading (OCR) settings".to_owned())));
+    assert_eq!(stage.focused(), Some((Role::Button, "Open Chat reading (OCR) settings".to_owned())), "at height {height}");
     stage.key(Key::Enter);
-    assert_eq!(stage.take_asked(), [PanelAction::OpenSettingsPage(PageId::Ocr)]);
+    assert_eq!(stage.take_asked(), [PanelAction::OpenSettingsPage(PageId::Ocr)], "at height {height}");
+    }
 }
 
 #[test]
