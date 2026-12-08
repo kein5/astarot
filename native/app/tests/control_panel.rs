@@ -661,7 +661,7 @@ fn the_language_settings_change_one_thing_at_a_time_through_the_core() {
     let first = settle(&mut languages, "the core's choices are read");
     assert_eq!(first.preset, 0);
     assert!(!first.languages.is_empty(), "the languages that can be chosen are listed");
-    assert!(first.engines.iter().any(|(id, _)| *id == first.engine), "the translator in use is among the choices");
+    assert!(first.engines.iter().any(|choice| choice.id == first.engine), "the translator in use is among the choices");
     let used = |view: &astarot_ui::language_settings::LanguageView| view.targets.iter().filter(|(_, used)| *used).count();
     assert_eq!(used(&first), 1);
 
