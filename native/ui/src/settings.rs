@@ -2127,7 +2127,15 @@ impl SettingsApp {
                                 // A search result lands on the first of the three that can be
                                 // pressed now.
                                 let target = if can_start { &start_resp } else if can_stop { &stop_resp } else { &refresh_resp };
-                                page.reveal_target(ui, "voice_route.start_stop", target);
+                                // Tab's stops in their order, without the ones that cannot be
+                                // pressed; the result's target among them.
+                                for (pressable, response) in [(can_start, &start_resp), (can_stop, &stop_resp), (true, &refresh_resp)] {
+                                    if std::ptr::eq(response, target) {
+                                        page.reveal_target(ui, "voice_route.start_stop", response);
+                                    } else if pressable {
+                                        page.tab_stop(response);
+                                    }
+                                }
                                 focused = start_resp.focused()
                                     || stop_resp.focused()
                                     || refresh_resp.focused();
@@ -2202,6 +2210,9 @@ impl SettingsApp {
                                     .response();
                                 if r4.changed() {
                                     realtime_actions.tts_toggled = true;
+                                }
+                                for response in [&r2, &r3, &r4] {
+                                    page.tab_stop(response);
                                 }
                                 focused =
                                     r1.focused() || r2.focused() || r3.focused() || r4.focused();
@@ -2366,6 +2377,9 @@ impl SettingsApp {
                             .response();
                         if reset_resp.clicked() {
                             self.ui_scaling = UI_SCALING_DEFAULT;
+                        }
+                        if self.ui_scaling != UI_SCALING_DEFAULT {
+                            page.tab_stop(&reset_resp);
                         }
                         focused = slider_resp.focused() || reset_resp.focused();
                     });
