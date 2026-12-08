@@ -286,6 +286,10 @@ pub(super) struct FileState {
     unreadable_backup: Option<PathBuf>,
     invalid_saved_api_urls: Vec<String>,
     closed: bool,
+    /// How many changes asked for a save since the file was read.
+    changes: u64,
+    /// How many of them the last save that reached the file held.
+    changes_saved: u64,
     pub(super) secrets: Secrets,
 }
 
@@ -311,6 +315,8 @@ impl FileState {
             unreadable_backup: None,
             invalid_saved_api_urls: Vec::new(),
             closed: false,
+            changes: 0,
+            changes_saved: 0,
             secrets: Secrets::default(),
         }
     }
@@ -647,7 +653,13 @@ impl Config {
     pub(super) fn schedule_save(&self, immediate: bool) {
         {
             let mut state = self.state.lock().unwrap();
-            if !state.file.loaded || state.file.closed {
+            if !state.file.loaded {
+                return;
+            }
+            // Counted also once the settings are closed: no save of it is to come then, and
+            // `Config::holds_unsaved_change` tells whoever ends the run.
+            state.file.changes += 1;
+            if state.file.closed {
                 return;
             }
             state.file.save_due = if immediate { None } else { Some(Instant::now() + DEBOUNCE) };
@@ -750,7 +762,7 @@ impl Config {
             self.flush_secrets();
         }
         let _file = self.file_lock.lock().unwrap();
-        let snapshot = {
+        let (snapshot, changes) = {
             let state = self.state.lock().unwrap();
             if !state.file.loaded {
                 return SaveOutcome::LoadBlocked;
@@ -760,7 +772,8 @@ impl Config {
             if only_if_changed && snapshot == state.file.saved && owner_only(&self.path()) {
                 return SaveOutcome::Saved;
             }
-            snapshot
+            // The changes this snapshot holds: one made while the file is written is not among them.
+            (snapshot, state.file.changes)
         };
         let result = write_config(&self.path(), &Value::Object(snapshot));
         let mut state = self.state.lock().unwrap();
@@ -769,6 +782,7 @@ impl Config {
                 let recovered = state.file.save_failed;
                 state.file.save_failed = false;
                 state.file.failure_reason = None;
+                state.file.changes_saved = state.file.changes_saved.max(changes);
                 // Keys the store has not taken are tried again.
                 state.file.retry_due = state.file.secrets.left().then(|| Instant::now() + SAVE_RETRY);
                 let callback = state.file.on_recovered.clone();
@@ -818,6 +832,18 @@ impl Config {
         if let Some(reason) = pending {
             on_failed(&reason, &self.path());
         }
+    }
+
+    /// Whether a change is not in the file yet: its save is still to come, failed, or will not
+    /// come because the settings were closed before the change ([`Config::close`]). False while
+    /// the file could not be read, as nothing is saved then.
+    ///
+    /// For whoever ends the run: [`Config::try_save_now`] writes what is left. A change stored
+    /// while a save was writing may count as unsaved though that save held it; saving once more
+    /// is harmless.
+    pub fn holds_unsaved_change(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.file.loaded && state.file.changes != state.file.changes_saved
     }
 
     /// Saves what is pending and stops the saver.
@@ -1439,5 +1465,44 @@ mod persistence_api_tests {
         assert!(!recovered.is_failed());
         assert_eq!(recovered.failure_reason, None);
         config.close();
+    }
+
+    #[test]
+    fn a_change_is_unsaved_until_a_save_holds_it_also_after_the_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        let on_disk = || -> Value { serde_json::from_slice(&fs::read(dir.path().join("config.json")).unwrap()).unwrap() };
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        assert!(!config.holds_unsaved_change());
+
+        config.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        assert!(config.holds_unsaved_change(), "its save is still to come");
+        config.close();
+        assert!(!config.holds_unsaved_change(), "the close saved what was pending");
+        assert_eq!(on_disk()["UI_SCALING"], serde_json::json!(140));
+
+        // Closed settings take a change and schedule no save of it.
+        config.set("UI_SCALING", serde_json::json!(170)).unwrap();
+        assert!(config.holds_unsaved_change());
+        assert_eq!(on_disk()["UI_SCALING"], serde_json::json!(140));
+
+        // A save that fails leaves it unsaved; the one that reaches the file does not.
+        let cfg_path = dir.path().join("config.json");
+        fs::remove_file(&cfg_path).unwrap();
+        fs::create_dir(&cfg_path).unwrap();
+        assert!(matches!(config.try_save_now(), SaveOutcome::Failed { .. }));
+        assert!(config.holds_unsaved_change());
+        fs::remove_dir(&cfg_path).unwrap();
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        assert!(!config.holds_unsaved_change());
+        assert_eq!(on_disk()["UI_SCALING"], serde_json::json!(170));
+
+        // Settings whose file could not be read save nothing, so nothing of theirs is unsaved.
+        let blocked_dir = tempfile::tempdir().unwrap();
+        fs::create_dir(blocked_dir.path().join("config.json")).unwrap();
+        let blocked = Config::open_with(test_env(blocked_dir.path()), MemoryStore::new());
+        blocked.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        assert!(!blocked.holds_unsaved_change());
+        blocked.close();
     }
 }

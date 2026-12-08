@@ -596,9 +596,6 @@ impl SettingsApp {
         if !self.close_config_on_exit {
             return;
         }
-        // A core that ended before the screen closed the settings with it: they still take a
-        // change, but save none after that.
-        let ended = self.core_link.as_ref().is_some_and(|link| link.exit_code().is_some());
         if let Some(ref realtime) = self.realtime {
             realtime.shutdown();
         } else if let Some(ref link) = self.core_link {
@@ -608,8 +605,11 @@ impl SettingsApp {
         } else {
             self.config.close();
         }
-        if ended {
-            // What was changed on the screen since is saved here, as nothing else will.
+        // A core that ended before the screen closed the settings with it: they still take a
+        // change, but save none after that. Asked of the settings, and after the stop: whether the
+        // core has ended can turn between a look at it and the stop, and the stop saves nothing
+        // once it has. What was changed on the screen since is saved here, as nothing else will.
+        if self.config.holds_unsaved_change() {
             let _ = self.config.try_save_now();
         }
     }
