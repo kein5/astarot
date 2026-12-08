@@ -111,6 +111,9 @@ fn the_links_the_app_shows_can_be_opened() {
         "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime/1.31.0/License",
         "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.Gpu.Windows/1.31.0/License",
         "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.Gpu.Linux/1.31.0/License",
+        // The licenses of the DirectML runtime's two packages, as its setup's review lists them.
+        "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.24.4/License",
+        "https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4/License",
         "https://docs.nvidia.com/deeplearning/cudnn/backend/latest/reference/eula.html",
         // The licenses of llama.cpp's server for the translation LLMs (ADR-015).
         "https://github.com/ggml-org/llama.cpp/blob/b12125/LICENSE",

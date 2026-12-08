@@ -245,6 +245,9 @@ mod tests {
             "https://ついなちゃん.com/voicevox_terms/",
             "https://www.virvoxproject.com/voicevoxの利用規約",
             "https://vb-audio.com/Cable/",
+            // The licenses of the DirectML runtime's two packages, as its setup's review lists them.
+            "https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML/1.24.4/License",
+            "https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4/License",
             "https://github.com/kein5/astarot/issues/new?template=gpu_report.yml&title=GPU%20report%3A%20AMD%20Radeon",
         ] {
             assert!(scope.allows(url), "{url} should open");
