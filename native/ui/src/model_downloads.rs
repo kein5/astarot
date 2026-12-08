@@ -694,7 +694,7 @@ impl ModelDownloads {
 
 /// The links of a list, one button each. A link that cannot be opened is kept to be shown, so
 /// that it can be copied.
-fn links(ui: &mut Ui<'_>, urls: &dyn UrlOpener, list: &[String], failed: &mut Option<String>) {
+pub(crate) fn links(ui: &mut Ui<'_>, urls: &dyn UrlOpener, list: &[String], failed: &mut Option<String>) {
     for url in list {
         if ui.button(url).link().small().clicked() && urls.open(url).is_err() {
             *failed = Some(url.clone());

@@ -22,6 +22,7 @@ use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::Services;
 use astarot_ui::core_link::{CoreLink, Hooks};
 use astarot_ui::model_downloads::{ModelDownloads, RESTRICTIONS, can_start};
+use astarot_ui::runtime_setup::RuntimeSetup;
 use serde_json::{Value, json};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -219,5 +220,58 @@ fn a_consent_given_for_another_catalog_is_refused_by_the_core_and_nothing_is_dow
     assert!(downloads.job(&model.id).is_none(), "no download was started");
     assert!(!downloads.is_downloaded(&model.id));
     assert!(!run.dir.path().join("downloaded_models").exists(), "nothing was written");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the runtimes
+
+fn read_runtimes(run: &Run) -> RuntimeSetup {
+    let mut runtimes = RuntimeSetup::new();
+    eventually("the runtimes' catalog is read", || {
+        runtimes.poll(&run.link, Instant::now());
+        !runtimes.runtimes().is_empty()
+    });
+    runtimes
+}
+
+#[test]
+fn showing_the_runtimes_reads_the_catalog_and_starts_no_setup() {
+    let run = Run::start();
+    let mut runtimes = read_runtimes(&run);
+    for _ in 0..20 {
+        runtimes.poll(&run.link, Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(runtimes.runtimes().iter().all(|runtime| !runtime.license.is_empty()), "every runtime names its license");
+    assert!(runtimes.runtimes().iter().all(|runtime| runtime.download_bytes > 0 && runtime.disk_bytes > 0), "every runtime names its sizes");
+    assert!(runtimes.runtimes().iter().all(|runtime| !runtime.destination.is_empty()), "every runtime names where it is saved");
+    assert!(runtimes.runtimes().iter().all(|runtime| runtimes.job(&runtime.id).is_none()), "nothing runs");
+    // A review without the consent sends nothing either.
+    let id = runtimes.runtimes()[0].id.clone();
+    runtimes.review_for_test(&id, None, false);
+    assert!(!runtimes.start_reviewed(&run.link, Instant::now()));
+    assert!(!runtimes.is_busy());
+    let received = run.received();
+    assert!(!received.iter().any(|endpoint| endpoint.contains("start_vc_runtime_setup")), "{received:?}");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn a_consent_given_for_another_version_of_a_runtime_is_refused_and_nothing_is_fetched() {
+    let run = Run::start();
+    let mut runtimes = read_runtimes(&run);
+    let id = runtimes.runtimes()[0].id.clone();
+    // The review was opened with contents the core has replaced since.
+    runtimes.review_for_test(&id, Some("a-version-of-before"), true);
+    assert!(runtimes.start_reviewed(&run.link, Instant::now()), "the start is sent with the consent");
+    eventually("the core answers the start", || {
+        runtimes.poll(&run.link, Instant::now());
+        runtimes.refusal().is_some()
+    });
+    let _language = astarot_i18n::testing::use_language("en");
+    assert_eq!(runtimes.refusal().as_deref(), Some("The download contents were updated. Review them again."));
+    assert!(runtimes.job(&id).is_none(), "no setup was started");
+    assert!(!runtimes.is_installed(&id));
+    assert!(!run.dir.path().join("vc_runtimes").exists(), "nothing was written");
     assert!(run.link.shutdown(TIMEOUT));
 }

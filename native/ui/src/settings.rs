@@ -34,6 +34,7 @@ use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
 use crate::hotkey_state::VisibilityPress;
 use crate::model_downloads::ModelDownloads;
+use crate::runtime_setup::RuntimeSetup;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
 
@@ -219,6 +220,7 @@ pub struct SettingsApp {
 
     /// The models offered for download, their review and consent, and the downloads that run.
     downloads: ModelDownloads,
+    runtimes: RuntimeSetup,
 }
 
 /// What the core lists and names as the chosen microphone when there is none (`NO_DEVICE` in
@@ -359,6 +361,7 @@ impl SettingsApp {
                 frame
             },
             downloads: ModelDownloads::new(),
+            runtimes: RuntimeSetup::new(),
         };
         app.sync_from_config();
         app.startup_font_family = app.persisted_font_family.clone();
@@ -2151,6 +2154,14 @@ impl SettingsApp {
                         ui.request_repaint_after(wait.max(Duration::from_millis(16)));
                     }
                     self.downloads.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now);
+                    // The runtimes the features run on, under the models. The same rule holds:
+                    // the list only reads, and a setup starts from its review alone.
+                    if let Some(link) = &link
+                        && let Some(wait) = self.runtimes.poll(link, now)
+                    {
+                        ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+                    }
+                    self.runtimes.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now);
                 });
             });
         }
