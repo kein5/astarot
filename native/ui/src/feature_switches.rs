@@ -715,7 +715,7 @@ impl FeatureSwitches {
 
     /// Whether the core's answers a press needs are in: what each switch misses, and the voice
     /// changer's state.
-    fn is_known(&self) -> bool {
+    pub fn is_known(&self) -> bool {
         self.readiness_known && self.direct.known
     }
 

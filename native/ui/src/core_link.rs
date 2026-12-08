@@ -117,9 +117,8 @@ pub const REQUEST_ID_PREFIX: &str = "cpui-req-";
 /// How an answer line repeats one of the link's ids. Only a line that holds it is parsed.
 const REPLY_MARKER: &str = "\"request_id\":\"cpui-req-";
 
-/// How a line repeats an id of this app's own, the link's or `RealtimeController`'s: an answer
-/// to something the app asked, and so no line the core sent by itself.
-const OWN_REQUEST_MARKER: &str = "\"request_id\":\"cpui-";
+/// The lines of the level meters, sent for every block of sound while a meter runs.
+const METER_ENDPOINTS: [&str; 2] = ["/run/check_mic_volume", "/run/check_speaker_volume"];
 
 /// How many of the lines the core sent by itself are kept for the screens to read.
 const PUSHES_KEPT: usize = 256;
@@ -323,6 +322,8 @@ struct State {
     pushes: VecDeque<Push>,
     /// The number of the last line kept.
     push_seq: u64,
+    /// Whether the core's start-up has ended at some time in this run.
+    was_ready: bool,
 }
 
 impl State {
@@ -331,10 +332,15 @@ impl State {
     fn push(&mut self, line: &UiLine) -> bool {
         let Some(endpoint) = line.endpoint.as_deref() else { return false };
         let told = endpoint.starts_with("/run/") || line.status != 200;
-        if !told || line.text.contains(OWN_REQUEST_MARKER) {
+        // The level meters send a line for every block of sound: kept, they would push the
+        // notices out before a screen reads them, and no screen reads them here.
+        if !told || METER_ENDPOINTS.contains(&endpoint) {
             return false;
         }
         let result = match serde_json::from_str::<Value>(&line.text) {
+            // A line that names a request is the answer to it, whoever chose its id, and so no
+            // line the core sent by itself.
+            Ok(Value::Object(object)) if object.get("request_id").is_some_and(|id| !id.is_null()) => return false,
             Ok(Value::Object(mut object)) => object.remove("result").unwrap_or(Value::Null),
             _ => Value::Null,
         };
@@ -412,6 +418,7 @@ impl Shared {
                 waker: None,
                 pushes: VecDeque::new(),
                 push_seq: 0,
+                was_ready: false,
             }),
         }
     }
@@ -441,6 +448,9 @@ impl Shared {
             // The core's start-up may say "ready" after the run's end was heard, when the two cross.
             // A run that ended stays not ready here, and that is no change of the status.
             let ended = state.exit_code.is_some();
+            // Kept for good once the start-up has ended, also when the run ends before a screen
+            // has looked.
+            state.was_ready |= !ended && change.slices.status.ready;
             let not_ready;
             let slices = if ended && change.slices.status.ready {
                 not_ready = Slices {
@@ -756,6 +766,12 @@ impl CoreLink {
     /// [`Changed::SETTINGS`] here: it changes no setting.
     pub fn changed_since(&self, generation: u64) -> Changed {
         self.shared.lock().changed_since(generation)
+    }
+
+    /// Whether the core's start-up has ended at some time in this run, also after the run has
+    /// ended: tells a core that stopped from one that never started.
+    pub fn was_ready(&self) -> bool {
+        self.shared.lock().was_ready
     }
 
     /// The exit code of the run once it has ended.
@@ -1079,6 +1095,9 @@ mod tests {
         hear(44, line(200, "/get/data/voice_status", json!({}), None));
         hear(45, line(400, "/run/stop_voice", json!({}), Some("cpui-stop-3".into())));
         hear(46, line(200, "/run/send_message_box", json!({}), Some("cpui-req-9".into())));
+        // Nor is an answer to an id its caller chose, or a line of a level meter.
+        hear(47, line(200, "/run/stop_voice", json!({}), Some("stop-1".into())));
+        hear(48, line(200, "/run/check_mic_volume", json!(0.5), None));
         let state = shared.lock();
         let kept: Vec<(u64, &str, u16)> = state.pushes.iter().map(|push| (push.seq, push.endpoint.as_str(), push.status)).collect();
         assert_eq!(kept, [(1, "/run/initialization_progress", 200), (2, "/set/enable/transcription_send", 400)]);

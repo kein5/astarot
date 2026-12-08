@@ -245,6 +245,9 @@ pub struct SettingsApp {
     panel: ControlPanel,
     /// The theme the control panel's window was last given; none while it is closed.
     panel_theme: Option<cpui::Theme>,
+    /// When the control panel last drew a frame. While it is open and shown it draws at least
+    /// once a second, to read the voice's state.
+    panel_drawn: Option<Instant>,
     /// The main window closed for good: the app ends, whatever other window is open.
     ended: bool,
 }
@@ -256,6 +259,8 @@ pub fn control_panel_window() -> Window {
 
 /// How long a notice stays that does not stay until it is closed, as in the shipping app.
 const NOTICE_STAYS: Duration = Duration::from_secs(5);
+/// How long after its last frame the control panel still counts as showing its notices.
+const PANEL_SHOWS_FOR: Duration = Duration::from_secs(2);
 const STARTUP_FAILURE_DIALOG: &str = "startup-failure";
 
 /// The control panel's title, as the shipping app's panel has it. Not translated there either.
@@ -454,6 +459,7 @@ impl SettingsApp {
             voice_clock: None,
             panel: ControlPanel::new(),
             panel_theme: None,
+            panel_drawn: None,
             ended: false,
         };
         app.sync_from_config();
@@ -1655,7 +1661,9 @@ impl App for SettingsApp {
         // and shows them, and a start-up that failed is said over the settings.
         if let Some(link) = self.core_link.clone() {
             self.hear_notices(&link);
-            if self.panel_theme.is_none() {
+            // A panel that is minimized draws nothing and takes no notice: they show here then.
+            let panel_shows = self.panel_drawn.is_some_and(|drawn| drawn.elapsed() < PANEL_SHOWS_FOR);
+            if !panel_shows {
                 self.show_notices(ui);
             }
             self.show_startup_failure(ui, &theme, &link);
@@ -1681,6 +1689,7 @@ impl App for SettingsApp {
             // The control panel closes by itself: the app and the main window go on. What is
             // typed in its message box stays; VRChat's typing indicator goes with the panel.
             self.panel_theme = None;
+            self.panel_drawn = None;
             if let Some(link) = self.core_link.clone() {
                 self.message.left(&link);
             }
@@ -1995,6 +2004,7 @@ impl SettingsApp {
         // the next change of the stop's words is due.
         let voice_wait = self.sync_voice();
         let now = Instant::now();
+        self.panel_drawn = Some(now);
         let link = self.core_link.clone();
         let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
         let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
@@ -2004,7 +2014,9 @@ impl SettingsApp {
             self.press_queued_switch(link, &inputs, now);
             self.switches.next_poll(now)
         });
-        if let Some(wait) = [voice_wait, switch_wait].into_iter().flatten().min() {
+        // A core that has ended is read no more: no frame is asked for on its account.
+        let ended = link.as_ref().is_some_and(|link| link.exit_code().is_some());
+        if let Some(wait) = [voice_wait, switch_wait].into_iter().flatten().min().filter(|_| !ended) {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         }
         let theme = self.theme;
@@ -2019,7 +2031,8 @@ impl SettingsApp {
         if let Some(link) = &link {
             self.message.poll(link);
         }
-        let rules = SendRules::from_settings(&self.config.read(keys::SEND_MESSAGE_BUTTON_TYPE), self.auto_clear_message_box);
+        // Both rules as the core has them now: another screen may have changed them since.
+        let rules = SendRules::from_settings(&self.config.read(keys::SEND_MESSAGE_BUTTON_TYPE), self.config.read(keys::AUTO_CLEAR_MESSAGE_BOX));
         let failure = self.message.failure().map(str::to_owned);
         let message = link.as_ref().map(|_| MessageView { rules, sending: self.message.is_sending(), failure: failure.as_deref() });
         let quick = link.as_ref().map(|link| {
@@ -2107,6 +2120,7 @@ impl SettingsApp {
                 PanelAction::Quit => self.platform.commands.send(AppCommand::Quit),
                 PanelAction::Close => {
                     self.panel_theme = None;
+                    self.panel_drawn = None;
                     if let Some(link) = &link {
                         self.message.left(link);
                     }

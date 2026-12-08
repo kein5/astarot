@@ -370,9 +370,8 @@ fn a_press_asks_the_core_and_the_switch_ends_on_the_cores_answer() {
     run.ready();
     let link = &run.link;
     let mut switches = FeatureSwitches::new();
-    switches_until("the core's answers are read", &mut switches, link, |switches| {
-        switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).block.is_some()
-    });
+    // Both of the answers a press needs: with only one of them in, the press would wait.
+    switches_until("the core's answers are read", &mut switches, link, |switches| switches.is_known());
 
     for feature in [Feature::Listening, Feature::ChatReading] {
         let before = switches.view(feature, &NO_INPUTS, Instant::now());
