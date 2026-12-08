@@ -14,12 +14,14 @@
 
 use astarot_i18n::keys::config_page::others::vrc_mic_mute_sync as mute_sync_text;
 use astarot_i18n::keys::cpui::settings::voice_route as route_text;
+use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Rect, Style, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, ToastTone, focus_tooltip, group, progress, status_readout, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
+use crate::language_settings::LanguageView;
 use crate::message_box::{CHATBOX_MAX_LENGTH, SendRules, chatbox_length, is_too_long};
 use crate::notices::STARTUP_STEPS;
 use crate::quick_settings::QuickView;
@@ -37,7 +39,7 @@ const PINNED_MIN_HEIGHT: f32 = 380.0;
 const NARROW_MESSAGE_WIDTH: f32 = 300.0;
 
 /// What was pressed on the panel, for its host to carry out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PanelAction {
     /// Stop speech. Sent only while a press would do something.
     StopSpeech,
@@ -47,6 +49,19 @@ pub enum PanelAction {
     Toggle(Feature),
     /// Open the settings on a page: where a blocked switch is set up.
     OpenSettingsPage(PageId),
+    /// Choose a language preset, 0 to 2.
+    SetPreset(usize),
+    /// Choose your language, by its key.
+    SetYourLanguage(String),
+    /// Choose the language of a target, 0 to 2, by its key.
+    SetTargetLanguage(usize, String),
+    /// Add the next target language, or remove the last one.
+    AddTarget,
+    RemoveTarget,
+    /// Exchange your language with the first target.
+    SwapLanguages,
+    /// Choose the translator of the preset in use, by its id.
+    SetTranslator(String),
     /// Turn VRC mic mute sync on or off.
     ToggleMuteSync,
     /// Turn the caption overlay on or off.
@@ -83,6 +98,10 @@ pub struct PanelContext<'a> {
     pub switch_refusal: Option<&'a str>,
     /// The message box; none where the host has no core to send through.
     pub message: Option<MessageView<'a>>,
+    /// The language settings; none until the core's choices are in.
+    pub languages: Option<&'a LanguageView>,
+    /// Why the last change of a language setting was refused, in words.
+    pub language_refusal: Option<&'a str>,
     /// The quick settings; none where the host has no core to ask.
     pub quick: Option<QuickView>,
     /// Why the last change of a quick setting was refused, in words.
@@ -110,6 +129,8 @@ pub struct ControlPanel {
     message_focused: bool,
     /// Whether the quick settings are open.
     quick_open: bool,
+    /// Whether the language settings are open.
+    languages_open: bool,
 }
 
 impl Default for ControlPanel {
@@ -121,7 +142,7 @@ impl Default for ControlPanel {
 impl ControlPanel {
     pub fn new() -> Self {
         // Every control of the panel is a stop: Tab goes round among them.
-        Self { stops: TabStops::new().closed(), stop_announced: None, message_focused: false, quick_open: false }
+        Self { stops: TabStops::new().closed(), stop_announced: None, message_focused: false, quick_open: false, languages_open: false }
     }
 
     /// Draws the panel and returns what was pressed in this frame.
@@ -286,8 +307,103 @@ impl ControlPanel {
             if let Some(refusal) = cx.switch_refusal {
                 status_readout(ui, theme, ReadoutTone::Failed, refusal);
             }
+            self.language_settings(ui, cx, actions);
             self.quick_settings(ui, cx, actions);
         });
+    }
+
+    /// The language settings, under a button that names the pair in use and opens them: the
+    /// presets, your language, the targets and the translator.
+    fn language_settings(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
+        let Some(view) = cx.languages else { return };
+        let theme = cx.theme;
+        let (from, to) = view.pair();
+        let pair = tr!(main_page::LANGUAGE_PAIR, from = from, to = to).to_string();
+        let name = [main_page::LANGUAGE_SETTINGS.to_string(), pair].join(" · ");
+        let opener = ui.toggle(&mut self.languages_open, &name).small().outline().self_stretch().response();
+        self.stops.add(&opener);
+        if !self.languages_open {
+            return;
+        }
+        // One change at a time: while one waits for its answer, the controls take no other.
+        let locked = !cx.ready || view.busy;
+        let small = theme.typography.description;
+        let quiet = theme.palette.secondary_text;
+        ui.row().w_fill().gap(theme.spacing.xsmall).items_center().children(|ui| {
+            for preset in 0..3 {
+                let mut pressed = view.preset == preset;
+                let said = tr!(preset_text::PRESET_NUMBER, n = preset + 1).to_string();
+                // i18n-exempt: the preset's number
+                let shown = (preset + 1).to_string();
+                let response = ui.toggle(&mut pressed, shown).small().outline().disabled(locked).aria_label(&said).response();
+                if !locked {
+                    self.stops.add(&response);
+                }
+                if response.changed() && view.preset != preset {
+                    actions.push(PanelAction::SetPreset(preset));
+                }
+            }
+        });
+        ui.text(tr!(main_page::YOUR_LANGUAGE)).text_size(small).text_color(quiet);
+        let mut yours = view.yours.clone();
+        let field = ui.select(&mut yours, &view.languages).w_fill().disabled(locked).aria_label(tr!(main_page::YOUR_LANGUAGE)).response();
+        if !locked {
+            self.stops.add(&field);
+        }
+        if yours != view.yours {
+            actions.push(PanelAction::SetYourLanguage(yours));
+        }
+        let swap = ui.button(tr!(main_page::SWAP_BUTTON_LABEL)).small().outline().disabled(locked).response();
+        if !locked {
+            self.stops.add(&swap);
+        }
+        if swap.clicked() {
+            actions.push(PanelAction::SwapLanguages);
+        }
+        ui.text(tr!(main_page::TARGET_LANGUAGE)).text_size(small).text_color(quiet);
+        for (index, (key, _)) in view.targets.iter().enumerate().filter(|(_, (_, used))| *used) {
+            let mut chosen = key.clone();
+            let said = [main_page::TARGET_LANGUAGE.to_string(), (index + 1).to_string()].join(" ");
+            let field = ui.key(("target-language", index), |ui| ui.select(&mut chosen, &view.languages).w_fill().disabled(locked).aria_label(&said).response());
+            if !locked {
+                self.stops.add(&field);
+            }
+            if chosen != *key {
+                actions.push(PanelAction::SetTargetLanguage(index, chosen));
+            }
+        }
+        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
+            let counts = [
+                (main_page::ADD_TARGET_LANGUAGE, view.can_add_target(), PanelAction::AddTarget),
+                (main_page::REMOVE_TARGET_LANGUAGE, view.can_remove_target(), PanelAction::RemoveTarget),
+            ];
+            for (words, possible, action) in counts {
+                let off = locked || !possible;
+                let button = ui.button(words.to_string()).small().outline().disabled(off).response();
+                if !off {
+                    self.stops.add(&button);
+                }
+                if button.clicked() {
+                    actions.push(action);
+                }
+            }
+        });
+        ui.text(tr!(main_page::TRANSLATOR)).text_size(small).text_color(quiet);
+        let mut engine = view.engine.clone();
+        let field = ui.select(&mut engine, &view.engines).w_fill().disabled(locked).aria_label(tr!(main_page::TRANSLATOR)).response();
+        if !locked {
+            self.stops.add(&field);
+        }
+        if engine != view.engine {
+            actions.push(PanelAction::SetTranslator(engine));
+        }
+        if view.some_engines_unavailable {
+            // The translators that cannot be chosen are not listed; this says that there are some.
+            ui.text(tr!(main_page::translator_selector::UNAVAILABLE_REASON)).text_size(small).text_color(quiet);
+        }
+        if let Some(refusal) = cx.language_refusal {
+            status_readout(ui, theme, ReadoutTone::Failed, refusal);
+        }
     }
 
     /// The quick settings, under a button that says how many are on and opens them.

@@ -7,12 +7,14 @@
 
 use std::time::{Duration, Instant};
 
+use astarot_i18n::keys::main_page as main_page_text;
 use astarot_i18n::keys::{companion, voice, voice_ui};
 use astarot_ui::voice_controls::{STOPPED_FOR, VoiceAction, VoiceState};
 use astarot_ui::feature_switches::Block;
 use astarot_ui::settings_frame::PageId;
 use astarot_ui::message_box::SendRules;
 use astarot_ui::panel::MessageView;
+use astarot_ui::language_settings::LanguageView;
 use astarot_ui::quick_settings::QuickView;
 use astarot_ui::{ControlPanel, Feature, PanelAction, PanelContext, SwitchView};
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
@@ -32,6 +34,7 @@ struct Host {
     switch_refusal: Option<String>,
     message: Option<MessageView<'static>>,
     quick: Option<QuickView>,
+    languages: Option<LanguageView>,
     draft: String,
     /// Everything the panel asked for, in order.
     asked: Vec<PanelAction>,
@@ -52,6 +55,8 @@ impl App for Host {
                 explained: self.explained,
                 switch_refusal: self.switch_refusal.as_deref(),
                 message: self.message,
+                languages: self.languages.as_ref(),
+                language_refusal: None,
                 quick: self.quick,
                 quick_refusal: None,
             },
@@ -88,6 +93,7 @@ impl Stage {
             switch_refusal: None,
             message: None,
             quick: None,
+            languages: None,
             draft: String::new(),
             asked: Vec::new(),
         };
@@ -746,4 +752,71 @@ fn the_quick_settings_open_from_a_button_that_says_how_many_are_on() {
     assert!(stage.find(Role::Button, "Quick settings · All off").is_some(), "{:?}", stage.names());
     assert!(stage.find(Role::Switch, "Caption overlay").is_none());
     assert!(stage.node(Role::Switch, sync).is_disabled(), "a change on its way takes no other");
+}
+// ---- The language settings ----
+
+fn language_view() -> LanguageView {
+    let key = |language: &str, country: &str| format!("{language}\u{1f}{country}");
+    LanguageView {
+        preset: 0,
+        yours: key("Japanese", "Japan"),
+        targets: vec![(key("English", "United States"), true), (key("Korean", "South Korea"), false), (key("French", "France"), false)],
+        languages: vec![
+            (key("Japanese", "Japan"), "Japanese (Japan)".into()),
+            (key("English", "United States"), "English (United States)".into()),
+            (key("Korean", "South Korea"), "Korean (South Korea)".into()),
+            (key("French", "France"), "French (France)".into()),
+        ],
+        engine: "CTranslate2".into(),
+        engines: vec![("CTranslate2".into(), "AI translation (local)".into()), ("DeepL_API".into(), "DeepL API".into())],
+        some_engines_unavailable: true,
+        busy: false,
+    }
+}
+
+#[test]
+fn the_language_settings_open_from_a_button_that_names_the_pair_in_use() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
+    stage.app.languages = Some(language_view());
+    stage.frames(3);
+    let opener = "Language settings · Japanese (Japan) → English (United States)";
+    assert!(stage.find(Role::Button, "Switch languages").is_none(), "closed until asked for");
+    stage.tab_to(Role::Button, opener);
+    stage.key(Key::Space);
+
+    // The three presets by their numbers, the one in use pressed.
+    assert_eq!(stage.node(Role::Button, "Preset 1").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Button, "Preset 2").toggled(), Some(Toggled::False));
+    stage.click(Role::Button, "Preset 3");
+    assert_eq!(stage.take_asked(), [PanelAction::SetPreset(2)]);
+    // Pressing the preset in use asks for nothing.
+    stage.click(Role::Button, "Preset 1");
+    assert_eq!(stage.take_asked(), []);
+
+    stage.click(Role::Button, "Switch languages");
+    stage.click(Role::Button, "Add a target language");
+    assert_eq!(stage.take_asked(), [PanelAction::SwapLanguages, PanelAction::AddTarget]);
+    // One target is in use: there is none to remove, and one select for it.
+    assert!(stage.node(Role::Button, "Remove the last target language").is_disabled());
+    assert!(stage.says("Engines you cannot select do not work with these languages or your current settings."));
+}
+
+#[test]
+fn while_a_language_change_is_on_its_way_the_controls_take_no_other() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
+    let mut view = language_view();
+    view.busy = true;
+    view.targets[1].1 = true;
+    stage.app.languages = Some(view);
+    stage.frames(3);
+    let opener = stage.names().into_iter().find(|(role, name)| *role == Role::Button && name.contains('→')).map(|(_, name)| name).expect("the opener");
+    stage.tab_to(Role::Button, &opener);
+    stage.key(Key::Space);
+    for name in [main_page_text::SWAP_BUTTON_LABEL, main_page_text::ADD_TARGET_LANGUAGE, main_page_text::REMOVE_TARGET_LANGUAGE] {
+        assert!(stage.node(Role::Button, &name.to_string()).is_disabled(), "{name:?}");
+    }
+    stage.click(Role::Button, &main_page_text::SWAP_BUTTON_LABEL.to_string());
+    assert_eq!(stage.take_asked(), []);
 }

@@ -9,6 +9,7 @@ pub mod core_link;
 pub mod dialogs;
 pub mod feature_switches;
 pub mod hotkey_state;
+pub mod language_settings;
 pub mod message_box;
 pub mod notices;
 pub mod panel;

@@ -589,3 +589,61 @@ fn a_quick_setting_asks_the_core_and_ends_on_its_answer() {
     }
     assert!(link.shutdown(TIMEOUT));
 }
+// ------------------------------------------------------------------------- the language settings
+
+#[test]
+fn the_language_settings_change_one_thing_at_a_time_through_the_core() {
+    use astarot_ui::language_settings::LanguageSettings;
+
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut languages = LanguageSettings::new();
+    assert_eq!(languages.view(), None, "nothing is shown before the core's choices are in");
+    assert!(!languages.swap(link), "and nothing can be changed");
+    let settle = |languages: &mut LanguageSettings, what: &str| {
+        eventually(what, || {
+            languages.poll(link, Instant::now());
+            // Busy until the values read after the change are in, so what is looked at next is
+            // the core's state after it.
+            languages.view().is_some_and(|view| !view.busy)
+        });
+        languages.view().expect("loaded")
+    };
+    let first = settle(&mut languages, "the core's choices are read");
+    assert_eq!(first.preset, 0);
+    assert!(!first.languages.is_empty(), "the languages that can be chosen are listed");
+    assert!(first.engines.iter().any(|(id, _)| *id == first.engine), "the translator in use is among the choices");
+    let used = |view: &astarot_ui::language_settings::LanguageView| view.targets.iter().filter(|(_, used)| *used).count();
+    assert_eq!(used(&first), 1);
+
+    // One change at a time.
+    assert!(languages.swap(link));
+    assert!(!languages.set_preset(link, 1), "no other change while one is on its way");
+    let swapped = settle(&mut languages, "the swap is answered");
+    assert_eq!(languages.refusal(), None);
+    assert_eq!(swapped.yours, first.targets[0].0, "your language is what the first target was");
+    assert_eq!(swapped.targets[0].0, first.yours);
+    assert_eq!(run.read("selected_tab_no"), json!("1"), "the preset is as it was");
+
+    // A second target is added, and removed again; it keeps its language.
+    assert!(languages.set_target_count(link, true));
+    let added = settle(&mut languages, "the target is added");
+    assert_eq!(used(&added), 2);
+    assert!(languages.set_target_count(link, false));
+    let removed = settle(&mut languages, "the target is removed");
+    assert_eq!(used(&removed), 1);
+    assert_eq!(removed.targets[1].0, added.targets[1].0);
+    assert!(!languages.set_target_count(link, false), "the first target cannot be removed");
+    // A change names only its own slot: the other presets' targets are not sent back.
+    let others = run.read("selected_target_languages");
+    assert_eq!(others["2"], run.read("selected_target_languages")["2"]);
+    assert!(others["1"]["2"]["language"].is_string(), "the slot that was turned off keeps its language: {others}");
+
+    // Another preset.
+    assert!(languages.set_preset(link, 2));
+    let third = settle(&mut languages, "the preset is changed");
+    assert_eq!(third.preset, 2);
+    assert_eq!(run.read("selected_tab_no"), json!("3"));
+    assert!(link.shutdown(TIMEOUT));
+}
