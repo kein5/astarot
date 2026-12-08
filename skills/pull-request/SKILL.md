@@ -148,7 +148,7 @@ Who decides to merge depends on the files the pull request changes.
 | At least one file listed in `.github/CODEOWNERS` | The code owner | Approval in a GitHub review, which the ruleset requires |
 | Only other files | The worker entrusted with merging | An instruction in the chat |
 
-`.github/CODEOWNERS` lists the files that affect what is published. These are the steps for building, signing and publishing a release, the release notes and the CHANGELOG, the contents of the packages, the bundled licenses, the catalog of models the app recommends downloading and the public pages (`site/` and the README). The authoritative list is `.github/CODEOWNERS`; this skill does not copy it.
+`.github/CODEOWNERS` lists the files that affect what is published. These are the steps for building, signing and publishing a release, the release notes and the CHANGELOG, the contents of the packages, the bundled licenses and the catalog of models the app recommends downloading. The user guide (`site/`), the workflow that publishes it (`.github/workflows/pages.yml`) and the repository's front page (the root `README.md` and `docs/readmes/`) are not in the list (decisions of 2026-12-09). Other files named README, such as `docs/release-notes/README.md`, follow the entry for their folder. The authoritative list is `.github/CODEOWNERS`; this skill does not copy it.
 
 Handle a pull request that changes code owner files as follows.
 
@@ -348,7 +348,7 @@ gh pr view <番号> --json headRefOid,mergeable,mergeStateStatus
 | `.github/CODEOWNERS`に載っているファイルを1つでも含む | コードオーナー | GitHubのレビューでの承認。ルールセットが求める |
 | それ以外のファイルだけ | マージを任された作業者 | チャットでの指示 |
 
-`.github/CODEOWNERS`に載っているのは、公開に響くファイルです。リリースのビルドと署名と公開の手順、リリースノートとCHANGELOG、配布物の中身、同梱するライセンス、アプリが取得を勧めるモデルのカタログ、公開ページ（`site/`とREADME）が当たります。一覧の正本は`.github/CODEOWNERS`で、このスキルには書き写しません。
+`.github/CODEOWNERS`に載っているのは、公開に響くファイルです。リリースのビルドと署名と公開の手順、リリースノートとCHANGELOG、配布物の中身、同梱するライセンス、アプリが取得を勧めるモデルのカタログが当たります。利用者向けのガイド（`site/`）、それを公開するワークフロー（`.github/workflows/pages.yml`）、リポジトリの入口のページ（ルートの`README.md`と`docs/readmes/`）は、一覧に入っていません（2026-12-09の決定）。`docs/release-notes/README.md`など、READMEという名前のほかのファイルは、そのフォルダーの項目に従います。一覧の正本は`.github/CODEOWNERS`で、このスキルには書き写しません。
 
 コードオーナーのファイルを変えるPRは、次のとおりに扱います。
 

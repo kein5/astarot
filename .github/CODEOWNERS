@@ -1,8 +1,13 @@
 # Code owners review the pull requests that change what the project publishes: the release
 # builds, their signatures and notes, what the packages hold and the licenses shipped in them,
-# the models the app offers for download, and the public pages. The branch rulesets require a
-# code owner's approval for these files. Other files have no owner, and the pull-request skill
-# (skills/pull-request/SKILL.md, "CIとマージの条件") says who may merge them.
+# and the models the app offers for download.
+# The branch rulesets require a code owner's approval for these files. Other files have no owner,
+# and the pull-request skill (skills/pull-request/SKILL.md, "CI and the conditions for merging")
+# says who may merge them.
+#
+# The user documentation has no owner: its pages (site/), the workflow that deploys them to GitHub
+# Pages (.github/workflows/pages.yml) and the repository's front page (README.md, docs/readmes/).
+# A mistake in them can be corrected by the next pull request (decisions of 2026-12-09).
 #
 # A pull request opened from a code owner's own account cannot be approved by that account, so
 # only a code owner merges it, past the ruleset. Keep the skill in step when this list changes.
@@ -75,10 +80,3 @@
 /native/ops/src/downloads/catalog.rs @kein5
 /native/ocr-runtime/src/models.rs @kein5
 /tools/translation_onnx/publish.py @kein5
-
-# The public pages: the user documentation, deployed to GitHub Pages when it reaches main, and
-# the repository's front page, which shows the default branch (main).
-/site/ @kein5
-/.github/workflows/pages.yml @kein5
-/README.md @kein5
-/docs/readmes/ @kein5
