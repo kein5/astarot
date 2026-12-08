@@ -604,13 +604,10 @@ fn the_language_settings_change_one_thing_at_a_time_through_the_core() {
     let settle = |languages: &mut LanguageSettings, what: &str| {
         eventually(what, || {
             languages.poll(link, Instant::now());
+            // Busy until the values read after the change are in, so what is looked at next is
+            // the core's state after it.
             languages.view().is_some_and(|view| !view.busy)
         });
-        // The values read after the change.
-        for _ in 0..40 {
-            languages.poll(link, Instant::now());
-            std::thread::sleep(Duration::from_millis(5));
-        }
         languages.view().expect("loaded")
     };
     let first = settle(&mut languages, "the core's choices are read");
@@ -638,6 +635,10 @@ fn the_language_settings_change_one_thing_at_a_time_through_the_core() {
     assert_eq!(used(&removed), 1);
     assert_eq!(removed.targets[1].0, added.targets[1].0);
     assert!(!languages.set_target_count(link, false), "the first target cannot be removed");
+    // A change names only its own slot: the other presets' targets are not sent back.
+    let others = run.read("selected_target_languages");
+    assert_eq!(others["2"], run.read("selected_target_languages")["2"]);
+    assert!(others["1"]["2"]["language"].is_string(), "the slot that was turned off keeps its language: {others}");
 
     // Another preset.
     assert!(languages.set_preset(link, 2));

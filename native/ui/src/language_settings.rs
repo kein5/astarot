@@ -110,11 +110,11 @@ pub struct LanguageView {
 impl LanguageView {
     /// Whether another target can be added, and whether the last one can be removed.
     pub fn can_add_target(&self) -> bool {
-        self.targets.iter().any(|(_, used)| !used)
+        self.targets.iter().skip(1).any(|(_, used)| !used)
     }
 
     pub fn can_remove_target(&self) -> bool {
-        self.targets.iter().filter(|(_, used)| *used).count() > 1
+        self.targets.iter().skip(1).any(|(_, used)| *used)
     }
 
     /// The label of a language by its key; the key's own language while the list is not in.
@@ -148,7 +148,9 @@ pub struct LanguageSettings {
     languages: Vec<Language>,
     selectable_engines: Option<Vec<String>>,
     reads: [RequestSlot; 6],
-    languages_read: bool,
+    /// A change was answered and the core's values after it are not all in yet: until they
+    /// are, nothing else is changed, since a change is made from the values shown.
+    settling: bool,
     asked: Option<Instant>,
     /// The change on its way.
     write: RequestSlot,
@@ -207,10 +209,9 @@ impl LanguageSettings {
                     let ids = answer.as_array().map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect());
                     self.selectable_engines = ids;
                 }
-                _ => {
-                    self.languages = answer.as_array().map(|list| list.iter().filter_map(Language::parse).collect()).unwrap_or_default();
-                    self.languages_read = !self.languages.is_empty();
-                }
+                // Read each time: the core narrows the list when the recognition engine or its
+                // model changes.
+                _ => self.languages = answer.as_array().map(|list| list.iter().filter_map(Language::parse).collect()).unwrap_or_default(),
             }
         }
         if let Some(reply) = self.write.poll(link) {
@@ -221,15 +222,22 @@ impl LanguageSettings {
                     None => errors::unexpected_error_key().message().arg("code", if code.is_empty() { reply.endpoint.clone() } else { code }).to_string(),
                 }
             });
-            // The core's values after the change, or after its refusal.
+            // The core's values after the change, or after its refusal. A read on its way set
+            // out before the answer and may tell the values of before: it is dropped.
             self.asked = None;
+            self.settling = true;
+            for slot in &mut self.reads {
+                slot.cancel();
+            }
+        } else if self.settling && self.asked.is_some() && self.reads.iter().all(|slot| !slot.is_pending()) {
+            // Every read sent after the change is in.
+            self.settling = false;
         }
         // Not while a change is on its way: its answer is followed by a read of its own.
         if !self.write.is_pending() && self.asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY) {
             self.asked = Some(now);
             for (index, name) in READS.iter().enumerate() {
-                let once = index == 5 && self.languages_read;
-                if !once && !self.reads[index].is_pending() {
+                if !self.reads[index].is_pending() {
                     self.reads[index].send(link, &endpoint::get_data(name), None);
                 }
             }
@@ -280,7 +288,7 @@ impl LanguageSettings {
             engine,
             engines,
             some_engines_unavailable,
-            busy: self.write.is_pending(),
+            busy: self.write.is_pending() || self.settling,
         })
     }
 
@@ -294,7 +302,7 @@ impl LanguageSettings {
 
     /// Sends a change, unless one is on its way or the core's choices are not in yet.
     fn change(&mut self, link: &CoreLink, endpoint: &str, value: Option<Value>) -> bool {
-        if self.write.is_pending() || !self.is_loaded() || !link.is_ready() {
+        if self.write.is_pending() || self.settling || !self.is_loaded() || !link.is_ready() {
             return false;
         }
         self.refusal = None;
@@ -311,11 +319,20 @@ impl LanguageSettings {
         self.change(link, &endpoint::set_data("selected_tab_no"), Some(json!(name)))
     }
 
-    /// The saved slots with `slot` of the preset in use changed by `edit`.
+    /// `slot` of the preset in use changed by `edit`, and nothing else: the core keeps every
+    /// slot a change does not name, so a slot this screen read a while ago is not sent back
+    /// over what another screen stored since.
     fn with_slot(saved: Option<&Value>, tab: &str, slot: &str, edit: impl FnOnce(&mut Map<String, Value>)) -> Option<Value> {
         let mut all = saved?.clone();
-        let entry = all.get_mut(tab)?.get_mut(slot)?.as_object_mut()?;
-        edit(entry);
+        // Every other slot is sent with nothing in it, which the core reads as "keep yours".
+        for (name, slots) in all.as_object_mut()? {
+            for (place, entry) in slots.as_object_mut()? {
+                if name != tab || place != slot {
+                    *entry = json!({ "language": null, "country": null, "enable": null });
+                }
+            }
+        }
+        edit(all.get_mut(tab)?.get_mut(slot)?.as_object_mut()?);
         Some(all)
     }
 
@@ -342,12 +359,12 @@ impl LanguageSettings {
     /// Adds the next target, or removes the last one. A removed target keeps its language.
     pub fn set_target_count(&mut self, link: &CoreLink, add: bool) -> bool {
         let Some(view) = self.view() else { return false };
-        let used = view.targets.iter().filter(|(_, used)| *used).count();
-        // Adding uses the slot after the last one in use; removing gives up the last one.
-        let target = if add { used } else { used.saturating_sub(1) };
-        if target == 0 || target >= PRESETS.len() || (add && !view.can_add_target()) || (!add && !view.can_remove_target()) {
-            return false;
-        }
+        // Adding uses the first slot after the first that is not in use; removing gives up the
+        // last one in use. The slots are looked at one by one: the core also keeps a second
+        // slot off with a third one on.
+        let later = view.targets.iter().enumerate().skip(1);
+        let found = if add { later.clone().find(|(_, (_, used))| !used) } else { later.clone().filter(|(_, (_, used))| *used).last() };
+        let Some((target, _)) = found.filter(|(target, _)| *target < PRESETS.len()) else { return false };
         let Some(tab) = self.saved.tab.clone() else { return false };
         let value = Self::with_slot(self.saved.targets.as_ref(), &tab, PRESETS[target], |entry| {
             entry.insert("enable".into(), json!(add));
@@ -378,7 +395,6 @@ impl LanguageSettings {
         self.saved = Saved { tab: Some(tab.to_owned()), yours: Some(yours), targets: Some(targets), engines: Some(engines) };
         self.selectable_engines = Some(selectable.iter().map(|id| (*id).to_owned()).collect());
         self.languages = languages.iter().map(|(language, country)| Language { language: (*language).to_owned(), country: (*country).to_owned() }).collect();
-        self.languages_read = true;
     }
 }
 
@@ -447,8 +463,12 @@ mod tests {
         .expect("the slot is there");
         assert_eq!(changed["2"]["2"]["enable"], json!(true));
         assert_eq!(changed["2"]["2"]["language"], json!("Korean"), "it keeps its language");
-        assert_eq!(changed["1"], targets["1"]);
-        assert_eq!(changed["3"], targets["3"]);
+        // Every other slot goes with nothing in it: the core keeps its own value there, also
+        // one another screen stored after this one read it.
+        let kept = json!({ "language": null, "country": null, "enable": null });
+        for (tab, slot) in [("1", "1"), ("1", "2"), ("2", "1"), ("2", "3"), ("3", "3")] {
+            assert_eq!(changed[tab][slot], kept, "{tab}/{slot}");
+        }
         assert_eq!(LanguageSettings::with_slot(Some(&targets), "9", "1", |_| {}), None, "no such preset");
     }
 
