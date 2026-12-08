@@ -15,7 +15,7 @@ use astarot_ui::settings_frame::PageId;
 use astarot_ui::message_box::SendRules;
 use astarot_ui::panel::MessageView;
 use astarot_ui::io_flow::{FlowView, IoFlow};
-use astarot_ui::language_settings::LanguageView;
+use astarot_ui::language_settings::{EngineChoice, LanguageView};
 use astarot_ui::quick_settings::QuickView;
 use astarot_ui::{ControlPanel, Feature, PanelAction, PanelContext, SwitchView};
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
@@ -837,8 +837,11 @@ fn language_view() -> LanguageView {
             (key("French", "France"), "French (France)".into()),
         ],
         engine: "CTranslate2".into(),
-        engines: vec![("CTranslate2".into(), "AI translation (local)".into()), ("DeepL_API".into(), "DeepL API".into())],
-        some_engines_unavailable: true,
+        engines: vec![
+            EngineChoice { id: "CTranslate2".into(), name: "AI translation (local)".into(), available: true },
+            EngineChoice { id: "DeepL_API".into(), name: "DeepL API".into(), available: true },
+            EngineChoice { id: "Gemini_API".into(), name: "Gemini API".into(), available: false },
+        ],
         busy: false,
     }
 }
@@ -868,7 +871,36 @@ fn the_language_settings_open_from_a_button_that_names_the_pair_in_use() {
     assert_eq!(stage.take_asked(), [PanelAction::SwapLanguages, PanelAction::AddTarget]);
     // One target is in use: there is none to remove, and one select for it.
     assert!(stage.node(Role::Button, "Remove the last target language").is_disabled());
-    assert!(stage.says("Engines you cannot select do not work with these languages or your current settings."));
+    assert!(stage.says("Engines you cannot select do not work with these languages or your current settings. Check API keys and other setup in Settings > Translation."));
+}
+
+#[test]
+fn the_translators_are_listed_under_a_button_and_the_ones_that_cannot_be_chosen_are_greyed() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
+    stage.app.languages = Some(language_view());
+    stage.frames(3);
+    stage.tab_to(Role::Button, "Language settings · Japanese (Japan) → English (United States)");
+    stage.key(Key::Space);
+    // The button names what it sets and the translator in use.
+    let opener = "Translator: AI translation (local)";
+    assert!(stage.find(Role::MenuItem, "DeepL API").is_none(), "{:?}", stage.names());
+    stage.click(Role::Button, opener);
+    let item = |stage: &Stage, name: &str| stage.names().into_iter().find(|(role, label)| matches!(role, Role::MenuItem | Role::MenuItemCheckBox | Role::MenuItemRadio) && label == name).map(|(role, label)| stage.node(role, &label));
+    // Every translator is in the list: the one that cannot be chosen is there, and greyed.
+    assert!(!item(&stage, "DeepL API").expect("listed").is_disabled());
+    assert!(item(&stage, "Gemini API").expect("listed").is_disabled(), "{:?}", stage.names());
+    // A press on a greyed one asks for nothing; on one that can be chosen, for that one.
+    let role_of = |stage: &Stage, name: &str| stage.names().into_iter().find(|(role, label)| matches!(role, Role::MenuItem | Role::MenuItemCheckBox | Role::MenuItemRadio) && label == name).map(|(role, _)| role).expect("listed");
+    let role = role_of(&stage, "Gemini API");
+    stage.click(role, "Gemini API");
+    assert_eq!(stage.take_asked(), []);
+    if item(&stage, "DeepL API").is_none() {
+        stage.click(Role::Button, opener);
+    }
+    let role = role_of(&stage, "DeepL API");
+    stage.click(role, "DeepL API");
+    assert_eq!(stage.take_asked(), [PanelAction::SetTranslator("DeepL_API".into())]);
 }
 
 #[test]
