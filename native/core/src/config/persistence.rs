@@ -837,8 +837,9 @@ impl Config {
     /// Whether a change is not where it is kept yet:
     ///
     /// - a setting not in the file: its save is still to come, failed, or will not come because
-    ///   the settings were closed before the change ([`Config::close`]). Not counted while the
-    ///   file could not be read, as nothing is saved then.
+    ///   the settings were closed before the change ([`Config::close`]). The last save having
+    ///   failed counts by itself, whatever it was to write. Not counted while the file could not
+    ///   be read, as nothing is saved then.
     /// - a key not in the store: one the store did not take or did not delete, or one still to
     ///   move there. The store is tried again with every save, also while the file cannot be
     ///   saved, and no longer by itself once the settings are closed.
@@ -848,7 +849,10 @@ impl Config {
     /// is harmless.
     pub fn holds_unsaved_change(&self) -> bool {
         let state = self.state.lock().unwrap();
-        state.file.secrets.left() || (state.file.loaded && state.file.changes != state.file.changes_saved)
+        let file = &state.file;
+        // A save that failed leaves the file behind also when no setting changed: a key the
+        // store took since is still in it.
+        file.secrets.left() || (file.loaded && (file.save_failed || file.changes != file.changes_saved))
     }
 
     /// Saves what is pending and stops the saver.
@@ -1501,6 +1505,16 @@ mod persistence_api_tests {
         assert_eq!(config.try_save_now(), SaveOutcome::Saved);
         assert!(!config.holds_unsaved_change());
         assert_eq!(on_disk()["UI_SCALING"], serde_json::json!(170));
+
+        // A failed save with no setting changed leaves the file behind all the same: it may
+        // still hold a key the store has taken since.
+        fs::remove_file(&cfg_path).unwrap();
+        fs::create_dir(&cfg_path).unwrap();
+        assert!(matches!(config.try_save_now(), SaveOutcome::Failed { .. }));
+        assert!(config.holds_unsaved_change());
+        fs::remove_dir(&cfg_path).unwrap();
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        assert!(!config.holds_unsaved_change());
 
         // Settings whose file could not be read save nothing, so nothing of theirs is unsaved.
         let blocked_dir = tempfile::tempdir().unwrap();
