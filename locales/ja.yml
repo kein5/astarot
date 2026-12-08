@@ -4331,6 +4331,10 @@ cpui:
             counters: "保存 {{saves}} 回 | 倍率 {{scale}} | 設定 {{total}} 件"
             saved_now: "設定を保存しました（{{saves}} 回目）"
             reloaded: "コアから設定を再読み込みしました"
+        # 設定の枠組み（native/ui/src/settings_frame）。メニュー、検索、用途の文言は config_page のキーを使う。
+        frame:
+            # 設定がまだこの画面にないページに出す。
+            page_pending: "このページの設定は、まだ用意できていません。"
     # リアルタイム音声経路の状態と失敗（native/ui/src/realtime.rs）。
     realtime:
         phase_initializing: "初期化中"

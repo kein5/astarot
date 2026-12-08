@@ -959,6 +959,8 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
     .with_realtime(Arc::clone(&realtime))
     .with_close_config_on_exit(false)
     .with_bench_disabled();
+    // The voice route is on the speech recognition page of the settings.
+    app.settings_frame_mut().open_page(astarot_ui::PageId::Transcription);
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut target = Offscreen::with_fonts(860.0, 640.0, 1.25, &FontConfig::default().to_cpui_font_set())
         .expect("offscreen");
@@ -997,6 +999,28 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         .expect("the microphone's select");
     assert_eq!(select.2, automatic, "disabled while the microphone is chosen automatically");
     assert_eq!(disabled(&running, "開始"), Some(true), "already started");
+    // The read-aloud volume stays in the route window, not on the speech recognition page.
+    assert!(
+        !ctx.accessibility().nodes.iter().any(|(_, n)| {
+            [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains("読み上げの音量"))
+        }),
+        "read-aloud volume must not appear on the speech recognition page"
+    );
+
+    // While the microphone can be stopped, the speech recognition page stays in the menu even if
+    // the user switches uses to voice_changer and moves to another page.
+    let transcription_label = astarot_ui::PageId::Transcription.label().to_string();
+    let menu_has_transcription = |ctx: &mut Context| {
+        ctx.accessibility()
+            .nodes
+            .iter()
+            .any(|(_, n)| n.role() == cpui::accesskit::Role::Link && n.label() == Some(transcription_label.as_str()))
+    };
+    realtime.config().write(astarot_core::config::keys::USAGE_PRESETS, vec!["voice_changer".to_string()]).expect("uses");
+    app.settings_frame_mut().open_page(astarot_ui::settings_frame::PageId::Device);
+    let _ = ctx.frame(&mut target, &mut app);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert!(menu_has_transcription(&mut ctx), "speech recognition stays in the menu while running");
 
     // 10. Stop pipeline -> Stopped state + Caption overlay hidden.
     realtime.stop_mic_pipeline();
@@ -1004,6 +1028,11 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         let s = realtime.snapshot();
         !s.mic_active && s.phase == RealtimePhase::Stopped && !s.caption_overlay_open
     });
+    // Once stopped, the menu returns to the usage filter while another page is open.
+    let _ = ctx.frame(&mut target, &mut app);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert!(!menu_has_transcription(&mut ctx), "speech recognition follows the usage filter once stopped");
+    app.settings_frame_mut().open_page(astarot_ui::settings_frame::PageId::Transcription);
     // Nothing runs any more: there is nothing to stop, as on the Tauri app's stop button.
     let _ = ctx.frame(&mut target, &mut app);
     let _ = ctx.frame(&mut target, &mut app);
@@ -1136,6 +1165,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         .with_realtime(Arc::clone(&realtime))
         .with_close_config_on_exit(false)
         .with_bench_disabled();
+        app.settings_frame_mut().open_page(astarot_ui::PageId::Transcription);
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut target = Offscreen::with_fonts(860.0, 1400.0, 1.25, &FontConfig::default().to_cpui_font_set())
             .expect("offscreen");

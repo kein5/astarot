@@ -516,6 +516,23 @@ pub fn rust_index(messages: &[Message]) -> String {
     out
 }
 
+/// The Rust source of `REFERENCE_TEXTS`: the text every key has in the reference language, as the
+/// locale file writes it (with its `{{name}}` variables, a plural by its `other` form), in the
+/// order of [`rust_index`]. A search over the settings also finds a setting by these words
+/// while another language is shown.
+pub fn rust_reference_texts(messages: &[Message]) -> String {
+    let mut sorted: Vec<&Message> = messages.iter().collect();
+    sorted.sort_by(|a, b| a.key.as_bytes().cmp(b.key.as_bytes()));
+    let mut out =
+        "// Generated from locales/en.yml by native/i18n/build.rs. Do not edit.\n".to_owned();
+    let _ = writeln!(out, "static REFERENCE_TEXTS: [&str; {}] = [", sorted.len());
+    for message in sorted {
+        let _ = writeln!(out, "    {:?},", message.text);
+    }
+    out.push_str("];\n");
+    out
+}
+
 fn constructor(message: &Message) -> String {
     format!(
         "crate::Key::new({:?}, {:?}, &{:?})",

@@ -29,6 +29,24 @@ pub fn setting_row_label_width(available_width: f32, theme: &SegalTheme) -> Opti
     if available_width < NARROW_BREAKPOINT {
         return None;
     }
+    two_column_label_width(available_width, theme)
+}
+
+/// The label column's width for a row that has `available_width` in a window `window_width`
+/// wide, or `None` when the row stacks: in a window under [`NARROW_BREAKPOINT`], or where the row
+/// cannot hold two columns. The window decides, not the row's own width: beside a navigation
+/// rail a row is narrower than the breakpoint in a window that is not (`DESIGN.md`: the labels
+/// stack under 42rem of content or in a 700 px window).
+fn row_label_width(window_width: f32, available_width: f32, theme: &SegalTheme) -> Option<f32> {
+    if window_width < NARROW_BREAKPOINT {
+        return None;
+    }
+    two_column_label_width(available_width, theme)
+}
+
+/// The label column's width for a row that has `available_width`, or `None` when that width
+/// cannot hold a scaled label column and a usable control column side by side.
+fn two_column_label_width(available_width: f32, theme: &SegalTheme) -> Option<f32> {
     let scale = (theme.ui_scaling_percent as f32 / 100.0).max(0.4);
     let gap = theme.spacing.medium;
     let min_label = (MIN_LABEL_WIDTH_AT_100 * scale).round();
@@ -306,7 +324,8 @@ fn render_setting_row(
     focusable_info: bool,
     control: impl FnOnce(&mut Ui<'_>) -> bool,
 ) {
-    let label_width = setting_row_label_width(ui.available_width(), theme);
+    let (window_width, _) = ui.window_size();
+    let label_width = row_label_width(window_width, ui.available_width(), theme);
     let stacked = label_width.is_none();
     let mut info_focused = false;
     let mut label_resp: Option<Response> = None;
@@ -541,6 +560,23 @@ mod tests {
             assert_eq!(snap.width, width as u32);
             assert_eq!(snap.height, 400);
         }
+    }
+
+    #[test]
+    fn the_window_decides_whether_a_row_stacks_and_the_row_whether_two_columns_fit() {
+        let theme = SegalTheme::dark_studio();
+        // Beside a 208 px rail in the default window, a row has some 600 px: two columns.
+        assert_eq!(row_label_width(870.0, 606.0, &theme), Some(220.0));
+        // The same row in a window under the breakpoint stacks.
+        assert_eq!(row_label_width(699.0, 606.0, &theme), None);
+        // A wide window does not help a row too narrow for a label and a usable control.
+        assert_eq!(row_label_width(1280.0, 480.0, &theme), None);
+        // At a larger UI size the columns need more room.
+        let large = SegalTheme::dark_studio().with_ui_scaling(200);
+        assert_eq!(row_label_width(1280.0, 900.0, &large), None);
+        assert!(row_label_width(1280.0, 1000.0, &large).is_some());
+        // A row as wide as its window is judged as before.
+        assert_eq!(row_label_width(860.0, 802.0, &theme), setting_row_label_width(802.0, &theme));
     }
 
     #[test]
@@ -829,7 +865,7 @@ mod tests {
                 assert!(out.drawn);
                 let at = format!("width={width} dpi={dpi} scale={scale}");
 
-                let label_width = setting_row_label_width(app.row_available, &theme);
+                let label_width = row_label_width(width, app.row_available, &theme);
                 let bounds_of = |ctx: &mut Context, label: &str| {
                     ctx.accessibility()
                         .nodes
@@ -995,7 +1031,7 @@ mod tests {
                         .and_then(|(_, n)| n.bounds())
                         .expect("info icon bounds");
 
-                    let expected_label_w = setting_row_label_width(app.row_available, &theme);
+                    let expected_label_w = row_label_width(width, app.row_available, &theme);
                     match expected_label_w {
                         Some(label_w) => {
                             let label_col_right = f64::from(app.row_rect.x + label_w);

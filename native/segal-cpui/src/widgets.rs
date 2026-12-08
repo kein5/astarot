@@ -217,6 +217,143 @@ pub fn sidebar_item<V: PartialEq>(
     })
 }
 
+/// Width of the settings' icon rail in logical px at 100% UI scaling (`DESIGN.md` "Layout": the
+/// rail a narrow window shows, which widens over the page for the pointer and the keyboard).
+pub const SIDEBAR_COMPACT_WIDTH_BASE: f32 = 56.0;
+
+/// Minimum inner width of a compact sidebar row so CPUI's fixed horizontal item padding (8 px on
+/// each side) and 13 px icon fit without clipping at low UI scaling.
+const SIDEBAR_COMPACT_ITEM_MIN_WIDTH: f32 = 29.0;
+
+/// The width of the settings' icon rail at the theme's UI scaling.
+pub fn sidebar_compact_width(theme: &SegalTheme) -> f32 {
+    let min_width = (2.0 * theme.spacing.small + SIDEBAR_COMPACT_ITEM_MIN_WIDTH).ceil();
+    (SIDEBAR_COMPACT_WIDTH_BASE * scale(theme)).round().max(min_width)
+}
+
+/// A group of sidebar items in the icon rail, which has no room for the group's name: a hairline
+/// stands where [`sidebar_group`] has the name, as high as it, so the items do not move when the
+/// rail widens. Assistive technology still reads the group by its name.
+pub fn sidebar_group_rule<R>(ui: &mut Ui<'_>, theme: &SegalTheme, label: &str, body: impl FnOnce(&mut Ui<'_>) -> R) -> R {
+    let style = Style::column().w_fill().gap(theme.spacing.xsmall);
+    region(ui, style, Role::Group, label, |ui| {
+        ui.row()
+            .w_fill()
+            .h((GROUP_LABEL_HEIGHT_BASE * scale(theme)).round())
+            .px(ITEM_PADDING)
+            .items_center()
+            .children(|ui| {
+                ui.row().w_fill().h(1.0).bg(theme.palette.border).children(|_| {});
+            });
+        body(ui)
+    })
+}
+
+/// What a [`sidebar_entry`] shows and is called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SidebarEntry<'a> {
+    /// The words on the row.
+    pub label: &'a str,
+    /// The name for assistive technology, which is also the tooltip when the row does not show
+    /// it in full: a longer name than `label`, or the row of an icon rail.
+    pub name: &'a str,
+    pub icon: Option<IconName>,
+    /// The row of an icon rail: the icon alone.
+    pub compact: bool,
+}
+
+/// One page of a navigation rail, as [`sidebar_item`], whose row may show less than its name:
+/// a shorter label, or only its icon in an icon rail. The name is what assistive technology reads
+/// and what the tooltip says.
+pub fn sidebar_entry<V: PartialEq>(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    current: &mut V,
+    value: V,
+    entry: SidebarEntry<'_>,
+) -> Response {
+    let scoped = sidebar_theme(&ui.theme(), theme);
+    ui.with_theme(scoped, |ui| {
+        let shown = if entry.compact { "" } else { entry.label };
+        let mut item = ui.sidebar_item(current, value, shown).aria_label(entry.name);
+        if entry.compact || entry.name != entry.label {
+            item = item.tooltip(entry.name);
+        }
+        match entry.icon {
+            Some(icon) => item.icon(icon).response(),
+            None => item.response(),
+        }
+    })
+}
+
+/// A row of a navigation rail that does something instead of opening a page, such as showing more
+/// of the rail: shaped as [`sidebar_entry`]'s rows, so an icon rail keeps its column, and read by
+/// assistive technology as a button named `entry.name`. `tooltip` says what pressing it does.
+///
+/// Returns its response and whether it was pressed this frame, by the pointer or with Space or
+/// Enter while it has the keyboard.
+pub fn sidebar_action(ui: &mut Ui<'_>, theme: &SegalTheme, entry: SidebarEntry<'_>, tooltip: &str) -> (Response, bool) {
+    let scoped = sidebar_theme(&ui.theme(), theme);
+    ui.with_theme(scoped, |ui| {
+        // CPUI's row sets its value when pressed: a value it never holds makes every press count.
+        let mut pressed = false;
+        let shown = if entry.compact { "" } else { entry.label };
+        let item = ui.sidebar_item(&mut pressed, true, shown).aria_role(Role::Button).aria_label(entry.name).tooltip(tooltip);
+        let response = match entry.icon {
+            Some(icon) => item.icon(icon).response(),
+            None => item.response(),
+        };
+        (response, response.changed())
+    })
+}
+
+/// The theme CPUI's accordion is drawn with for a [`fold`]: the title's ground under the pointer
+/// is the lists' hover ground, and its arrow is as quiet as the secondary text.
+fn fold_theme(base: &Theme, theme: &SegalTheme) -> Theme {
+    let p = theme.palette;
+    Theme {
+        muted: p.secondary_hover,
+        foreground: p.text,
+        muted_foreground: p.secondary_text,
+        radius_sm: theme.radii.control,
+        ..*base
+    }
+}
+
+/// A part of a page that is kept closed until it is asked for: a bar with `title` and an arrow,
+/// which shows `body` under it while `open`. A click on the bar, or Space or Enter while it has
+/// the keyboard, changes `open`; the caller may change it too, to open the fold around something
+/// it leads to. Assistive technology reads the bar as a button that is expanded or collapsed.
+///
+/// Returns what `body` returns, or `None` while closed. The height follows the theme's motion,
+/// and changes at once under reduced motion.
+pub fn fold<R>(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    title: &str,
+    open: &mut bool,
+    body: impl FnOnce(&mut Ui<'_>) -> R,
+) -> Option<R> {
+    let outer = ui.theme();
+    let scoped = fold_theme(&outer, theme);
+    let mut section = open.then_some(0);
+    let result = ui
+        .column()
+        .w_fill()
+        .bg(theme.palette.surface)
+        .border(1.0, theme.palette.border)
+        .rounded(theme.radii.group)
+        .children(|ui| {
+            ui.with_theme(scoped, |ui| {
+                // What stands in the fold keeps the look it has anywhere else.
+                ui.accordion()
+                    .value(&mut section)
+                    .children(|sections| sections.item(title).children(|ui| ui.with_theme(outer, body)))
+            })
+        });
+    *open = section == Some(0);
+    if *open { result } else { None }
+}
 /// The theme CPUI's combobox is drawn with: the field's border lightens under the pointer, as the
 /// kit's field does, and the row the keys or the pointer are on takes the lists' hover ground.
 fn combobox_theme(base: &Theme, theme: &SegalTheme) -> Theme {
@@ -1396,5 +1533,224 @@ mod tests {
             stage.click(Role::Button, NOTIFY);
             dump(&stage, &format!("long-{percent}-{width}"));
         }
+    }
+
+    const TTS_NAME: &str = "テキスト読み上げ（TTS）";
+    const TTS_LABEL: &str = "テキスト読み上げ";
+    const MORE: &str = "ほかのページ（2）";
+    const MORE_HINT: &str = "用途で選んだものでは出さないページです";
+    const FOLD: &str = "詳細設定";
+    const INSIDE: &str = "中の操作";
+
+    /// A rail whose rows show less than their names, with a row that acts, beside a fold.
+    struct RailAndFold {
+        theme: SegalTheme,
+        compact: bool,
+        page: u8,
+        pressed: u32,
+        open: bool,
+        fold_returned: Option<()>,
+    }
+
+    impl App for RailAndFold {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let theme = self.theme;
+            let compact = self.compact;
+            let width = if compact { sidebar_compact_width(&theme) } else { sidebar_width(&theme) };
+            ui.row().fill().bg(theme.palette.canvas).children(|ui| {
+                ui.column().w(width).h_fill().p(8.0).bg(theme.palette.rail).children(|ui| {
+                    let mut rows = |ui: &mut Ui<'_>| {
+                        let tts = SidebarEntry { label: TTS_LABEL, name: TTS_NAME, icon: Some(IconName::Settings), compact };
+                        sidebar_entry(ui, &theme, &mut self.page, 0, tts);
+                        let plain = SidebarEntry { label: NAV[0], name: NAV[0], icon: Some(IconName::Settings), compact };
+                        sidebar_entry(ui, &theme, &mut self.page, 1, plain);
+                    };
+                    if compact {
+                        sidebar_group_rule(ui, &theme, "会話の基本", &mut rows);
+                    } else {
+                        sidebar_group(ui, &theme, "会話の基本", &mut rows);
+                    }
+                    let more = SidebarEntry { label: MORE, name: MORE, icon: Some(IconName::ChevronDown), compact };
+                    let (_, pressed) = sidebar_action(ui, &theme, more, MORE_HINT);
+                    self.pressed += u32::from(pressed);
+                });
+                ui.column().fill().p(16.0).gap(12.0).children(|ui| {
+                    self.fold_returned = fold(ui, &theme, FOLD, &mut self.open, |ui| {
+                        ui.button(INSIDE);
+                    });
+                    ui.button(CLOSE);
+                });
+            });
+        }
+    }
+
+    /// Any app drawn off screen, driven by the pointer and the keys.
+    struct Bench<A: App> {
+        ctx: Context,
+        target: Offscreen,
+        app: A,
+        start: Instant,
+        ms: u64,
+    }
+
+    impl<A: App> Bench<A> {
+        fn new(theme: SegalTheme, app: A) -> Self {
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let target = Offscreen::new(700.0, 400.0, 1.0).expect("offscreen");
+            let mut bench = Self { ctx, target, app, start: Instant::now(), ms: 0 };
+            bench.frames(3);
+            bench
+        }
+
+        fn frames(&mut self, count: u32) {
+            for _ in 0..count {
+                self.ms += 16;
+                self.ctx.input.time = Some(self.start + Duration::from_millis(self.ms));
+                let _ = self.ctx.frame(&mut self.target, &mut self.app);
+            }
+        }
+
+        fn key(&mut self, key: Key) {
+            self.ctx.input.keys.push(key);
+            self.frames(2);
+        }
+
+        fn node(&self, role: Role, label: &str) -> Node {
+            let nodes = self.ctx.accessibility().nodes;
+            let found = nodes.into_iter().find(|(_, n)| n.role() == role && n.label() == Some(label));
+            found.unwrap_or_else(|| panic!("no {role:?} named {label}")).1
+        }
+
+        fn has(&self, role: Role, label: &str) -> bool {
+            self.ctx.accessibility().nodes.iter().any(|(_, n)| n.role() == role && n.label() == Some(label))
+        }
+
+        fn click(&mut self, role: Role, label: &str) {
+            let r = rect_of(&self.node(role, label));
+            self.ctx.input.pointer = Some((r.x + r.w / 2.0, r.y + r.h / 2.0));
+            self.frames(1);
+            (self.ctx.input.pressed, self.ctx.input.down) = (true, true);
+            self.frames(1);
+            (self.ctx.input.released, self.ctx.input.down) = (true, false);
+            self.frames(1);
+            self.ctx.input.pointer = None;
+            self.frames(2);
+        }
+
+        fn tab_to(&mut self, role: Role, label: &str) {
+            for _ in 0..24 {
+                let tree = self.ctx.accessibility();
+                if tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.role() == role && n.label() == Some(label)) {
+                    return;
+                }
+                self.key(Key::Tab);
+            }
+            panic!("Tab never reached {role:?} {label}");
+        }
+    }
+
+    fn rail_and_fold(compact: bool, reduced_motion: bool) -> Bench<RailAndFold> {
+        let theme = SegalTheme::dark_studio().with_reduced_motion(reduced_motion);
+        Bench::new(theme, RailAndFold { theme, compact, page: 1, pressed: 0, open: false, fold_returned: None })
+    }
+
+    #[test]
+    fn a_sidebar_entry_is_read_by_its_name_whatever_its_row_shows() {
+        let full = rail_and_fold(false, true);
+        let icons = rail_and_fold(true, true);
+        for bench in [&full, &icons] {
+            // The name carries the short name in its bracket; the row shows less.
+            let tts = bench.node(Role::Link, TTS_NAME);
+            assert_eq!(tts.aria_current(), None);
+            assert_eq!(bench.node(Role::Link, NAV[0]).aria_current(), Some(AriaCurrent::Page));
+            // The group keeps its name with or without room for it: its two pages, and in the
+            // wide rail the words of its name before them.
+            let parts = if bench.app.compact { 2 } else { 3 };
+            assert_eq!(bench.node(Role::Group, "会話の基本").children().len(), parts);
+        }
+        // The icon rail's rows are as high as the wide rail's and stand where they stand there:
+        // a hairline takes the place of the group's name.
+        let (wide, narrow) = (rect_of(&full.node(Role::Link, TTS_NAME)), rect_of(&icons.node(Role::Link, TTS_NAME)));
+        assert_eq!((wide.y, wide.h), (narrow.y, narrow.h));
+        assert_eq!(wide.w, sidebar_width(&full.app.theme) - 16.0);
+        assert_eq!(narrow.w, sidebar_compact_width(&icons.app.theme) - 16.0);
+        assert_eq!(sidebar_compact_width(&SegalTheme::dark_studio().with_ui_scaling(100)), 56.0);
+        assert_eq!(sidebar_compact_width(&SegalTheme::dark_studio().with_ui_scaling(200)), 112.0);
+        // At 40% scale the rail keeps room for its padding plus CPUI's item padding and 13 px icon.
+        let low = SegalTheme::dark_studio().with_ui_scaling(40);
+        assert!(sidebar_compact_width(&low) >= 2.0 * low.spacing.small + 29.0);
+    }
+
+    #[test]
+    fn a_sidebar_action_is_a_button_pressed_by_the_pointer_and_the_keys() {
+        for compact in [false, true] {
+            let mut bench = rail_and_fold(compact, true);
+            assert!(!bench.has(Role::Link, MORE), "it opens no page");
+            bench.click(Role::Button, MORE);
+            assert_eq!(bench.app.pressed, 1, "compact: {compact}");
+            bench.tab_to(Role::Button, MORE);
+            bench.key(Key::Enter);
+            bench.key(Key::Space);
+            assert_eq!(bench.app.pressed, 3, "every press counts");
+            assert_eq!(bench.app.page, 1, "and the page stays");
+        }
+    }
+
+    #[test]
+    fn a_fold_opens_for_a_press_a_key_and_its_caller() {
+        let mut bench = rail_and_fold(false, true);
+        assert_eq!(bench.node(Role::Button, FOLD).is_expanded(), Some(false));
+        assert!(!bench.has(Role::Button, INSIDE));
+        // The bar is as wide as its container.
+        let bar = rect_of(&bench.node(Role::Button, FOLD));
+        assert!(bar.w > 400.0, "{bar:?}");
+
+        bench.click(Role::Button, FOLD);
+        assert!(bench.app.open);
+        assert_eq!(bench.node(Role::Button, FOLD).is_expanded(), Some(true));
+        assert!(bench.has(Role::Button, INSIDE));
+        // What follows the fold stands under its content.
+        let (inside, after) = (rect_of(&bench.node(Role::Button, INSIDE)), rect_of(&bench.node(Role::Button, CLOSE)));
+        assert!(after.y >= inside.y + inside.h, "{inside:?} {after:?}");
+
+        bench.tab_to(Role::Button, FOLD);
+        bench.key(Key::Enter);
+        assert!(!bench.app.open);
+        assert!(!bench.has(Role::Button, INSIDE));
+        bench.key(Key::Space);
+        assert!(bench.app.open);
+
+        // The caller closes and opens it too, as a search that leads inside opens it.
+        bench.app.open = false;
+        bench.frames(2);
+        assert_eq!(bench.node(Role::Button, FOLD).is_expanded(), Some(false));
+        assert!(!bench.has(Role::Button, INSIDE));
+        bench.app.open = true;
+        bench.frames(2);
+        assert!(bench.has(Role::Button, INSIDE));
+    }
+
+    #[test]
+    fn a_fold_moves_only_without_reduced_motion() {
+        let settles_at_once = |reduced: bool| {
+            let mut bench = rail_and_fold(false, reduced);
+            bench.app.open = true;
+            bench.frames(2);
+            let early = rect_of(&bench.node(Role::Button, CLOSE)).y;
+            bench.frames(60);
+            early == rect_of(&bench.node(Role::Button, CLOSE)).y
+        };
+        assert!(settles_at_once(true), "under reduced motion the fold is open in the next frame");
+        assert!(!settles_at_once(false), "with motion what follows it moves down over some frames");
+
+        // While closing with motion enabled, `fold` returns `None` at once as documented.
+        let mut bench = rail_and_fold(false, false);
+        bench.app.open = true;
+        bench.frames(60);
+        assert!(bench.app.fold_returned.is_some());
+        bench.app.open = false;
+        bench.frames(1);
+        assert!(bench.app.fold_returned.is_none(), "closed fold must return None even while shrinking");
     }
 }

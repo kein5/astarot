@@ -262,6 +262,22 @@ fn a_key_is_found_by_its_name() {
 }
 
 #[test]
+fn the_reference_text_of_a_key_is_its_english_text_as_the_file_writes_it() {
+    // Whatever language is shown.
+    let _language = testing::use_language("ja");
+    let english = locale("en");
+    let plurals = plural_groups(&english);
+    for key in Key::all() {
+        let expected = match plurals.get(key.name()) {
+            Some(forms) => &forms["other"],
+            None => &english[key.name()],
+        };
+        assert_eq!(key.reference_text(), expected, "{}", key.name());
+    }
+    assert_eq!(keys::studio::MINIMIZE.reference_text(), "Minimize window");
+}
+
+#[test]
 fn the_constants_show_the_text_of_the_language() {
     let language = testing::use_language("en");
     assert_eq!(astarot_i18n::language(), "en");

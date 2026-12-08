@@ -4344,6 +4344,11 @@ cpui:
             counters: "Saves: {{saves}} | Scale: {{scale}} | Settings: {{total}}"
             saved_now: "Settings saved (save number {{saves}})"
             reloaded: "Settings read again from the core"
+        # The frame of the settings (native/ui/src/settings_frame). The menu, the search and the
+        # uses take their words from the keys under config_page.
+        frame:
+            # Shown on a page whose settings this screen does not have yet.
+            page_pending: "The settings of this page are not ready yet."
     # The state and the failures of the realtime voice route (native/ui/src/realtime.rs).
     realtime:
         phase_initializing: "Initializing"

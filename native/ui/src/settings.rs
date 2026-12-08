@@ -33,6 +33,7 @@ use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
 use crate::hotkey_state::VisibilityPress;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
+use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
 const EXTRA_SENSITIVE_KEYS: &[&str] = &[
@@ -210,6 +211,9 @@ pub struct SettingsApp {
 
     // Optional link to the running core: its numbered state and its endpoints, for the screens.
     core_link: Option<Arc<CoreLink>>,
+
+    /// The menu of pages, the search and the page open now. It knows nothing of this window.
+    frame: SettingsFrame,
 }
 
 /// What the core lists and names as the chosen microphone when there is none (`NO_DEVICE` in
@@ -344,6 +348,11 @@ impl SettingsApp {
             realtime_tts: false,
             realtime_caption_overlay: false,
             core_link: None,
+            frame: {
+                let mut frame = SettingsFrame::new();
+                frame.set_absent_sections(&[sections::VOICE_ROUTE]);
+                frame
+            },
         };
         app.sync_from_config();
         app.startup_font_family = app.persisted_font_family.clone();
@@ -472,6 +481,7 @@ impl SettingsApp {
         self.sync_realtime_fields(&snap);
         self.core_link = Some(Arc::clone(realtime.link()));
         self.realtime = Some(realtime);
+        self.frame.set_absent_sections(&[]);
         self
     }
 
@@ -506,6 +516,16 @@ impl SettingsApp {
     /// Returns the attached [`CoreLink`], if any.
     pub fn core_link(&self) -> Option<&Arc<CoreLink>> {
         self.core_link.as_ref()
+    }
+
+    /// The frame of the settings: the page open now, the search and the folds.
+    pub fn settings_frame(&self) -> &SettingsFrame {
+        &self.frame
+    }
+
+    /// The frame of the settings, for opening a page or a setting from outside the screen.
+    pub fn settings_frame_mut(&mut self) -> &mut SettingsFrame {
+        &mut self.frame
     }
 
     fn sync_realtime_fields(&mut self, snap: &RealtimeSnapshot) {
@@ -1175,6 +1195,27 @@ impl App for SettingsApp {
         let mut body_rect = Rect::default();
         let mut footer_rect = Rect::default();
 
+        // The frame draws the menu, the search and the page; this screen draws the page's content.
+        let mut frame = std::mem::take(&mut self.frame);
+        let frame_config = Arc::clone(&self.config);
+        let frame_core = self.core_link.clone();
+        // While the microphone can be stopped, keep its page in the menu regardless of the uses
+        // picked so the Stop button remains reachable.
+        let kept_pages: &[PageId] = if realtime_snap.as_ref().is_some_and(stop_is_offered) {
+            &[PageId::Transcription]
+        } else {
+            &[]
+        };
+        let frame_cx = FrameContext {
+            theme: &theme,
+            config: &frame_config,
+            core: frame_core.as_deref(),
+            width: win_w,
+            in_scroll: use_unified_scroll,
+            absent_sections: if realtime_snap.is_some() { &[] } else { &[sections::VOICE_ROUTE] },
+            kept_pages,
+        };
+
         let mut content = |ui: &mut Ui<'_>| {
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
@@ -1198,8 +1239,10 @@ impl App for SettingsApp {
                                 .truncate();
                         }
 
+                        frame.show(ui, &frame_cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
                         self.render_settings_body(
                             ui,
+                            page,
                             &theme,
                             &scaling_display,
                             stripe,
@@ -1215,6 +1258,7 @@ impl App for SettingsApp {
                             &mut clicked_row,
                             &mut list_response,
                         );
+                        });
 
                         let (_, f_resp) =
                             ui.column().w_fill().gap(6.0).children_with_response(|ui| {
@@ -1250,7 +1294,8 @@ impl App for SettingsApp {
                     );
 
                     let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
-                        ui.scroll().fill().gap(6.0).children(|ui| {
+                        // The menu and the page scroll on their own inside the frame.
+                        ui.column().fill().gap(6.0).children(|ui| {
                             if developer_tools {
                                 ui.text(&settings_file)
                                     .mono()
@@ -1259,8 +1304,10 @@ impl App for SettingsApp {
                                     .truncate();
                             }
 
+                            frame.show(ui, &frame_cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
                             self.render_settings_body(
                                 ui,
+                                page,
                                 &theme,
                                 &scaling_display,
                                 stripe,
@@ -1276,6 +1323,7 @@ impl App for SettingsApp {
                                 &mut clicked_row,
                                 &mut list_response,
                             );
+                            });
                         });
                     });
                     body_rect = body_resp.rect();
@@ -1335,6 +1383,10 @@ impl App for SettingsApp {
             }
         };
         self.title_bar = title_bar;
+        self.frame = frame;
+        if self.frame.take_config_written() {
+            self.refresh_config_rows();
+        }
 
         if let Some(prev_unified) = self.prev_unified_scroll
             && prev_unified == use_unified_scroll
@@ -1660,6 +1712,7 @@ impl SettingsApp {
     fn render_settings_body(
         &mut self,
         ui: &mut Ui<'_>,
+        page: &mut PageUi<'_>,
         theme: &SegalTheme,
         scaling_display: &str,
         stripe: cpui::Color,
@@ -1681,8 +1734,10 @@ impl SettingsApp {
             status_readout(ui, theme, ReadoutTone::Warning, &notice);
         }
 
-        // Realtime audio pipeline controls & status (only when attached in-process).
-        if let Some(snap) = realtime_snap {
+        // Realtime audio pipeline controls & status (only when attached in-process), on the speech
+        // recognition page.
+        if let Some(snap) = realtime_snap.filter(|_| page.id() == PageId::Transcription) {
+            page.section(ui, sections::VOICE_ROUTE, |ui, _| {
             setting_group(
                 ui,
                 theme,
@@ -1871,12 +1926,15 @@ impl SettingsApp {
                     );
                 },
             );
+            });
         }
 
         // Set by the "restart now" button of a row whose change waits for a restart.
         let mut restart_clicked = false;
 
-        // Group 1: IME text input, translation prompt & enumerated compute devices (first setting control for Tab, after the page heading's info mark)
+        // Group 1: IME text input, translation prompt & enumerated compute devices, on the translation page
+        if page.id() == PageId::Translation {
+        page.section(ui, sections::TRANSLATION, |ui, _| {
         setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {
             let desc: &str = &tr!(text::translation::INSTRUCTIONS_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::translation::llm_translation_instructions::LABEL).to_string();
@@ -1950,8 +2008,16 @@ impl SettingsApp {
                     .focused()
             });
         });
+        });
+        } else if self.llm_instructions_focused {
+            self.llm_instructions_focused = false;
+            self.llm_instructions_request = Some(FieldRequest::Leave);
+            ui.request_repaint();
+        }
 
-        // Group 2: Display, font strategy & behavior
+        // Group 2: Display, font strategy & behavior, on the appearance page
+        if page.id() == PageId::Appearance {
+        page.section(ui, sections::DISPLAY, |ui, _| {
         setting_group(ui, theme, &tr!(text::display::TITLE).to_string(), |ui| {
             let desc: &str = &tr!(text::display::FONT_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::appearance::font_family::LABEL).to_string();
@@ -2060,6 +2126,16 @@ impl SettingsApp {
                 check_updates_changed,
             );
         });
+        });
+        } else if self.ui_scaling_held {
+            self.ui_scaling_held = false;
+            ui.request_repaint();
+        }
+
+        // A page this screen has nothing for yet says so.
+        if !page.has_content() {
+            page.pending(ui);
+        }
 
         if restart_clicked {
             // The same request the OS side makes: the app ends as for a quit and starts again.

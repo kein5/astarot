@@ -6,6 +6,7 @@ use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Config, Environment, Platform as CorePlatform, keys};
 use astarot_platform::Platform;
 use astarot_ui::SettingsApp;
+use astarot_ui::settings_frame::PageId;
 use cpui::{Context, Key, Offscreen};
 use segal_cpui::FontConfig;
 
@@ -98,11 +99,20 @@ fn a_change_that_waits_for_a_restart_is_marked_on_its_row_and_offers_the_restart
     assert!(heading_says(&mut ctx, APPLIES_NOW) && !heading_says(&mut ctx, WAITS));
     assert!(!app.font_waits_for_restart() && !app.compute_device_waits_for_restart());
 
-    // Another font: Tab to the font select (the heading's mark, the instructions, the device,
-    // the precision, the font) and take the next choice with the arrow key.
-    for _ in 0..5 {
+    // Another font (on the appearance page): Tab to the font select and take the next choice.
+    let open_page = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, page: PageId| {
+        app.settings_frame_mut().open_page(page);
+        let _ = ctx.frame(target, app);
+        let _ = ctx.frame(target, app);
+    };
+    open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
+    for _ in 0..40 {
         ctx.input.push_key(Key::Tab);
         let _ = ctx.frame(&mut target, &mut app);
+        let tree = ctx.accessibility();
+        if tree.nodes.iter().find(|(nid, _)| *nid == tree.focus).and_then(|(_, n)| n.label()) == Some("使用フォント") {
+            break;
+        }
     }
     ctx.input.push_key(Key::Down);
     let _ = ctx.frame(&mut target, &mut app);
@@ -127,20 +137,22 @@ fn a_change_that_waits_for_a_restart_is_marked_on_its_row_and_offers_the_restart
     assert_eq!(config.read(keys::UI_SCALING), 110, "the next setting changed");
     assert_eq!(shown(&mut ctx).badges.len(), 1, "the mark outlasts the next change");
 
-    // A device that works after a restart: its row is marked too, each mark on its own row.
+    // A device that works after a restart (on the translation page): its row is marked too,
+    // and each page keeps its own row's mark.
     assert!(app.select_compute_device("directml", 0));
-    let _ = ctx.frame(&mut target, &mut app);
-    let _ = ctx.frame(&mut target, &mut app);
+    open_page(&mut ctx, &mut target, &mut app, PageId::Translation);
     assert!(app.compute_device_waits_for_restart());
-    let with_both = shown(&mut ctx);
-    assert_eq!((with_both.badges.len(), with_both.buttons.len()), (2, 2));
-    assert_marked(&with_both, "AI翻訳の処理デバイス", Some("処理タイプ"), 0);
-    assert_marked(&with_both, "使用フォント", None, 1);
+    let with_device = shown(&mut ctx);
+    assert_eq!((with_device.badges.len(), with_device.buttons.len()), (1, 1));
+    assert_marked(&with_device, "AI翻訳の処理デバイス", Some("処理タイプ"), 0);
 
-    // Back on the processor: nothing of the device's waits any more, and its mark goes.
+    // Back on the processor: nothing of the device's waits any more, and its mark goes,
+    // while the font's mark stays on the appearance page.
     assert!(app.select_compute_device("cpu", 0));
     let _ = ctx.frame(&mut target, &mut app);
     let _ = ctx.frame(&mut target, &mut app);
+    assert!(shown(&mut ctx).badges.is_empty());
+    open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
     let font_only = shown(&mut ctx);
     assert_eq!(font_only.badges.len(), 1);
 
