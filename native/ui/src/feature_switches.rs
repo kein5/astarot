@@ -192,6 +192,9 @@ pub struct SwitchView {
     pub pending: bool,
     /// The press on its way turns it on. A start can be taken back; a stop cannot.
     pub starting: bool,
+    /// The press waits for the core's first answers and was not sent yet: a second press
+    /// takes it back, whichever switch it is.
+    pub waiting: bool,
     /// Why it cannot be turned on; only while it is off and nothing is on its way.
     pub block: Option<Block>,
     /// What it is doing, under its name.
@@ -204,7 +207,7 @@ impl SwitchView {
     /// Whether a press does something now: turns it on or off, takes a start back, or says why
     /// it cannot be turned on. A request on its way that cannot be taken back takes no press.
     pub fn pressable(&self) -> bool {
-        !self.pending || (self.starting && matches!(self.feature, Feature::MicInput | Feature::Tts | Feature::Rvc))
+        !self.pending || self.waiting || (self.starting && matches!(self.feature, Feature::MicInput | Feature::Tts | Feature::Rvc))
     }
 }
 
@@ -335,8 +338,9 @@ pub struct FeatureSwitches {
     /// Whether the core has answered what the switches miss, and the voice changer's state:
     /// before both, a press that turns a switch on waits.
     readiness_known: bool,
-    /// The switch a press asked to turn on before the core's answers were in.
-    queued: Option<Feature>,
+    /// The switches a press asked to turn on before the core's answers were in, in the order
+    /// they were pressed.
+    queued: Vec<Feature>,
     /// The voice changer's request on its way is a stop.
     rvc_stopping: bool,
     /// Listening's answer to a press stands until the captions' state has been read after it.
@@ -559,18 +563,19 @@ impl FeatureSwitches {
             }
             Feature::Rvc => {
                 let on = self.direct.converted && self.direct.requested;
-                let asked = self.rvc_sources.is_pending() || self.rvc_request.is_pending() || self.queued == Some(Feature::Rvc);
+                let asked = self.rvc_sources.is_pending() || self.rvc_request.is_pending() || self.queued.contains(&Feature::Rvc);
                 let stopping = self.rvc_stopping || (self.direct.converted && self.direct.stopping);
                 let pending = asked || stopping || (self.direct.converted && self.direct.pending);
                 (on, pending, pending && !stopping)
             }
         };
-        let pending = pending || self.queued == Some(feature);
-        let starting = starting || self.queued == Some(feature);
+        let waiting = self.queued.contains(&feature);
+        let pending = pending || waiting;
+        let starting = starting || waiting;
         let block = (!on && !pending).then(|| self.blocks.get(feature.id()).cloned()).flatten();
         let mic_runs = feature == Feature::MicInput && snap.is_some_and(mic_on_or_pending);
         let (status, level) = if mic_runs { self.mic_status(on, inputs) } else { (None, None) };
-        SwitchView { feature, on, pending, starting, block, status, level }
+        SwitchView { feature, on, pending, starting, waiting, block, status, level }
     }
 
     /// Every switch, in order.
@@ -626,12 +631,13 @@ impl FeatureSwitches {
         // said why not. The press waits for them, and is made once they are in
         // ([`Self::take_queued`]). Turning off never waits.
         // A second press on the switch that waits takes the press back: nothing was sent yet.
-        if self.queued == Some(feature) {
-            self.queued = None;
+        if self.queued.contains(&feature) {
+            self.queued.retain(|queued| *queued != feature);
             return false;
         }
         if !view.on && !view.pending && !self.is_known() {
-            self.queued = Some(feature);
+            // Each switch waits on its own: a press on another one takes nothing away.
+            self.queued.push(feature);
             self.asked = None;
             return false;
         }
@@ -700,7 +706,7 @@ impl FeatureSwitches {
     /// taken also with no panel open ([`Self::poll`]): the voice changer starts in two steps,
     /// and the second is sent when the first is answered.
     pub fn is_waiting(&self) -> bool {
-        self.queued.is_some()
+        !self.queued.is_empty()
             || self.rvc_sources.is_pending()
             || self.rvc_request.is_pending()
             || self.listening.slot.is_pending()
@@ -709,21 +715,26 @@ impl FeatureSwitches {
 
     /// Whether the core's answers a press needs are in: what each switch misses, and the voice
     /// changer's state.
-    fn is_known(&self) -> bool {
+    pub fn is_known(&self) -> bool {
         self.readiness_known && self.direct.known
     }
 
-    /// The switch a press asked to turn on before the core's answers were in, once they are:
-    /// its host makes the press again, with everything it needs. The press that waited means
-    /// "turn on": a switch that is on by now, or has a press on its way, is left as it is,
-    /// where a press would turn it off.
-    pub fn take_queued(&mut self, inputs: &SwitchInputs<'_>, now: Instant) -> Option<Feature> {
+    /// The switches a press asked to turn on before the core's answers were in, once they are,
+    /// in the order they were pressed: their host makes each press again, with everything it
+    /// needs. A press that waited means "turn on": a switch that is on by now, or has a press
+    /// on its way, is left as it is, where a press would turn it off.
+    pub fn take_queued(&mut self, inputs: &SwitchInputs<'_>, now: Instant) -> Vec<Feature> {
         if !self.is_known() {
-            return None;
+            return Vec::new();
         }
-        let feature = self.queued.take()?;
-        let view = self.view(feature, inputs, now);
-        (!view.on && !view.pending).then_some(feature)
+        let queued = std::mem::take(&mut self.queued);
+        queued
+            .into_iter()
+            .filter(|feature| {
+                let view = self.view(*feature, inputs, now);
+                !view.on && !view.pending
+            })
+            .collect()
     }
 
     /// What the press on its way asked of Translation or Text to speech, for whatever else
@@ -930,11 +941,13 @@ mod tests {
 
     #[test]
     fn only_a_start_on_its_way_can_be_taken_back() {
-        let view = |feature, on, pending, starting| SwitchView { feature, on, pending, starting, block: None, status: None, level: None };
+        let view = |feature, on, pending, starting| SwitchView { feature, on, pending, starting, waiting: false, block: None, status: None, level: None };
         assert!(view(Feature::MicInput, false, true, true).pressable());
         assert!(view(Feature::Tts, false, true, true).pressable());
         assert!(!view(Feature::Tts, true, true, false).pressable(), "a stop on its way takes no second press");
         assert!(!view(Feature::Listening, false, true, true).pressable(), "Listening's start cannot be taken back");
+        // A press that still waits was not sent: any switch takes it back.
+        assert!(SwitchView { waiting: true, ..view(Feature::Listening, false, true, true) }.pressable());
         assert!(view(Feature::Listening, true, false, false).pressable());
     }
 
@@ -943,23 +956,23 @@ mod tests {
         let now = Instant::now();
         let known = |switches: &mut FeatureSwitches, direct: Value| switches.set_for_test(&json!({}), &direct, &Value::Null);
         // Nothing is given back before the core's answers are in.
-        let mut switches = FeatureSwitches { queued: Some(Feature::Rvc), ..FeatureSwitches::default() };
-        assert_eq!(switches.take_queued(&no_inputs(), now), None);
-        assert_eq!(switches.queued, Some(Feature::Rvc));
+        let mut switches = FeatureSwitches { queued: vec![Feature::MicInput, Feature::Rvc], ..FeatureSwitches::default() };
+        assert_eq!(switches.take_queued(&no_inputs(), now), []);
+        assert_eq!(switches.queued, [Feature::MicInput, Feature::Rvc], "each switch waits on its own");
         // Still off once they are: the press is made.
         known(&mut switches, json!({ "observation_id": "1" }));
-        assert_eq!(switches.take_queued(&no_inputs(), now), Some(Feature::Rvc));
-        assert_eq!(switches.queued, None);
+        assert_eq!(switches.take_queued(&no_inputs(), now), [Feature::MicInput, Feature::Rvc]);
+        assert_eq!(switches.queued, []);
         // Turned on by something else meanwhile: a press now would turn it off, so none is made.
-        let mut switches = FeatureSwitches { queued: Some(Feature::Rvc), ..FeatureSwitches::default() };
+        let mut switches = FeatureSwitches { queued: vec![Feature::MicInput, Feature::Rvc], ..FeatureSwitches::default() };
         known(&mut switches, json!({ "observation_id": "1", "mode": "converted", "requested": true }));
         assert!(switches.view(Feature::Rvc, &no_inputs(), now).on);
-        assert_eq!(switches.take_queued(&no_inputs(), now), None);
-        assert_eq!(switches.queued, None);
+        assert_eq!(switches.take_queued(&no_inputs(), now), [Feature::MicInput]);
+        assert_eq!(switches.queued, []);
         // The same while its start is on its way.
-        let mut switches = FeatureSwitches { queued: Some(Feature::Rvc), ..FeatureSwitches::default() };
+        let mut switches = FeatureSwitches { queued: vec![Feature::MicInput, Feature::Rvc], ..FeatureSwitches::default() };
         known(&mut switches, json!({ "observation_id": "1", "mode": "converted", "pending": true }));
-        assert_eq!(switches.take_queued(&no_inputs(), now), None);
+        assert_eq!(switches.take_queued(&no_inputs(), now), [Feature::MicInput]);
     }
 
     #[test]
