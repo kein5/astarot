@@ -186,17 +186,17 @@ impl RecordingTray {
 #[test]
 fn nothing_is_asked_of_a_core_that_is_not_ready() {
     let run = Run::start();
-    let mut voice = VoiceControls::new();
-    // Whether or not the start-up has ended by now, a press before the controls saw it ready
-    // with a state of their own sends nothing they did not mean to.
-    let ready = run.link.is_ready();
-    if !ready {
-        assert!(!voice.press_stop(&run.link, Instant::now()));
-        assert!(!voice.toggle_mute(&run.link));
-        assert_eq!(voice.state().stop_phase(), StopPhase::Idle);
-    }
     run.ready();
+    // A core that has ended is not ready, and stays so: the same refusal as before the
+    // start-up ends, without a race against the start-up.
     assert!(run.link.shutdown(TIMEOUT));
+    assert!(!run.link.is_ready());
+    let mut voice = VoiceControls::new();
+    assert!(!voice.press_stop(&run.link, Instant::now()));
+    assert!(!voice.press_stop_unseen(&run.link, Instant::now()));
+    assert!(!voice.toggle_mute(&run.link));
+    assert_eq!(voice.state().stop_phase(), StopPhase::Idle);
+    assert_eq!(voice.state().refusal(), None);
 }
 
 #[test]
@@ -238,15 +238,13 @@ fn stop_is_answered_by_the_core_and_changes_nothing_about_the_mute() {
     assert!(voice.toggle_mute(link));
     assert!(voice.state().muted());
 
-    // The voice's status has been read and nothing plays: a press from the panel is not sent.
-    poll_until("the status is read", &mut voice, link, |voice| voice.is_fresh(Instant::now()));
+    // Nothing plays: the panel does not offer the stop, and its press is not sent.
     assert!(!voice.state().stop_offered());
     assert!(!voice.press_stop(link, Instant::now()));
 
-    // Two seconds without a look, as when no window draws: a press from the tray or a hotkey is
-    // sent whatever the old state says, and the core answers it.
-    let later = Instant::now() + Duration::from_secs(3);
-    assert!(voice.press_stop(link, later));
+    // A press from the tray or a hotkey is sent whatever the last read says, since speech may
+    // have begun after it, and the core answers it.
+    assert!(voice.press_stop_unseen(link, Instant::now()));
     assert_eq!(voice.state().stop_phase(), StopPhase::Stopped, "the core answered inside the press");
     assert_eq!(voice.state().refusal(), None);
     assert!(voice.state().muted(), "stopping does not unmute");
@@ -294,12 +292,8 @@ fn the_tray_menu_and_the_hotkeys_press_the_same_mute_and_the_tray_is_told() {
     });
     assert!(!tray.last().expect("told again").muted);
 
-    // By now the app has read the voice's status, and nothing plays: the hotkey's stop has
-    // nothing to stop, and asks for no window either.
-    eventually("the status is read", || {
-        app.apply_command(AppCommand::Hotkey(HotkeyId("stop_voice".into())));
-        app.voice().is_fresh(Instant::now()) && app.voice().state().stop_phase() == StopPhase::Idle
-    });
+    // The hotkey's stop is the same press, and asks for no window either.
+    assert_eq!(app.apply_command(AppCommand::Hotkey(HotkeyId("stop_voice".into()))), CommandEffect::None);
 
     // The panel has a command of its own, which the app's turn carries out.
     assert_eq!(app.apply_command(AppCommand::OpenControlPanel), CommandEffect::OpenControlPanel);

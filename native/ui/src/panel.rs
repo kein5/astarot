@@ -12,9 +12,9 @@
 use astarot_i18n::keys::{companion, voice_ui};
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, focus_tooltip, group, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, ToastTone, focus_tooltip, group, status_readout, toast};
 
-use crate::voice_controls::{StopPhase, VoiceState};
+use crate::voice_controls::{STOPPED_FOR, StopPhase, VoiceState};
 
 /// The panel's name, which is the app's. Not translated, as in the shipping app's panel.
 const PANEL_NAME: &str = "ASTAROT";
@@ -44,11 +44,14 @@ pub struct PanelContext<'a> {
 
 /// The control panel's screen.
 #[derive(Debug, Default)]
-pub struct ControlPanel;
+pub struct ControlPanel {
+    /// Whether the stop that is being answered was already announced.
+    stop_announced: bool,
+}
 
 impl ControlPanel {
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     /// Draws the panel and returns what was pressed in this frame.
@@ -88,7 +91,7 @@ impl ControlPanel {
     }
 
     /// Stop speech and Mute, side by side, as one group under the shipping app's name for it.
-    fn voice_actions(&self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
+    fn voice_actions(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
         let theme = cx.theme;
         let voice = cx.voice;
         let group_name = voice_ui::STOP_ACTIONS.to_string();
@@ -100,6 +103,9 @@ impl ControlPanel {
             // The tooltips open on the pointer and on the keyboard's focus alike.
             let can_stop = cx.ready && voice.can_stop();
             let stop_scope = voice.stop_scope().to_string();
+            // With nothing to stop, assistive technology reads when it can be pressed after its
+            // name: CPUI has no way to say "unavailable" of a control that keeps the focus.
+            let idle = !voice.stop_offered();
             let stop = ui
                 .button(voice.stop_words())
                 .small()
@@ -107,6 +113,7 @@ impl ControlPanel {
                 .when(can_stop, |button| button.danger())
                 .when(!can_stop, |button| button.outline())
                 .aria_label(voice.stop_name())
+                .when(idle, |button| button.aria_value(&stop_scope))
                 .tooltip(&stop_scope)
                 .response();
             focus_tooltip(ui, &stop, &stop_scope, theme.spacing.medium);
@@ -133,10 +140,13 @@ impl ControlPanel {
                 actions.push(PanelAction::ToggleMute);
             }
         });
-        if voice.stop_phase() == StopPhase::Stopped {
-            // Said once the core has stopped the speech, for those who do not see the button.
-            status_readout(ui, theme, ReadoutTone::Info, &voice_ui::TOPBAR_STOPPED_ANNOUNCE.to_string());
+        // Said once when the core has stopped the speech, as a notice that assistive technology
+        // announces while the keyboard stays on the button.
+        let stopped = voice.stop_phase() == StopPhase::Stopped;
+        if stopped && !self.stop_announced {
+            toast(ui, ToastTone::Info, tr!(voice_ui::TOPBAR_STOPPED_ANNOUNCE)).duration(STOPPED_FOR);
         }
+        self.stop_announced = stopped;
         if let Some(refusal) = voice.refusal() {
             status_readout(ui, theme, ReadoutTone::Failed, &refusal.words());
         }

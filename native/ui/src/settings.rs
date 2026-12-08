@@ -228,8 +228,8 @@ pub struct SettingsApp {
     voice_clock: Option<VoiceClock>,
     /// The control panel's screen, drawn in a window of its own ([control_panel_window]).
     panel: ControlPanel,
-    /// Whether the control panel's window was set up since it opened.
-    panel_initialized: bool,
+    /// The theme the control panel's window was last given; none while it is closed.
+    panel_theme: Option<cpui::Theme>,
     /// The main window closed for good: the app ends, whatever other window is open.
     ended: bool,
 }
@@ -428,7 +428,7 @@ impl SettingsApp {
             tray_voice: None,
             voice_clock: None,
             panel: ControlPanel::new(),
-            panel_initialized: false,
+            panel_theme: None,
             ended: false,
         };
         app.sync_from_config();
@@ -1642,7 +1642,7 @@ impl App for SettingsApp {
     fn close_requested(&mut self, window: Window) -> bool {
         if window != Window::MAIN {
             // The control panel closes by itself: the app and the main window go on.
-            self.panel_initialized = false;
+            self.panel_theme = None;
             return true;
         }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
@@ -1810,9 +1810,11 @@ impl SettingsApp {
 
     /// A frame of the control panel's window.
     fn control_panel_ui(&mut self, ui: &mut Ui<'_>) {
-        if !self.panel_initialized {
-            self.panel_initialized = true;
-            let cpui_theme = self.theme.to_cpui_theme();
+        // The panel's window has a theme of its own: it follows the settings also while it is
+        // open, so a UI size changed in the settings shows here without opening it again.
+        let cpui_theme = self.theme.to_cpui_theme();
+        if self.panel_theme != Some(cpui_theme) {
+            self.panel_theme = Some(cpui_theme);
             ui.set_themes(cpui_theme, cpui_theme);
             ui.set_appearance(Appearance::Dark);
         }
@@ -1827,7 +1829,11 @@ impl SettingsApp {
         for action in actions {
             match action {
                 PanelAction::StopSpeech => {
-                    self.apply_command(AppCommand::StopSpeech);
+                    // The panel shows the stop's state, so its press is sent only while offered.
+                    if let Some(link) = self.core_link.clone() {
+                        self.voice.press_stop(&link, Instant::now());
+                        self.sync_voice();
+                    }
                     ui.request_repaint();
                 }
                 PanelAction::ToggleMute => {
@@ -1838,7 +1844,7 @@ impl SettingsApp {
                 PanelAction::OpenSettings => self.platform.commands.send(AppCommand::OpenSettings),
                 PanelAction::Quit => self.platform.commands.send(AppCommand::Quit),
                 PanelAction::Close => {
-                    self.panel_initialized = false;
+                    self.panel_theme = None;
                     ui.close_window();
                 }
             }
@@ -1894,7 +1900,7 @@ impl SettingsApp {
             // there is nothing to press.
             AppCommand::StopSpeech => {
                 if let Some(link) = self.core_link.clone() {
-                    self.voice.press_stop(&link, Instant::now());
+                    self.voice.press_stop_unseen(&link, Instant::now());
                     self.sync_voice();
                 }
                 CommandEffect::None
