@@ -370,9 +370,8 @@ fn a_press_asks_the_core_and_the_switch_ends_on_the_cores_answer() {
     run.ready();
     let link = &run.link;
     let mut switches = FeatureSwitches::new();
-    switches_until("the core's answers are read", &mut switches, link, |switches| {
-        switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).block.is_some()
-    });
+    // Both of the answers a press needs: with only one of them in, the press would wait.
+    switches_until("the core's answers are read", &mut switches, link, |switches| switches.is_known());
 
     for feature in [Feature::Listening, Feature::ChatReading] {
         let before = switches.view(feature, &NO_INPUTS, Instant::now());
@@ -513,5 +512,188 @@ fn a_switch_turned_on_before_the_cores_first_answers_waits_for_them() {
     assert_eq!(switches.explained(), Some(Feature::Rvc));
     assert_eq!(run.read("direct_voice_state")["requested"], json!(false));
     assert!(!switches.is_waiting());
+    assert!(link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the notices
+
+#[test]
+fn the_cores_own_lines_reach_the_screens_as_progress_and_notices() {
+    use astarot_ui::notices::{NoticeTone, Notices, STARTUP_STEPS};
+
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut notices = Notices::new();
+    notices.poll(link);
+    // The start-up said its steps on the way; the last one is kept.
+    assert_eq!(notices.startup_step(), Some(STARTUP_STEPS));
+    assert!(notices.was_ready());
+    // Nothing went wrong while it started on this PC.
+    let at_start = notices.take();
+    assert!(at_start.iter().all(|notice| notice.tone != NoticeTone::Failed), "{at_start:?}");
+
+    // Something sent without an id that the core does not know: its refusal is a notice.
+    link.send("/run/not_an_endpoint_of_the_core", None);
+    let mut heard = Vec::new();
+    eventually("the refusal is heard", || {
+        notices.poll(link);
+        heard.extend(notices.take());
+        !heard.is_empty()
+    });
+    let _language = astarot_i18n::testing::use_language("en");
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].tone, NoticeTone::Failed);
+    assert!(!heard[0].text.is_empty());
+    // Read once: polling again brings nothing back.
+    notices.poll(link);
+    assert!(notices.take().is_empty());
+
+    // The core ends after it had started: said once, and it stays.
+    assert!(link.shutdown(TIMEOUT));
+    notices.poll(link);
+    let ended = notices.take();
+    assert_eq!(ended.len(), 1, "{ended:?}");
+    assert!(ended[0].sticky);
+    notices.poll(link);
+    assert!(notices.take().is_empty(), "said once");
+}
+#[test]
+fn a_quick_setting_asks_the_core_and_ends_on_its_answer() {
+    use astarot_ui::quick_settings::QuickSettings;
+
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut quick = QuickSettings::new();
+    let before = quick.view(link, None);
+    assert!(!before.mute_sync, "off by default");
+    assert_eq!(before.caption_overlay, None, "no voice pipeline here, so no caption overlay to switch");
+    assert_eq!(before.on_count(), 0);
+
+    assert!(quick.toggle_mute_sync(link), "the change is sent");
+    assert!(quick.view(link, None).mute_sync_pending);
+    assert!(!quick.toggle_mute_sync(link), "no second change while one is on its way");
+    eventually("the core answers", || {
+        quick.poll(link);
+        !quick.view(link, None).mute_sync_pending
+    });
+    // This PC's settings have OSCQuery off, which the sync needs: the core either turns it on
+    // or refuses and says why. The switch shows the core's own value either way.
+    let after = quick.view(link, None);
+    match quick.refusal() {
+        Some(words) => {
+            assert!(!after.mute_sync, "refused, so it stays off");
+            assert!(!words.is_empty());
+        }
+        None => assert!(after.mute_sync),
+    }
+    assert!(link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the inputs and outputs
+#[test]
+fn the_inputs_and_outputs_are_read_only_while_open_and_keep_the_times_of_a_message() {
+    use astarot_ui::io_flow::{GpuView, IoFlow};
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut flow = IoFlow::new();
+    // Closed: nothing is asked of the core, and nothing is shown.
+    assert_eq!(flow.poll(link, Instant::now(), false), None);
+    assert!(flow.view().lanes.is_empty());
+
+    // A chat message is measured by the core, which reports its times by itself. Nothing
+    // leaves the process: sending to VRChat is off in this run's settings.
+    let id = link.request(&endpoint::run("send_message_box"), Some(&json!({ "id": "flow-1", "message": "hello" })));
+    eventually("the message is answered", || link.take_reply(id).is_some());
+    eventually("the core reports the message's times", || {
+        flow.poll(link, Instant::now(), false);
+        !flow.traces().is_empty()
+    });
+    assert!(flow.view().lanes.is_empty(), "still closed");
+
+    // Open: the routes are read, and the chat shows the message that was measured.
+    eventually("the routes are read", || {
+        assert!(flow.poll(link, Instant::now(), true).is_some());
+        !flow.view().lanes.is_empty()
+    });
+    let view = flow.view();
+    assert_eq!(view.lanes.iter().map(|lane| lane.name.as_str()).collect::<Vec<_>>(), ["Your voice", "Chat"]);
+    let chat = &view.lanes[1];
+    assert_eq!(chat.latest.as_deref(), Some("Latest: “hello”"));
+    assert!(chat.total.is_some(), "{chat:?}");
+    assert_eq!(chat.origin.as_deref(), Some("Counted from when the chat was accepted"));
+    // The microphone is off in this run, and the lane says so.
+    assert!(view.lanes[0].note.is_some());
+    // The GPUs' memory is answered too, whatever this PC has: a reading, or words in its place.
+    eventually("the GPUs' memory is read", || {
+        flow.poll(link, Instant::now(), true);
+        flow.view().gpu != GpuView::Words("Reading the VRAM in use.".into())
+    });
+
+    // Closed again: what was read is dropped, and the times are kept.
+    assert_eq!(flow.poll(link, Instant::now(), false), None);
+    assert!(flow.view().lanes.is_empty());
+    assert_eq!(flow.traces().len(), 1);
+    assert!(link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the language settings
+#[test]
+fn the_language_settings_change_one_thing_at_a_time_through_the_core() {
+    use astarot_ui::language_settings::LanguageSettings;
+
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut languages = LanguageSettings::new();
+    assert_eq!(languages.view(), None, "nothing is shown before the core's choices are in");
+    assert!(!languages.swap(link), "and nothing can be changed");
+    let settle = |languages: &mut LanguageSettings, what: &str| {
+        eventually(what, || {
+            languages.poll(link, Instant::now());
+            // Busy until the values read after the change are in, so what is looked at next is
+            // the core's state after it.
+            languages.view().is_some_and(|view| !view.busy)
+        });
+        languages.view().expect("loaded")
+    };
+    let first = settle(&mut languages, "the core's choices are read");
+    assert_eq!(first.preset, 0);
+    assert!(!first.languages.is_empty(), "the languages that can be chosen are listed");
+    assert!(first.engines.iter().any(|(id, _)| *id == first.engine), "the translator in use is among the choices");
+    let used = |view: &astarot_ui::language_settings::LanguageView| view.targets.iter().filter(|(_, used)| *used).count();
+    assert_eq!(used(&first), 1);
+
+    // One change at a time.
+    assert!(languages.swap(link));
+    assert!(!languages.set_preset(link, 1), "no other change while one is on its way");
+    let swapped = settle(&mut languages, "the swap is answered");
+    assert_eq!(languages.refusal(), None);
+    assert_eq!(swapped.yours, first.targets[0].0, "your language is what the first target was");
+    assert_eq!(swapped.targets[0].0, first.yours);
+    assert_eq!(run.read("selected_tab_no"), json!("1"), "the preset is as it was");
+
+    // Another preset's targets as they are before the changes, for what follows to leave alone.
+    let other_before = run.read("selected_target_languages")["2"].clone();
+    // A second target is added, and removed again; it keeps its language.
+    assert!(languages.set_target_count(link, true));
+    let added = settle(&mut languages, "the target is added");
+    assert_eq!(used(&added), 2);
+    assert!(languages.set_target_count(link, false));
+    let removed = settle(&mut languages, "the target is removed");
+    assert_eq!(used(&removed), 1);
+    assert_eq!(removed.targets[1].0, added.targets[1].0);
+    assert!(!languages.set_target_count(link, false), "the first target cannot be removed");
+    // A change names only its own slot: the other presets' targets are not sent back.
+    let others = run.read("selected_target_languages");
+    assert_eq!(others["2"], other_before);
+    assert!(others["1"]["2"]["language"].is_string(), "the slot that was turned off keeps its language: {others}");
+
+    // Another preset.
+    assert!(languages.set_preset(link, 2));
+    let third = settle(&mut languages, "the preset is changed");
+    assert_eq!(third.preset, 2);
+    assert_eq!(run.read("selected_tab_no"), json!("3"));
     assert!(link.shutdown(TIMEOUT));
 }

@@ -715,7 +715,7 @@ impl FeatureSwitches {
 
     /// Whether the core's answers a press needs are in: what each switch misses, and the voice
     /// changer's state.
-    fn is_known(&self) -> bool {
+    pub fn is_known(&self) -> bool {
         self.readiness_known && self.direct.known
     }
 
@@ -754,6 +754,14 @@ impl FeatureSwitches {
             Feature::Translation => self.translation = Asked(Some((target, now))),
             Feature::Tts => self.tts = Asked(Some((target, now))),
             _ => {}
+        }
+    }
+
+    /// Takes away the refusal of `feature`'s last press: something else says it better (the
+    /// core's own notice of why Chat reading did not start).
+    pub fn dismiss_refusal(&mut self, feature: Feature) {
+        if self.refusal.as_ref().is_some_and(|refusal| refusal.feature == feature) {
+            self.refusal = None;
         }
     }
 
