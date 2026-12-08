@@ -11,6 +11,8 @@ use astarot_i18n::keys::{companion, voice, voice_ui};
 use astarot_ui::voice_controls::{VoiceAction, VoiceState};
 use astarot_ui::feature_switches::Block;
 use astarot_ui::settings_frame::PageId;
+use astarot_ui::message_box::SendRules;
+use astarot_ui::panel::MessageView;
 use astarot_ui::{ControlPanel, Feature, PanelAction, PanelContext, SwitchView};
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
@@ -25,6 +27,8 @@ struct Host {
     switches: Vec<SwitchView>,
     explained: Option<Feature>,
     switch_refusal: Option<String>,
+    message: Option<MessageView<'static>>,
+    draft: String,
     /// Everything the panel asked for, in order.
     asked: Vec<PanelAction>,
 }
@@ -41,7 +45,9 @@ impl App for Host {
                 switches: &self.switches,
                 explained: self.explained,
                 switch_refusal: self.switch_refusal.as_deref(),
+                message: self.message,
             },
+            &mut self.draft,
         );
         self.asked.extend(actions);
     }
@@ -70,6 +76,8 @@ impl Stage {
             switches: Vec::new(),
             explained: None,
             switch_refusal: None,
+            message: None,
+            draft: String::new(),
             asked: Vec::new(),
         };
         let mut ctx = Context::new(theme.to_cpui_theme());
@@ -484,6 +492,132 @@ fn the_switches_fit_narrow_and_scaled_panels_in_both_languages() {
                 assert!(rect.w > 0.0 && rect.x >= 0.0 && rect.x + rect.w <= width + 0.5, "{at}");
                 assert!(rect.y >= 0.0 && rect.y + rect.h <= height + 0.5, "{at}");
             }
+        }
+    }
+}
+
+// ---- The message box ----
+
+fn with_message(rules: SendRules) -> Stage {
+    let mut stage = Stage::new(VoiceState::default());
+    stage.app.message = Some(MessageView { rules, sending: false, failure: None });
+    stage.frames(3);
+    stage
+}
+
+fn field_name() -> String {
+    astarot_i18n::keys::studio::MESSAGE_INPUT.to_string()
+}
+
+fn send_name() -> String {
+    astarot_i18n::keys::studio::SEND_MESSAGE.to_string()
+}
+
+fn type_in(stage: &mut Stage, text: &str) {
+    stage.tab_to(Role::TextInput, &field_name());
+    stage.ctx.input.text.push_str(text);
+    stage.frames(3);
+}
+
+#[test]
+fn enter_and_the_button_both_ask_to_send_what_is_typed() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = with_message(SendRules::default());
+        type_in(&mut stage, "hello");
+        assert_eq!(stage.app.draft, "hello", "{language}");
+        assert_eq!(stage.take_asked(), [PanelAction::MessageEdited], "{language}: typing is told, nothing is sent");
+        stage.key(Key::Enter);
+        assert_eq!(stage.take_asked(), [PanelAction::SendMessage], "{language}");
+        stage.click(Role::Button, &send_name());
+        let asked = stage.take_asked();
+        assert!(asked.contains(&PanelAction::SendMessage), "{language}: {asked:?}");
+    }
+}
+
+#[test]
+fn enter_does_not_send_where_the_settings_leave_sending_to_the_button() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules { enter_sends: false, ..SendRules::default() });
+    type_in(&mut stage, "hello");
+    stage.take_asked();
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [], "Enter sends nothing");
+    stage.click(Role::Button, &send_name());
+    assert!(stage.take_asked().contains(&PanelAction::SendMessage));
+}
+
+#[test]
+fn a_hidden_button_leaves_enter_and_no_second_message_goes_while_one_is_on_its_way() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules { show_button: false, ..SendRules::default() });
+    assert!(stage.find(Role::Button, &send_name()).is_none());
+    type_in(&mut stage, "hello");
+    stage.take_asked();
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [PanelAction::SendMessage]);
+
+    // The host says a message is on its way: Enter and the button send no other.
+    stage.app.message = Some(MessageView { rules: SendRules::default(), sending: true, failure: None });
+    stage.frames(3);
+    assert!(stage.node(Role::Button, &send_name()).is_disabled());
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), []);
+}
+
+#[test]
+fn the_notice_shows_one_past_144_and_does_not_hold_the_send_back() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules::default());
+    let notice = "VRChat's chatbox shows up to 144 characters";
+    type_in(&mut stage, &"a".repeat(144));
+    assert!(!stage.says(notice), "144 is still within the chatbox");
+    stage.ctx.input.text.push('b');
+    stage.frames(3);
+    assert!(stage.says(notice), "{:?}", stage.names());
+    assert!(stage.says("145 / 144"), "{:?}", stage.names());
+    stage.take_asked();
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [PanelAction::SendMessage], "a long message is still sent");
+}
+
+#[test]
+fn leaving_the_box_is_told_and_escape_in_the_box_does_not_close_the_panel() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules::default());
+    type_in(&mut stage, "hello");
+    stage.take_asked();
+    stage.key(Key::Tab);
+    assert_eq!(stage.take_asked(), [PanelAction::MessageLeft], "so that the typing indicator goes");
+
+    stage.tab_to(Role::TextInput, &field_name());
+    stage.take_asked();
+    stage.key(Key::Escape);
+    assert!(!stage.take_asked().contains(&PanelAction::Close), "Escape is the field's own key there");
+}
+
+#[test]
+fn a_message_that_was_not_sent_is_said_above_the_box() {
+    let mut stage = with_message(SendRules::default());
+    stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: Some("not sent, in words") });
+    stage.frames(3);
+    assert!(stage.says("not sent, in words"));
+}
+
+#[test]
+fn the_message_box_fits_narrow_and_scaled_panels_and_is_reached_by_tab() {
+    for (width, height, scaling) in [(280.0, 240.0, 100), (340.0, 420.0, 150), (280.0, 300.0, 200)] {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut stage = Stage::sized(VoiceState::default(), width, height, scaling);
+        stage.app.switches = six();
+        stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: None });
+        stage.frames(3);
+        for (role, name) in [(Role::TextInput, field_name()), (Role::Button, send_name())] {
+            stage.tab_to(role, &name);
+            let rect = stage.rect(role, &name);
+            let at = format!("{width}x{height} at {scaling}%: {name} {rect:?}");
+            assert!(rect.w > 0.0 && rect.x >= 0.0 && rect.x + rect.w <= width + 0.5, "{at}");
+            assert!(rect.y >= 0.0 && rect.y + rect.h <= height + 0.5, "{at}");
         }
     }
 }

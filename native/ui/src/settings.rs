@@ -34,7 +34,8 @@ use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
-use crate::panel::{ControlPanel, PanelAction, PanelContext};
+use crate::message_box::{MessageBox, SendRules};
+use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
 use crate::voice_controls::{POLL_EVERY, VoiceControls};
@@ -226,6 +227,8 @@ pub struct SettingsApp {
     tray_voice: Option<TrayVoice>,
     /// The control panel's six feature switches.
     switches: FeatureSwitches,
+    /// The control panel's message box.
+    message: MessageBox,
     /// Wakes the app once a second while it has a tray icon, so the tray menu follows the voice
     /// also while no window draws.
     voice_clock: Option<VoiceClock>,
@@ -430,6 +433,7 @@ impl SettingsApp {
             voice: VoiceControls::new(),
             tray_voice: None,
             switches: FeatureSwitches::new(),
+            message: MessageBox::new(),
             voice_clock: None,
             panel: ControlPanel::new(),
             panel_theme: None,
@@ -1868,6 +1872,14 @@ impl SettingsApp {
         let ready = link.as_ref().is_some_and(|link| link.is_ready());
         let views = if link.is_some() { self.switches.views(&inputs, now) } else { Vec::new() };
         let switch_refusal = self.switches.refusal().map(|refusal| refusal.words());
+        // The message box sends through the core, by the saved rules for Enter and the button.
+        if let Some(link) = &link {
+            self.message.poll(link);
+        }
+        let rules = SendRules::from_settings(&self.config.read(keys::SEND_MESSAGE_BUTTON_TYPE), self.auto_clear_message_box);
+        let failure = self.message.failure().map(str::to_owned);
+        let message = link.as_ref().map(|_| MessageView { rules, sending: self.message.is_sending(), failure: failure.as_deref() });
+        let mut draft = std::mem::take(&mut self.message.text);
         let actions = self.panel.show(
             ui,
             &PanelContext {
@@ -1877,8 +1889,11 @@ impl SettingsApp {
                 switches: &views,
                 explained: self.switches.explained(),
                 switch_refusal: switch_refusal.as_deref(),
+                message,
             },
+            &mut draft,
         );
+        self.message.text = draft;
         for action in actions {
             match action {
                 PanelAction::Toggle(feature) => {
@@ -1886,6 +1901,22 @@ impl SettingsApp {
                         self.switches.press(feature, link, self.realtime.as_deref(), &inputs, now);
                     }
                     ui.request_repaint();
+                }
+                PanelAction::SendMessage => {
+                    if let Some(link) = &link {
+                        self.message.submit(link, rules);
+                    }
+                    ui.request_repaint();
+                }
+                PanelAction::MessageEdited => {
+                    if let Some(link) = &link {
+                        self.message.edited(link, now);
+                    }
+                }
+                PanelAction::MessageLeft => {
+                    if let Some(link) = &link {
+                        self.message.left(link);
+                    }
                 }
                 // The settings open on the page that provides what the switch misses.
                 PanelAction::OpenSettingsPage(page) => {
