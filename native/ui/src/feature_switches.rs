@@ -21,6 +21,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use astarot_core::config::keys;
 use astarot_i18n::keys::{main_page, realtime as realtime_text, voice_ui};
 use astarot_i18n::{Key, tr};
 use serde_json::{Value, json};
@@ -37,6 +38,9 @@ pub const LEVEL_EVERY: Duration = Duration::from_millis(500);
 pub const SWITCH_WAITS: Duration = Duration::from_millis(5000);
 /// The level at which Mic input's meter is full (`mic_threshold_max` of the shipping UI).
 pub const LEVEL_MAX: f64 = 2000.0;
+
+/// The code of a switch the core answered "off" for when it was asked to turn it on.
+const NOT_TURNED_ON: &str = "switch_not_turned_on";
 
 /// One of the six switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -207,6 +211,8 @@ impl SwitchView {
 struct CoreSwitch {
     on: bool,
     slot: RequestSlot,
+    /// What the press on its way asked for.
+    asked: Option<bool>,
 }
 
 /// A switch whose state arrives apart from the answer to its press.
@@ -351,8 +357,17 @@ impl FeatureSwitches {
         }
         for (feature, switch) in [(Feature::Listening, &mut self.listening), (Feature::ChatReading, &mut self.chat_reading)] {
             if let Some(reply) = switch.slot.poll(link) {
+                let asked = switch.asked.take();
                 match reply.outcome {
-                    Ok(on) => switch.on = on.as_bool().unwrap_or(switch.on),
+                    Ok(on) => {
+                        switch.on = on.as_bool().unwrap_or(switch.on);
+                        // Asked to turn on and answered "off": the core did not start it. Why
+                        // it did not comes on a line of its own, which this screen does not
+                        // hear yet, so the refusal names the page to check.
+                        if asked == Some(true) && !switch.on {
+                            self.refusal = Some(SwitchRefusal { feature, code: NOT_TURNED_ON.to_owned() });
+                        }
+                    }
                     Err(error) => {
                         let code = error.error_code().unwrap_or("request_failed").to_owned();
                         self.refusal = Some(SwitchRefusal { feature, code });
@@ -363,6 +378,15 @@ impl FeatureSwitches {
         self.take_rvc_answers(link);
         if !ready {
             return;
+        }
+        // The core's own state of the two switches it keeps: it also turns them off by itself
+        // (a changed engine stops Listening), which no answer to a press tells.
+        let config = link.backend().core().config();
+        if !self.listening.slot.is_pending() {
+            self.listening.on = config.read(keys::ENABLE_TRANSCRIPTION_RECEIVE);
+        }
+        if !self.chat_reading.slot.is_pending() {
+            self.chat_reading.on = config.read(keys::ENABLE_OCR_CAPTURE);
         }
         if self.asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY) {
             self.asked = Some(now);
@@ -546,6 +570,7 @@ impl FeatureSwitches {
                 } else {
                     (&mut self.chat_reading, "ocr_capture")
                 };
+                switch.asked = Some(!view.on);
                 switch.slot.send(link, &endpoint::set_enabled(name, !view.on), None);
             }
             Feature::Rvc => {
@@ -566,6 +591,16 @@ impl FeatureSwitches {
             }
         }
         true
+    }
+
+    /// Whether a press still waits for an answer of the core. While one does, the answers are
+    /// taken also with no panel open ([`Self::poll`]): the voice changer starts in two steps,
+    /// and the second is sent when the first is answered.
+    pub fn is_waiting(&self) -> bool {
+        self.rvc_sources.is_pending()
+            || self.rvc_request.is_pending()
+            || self.listening.slot.is_pending()
+            || self.chat_reading.slot.is_pending()
     }
 
     /// The refusal of the last press, until the next press.

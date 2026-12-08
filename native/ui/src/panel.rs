@@ -203,7 +203,9 @@ impl ControlPanel {
                 .tooltip(&mute_scope)
                 .response();
             focus_tooltip(ui, &mute, &mute_scope, theme.spacing.medium);
-            self.stops.add(&mute);
+            if cx.ready && !voice.resume_blocked() {
+                self.stops.add(&mute);
+            }
             if mute.changed() {
                 actions.push(PanelAction::ToggleMute);
             }
@@ -265,7 +267,11 @@ impl ControlPanel {
                 .disabled(!cx.ready || !switch.pressable())
                 .aria_label(&said)
                 .response();
-            self.stops.add(&response);
+            // A switch that takes no press takes no keyboard either: Tab's next stop is the
+            // control after it.
+            if cx.ready && switch.pressable() {
+                self.stops.add(&response);
+            }
             if response.changed() {
                 actions.push(PanelAction::Toggle(switch.feature));
             }
@@ -315,17 +321,22 @@ impl ControlPanel {
                     .disabled(!cx.ready)
                     .aria_label(tr!(studio::MESSAGE_INPUT))
                     .response();
-                self.stops.add(&field);
+                if cx.ready {
+                    self.stops.add(&field);
+                }
                 if field.changed() {
                     actions.push(PanelAction::MessageEdited);
                 }
                 // Enter sends, unless the settings leave sending to the button. While a message
                 // is on its way, Enter sends no other.
                 let mut send = field.submitted() && message.rules.enter_sends;
-                if self.message_focused && !field.focused() {
+                // Leaving the window leaves the box too, although CPUI keeps the field's focus:
+                // the typing indicator must not stay while another app is used.
+                let focused = field.focused() && ui.window_focused();
+                if self.message_focused && !focused {
                     actions.push(PanelAction::MessageLeft);
                 }
-                self.message_focused = field.focused();
+                self.message_focused = focused;
                 if message.rules.show_button {
                     let button = ui
                         .button(tr!(studio::SEND_MESSAGE))
@@ -334,7 +345,9 @@ impl ControlPanel {
                         .when(narrow, |button| button.w_fill())
                         .disabled(!cx.ready || message.sending)
                         .response();
-                    self.stops.add(&button);
+                    if cx.ready && !message.sending {
+                        self.stops.add(&button);
+                    }
                     send |= button.clicked();
                 }
                 if send && cx.ready && !message.sending {

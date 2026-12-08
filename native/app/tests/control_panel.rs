@@ -293,8 +293,17 @@ fn the_tray_menu_and_the_hotkeys_press_the_same_mute_and_the_tray_is_told() {
     });
     assert!(!tray.last().expect("told again").muted);
 
-    // The hotkey's stop is the same press, and asks for no window either.
+    // The hotkey's stop is the same press: once the first stop has been said, it sends one more
+    // stop to the core, whatever the last read says, and asks for no window either.
+    eventually("the first stop has been said", || {
+        app.sync_voice();
+        app.voice().state().stop_phase() == StopPhase::Idle
+    });
+    let stops = |run: &Run| received(run).iter().filter(|endpoint| endpoint.as_str() == "/run/stop_voice").count();
+    let before = stops(&run);
     assert_eq!(app.apply_command(AppCommand::Hotkey(HotkeyId("stop_voice".into()))), CommandEffect::None);
+    assert_eq!(app.voice().state().stop_phase(), StopPhase::Stopped);
+    assert_eq!(stops(&run), before + 1, "the hotkey's press reached the core");
 
     // The panel has a command of its own, which the app's turn carries out.
     assert_eq!(app.apply_command(AppCommand::OpenControlPanel), CommandEffect::OpenControlPanel);
@@ -426,6 +435,12 @@ fn a_message_is_sent_once_by_a_submit_and_blank_text_sends_nothing() {
     message.edited(link, now);
     message.text = "hello".into();
     message.edited(link, now + Duration::from_millis(300));
+    // Emptied and typed again within two seconds: the indicator goes at once, and is not asked
+    // for a second time yet.
+    message.text.clear();
+    message.edited(link, now + Duration::from_millis(400));
+    message.text = "hello".into();
+    message.edited(link, now + Duration::from_millis(500));
 
     assert!(message.submit(link, rules), "the message is sent");
     assert!(message.is_sending());
@@ -444,7 +459,7 @@ fn a_message_is_sent_once_by_a_submit_and_blank_text_sends_nothing() {
     let count = |endpoint: &str| received.iter().filter(|line| line.as_str() == endpoint).count();
     assert_eq!(count("/run/send_message_box"), 1, "{received:?}");
     assert_eq!(count("/run/typing_message_box"), 1, "{received:?}");
-    assert_eq!(count("/run/stop_typing_message_box"), 1, "sending takes the indicator away; {received:?}");
+    assert_eq!(count("/run/stop_typing_message_box"), 1, "emptying the box takes the indicator away, once; {received:?}");
 
     // With "keep the text" chosen, the box keeps what was sent.
     message.text = "kept".into();

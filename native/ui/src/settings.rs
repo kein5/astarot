@@ -1649,8 +1649,12 @@ impl App for SettingsApp {
     /// keeps running; otherwise it shuts down.
     fn close_requested(&mut self, window: Window) -> bool {
         if window != Window::MAIN {
-            // The control panel closes by itself: the app and the main window go on.
+            // The control panel closes by itself: the app and the main window go on. What is
+            // typed in its message box stays; VRChat's typing indicator goes with the panel.
             self.panel_theme = None;
+            if let Some(link) = self.core_link.clone() {
+                self.message.left(&link);
+            }
             return true;
         }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
@@ -1815,7 +1819,7 @@ impl SettingsApp {
     /// Takes what the core answered about the voice, reads its state again when that is a
     /// second old, and tells the tray menu what its two voice items can do. Returns how long
     /// until there is something to do again, or nothing without a core.
-    fn sync_voice(&mut self) -> Option<Duration> {
+    pub fn sync_voice(&mut self) -> Option<Duration> {
         let link = self.core_link.clone()?;
         let now = Instant::now();
         self.voice.poll(&link, now);
@@ -1823,6 +1827,13 @@ impl SettingsApp {
         if self.tray_voice != Some(tray_voice) {
             self.tray_voice = Some(tray_voice);
             self.platform.tray.set_voice(Some(tray_voice));
+        }
+        // A switch pressed by its hotkey is answered here too, with no panel open: the voice
+        // changer's start goes on once the core has named the microphone to convert.
+        if self.switches.is_waiting() {
+            let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+            let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+            self.switches.poll(&link, now, &inputs);
         }
         Some(self.voice.next_poll(now))
     }
@@ -1871,7 +1882,11 @@ impl SettingsApp {
         let theme = self.theme;
         let ready = link.as_ref().is_some_and(|link| link.is_ready());
         let views = if link.is_some() { self.switches.views(&inputs, now) } else { Vec::new() };
-        let switch_refusal = self.switches.refusal().map(|refusal| refusal.words());
+        // A refusal of a switch pressed here, or what the voice pipeline last failed with (a
+        // text to speech that could not start). A start the user took back is no failure.
+        let switch_refusal = self.switches.refusal().map(|refusal| refusal.words()).or_else(|| {
+            realtime_snap.as_ref().and_then(|snap| snap.last_error.clone()).filter(|error| !error.contains("tts_enable_cancelled"))
+        });
         // The message box sends through the core, by the saved rules for Enter and the button.
         if let Some(link) = &link {
             self.message.poll(link);
@@ -1940,6 +1955,9 @@ impl SettingsApp {
                 PanelAction::Quit => self.platform.commands.send(AppCommand::Quit),
                 PanelAction::Close => {
                     self.panel_theme = None;
+                    if let Some(link) = &link {
+                        self.message.left(link);
+                    }
                     ui.close_window();
                 }
             }

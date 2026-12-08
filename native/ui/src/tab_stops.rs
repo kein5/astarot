@@ -40,7 +40,8 @@ impl TabStops {
         self.stops.clear();
     }
 
-    /// Adds the next control in Tab order.
+    /// Adds the next control in Tab order. Only controls that take the keyboard are stops: a
+    /// disabled one is left out by its screen, so that the stop after it is the next enabled one.
     pub fn add(&mut self, control: &Response) {
         self.stops.push(control.clone());
     }

@@ -76,8 +76,11 @@ pub struct MessageBox {
     send: RequestSlot,
     /// The message on its way, to put back if the core refuses it.
     sent: Option<String>,
-    /// When the typing indicator was last asked for; none while it is off.
-    typing_since: Option<Instant>,
+    /// Whether VRChat shows the typing indicator now.
+    typing: bool,
+    /// When the typing indicator was last asked for. Kept when the indicator goes, so that
+    /// typing again at once does not ask twice within [`TYPING_EVERY`].
+    typing_asked: Option<Instant>,
     failure: Option<String>,
     /// Numbers the messages of this run, for their ids.
     count: u64,
@@ -102,15 +105,21 @@ impl MessageBox {
     pub fn poll(&mut self, link: &CoreLink) {
         let Some(reply) = self.send.poll(link) else { return };
         let sent = self.sent.take();
-        if let Err(error) = reply.outcome {
-            let code = error.error_code().map(str::to_owned).unwrap_or_else(|| reply.endpoint.clone());
-            self.failure = Some(failure_words(error.status(), &code));
-            // Not lost: back in the box, unless something else was typed meanwhile.
-            if self.text.is_empty()
-                && let Some(sent) = sent
-            {
-                self.text = sent;
+        let handled = match &reply.outcome {
+            // A core that is shutting down answers with nothing: the message was not handled.
+            Ok(answer) => !answer.is_null(),
+            Err(error) => {
+                let code = error.error_code().map(str::to_owned).unwrap_or_else(|| reply.endpoint.clone());
+                self.failure = Some(failure_words(error.status(), &code));
+                false
             }
+        };
+        // Not lost: back in the box, unless something else was typed meanwhile.
+        if !handled
+            && self.text.is_empty()
+            && let Some(sent) = sent
+        {
+            self.text = sent;
         }
     }
 
@@ -147,8 +156,9 @@ impl MessageBox {
         }
         if self.text.trim().is_empty() {
             self.stop_typing(link);
-        } else if self.typing_since.is_none_or(|since| now.saturating_duration_since(since) >= TYPING_EVERY) {
-            self.typing_since = Some(now);
+        } else if self.typing_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= TYPING_EVERY) {
+            self.typing_asked = Some(now);
+            self.typing = true;
             link.send(&endpoint::run("typing_message_box"), None);
         }
     }
@@ -159,7 +169,7 @@ impl MessageBox {
     }
 
     fn stop_typing(&mut self, link: &CoreLink) {
-        if self.typing_since.take().is_some() && link.is_ready() {
+        if std::mem::take(&mut self.typing) && link.is_ready() {
             link.send(&endpoint::run("stop_typing_message_box"), None);
         }
     }
