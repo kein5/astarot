@@ -22,6 +22,7 @@ use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::Services;
 use astarot_platform::{AppCommand, HotkeyId, Platform, TrayService, TrayState, TrayVoice};
 use astarot_ui::core_link::{CoreLink, Hooks, endpoint};
+use astarot_ui::message_box::{MessageBox, SendRules};
 use astarot_ui::settings::CommandEffect;
 use astarot_ui::{Feature, FeatureSwitches, SettingsApp, StopPhase, SwitchInputs, VoiceControls};
 use segal_cpui::FontConfig;
@@ -292,8 +293,17 @@ fn the_tray_menu_and_the_hotkeys_press_the_same_mute_and_the_tray_is_told() {
     });
     assert!(!tray.last().expect("told again").muted);
 
-    // The hotkey's stop is the same press, and asks for no window either.
+    // The hotkey's stop is the same press: once the first stop has been said, it sends one more
+    // stop to the core, whatever the last read says, and asks for no window either.
+    eventually("the first stop has been said", || {
+        app.sync_voice();
+        app.voice().state().stop_phase() == StopPhase::Idle
+    });
+    let stops = |run: &Run| received(run).iter().filter(|endpoint| endpoint.as_str() == "/run/stop_voice").count();
+    let before = stops(&run);
     assert_eq!(app.apply_command(AppCommand::Hotkey(HotkeyId("stop_voice".into()))), CommandEffect::None);
+    assert_eq!(app.voice().state().stop_phase(), StopPhase::Stopped);
+    assert_eq!(stops(&run), before + 1, "the hotkey's press reached the core");
 
     // The panel has a command of its own, which the app's turn carries out.
     assert_eq!(app.apply_command(AppCommand::OpenControlPanel), CommandEffect::OpenControlPanel);
@@ -390,5 +400,103 @@ fn a_press_asks_the_core_and_the_switch_ends_on_the_cores_answer() {
     // Without the voice pipeline, its three switches take no press.
     assert!(!switches.press(Feature::MicInput, link, None, &NO_INPUTS, Instant::now()));
 
+    assert!(link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the message box
+
+/// The request lines the core was handed, by endpoint, from its log.
+fn received(run: &Run) -> Vec<String> {
+    assert!(run.link.backend().core().log().flush(TIMEOUT), "the log was not written");
+    let log = std::fs::read_to_string(run._dir.path().join("logs").join("process.log")).unwrap_or_default();
+    log.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(&line[line.find('{')?..]).ok())
+        .filter(|record| record["data"].get("receive_data").is_some())
+        .map(|record| record["log"].as_str().unwrap_or("?").to_owned())
+        .collect()
+}
+
+#[test]
+fn a_message_is_sent_once_by_a_submit_and_blank_text_sends_nothing() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut message = MessageBox::new();
+    let rules = SendRules::default();
+
+    // Blank text: nothing goes, and the box is emptied.
+    message.text = "   ".into();
+    assert!(!message.submit(link, rules));
+    assert_eq!(message.text, "");
+
+    // Typing shows VRChat's typing indicator, asked for once while it goes on.
+    message.text = "h".into();
+    let now = Instant::now();
+    message.edited(link, now);
+    message.text = "hello".into();
+    message.edited(link, now + Duration::from_millis(300));
+    // Emptied and typed again within two seconds: the indicator goes at once, and is not asked
+    // for a second time yet.
+    message.text.clear();
+    message.edited(link, now + Duration::from_millis(400));
+    message.text = "hello".into();
+    message.edited(link, now + Duration::from_millis(500));
+
+    assert!(message.submit(link, rules), "the message is sent");
+    assert!(message.is_sending());
+    assert_eq!(message.text, "", "the box is emptied, as the setting says");
+    message.text = "second".into();
+    assert!(!message.submit(link, rules), "no other message goes while one is on its way");
+    assert_eq!(message.text, "second");
+    eventually("the core answers the message", || {
+        message.poll(link);
+        !message.is_sending()
+    });
+    assert_eq!(message.failure(), None, "the core took the message");
+
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    let received = received(&run);
+    let count = |endpoint: &str| received.iter().filter(|line| line.as_str() == endpoint).count();
+    assert_eq!(count("/run/send_message_box"), 1, "{received:?}");
+    assert_eq!(count("/run/typing_message_box"), 1, "{received:?}");
+    assert_eq!(count("/run/stop_typing_message_box"), 1, "emptying the box takes the indicator away, once; {received:?}");
+
+    // With "keep the text" chosen, the box keeps what was sent.
+    message.text = "kept".into();
+    assert!(message.submit(link, SendRules { clear_on_send: false, ..rules }));
+    assert_eq!(message.text, "kept");
+    eventually("the core answers", || {
+        message.poll(link);
+        !message.is_sending()
+    });
+
+    assert!(link.shutdown(TIMEOUT));
+}
+#[test]
+fn a_switch_turned_on_before_the_cores_first_answers_waits_for_them() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut switches = FeatureSwitches::new();
+    // Nothing has been read yet, as when a hotkey is pressed with no panel ever opened: the
+    // press is not sent, since the core has not said what the switch misses.
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
+    assert!(switches.is_waiting(), "the press waits, so the app keeps taking the core's answers");
+    assert!(switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).pending);
+    assert_eq!(switches.take_queued(), None, "not before the answers are in");
+
+    let mut queued = None;
+    eventually("the core's answers come in", || {
+        switches.poll(link, Instant::now(), &NO_INPUTS);
+        queued = switches.take_queued();
+        queued.is_some()
+    });
+    assert_eq!(queued, Some(Feature::Rvc));
+    // Made now, the press meets what the core said: on this PC the voice changer has no model,
+    // so nothing is turned on and the reason is shown.
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
+    assert_eq!(switches.explained(), Some(Feature::Rvc));
+    assert_eq!(run.read("direct_voice_state")["requested"], json!(false));
+    assert!(!switches.is_waiting());
     assert!(link.shutdown(TIMEOUT));
 }

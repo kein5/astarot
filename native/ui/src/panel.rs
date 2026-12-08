@@ -12,12 +12,13 @@
 //! what was pressed ([`PanelAction`]). The window that hosts it carries the presses out, so the
 //! panel is the same in a window of its own, in a test, and wherever else it is put.
 
-use astarot_i18n::keys::{companion, main_page, voice_ui};
+use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Rect, Style, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, ToastTone, focus_tooltip, group, status_readout, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
+use crate::message_box::{CHATBOX_MAX_LENGTH, SendRules, chatbox_length, is_too_long};
 use crate::settings_frame::PageId;
 use crate::tab_stops::TabStops;
 use crate::voice_controls::{STOPPED_FOR, StopPhase, VoiceState};
@@ -27,6 +28,9 @@ const PANEL_NAME: &str = "ASTAROT";
 
 /// The lowest panel, in logical px at 100% UI scaling, whose switches scroll on their own.
 const PINNED_MIN_HEIGHT: f32 = 380.0;
+
+/// The narrowest panel, in logical px at 100% UI scaling, with the send button beside the field.
+const NARROW_MESSAGE_WIDTH: f32 = 300.0;
 
 /// What was pressed on the panel, for its host to carry out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +43,12 @@ pub enum PanelAction {
     Toggle(Feature),
     /// Open the settings on a page: where a blocked switch is set up.
     OpenSettingsPage(PageId),
+    /// Send what is typed in the message box: Enter or the send button.
+    SendMessage,
+    /// The message box's text was edited.
+    MessageEdited,
+    /// The keyboard left the message box.
+    MessageLeft,
     OpenSettings,
     /// Close the panel only: the app goes on.
     Close,
@@ -52,6 +62,8 @@ pub struct PanelContext<'a> {
     /// Whether the core has started and takes requests. Before that nothing can be pressed
     /// but the foot's row.
     pub ready: bool,
+    /// Whether the core has ended: it will not be ready again in this run.
+    pub ended: bool,
     pub voice: &'a VoiceState,
     /// The feature switches, in order. Empty where the host has none.
     pub switches: &'a [SwitchView],
@@ -59,24 +71,46 @@ pub struct PanelContext<'a> {
     pub explained: Option<Feature>,
     /// What the core refused of the last press of a switch, in words.
     pub switch_refusal: Option<&'a str>,
+    /// The message box; none where the host has no core to send through.
+    pub message: Option<MessageView<'a>>,
+}
+
+/// What the message box is drawn from, beside its text.
+#[derive(Debug, Clone, Copy)]
+pub struct MessageView<'a> {
+    pub rules: SendRules,
+    /// A message waits for the core's answer: no other is sent meanwhile.
+    pub sending: bool,
+    /// Why the last message was not sent, in words.
+    pub failure: Option<&'a str>,
 }
 
 /// The control panel's screen.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ControlPanel {
     /// The panel's controls, so that Tab goes through them also where they scroll.
     stops: TabStops,
     /// Whether the stop that is being answered was already announced.
     stop_announced: bool,
+    /// Whether the message box had the keyboard in the last frame.
+    message_focused: bool,
+}
+
+impl Default for ControlPanel {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ControlPanel {
     pub fn new() -> Self {
-        Self::default()
+        // Every control of the panel is a stop: Tab goes round among them.
+        Self { stops: TabStops::new().closed(), stop_announced: false, message_focused: false }
     }
 
     /// Draws the panel and returns what was pressed in this frame.
-    pub fn show(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>) -> Vec<PanelAction> {
+    /// `draft` is the message box's text, which the box edits in place.
+    pub fn show(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, draft: &mut String) -> Vec<PanelAction> {
         let theme = cx.theme;
         let mut actions = Vec::new();
         self.stops.begin();
@@ -95,12 +129,14 @@ impl ControlPanel {
             } else {
                 ui.scroll().fill().children(|ui| self.switches(ui, cx, &mut actions));
             }
+            self.message_box(ui, cx, draft, &mut actions);
             self.footer(ui, cx, &mut actions);
         });
         // Tab goes through every control, also the ones scrolled out of view.
         self.stops.end(ui);
-        // Escape closes the panel, as in the shipping app.
-        if ui.key_pressed(Key::Escape) {
+        // Escape closes the panel, as in the shipping app. In the message box it is the
+        // field's own key.
+        if ui.key_pressed(Key::Escape) && !self.message_focused {
             actions.push(PanelAction::Close);
         }
         actions
@@ -114,7 +150,10 @@ impl ControlPanel {
             ui.spacer();
             // The panel's state: starting, how many of the switches are on, or all off.
             let on = cx.switches.iter().filter(|switch| switch.on).count();
-            let state = if !cx.ready {
+            let state = if cx.ended {
+                // Not "starting": a core that ended does not come back in this run.
+                main_page::BACKEND_DISCONNECTED.to_string()
+            } else if !cx.ready {
                 companion::STATE_STARTING.to_string()
             } else if on > 0 {
                 tr!(companion::STATE_ACTIVE, count = on).to_string()
@@ -176,7 +215,9 @@ impl ControlPanel {
                 .tooltip(&mute_scope)
                 .response();
             focus_tooltip(ui, &mute, &mute_scope, theme.spacing.medium);
-            self.stops.add(&mute);
+            if cx.ready && !voice.resume_blocked() {
+                self.stops.add(&mute);
+            }
             if mute.changed() {
                 actions.push(PanelAction::ToggleMute);
             }
@@ -238,7 +279,11 @@ impl ControlPanel {
                 .disabled(!cx.ready || !switch.pressable())
                 .aria_label(&said)
                 .response();
-            self.stops.add(&response);
+            // A switch that takes no press takes no keyboard either: Tab's next stop is the
+            // control after it.
+            if cx.ready && switch.pressable() {
+                self.stops.add(&response);
+            }
             if response.changed() {
                 actions.push(PanelAction::Toggle(switch.feature));
             }
@@ -253,6 +298,76 @@ impl ControlPanel {
                 actions.push(PanelAction::OpenSettingsPage(page));
             }
         }
+    }
+
+    /// The message box: the notice when the text is longer than VRChat's chatbox shows, the
+    /// field, and the send button.
+    fn message_box(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, draft: &mut String, actions: &mut Vec<PanelAction>) {
+        let Some(message) = cx.message else {
+            self.message_focused = false;
+            return;
+        };
+        let theme = cx.theme;
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            if is_too_long(draft) {
+                // Said above the box; it does not hold the send back.
+                status_readout(ui, theme, ReadoutTone::Warning, &tr!(studio::CHATBOX_TOO_LONG, max = CHATBOX_MAX_LENGTH).to_string());
+                ui.text(tr!(studio::CHATBOX_LENGTH, length = chatbox_length(draft), max = CHATBOX_MAX_LENGTH))
+                    .text_size(theme.typography.description)
+                    .text_color(theme.palette.secondary_text);
+            }
+            if let Some(failure) = message.failure {
+                status_readout(ui, theme, ReadoutTone::Failed, failure);
+            }
+            // The field keeps its identity, and with it the keyboard, when a notice comes or
+            // goes above it. A narrow panel puts the button under the field.
+            let (width, _) = ui.window_size();
+            let narrow = width < NARROW_MESSAGE_WIDTH * theme.ui_scaling_percent as f32 / 100.0;
+            ui.key("message-box", |ui| {
+            let line = if narrow { ui.column() } else { ui.row().items_center() };
+            line.w_fill().gap(theme.spacing.small).children(|ui| {
+                let field = ui
+                    .text_input(draft)
+                    .placeholder(tr!(studio::MESSAGE_PLACEHOLDER))
+                    .w_fill()
+                    .disabled(!cx.ready)
+                    .aria_label(tr!(studio::MESSAGE_INPUT))
+                    .response();
+                if cx.ready {
+                    self.stops.add(&field);
+                }
+                if field.changed() {
+                    actions.push(PanelAction::MessageEdited);
+                }
+                // Enter sends, unless the settings leave sending to the button. While a message
+                // is on its way, Enter sends no other.
+                let mut send = field.submitted() && message.rules.enter_sends;
+                // Leaving the window leaves the box too, although CPUI keeps the field's focus:
+                // the typing indicator must not stay while another app is used.
+                let focused = field.focused() && ui.window_focused();
+                if self.message_focused && !focused {
+                    actions.push(PanelAction::MessageLeft);
+                }
+                self.message_focused = focused;
+                if message.rules.show_button {
+                    let button = ui
+                        .button(tr!(studio::SEND_MESSAGE))
+                        .small()
+                        .primary()
+                        .when(narrow, |button| button.w_fill())
+                        .disabled(!cx.ready || message.sending)
+                        .response();
+                    if cx.ready && !message.sending {
+                        self.stops.add(&button);
+                    }
+                    send |= button.clicked();
+                }
+                if send && cx.ready && !message.sending {
+                    actions.push(PanelAction::SendMessage);
+                }
+            });
+            });
+        });
     }
 
     fn footer(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {

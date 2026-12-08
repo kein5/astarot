@@ -34,7 +34,8 @@ use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
-use crate::panel::{ControlPanel, PanelAction, PanelContext};
+use crate::message_box::{MessageBox, SendRules};
+use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
 use crate::voice_controls::{POLL_EVERY, VoiceControls};
@@ -226,6 +227,8 @@ pub struct SettingsApp {
     tray_voice: Option<TrayVoice>,
     /// The control panel's six feature switches.
     switches: FeatureSwitches,
+    /// The control panel's message box.
+    message: MessageBox,
     /// Wakes the app once a second while it has a tray icon, so the tray menu follows the voice
     /// also while no window draws.
     voice_clock: Option<VoiceClock>,
@@ -430,6 +433,7 @@ impl SettingsApp {
             voice: VoiceControls::new(),
             tray_voice: None,
             switches: FeatureSwitches::new(),
+            message: MessageBox::new(),
             voice_clock: None,
             panel: ControlPanel::new(),
             panel_theme: None,
@@ -1603,6 +1607,7 @@ impl App for SettingsApp {
             }
             // The hotkeys start from what the screen asked for until the core answers it.
             if realtime_actions.translation_toggled {
+                self.switches.note_asked(Feature::Translation, self.realtime_translation, Instant::now());
                 self.translation_hotkey.ask(self.realtime_translation, Instant::now());
                 realtime.set_translation_enabled(self.realtime_translation);
             }
@@ -1610,6 +1615,7 @@ impl App for SettingsApp {
                 realtime.set_send_to_chatbox(self.realtime_chatbox);
             }
             if realtime_actions.tts_toggled {
+                self.switches.note_asked(Feature::Tts, self.realtime_tts, Instant::now());
                 self.tts_hotkey.ask(self.realtime_tts, Instant::now());
                 realtime.set_tts_enabled(self.realtime_tts);
             }
@@ -1645,8 +1651,12 @@ impl App for SettingsApp {
     /// keeps running; otherwise it shuts down.
     fn close_requested(&mut self, window: Window) -> bool {
         if window != Window::MAIN {
-            // The control panel closes by itself: the app and the main window go on.
+            // The control panel closes by itself: the app and the main window go on. What is
+            // typed in its message box stays; VRChat's typing indicator goes with the panel.
             self.panel_theme = None;
+            if let Some(link) = self.core_link.clone() {
+                self.message.left(&link);
+            }
             return true;
         }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
@@ -1763,15 +1773,20 @@ impl SettingsApp {
             // the press before it asked for, so two presses flip the switch twice.
             "toggle_translation" => {
                 if let Some(realtime) = &self.realtime {
-                    let on = self.translation_hotkey.press(realtime.snapshot().translation_enabled, Instant::now());
+                    let now = Instant::now();
+                    let on = self.translation_hotkey.press(realtime.snapshot().translation_enabled, now);
                     realtime.set_translation_enabled(on);
+                    // The panel's switch waits for the same answer.
+                    self.switches.note_asked(Feature::Translation, on, now);
                 }
                 CommandEffect::None
             }
             "toggle_tts" => {
                 if let Some(realtime) = &self.realtime {
-                    let on = self.tts_hotkey.press(realtime.snapshot().tts_enabled, Instant::now());
+                    let now = Instant::now();
+                    let on = self.tts_hotkey.press(realtime.snapshot().tts_enabled, now);
                     realtime.set_tts_enabled(on);
+                    self.switches.note_asked(Feature::Tts, on, now);
                 }
                 CommandEffect::None
             }
@@ -1798,9 +1813,30 @@ impl SettingsApp {
             let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
             // The answers that came since the panel last drew, so the press starts from them.
             self.switches.poll(&link, now, &inputs);
-            self.switches.press(feature, &link, self.realtime.as_deref(), &inputs, now);
+            self.press_switch_with(feature, &link, &inputs, now);
         }
         CommandEffect::None
+    }
+
+    /// Presses a switch, and tells the hotkeys of Translation and Text to speech what was asked:
+    /// a hotkey pressed before the core answers then starts from it, and takes a start back
+    /// where it would otherwise ask for it a second time.
+    fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
+        if !self.switches.press(feature, link, self.realtime.as_deref(), inputs, now) {
+            return;
+        }
+        match (feature, self.switches.asked_of(feature)) {
+            (Feature::Translation, Some(target)) => self.translation_hotkey.ask(target, now),
+            (Feature::Tts, Some(target)) => self.tts_hotkey.ask(target, now),
+            _ => {}
+        }
+    }
+
+    /// Makes the press that waited for the core's first answers, once they are in.
+    fn press_queued_switch(&mut self, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
+        if let Some(feature) = self.switches.take_queued() {
+            self.press_switch_with(feature, link, inputs, now);
+        }
     }
 
     /// Stop speech and Mute as the core has them now, for the control panel and the tray menu.
@@ -1811,7 +1847,7 @@ impl SettingsApp {
     /// Takes what the core answered about the voice, reads its state again when that is a
     /// second old, and tells the tray menu what its two voice items can do. Returns how long
     /// until there is something to do again, or nothing without a core.
-    fn sync_voice(&mut self) -> Option<Duration> {
+    pub fn sync_voice(&mut self) -> Option<Duration> {
         let link = self.core_link.clone()?;
         let now = Instant::now();
         self.voice.poll(&link, now);
@@ -1819,6 +1855,14 @@ impl SettingsApp {
         if self.tray_voice != Some(tray_voice) {
             self.tray_voice = Some(tray_voice);
             self.platform.tray.set_voice(Some(tray_voice));
+        }
+        // A switch pressed by its hotkey is answered here too, with no panel open: the voice
+        // changer's start goes on once the core has named the microphone to convert.
+        if self.switches.is_waiting() {
+            let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+            let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+            self.switches.poll(&link, now, &inputs);
+            self.press_queued_switch(&link, &inputs, now);
         }
         Some(self.voice.next_poll(now))
     }
@@ -1859,6 +1903,7 @@ impl SettingsApp {
         // The switches read their state while the panel shows them, and only then.
         let switch_wait = link.as_ref().map(|link| {
             self.switches.poll(link, now, &inputs);
+            self.press_queued_switch(link, &inputs, now);
             self.switches.next_poll(now)
         });
         if let Some(wait) = [voice_wait, switch_wait].into_iter().flatten().min() {
@@ -1867,25 +1912,57 @@ impl SettingsApp {
         let theme = self.theme;
         let ready = link.as_ref().is_some_and(|link| link.is_ready());
         let views = if link.is_some() { self.switches.views(&inputs, now) } else { Vec::new() };
-        let switch_refusal = self.switches.refusal().map(|refusal| refusal.words());
+        // A refusal of a switch pressed here, or what the voice pipeline last failed with (a
+        // text to speech that could not start). A start the user took back is no failure.
+        let switch_refusal = self.switches.refusal().map(|refusal| refusal.words()).or_else(|| {
+            realtime_snap.as_ref().and_then(|snap| snap.last_error.clone()).filter(|error| !error.contains("tts_enable_cancelled"))
+        });
+        // The message box sends through the core, by the saved rules for Enter and the button.
+        if let Some(link) = &link {
+            self.message.poll(link);
+        }
+        let rules = SendRules::from_settings(&self.config.read(keys::SEND_MESSAGE_BUTTON_TYPE), self.auto_clear_message_box);
+        let failure = self.message.failure().map(str::to_owned);
+        let message = link.as_ref().map(|_| MessageView { rules, sending: self.message.is_sending(), failure: failure.as_deref() });
+        let mut draft = std::mem::take(&mut self.message.text);
         let actions = self.panel.show(
             ui,
             &PanelContext {
                 theme: &theme,
                 ready,
+                ended: link.as_ref().is_some_and(|link| link.exit_code().is_some()),
                 voice: self.voice.state(),
                 switches: &views,
                 explained: self.switches.explained(),
                 switch_refusal: switch_refusal.as_deref(),
+                message,
             },
+            &mut draft,
         );
+        self.message.text = draft;
         for action in actions {
             match action {
                 PanelAction::Toggle(feature) => {
                     if let Some(link) = &link {
-                        self.switches.press(feature, link, self.realtime.as_deref(), &inputs, now);
+                        self.press_switch_with(feature, link, &inputs, now);
                     }
                     ui.request_repaint();
+                }
+                PanelAction::SendMessage => {
+                    if let Some(link) = &link {
+                        self.message.submit(link, rules);
+                    }
+                    ui.request_repaint();
+                }
+                PanelAction::MessageEdited => {
+                    if let Some(link) = &link {
+                        self.message.edited(link, now);
+                    }
+                }
+                PanelAction::MessageLeft => {
+                    if let Some(link) = &link {
+                        self.message.left(link);
+                    }
                 }
                 // The settings open on the page that provides what the switch misses.
                 PanelAction::OpenSettingsPage(page) => {
@@ -1909,6 +1986,9 @@ impl SettingsApp {
                 PanelAction::Quit => self.platform.commands.send(AppCommand::Quit),
                 PanelAction::Close => {
                     self.panel_theme = None;
+                    if let Some(link) = &link {
+                        self.message.left(link);
+                    }
                     ui.close_window();
                 }
             }
