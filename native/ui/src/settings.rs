@@ -475,8 +475,17 @@ impl SettingsApp {
 
     /// Attaches an in-process [`RealtimeController`] so the screen renders live microphone
     /// enumeration, start/stop controls, pipeline phase/error readouts, and output toggles.
+    ///
+    /// The controller's core is the screen's one core, as [`SettingsApp::with_core_link`] says of
+    /// a link: it is attached only when that core holds the very `Config` this screen was made
+    /// with. Make the screen with [`RealtimeController::config`]. Any other controller is left
+    /// out, with its link: [`SettingsApp::realtime`] and [`SettingsApp::core_link`] stay as they
+    /// were, and the screen neither shows nor stops that controller.
     #[must_use]
     pub fn with_realtime(mut self, realtime: Arc<RealtimeController>) -> Self {
+        if !Arc::ptr_eq(&self.config, realtime.link().backend().core().config()) {
+            return self;
+        }
         let snap = realtime.snapshot();
         self.sync_realtime_fields(&snap);
         self.core_link = Some(Arc::clone(realtime.link()));
