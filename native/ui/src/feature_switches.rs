@@ -330,6 +330,8 @@ pub struct FeatureSwitches {
     recorder_read: RequestSlot,
     asked: Option<Instant>,
     level_asked: Option<Instant>,
+    /// How often the captions are read now ([`Self::poll`]).
+    level_every: Duration,
     /// Whether the core has answered what the switches miss, and the voice changer's state:
     /// before both, a press that turns a switch on waits.
     readiness_known: bool,
@@ -405,8 +407,11 @@ impl FeatureSwitches {
             if let Some(reply) = switch.slot.poll(link) {
                 let asked = switch.asked.take();
                 if feature == Feature::Listening {
-                    // Its answer stands until the captions are read after it.
+                    // Its answer stands until the captions are read after it. A read on its
+                    // way was asked before the answer and may tell the state before the press:
+                    // it is dropped, and the captions are read again.
                     self.listening_held = true;
+                    self.captions_read.cancel();
                     self.level_asked = None;
                 }
                 match reply.outcome {
@@ -458,6 +463,7 @@ impl FeatureSwitches {
             self.recorder_level = None;
         }
         let every = if mic_runs { LEVEL_EVERY } else { POLL_EVERY };
+        self.level_every = every;
         if self.level_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= every) {
             self.level_asked = Some(now);
             if !self.captions_read.is_pending() {
@@ -489,9 +495,9 @@ impl FeatureSwitches {
         let due = |asked: Option<Instant>, every: Duration| {
             asked.map_or(Duration::ZERO, |asked| (asked + every).saturating_duration_since(now))
         };
-        // The captions are read at least as often as the rest; twice as often is not needed
-        // to be drawn for when nothing shows a level, and is harmless then.
-        due(self.asked, POLL_EVERY).min(due(self.level_asked, LEVEL_EVERY))
+        // The captions are due as often as [`Self::poll`] last read them: twice a second
+        // only while Mic input shows its level.
+        due(self.asked, POLL_EVERY).min(due(self.level_asked, self.level_every))
     }
 
     fn take_rvc_answers(&mut self, link: &CoreLink) {
@@ -619,15 +625,16 @@ impl FeatureSwitches {
         // changer its own state: before them a press would be sent where the panel would have
         // said why not. The press waits for them, and is made once they are in
         // ([`Self::take_queued`]). Turning off never waits.
+        // A second press on the switch that waits takes the press back: nothing was sent yet.
+        if self.queued == Some(feature) {
+            self.queued = None;
+            return false;
+        }
         if !view.on && !view.pending && !self.is_known() {
             self.queued = Some(feature);
             self.asked = None;
             return false;
         }
-        if self.queued.take() == Some(feature) && view.on {
-            return false;
-        }
-        let view = self.view(feature, inputs, now);
         if view.block.is_some() {
             // Blocked: nothing is turned on. The reason is shown, and hidden by a second press.
             self.explained = if self.explained == Some(feature) { None } else { Some(feature) };
@@ -707,9 +714,16 @@ impl FeatureSwitches {
     }
 
     /// The switch a press asked to turn on before the core's answers were in, once they are:
-    /// its host makes the press again, with everything it needs.
-    pub fn take_queued(&mut self) -> Option<Feature> {
-        if self.is_known() { self.queued.take() } else { None }
+    /// its host makes the press again, with everything it needs. The press that waited means
+    /// "turn on": a switch that is on by now, or has a press on its way, is left as it is,
+    /// where a press would turn it off.
+    pub fn take_queued(&mut self, inputs: &SwitchInputs<'_>, now: Instant) -> Option<Feature> {
+        if !self.is_known() {
+            return None;
+        }
+        let feature = self.queued.take()?;
+        let view = self.view(feature, inputs, now);
+        (!view.on && !view.pending).then_some(feature)
     }
 
     /// What the press on its way asked of Translation or Text to speech, for whatever else
@@ -922,5 +936,38 @@ mod tests {
         assert!(!view(Feature::Tts, true, true, false).pressable(), "a stop on its way takes no second press");
         assert!(!view(Feature::Listening, false, true, true).pressable(), "Listening's start cannot be taken back");
         assert!(view(Feature::Listening, true, false, false).pressable());
+    }
+
+    #[test]
+    fn a_press_that_waited_only_turns_a_switch_on() {
+        let now = Instant::now();
+        let known = |switches: &mut FeatureSwitches, direct: Value| switches.set_for_test(&json!({}), &direct, &Value::Null);
+        // Nothing is given back before the core's answers are in.
+        let mut switches = FeatureSwitches { queued: Some(Feature::Rvc), ..FeatureSwitches::default() };
+        assert_eq!(switches.take_queued(&no_inputs(), now), None);
+        assert_eq!(switches.queued, Some(Feature::Rvc));
+        // Still off once they are: the press is made.
+        known(&mut switches, json!({ "observation_id": "1" }));
+        assert_eq!(switches.take_queued(&no_inputs(), now), Some(Feature::Rvc));
+        assert_eq!(switches.queued, None);
+        // Turned on by something else meanwhile: a press now would turn it off, so none is made.
+        let mut switches = FeatureSwitches { queued: Some(Feature::Rvc), ..FeatureSwitches::default() };
+        known(&mut switches, json!({ "observation_id": "1", "mode": "converted", "requested": true }));
+        assert!(switches.view(Feature::Rvc, &no_inputs(), now).on);
+        assert_eq!(switches.take_queued(&no_inputs(), now), None);
+        assert_eq!(switches.queued, None);
+        // The same while its start is on its way.
+        let mut switches = FeatureSwitches { queued: Some(Feature::Rvc), ..FeatureSwitches::default() };
+        known(&mut switches, json!({ "observation_id": "1", "mode": "converted", "pending": true }));
+        assert_eq!(switches.take_queued(&no_inputs(), now), None);
+    }
+
+    #[test]
+    fn the_next_read_is_due_as_often_as_the_captions_are_read() {
+        let now = Instant::now();
+        let switches = FeatureSwitches { asked: Some(now), level_asked: Some(now), level_every: POLL_EVERY, ..FeatureSwitches::default() };
+        assert_eq!(switches.next_poll(now), POLL_EVERY, "no frame twice a second while nothing shows a level");
+        let switches = FeatureSwitches { level_every: LEVEL_EVERY, ..switches };
+        assert_eq!(switches.next_poll(now), LEVEL_EVERY);
     }
 }
