@@ -266,7 +266,9 @@ impl ControlPanel {
         // is another stop, and is said too.
         if stopped && self.stop_announced != Some(voice.stops()) {
             self.stop_announced = Some(voice.stops());
-            toast(ui, ToastTone::Info, tr!(voice_ui::TOPBAR_STOPPED_ANNOUNCE)).duration(STOPPED_FOR);
+            // A notice of its own for each stop: a stop answered while the last one's notice
+            // still shows is announced too, where the same notice would only be kept.
+            toast(ui, ToastTone::Info, tr!(voice_ui::TOPBAR_STOPPED_ANNOUNCE)).key(("voice-stop", voice.stops())).duration(STOPPED_FOR);
         }
         if let Some(refusal) = voice.refusal() {
             status_readout(ui, theme, ReadoutTone::Failed, &refusal.words());
