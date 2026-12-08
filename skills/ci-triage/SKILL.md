@@ -1,6 +1,6 @@
 ---
 name: ci-triage
-description: "Steps for telling, with evidence, whether a CI check that failed or warned on a pull request or on main is a real regression, variation on the runner's side or a known flaky test. Use when investigating failed checks on a pull request, reading Bencher Report warnings and alerts, fixing an advisory that fails the known vulnerabilities check on main or in its daily run, judging known flaky tests and recording them in Issue #1073, choosing the unit for rerunning failed jobs, or telling cancelled runs and Dependabot statuses apart from results. For the whole flow from creating a pull request to merging it, use the pull-request skill.
+description: "Steps for telling, with evidence, whether a CI check that failed or warned on a pull request or on main is a real regression, variation on the runner's side or a known flaky test. Use when investigating failed checks on a pull request, reading Bencher Report warnings and alerts, fixing an advisory that fails the known vulnerabilities check on main or in its daily run, judging known flaky tests and recording them in Issue #1073, choosing the unit for rerunning failed jobs, or telling cancelled runs and Dependabot statuses apart from results. For the whole flow from creating a pull request to merging it, use the pull-request skill."
 ---
 
 # Triaging CI failures

@@ -294,6 +294,19 @@ class FixtureTests(unittest.TestCase):
             self.skill('"Steps after a change: which."')
             self.assertEqual(self.findings(), [])
 
+    def test_a_quoted_skill_description_closes_its_quote(self):
+        with mock.patch.object(TOOL, "AGENT_ONLY", {"skills/*.md": "reason"}):
+            for broken in ('"Steps after a change: which.', "'Steps for a demo.", '"Steps for a "demo" skill."',
+                           "'Steps for a demo's skill.'", '"Steps for a demo.\\"'):
+                with self.subTest(broken=broken):
+                    self.skill(broken)
+                    self.assertFinds("skills/demo/SKILL.md:3: the description opens with")
+            for fine in ("\"Steps for ASTAROT's demo: which.\"", "'Steps for a demo''s skill.'",
+                         '"Steps for a \\"demo\\" skill."'):
+                with self.subTest(fine=fine):
+                    self.skill(fine)
+                    self.assertEqual(self.findings(), [])
+
     def test_a_folded_skill_description_is_read_whole(self):
         with mock.patch.object(TOOL, "AGENT_ONLY", {"skills/*.md": "reason"}):
             self.skill(">\n  Steps.\n  More steps.")

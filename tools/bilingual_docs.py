@@ -254,7 +254,16 @@ def check_skill_description(path: str, lines: list[str], end: int, japanese: boo
         if text in (">", ">-", "|", "|-"):  # a block scalar: the indented lines that follow
             text = " ".join(next_line.strip() for next_line in
                             takewhile(lambda next_line: next_line.startswith((" ", "\t")), body[index + 1:]))
-        elif text[:1] not in ("'", '"') and (": " in text or " #" in text):
+        elif text[:1] in ("'", '"'):
+            # A quoted YAML scalar ends at the next quote of its kind that is not escaped ('' in single
+            # quotes, \" in double quotes). One that never closes, or closes early, breaks the front
+            # matter, and the skill does not load.
+            quote, inner = text[0], text[1:-1]
+            early = re.search(r"(?<!')'(?!')", inner.replace("''", "")) if quote == "'" else re.search(r'(?<!\\)"', inner)
+            if len(text) < 2 or text[-1] != quote or text.endswith('\\"') or early:
+                errors.append(f"{path}:{index + 2}: the description opens with {quote} and that quote does not "
+                              f"close at the end of the value, so YAML rejects the front matter")
+        elif ": " in text or " #" in text:
             # In a plain YAML scalar ": " starts a mapping and " #" a comment, so a strict parser
             # stops there or rejects the front matter.
             errors.append(f"{path}:{index + 2}: the description holds ': ' or ' #', which YAML reads as "
