@@ -441,6 +441,33 @@ fn row_label(
     }
 }
 
+/// What a setting shows under its control while its change waits for the app to start again
+/// (`DESIGN.md`: the setting changed carries the warning badge with a plain button under it).
+///
+/// `badge` says that a restart is needed and `button` offers it. Nothing restarts by itself:
+/// the caller acts on the returned button's response. Place it in the row's control, under
+/// the control itself.
+pub fn restart_offer(ui: &mut Ui<'_>, theme: &SegalTheme, badge: &str, button: &str) -> Response {
+    let mut response = None;
+    ui.column().items_start().gap(theme.spacing.xsmall).children(|ui| {
+        ui.row()
+            .px(theme.spacing.small)
+            .py(2.0)
+            .bg(theme.palette.surface.mix(theme.palette.state_warning, 0.12))
+            .border(1.0, theme.palette.state_warning)
+            .rounded(theme.radii.control)
+            .children(|ui| {
+                // Words, not only a color: the amber repeats what the badge says.
+                ui.text(badge)
+                    .text_size(theme.typography.description)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.palette.state_warning);
+            });
+        response = Some(ui.button(button).small().response());
+    });
+    response.expect("the column's children run once")
+}
+
 /// Environment/status readout modeled after `DESIGN.md`'s `env-readout` (surface card with a
 /// 3 px colored accent bar on the left).
 pub fn status_readout(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, text: &str) {

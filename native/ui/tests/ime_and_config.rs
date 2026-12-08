@@ -114,7 +114,7 @@ fn ime_preedit_clause_commit_and_ime_area_work_with_real_core_config() {
     ctx.input.push_key(Key::Tab);
     let out_heading_info = ctx.frame(&mut target, &mut app);
     assert!(!out_heading_info.ime, "heading info mark must not enable IME");
-    let out_focused = tab_to(&mut ctx, &mut target, &mut app, "翻訳への追加指示");
+    let out_focused = tab_to(&mut ctx, &mut target, &mut app, "追加の指示");
     assert!(out_focused.ime, "focusing the text input must enable IME");
     let area_empty = out_focused
         .ime_area
@@ -429,7 +429,7 @@ fn load_failed_warning_persists_without_retry_claim_and_distinguishes_write_fail
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     let _ = ctx.frame(&mut target, &mut app);
     // Tab goes past the heading info mark, the search and the menu to the Japanese IME TextInput.
-    let _ = tab_to(&mut ctx, &mut target, &mut app, "翻訳への追加指示");
+    let _ = tab_to(&mut ctx, &mut target, &mut app, "追加の指示");
     ctx.input.text = "変更テスト".to_string();
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.push_key(Key::Enter);
@@ -785,7 +785,7 @@ fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
             [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains(needle))
         })
     };
-    assert!(said("UI スケーリング"), "the display group is drawn");
+    assert!(said("UIサイズ"), "the display group is drawn");
     assert!(!said("読み上げの音量"));
     assert_eq!(config.read(keys::TTS_OUTPUT_VOLUME), 200);
 }
@@ -815,14 +815,14 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     };
     // The translation page, then the appearance page, which the rest of the test reads.
     let translation = ctx.accessibility().nodes;
-    assert_eq!(named(&translation, Role::ComboBox), ["翻訳演算デバイス", "計算精度"]);
-    assert_eq!(named(&translation, Role::TextInput), ["設定を検索", "翻訳への追加指示"]);
+    assert_eq!(named(&translation, Role::ComboBox), ["AI翻訳の処理デバイス", "処理タイプ"]);
+    assert_eq!(named(&translation, Role::TextInput), ["設定を検索", "追加の指示"]);
     open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
     let nodes = ctx.accessibility().nodes;
-    assert_eq!(named(&nodes, Role::ComboBox), ["UI フォント"]);
+    assert_eq!(named(&nodes, Role::ComboBox), ["使用フォント"]);
 
     let (_, slider) = nodes.iter().find(|(_, n)| n.role() == Role::Slider).expect("the UI size slider");
-    assert_eq!(slider.label(), Some("UI スケーリング"));
+    assert_eq!(slider.label(), Some("UIサイズ"));
     assert_eq!(slider.value(), Some("120 %"));
     assert_eq!(slider.numeric_value(), Some(120.0));
 
@@ -906,15 +906,15 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
         .collect();
     let names: Vec<&str> = switches.iter().map(|(name, _)| name.as_str()).collect();
     // In the order of the Tauri app's pages.
-    assert_eq!(names, ["常に手前に表示", "再送信ボタンを表示", "送信後にメッセージ欄をクリア", "起動時に更新を確認"]);
+    assert_eq!(names, ["常に手前に表示", "再送信ボタンを表示する", "送信後はメッセージ入力欄を空にする", "起動時に更新を確認する"]);
     // One row each: every switch is below the one before it.
     for pair in switches.windows(2) {
         assert!(pair[1].1 > pair[0].1 + 1.0, "{pair:?}");
     }
     // What two of them do is said on their rows' info marks.
     let said = |needle: &str| nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains(needle)));
-    assert!(said("再送信ボタンを表示: 送信したメッセージにポインターを重ねると、再送信ボタンが出ます"));
-    assert!(said("起動時に更新を確認: 起動のたびに新しい版を問い合わせます"));
+    assert!(said("再送信ボタンを表示する: 送信したメッセージにポインターを重ねると、再送信ボタンが出ます"));
+    assert!(said("起動時に更新を確認する: 起動のたびに新しい版を問い合わせます"));
 
     // Every switch has its name drawn beside it, with or without a description: level with
     // the switch, to its left (this window is wide enough for two columns), and in ink.
@@ -961,7 +961,7 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         let _ = ctx.frame(&mut target, &mut app);
         // Move focus past the frame's search, uses and menu to the instructions' field.
-        let _ = tab_to(&mut ctx, &mut target, &mut app, "翻訳への追加指示");
+        let _ = tab_to(&mut ctx, &mut target, &mut app, "追加の指示");
         (dir, config, app, target, ctx)
     };
     let saved = |config: &Config| -> String { config.read(keys::LLM_TRANSLATION_INSTRUCTIONS) };
@@ -1228,15 +1228,15 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
     for words in [
         "Settings",
         "Translation",
-        "Extra instructions for translation",
-        "Processing device for translation",
+        "Additional instructions",
+        "Processing device for AI translation",
         "Processing type",
-        "UI font",
+        "Font family",
         "Settings file: ",
         "Display",
-        "UI scaling",
+        "UI size",
         "Always on top",
-        "Check for updates at startup",
+        "Check for updates at start",
         "Default (system Japanese fonts)",
         "Settings loaded | Font: System Japanese fonts (default stack) | Reduce motion: on",
         "Saves: 0 | Scale: 100% | Settings: ",
@@ -1265,7 +1265,7 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
 
     // Over-long instructions say why in English too.
     open_page(&mut ctx, &mut target, &mut app, PageId::Translation);
-    let _ = tab_to(&mut ctx, &mut target, &mut app, "Extra instructions for translation");
+    let _ = tab_to(&mut ctx, &mut target, &mut app, "Additional instructions");
     ctx.input.text = "a".repeat(501);
     let _ = ctx.frame(&mut target, &mut app);
     ctx.input.push_key(Key::Enter);
@@ -1406,10 +1406,10 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
 
     // The translation page; the descriptions of the appearance page are checked at the end.
     let hidden_descriptions = [
-        "このページの変更はすぐに保存されます",
+        "このページの変更はすぐに反映されます",
         "LLM で翻訳するときに添える指示",
-        "翻訳の計算に使うデバイス",
-        "選んだデバイスで使える計算精度",
+        "翻訳の処理に使うデバイス",
+        "選んだデバイスで使える処理タイプ",
     ];
     let nodes = ctx.accessibility().nodes;
     for desc in hidden_descriptions {
@@ -1460,10 +1460,10 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 20);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("このページの変更はすぐに保存されます"),
+        Some("このページの変更はすぐに反映されます"),
         "focusing section_header info mark must reveal subtitle tooltip"
     );
-    let _ = tab_to(&mut ctx, &mut target, &mut app, "翻訳への追加指示");
+    let _ = tab_to(&mut ctx, &mut target, &mut app, "追加の指示");
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
         Some("LLM で翻訳するときに添える指示"),
@@ -1473,7 +1473,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 28);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("翻訳の計算に使うデバイス"),
+        Some("翻訳の処理に使うデバイス"),
         "focusing compute-device Select must reveal row description tooltip"
     );
 
@@ -1491,14 +1491,14 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     assert_eq!(tooltip_text(&mut ctx), None);
 
     // Hovering the compute-device label displays its exact description in a CPUI tooltip.
-    ctx.input.pointer = Some(label_center("翻訳演算デバイス"));
+    ctx.input.pointer = Some(label_center("AI翻訳の処理デバイス"));
     let _ = frame_at(&mut ctx, &mut target, &mut app, 48);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 64);
     assert_eq!(tooltip_text(&mut ctx), None, "tooltip should wait for hover delay");
     let _ = frame_at(&mut ctx, &mut target, &mut app, 260);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("翻訳の計算に使うデバイス")
+        Some("翻訳の処理に使うデバイス")
     );
     maybe_dump_ppm("tooltip_01_hover_compute_device", &target);
 
@@ -1508,7 +1508,7 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 292);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("このページの変更はすぐに保存されます")
+        Some("このページの変更はすぐに反映されます")
     );
 
     // The appearance page keeps its descriptions out of sight in the same way.

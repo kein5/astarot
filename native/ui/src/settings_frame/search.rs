@@ -9,7 +9,9 @@
 //! The settings the search knows are the ones the pages of this screen show ([`SETTINGS`]). A
 //! page that gets its settings adds them here, with the section the page draws them in.
 
+use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
+use astarot_i18n::keys::{app_update, config_page, main_page};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -57,7 +59,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         "translation.instructions",
         PageId::Translation,
         sections::TRANSLATION,
-        text::translation::INSTRUCTIONS,
+        config_page::translation::llm_translation_instructions::LABEL,
         Some(text::translation::INSTRUCTIONS_DESCRIPTION),
         &[text::translation::INSTRUCTIONS_PLACEHOLDER],
     ),
@@ -65,7 +67,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         "translation.compute_device",
         PageId::Translation,
         sections::TRANSLATION,
-        text::translation::COMPUTE_DEVICE,
+        config_page::translation::translation_compute_device::LABEL,
         Some(text::translation::COMPUTE_DEVICE_DESCRIPTION),
         &[],
     ),
@@ -73,7 +75,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         "translation.compute_type",
         PageId::Translation,
         sections::TRANSLATION,
-        text::translation::COMPUTE_TYPE,
+        compute_text::LABEL_TYPE,
         Some(text::translation::COMPUTE_TYPE_DESCRIPTION),
         &[],
     ),
@@ -111,33 +113,47 @@ pub const SETTINGS: &[SettingEntry] = &[
             text::voice_route::TRANSLATION,
             text::voice_route::CHATBOX,
             text::voice_route::CAPTION_OVERLAY,
-            text::voice_route::TTS,
+            main_page::TTS,
         ],
     ),
-    entry("display.font", PageId::Appearance, sections::DISPLAY, text::display::FONT, Some(text::display::FONT_DESCRIPTION), &[]),
+    entry(
+        "display.font",
+        PageId::Appearance,
+        sections::DISPLAY,
+        config_page::appearance::font_family::LABEL,
+        Some(text::display::FONT_DESCRIPTION),
+        &[],
+    ),
     entry(
         "display.scaling",
         PageId::Appearance,
         sections::DISPLAY,
-        text::display::SCALING,
+        config_page::appearance::ui_size::LABEL,
         Some(text::display::SCALING_DESCRIPTION),
-        &[],
+        &[text::display::SCALING_RESET],
     ),
     entry("display.foreground", PageId::Appearance, sections::DISPLAY, text::display::FOREGROUND, None, &[]),
     entry(
         "display.resend_button",
         PageId::Appearance,
         sections::DISPLAY,
-        text::display::RESEND_BUTTON,
+        config_page::appearance::show_resend_button::LABEL,
         Some(text::display::RESEND_BUTTON_DESCRIPTION),
         &[],
     ),
-    entry("display.auto_clear", PageId::Appearance, sections::DISPLAY, text::display::AUTO_CLEAR, None, &[]),
+    entry(
+        "display.auto_clear",
+        PageId::Appearance,
+        sections::DISPLAY,
+        config_page::others::auto_clear_the_message_box::LABEL,
+        None,
+        &[],
+    ),
     entry(
         "display.update_check",
         PageId::Appearance,
         sections::DISPLAY,
-        text::display::UPDATE_CHECK,
+        app_update::CHECK_AT_START,
         Some(text::display::UPDATE_CHECK_DESCRIPTION),
         &[],
     ),
@@ -264,7 +280,7 @@ mod tests {
         assert_eq!(found("Chatbox 送信", "ja"), ["voice_route.outputs"]);
         // Full-width letters find half-width ones, whatever their case.
         assert_eq!(found("ｕｉ", "ja"), found("UI", "ja"));
-        assert!(found("ｕｉ", "ja").contains(&"display.font"));
+        assert!(found("ｕｉ", "ja").contains(&"display.scaling"));
         assert_eq!(found("  ", "ja"), Vec::<&str>::new());
         assert_eq!(found("", "ja"), Vec::<&str>::new());
         assert_eq!(found("どこにもない言葉", "ja"), Vec::<&str>::new());

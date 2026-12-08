@@ -461,7 +461,7 @@ fn the_search_narrows_the_settings_and_a_result_opens_its_page() {
     assert!(stage.find(Role::ListBox, "一致する設定").is_none(), "nothing is listed for an empty field");
 
     stage.type_text("フォント");
-    assert_eq!(stage.labels(Role::ListBoxOption), ["UI フォント"]);
+    assert_eq!(stage.labels(Role::ListBoxOption), ["使用フォント"]);
     // The result names its page.
     assert!(stage.says("デザイン"));
 
@@ -476,8 +476,8 @@ fn the_search_narrows_the_settings_and_a_result_opens_its_page() {
         stage.key(Key::Backspace);
     }
     assert_eq!(stage.frame().query(), "");
-    stage.type_text("ui");
-    assert_eq!(stage.labels(Role::ListBoxOption), ["UI フォント", "UI スケーリング"]);
+    stage.type_text("文字");
+    assert_eq!(stage.labels(Role::ListBoxOption), ["使用フォント", "UIサイズ"]);
     stage.key(Key::Down);
     stage.key(Key::Down);
     stage.key(Key::Down);
@@ -491,7 +491,7 @@ fn the_search_narrows_the_settings_and_a_result_opens_its_page() {
     assert!(stage.find(Role::ListBox, "一致する設定").is_none());
     // The keyboard is at the head of the setting's section, which reads the setting's name, and
     // the next Tab reaches the section's first control.
-    assert!(stage.is_focused(Role::Group, "UI スケーリング"), "{:?}", stage.focused());
+    assert!(stage.is_focused(Role::Group, "UIサイズ"), "{:?}", stage.focused());
     // The section is in view, though the page is taller than the window.
     let button = stage.rect(Role::Button, DISPLAY_BUTTON);
     let (_, height) = stage.window();
@@ -500,7 +500,7 @@ fn the_search_narrows_the_settings_and_a_result_opens_its_page() {
     assert!(stage.is_focused(Role::Button, DISPLAY_BUTTON), "{:?}", stage.focused());
     // The place the keyboard landed on is gone once it has left, and the mark after a moment.
     stage.frames(2);
-    assert!(stage.find(Role::Group, "UI スケーリング").is_none());
+    assert!(stage.find(Role::Group, "UIサイズ").is_none());
     stage.wait(3000);
     assert!(stage.frame().revealed_setting().is_none());
 }
@@ -511,8 +511,8 @@ fn enter_opens_the_first_result_and_a_press_opens_the_one_pressed() {
     let mut stage = Stage::new();
     let search = "Search settings";
     stage.click(Role::TextInput, search);
-    stage.type_text("ui");
-    assert_eq!(stage.labels(Role::ListBoxOption), ["UI font", "UI scaling"]);
+    stage.type_text("text");
+    assert_eq!(stage.labels(Role::ListBoxOption), ["Font family", "UI size"]);
     stage.key(Key::Enter);
     assert_eq!(stage.frame().revealed_setting().map(|entry| entry.id), Some("display.font"), "none marked: the first");
     assert_eq!(stage.frame().page(), PageId::Appearance);
@@ -520,8 +520,8 @@ fn enter_opens_the_first_result_and_a_press_opens_the_one_pressed() {
     // From another page, by the pointer.
     stage.click(Role::Link, &label(PageId::Translation));
     stage.click(Role::TextInput, search);
-    stage.type_text("ui");
-    let option = stage.rect(Role::ListBoxOption, "UI scaling");
+    stage.type_text("text");
+    let option = stage.rect(Role::ListBoxOption, "UI size");
     stage.press_at(option.x + option.w / 2.0, option.y + option.h / 2.0);
     assert_eq!(stage.frame().revealed_setting().map(|entry| entry.id), Some("display.scaling"));
     assert_eq!(stage.frame().page(), PageId::Appearance);
@@ -539,7 +539,7 @@ fn a_result_leads_to_the_control_that_names_its_setting() {
     assert_eq!(stage.frame().page(), PageId::Appearance);
     // The control took the keyboard itself: no landing place is left before its section.
     assert!(stage.is_focused(Role::Button, DISPLAY_BUTTON), "{:?}", stage.focused());
-    assert!(stage.find(Role::Group, "UI font").is_none());
+    assert!(stage.find(Role::Group, "Font family").is_none());
     // The same from outside the search, as a row that names another page's setting opens it.
     stage.click(Role::Link, &label(PageId::Translation));
     assert!(stage.app.frame.open_setting("display.font"));
@@ -555,16 +555,16 @@ fn escape_puts_the_results_away_and_stays_in_the_field() {
     let mut stage = Stage::new();
     let search = "Search settings";
     stage.click(Role::TextInput, search);
-    stage.type_text("ui");
+    stage.type_text("text");
     assert_eq!(stage.labels(Role::ListBoxOption).len(), 2);
     stage.key(Key::Escape);
     assert!(stage.labels(Role::ListBoxOption).is_empty(), "the results are away");
     assert!(stage.is_focused(Role::TextInput, search), "{:?}", stage.focused());
-    assert_eq!(stage.frame().query(), "ui", "the words stay");
+    assert_eq!(stage.frame().query(), "text", "the words stay");
     assert_eq!(stage.frame().page(), PageId::Translation);
     // Typing brings the results back.
-    stage.type_text(" f");
-    assert_eq!(stage.labels(Role::ListBoxOption), ["UI font"]);
+    stage.type_text(" on");
+    assert_eq!(stage.labels(Role::ListBoxOption), ["Font family"]);
     // Leaving the field by Tab puts them away too.
     stage.key(Key::Tab);
     assert!(stage.labels(Role::ListBoxOption).is_empty());
@@ -965,7 +965,7 @@ fn the_results_lie_over_the_icon_rail() {
     let mut stage = Stage::with(theme, 640.0, 654.0, false);
     stage.click(Role::TextInput, "Search settings");
     stage.type_text("ui");
-    let option = stage.rect(Role::ListBoxOption, "UI scaling");
+    let option = stage.rect(Role::ListBoxOption, "UI size");
     let rail = stage.frame().layout().menu;
     // The list starts under the field, which is over the whole width: its left end is where the
     // rail is. A press there opens the result, not the rail's page under it.
@@ -1028,8 +1028,8 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         let has = |words: &str| texts.iter().any(|text| text == words);
         // The translation group on Translation, the display group on Appearance; without a
         // running voice route the speech recognition page has nothing yet.
-        assert_eq!(has("翻訳への追加指示"), page == PageId::Translation, "{}", page.id());
-        assert_eq!(has("UI スケーリング"), page == PageId::Appearance, "{}", page.id());
+        assert_eq!(has("追加の指示"), page == PageId::Translation, "{}", page.id());
+        assert_eq!(has("UIサイズ"), page == PageId::Appearance, "{}", page.id());
         assert_eq!(has(pending), !matches!(page, PageId::Translation | PageId::Appearance), "{}", page.id());
         // The status line under the settings stays on every page.
         assert!(texts.iter().any(|text| text.starts_with("設定を読み込みました")), "{}: {texts:?}", page.id());
