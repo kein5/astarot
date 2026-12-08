@@ -700,6 +700,9 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         voice: Arc::new(voice_for_service),
         ..Services::default()
     };
+    // This test draws the settings: the one-time notice about usage data would stand over them.
+    // The notice has its own tests (`telemetry_notice.rs`).
+    services.ops.telemetry_forced_off = Arc::new(|| true);
     services.transcription.capture = Arc::new(move |_| {
         Arc::new(capture_for_service.clone()) as Arc<dyn CapturePlatform>
     });
@@ -1066,11 +1069,13 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     .expect("write config.json");
 
     let fake_audio = FakeAudio::with_mics(&[("Mic A", "{a}")], Some("{a}"), &[]);
-    let services = Services {
+    let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),
         audio: Arc::new(fake_audio),
         ..Services::default()
     };
+    // This test draws the settings: the one-time notice about usage data would stand over them.
+    services.ops.telemetry_forced_off = Arc::new(|| true);
 
     let env = Environment {
         version: "0.8.0-cpui-test".to_string(),

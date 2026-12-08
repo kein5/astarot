@@ -1043,6 +1043,8 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         // page has nothing yet.
         assert_eq!(has("追加の指示"), page == PageId::Translation, "{}", page.id());
         assert_eq!(has("UIサイズ"), page == PageId::Appearance, "{}", page.id());
+        // The usage data setting is on Advanced.
+        assert_eq!(has("利用状況を送信する"), page == PageId::AdvancedSettings, "{}: {texts:?}", page.id());
         assert_eq!(has("既定モデルのダウンロード"), page == PageId::AdvancedSettings, "{}: {texts:?}", page.id());
         let drawn = matches!(page, PageId::Translation | PageId::Appearance | PageId::AdvancedSettings);
         assert_eq!(has(pending), !drawn, "{}", page.id());
