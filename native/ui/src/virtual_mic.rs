@@ -250,6 +250,11 @@ impl VirtualMic {
                 Err(error) => Check::Failed(error.error_code().unwrap_or("other").to_owned()),
             };
         }
+        // A test whose request is gone without an answer (the link was replaced under it) has
+        // ended: said as a failure, so that the test can be run again and the guide closed.
+        if self.check == Check::Running && !self.check_request.is_pending() {
+            self.check = Check::Failed("other".to_owned());
+        }
         let searching = self.open && self.status.as_ref().is_none_or(|status| status.cables.is_empty());
         let due = match self.asked {
             None => true,
