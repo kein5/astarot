@@ -296,13 +296,16 @@ class FixtureTests(unittest.TestCase):
 
     def test_a_quoted_skill_description_closes_its_quote(self):
         with mock.patch.object(TOOL, "AGENT_ONLY", {"skills/*.md": "reason"}):
+            # A backslash escapes the character after it, another backslash included: `\\"` closes the
+            # value and `\\\"` does not.
             for broken in ('"Steps after a change: which.', "'Steps for a demo.", '"Steps for a "demo" skill."',
-                           "'Steps for a demo's skill.'", '"Steps for a demo.\\"'):
+                           "'Steps for a demo's skill.'", '"Steps for a demo.\\"', '"Steps before \\\\" demo"',
+                           '"Steps for a demo.\\\\\\"'):
                 with self.subTest(broken=broken):
                     self.skill(broken)
                     self.assertFinds("skills/demo/SKILL.md:3: the description opens with")
             for fine in ("\"Steps for ASTAROT's demo: which.\"", "'Steps for a demo''s skill.'",
-                         '"Steps for a \\"demo\\" skill."'):
+                         '"Steps for a \\"demo\\" skill."', '"Steps end with \\\\"', '"Steps \\\\\\" more."'):
                 with self.subTest(fine=fine):
                     self.skill(fine)
                     self.assertEqual(self.findings(), [])
