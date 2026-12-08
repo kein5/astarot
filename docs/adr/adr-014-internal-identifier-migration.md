@@ -29,6 +29,12 @@ Date: 2026-11-19
 Decision owners: the repository maintainers
 Related: Issue #635, Issue #535, sections 5 and 6 of [ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md), [ADR-013](adr-013-secret-store.md), [Names and identifiers](../internals/project-rename.md), [Repository rename procedure](../records/repository-rename.md), [Display name inventory](../records/astarot-rename-inventory.md), [Core integration](../internals/core-integration.md), PR #629
 
+> **Current decision** (as of 2026-12-09): The decision notes in sections 2.10 and 2.11 changed the parts of the body below. They give the dates, the pull requests and the reasons.
+>
+> - Steps 4 to 8 of the rename (the app ID, the install location and registry keys, the executable name, the Linux packages and the release file names) shipped in 0.7.0, not in 0.6.0. The old-name copies of the release files went into the 0.7.x releases and are no longer included from 0.8.0, where the body says 0.6.x and 0.7.0 (2.10 and 4.2).
+> - The old environment variable names, the old value of the ownership marker, the links at the old Linux paths and the credential entries under the old name are read with no end version, until a later decision sets one. The body says they are read for the whole of 0.6.x (2.11).
+> - The old names of the Linux audio routes were read through 0.7.x and 0.8.x, and are no longer read from 0.9.0. The cleanup of the old units stays, with no end date (2.8 and 2.11).
+
 > **Path note** (2026-12-02): `docs/voice-stack/` was renamed `docs/internals/`. The paths in this ADR that named its files, in links and in the text, now name `docs/internals/`. The rest of the body was not changed.
 
 ## 1. Context
@@ -313,6 +319,12 @@ Decision owners: リポジトリの保守担当者
 Related: Issue #635、Issue #535、[ADR-011](adr-011-astarot-brand-and-multimodal-accessibility.md) の 5 と 6、[ADR-013](adr-013-secret-store.md)、[名称と識別子](../internals/project-rename.md)、[リポジトリ名の変更手順](../records/repository-rename.md)、[表示名の棚卸し](../records/astarot-rename-inventory.md)、[中核の統合](../internals/core-integration.md)、PR #629
 
 > **パスの注記**（2026-12-02）：`docs/voice-stack/` を `docs/internals/` に改名した。この ADR でこのフォルダーのファイルを指していたパスは、リンクも文中のパスも `docs/internals/` に直した。ほかの本文は変えていない。
+
+> **いまの決定**（2026-12-09 の時点）：2.10 と 2.11 の決定の注記が、本文の次の部分を変えた。日付、PR、理由は、それぞれの注記にある。
+>
+> - 名前を変える手順 4〜8（アプリ ID、インストール先とレジストリのキー、実行ファイル名、Linux のパッケージ、配布物の名前）は、0.6.0 ではなく 0.7.0 で出した。配布物の旧名の写しは 0.7.x のリリースに載せ、0.8.0 からは載せない。本文は 0.6.x と 0.7.0 としている（2.10 と 4.2）。
+> - 環境変数の旧名、所有マーカーの旧値、Linux の旧のパスのリンク、資格情報の旧名の項目は、あとの判断で版を決めるまで、外す版を決めずに読み続ける。本文は 0.6.x の間は読むとしている（2.11）。
+> - Linux の音声経路の旧名は 0.7.x と 0.8.x まで読み、0.9.0 からは読まない。旧のユニットの片付けは、期限を設けずに残す（2.8 と 2.11）。
 
 ## 1. Context（背景）
 

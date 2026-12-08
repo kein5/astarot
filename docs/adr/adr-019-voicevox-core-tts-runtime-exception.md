@@ -34,6 +34,15 @@ Date: 2026-11-23
 Decision owners: The repository's maintainers
 Related: Issue #1061, [ADR-012](adr-012-audio-ai-runtime-consolidation.md), [ADR-008](adr-008-external-speech-engines.md), [ADR-015](adr-015-translation-llm-runtime-exception.md), [the license register](../internals/licensing.md), [model downloads](../internals/model-downloads.md), `NOTICE.md`
 
+> **Current decision** (as of 2026-12-09): The decision note of 2026-11-29 and 2026-11-30 below changed the parts of section 2 listed here. It gives the reasons and the measurements.
+>
+> - The second stage, the actual implementation, started. Item 8 left that to a later decision.
+> - On Windows the GPU route (DirectML) is a setting, and it is the default. Item 3 starts with the CPU only. Linux stays on the CPU.
+> - The worker renders speech in parts of about 0.3 seconds. A measurement at run time decides between parts and whole sentences. Section 4 says the CPU handles each sentence in one batch.
+> - The number of CPU threads is fixed: 4 on the GPU route and 8 on the CPU route.
+> - The release bundles only the worker. The Microsoft Store version leaves out in-app VOICEVOX.
+> - A character can carry a "no voice conversion" restriction. Besides the four places of item 6, the voice choice suggests a credit in the VRChat profile.
+
 > **Path note** (2026-12-02): `docs/voice-stack/` was renamed `docs/internals/`. The paths in this ADR that named its files, in links and in the text, now name `docs/internals/`. The rest of the body was not changed.
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT (ADR-011). The layout at the time of writing is that of 0.6.0 (`rust-core`), in which the Rust core (`native/core`) runs inside the app process, and OCR, local translation and RVC use Microsoft's official ONNX Runtime `1.31.0`. The upstream versions used in the evaluation are `voicevox_core` `0.17.1`, `voicevox_onnxruntime` `1.17.3` (a stable release), `voicevox_vvm` `0.17.1`, and the Open JTalk system dictionary `v1.11.1`.
@@ -180,6 +189,15 @@ Status: 採用（2026-11-23、Issue #1061 の決定の記録）。VOICEVOX CORE 
 Date: 2026-11-23
 Decision owners: リポジトリの保守担当者
 Related: Issue #1061、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)、[ADR-008](adr-008-external-speech-engines.md)、[ADR-015](adr-015-translation-llm-runtime-exception.md)、[ライセンス台帳](../internals/licensing.md)、[モデルの取得](../internals/model-downloads.md)、`NOTICE.md`
+
+> **いまの決定**（2026-12-09 の時点）：下の 2026-11-29 と 2026-11-30 の決定の注記が、2 の次の部分を変えた。理由と計測は、その注記にある。
+>
+> - 2 段目の本実装を始めた。8 は、始めるかをあとの判断に残していた。
+> - Windows では GPU の経路（DirectML）を設定で選び、既定は GPU である。3 は CPU だけで始めるとしている。Linux は CPU のままである。
+> - ワーカーは約 0.3 秒ずつ合成する。区間ごとか文ごとかは、実行時の計測で決める。4 は、CPU の合成は文ごとに一括で処理するとしている。
+> - CPU のスレッド数は固定する。GPU の経路で 4、CPU の経路で 8 である。
+> - リリースに同梱するのはワーカーだけである。Microsoft Store 版には、アプリ内の VOICEVOX を入れない。
+> - 人物ごとに「声質変換は不可」の制限を付けられる。6 の 4 か所に加えて、声の選択の近くに、VRChat のプロフィールへクレジットを書く案内を出す。
 
 > **パスの注記**（2026-12-02）：`docs/voice-stack/` を `docs/internals/` に改名した。この ADR でこのフォルダーのファイルを指していたパスは、リンクも文中のパスも `docs/internals/` に直した。ほかの本文は変えていない。
 

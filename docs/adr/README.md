@@ -6,7 +6,7 @@ The authoritative copies of ASTAROT's architecture decision records (ADRs) are i
 
 - Numbers are sequential. A number that has been used is never reused, and the file name (`adr-NNN-<short English name>.md`) is not changed later either.
 - For the current state, the front matter at the top of each ADR is authoritative. The Status line in the body stays as a record of the time of writing.
-- The body of an ADR records the decision and its premises at the time of writing. When the situation changes later, the body is not rewritten; the change is shown in the front matter, in notes or in a later ADR.
+- The body of an ADR records the decision and its premises at the time of writing. When the situation changes later, what the body decides and why is not rewritten; the change is shown in the front matter, in notes or in a later ADR. Mechanical fixes to paths and terms go into the body without a note ([Writing a new ADR](#writing-a-new-adr)).
 
 ## Index
 
@@ -23,7 +23,11 @@ The meaning of each column is in [Fields and values](#fields-and-values). When y
 
 Write the text by the rules of the [ADR authoring guideline](authoring.md): where references go, facts and evidence, how fine-grained a decision is, and writing.
 
-When you update an ADR later, do not rewrite the body either. When the implementation moves forward, update `implementation_status`, `implementation_checked` and `evidence`. When the decision changes, write a new ADR and update `validity` and `superseded_by` of the old one.
+When you update an ADR later, do not rewrite what the body decides or why. When the implementation moves forward, update `implementation_status`, `implementation_checked` and `evidence`. When the decision changes, write a new ADR and update `validity` and `superseded_by` of the old one.
+
+A mechanical fix to a path or a term goes into the body, and needs no note (decision of 2026-12-09). This covers a path, a link, or the name of a file, a crate, a command or a section that moved or was renamed, and a term that the project now writes another way. Such a fix changes no decision, reason, value or date. The history of the file in git keeps the wording of the time of writing. The notes that earlier fixes of this kind added (path notes and wording notes) stay as they are.
+
+When decision notes have changed what the body decides, the ADR may carry a "Current decision" note at its top (decision of 2026-12-09). It says in a few lines what holds now, and points to the notes. ADR-014 and ADR-019 have one. Update it when you add a decision note.
 
 ## Fields and values
 
@@ -52,7 +56,7 @@ The front matter uses only part of YAML: `key: value` lines, and lists made of c
 | `superseded` | 置き換え済み (superseded) | Decided to be replaced by a later ADR. Set `validity` to `replaced` and fill in `superseded_by` |
 | `deprecated` | 廃止 (deprecated) | Dropped without a replacement |
 
-Change `status` to `superseded` or `deprecated` only when the maintainers have decided so. When a later ADR has only taken over the decision in practice, leave `status` as it is and set `validity` to `replaced` (ADR 003 is such a case).
+Change `status` to `superseded` or `deprecated` only when the maintainers have decided so. When a later ADR has only taken over the decision in practice, leave `status` as it is and set `validity` to `replaced` (ADR 003 is such a case). ADR 004 is `deprecated` with `validity: replaced`: it was a proposal whose adoption was never decided, the maintainers dropped it on 2026-12-09, and later ADRs had taken over its shape in practice.
 
 ### implementation_status (state of the implementation check)
 
@@ -94,7 +98,7 @@ ADR 001 to 003 were adopted on 2026-10-27 for the first voice stage (P1). They w
 
 [ADR 003: VC selection deferred](adr-003-voice-conversion-selection-deferred.md) decided to defer the choice of VC and to start from a contract with an external process and a virtual device. The candidates were VCClient and Seed-VC Realtime, and the VC engine and models are not bundled. Later, VC was settled on an in-house implementation, which is registered as an exception in section 6.1 of [ADR-012](adr-012-audio-ai-runtime-consolidation.md) (the status note at the top of ADR 003).
 
-[ADR 004: Choose the boundaries of external inference and audio routes conditionally](adr-004-audio-integration-boundaries.md) is a proposal from the design evaluation of 2026-10-27. It does not replace the history of 001 to 003; it records a comparison of three options, the conditions that would reverse adoption and the PoCs not yet run. It does not mean a new implementation or approval for adoption.
+[ADR 004: Choose the boundaries of external inference and audio routes conditionally](adr-004-audio-integration-boundaries.md) is a proposal from the design evaluation of 2026-10-27. It does not replace the history of 001 to 003; it records a comparison of three options, the conditions that would reverse adoption and the PoCs not yet run. It does not mean a new implementation or approval for adoption. It was deprecated on 2026-12-09, without product adoption having been decided; ADR-005 to 007 and ADR-012 adopted the shape of option B in practice.
 
 [ADR-005: Virtual microphone lifetime and persistent mute](adr-005-managed-microphone-lifetime.md) was adopted on 2026-10-27 as the Linux implementation for source checkouts.
 
@@ -158,7 +162,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 
 - 番号は通し番号である。一度使った番号は使い直さず、ファイル名（`adr-NNN-<英語の短い名前>.md`）も後から変えない。
 - いまの状態は、各 ADR の冒頭の front matter が正である。本文の Status 欄は、書いた時点の記録として残す。
-- ADR の本文は、書いた時点の判断と前提の記録である。後から状況が変わっても本文は書き換えず、front matter、注記、後続の ADR で示す。
+- ADR の本文は、書いた時点の判断と前提の記録である。後から状況が変わっても、本文が決めたことと理由は書き換えず、front matter、注記、後続の ADR で示す。パスと用語の機械的な直しは、注記なしで本文を直す（[新しい ADR の書き方](#新しい-adr-の書き方)）。
 
 ## 一覧
 
@@ -170,7 +174,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 | [001](adr-001-external-speechcpp-and-voice-worker.md) | External speech.cpp and an independent voice worker | 2026-10-27 | 採用 | 実装済み | 実装の方式が変わった | Python のサイドカー |
 | [002](adr-002-output-and-lifetime.md) | Output and lifetime | 2026-10-27 | 採用 | 実装済み | 実装の方式が変わった | Python のサイドカー |
 | [003](adr-003-voice-conversion-selection-deferred.md) | VC selection deferred | 2026-10-27 | 採用 | 対象外 | 置き換えられた（[ADR-012](adr-012-audio-ai-runtime-consolidation.md)） | Python のサイドカー |
-| [004](adr-004-audio-integration-boundaries.md) | Choose the boundaries of external inference and audio routes conditionally | 2026-10-27 | 提案 | 未確認 | 未確認 | Python のサイドカー |
+| [004](adr-004-audio-integration-boundaries.md) | Choose the boundaries of external inference and audio routes conditionally | 2026-10-27 | 廃止 | 未確認 | 置き換えられた（[ADR-005](adr-005-managed-microphone-lifetime.md)、[ADR-006](adr-006-external-source-health.md)、[ADR-007](adr-007-translated-speech-through-voice-conversion.md)、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)） | Python のサイドカー |
 | [005](adr-005-managed-microphone-lifetime.md) | Virtual microphone lifetime and persistent mute | 2026-10-27 | 採用 | 実装済み | 実装の方式が変わった | Python のサイドカー |
 | [006](adr-006-external-source-health.md) | Separate the connection check of external input from the VC conversion state | 2026-10-28 | 採用 | 実装済み | 実装の方式が変わった | Python のサイドカー |
 | [007](adr-007-translated-speech-through-voice-conversion.md) | Route translated speech through voice conversion | 2026-11-14 | 採用 | 一部 | 実装の方式が変わった | Python のサイドカー |
@@ -202,7 +206,11 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 
 文面は [ADR の執筆ガイドライン](authoring.md) の規約（参照の置き場所、事実と根拠、決定の粒度、表記）に従う。
 
-ADR を後から更新するときも本文は書き換えない。実装が進んだら `implementation_status`、`implementation_checked`、`evidence` を直し、判断が変わるなら新しい ADR を書いて、古い ADR の `validity` と `superseded_by` を直す。
+ADR を後から更新するときも、本文が決めたことと理由は書き換えない。実装が進んだら `implementation_status`、`implementation_checked`、`evidence` を直し、判断が変わるなら新しい ADR を書いて、古い ADR の `validity` と `superseded_by` を直す。
+
+パスと用語の機械的な直しは本文を直し、注記は要らない（2026-12-09 の決定）。移したり改名したりしたパス、リンク、ファイルやクレートやコマンドや節の名前と、プロジェクトが別の書き方に替えた用語が当たる。この直しでは、決定、理由、値、日付を変えない。書いた時点の文面は、git のファイルの履歴に残る。これまでにこの種の直しで足した注記（パスの注記、用語の注記）は、そのまま残す。
+
+決定の注記が本文の決めたことを変えているときは、ADR の冒頭に「いまの決定」の注記を置いてよい（2026-12-09 の決定）。いま有効なことを数行で書き、注記を指す。ADR-014 と ADR-019 に置いてある。決定の注記を足したら、これも直す。
 
 ## 項目と値
 
@@ -231,7 +239,7 @@ front matter は YAML の一部だけを使う。`キー: 値` の行と、`  - 
 | `superseded` | 置き換え済み | 後続の ADR で置き換えると決めた。`validity` を `replaced` にし、`superseded_by` を書く |
 | `deprecated` | 廃止 | 置き換えずにやめた |
 
-`status` を `superseded` や `deprecated` に変えるのは、保守担当者がそう決めたときだけである。後続の ADR が判断を実際に引き継いだだけのときは、`status` は変えずに `validity` を `replaced` にする（ADR 003 がこれに当たる）。
+`status` を `superseded` や `deprecated` に変えるのは、保守担当者がそう決めたときだけである。後続の ADR が判断を実際に引き継いだだけのときは、`status` は変えずに `validity` を `replaced` にする（ADR 003 がこれに当たる）。ADR 004 は `deprecated` で、`validity` は `replaced` である。採用が決まらなかった提案で、保守担当者が 2026-12-09 に廃止にした。その形は、後続の ADR が実際に引き継いでいた。
 
 ### implementation_status（実装の確認状況）
 
@@ -276,6 +284,7 @@ ADR 001〜003 は、2026-10-27 に音声の最初の段階（P1）のために�
 [ADR 004: 外部推論と音声経路の境界を条件付きで選ぶ](adr-004-audio-integration-boundaries.md)
 は2026-10-27の設計評価による提案。001〜003の履歴を置換せず、3案の比較、
 採用を覆す条件、未実施のPoCを記録する。新しい実装や採用承認を意味しない。
+製品として採用するかを決めないまま、2026-12-09に廃止にした。案Bの形は、ADR-005〜007とADR-012が実質的に採用した。
 
 [ADR-005: 仮想マイクの寿命と保持ミュート](adr-005-managed-microphone-lifetime.md)は2026-10-27に、ソースのcheckout向けのLinuxの実装として採用した。
 

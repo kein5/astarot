@@ -106,7 +106,7 @@ The rules are the same as for human developers. The table of types, examples, th
 
 - Keep ADRs only in `docs/adr/`. Start a new ADR from `docs/adr/TEMPLATE.md`, and do not reuse a number.
 - In the front matter at the top, record the state of adoption (`status`) and the state of implementation checks (`implementation_status`) separately. Do not take `accepted` alone as evidence that something is implemented. Do not make up values that have no evidence; if you have not checked, use `unknown`.
-- When you read an old ADR, look first at `era` (the assumptions at the time it was written) and `validity` (whether it still holds, whether only the way of implementing it changed, or whether a later ADR replaced it). The body is a record of the time it was written, so do not rewrite it; show what changed in the front matter, in notes or in a later ADR.
+- When you read an old ADR, look first at `era` (the assumptions at the time it was written) and `validity` (whether it still holds, whether only the way of implementing it changed, or whether a later ADR replaced it). The body is a record of the time it was written, so do not rewrite what it decides or why; show what changed in the front matter, in notes or in a later ADR. A mechanical fix to a path or a term goes into the body without a note.
 - After you add an ADR or change front matter, regenerate the index table with `python tools/adr_catalog.py --write`. The `tooling` part of `check` runs it with `--check`, which checks for duplicate numbers, fields and values, evidence paths, links and an out-of-date table.
 - Put moves of files and metadata-only changes in a separate pull request from changes to what a decision says.
 
@@ -257,7 +257,7 @@ UI の監査、文章の推敲、実機での画面の確認、図の作成な�
 
 - ADR は `docs/adr/` だけに置きます。新しい ADR は `docs/adr/TEMPLATE.md` から作り、番号は使い直しません。
 - 冒頭の front matter で、採用の状態（`status`）と実装の確認状況（`implementation_status`）を分けて書きます。`accepted` だけを根拠に実装済みとはみなしません。裏付けのない値は作らず、確かめていなければ `unknown` にします。
-- 古い ADR を読むときは、先に `era`（書いた時点の前提）と `validity`（いまも有効か、実装の方式だけが変わったか、後続の ADR で置き換えられたか）を見ます。本文は書いた時点の記録なので書き換えず、変わったことは front matter、注記、後続の ADR で示します。
+- 古い ADR を読むときは、先に `era`（書いた時点の前提）と `validity`（いまも有効か、実装の方式だけが変わったか、後続の ADR で置き換えられたか）を見ます。本文は書いた時点の記録なので、決めたことと理由は書き換えず、変わったことは front matter、注記、後続の ADR で示します。パスと用語の機械的な直しは、注記なしで本文を直します。
 - ADR を足したり front matter を変えたりしたら、`python tools/adr_catalog.py --write` で索引の表を作り直します。`check` の `tooling` が `--check` で、番号の重複、項目と値、裏付けのパス、リンク、表の古さを確かめます。
 - ファイルの移動やメタデータだけの変更と、判断の内容を変える変更は、別のプルリクエストに分けます。
 
