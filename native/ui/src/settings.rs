@@ -34,6 +34,7 @@ use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
+use crate::io_flow::IoFlow;
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
@@ -238,6 +239,7 @@ pub struct SettingsApp {
     quick: QuickSettings,
     /// The control panel's language settings.
     languages: LanguageSettings,
+    io_flow: IoFlow,
     /// Whether the notice of a start-up that failed was shown, and put away, in this run.
     startup_failure_shown: bool,
     startup_failure_closed: bool,
@@ -458,6 +460,7 @@ impl SettingsApp {
             notices: Notices::new(),
             quick: QuickSettings::new(),
             languages: LanguageSettings::new(),
+            io_flow: IoFlow::new(),
             startup_failure_shown: false,
             startup_failure_closed: false,
             voice_clock: None,
@@ -1677,9 +1680,12 @@ impl App for SettingsApp {
         if let Some(link) = self.core_link.clone() {
             self.hear_notices(&link);
             // A panel that is minimized draws nothing and takes no notice: they show here then.
-            let panel_shows = self.panel_drawn.is_some_and(|drawn| drawn.elapsed() < PANEL_SHOWS_FOR);
-            if !panel_shows {
-                self.show_notices(ui);
+            let panel_wait = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed()));
+            match panel_wait {
+                // Left to the panel for now. Looked at again when its time is up: a panel that
+                // was minimized meanwhile has taken nothing, and the notices then show here.
+                Some(wait) => ui.request_repaint_after(wait.max(Duration::from_millis(16))),
+                None => self.show_notices(ui),
             }
             self.show_startup_failure(ui, &theme, &link);
         }
@@ -1705,6 +1711,7 @@ impl App for SettingsApp {
             // typed in its message box stays; VRChat's typing indicator goes with the panel.
             self.panel_theme = None;
             self.panel_drawn = None;
+            self.io_flow.forget();
             if let Some(link) = self.core_link.clone() {
                 self.message.left(&link);
             }
@@ -2062,6 +2069,14 @@ impl SettingsApp {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         }
         let languages = self.languages.view();
+        // The inputs and outputs keep the times of each message the core reports, and read the
+        // routes and the GPUs' memory only while their section is open.
+        let flow = link.as_ref().map(|link| {
+            if let Some(wait) = self.io_flow.poll(link, now, self.panel.is_flow_open()) {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            self.io_flow.view()
+        });
         let language_refusal = self.languages.refusal().map(str::to_owned);
         let mut draft = std::mem::take(&mut self.message.text);
         let actions = self.panel.show(
@@ -2080,6 +2095,7 @@ impl SettingsApp {
                 language_refusal: language_refusal.as_deref(),
                 quick,
                 quick_refusal: quick_refusal.as_deref(),
+                flow: flow.as_ref(),
             },
             &mut draft,
         );
@@ -2168,6 +2184,7 @@ impl SettingsApp {
                 PanelAction::Close => {
                     self.panel_theme = None;
                     self.panel_drawn = None;
+                    self.io_flow.forget();
                     if let Some(link) = &link {
                         self.message.left(link);
                     }

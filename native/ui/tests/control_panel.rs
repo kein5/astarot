@@ -14,6 +14,7 @@ use astarot_ui::feature_switches::Block;
 use astarot_ui::settings_frame::PageId;
 use astarot_ui::message_box::SendRules;
 use astarot_ui::panel::MessageView;
+use astarot_ui::io_flow::{FlowView, IoFlow};
 use astarot_ui::language_settings::LanguageView;
 use astarot_ui::quick_settings::QuickView;
 use astarot_ui::{ControlPanel, Feature, PanelAction, PanelContext, SwitchView};
@@ -35,6 +36,7 @@ struct Host {
     message: Option<MessageView<'static>>,
     quick: Option<QuickView>,
     languages: Option<LanguageView>,
+    flow: Option<FlowView>,
     draft: String,
     /// Everything the panel asked for, in order.
     asked: Vec<PanelAction>,
@@ -59,6 +61,7 @@ impl App for Host {
                 language_refusal: None,
                 quick: self.quick,
                 quick_refusal: None,
+                flow: self.flow.as_ref(),
             },
             &mut self.draft,
         );
@@ -94,6 +97,7 @@ impl Stage {
             message: None,
             quick: None,
             languages: None,
+            flow: None,
             draft: String::new(),
             asked: Vec::new(),
         };
@@ -753,6 +757,71 @@ fn the_quick_settings_open_from_a_button_that_says_how_many_are_on() {
     assert!(stage.find(Role::Switch, "Caption overlay").is_none());
     assert!(stage.node(Role::Switch, sync).is_disabled(), "a change on its way takes no other");
 }
+// ---- The inputs and outputs ----
+
+#[test]
+fn the_inputs_and_outputs_open_from_a_button_and_say_the_routes_the_times_and_the_gpu_memory() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut flow = IoFlow::new();
+    let mut stage = with_switches(six());
+    stage.app.flow = Some(flow.view());
+    stage.frames(3);
+    let opener = "Inputs and outputs";
+    assert_eq!(stage.node(Role::Button, opener).toggled(), Some(Toggled::False));
+    assert!(!stage.app.panel.is_flow_open(), "closed, so its host reads nothing");
+    assert!(!stage.says("Reading the settings"));
+
+    stage.tab_to(Role::Button, opener);
+    stage.key(Key::Space);
+    assert!(stage.app.panel.is_flow_open());
+    // Open before the core has answered: it says that it is reading.
+    assert!(stage.says("Reading the settings"), "{:?}", stage.names());
+    assert!(stage.says("Reading the VRAM in use."));
+
+    let route = json!({
+        "voice": { "on": true, "translation": { "on": false, "targets": [] }, "outputs": [
+            { "id": "chatbox", "on": true, "reason": null, "content": "original" },
+            { "id": "speech", "on": false, "reason": "tts_off" },
+        ] },
+        "chat": { "on": true, "translation": { "on": false, "targets": [] }, "outputs": [] },
+    });
+    let gb = 1024_u64 * 1024 * 1024;
+    let memory = json!({ "state": "ready", "age_ms": 100, "gpus": [
+        { "name": "GPU A", "total": 8 * gb, "used": 3 * gb, "app": { "speech": 2 * gb, "conversion": 0, "other": 0 }, "app_shared": 0 },
+    ] });
+    let spoken = json!({ "id": "a", "input": "voice", "text": "hello", "origin": "recognition",
+        "stages": { "recognition": 300, "deliver": 10 }, "outputs": { "chatbox": { "state": "sent", "at_ms": 320 } } });
+    flow.set_for_test(Some(route), Some(memory), &[spoken]);
+    stage.app.flow = Some(flow.view());
+    stage.frames(3);
+    assert!(!stage.says("Reading the settings"));
+    // Each input is a group of its own, named for assistive technology.
+    assert!(stage.find(Role::Group, "Your voice").is_some(), "{:?}", stage.names());
+    assert!(stage.find(Role::Group, "Chat").is_some());
+    for words in [
+        "VRChat chatbox",
+        "Original",
+        "Not used: Text to speech (Text to speech (TTS) is off)",
+        "Latest: “hello”",
+        "Speech recognition",
+        "300 ms",
+        "Handing to outputs",
+        "10 ms",
+        "Total",
+        "320 ms",
+        "Counted from the start of speech recognition",
+        // The chat has no message measured yet.
+        "Nothing measured yet. Speak or send a chat message to see it here.",
+        "GPU memory (VRAM)",
+        "GPU A",
+        "ASTAROT uses 2.0 GB",
+        "Whole GPU 3.0 GB / 8.0 GB",
+    ] {
+        assert!(stage.says(words), "{words}: {:?}", stage.names());
+    }
+    assert_eq!(stage.take_asked(), [], "reading it asks for nothing");
+}
+
 // ---- The language settings ----
 
 fn language_view() -> LanguageView {
