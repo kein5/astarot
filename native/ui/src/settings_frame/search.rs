@@ -33,6 +33,10 @@ pub mod sections {
     pub const MODEL_DOWNLOADS: &str = "model_downloads";
     /// The runtimes the features run on, each with its review and consent.
     pub const RUNTIME_SETUP: &str = "runtime_setup";
+    /// Whether messages go to VRChat's chatbox, and whether a VRChat that takes them is found.
+    pub const VRCHAT_CHATBOX: &str = "vrchat_chatbox";
+    /// How the app works with VRChat: the notification sound, forwarding, mute sync, the check.
+    pub const VRCHAT_MORE: &str = "vrchat_more";
 }
 
 /// One setting the search finds.
@@ -131,6 +135,66 @@ pub const SETTINGS: &[SettingEntry] = &[
             main_page::TTS,
         ],
     ),
+    entry(
+        "vrchat.send_message_to_vrc",
+        PageId::Vrchat,
+        sections::VRCHAT_CHATBOX,
+        config_page::others::send_message_to_vrc::LABEL,
+        Some(config_page::others::send_message_to_vrc::DESC),
+        &[config_page::vrchat::SECTION_LABEL_CHATBOX],
+    ),
+    entry(
+        "vrchat.send_only_translated_messages",
+        PageId::Vrchat,
+        sections::VRCHAT_CHATBOX,
+        config_page::others::send_only_translated_messages::LABEL,
+        None,
+        &[],
+    ),
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vrchat.notification_vrc_sfx",
+            PageId::Vrchat,
+            sections::VRCHAT_MORE,
+            config_page::others::notification_vrc_sfx::LABEL,
+            Some(config_page::others::notification_vrc_sfx::DESC),
+            &[],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vrchat.send_received_message_to_vrc",
+            PageId::Vrchat,
+            sections::VRCHAT_MORE,
+            config_page::others::send_received_message_to_vrc::LABEL,
+            Some(config_page::others::send_received_message_to_vrc::DESC),
+            &[],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vrchat.vrc_mic_mute_sync",
+            PageId::Vrchat,
+            sections::VRCHAT_MORE,
+            config_page::others::vrc_mic_mute_sync::LABEL,
+            Some(config_page::others::vrc_mic_mute_sync::DESC),
+            &[],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vrchat.vrchat_presence_check",
+            PageId::Vrchat,
+            sections::VRCHAT_MORE,
+            config_page::others::vrchat_presence_check::LABEL,
+            Some(config_page::others::vrchat_presence_check::DESC),
+            &[],
+        )
+    },
     entry(
         "voice_cable.guide",
         PageId::Tts,
@@ -389,8 +453,11 @@ mod tests {
     fn a_section_the_screen_does_not_draw_is_left_out() {
         let _language = astarot_i18n::testing::use_language("en");
         let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
-        let without_voice = search("microphone", "en", drawn);
-        assert!(without_voice.is_empty());
+        // What is left is found on the pages that are drawn: the mute sync speaks of the
+        // microphone too.
+        let without_voice: Vec<&str> = search("microphone", "en", drawn).iter().map(|entry| entry.id).collect();
+        assert_eq!(without_voice, ["vrchat.vrc_mic_mute_sync"]);
+        assert!(found("microphone", "en").len() > without_voice.len());
         assert_eq!(found("microphone device", "en"), ["voice_route.microphone"]);
     }
 

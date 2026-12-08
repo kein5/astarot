@@ -481,12 +481,15 @@ fn the_search_narrows_the_settings_and_a_result_opens_its_page() {
     }
     assert_eq!(stage.frame().query(), "");
     stage.type_text("文字");
-    assert_eq!(stage.labels(Role::ListBoxOption), ["使用フォント", "UIサイズ"]);
-    stage.key(Key::Down);
-    stage.key(Key::Down);
-    stage.key(Key::Down);
+    // The results come in the order of the menu's pages: the two of the display are the last.
+    let results = stage.labels(Role::ListBoxOption);
+    assert_eq!(results[results.len().saturating_sub(2)..], ["使用フォント", "UIサイズ"], "{results:?}");
+    for _ in 0..=results.len() {
+        stage.key(Key::Down);
+    }
     stage.key(Key::Up);
-    // Down, Down, Down wrapped to the first; Up wrapped to the last, announced via Status.
+    // One Down more than there are results wrapped to the first; Up wrapped to the last,
+    // announced via Status.
     assert!(stage.find(Role::Status, "UIサイズ").is_some());
     stage.key(Key::Enter);
     assert_eq!(stage.frame().page(), PageId::Appearance);
@@ -589,7 +592,7 @@ fn a_section_the_host_does_not_draw_is_not_found() {
     let mut stage = Stage::new();
     stage.click(Role::TextInput, "Search settings");
     // The host of this test leaves the voice route out, as `SettingsApp` does without a core.
-    stage.type_text("microphone");
+    stage.type_text("microphone device");
     assert!(stage.labels(Role::ListBoxOption).is_empty());
     assert!(stage.find(Role::Status, "No matching settings found").is_some());
 }
@@ -1046,7 +1049,9 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         // The usage data setting is on Advanced.
         assert_eq!(has("利用状況を送信する"), page == PageId::AdvancedSettings, "{}: {texts:?}", page.id());
         assert_eq!(has("既定モデルのダウンロード"), page == PageId::AdvancedSettings, "{}: {texts:?}", page.id());
-        let drawn = matches!(page, PageId::Translation | PageId::Appearance | PageId::AdvancedSettings);
+        // The VRChat page has its switches whether or not a core runs.
+        assert_eq!(has("VRChatにメッセージを送信する"), page == PageId::Vrchat, "{}: {texts:?}", page.id());
+        let drawn = matches!(page, PageId::Translation | PageId::Vrchat | PageId::Appearance | PageId::AdvancedSettings);
         assert_eq!(has(pending), !drawn, "{}", page.id());
         // The status line under the settings stays on every page.
         assert!(texts.iter().any(|text| text.starts_with("設定を読み込みました")), "{}: {texts:?}", page.id());

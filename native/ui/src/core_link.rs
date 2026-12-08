@@ -123,6 +123,11 @@ const METER_ENDPOINTS: [&str; 2] = ["/run/check_mic_volume", "/run/check_speaker
 /// How many of the lines the core sent by itself are kept for the screens to read.
 const PUSHES_KEPT: usize = 256;
 
+/// The lines by which the core says a state that holds until it says another, and that no read
+/// answers: whether OSC reception is ready. The newest of each is kept for
+/// [`CoreLink::latest_push`], whatever the lines kept in order have room for.
+const STATE_LINES: [&str; 1] = ["/run/enable_osc_query"];
+
 /// A line the core sent by itself: a notification, or a refusal no request asked for by id.
 /// The screens read them in order with [`CoreLink::pushes_since`].
 #[derive(Debug, Clone, PartialEq)]
@@ -322,6 +327,9 @@ struct State {
     pushes: VecDeque<Push>,
     /// The number of the last line kept.
     push_seq: u64,
+    /// The newest line of each of [`STATE_LINES`], kept apart from the lines above: a screen
+    /// reads what holds now from it however many other lines came since.
+    latest: HashMap<&'static str, Push>,
     /// Whether the core's start-up has ended at some time in this run.
     was_ready: bool,
 }
@@ -348,7 +356,11 @@ impl State {
         if self.pushes.len() == PUSHES_KEPT {
             self.pushes.pop_front();
         }
-        self.pushes.push_back(Push { seq: self.push_seq, endpoint: endpoint.to_owned(), status: line.status, result });
+        let push = Push { seq: self.push_seq, endpoint: endpoint.to_owned(), status: line.status, result };
+        if let Some(name) = STATE_LINES.iter().find(|name| **name == endpoint) {
+            self.latest.insert(name, push.clone());
+        }
+        self.pushes.push_back(push);
         true
     }
 
@@ -418,6 +430,7 @@ impl Shared {
                 waker: None,
                 pushes: VecDeque::new(),
                 push_seq: 0,
+                latest: HashMap::new(),
                 was_ready: false,
             }),
         }
@@ -835,6 +848,14 @@ impl CoreLink {
         self.shared.lock().pushes.iter().filter(|push| push.seq > seq).cloned().collect()
     }
 
+    /// The newest line the core sent of a state it says by itself (`/run/enable_osc_query`), or
+    /// none while it has not said it in this run. Unlike [`Self::pushes_since`] it does not
+    /// depend on how many other lines came since: a screen that was not shown meanwhile still
+    /// reads what holds now. None for an endpoint that is not such a state.
+    pub fn latest_push(&self, endpoint: &str) -> Option<Push> {
+        self.shared.lock().latest.get(endpoint).cloned()
+    }
+
     /// The number of the last line the core sent by itself, for a screen that wants only what
     /// comes from now on.
     pub fn push_seq(&self) -> u64 {
@@ -1105,6 +1126,24 @@ mod tests {
         assert_eq!(state.pushes[1].result["error_code"], "DEVICE_NO_MIC");
         drop(state);
         assert_eq!(wakes.load(Ordering::SeqCst), 2, "each line kept wakes the screens, and no other does");
+    }
+
+    #[test]
+    fn the_newest_line_of_a_state_stays_however_many_lines_come_after_it() {
+        let (shared, _) = counted(1);
+        let slices = Slices::default();
+        let hear = |generation: u64, line: UiLine| shared.observe(&change(generation, Changed::NOTHING, &slices, Some(line)));
+        hear(2, line(200, "/run/enable_osc_query", json!({ "data": false, "reason": "turned_off" }), None));
+        hear(3, line(200, "/run/enable_osc_query", json!({ "data": true }), None));
+        // More lines than are kept in order: the state's own line is no longer among them.
+        for n in 0..(PUSHES_KEPT as u64 + 5) {
+            hear(4 + n, line(200, "/run/initialization_progress", json!(1), None));
+        }
+        let state = shared.lock();
+        assert!(state.pushes.iter().all(|push| push.endpoint != "/run/enable_osc_query"));
+        assert_eq!(state.latest.get("/run/enable_osc_query").map(|push| push.result.clone()), Some(json!({ "data": true })), "the newest one");
+        // A line that says no such state is not kept this way.
+        assert!(!state.latest.contains_key("/run/initialization_progress"));
     }
 
     #[test]

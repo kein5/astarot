@@ -1,0 +1,301 @@
+//! The pages of the settings, drawn off screen inside the frame with made-up answers of the
+//! core: what each page says, in which order, what a search result leads to, and where Tab goes.
+//!
+//! No core runs here, so no row can be changed: the rows show the saved values and take no
+//! press. What a press sends is covered against a running core in `native/app/tests`.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use astarot_core::config::secrets::MemoryStore;
+use astarot_core::config::{Config, Environment as CoreEnvironment, Platform as CorePlatform, keys};
+use astarot_i18n::keys::config_page::others as vrchat_text;
+use astarot_platform::Platform;
+use astarot_ui::SettingsApp;
+use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SETTINGS, SettingsFrame};
+use astarot_ui::vrchat_page::{OscReception, VrchatPage};
+use cpui::accesskit::{Node, NodeId, Role, Toggled};
+use cpui::{App, Context, Key, Offscreen, Rect, Ui};
+use segal_cpui::{FontConfig, SegalTheme};
+
+fn open_config(dir: &Path) -> Arc<Config> {
+    let env = CoreEnvironment {
+        version: "0.8.0-cpui-test".to_string(),
+        state_dir: dir.to_path_buf(),
+        app_dir: dir.to_path_buf(),
+        data_dir: dir.to_path_buf(),
+        platform: CorePlatform::current(),
+        compute_devices: vec![CoreEnvironment::cpu_device()],
+        devices: None,
+        websocket_token: Some("test-token".to_string()),
+    };
+    Config::open_with(env, MemoryStore::new())
+}
+
+/// Hosts the frame as the settings window does, with the pages under test.
+struct Host {
+    frame: SettingsFrame,
+    config: Arc<Config>,
+    theme: SegalTheme,
+    vrchat: VrchatPage,
+    /// The pages a row asked to open, in order.
+    opened: Vec<PageId>,
+}
+
+impl App for Host {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        let theme = self.theme;
+        let (width, _) = ui.window_size();
+        let config = Arc::clone(&self.config);
+        let cx = FrameContext { theme: &theme, config: &config, core: None, width, in_scroll: false, absent_sections: &[], kept_pages: &[] };
+        let mut frame = std::mem::take(&mut self.frame);
+        ui.column().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
+            frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
+                PageId::Vrchat => self.opened.extend(self.vrchat.show(ui, &theme, page, &config, None)),
+                _ => page.pending(ui),
+            });
+        });
+        self.frame = frame;
+    }
+}
+
+struct Stage {
+    ctx: Context,
+    target: Offscreen,
+    app: Host,
+    start: Instant,
+    ms: u64,
+    _dir: tempfile::TempDir,
+}
+
+impl Stage {
+    /// The settings on `page`, in a window high enough for the whole of it.
+    fn on(page: PageId) -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut frame = SettingsFrame::new();
+        frame.open_page(page);
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), opened: Vec::new() };
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let target = Offscreen::new(900.0, 1600.0, 1.0).expect("offscreen");
+        let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0, _dir: dir };
+        stage.frames(3);
+        stage
+    }
+
+    fn frames(&mut self, count: u32) {
+        for _ in 0..count {
+            self.ms += 16;
+            self.ctx.input.time = Some(self.start + Duration::from_millis(self.ms));
+            let _ = self.ctx.frame(&mut self.target, &mut self.app);
+        }
+    }
+
+    fn key(&mut self, key: Key) {
+        self.ctx.input.keys.push(key);
+        self.frames(3);
+    }
+
+    fn click(&mut self, role: Role, label: &str) {
+        let b = self.node(role, label).bounds().expect("bounds");
+        let r = Rect::new(b.x0 as f32, b.y0 as f32, (b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32);
+        self.ctx.input.pointer = Some((r.x + r.w / 2.0, r.y + r.h / 2.0));
+        self.frames(1);
+        (self.ctx.input.pressed, self.ctx.input.down) = (true, true);
+        self.frames(1);
+        (self.ctx.input.released, self.ctx.input.down) = (true, false);
+        self.frames(1);
+        self.ctx.input.pointer = None;
+        self.frames(3);
+    }
+
+    fn nodes(&self) -> Vec<(NodeId, Node)> {
+        self.ctx.accessibility().nodes
+    }
+
+    fn find(&self, role: Role, label: &str) -> Option<Node> {
+        self.nodes().into_iter().find(|(_, n)| n.role() == role && n.label() == Some(label)).map(|(_, n)| n)
+    }
+
+    fn node(&self, role: Role, label: &str) -> Node {
+        self.find(role, label).unwrap_or_else(|| panic!("no {role:?} named {label}: {:?}", self.labels(role)))
+    }
+
+    fn labels(&self, role: Role) -> Vec<String> {
+        self.nodes().into_iter().filter(|(_, n)| n.role() == role).map(|(_, n)| n.label().unwrap_or_default().to_owned()).collect()
+    }
+
+    fn says(&self, words: &str) -> bool {
+        self.nodes().iter().any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|text| text.contains(words)))
+    }
+
+    fn focused(&self) -> Option<(Role, String)> {
+        let tree = self.ctx.accessibility();
+        let focus = tree.focus;
+        let node = tree.nodes.into_iter().find(|(id, n)| *id == focus && n.role() != Role::Window)?.1;
+        Some((node.role(), node.label().unwrap_or_default().to_owned()))
+    }
+
+    /// Opens the page's "More settings".
+    fn open_more(&mut self) {
+        self.click(Role::Button, "More settings");
+    }
+}
+
+// ------------------------------------------------------------------------- the VRChat page
+
+#[test]
+fn the_vrchat_page_starts_with_whether_a_message_can_arrive() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Vrchat);
+    // Sending is on by default and nothing was answered yet: VRChat is being looked for.
+    assert!(stage.says("Looking for VRChat…"));
+    assert_eq!(stage.node(Role::Switch, "Send message to VRChat").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Switch, "Send only translated messages").toggled(), Some(Toggled::False));
+    // Without a core no row takes a press: the saved value is shown, and nothing is sent.
+    assert!(stage.node(Role::Switch, "Send message to VRChat").is_disabled());
+
+    stage.app.vrchat.set_for_test(Some("not_found"), OscReception::default());
+    stage.frames(3);
+    assert!(stage.says("No VRChat with OSC enabled was found on your PC."));
+    assert!(stage.says("set Options → OSC to Enabled"), "with the step that turns OSC on");
+    stage.app.vrchat.set_for_test(Some("found"), OscReception::default());
+    stage.frames(3);
+    assert!(stage.says("VRChat with OSC enabled was found on your PC."));
+    assert!(!stage.says("set Options → OSC to Enabled"));
+
+    // What rules the check out is said in place of the answer, sending first.
+    stage.app.config.write(keys::VRCHAT_PRESENCE_CHECK, false).expect("saved");
+    stage.frames(3);
+    assert!(stage.says("Checking for VRChat is off. Messages are still sent."));
+    stage.app.config.write(keys::SEND_MESSAGE_TO_VRC, false).expect("saved");
+    stage.frames(3);
+    assert!(stage.says("Sending messages to VRChat is off."));
+    assert_eq!(stage.node(Role::Switch, "Send message to VRChat").toggled(), Some(Toggled::False), "the row shows what is saved");
+}
+
+#[test]
+fn the_rest_of_the_vrchat_page_is_behind_more_settings() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Vrchat);
+    let sync = vrchat_text::vrc_mic_mute_sync::LABEL.to_string();
+    assert!(stage.find(Role::Switch, &sync).is_none(), "closed until asked for");
+    stage.open_more();
+    for (name, on) in [
+        (vrchat_text::notification_vrc_sfx::LABEL, true),
+        (vrchat_text::send_received_message_to_vrc::LABEL, false),
+        (vrchat_text::vrc_mic_mute_sync::LABEL, false),
+        (vrchat_text::vrchat_presence_check::LABEL, true),
+    ] {
+        let expected = if on { Toggled::True } else { Toggled::False };
+        assert_eq!(stage.node(Role::Switch, &name.to_string()).toggled(), Some(expected), "{name:?}");
+    }
+    assert!(!stage.says("Not available while OSCQuery is off"), "nothing is said before the core has said");
+
+    // While the core says OSC reception is not ready, the mute sync says why it cannot be used.
+    stage.app.vrchat.set_for_test(None, OscReception { ready: Some(false), reason: Some("turned_off".into()) });
+    stage.frames(3);
+    assert!(stage.says("Not available while OSCQuery is off. Turn it on in Advanced settings."));
+    assert!(stage.node(Role::Switch, &sync).is_disabled());
+
+    // A refusal of a row is said under it.
+    stage.app.vrchat.writes_mut().refuse_for_test("vrchat.notification_vrc_sfx", "The core said no.");
+    stage.frames(3);
+    assert!(stage.says("The core said no."));
+}
+
+#[test]
+fn the_vrchat_page_leads_to_the_pages_that_set_the_rest() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Vrchat);
+    stage.open_more();
+    // Each button says where it leads; its row says what is set there.
+    stage.click(Role::Button, "OSC destination: Change the destination");
+    stage.click(Role::Button, "Speech output: Choose the output");
+    stage.click(Role::Button, "Chat reading (OCR)");
+    assert_eq!(stage.app.opened, [PageId::AdvancedSettings, PageId::Tts, PageId::Ocr]);
+}
+
+#[test]
+fn a_search_result_leads_into_the_vrchat_pages_fold() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Translation);
+    // Every setting of the page is one the search finds, with the page's own words.
+    let ids: Vec<&str> = SETTINGS.iter().filter(|entry| entry.page == PageId::Vrchat).map(|entry| entry.id).collect();
+    assert_eq!(
+        ids,
+        [
+            "vrchat.send_message_to_vrc",
+            "vrchat.send_only_translated_messages",
+            "vrchat.notification_vrc_sfx",
+            "vrchat.send_received_message_to_vrc",
+            "vrchat.vrc_mic_mute_sync",
+            "vrchat.vrchat_presence_check",
+        ]
+    );
+    // A result that is inside "More settings" opens the page and the fold around it.
+    assert!(stage.app.frame.open_setting("vrchat.vrchat_presence_check"));
+    stage.frames(4);
+    assert_eq!(stage.app.frame.page(), PageId::Vrchat);
+    assert!(stage.find(Role::Switch, "Check for VRChat on your PC").is_some(), "{:?}", stage.labels(Role::Switch));
+    // Without a core the switch takes no keyboard, so the result lands on its section's head.
+    stage.key(Key::Tab);
+    assert!(stage.focused().is_some());
+}
+
+#[test]
+fn a_pointer_of_the_settings_window_opens_its_page_at_either_height_of_the_window() {
+    let _language = astarot_i18n::testing::use_language("en");
+    // A window of the usual height, and one so low that the menu and the page scroll as one:
+    // the settings window draws the page in another way for each.
+    for height in [654.0, 380.0] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        app.settings_frame_mut().open_page(PageId::Vrchat);
+        let mut target = Offscreen::new(870.0, height, 1.0).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let start = Instant::now();
+        let mut ms = 0;
+        let mut frames = |ctx: &mut Context, app: &mut SettingsApp, count: u32| {
+            for _ in 0..count {
+                ms += 16;
+                ctx.input.time = Some(start + Duration::from_millis(ms));
+                let _ = ctx.frame(&mut target, app);
+            }
+        };
+        frames(&mut ctx, &mut app, 3);
+        // The way to chat reading at the foot of the page. Tab brings it into view, in the low
+        // window by scrolling the whole frame; it is pressed where it is then.
+        let button = |ctx: &Context| {
+            let node = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("Chat reading (OCR)"))?.1;
+            let b = node.bounds()?;
+            (b.y0 >= 0.0 && b.y1 <= f64::from(height)).then(|| (((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
+        };
+        for _ in 0..120 {
+            if button(&ctx).is_some() {
+                break;
+            }
+            ctx.input.keys.push(Key::Tab);
+            frames(&mut ctx, &mut app, 3);
+        }
+        let at = button(&ctx).unwrap_or_else(|| panic!("the button comes into view at height {height}"));
+        ctx.input.pointer = Some(at);
+        frames(&mut ctx, &mut app, 1);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        frames(&mut ctx, &mut app, 1);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        frames(&mut ctx, &mut app, 1);
+        ctx.input.pointer = None;
+        frames(&mut ctx, &mut app, 4);
+        assert_eq!(app.settings_frame().page(), PageId::Ocr, "at height {height}");
+    }
+}

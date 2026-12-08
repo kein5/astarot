@@ -10,10 +10,9 @@
 //! and a refusal is said in the words of its code.
 
 use astarot_core::config::keys;
-use astarot_i18n::errors;
-
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::realtime::RealtimeSnapshot;
+use crate::setting_rows::refusal_words;
 
 /// What the quick settings show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -51,11 +50,7 @@ impl QuickSettings {
         if let Some(reply) = self.mute_sync.poll(link)
             && let Err(error) = reply.outcome
         {
-            let code = error.error_code().unwrap_or_default().to_owned();
-            self.refusal = Some(match errors::notice_key(&code).filter(|key| key.variables().is_empty()) {
-                Some(key) => key.to_string(),
-                None => errors::unexpected_error_key().message().arg("code", if code.is_empty() { reply.endpoint } else { code }).to_string(),
-            });
+            self.refusal = Some(refusal_words(&error, &reply.endpoint));
         }
     }
 

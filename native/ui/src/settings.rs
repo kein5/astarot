@@ -45,6 +45,7 @@ use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
 use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::quick_settings::QuickSettings;
+use crate::vrchat_page::VrchatPage;
 use crate::runtime_setup::RuntimeSetup;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
@@ -252,6 +253,11 @@ pub struct SettingsApp {
     notices: Notices,
     /// The control panel's quick settings.
     quick: QuickSettings,
+    /// The VRChat page of the settings.
+    vrchat: VrchatPage,
+    /// The page of the settings a row of the page shown asked to open: opened once the frame
+    /// has drawn the page.
+    page_to_open: Option<PageId>,
     /// The control panel's language settings.
     languages: LanguageSettings,
     io_flow: IoFlow,
@@ -478,6 +484,8 @@ impl SettingsApp {
             message: MessageBox::new(),
             notices: Notices::new(),
             quick: QuickSettings::new(),
+            vrchat: VrchatPage::new(),
+            page_to_open: None,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
             startup_failure_shown: false,
@@ -1551,6 +1559,12 @@ impl App for SettingsApp {
         };
         self.title_bar = title_bar;
         self.frame = frame;
+        // A row of the page led to another page: it is shown from the next frame, whichever of
+        // the two layouts drew the page.
+        if let Some(page) = self.page_to_open.take() {
+            self.frame.open_page(page);
+            ui.request_repaint();
+        }
         if self.frame.take_config_written() {
             self.refresh_config_rows();
         }
@@ -2765,6 +2779,19 @@ impl SettingsApp {
         } else if self.ui_scaling_held {
             self.ui_scaling_held = false;
             ui.request_repaint();
+        }
+
+        // The VRChat page: whether messages can arrive, and how the app works with VRChat.
+        if page.id() == PageId::Vrchat {
+            let link = self.core_link.clone();
+            if let Some(link) = &link
+                && let Some(wait) = self.vrchat.poll(link, &self.config, Instant::now())
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            if let Some(open) = self.vrchat.show(ui, theme, page, &self.config, link.as_deref()) {
+                self.page_to_open = Some(open);
+            }
         }
 
         // The virtual microphone, on the text to speech page: its row is shown only where a
