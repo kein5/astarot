@@ -34,6 +34,7 @@ use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
+use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
 use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
@@ -235,6 +236,8 @@ pub struct SettingsApp {
     notices: Notices,
     /// The control panel's quick settings.
     quick: QuickSettings,
+    /// The control panel's language settings.
+    languages: LanguageSettings,
     /// Whether the notice of a start-up that failed was shown, and put away, in this run.
     startup_failure_shown: bool,
     startup_failure_closed: bool,
@@ -449,6 +452,7 @@ impl SettingsApp {
             message: MessageBox::new(),
             notices: Notices::new(),
             quick: QuickSettings::new(),
+            languages: LanguageSettings::new(),
             startup_failure_shown: false,
             startup_failure_closed: false,
             voice_clock: None,
@@ -2027,6 +2031,14 @@ impl SettingsApp {
             self.quick.view(link, realtime_snap.as_ref())
         });
         let quick_refusal = self.quick.refusal().map(str::to_owned);
+        // The language settings are read while the panel is open, and again after each change.
+        if let Some(link) = &link
+            && let Some(wait) = self.languages.poll(link, now)
+        {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        }
+        let languages = self.languages.view();
+        let language_refusal = self.languages.refusal().map(str::to_owned);
         let mut draft = std::mem::take(&mut self.message.text);
         let actions = self.panel.show(
             ui,
@@ -2040,6 +2052,8 @@ impl SettingsApp {
                 explained: self.switches.explained(),
                 switch_refusal: switch_refusal.as_deref(),
                 message,
+                languages: languages.as_ref(),
+                language_refusal: language_refusal.as_deref(),
                 quick,
                 quick_refusal: quick_refusal.as_deref(),
             },
@@ -2059,6 +2073,28 @@ impl SettingsApp {
                 PanelAction::ToggleMuteSync => {
                     if let Some(link) = &link {
                         self.quick.toggle_mute_sync(link);
+                    }
+                    ui.request_repaint();
+                }
+                // The language settings: each press asks the core for one change.
+                PanelAction::SetPreset(_)
+                | PanelAction::SetYourLanguage(_)
+                | PanelAction::SetTargetLanguage(..)
+                | PanelAction::AddTarget
+                | PanelAction::RemoveTarget
+                | PanelAction::SwapLanguages
+                | PanelAction::SetTranslator(_) => {
+                    if let Some(link) = &link {
+                        match &action {
+                            PanelAction::SetPreset(preset) => self.languages.set_preset(link, *preset),
+                            PanelAction::SetYourLanguage(key) => self.languages.set_yours(link, key),
+                            PanelAction::SetTargetLanguage(target, key) => self.languages.set_target(link, *target, key),
+                            PanelAction::AddTarget => self.languages.set_target_count(link, true),
+                            PanelAction::RemoveTarget => self.languages.set_target_count(link, false),
+                            PanelAction::SwapLanguages => self.languages.swap(link),
+                            PanelAction::SetTranslator(id) => self.languages.set_engine(link, id),
+                            _ => false,
+                        };
                     }
                     ui.request_repaint();
                 }
