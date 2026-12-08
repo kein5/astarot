@@ -68,6 +68,8 @@ pub enum PanelAction {
     ToggleMuteSync,
     /// Turn the caption overlay on or off.
     ToggleCaptionOverlay,
+    /// Keep the app's windows above the others, or stop keeping them there.
+    ToggleForeground,
     /// Send what is typed in the message box: Enter or the send button.
     SendMessage,
     /// The message box's text was edited.
@@ -519,6 +521,7 @@ impl ControlPanel {
         if let Some(on) = quick.caption_overlay {
             row(ui, &mut self.stops, route_text::CAPTION_OVERLAY.to_string(), on, !cx.ready, PanelAction::ToggleCaptionOverlay);
         }
+        row(ui, &mut self.stops, main_page::FOREGROUND.to_string(), quick.foreground, false, PanelAction::ToggleForeground);
         if let Some(refusal) = cx.quick_refusal {
             status_readout(ui, theme, ReadoutTone::Failed, refusal);
         }

@@ -730,7 +730,7 @@ fn while_the_core_starts_the_panel_says_so_and_how_far_it_has_come() {
 fn the_quick_settings_open_from_a_button_that_says_how_many_are_on() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = with_switches(six());
-    stage.app.quick = Some(QuickView { mute_sync: true, mute_sync_pending: false, caption_overlay: Some(false) });
+    stage.app.quick = Some(QuickView { mute_sync: true, mute_sync_pending: false, caption_overlay: Some(false), foreground: false });
     stage.frames(3);
     let opener = "Quick settings · 1 on";
     assert_eq!(stage.node(Role::Button, opener).toggled(), Some(Toggled::False));
@@ -747,15 +747,26 @@ fn the_quick_settings_open_from_a_button_that_says_how_many_are_on() {
     stage.key(Key::Space);
     stage.key(Key::Tab);
     stage.key(Key::Space);
-    assert_eq!(stage.take_asked(), [PanelAction::ToggleMuteSync, PanelAction::ToggleCaptionOverlay]);
+    // Always on top is the last of them, and is the saved setting: off here.
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some((Role::Switch, "Always on top".to_owned())));
+    assert_eq!(stage.node(Role::Switch, "Always on top").toggled(), Some(Toggled::False));
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [PanelAction::ToggleMuteSync, PanelAction::ToggleCaptionOverlay, PanelAction::ToggleForeground]);
     assert_eq!(stage.node(Role::Switch, sync).toggled(), Some(Toggled::True));
 
     // All off, and no caption overlay on this PC: its switch is not offered.
-    stage.app.quick = Some(QuickView { mute_sync: false, mute_sync_pending: true, caption_overlay: None });
+    stage.app.quick = Some(QuickView { mute_sync: false, mute_sync_pending: true, caption_overlay: None, foreground: false });
     stage.frames(3);
     assert!(stage.find(Role::Button, "Quick settings · All off").is_some(), "{:?}", stage.names());
     assert!(stage.find(Role::Switch, "Caption overlay").is_none());
     assert!(stage.node(Role::Switch, sync).is_disabled(), "a change on its way takes no other");
+
+    // Always on top counts among those that are on, and shows on.
+    stage.app.quick = Some(QuickView { foreground: true, ..QuickView::default() });
+    stage.frames(3);
+    assert!(stage.find(Role::Button, "Quick settings · 1 on").is_some(), "{:?}", stage.names());
+    assert_eq!(stage.node(Role::Switch, "Always on top").toggled(), Some(Toggled::True));
 }
 // ---- The inputs and outputs ----
 

@@ -268,6 +268,11 @@ pub struct SettingsApp {
     /// When the control panel last drew a frame. While it is open and shown it draws at least
     /// once a second, to read the voice's state.
     panel_drawn: Option<Instant>,
+    /// Whether each window was last told to stay above the others (`ENABLE_FOREGROUND`): the
+    /// main window, and the control panel, none while it is closed. A window is told again only
+    /// when the setting has changed since, whichever screen changed it.
+    main_on_top: Option<bool>,
+    panel_on_top: Option<bool>,
     /// The main window closed for good: the app ends, whatever other window is open.
     ended: bool,
 }
@@ -486,6 +491,8 @@ impl SettingsApp {
             panel: ControlPanel::new(),
             panel_theme: None,
             panel_drawn: None,
+            main_on_top: None,
+            panel_on_top: None,
             ended: false,
         };
         app.sync_from_config();
@@ -1279,7 +1286,13 @@ impl App for SettingsApp {
             let cpui_theme = self.theme.to_cpui_theme();
             ui.set_themes(cpui_theme, cpui_theme);
             ui.set_appearance(Appearance::Dark);
-            ui.set_always_on_top(self.foreground);
+        }
+        // Always on top as it is saved now: the control panel's quick setting changes it too.
+        let on_top: bool = self.config.read(keys::ENABLE_FOREGROUND);
+        if self.main_on_top != Some(on_top) {
+            self.main_on_top = Some(on_top);
+            self.foreground = on_top;
+            ui.set_always_on_top(on_top);
         }
 
         if should_quit {
@@ -1584,6 +1597,7 @@ impl App for SettingsApp {
             match self.config.write(keys::ENABLE_FOREGROUND, self.foreground) {
                 Ok(stored) => {
                     self.foreground = stored;
+                    self.main_on_top = Some(stored);
                     ui.set_always_on_top(stored);
                     self.record_write_ok(if stored {
                         tr!(text::status::FOREGROUND_ON).to_string()
@@ -1766,6 +1780,7 @@ impl App for SettingsApp {
             // typed in its message box stays; VRChat's typing indicator goes with the panel.
             self.panel_theme = None;
             self.panel_drawn = None;
+            self.panel_on_top = None;
             self.io_flow.forget();
             if let Some(link) = self.core_link.clone() {
                 self.message.left(&link);
@@ -2077,6 +2092,12 @@ impl SettingsApp {
             ui.set_themes(cpui_theme, cpui_theme);
             ui.set_appearance(Appearance::Dark);
         }
+        // Always on top holds for the panel as for the main window, as it is saved now.
+        let on_top: bool = self.config.read(keys::ENABLE_FOREGROUND);
+        if self.panel_on_top != Some(on_top) {
+            self.panel_on_top = Some(on_top);
+            ui.set_always_on_top(on_top);
+        }
         // While the panel shows the voice, it reads it: a frame is drawn when the next read or
         // the next change of the stop's words is due.
         let voice_wait = self.sync_voice();
@@ -2200,6 +2221,15 @@ impl SettingsApp {
                     }
                     ui.request_repaint();
                 }
+                PanelAction::ToggleForeground => {
+                    // The setting the appearance page has: saved, and taken up by each window
+                    // in its next frame.
+                    let on: bool = self.config.read(keys::ENABLE_FOREGROUND);
+                    if self.config.write(keys::ENABLE_FOREGROUND, !on).is_err() {
+                        self.record_write_err(keys::ENABLE_FOREGROUND.name(), text::status::REFUSED_UPDATE);
+                    }
+                    ui.request_repaint();
+                }
                 PanelAction::SendMessage => {
                     if let Some(link) = &link {
                         self.message.submit(link, rules);
@@ -2239,6 +2269,7 @@ impl SettingsApp {
                 PanelAction::Close => {
                     self.panel_theme = None;
                     self.panel_drawn = None;
+                    self.panel_on_top = None;
                     self.io_flow.forget();
                     if let Some(link) = &link {
                         self.message.left(link);

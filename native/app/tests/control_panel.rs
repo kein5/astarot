@@ -569,6 +569,13 @@ fn a_quick_setting_asks_the_core_and_ends_on_its_answer() {
     assert!(!before.mute_sync, "off by default");
     assert_eq!(before.caption_overlay, None, "no voice pipeline here, so no caption overlay to switch");
     assert_eq!(before.on_count(), 0);
+    // Always on top is the saved setting, read as it is now whichever screen changed it.
+    assert!(!before.foreground, "off by default");
+    let config = link.backend().core().config();
+    config.write(astarot_core::config::keys::ENABLE_FOREGROUND, true).expect("the setting is saved");
+    assert!(quick.view(link, None).foreground);
+    assert_eq!(quick.view(link, None).on_count(), 1);
+    config.write(astarot_core::config::keys::ENABLE_FOREGROUND, false).expect("the setting is saved");
 
     assert!(quick.toggle_mute_sync(link), "the change is sent");
     assert!(quick.view(link, None).mute_sync_pending);

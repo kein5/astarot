@@ -2,9 +2,11 @@
 //! conversation, without opening the settings.
 //!
 //! They are the shipping app's quick settings menu (`RightSideComponents.tsx`) as far as they
-//! apply here: VRC mic mute sync and the caption overlay. Its third one, Always on top, is the
-//! main window's, which this screen layout does not have. The button that opens them says how
-//! many are on, as there.
+//! apply here: VRC mic mute sync, the caption overlay and Always on top. The button that opens
+//! them says how many are on, as there.
+//!
+//! Always on top is one setting (`ENABLE_FOREGROUND`) for the app's windows: the control panel,
+//! which is what stays open during a conversation, and the settings.
 //!
 //! Each is a setting the core keeps: the switch shows the core's value, a press asks the core,
 //! and a refusal is said in the words of its code.
@@ -24,12 +26,14 @@ pub struct QuickView {
     pub mute_sync_pending: bool,
     /// The caption overlay on the desktop; none where this PC cannot show one.
     pub caption_overlay: Option<bool>,
+    /// Always on top: the app's windows stay above the others.
+    pub foreground: bool,
 }
 
 impl QuickView {
     /// How many of them are on, for the button that opens them.
     pub fn on_count(&self) -> usize {
-        usize::from(self.mute_sync) + usize::from(self.caption_overlay == Some(true))
+        usize::from(self.mute_sync) + usize::from(self.caption_overlay == Some(true)) + usize::from(self.foreground)
     }
 }
 
@@ -65,6 +69,7 @@ impl QuickSettings {
             mute_sync: link.backend().core().config().read(keys::VRC_MIC_MUTE_SYNC),
             mute_sync_pending: self.mute_sync.is_pending(),
             caption_overlay: realtime.filter(|snap| snap.caption_overlay_available).map(|snap| snap.caption_overlay_enabled),
+            foreground: link.backend().core().config().read(keys::ENABLE_FOREGROUND),
         }
     }
 
@@ -95,5 +100,6 @@ mod tests {
         assert_eq!(QuickView { mute_sync: true, caption_overlay: Some(true), ..QuickView::default() }.on_count(), 2);
         assert_eq!(QuickView { mute_sync: false, caption_overlay: Some(false), ..QuickView::default() }.on_count(), 0);
         assert_eq!(QuickView { mute_sync: true, caption_overlay: None, ..QuickView::default() }.on_count(), 1);
+        assert_eq!(QuickView { mute_sync: true, caption_overlay: Some(true), foreground: true, ..QuickView::default() }.on_count(), 3);
     }
 }
