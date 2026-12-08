@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Check that the bilingual documents carry both versions with the same section structure.
 
-The English version of every document and every piece of agent reference material is the
-authoritative one, and the Japanese version is made from it (AGENTS.md, "English and Japanese").
-A bilingual file takes this form (the docs skill, section 3):
+The English version of every document that people read is the authoritative one, and the
+Japanese version is made from it (AGENTS.md, "English and Japanese"). The documents that only
+agents read, AGENTS.md and the skills, are in English only, and the skill for writing Japanese
+is in Japanese only (decision of 2026-12-09). A bilingual file takes this form (the docs skill,
+section 3):
 
     # <title>
     [日本語版](#<the anchor of the Japanese title>)
@@ -19,8 +21,8 @@ A bilingual file takes this form (the docs skill, section 3):
 --check reads the root *.md, docs/ and skills/ and reports, for each file:
 
 - a file with no Japanese version (an H1 ending in "（日本語版）"), unless it is listed below
-  as exempt, as English only (the release notes and the changelog), as a skill not yet converted,
-  or as one of the paired README files;
+  as exempt, as English only (the release notes and the changelog), as read by agents only, as
+  Japanese only, or as one of the paired README files;
 - a Japanese version without the divider (a line "---" after a blank line) before its title,
   an English version that is missing or comes second, and a missing link from the English
   title to the Japanese title;
@@ -31,9 +33,12 @@ A bilingual file takes this form (the docs skill, section 3):
 - links in one language's section that point to a heading of the other language's section in a
   bilingual document (apart from the link to the Japanese version) or to the other language's
   user-guide directory under site/ (unless both language pages are linked together);
-- for a converted skill, a description in its front matter that does not start in Japanese,
-  stays within the 1,024 characters of the Agent Skills format and, when it is not quoted,
-  holds no ": " or " #" (YAML would read them as syntax).
+- for a file read by agents only, a Japanese version that came back (an H1 ending in
+  "（日本語版）") and a heading in Japanese; for the Japanese-only skill, a title that still ends
+  in "（日本語版）" and a body with no Japanese in it;
+- for a skill, a description in its front matter that is missing, is not in the skill's
+  language, goes over the 1,024 characters of the Agent Skills format or, when it is not quoted,
+  holds ": " or " #" (YAML would read them as syntax).
 
 What it cannot check: whether the two versions say the same thing. A machine cannot judge that
 two sentences in different languages mean the same, so the check stops at the structure. The
@@ -92,17 +97,26 @@ SECTION_LINK_EXEMPT = {
     "docs/adr/adr-013-secret-store.md": "accepted ADR body kept unedited per ADR policy",
 }
 
-# Skills written in Japanese only while they wait for conversion. A converted skill that is still
-# listed fails the check, so that its line goes in the same pull request. #1367 converted every
-# skill there was on 2026-11-28.
-PENDING_SKILLS: tuple[str, ...] = ()
+# AGENTS.md and the skills are read by agents only, so they are in English only and carry no
+# Japanese version (decision of 2026-12-09). The patterns match paths as fnmatch does, so "*"
+# crosses "/" too. A file that matches is not compared with anything: the check only keeps a
+# Japanese version from coming back, and reads a skill's description.
+AGENT_ONLY = {
+    "AGENTS.md": "read by agents only; English only",
+    "skills/*.md": "read by agents only; English only",
+}
+
+# The skill for writing Japanese is in Japanese only, because that reads more naturally for it
+# (the same decision). An entry here takes precedence over AGENT_ONLY.
+JAPANESE_ONLY = {
+    "skills/jp-writing/SKILL.md": "the skill for writing Japanese",
+}
 
 # Sections that exist only in the Japanese version. Each is left out of the comparison until its
 # English version is written; the check fails once the heading is gone, so that the entry goes too.
 JAPANESE_ONLY_SECTIONS: dict[str, tuple[str, ...]] = {}
 
-# The Agent Skills format's limit for a skill's description, which the English and the Japanese
-# share once a skill carries both.
+# The Agent Skills format's limit for a skill's description.
 DESCRIPTION_LIMIT = 1024
 
 SCOPE_DIRS = ("docs", "skills")
@@ -229,8 +243,8 @@ def compare(path: str, english: list[Heading], japanese: list[Heading], offset: 
             return
 
 
-def check_skill_description(path: str, lines: list[str], end: int, errors: list[str]) -> None:
-    """A converted skill's description leads in English and stays within the format's limit."""
+def check_skill_description(path: str, lines: list[str], end: int, japanese: bool, errors: list[str]) -> None:
+    """A skill's description is in the skill's language and stays within the format's limit."""
     body = lines[1:max(end - 1, 1)]
     for index, line in enumerate(body):
         match = re.match(r"description:\s*(.*)$", line)
@@ -249,8 +263,12 @@ def check_skill_description(path: str, lines: list[str], end: int, errors: list[
         if len(text) > DESCRIPTION_LIMIT:
             errors.append(f"{path}:{index + 2}: the description has {len(text)} characters; the limit is "
                           f"{DESCRIPTION_LIMIT}")
-        if not text[:1].isascii():
-            errors.append(f"{path}:{index + 2}: the description starts in Japanese; put the English first")
+        if japanese and not KANA.search(text):
+            errors.append(f"{path}:{index + 2}: the description holds no Japanese; this skill is in "
+                          f"Japanese only")
+        if not japanese and KANA.search(text):
+            errors.append(f"{path}:{index + 2}: the description holds Japanese; this skill is in "
+                          f"English only")
         return
     errors.append(f"{path}:1: no description in the front matter")
 
@@ -371,17 +389,10 @@ def check_file(root: Path, path: str, errors: list[str]) -> DocLayout | None:
     start = front_matter_end(lines)
     hs = headings(lines, start)
     title, offset = split_japanese(path, hs)
-    pending = path in PENDING_SKILLS
     if title is None:
-        if not pending:
-            errors.append(f"{path}:1: no Japanese version (a heading '# <title>{JA_SUFFIX}' after the "
-                          f"English version and a '---' line)")
+        errors.append(f"{path}:1: no Japanese version (a heading '# <title>{JA_SUFFIX}' after the "
+                      f"English version and a '---' line)")
         return None
-    if pending:
-        errors.append(f"{path}:1: this skill is bilingual now; remove it from PENDING_SKILLS in "
-                      f"tools/bilingual_docs.py")
-    if path.startswith("skills/"):
-        check_skill_description(path, lines, start, errors)
     if len([h for h in hs if h.level == title.level and h.text == title.text]) > 1:
         errors.append(f"{path}:{title.line}: more than one Japanese title {title.text!r}")
 
@@ -435,6 +446,32 @@ def check_file(root: Path, path: str, errors: list[str]) -> DocLayout | None:
         japanese_title_anchor=ja_title_anchor,
         switcher_end=link_end,
     )
+
+
+def check_single_language(root: Path, path: str, japanese: bool, errors: list[str]) -> None:
+    """A file kept in one language: the other version has not come back, and a skill's
+    description is in that language."""
+    lines = (root / path).read_text(encoding="utf-8").splitlines()
+    start = front_matter_end(lines)
+    hs = headings(lines, start)
+    title, _ = split_japanese(path, hs)
+    if japanese:
+        if title is not None:
+            errors.append(f"{path}:{title.line}: this file is in Japanese only (JAPANESE_ONLY in "
+                          f"tools/bilingual_docs.py); drop '{JA_SUFFIX}' from its title")
+        if not KANA.search("\n".join(lines[start:])):
+            errors.append(f"{path}:1: listed in JAPANESE_ONLY in tools/bilingual_docs.py but contains no "
+                          f"Japanese text")
+    else:
+        if title is not None:
+            errors.append(f"{path}:{title.line}: this file is in English only (AGENT_ONLY in "
+                          f"tools/bilingual_docs.py); remove its Japanese version")
+        for heading in hs:
+            if heading is not title and KANA.search(heading.text):
+                errors.append(f"{path}:{heading.line}: an English-only file has a heading in Japanese: "
+                              f"{heading.text!r}")
+    if PurePosixPath(path).name == "SKILL.md":
+        check_skill_description(path, lines, start, japanese, errors)
 
 
 def check_pair(root: Path, english_path: str, japanese_path: str, errors: list[str]) -> list[DocLayout]:
@@ -551,25 +588,33 @@ def english_only(path: str) -> bool:
     return any(fnmatch.fnmatchcase(path, pattern) for pattern in ENGLISH_ONLY)
 
 
+def agent_only(path: str) -> bool:
+    return path not in JAPANESE_ONLY and any(fnmatch.fnmatchcase(path, pattern) for pattern in AGENT_ONLY)
+
+
 def check(root: Path) -> list[str]:
     errors: list[str] = []
     files = markdown_files(root)
     present = set(files)
     listed = {**{path: "EXEMPT" for path in EXEMPT}, **{path: "SHIFTED" for path in SHIFTED},
               **{path: "SECTION_LINK_EXEMPT" for path in SECTION_LINK_EXEMPT},
-              **{path: "PENDING_SKILLS" for path in PENDING_SKILLS},
+              **{path: "JAPANESE_ONLY" for path in JAPANESE_ONLY},
               **{path: "JAPANESE_ONLY_SECTIONS" for path in JAPANESE_ONLY_SECTIONS},
               **{path: "PAIRS" for path in (*PAIRS, *PAIRS.values())}}
     for path, table in sorted(listed.items()):
         if path not in present:
             errors.append(f"{path}: listed in {table} in tools/bilingual_docs.py but not found")
-    for pattern in sorted(ENGLISH_ONLY):
-        if not any(fnmatch.fnmatchcase(path, pattern) for path in files):
-            errors.append(f"{pattern}: listed in ENGLISH_ONLY in tools/bilingual_docs.py but matches no file")
+    for table, patterns in (("ENGLISH_ONLY", ENGLISH_ONLY), ("AGENT_ONLY", AGENT_ONLY)):
+        for pattern in sorted(patterns):
+            if not any(fnmatch.fnmatchcase(path, pattern) for path in files):
+                errors.append(f"{pattern}: listed in {table} in tools/bilingual_docs.py but matches no file")
     paired = set(PAIRS.values())
     layouts: dict[str, DocLayout] = {}
     for path in files:
         if path in EXEMPT or path in paired or english_only(path):
+            continue
+        if path in JAPANESE_ONLY or agent_only(path):
+            check_single_language(root, path, path in JAPANESE_ONLY, errors)
             continue
         if path in PAIRS:
             for item in check_pair(root, path, PAIRS[path], errors):
@@ -588,7 +633,8 @@ def check(root: Path) -> list[str]:
 def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", required=True,
-                        help="exit 1 when a bilingual document lacks a version or its headings differ")
+                        help="exit 1 when a bilingual document lacks a version or its headings differ, "
+                             "or a single-language file carries the other language")
     parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")

@@ -1,4 +1,5 @@
-"""The bilingual documents carry an English and a Japanese version with matching headings (#1367)."""
+"""The bilingual documents carry an English and a Japanese version with matching headings (#1367),
+and the documents that only agents read stay in one language (decision of 2026-12-09)."""
 import contextlib
 import importlib.util
 import io
@@ -85,7 +86,8 @@ class FixtureTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.addCleanup(self.temp.cleanup)
         for name, value in (("EXEMPT", {}), ("ENGLISH_ONLY", {}), ("SHIFTED", set()), ("PAIRS", {}),
-                            ("SECTION_LINK_EXEMPT", {}), ("PENDING_SKILLS", ()), ("JAPANESE_ONLY_SECTIONS", {})):
+                            ("SECTION_LINK_EXEMPT", {}), ("AGENT_ONLY", {}), ("JAPANESE_ONLY", {}),
+                            ("JAPANESE_ONLY_SECTIONS", {})):
             patcher = mock.patch.object(TOOL, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -224,33 +226,80 @@ class FixtureTests(unittest.TestCase):
         self.assertIn("docs/readmes/README.ja.md:1: no link to README.md", errors)
         self.assertTrue(any("'開発' has no English heading" in error for error in errors), errors)
 
-    def test_a_pending_skill_may_stay_japanese_until_it_is_converted(self):
-        self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: 手順。\n---\n\n# 手順\n\n本文。\n")
-        with mock.patch.object(TOOL, "PENDING_SKILLS", ("skills/demo/SKILL.md",)):
+    def test_a_file_read_by_agents_only_is_english_only(self):
+        # The decision of 2026-12-09: AGENTS.md and the skills have no Japanese version.
+        agent_only = {"AGENTS.md": "reason", "skills/*.md": "reason"}
+        skill = "---\nname: demo\ndescription: Steps for a demo.\n---\n\n# Demo\n\n## 1. Start\n\nText.\n"
+        self.write("AGENTS.md", "# Guide\n\n## Start\n\nText with a quoted word (未公開).\n")
+        self.write("skills/demo/SKILL.md", skill)
+        self.write("skills/demo/reference.md", "# Reference\n\nText.\n")
+        with mock.patch.object(TOOL, "AGENT_ONLY", agent_only):
             self.assertEqual(self.findings(), [])
-            self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: Steps. 手順。\n---\n\n" + GOOD)
-            self.assertFinds("this skill is bilingual now; remove it from PENDING_SKILLS")
-        self.assertEqual(self.findings(), [])
+            self.write("AGENTS.md", GOOD)
+            self.assertFinds("AGENTS.md:23: this file is in English only (AGENT_ONLY in tools/bilingual_docs.py); "
+                             "remove its Japanese version")
+            self.write("AGENTS.md", "# Guide\n\n## 始める\n\nText.\n")
+            self.assertFinds("AGENTS.md:3: an English-only file has a heading in Japanese: '始める'")
+        self.assertFinds("AGENTS.md:1: no Japanese version")
 
-    def test_a_skill_description_starts_in_english(self):
-        self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: 手順。Steps.\n---\n\n" + GOOD)
-        self.assertFinds("skills/demo/SKILL.md:3: the description starts in Japanese")
+    def test_an_agent_only_pattern_that_matches_no_file_fails(self):
+        with mock.patch.object(TOOL, "AGENT_ONLY", {"skills/*.md": "reason"}):
+            self.assertFinds("skills/*.md: listed in AGENT_ONLY in tools/bilingual_docs.py but matches no file")
+
+    def test_the_skill_for_writing_japanese_is_japanese_only(self):
+        tables = {"AGENT_ONLY": {"skills/*.md": "reason"}, "JAPANESE_ONLY": {"skills/demo/SKILL.md": "reason"}}
+        skill = "---\nname: demo\ndescription: 手順をまとめる。\n---\n\n# 手順\n\n1. 本文です。\n"
+        self.write("skills/demo/SKILL.md", skill)
+        with mock.patch.multiple(TOOL, **tables):
+            self.assertEqual(self.findings(), [])
+            self.write("skills/demo/SKILL.md", skill.replace("# 手順", "# 手順（日本語版）"))
+            self.assertFinds("skills/demo/SKILL.md:6: this file is in Japanese only (JAPANESE_ONLY in "
+                             "tools/bilingual_docs.py); drop '（日本語版）' from its title")
+            self.write("skills/demo/SKILL.md", skill.replace("description: 手順をまとめる。", "description: Steps."))
+            self.assertFinds("skills/demo/SKILL.md:3: the description holds no Japanese; this skill is in "
+                             "Japanese only")
+            self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: 手順をまとめる。\n---\n\n# Steps\n\nText.\n")
+            self.assertFinds("skills/demo/SKILL.md:1: listed in JAPANESE_ONLY in tools/bilingual_docs.py but "
+                             "contains no Japanese text")
+            (self.root / "skills/demo/SKILL.md").unlink()
+            self.write("skills/other/SKILL.md", "---\nname: other\ndescription: Steps.\n---\n\n# Other\n")
+            self.assertFinds("skills/demo/SKILL.md: listed in JAPANESE_ONLY in tools/bilingual_docs.py but not found")
+
+    def skill(self, description):
+        self.write("skills/demo/SKILL.md", f"---\nname: demo\ndescription: {description}\n---\n\n# Demo\n\nText.\n")
+
+    def test_a_skill_description_is_in_english(self):
+        with mock.patch.object(TOOL, "AGENT_ONLY", {"skills/*.md": "reason"}):
+            self.skill("Steps. 手順をまとめる。")
+            self.assertFinds("skills/demo/SKILL.md:3: the description holds Japanese; this skill is in English only")
+            self.skill("Steps for a demo.")
+            self.assertEqual(self.findings(), [])
+
+    def test_a_skill_needs_a_description(self):
+        self.write("skills/demo/SKILL.md", "---\nname: demo\n---\n\n# Demo\n\nText.\n")
+        with mock.patch.object(TOOL, "AGENT_ONLY", {"skills/*.md": "reason"}):
+            self.assertFinds("skills/demo/SKILL.md:1: no description in the front matter")
 
     def test_a_skill_description_stays_within_the_limit(self):
-        self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: " + "a" * 1025 + "\n---\n\n" + GOOD)
-        self.assertFinds("the description has 1025 characters; the limit is 1024")
+        with mock.patch.object(TOOL, "AGENT_ONLY", {"skills/*.md": "reason"}):
+            self.skill("a" * 1025)
+            self.assertFinds("the description has 1025 characters; the limit is 1024")
 
     def test_a_skill_description_avoids_yaml_syntax_unless_quoted(self):
-        self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: Steps after a change: which.\n---\n\n" + GOOD)
-        self.assertFinds("skills/demo/SKILL.md:3: the description holds ': ' or ' #'")
-        self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: Steps for #1367 and #12.\n---\n\n" + GOOD)
-        self.assertFinds("the description holds ': ' or ' #'")
-        self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: \"Steps after a change: which.\"\n---\n\n" + GOOD)
-        self.assertEqual(self.findings(), [])
+        with mock.patch.object(TOOL, "AGENT_ONLY", {"skills/*.md": "reason"}):
+            self.skill("Steps after a change: which.")
+            self.assertFinds("skills/demo/SKILL.md:3: the description holds ': ' or ' #'")
+            self.skill("Steps for #1367 and #12.")
+            self.assertFinds("the description holds ': ' or ' #'")
+            self.skill('"Steps after a change: which."')
+            self.assertEqual(self.findings(), [])
 
     def test_a_folded_skill_description_is_read_whole(self):
-        self.write("skills/demo/SKILL.md", "---\nname: demo\ndescription: >\n  Steps.\n  手順。\n---\n\n" + GOOD)
-        self.assertEqual(self.findings(), [])
+        with mock.patch.object(TOOL, "AGENT_ONLY", {"skills/*.md": "reason"}):
+            self.skill(">\n  Steps.\n  More steps.")
+            self.assertEqual(self.findings(), [])
+            self.skill(">\n  Steps.\n  手順をまとめる。")
+            self.assertFinds("the description holds Japanese; this skill is in English only")
 
     def test_a_japanese_only_section_is_skipped_until_it_is_gone(self):
         self.write("docs/guide.md", GOOD + "\n## 日本語だけの節\n\n本文。\n")
