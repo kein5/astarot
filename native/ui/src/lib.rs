@@ -19,11 +19,13 @@ pub mod panel;
 pub mod quick_settings;
 pub mod realtime;
 pub mod runtime_setup;
+pub mod setting_rows;
 pub mod settings;
 pub mod settings_frame;
 pub mod tab_stops;
 pub mod telemetry;
 pub mod virtual_mic;
+pub mod vrchat_page;
 pub mod voice_controls;
 
 pub use core_link::{CoreError, CoreLink, Push, Reply, RequestId, RequestSlot, Watch};
