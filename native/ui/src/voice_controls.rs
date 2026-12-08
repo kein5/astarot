@@ -130,6 +130,8 @@ pub struct VoiceState {
     stop: StopPhase,
     /// When the stop entered its phase.
     stop_since: Option<Instant>,
+    /// How many stops the core has answered: tells one stop from the next.
+    stops: u64,
     refusal: Option<VoiceRefusal>,
 }
 
@@ -252,7 +254,14 @@ impl VoiceState {
         if self.stop == StopPhase::Stopping {
             self.stop = StopPhase::Stopped;
             self.stop_since = Some(now);
+            self.stops += 1;
         }
+    }
+
+    /// How many stops the core has answered. Whoever says "stopped" once for each stop tells
+    /// by it a stop it has said from the one after, also when it saw nothing in between.
+    pub fn stops(&self) -> u64 {
+        self.stops
     }
 
     /// The stop was refused or could not be sent: idle at once, and the refusal is kept to be

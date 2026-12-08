@@ -8,7 +8,7 @@
 use std::time::{Duration, Instant};
 
 use astarot_i18n::keys::{companion, voice, voice_ui};
-use astarot_ui::voice_controls::{VoiceAction, VoiceState};
+use astarot_ui::voice_controls::{STOPPED_FOR, VoiceAction, VoiceState};
 use astarot_ui::feature_switches::Block;
 use astarot_ui::settings_frame::PageId;
 use astarot_ui::message_box::SendRules;
@@ -259,6 +259,21 @@ fn stop_says_what_its_press_is_doing_and_takes_no_other_press_meanwhile() {
     assert!(stage.node(Role::Status, &announce).live().is_some());
     stage.frames(10);
     assert_eq!(notices(&stage), 1, "announced once, not once a frame");
+
+    // A second stop answered before any frame showed the first one over is said too. The first
+    // notice is closed first, so the one counted is the second stop's.
+    stage.click(Role::Button, "Close");
+    stage.frames(3);
+    assert_eq!(notices(&stage), 0, "{:?}", stage.names());
+    let mut voice = stage.app.voice.clone();
+    let later = now + STOPPED_FOR;
+    voice.tick(later);
+    voice.apply_status(&json!({ "active": true, "queued": 0 }));
+    assert!(voice.press_stop(later));
+    voice.stop_answered(&json!({ "active": false, "queued": 0 }), later);
+    stage.app.voice = voice;
+    stage.frames(3);
+    assert_eq!(notices(&stage), 1, "{:?}", stage.names());
 }
 
 #[test]
