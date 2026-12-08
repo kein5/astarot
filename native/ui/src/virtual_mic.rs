@@ -13,10 +13,10 @@
 //!   (`/run/virtual_mic_test`), and the guide says whether it came out of the recording end.
 //!   Nothing recorded is kept. The guide cannot be closed while the test runs.
 //! - The download page of the cable opens in the browser; the app downloads nothing itself.
-//!
-//! One thing differs for now: the shipping app's meter follows the level while the test runs,
-//! from lines the core sends by itself. Those lines do not reach this screen yet, so the meter
-//! shows the loudest level of the finished test.
+//! - While the test runs, the meter follows the level at the recording end, from the lines the
+//!   core sends by itself (`/run/virtual_mic_level`, one for each 50 ms of sound). Only the
+//!   lines of the test running now and of its cable are taken. Once the test has ended the
+//!   meter shows its loudest level.
 
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,10 @@ use cpui::{FontWeight, Rect, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, progress, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, Push, RequestSlot, endpoint};
+
+/// The line the core sends for each block of sound while a test runs.
+const LEVEL_LINE: &str = "/run/virtual_mic_level";
 
 /// The cable's own download page. It is in the allow-list of links the app may open.
 pub const VB_CABLE_URL: &str = "https://vb-audio.com/Cable/";
@@ -166,6 +169,11 @@ pub struct VirtualMic {
     /// The cable the test was started on, by its playback end: what the test found is shown
     /// for that cable only.
     checked: Option<String>,
+    /// The level at the recording end while the test runs, 0 to 1; none before its first line
+    /// and once the test has ended.
+    live_level: Option<f32>,
+    /// The number of the last line of the core's that was read for the level.
+    level_seq: u64,
     /// Whether the cable's download page could not be opened.
     link_failed: bool,
     was_ready: bool,
@@ -239,7 +247,13 @@ impl VirtualMic {
                 self.asked = None;
             }
         }
+        // The level of the test running now, before its answer is taken: the lines that came
+        // with the answer are the last of that test, and say nothing after it.
+        if self.is_checking() {
+            self.take_levels(&link.pushes_since(self.level_seq));
+        }
         if let Some(reply) = self.check_request.poll(link) {
+            self.live_level = None;
             self.check = match reply.outcome {
                 Ok(result) => match (result.get("heard").and_then(Value::as_bool), result.get("stopped").and_then(Value::as_bool)) {
                     (Some(heard), Some(stopped)) => {
@@ -254,6 +268,7 @@ impl VirtualMic {
         // ended: said as a failure, so that the test can be run again and the guide closed.
         if self.check == Check::Running && !self.check_request.is_pending() {
             self.check = Check::Failed("other".to_owned());
+            self.live_level = None;
         }
         let searching = self.open && self.status.as_ref().is_none_or(|status| status.cables.is_empty());
         let due = match self.asked {
@@ -265,10 +280,31 @@ impl VirtualMic {
             self.status_read.send(link, &endpoint::get_data("virtual_mic_status"), None);
         }
         if self.is_checking() {
-            // The test's answer wakes the screen; a frame now and then keeps its bar moving.
+            // The test's answer and its level lines wake the screen; a frame now and then
+            // keeps the bar moving before the first line.
             return Some(Duration::from_millis(100));
         }
         searching.then(|| self.asked.map_or(Duration::ZERO, |asked| (asked + REDETECT_EVERY).saturating_duration_since(now)))
+    }
+
+    /// Takes the level out of the lines the core sent since the last look: the newest line of
+    /// the cable under test. Lines of anything else are passed over.
+    fn take_levels(&mut self, pushes: &[Push]) {
+        for push in pushes {
+            self.level_seq = self.level_seq.max(push.seq);
+            if push.endpoint != LEVEL_LINE || push.status != 200 {
+                continue;
+            }
+            let of_this_test = push.result.get("playback").and_then(Value::as_str) == self.checked.as_deref();
+            if let Some(level) = push.result.get("level").and_then(Value::as_f64).filter(|level| of_this_test && level.is_finite()) {
+                self.live_level = Some(level.clamp(0.0, 1.0) as f32);
+            }
+        }
+    }
+
+    /// The level the meter shows while the test runs; none before the first line.
+    pub fn live_level(&self) -> Option<f32> {
+        self.live_level.filter(|_| self.is_checking())
     }
 
     /// What the test found, for the cable shown now: nothing of a test that was run on another
@@ -296,6 +332,9 @@ impl VirtualMic {
             return false;
         }
         self.check = Check::Running;
+        // Only the lines from here on are this test's: an earlier test's are passed over.
+        self.live_level = None;
+        self.level_seq = link.push_seq();
         // The cable is held from here on: a list read meanwhile may prefer another one, and
         // the test's answer is about this one.
         self.chosen = Some(playback.clone());
@@ -310,6 +349,15 @@ impl VirtualMic {
         self.status = Some(status);
         self.asked = Some(Instant::now());
         self.check = check;
+    }
+
+    /// Takes lines as the core would send them while a test runs on `playback`, for a screen
+    /// drawn without a core.
+    #[doc(hidden)]
+    pub fn hear_for_test(&mut self, playback: &str, pushes: &[Push]) {
+        self.check = Check::Running;
+        self.checked = Some(playback.to_owned());
+        self.take_levels(pushes);
     }
 
     /// The row's content in the settings: what the guide is for now, and the button that opens
@@ -358,6 +406,7 @@ impl VirtualMic {
         let mut chosen = cable.as_ref().map(|cable| cable.playback.clone()).unwrap_or_default();
         let before = chosen.clone();
         let check = self.shown_check();
+        let live_level = self.live_level();
         let link_failed = self.link_failed;
         let title = tr!(text::TITLE).to_string();
         dialog(ui, theme, GUIDE_DIALOG, &title, |ui| {
@@ -420,9 +469,13 @@ impl VirtualMic {
                     start = play.clicked();
                     let meter = tr!(text::test::METER, recording = recording).to_string();
                     match &check {
-                        Check::Running => {
-                            progress(ui, theme, ReadoutTone::Info, &meter, None);
-                        }
+                        // The level as it is now; before the first line, that the test runs.
+                        Check::Running => match live_level {
+                            Some(level) => level_meter(ui, theme, &meter, level),
+                            None => {
+                                progress(ui, theme, ReadoutTone::Info, &meter, None);
+                            }
+                        },
                         Check::Done(result) => level_meter(ui, theme, &meter, result.level()),
                         _ => level_meter(ui, theme, &meter, 0.0),
                     }
@@ -473,6 +526,7 @@ impl VirtualMic {
         // preferred cable, which may be another one.
         self.check = Check::Idle;
         self.checked = None;
+        self.live_level = None;
     }
 }
 

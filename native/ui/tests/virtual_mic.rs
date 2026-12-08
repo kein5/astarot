@@ -210,6 +210,40 @@ fn the_guide_cannot_be_closed_while_the_test_runs() {
 }
 
 #[test]
+fn the_meter_follows_the_level_while_the_test_runs() {
+    use astarot_ui::core_link::Push;
+    use serde_json::json;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let level = |seq, playback: &str, level: f64| Push { seq, endpoint: "/run/virtual_mic_level".into(), status: 200, result: json!({ "playback": playback, "level": level }) };
+    let meter = |stage: &Stage| stage.nodes().into_iter().find(|(_, n)| n.role() == Role::Meter).map(|(_, n)| n.numeric_value());
+    let mut stage = Stage::open(found(true), Check::Running);
+    // Before the first line the bar only says that the test runs: there is no level to show.
+    assert_eq!(stage.app.guide.live_level(), None);
+    assert_eq!(meter(&stage), None);
+
+    stage.app.guide.hear_for_test("CABLE Input", &[level(1, "CABLE Input", 0.25), level(2, "CABLE Input", 0.6)]);
+    stage.frames(3);
+    assert_eq!(meter(&stage), Some(Some(60.0)), "the newest level, in percent");
+    assert!(stage.says(&text::test::RUNNING.to_string()), "the test still runs");
+
+    // A line of another cable, a refusal and another line of the core's say nothing of this test.
+    let other = Push { seq: 4, endpoint: "/run/audio_device_switched".into(), status: 200, result: json!({ "level": 1.0 }) };
+    let refused = Push { status: 400, ..level(5, "CABLE Input", 1.0) };
+    stage.app.guide.hear_for_test("CABLE Input", &[level(3, "CABLE-B Input", 0.9), other, refused]);
+    stage.frames(3);
+    assert_eq!(meter(&stage), Some(Some(60.0)));
+
+    // The test's last line is silence; a level out of range is shown at the meter's end.
+    stage.app.guide.hear_for_test("CABLE Input", &[level(6, "CABLE Input", 7.0)]);
+    stage.frames(3);
+    assert_eq!(meter(&stage), Some(Some(100.0)));
+    stage.app.guide.hear_for_test("CABLE Input", &[level(7, "CABLE Input", 0.0)]);
+    stage.frames(3);
+    assert_eq!(meter(&stage), Some(Some(0.0)));
+}
+
+#[test]
 fn several_cables_are_chosen_among_and_a_guide_closed_is_done() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut status = found(true);
