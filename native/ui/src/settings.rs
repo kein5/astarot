@@ -475,8 +475,18 @@ impl SettingsApp {
 
     /// Attaches an in-process [`RealtimeController`] so the screen renders live microphone
     /// enumeration, start/stop controls, pipeline phase/error readouts, and output toggles.
+    ///
+    /// The controller's core is the screen's one core, as [`SettingsApp::with_core_link`] says of
+    /// a link: it is attached only when that core holds the very `Config` this screen was made
+    /// with. Make the screen with [`RealtimeController::config`]. Any other controller is left
+    /// out, with its link: [`SettingsApp::realtime`] and [`SettingsApp::core_link`] stay as they
+    /// were, and the screen neither shows nor stops that controller. The reference handed over
+    /// is dropped here, so keep one: a controller nobody holds any more stops, as always.
     #[must_use]
     pub fn with_realtime(mut self, realtime: Arc<RealtimeController>) -> Self {
+        if !Arc::ptr_eq(&self.config, realtime.link().backend().core().config()) {
+            return self;
+        }
         let snap = realtime.snapshot();
         self.sync_realtime_fields(&snap);
         self.core_link = Some(Arc::clone(realtime.link()));
@@ -587,9 +597,6 @@ impl SettingsApp {
         if !self.close_config_on_exit {
             return;
         }
-        // A core that ended before the screen closed the settings with it: they still take a
-        // change, but save none after that.
-        let ended = self.core_link.as_ref().is_some_and(|link| link.exit_code().is_some());
         if let Some(ref realtime) = self.realtime {
             realtime.shutdown();
         } else if let Some(ref link) = self.core_link {
@@ -599,8 +606,12 @@ impl SettingsApp {
         } else {
             self.config.close();
         }
-        if ended {
-            // What was changed on the screen since is saved here, as nothing else will.
+        // A core that ended before the screen closed the settings with it: they still take a
+        // change, but save none after that. Asked of the settings, and after the stop: whether the
+        // core has ended can turn between a look at it and the stop, and the stop saves nothing
+        // once it has. What was changed on the screen since is saved here, as nothing else will,
+        // and a key the store has not taken is handed to it once more.
+        if self.config.holds_unsaved_change() {
             let _ = self.config.try_save_now();
         }
     }
