@@ -104,13 +104,13 @@ pub struct OscReception {
 }
 
 impl OscReception {
-    /// Takes the newest of the core's lines about it.
-    fn take(&mut self, pushes: &[Push]) {
-        for push in pushes.iter().filter(|push| push.endpoint == OSC_QUERY_LINE) {
-            if let Some(ready) = push.result.get("data").and_then(Value::as_bool) {
-                self.ready = Some(ready);
-                self.reason = push.result.get("reason").and_then(Value::as_str).filter(|_| !ready).map(str::to_owned);
-            }
+    /// Takes what a line of the core's says of it. A line that does not say it changes nothing.
+    fn take(&mut self, push: &Push) {
+        if push.endpoint == OSC_QUERY_LINE
+            && let Some(ready) = push.result.get("data").and_then(Value::as_bool)
+        {
+            self.ready = Some(ready);
+            self.reason = push.result.get("reason").and_then(Value::as_str).filter(|_| !ready).map(str::to_owned);
         }
     }
 
@@ -138,8 +138,6 @@ pub struct VrchatPage {
     presence_read: RequestSlot,
     asked: Option<Instant>,
     reception: OscReception,
-    /// The number of the last line of the core's that was read for the reception.
-    push_seq: u64,
     was_ready: bool,
 }
 
@@ -170,12 +168,12 @@ impl VrchatPage {
         if ready != self.was_ready {
             *self = Self { was_ready: ready, ..Self::default() };
         }
-        // The lines are read also before the core is ready: it says the reception while it starts.
-        let pushes = link.pushes_since(self.push_seq);
-        if let Some(last) = pushes.last() {
-            self.push_seq = last.seq;
+        // What the core last said of the reception, also before it is ready: it says it while it
+        // starts. The link keeps the newest of these lines however many others came since, so a
+        // page that was not shown meanwhile reads what holds now.
+        if let Some(said) = link.latest_push(OSC_QUERY_LINE) {
+            self.reception.take(&said);
         }
-        self.reception.take(&pushes);
         if !ready {
             return None;
         }
@@ -381,17 +379,17 @@ mod tests {
         let mut reception = OscReception::default();
         assert_eq!(reception.blocks_mute_sync(), None, "not before the core has said");
 
-        reception.take(&[line(1, json!({ "data": false, "disabled_functions": [], "reason": "turned_off" }))]);
+        reception.take(&line(1, json!({ "data": false, "disabled_functions": [], "reason": "turned_off" })));
         assert_eq!(reception.blocks_mute_sync().as_deref(), Some("Not available while OSCQuery is off. Turn it on in Advanced settings."));
-        reception.take(&[line(2, json!({ "data": false, "disabled_functions": [], "reason": "remote_destination" }))]);
+        reception.take(&line(2, json!({ "data": false, "disabled_functions": [], "reason": "remote_destination" })));
         assert!(reception.blocks_mute_sync().is_some_and(|words| words.contains("another machine")));
-        reception.take(&[line(3, json!({ "data": false, "disabled_functions": [], "reason": "setup_failed" }))]);
+        reception.take(&line(3, json!({ "data": false, "disabled_functions": [], "reason": "setup_failed" })));
         assert!(reception.blocks_mute_sync().is_some_and(|words| words.contains("not ready")));
 
         // Another line of the core's says nothing of it; ready again, nothing is blocked.
-        reception.take(&[Push { seq: 4, endpoint: "/run/audio_device_switched".into(), status: 200, result: json!({ "data": true }) }]);
+        reception.take(&Push { seq: 4, endpoint: "/run/audio_device_switched".into(), status: 200, result: json!({ "data": true }) });
         assert!(reception.blocks_mute_sync().is_some());
-        reception.take(&[line(5, json!({ "data": true, "disabled_functions": [] }))]);
+        reception.take(&line(5, json!({ "data": true, "disabled_functions": [] })));
         assert_eq!(reception, OscReception { ready: Some(true), reason: None });
         assert_eq!(reception.blocks_mute_sync(), None);
     }

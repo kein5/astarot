@@ -11,11 +11,13 @@ use std::time::{Duration, Instant};
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Config, Environment as CoreEnvironment, Platform as CorePlatform, keys};
 use astarot_i18n::keys::config_page::others as vrchat_text;
+use astarot_platform::Platform;
+use astarot_ui::SettingsApp;
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SETTINGS, SettingsFrame};
 use astarot_ui::vrchat_page::{OscReception, VrchatPage};
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
-use segal_cpui::SegalTheme;
+use segal_cpui::{FontConfig, SegalTheme};
 
 fn open_config(dir: &Path) -> Arc<Config> {
     let env = CoreEnvironment {
@@ -243,4 +245,56 @@ fn a_search_result_leads_into_the_vrchat_pages_fold() {
     // Without a core the switch takes no keyboard, so the result lands on its section's head.
     stage.key(Key::Tab);
     assert!(stage.focused().is_some());
+}
+
+#[test]
+fn a_pointer_of_the_settings_window_opens_its_page_at_either_height_of_the_window() {
+    let _language = astarot_i18n::testing::use_language("en");
+    // A window of the usual height, and one so low that the menu and the page scroll as one:
+    // the settings window draws the page in another way for each.
+    for height in [654.0, 380.0] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        app.settings_frame_mut().open_page(PageId::Vrchat);
+        let mut target = Offscreen::new(870.0, height, 1.0).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let start = Instant::now();
+        let mut ms = 0;
+        let mut frames = |ctx: &mut Context, app: &mut SettingsApp, count: u32| {
+            for _ in 0..count {
+                ms += 16;
+                ctx.input.time = Some(start + Duration::from_millis(ms));
+                let _ = ctx.frame(&mut target, app);
+            }
+        };
+        frames(&mut ctx, &mut app, 3);
+        // The way to chat reading at the foot of the page. Tab brings it into view, in the low
+        // window by scrolling the whole frame; it is pressed where it is then.
+        let button = |ctx: &Context| {
+            let node = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("Chat reading (OCR)"))?.1;
+            let b = node.bounds()?;
+            (b.y0 >= 0.0 && b.y1 <= f64::from(height)).then(|| (((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32))
+        };
+        for _ in 0..120 {
+            if button(&ctx).is_some() {
+                break;
+            }
+            ctx.input.keys.push(Key::Tab);
+            frames(&mut ctx, &mut app, 3);
+        }
+        let at = button(&ctx).unwrap_or_else(|| panic!("the button comes into view at height {height}"));
+        ctx.input.pointer = Some(at);
+        frames(&mut ctx, &mut app, 1);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        frames(&mut ctx, &mut app, 1);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        frames(&mut ctx, &mut app, 1);
+        ctx.input.pointer = None;
+        frames(&mut ctx, &mut app, 4);        assert_eq!(app.settings_frame().page(), PageId::Ocr, "at height {height}");
+    }
 }
