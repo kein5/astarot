@@ -64,6 +64,7 @@ struct Host {
     advanced_switch: bool,
     /// The pages the frame asked to be drawn, in order, one entry per change.
     drawn: Vec<PageId>,
+    absent_sections: Vec<&'static str>,
 }
 
 impl Host {
@@ -105,13 +106,14 @@ impl App for Host {
         let theme = self.theme;
         let (width, _) = ui.window_size();
         let config = Arc::clone(&self.config);
+        let absent_sections = self.absent_sections.clone();
         let cx = FrameContext {
             theme: &theme,
             config: &config,
             core: None,
             width,
             in_scroll: self.in_scroll,
-            absent_sections: &[sections::VOICE_ROUTE],
+            absent_sections: &absent_sections,
             kept_pages: &[],
         };
         let mut frame = std::mem::take(&mut self.frame);
@@ -161,6 +163,7 @@ impl Stage {
             field: String::new(),
             advanced_switch: false,
             drawn: Vec::new(),
+            absent_sections: vec![sections::VOICE_ROUTE],
         };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
@@ -1224,4 +1227,97 @@ fn narrow_short_window_can_still_open_and_change_the_uses() {
     // Clicking the uses button again closes the panel (its label now names Desktop).
     stage.click(Role::Button, "Used for: Desktop · Everything. Choose the features the main page and this menu show");
     assert!(stage.find(Role::RadioGroup, "Where").is_none());
+}
+
+#[test]
+fn open_setting_after_open_page_still_scrolls_the_setting_into_view() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new();
+    stage.app.frame.open_page(PageId::Appearance);
+    assert!(stage.app.frame.open_setting("display.scaling"));
+    stage.frames(4);
+    let button = stage.rect(Role::Button, DISPLAY_BUTTON);
+    let (_, height) = stage.window();
+    assert!(button.y >= 0.0 && button.y + button.h <= height, "target section must be scrolled into view: {button:?}");
+}
+
+#[test]
+fn tab_closes_search_results_even_while_the_pointer_rests_over_them() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new();
+    let search = "Search settings";
+    stage.click(Role::TextInput, search);
+    stage.type_text("text");
+    assert_eq!(stage.labels(Role::ListBoxOption), ["Font family", "UI size"]);
+    let first = stage.rect(Role::ListBoxOption, "Font family");
+    stage.move_to(first.x + first.w / 2.0, first.y + first.h / 2.0);
+    stage.key(Key::Tab);
+    assert!(!stage.is_focused(Role::TextInput, search));
+    assert!(stage.labels(Role::ListBoxOption).is_empty(), "Tab must close results even with pointer over them");
+}
+
+#[test]
+fn enter_does_not_open_another_setting_when_the_selected_result_disappears() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new();
+    stage.app.absent_sections.clear();
+    stage.frames(2);
+    stage.click(Role::TextInput, "Search settings");
+    stage.type_text("start");
+    let before = stage.labels(Role::ListBoxOption);
+    assert!(before.first().map(String::as_str) == Some("Start or stop speech recognition"), "{before:?}");
+    assert!(before.len() >= 2, "{before:?}");
+    // Explicitly select the first result (voice_route.start_stop).
+    stage.key(Key::Down);
+    assert!(stage.find(Role::Status, "Start or stop speech recognition").is_some());
+    // Now the host removes the voice section before the user presses Enter.
+    stage.app.absent_sections = vec![sections::VOICE_ROUTE];
+    stage.key(Key::Enter);
+    assert_eq!(stage.frame().page(), PageId::Translation, "must not open a different setting on stale selection");
+    assert!(stage.frame().revealed_setting().is_none());
+}
+
+#[test]
+fn changing_usage_environment_refreshes_the_developer_settings_list() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_config(dir.path());
+    show_every_page(&config);
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled()
+        .with_developer_tools(true);
+    let mut target = Offscreen::new(870.0, 900.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    for _ in 0..3 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    assert_eq!(app.config_row_display("USAGE_ENVIRONMENT"), Some("USAGE_ENVIRONMENT = \"both\""));
+    let click = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, role: Role, label: &str| {
+        let r = ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.role() == role && n.label() == Some(label))
+            .map(|(_, n)| rect_of(&n))
+            .unwrap_or_else(|| panic!("no {role:?} named {label}"));
+        ctx.input.pointer = Some((r.x + r.w / 2.0, r.y + r.h / 2.0));
+        let _ = ctx.frame(target, app);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        let _ = ctx.frame(target, app);
+        (ctx.input.pressed, ctx.input.released, ctx.input.down) = (false, true, false);
+        let _ = ctx.frame(target, app);
+        ctx.input.released = false;
+        ctx.input.pointer = None;
+        for _ in 0..3 {
+            let _ = ctx.frame(target, app);
+        }
+    };
+    let uses = "Used for: VR and desktop · Everything. Choose the features the main page and this menu show";
+    click(&mut ctx, &mut target, &mut app, Role::Button, uses);
+    click(&mut ctx, &mut target, &mut app, Role::RadioButton, "Desktop");
+    assert_eq!(config.read(keys::USAGE_ENVIRONMENT), "desktop");
+    assert_eq!(app.config_row_display("USAGE_ENVIRONMENT"), Some("USAGE_ENVIRONMENT = \"desktop\""));
+    config.close();
 }

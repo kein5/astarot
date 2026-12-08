@@ -999,6 +999,31 @@ fn the_settings_frame_gives_its_pages_the_link_and_asks_nothing_of_the_core() {
     assert_eq!(app.scaling, Some(150));
     assert!(app.given.last().is_some_and(|(_, changed)| changed.is_empty()), "{:?}", app.given);
 
+    // Switching pages inside the same frame (e.g. pressing Enter on a search result) must also
+    // hand every slice on that very first frame of the newly opened page, not a frame later.
+    app.frame.open_page(PageId::Translation);
+    draw(&mut ctx, &mut app);
+    assert!(app.given.last().is_some_and(|(page, changed)| *page == PageId::Translation && changed.is_empty()));
+    app.given.clear();
+    app.scaling = None;
+    // Focus search field (from Translation, Tab goes straight to search in FramedPage).
+    for _ in 0..20 {
+        ctx.input.keys.push(Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+        let tree = ctx.accessibility();
+        if tree.nodes.iter().any(|(id, n)| *id == tree.focus && n.role() == cpui::accesskit::Role::TextInput) {
+            break;
+        }
+    }
+    ctx.input.text.push_str("font");
+    let _ = ctx.frame(&mut target, &mut app);
+    app.given.clear();
+    ctx.input.keys.push(Key::Enter);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert_eq!(app.given.first().map(|(page, _)| *page), Some(PageId::Appearance), "{:?}", app.given);
+    assert!(app.given[0].1.touches(Changed::APPEARANCE), "first frame of Appearance must receive all slices: {:?}", app.given);
+    assert_eq!(app.scaling, Some(150));
+
     assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
     assert_eq!(run.received(), ["/set/data/ui_scaling"], "only the request the test sent");
     assert!(run.link.shutdown(TIMEOUT));

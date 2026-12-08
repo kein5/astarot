@@ -1384,6 +1384,9 @@ impl App for SettingsApp {
         };
         self.title_bar = title_bar;
         self.frame = frame;
+        if self.frame.take_config_written() {
+            self.refresh_config_rows();
+        }
 
         if let Some(prev_unified) = self.prev_unified_scroll
             && prev_unified == use_unified_scroll
@@ -2124,6 +2127,9 @@ impl SettingsApp {
             );
         });
         });
+        } else if self.ui_scaling_held {
+            self.ui_scaling_held = false;
+            ui.request_repaint();
         }
 
         // A page this screen has nothing for yet says so.

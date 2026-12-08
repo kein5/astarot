@@ -168,12 +168,16 @@ pub struct SettingsFrame {
     page: PageId,
     query: String,
     results_open: bool,
-    selected: Option<usize>,
+    /// The id of the search result explicitly selected by the keyboard or pointer.
+    selected: Option<&'static str>,
     search_was_focused: bool,
     results_rect: Rect,
     results_pointer: Option<(f32, f32)>,
-    results_hovered: Option<usize>,
+    results_hovered: Option<&'static str>,
     usage_open: bool,
+    /// Set when the frame successfully writes a usage setting (`USAGE_ENVIRONMENT` or
+    /// `USAGE_PRESETS`), so the host can refresh cached views such as developer tools.
+    usage_written: bool,
     more_pages: bool,
     /// The pages whose "More settings" fold is open.
     advanced_open: HashSet<PageId>,
@@ -252,10 +256,16 @@ impl SettingsFrame {
         self.results_open = false;
         self.selected = None;
         self.page = entry.page;
+        self.to_top = false;
         if entry.advanced {
             self.advanced_open.insert(entry.page);
         }
         self.reveal = Some(Reveal { entry, scroll: true, focus: true, landing: true, marked: true, until: None });
+    }
+
+    /// Returns whether the frame wrote a usage setting since the last call, clearing the flag.
+    pub fn take_config_written(&mut self) -> bool {
+        std::mem::take(&mut self.usage_written)
     }
 
     /// The setting a search result led to, while its section is marked or holds the keyboard.
@@ -314,13 +324,6 @@ impl SettingsFrame {
         }) {
             self.reveal = None;
         }
-        // Switching to a page starts a fresh watch so the page reads every slice it shows even if
-        // a change happened while another page was open.
-        if self.shown_page != Some(self.page) {
-            self.shown_page = Some(self.page);
-            self.watch = Watch::new();
-        }
-        let changed = cx.core.map_or(Changed::NOTHING, |link| self.watch.poll(link));
         self.expire_reveal(ui);
         if !ui.input().keys.is_empty() {
             self.last_key = Some(ui.elapsed());
@@ -344,7 +347,7 @@ impl SettingsFrame {
                 let row = if cx.in_scroll { ui.row().w_fill().items_start() } else { ui.row().fill() };
                 row.gap(gap).children(|ui| {
                     layout.menu = self.menu(ui, cx, &usage, compact, floats);
-                    layout.page = self.page_area(ui, cx, &usage, changed, usage_in_page, content);
+                    layout.page = self.page_area(ui, cx, &usage, usage_in_page, content);
                 });
             } else {
                 let row = if cx.in_scroll { ui.row().w_fill().items_start() } else { ui.row().fill() };
@@ -355,7 +358,7 @@ impl SettingsFrame {
                         (layout.search, results) = self.search_field(ui, cx);
                         layout.menu = self.menu(ui, cx, &usage, false, false);
                     });
-                    layout.page = self.page_area(ui, cx, &usage, changed, false, content);
+                    layout.page = self.page_area(ui, cx, &usage, false, content);
                 });
             }
         });
@@ -412,8 +415,11 @@ impl SettingsFrame {
         }
         self.search_was_focused = focused;
         let over_results = ui.pointer().is_some_and(|at| contains(self.results_rect, at));
-        if !focused && !over_results {
-            // Leaving the field puts the results away, by Tab as by a press elsewhere.
+        let clicking_results = over_results && (ui.input().pressed || ui.input().down || ui.input().released);
+        if !focused && !clicking_results {
+            // Leaving the field puts the results away, by Tab (even while the pointer rests over
+            // the list) as by a press elsewhere; only an active click on the list keeps it open
+            // until release.
             self.results_open = false;
         }
         let has_query = !self.query.trim().is_empty();
@@ -427,17 +433,29 @@ impl SettingsFrame {
             let pressed = |key: Key| ui.input().keys.contains(&key);
             let count = results.len();
             if count > 0 && pressed(Key::Down) {
-                self.selected = Some(self.selected.map_or(0, |at| if at + 1 < count { at + 1 } else { 0 }));
+                let pos = self.selected.and_then(|id| results.iter().position(|entry| entry.id == id));
+                let next = pos.map_or(0, |at| if at + 1 < count { at + 1 } else { 0 });
+                self.selected = Some(results[next].id);
             }
             if count > 0 && pressed(Key::Up) {
-                self.selected = Some(self.selected.filter(|at| *at > 0).map_or(count - 1, |at| at - 1));
+                let pos = self.selected.and_then(|id| results.iter().position(|entry| entry.id == id));
+                let prev = pos.filter(|at| *at > 0).map_or(count - 1, |at| at - 1);
+                self.selected = Some(results[prev].id);
             }
-            // Enter opens the result marked, or the first one when none is.
-            let picked = self.selected.and_then(|at| results.get(at)).or(results.first()).copied();
-            if let Some(entry) = picked.filter(|_| response.submitted()) {
-                self.reveal_entry(entry);
-                ui.request_repaint();
-                return (region.rect(), None);
+            // Enter opens the result explicitly selected (if it is still in the list), or the
+            // first result when none was selected. If the selected setting disappeared, do not
+            // open another setting unexpectedly.
+            let picked = match self.selected {
+                Some(id) => results.iter().find(|entry| entry.id == id).copied(),
+                None => results.first().copied(),
+            };
+            if response.submitted() {
+                if let Some(entry) = picked {
+                    self.reveal_entry(entry);
+                    ui.request_repaint();
+                    return (region.rect(), None);
+                }
+                self.selected = None;
             }
             if pressed(Key::Escape) {
                 // The results go away and the keyboard stays in the field.
@@ -447,7 +465,7 @@ impl SettingsFrame {
                 return (region.rect(), None);
             }
         }
-        if self.selected.is_some_and(|at| at >= results.len()) {
+        if self.selected.is_some_and(|id| !results.iter().any(|entry| entry.id == id)) {
             self.selected = None;
         }
         (region.rect(), Some(results))
@@ -463,7 +481,7 @@ impl SettingsFrame {
         let width = anchor.w.max((RESULTS_WIDTH_BASE * factor).min(window - 2.0 * theme.spacing.medium)).max(0.0);
         let query = self.query.clone();
         let selected = self.selected;
-        let mut hovered: Option<usize> = None;
+        let mut hovered: Option<&'static str> = None;
         let (_, panel) = ui
             .overlay(Place::Below(anchor))
             .w(width)
@@ -482,15 +500,16 @@ impl SettingsFrame {
                 let name = tr!(search_text::RESULTS).to_string();
                 block(ui, Style::column().w_fill(), Role::ListBox, &name, |ui| {
                     ui.scroll().w_fill().max_h(RESULTS_HEIGHT_BASE * factor).p(theme.spacing.xsmall).children(|ui| {
-                        for (index, entry) in results.iter().enumerate() {
-                            let row = ui.key(entry.id, |ui| result_row(ui, theme, entry, &query, selected == Some(index)));
+                        for entry in results {
+                            let is_selected = selected == Some(entry.id);
+                            let row = ui.key(entry.id, |ui| result_row(ui, theme, entry, &query, is_selected));
                             if row.hovered() {
-                                hovered = Some(index);
+                                hovered = Some(entry.id);
                             }
                             if row.clicked() {
                                 picked = Some(*entry);
                             }
-                            if selected == Some(index) && ui.input().keys.iter().any(|key| matches!(key, Key::Down | Key::Up)) {
+                            if is_selected && ui.input().keys.iter().any(|key| matches!(key, Key::Down | Key::Up)) {
                                 ui.scroll_into_view(&row);
                             }
                         }
@@ -498,7 +517,7 @@ impl SettingsFrame {
                 });
                 // Announce the active result to assistive technology while keyboard focus stays
                 // in the search field (CPUI's public API does not expose aria-selected).
-                if let Some(entry) = selected.and_then(|at| results.get(at)) {
+                if let Some(entry) = selected.and_then(|id| results.iter().find(|entry| entry.id == id)) {
                     let active = entry.label.to_string();
                     ui.canvas(Sizing::FILL, 0.0).aria_role(Role::Status).aria_label(&active).paint(|_| {});
                 }
@@ -510,9 +529,9 @@ impl SettingsFrame {
         let pointer_moved = pointer.is_some() && pointer != self.results_pointer;
         self.results_pointer = pointer;
         if pointer_moved && hovered != self.results_hovered {
-            if let Some(index) = hovered {
-                if self.selected != Some(index) {
-                    self.selected = Some(index);
+            if let Some(id) = hovered {
+                if self.selected != Some(id) {
+                    self.selected = Some(id);
                     ui.request_repaint();
                 }
             }
@@ -756,7 +775,9 @@ impl SettingsFrame {
         });
         if environment != usage.environment {
             // Refused only for an id the core does not know, which none of these is.
-            let _ = cx.config.write(keys::USAGE_ENVIRONMENT, environment.id().to_owned());
+            if cx.config.write(keys::USAGE_ENVIRONMENT, environment.id().to_owned()).is_ok() {
+                self.usage_written = true;
+            }
             ui.request_repaint();
         }
 
@@ -790,7 +811,9 @@ impl SettingsFrame {
         if let Some(purpose) = toggled {
             let next: Vec<String> =
                 usage::toggle_purpose(Some(picked), purpose).into_iter().map(|purpose| purpose.id().to_owned()).collect();
-            let _ = cx.config.write(keys::USAGE_PRESETS, next);
+            if cx.config.write(keys::USAGE_PRESETS, next).is_ok() {
+                self.usage_written = true;
+            }
             ui.request_repaint();
         }
     }
@@ -801,12 +824,19 @@ impl SettingsFrame {
         ui: &mut Ui<'_>,
         cx: &FrameContext<'_>,
         usage: &Usage,
-        changed: Changed,
         usage_in_page: bool,
         content: &mut dyn FnMut(&mut Ui<'_>, &mut PageUi<'_>),
     ) -> Rect {
         let theme = cx.theme;
         let page = self.page;
+        // Switching to a page starts a fresh watch so the page reads every slice it shows even if
+        // a change happened while another page was open (including when search or the menu
+        // switched the page earlier in this same frame).
+        if self.shown_page != Some(page) {
+            self.shown_page = Some(page);
+            self.watch = Watch::new();
+        }
+        let changed = cx.core.map_or(Changed::NOTHING, |link| self.watch.poll(link));
         let to_top = std::mem::take(&mut self.to_top);
         let show_usage_panel = usage_in_page && self.usage_open && usage.purposes.is_some();
         let mut body = |ui: &mut Ui<'_>| {

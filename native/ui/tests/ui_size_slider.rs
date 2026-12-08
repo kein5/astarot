@@ -126,5 +126,25 @@ fn ui_size_slider_saves_when_it_is_let_go_and_can_go_back_to_100_percent() {
     let _ = ctx.frame(&mut target, &mut app);
     let nodes = ctx.accessibility().nodes;
     assert!(nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("Back to 100%")));
+
+    // Leaving Appearance while still dragging the slider finishes the drag and saves the value.
+    let (track, _) = slider(&mut ctx);
+    let y = ((track.y0 + track.y1) / 2.0) as f32;
+    let x_at = |fraction: f64| (track.x0 + (track.x1 - track.x0) * fraction) as f32;
+    ctx.input.pointer = Some((x_at(0.8), y));
+    ctx.input.pressed = true;
+    ctx.input.down = true;
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.pressed = false;
+    let _ = ctx.frame(&mut target, &mut app);
+    let (_, dragged_before_leave) = slider(&mut ctx);
+    assert!(dragged_before_leave > 150.0, "dragged value: {dragged_before_leave}");
+    assert_eq!(config.read(keys::UI_SCALING), 100, "not saved yet while held on Appearance");
+    app.settings_frame_mut().open_page(PageId::Translation);
+    let _ = ctx.frame(&mut target, &mut app);
+    let _ = ctx.frame(&mut target, &mut app);
+    let saved_after_leave: i64 = config.read(keys::UI_SCALING);
+    assert_eq!(saved_after_leave as f64, dragged_before_leave, "leaving Appearance must commit the dragged size");
+    assert_eq!(app.theme().ui_scaling_percent, saved_after_leave);
     config.close();
 }

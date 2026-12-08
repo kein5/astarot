@@ -221,36 +221,55 @@ pub fn search(query: &str, language: &str, shown: impl Fn(&SettingEntry) -> bool
     SETTINGS.iter().filter(|entry| shown(entry) && entry.matches(&query, english)).collect()
 }
 
-/// `text` cut where `query` stands in it, without regard to case: each part and whether it is a
-/// match, for drawing the matches in another color. A query that is not found, or is empty, gives
-/// the text as one part.
+/// `text` cut where `query` stands in it, normalized in NFKC and without regard to case: each
+/// part and whether it is a match, for drawing the matches in another color. A query that is not
+/// found, or is empty, gives the text as one part.
 pub fn highlight_parts<'a>(text: &'a str, query: &str) -> Vec<(&'a str, bool)> {
-    let query = query.trim().to_lowercase();
     let whole = vec![(text, false)];
-    if text.is_empty() || query.is_empty() {
+    let Some(query) = normalized_query(query) else {
+        return whole;
+    };
+    if text.is_empty() {
         return whole;
     }
-    // Lower case can change a character's length in bytes; where it does, the positions found
-    // in the lowered text are not positions of `text`, so the text is left whole.
-    let lowered = text.to_lowercase();
-    if lowered.len() != text.len() || !lowered.char_indices().map(|(at, _)| at).eq(text.char_indices().map(|(at, _)| at)) {
-        return whole;
+    // Normalize each character of `text` with NFKC + lower case (matching `searchable`), and keep
+    // each output byte's original UTF-8 character range in `text`.
+    let mut norm = String::with_capacity(text.len());
+    let mut spans: Vec<(usize, usize)> = Vec::with_capacity(text.len());
+    for (orig_start, ch) in text.char_indices() {
+        let orig_end = orig_start + ch.len_utf8();
+        for nfkc_ch in std::iter::once(ch).nfkc() {
+            for lower_ch in nfkc_ch.to_lowercase() {
+                norm.push(lower_ch);
+                spans.resize(norm.len(), (orig_start, orig_end));
+            }
+        }
     }
     let mut parts = Vec::new();
-    let mut from = 0;
-    while let Some(found) = lowered[from..].find(&query) {
-        let (start, end) = (from + found, from + found + query.len());
-        if start > from {
-            parts.push((&text[from..start], false));
+    let mut orig_from = 0;
+    let mut norm_from = 0;
+    while let Some(found) = norm[norm_from..].find(&query) {
+        let norm_start = norm_from + found;
+        let norm_end = norm_start + query.len();
+        let orig_start = spans[norm_start].0;
+        let orig_end = spans[norm_end - 1].1;
+        if orig_start >= orig_from {
+            if orig_start > orig_from {
+                parts.push((&text[orig_from..orig_start], false));
+            }
+            parts.push((&text[orig_start..orig_end], true));
+            orig_from = orig_end;
         }
-        parts.push((&text[start..end], true));
-        from = end;
+        norm_from = norm_end;
+        while norm_from < spans.len() && spans[norm_from].0 < orig_from {
+            norm_from += 1;
+        }
     }
     if parts.is_empty() {
         return whole;
     }
-    if from < text.len() {
-        parts.push((&text[from..], false));
+    if orig_from < text.len() {
+        parts.push((&text[orig_from..], false));
     }
     parts
 }
@@ -319,6 +338,9 @@ mod tests {
         assert_eq!(highlight_parts("UI font", "ui"), [("UI", true), (" font", false)]);
         assert_eq!(highlight_parts("Font of the UI", "f"), [("F", true), ("ont o", false), ("f", true), (" the UI", false)]);
         assert_eq!(highlight_parts("UIのフォント", "フォント"), [("UIの", false), ("フォント", true)]);
+        assert_eq!(highlight_parts("UIサイズ", "ｕｉ"), [("UI", true), ("サイズ", false)]);
+        assert_eq!(highlight_parts("ＵＩサイズ", "ui"), [("ＵＩ", true), ("サイズ", false)]);
+        assert_eq!(highlight_parts("ﬁle", "f"), [("ﬁ", true), ("le", false)]);
         assert_eq!(highlight_parts("UI font", "zzz"), [("UI font", false)]);
         assert_eq!(highlight_parts("UI font", " "), [("UI font", false)]);
         assert_eq!(highlight_parts("", "a"), [("", false)]);
