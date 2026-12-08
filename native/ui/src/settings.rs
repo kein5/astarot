@@ -15,7 +15,7 @@ use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, main_page, studio, voice_ui};
+use astarot_i18n::keys::{app_update, common_error, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{
     AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayVoice, WindowRect,
@@ -26,7 +26,7 @@ use segal_cpui::{
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
     TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, packaged_font, section_header,
     setting_group, setting_row_with_focus,
-    restart_offer, status_readout, window_border_color, window_frame,
+    ToastTone, dialog, focus_when_shown, restart_offer, status_readout, toast, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
 
@@ -35,7 +35,9 @@ use crate::core_link::CoreLink;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
 use crate::message_box::{MessageBox, SendRules};
+use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
 use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
+use crate::quick_settings::QuickSettings;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
 use crate::voice_controls::{POLL_EVERY, VoiceControls};
@@ -229,6 +231,13 @@ pub struct SettingsApp {
     switches: FeatureSwitches,
     /// The control panel's message box.
     message: MessageBox,
+    /// What the core says by itself: its refusals and failures, and how far its start-up is.
+    notices: Notices,
+    /// The control panel's quick settings.
+    quick: QuickSettings,
+    /// Whether the notice of a start-up that failed was shown, and put away, in this run.
+    startup_failure_shown: bool,
+    startup_failure_closed: bool,
     /// Wakes the app once a second while it has a tray icon, so the tray menu follows the voice
     /// also while no window draws.
     voice_clock: Option<VoiceClock>,
@@ -244,6 +253,10 @@ pub struct SettingsApp {
 pub fn control_panel_window() -> Window {
     Window::named("control_panel")
 }
+
+/// How long a notice stays that does not stay until it is closed, as in the shipping app.
+const NOTICE_STAYS: Duration = Duration::from_secs(5);
+const STARTUP_FAILURE_DIALOG: &str = "startup-failure";
 
 /// The control panel's title, as the shipping app's panel has it. Not translated there either.
 const CONTROL_PANEL_TITLE: &str = "ASTAROT Control Panel";
@@ -434,6 +447,10 @@ impl SettingsApp {
             tray_voice: None,
             switches: FeatureSwitches::new(),
             message: MessageBox::new(),
+            notices: Notices::new(),
+            quick: QuickSettings::new(),
+            startup_failure_shown: false,
+            startup_failure_closed: false,
             voice_clock: None,
             panel: ControlPanel::new(),
             panel_theme: None,
@@ -1634,6 +1651,16 @@ impl App for SettingsApp {
             self.request_close(ui);
         }
 
+        // What the core says by itself: its notices show here unless the control panel is open
+        // and shows them, and a start-up that failed is said over the settings.
+        if let Some(link) = self.core_link.clone() {
+            self.hear_notices(&link);
+            if self.panel_theme.is_none() {
+                self.show_notices(ui);
+            }
+            self.show_startup_failure(ui, &theme, &link);
+        }
+
         // After everything that may have asked for a picker in this frame.
         self.dialog_pump.pump(ui, self.platform.dialogs.as_ref());
 
@@ -1850,6 +1877,7 @@ impl SettingsApp {
     pub fn sync_voice(&mut self) -> Option<Duration> {
         let link = self.core_link.clone()?;
         let now = Instant::now();
+        self.hear_notices(&link);
         self.voice.poll(&link, now);
         let tray_voice = self.voice.state().tray_voice(link.is_ready());
         if self.tray_voice != Some(tray_voice) {
@@ -1865,6 +1893,76 @@ impl SettingsApp {
             self.press_queued_switch(&link, &inputs, now);
         }
         Some(self.voice.next_poll(now))
+    }
+
+    /// Reads what the core said by itself since the last look. Why Chat reading did not start
+    /// comes that way: it takes the place of the switch's own, vaguer refusal.
+    fn hear_notices(&mut self, link: &CoreLink) {
+        self.notices.poll(link);
+        if self.notices.heard("/run/enable_ocr_capture") {
+            self.switches.dismiss_refusal(Feature::ChatReading);
+        }
+    }
+
+    /// A core that ended before it was ever ready did not start: says how its start-up ended
+    /// and what to do, with the two ways on, starting again and quitting. Shown once; put away,
+    /// it stays away for this run, and the panel goes on saying that the core is gone.
+    fn show_startup_failure(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: &CoreLink) {
+        let failed = link.exit_code().filter(|_| !self.notices.was_ready());
+        let Some(exit_code) = failed.filter(|_| !self.startup_failure_closed) else {
+            return;
+        };
+        if !ui.is_dialog_open(STARTUP_FAILURE_DIALOG) {
+            if self.startup_failure_shown {
+                // Closed by Escape or a press outside.
+                self.startup_failure_closed = true;
+                return;
+            }
+            self.startup_failure_shown = true;
+            ui.open_dialog(STARTUP_FAILURE_DIALOG);
+        }
+        let (mut retry, mut quit) = (false, false);
+        let title = tr!(common_error::BACKEND_STARTUP_TITLE).to_string();
+        dialog(ui, theme, STARTUP_FAILURE_DIALOG, &title, |ui| {
+            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                ui.text(startup_failure_reason(exit_code));
+                ui.text(tr!(common_error::BACKEND_STARTUP_NEXT)).text_size(theme.typography.description);
+                ui.row().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
+                    quit = ui.button(tr!(common_error::BACKEND_STARTUP_QUIT)).outline().clicked();
+                    let again = ui.button(tr!(common_error::BACKEND_STARTUP_RETRY)).primary().response();
+                    focus_when_shown(ui, &again);
+                    retry = again.clicked();
+                });
+            });
+        });
+        // Starting again is a quit followed by a new run, as for a setting that needs one.
+        if retry {
+            self.platform.commands.send(AppCommand::Restart);
+        } else if quit {
+            self.platform.commands.send(AppCommand::Quit);
+        }
+    }
+
+    /// Shows the notices that wait, in the window being drawn. Each keeps the place of an
+    /// earlier one about the same thing; one that tells of a failure that lasts stays until it
+    /// is closed.
+    fn show_notices(&mut self, ui: &mut Ui<'_>) {
+        for Notice { tone, text, key, sticky, replaces } in self.notices.take() {
+            if let Some(replaced) = replaces {
+                ui.close_toast(replaced);
+            }
+            let tone = match tone {
+                NoticeTone::Warning => ToastTone::Warning,
+                NoticeTone::Failed => ToastTone::Failed,
+                NoticeTone::Success => ToastTone::Success,
+            };
+            let shown = toast(ui, tone, text).key(key);
+            if sticky {
+                shown.persistent();
+            } else {
+                shown.duration(NOTICE_STAYS);
+            }
+        }
     }
 
     /// What the control panel's window opens with: the main window's look, in the panel's size
@@ -1924,6 +2022,11 @@ impl SettingsApp {
         let rules = SendRules::from_settings(&self.config.read(keys::SEND_MESSAGE_BUTTON_TYPE), self.auto_clear_message_box);
         let failure = self.message.failure().map(str::to_owned);
         let message = link.as_ref().map(|_| MessageView { rules, sending: self.message.is_sending(), failure: failure.as_deref() });
+        let quick = link.as_ref().map(|link| {
+            self.quick.poll(link);
+            self.quick.view(link, realtime_snap.as_ref())
+        });
+        let quick_refusal = self.quick.refusal().map(str::to_owned);
         let mut draft = std::mem::take(&mut self.message.text);
         let actions = self.panel.show(
             ui,
@@ -1931,20 +2034,38 @@ impl SettingsApp {
                 theme: &theme,
                 ready,
                 ended: link.as_ref().is_some_and(|link| link.exit_code().is_some()),
+                startup_step: self.notices.startup_step(),
                 voice: self.voice.state(),
                 switches: &views,
                 explained: self.switches.explained(),
                 switch_refusal: switch_refusal.as_deref(),
                 message,
+                quick,
+                quick_refusal: quick_refusal.as_deref(),
             },
             &mut draft,
         );
         self.message.text = draft;
+        // The notices show where the user is: on the panel while it is open.
+        self.show_notices(ui);
         for action in actions {
             match action {
                 PanelAction::Toggle(feature) => {
                     if let Some(link) = &link {
                         self.press_switch_with(feature, link, &inputs, now);
+                    }
+                    ui.request_repaint();
+                }
+                PanelAction::ToggleMuteSync => {
+                    if let Some(link) = &link {
+                        self.quick.toggle_mute_sync(link);
+                    }
+                    ui.request_repaint();
+                }
+                PanelAction::ToggleCaptionOverlay => {
+                    // The same switch as on the speech recognition page, with the core's value.
+                    if let (Some(realtime), Some(on)) = (&self.realtime, quick.and_then(|quick| quick.caption_overlay)) {
+                        realtime.set_caption_overlay_enabled(!on);
                     }
                     ui.request_repaint();
                 }

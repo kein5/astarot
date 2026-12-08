@@ -732,6 +732,14 @@ impl FeatureSwitches {
         }
     }
 
+    /// Takes away the refusal of `feature`'s last press: something else says it better (the
+    /// core's own notice of why Chat reading did not start).
+    pub fn dismiss_refusal(&mut self, feature: Feature) {
+        if self.refusal.as_ref().is_some_and(|refusal| refusal.feature == feature) {
+            self.refusal = None;
+        }
+    }
+
     /// The refusal of the last press, until the next press.
     pub fn refusal(&self) -> Option<&SwitchRefusal> {
         self.refusal.as_ref()

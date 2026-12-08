@@ -12,13 +12,17 @@
 //! what was pressed ([`PanelAction`]). The window that hosts it carries the presses out, so the
 //! panel is the same in a window of its own, in a test, and wherever else it is put.
 
+use astarot_i18n::keys::config_page::others::vrc_mic_mute_sync as mute_sync_text;
+use astarot_i18n::keys::cpui::settings::voice_route as route_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Rect, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, ToastTone, focus_tooltip, group, status_readout, toast};
+use segal_cpui::{ReadoutTone, SegalTheme, ToastTone, focus_tooltip, group, progress, status_readout, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
 use crate::message_box::{CHATBOX_MAX_LENGTH, SendRules, chatbox_length, is_too_long};
+use crate::notices::STARTUP_STEPS;
+use crate::quick_settings::QuickView;
 use crate::settings_frame::PageId;
 use crate::tab_stops::TabStops;
 use crate::voice_controls::{STOPPED_FOR, StopPhase, VoiceState};
@@ -43,6 +47,10 @@ pub enum PanelAction {
     Toggle(Feature),
     /// Open the settings on a page: where a blocked switch is set up.
     OpenSettingsPage(PageId),
+    /// Turn VRC mic mute sync on or off.
+    ToggleMuteSync,
+    /// Turn the caption overlay on or off.
+    ToggleCaptionOverlay,
     /// Send what is typed in the message box: Enter or the send button.
     SendMessage,
     /// The message box's text was edited.
@@ -64,6 +72,8 @@ pub struct PanelContext<'a> {
     pub ready: bool,
     /// Whether the core has ended: it will not be ready again in this run.
     pub ended: bool,
+    /// The start-up's step, 1 to 4, while the core starts; none before its first report.
+    pub startup_step: Option<u8>,
     pub voice: &'a VoiceState,
     /// The feature switches, in order. Empty where the host has none.
     pub switches: &'a [SwitchView],
@@ -73,6 +83,10 @@ pub struct PanelContext<'a> {
     pub switch_refusal: Option<&'a str>,
     /// The message box; none where the host has no core to send through.
     pub message: Option<MessageView<'a>>,
+    /// The quick settings; none where the host has no core to ask.
+    pub quick: Option<QuickView>,
+    /// Why the last change of a quick setting was refused, in words.
+    pub quick_refusal: Option<&'a str>,
 }
 
 /// What the message box is drawn from, beside its text.
@@ -94,6 +108,8 @@ pub struct ControlPanel {
     stop_announced: bool,
     /// Whether the message box had the keyboard in the last frame.
     message_focused: bool,
+    /// Whether the quick settings are open.
+    quick_open: bool,
 }
 
 impl Default for ControlPanel {
@@ -105,7 +121,7 @@ impl Default for ControlPanel {
 impl ControlPanel {
     pub fn new() -> Self {
         // Every control of the panel is a stop: Tab goes round among them.
-        Self { stops: TabStops::new().closed(), stop_announced: false, message_focused: false }
+        Self { stops: TabStops::new().closed(), stop_announced: false, message_focused: false, quick_open: false }
     }
 
     /// Draws the panel and returns what was pressed in this frame.
@@ -123,6 +139,7 @@ impl ControlPanel {
         let outer = if whole { ui.scroll() } else { ui.column() };
         outer.fill().p(theme.spacing.medium).gap(theme.spacing.medium).bg(theme.palette.canvas).children(|ui| {
             self.header(ui, cx);
+            self.startup(ui, cx);
             self.voice_actions(ui, cx, &mut actions);
             if whole {
                 self.switches(ui, cx, &mut actions);
@@ -164,6 +181,26 @@ impl ControlPanel {
             };
             if !state.is_empty() {
                 ui.text(state).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            }
+        });
+    }
+
+    /// While the core starts: that it is starting, and how far it has come. The controls under
+    /// it keep their places and take no press until it is ready.
+    fn startup(&self, ui: &mut Ui<'_>, cx: &PanelContext<'_>) {
+        if cx.ready || cx.ended {
+            return;
+        }
+        let theme = cx.theme;
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            ui.text(tr!(studio::STARTUP_STATUS)).text_size(theme.typography.description);
+            // Nothing is said of the steps before the core's first report.
+            if let Some(step) = cx.startup_step {
+                ui.text(tr!(studio::STARTUP_STEP, step = step, total = STARTUP_STEPS))
+                    .text_size(theme.typography.description)
+                    .text_color(theme.palette.secondary_text);
+                let fraction = f64::from(step) / f64::from(STARTUP_STEPS);
+                progress(ui, theme, ReadoutTone::Info, &tr!(studio::STARTUP_LABEL).to_string(), Some(fraction));
             }
         });
     }
@@ -245,7 +282,47 @@ impl ControlPanel {
             if let Some(refusal) = cx.switch_refusal {
                 status_readout(ui, theme, ReadoutTone::Failed, refusal);
             }
+            self.quick_settings(ui, cx, actions);
         });
+    }
+
+    /// The quick settings, under a button that says how many are on and opens them.
+    fn quick_settings(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
+        let Some(quick) = cx.quick else { return };
+        let theme = cx.theme;
+        let count = match quick.on_count() {
+            0 => main_page::QUICK_SETTINGS_ALL_OFF.to_string(),
+            on => tr!(main_page::QUICK_SETTINGS_ON, count = on).to_string(),
+        };
+        let name = [main_page::QUICK_SETTINGS.to_string(), count].join(" · ");
+        // The panel's own button, so that it is one of Tab's stops like every other control.
+        let opener = ui.toggle(&mut self.quick_open, &name).small().outline().self_stretch().response();
+        self.stops.add(&opener);
+        if !self.quick_open {
+            return;
+        }
+        let mut row = |ui: &mut Ui<'_>, stops: &mut TabStops, name: String, on: bool, disabled: bool, action: PanelAction| {
+            ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
+                ui.text(&name).w_fill().text_size(theme.typography.body).truncate();
+                let mut shown = on;
+                let response = ui.switch(&mut shown, "").disabled(disabled).aria_label(&name).response();
+                if !disabled {
+                    stops.add(&response);
+                }
+                if response.changed() {
+                    actions.push(action);
+                }
+            });
+        };
+        let mute_sync = mute_sync_text::LABEL.to_string();
+        row(ui, &mut self.stops, mute_sync, quick.mute_sync, !cx.ready || quick.mute_sync_pending, PanelAction::ToggleMuteSync);
+        // Not offered where this PC cannot show a caption overlay.
+        if let Some(on) = quick.caption_overlay {
+            row(ui, &mut self.stops, route_text::CAPTION_OVERLAY.to_string(), on, !cx.ready, PanelAction::ToggleCaptionOverlay);
+        }
+        if let Some(refusal) = cx.quick_refusal {
+            status_readout(ui, theme, ReadoutTone::Failed, refusal);
+        }
     }
 
     fn switch_row(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, switch: &SwitchView, actions: &mut Vec<PanelAction>) {
