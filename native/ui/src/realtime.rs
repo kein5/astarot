@@ -1611,12 +1611,9 @@ fn handle_backend_line(
                     {
                         snap.send_to_chatbox = en;
                     }
-                    if let Some(en) = obj
-                        .get("/get/data/translation")
-                        .and_then(Value::as_bool)
-                    {
-                        snap.translation_enabled = en;
-                    }
+                    // Whether translation is on is not among the start-up's reads: it is read
+                    // from the settings when the controller attaches, and the core says each
+                    // change after that.
                     if guard.caption_overlay_request_seq == 0
                         && let Some(en) = obj
                             .get("/get/data/overlay_desktop")
@@ -1941,7 +1938,6 @@ fn handle_backend_line(
                 }
             }
             "/get/data/voice_status"
-            | "/run/voice_status"
             | "/run/enable_tts"
             | "/run/disable_tts"
             | "/run/stop_voice" => {
@@ -1958,6 +1954,13 @@ fn handle_backend_line(
                     guard.snapshot.translation_enabled = val;
                 } else if status >= 400 {
                     guard.snapshot.last_error = Some(extract_error_text(status, result));
+                }
+            }
+            // The core turned translation off by itself (the GPU ran out of memory): it says so
+            // with the value in the refusal's `data`. The words are the notice's to say.
+            "/run/enable_translation" => {
+                if let Some(val) = result.as_bool().or_else(|| result.get("data").and_then(Value::as_bool)) {
+                    guard.snapshot.translation_enabled = val;
                 }
             }
             "/set/enable/send_message_to_vrc" | "/set/disable/send_message_to_vrc" => {
@@ -2037,11 +2040,19 @@ fn handle_backend_line(
             }
             "/run/error_device"
             | "/run/message_output_error"
-            | "/run/error_translation_mic_vram_overflow"
-            | "/run/realtime_asr_error" => {
+            | "/run/error_translation_mic_vram_overflow" => {
                 let err_text = extract_error_text(status, result);
                 guard.snapshot.last_error = Some(err_text);
                 if endpoint != "/run/message_output_error" {
+                    guard.snapshot.phase = RealtimePhase::Error;
+                }
+            }
+            // Speech recognition failed and the core stopped its source. The line is told, not
+            // refused (its status is 200), and names the source: only the microphone's failure
+            // is this controller's phase; the listening side's is said and nothing more.
+            "/run/transcription_recognition_error" => {
+                guard.snapshot.last_error = Some(extract_error_text(status, result));
+                if result.get("source").and_then(Value::as_str) != Some("speaker") {
                     guard.snapshot.phase = RealtimePhase::Error;
                 }
             }
@@ -2467,6 +2478,94 @@ mod tests {
             assert_eq!(guard.snapshot.utterance_count, 0);
             assert!(shows.lock().unwrap().is_empty());
         }
+    }
+
+    /// Hears one line the core sent by itself.
+    fn hear(state: &Arc<Mutex<SharedState>>, overlay: &CaptionOverlaySlot, shutting_down: &AtomicBool, line: Value) {
+        handle_backend_line(&line.to_string(), state, overlay, shutting_down, &OnceLock::new());
+    }
+
+    #[test]
+    fn translation_the_core_turned_off_by_itself_shows_off() {
+        let (state, overlay, shutting_down) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+        assert!(state.lock().unwrap().snapshot.translation_enabled);
+
+        // As the core says it when the GPU ran out of memory: a refusal with the value in `data`.
+        hear(
+            &state,
+            &overlay,
+            &shutting_down,
+            json!({
+                "status": 400,
+                "endpoint": "/run/enable_translation",
+                "result": { "error_code": "TRANSLATION_DISABLED_VRAM", "message": "", "data": false, "details": {} }
+            }),
+        );
+
+        let guard = state.lock().unwrap();
+        assert!(!guard.snapshot.translation_enabled);
+        // The words are the notice's: the voice route is not put into an error by it.
+        assert_eq!(guard.snapshot.phase, RealtimePhase::Listening);
+        assert_eq!(guard.snapshot.last_error, None);
+    }
+
+    #[test]
+    fn a_failure_of_speech_recognition_is_said_and_only_the_microphones_is_the_routes_error() {
+        let failure = |source: &str| {
+            json!({
+                "status": 200,
+                "endpoint": "/run/transcription_recognition_error",
+                "result": {
+                    "text": "",
+                    "language": null,
+                    "recognition_error": true,
+                    "error_code": "TRANSCRIPTION_DEVICE_LOST",
+                    "stage": "capture",
+                    "source": source,
+                    "message": "The device went away.",
+                    "recoverable": false
+                }
+            })
+        };
+
+        let (state, overlay, shutting_down) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+        hear(&state, &overlay, &shutting_down, failure("speaker"));
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.snapshot.last_error.as_deref(), Some("TRANSCRIPTION_DEVICE_LOST: The device went away."));
+            assert_eq!(guard.snapshot.phase, RealtimePhase::Listening, "the listening side is not the microphone's route");
+        }
+
+        hear(&state, &overlay, &shutting_down, failure("mic"));
+        assert_eq!(state.lock().unwrap().snapshot.phase, RealtimePhase::Error);
+    }
+
+    #[test]
+    fn names_the_core_never_sends_change_nothing() {
+        let (state, overlay, shutting_down) = test_state(false, Arc::new(Mutex::new(Vec::new())));
+        let before = state.lock().unwrap().snapshot.clone();
+
+        for endpoint in ["/run/voice_status", "/run/realtime_asr_error"] {
+            hear(
+                &state,
+                &overlay,
+                &shutting_down,
+                json!({ "status": 400, "endpoint": endpoint, "result": { "error_code": "X", "tts_enabled": true } }),
+            );
+        }
+        // The start-up's reads carry no `/get/data/translation`: one that came would not be read.
+        hear(
+            &state,
+            &overlay,
+            &shutting_down,
+            json!({ "status": 200, "endpoint": "/run/initialization_complete", "result": { "/get/data/translation": false } }),
+        );
+
+        let after = state.lock().unwrap().snapshot.clone();
+        assert_eq!(after.translation_enabled, before.translation_enabled);
+        assert_eq!(after.tts_enabled, before.tts_enabled);
+        assert_eq!(after.phase, before.phase);
+        assert_eq!(after.last_error, before.last_error);
     }
 
     #[test]
