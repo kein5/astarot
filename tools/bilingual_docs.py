@@ -37,10 +37,12 @@ section 3):
 - for a file read by agents only, a Japanese version that came back (an H1 ending in
   "（日本語版）") and a heading in Japanese; for the skill written in Japanese, a title that still
   ends in "（日本語版）" and a body with no Japanese in it;
-- for a skill, a description in its front matter that is missing, holds Japanese (the skill
-  written in Japanese included), goes over the 1,024 characters of the Agent Skills format,
-  opens with a quote that does not close where the value ends or, when it is not quoted, holds
-  ": " or " #" (YAML would read them as syntax).
+- for a skill, a description in its front matter that is missing or empty, holds Japanese (the
+  skill written in Japanese included), goes over the 1,024 characters of the Agent Skills
+  format, opens with a quote that does not close where the value ends or, when it is not quoted,
+  holds ": " or " #" or starts with one of YAML's indicators such as "[" (YAML would read them as
+  syntax). The value is read whole, over the lines it runs over. The front matter is not parsed
+  as YAML, so its other mistakes pass.
 
 What it cannot check: whether the two versions say the same thing. A machine cannot judge that
 two sentences in different languages mean the same, so the check stops at the structure. The
@@ -123,6 +125,8 @@ JAPANESE_ONLY_SECTIONS: dict[str, tuple[str, ...]] = {}
 
 # The Agent Skills format's limit for a skill's description.
 DESCRIPTION_LIMIT = 1024
+# The characters that cannot start a YAML scalar written without quotes.
+PLAIN_SCALAR_INDICATORS = frozenset("[]{},#&*!|>%@`")
 
 SCOPE_DIRS = ("docs", "skills")
 SKIPPED_DIRS = {".git", "node_modules", "target", "dist", "build", ".venv"}
@@ -276,18 +280,25 @@ def quoted_scalar(first: str, following: list[str]) -> tuple[str, bool]:
     return " ".join(parts), False
 
 
+def continuation(following: list[str]) -> list[str]:
+    """The lines a plain or block YAML scalar runs over after its first: the indented lines, and the
+    blank lines between them, which hold nothing."""
+    lines = takewhile(lambda line: not line.strip() or line.startswith((" ", "\t")), following)
+    return [line.strip() for line in lines if line.strip()]
+
+
 def check_skill_description(path: str, lines: list[str], end: int, errors: list[str]) -> None:
     """A skill's description is in English, whatever language its body is in, and stays within the
-    format's limit."""
+    format's limit. The value is read whole, over all the lines it runs over. The front matter is not
+    parsed as YAML: only the mistakes below are caught."""
     body = lines[1:max(end - 1, 1)]
     for index, line in enumerate(body):
         match = re.match(r"description:\s*(.*)$", line)
         if not match:
             continue
         text = match.group(1).strip()
-        if text in (">", ">-", "|", "|-"):  # a block scalar: the indented lines that follow
-            text = " ".join(next_line.strip() for next_line in
-                            takewhile(lambda next_line: next_line.startswith((" ", "\t")), body[index + 1:]))
+        if re.fullmatch(r"[>|][0-9+-]{0,2}", text):  # a block scalar: the indented lines that follow
+            text = " ".join(continuation(body[index + 1:]))
         elif text[:1] in ("'", '"'):
             # One that never closes, or closes before the value ends, breaks the front matter, and the
             # skill does not load.
@@ -296,12 +307,22 @@ def check_skill_description(path: str, lines: list[str], end: int, errors: list[
             if not closed:
                 errors.append(f"{path}:{index + 2}: the description opens with {quote} and that quote does not "
                               f"close at the end of the value, so YAML rejects the front matter")
-        elif ": " in text or " #" in text:
-            # In a plain YAML scalar ": " starts a mapping and " #" a comment, so a strict parser
-            # stops there or rejects the front matter.
-            errors.append(f"{path}:{index + 2}: the description holds ': ' or ' #', which YAML reads as "
-                          f"syntax; reword it or quote the whole value")
+        else:
+            # A plain scalar runs over the indented lines that follow it too, and YAML folds them into
+            # one line. In it ": " starts a mapping and " #" a comment, so a strict parser stops there
+            # or rejects the front matter.
+            text = " ".join([text, *continuation(body[index + 1:])]).strip()
+            if ": " in text or " #" in text:
+                errors.append(f"{path}:{index + 2}: the description holds ': ' or ' #', which YAML reads as "
+                              f"syntax; reword it or quote the whole value")
+            # Nor can a plain scalar start with one of YAML's indicators: "[" opens a list, "`" is
+            # reserved, "- " an entry of a list, and so on.
+            if text[:1] in PLAIN_SCALAR_INDICATORS or re.match(r"[-?:](\s|$)", text):
+                errors.append(f"{path}:{index + 2}: the description starts with {text[0]!r}, which YAML reads as "
+                              f"syntax; reword it or quote the whole value")
         text = text.strip("'\"")
+        if not text:
+            errors.append(f"{path}:{index + 2}: the description is empty")
         if len(text) > DESCRIPTION_LIMIT:
             errors.append(f"{path}:{index + 2}: the description has {len(text)} characters; the limit is "
                           f"{DESCRIPTION_LIMIT}")
