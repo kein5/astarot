@@ -27,8 +27,8 @@ Every change goes into main through a pull request. Do not commit or push direct
 
 - Run the light checks (`python tools/dev.py check`) and the scopes for the areas you changed. Choose the scopes by the table in "Entry points for development and verification" in `AGENTS.md`.
 - When you change behavior, add or fix tests.
-- When you write or revise a document, pass the prose check that the light checks include (`tools/writing_gate/check.mjs`). Check the pull request description too before you open the pull request, with `node tools/writing_gate/check.mjs --file <description-file>`. Check the rules that a pattern cannot catch against the final checks section of the guidelines in `docs/writing/`, and write in "Verification" in the description that you ran these checks and what they showed.
-- When you change the UI logic (`src-ui/logics`, `src-ui/views`, `packages/segal/src`) or the `src/` of a Rust crate, running mutation testing with `mise run mutation:changed` is recommended (it is not required). In "Verification" in the pull request description, write the counts of Survived and NoCoverage and whether you read them one by one. If you did not run it, write why. The authoritative rule is "When to run mutation testing" in `docs/development.md`.
+- When you write or revise a document, pass the prose check that the light checks include (`tools/writing_gate/check.mjs`). Check the rules that a pattern cannot catch against the final checks section of the guidelines in `docs/writing/`, and write in "Verification" in the description that you ran these checks and what they showed. Checking the pull request description itself, with `node tools/writing_gate/check.mjs --file <description-file>`, is recommended. It is not required, and its result does not have to go into the description (decision of 2026-12-09).
+- When you change the UI logic (`src-ui/logics`, `src-ui/views`, `packages/segal/src`) or the `src/` of a Rust crate, running mutation testing with `mise run mutation:changed` is recommended (it is not required). In "Verification" in the pull request description, write the counts of Survived and NoCoverage and whether you read them one by one. If you did not run it, you do not have to say why (decision of 2026-12-09). The authoritative rule is "When to run mutation testing" in `docs/development.md`.
 - Commit in steps. Put only what you changed for one reason into one commit.
 - Write commit messages in English, in the Conventional Commits form. The rules for the type, the scope and the footers are in "Commit messages" in `CONTRIBUTING.md`. Before you commit, check the message with `cog verify "<message>"`, and pass `python tools/dev.py check --scope commits --base origin/main` over all the commits together.
 - CI stops `fixup!`, `squash!` and `amend!` commits, so fold them in before you open the pull request.
@@ -71,7 +71,7 @@ Before you post or update, search the text for people's names and local paths.
    |---|---|
    | `## Summary / 概要` | First the key points in English, in a few sentences: what changed and why, whether a code owner review is needed (4 below), and each item of "Decisions needed" in one line with its number, or that there are none. Then, in Japanese, what changed and why. Link issues with `Refs #NNN` or `Fixes #NNN` |
    | `## Decisions needed / 判断が要ること` | The points a maintainer decides, numbered, in the form given in 5. If there are none, omit the section or write 「なし」 |
-   | `## Verification / 確認したこと` | The checks you ran and their results, and the checks you did not run and why. Separate passed, failed, skipped, not run and missing environment. CI passing does not count as a check on a real PC |
+   | `## Verification / 確認したこと` | The checks you ran and their results, and the checks you did not run and why. Mutation testing that you did not run needs no reason (section 2). Separate passed, failed, skipped, not run and missing environment. CI passing does not count as a check on a real PC |
    | `## Unrelated check failures / 変更と無関係なチェックの失敗` | The checks that are not required and that you leave failing when you merge, each with the evidence that its failure is unrelated to this pull request, as given in 6. Until then, or if there are none, write 「なし」 |
    | `## Platforms / 対応環境` | For a change that depends on the OS. Otherwise 「影響なし」 |
    | `## Checklist / チェックリスト` | The template's items |
@@ -227,8 +227,8 @@ git worktree list
 
 - 軽量チェック（`python tools/dev.py check`）と、変えた領域のスコープを実行します。スコープの選び方は`AGENTS.md`の「開発と検証の入口」の表に従います。
 - 振る舞いを変えたら、試験を足すか直します。
-- 文書を書いたり直したりしたら、軽量チェックに含まれる文章の検査（`tools/writing_gate/check.mjs`）を通します。PRの本文も、出す前に `node tools/writing_gate/check.mjs --file <本文のファイル>` で確かめます。形で確かめられない決まりは、`docs/writing/` のガイドラインの最後の確認の節で確かめ、本文の「確認したこと」に、通したことと結果を書きます。
-- 画面のロジック（`src-ui/logics`、`src-ui/views`、`packages/segal/src`）かRustのクレートの`src/`を変えたら、`mise run mutation:changed`でミューテーションテストを回すことを勧めます（必須ではありません）。PRの本文の「確認したこと」に、SurvivedとNoCoverageの件数と、それを1件ずつ読んだかどうかを書きます。回さなかったときは、その理由を書きます。決まりの正本は`docs/development.md`の「ミューテーションテストを回す場面」です。
+- 文書を書いたり直したりしたら、軽量チェックに含まれる文章の検査（`tools/writing_gate/check.mjs`）を通します。形で確かめられない決まりは、`docs/writing/` のガイドラインの最後の確認の節で確かめ、本文の「確認したこと」に、通したことと結果を書きます。PRの本文そのものを `node tools/writing_gate/check.mjs --file <本文のファイル>` で確かめることは、勧めます。必須ではなく、その結果を本文に書く必要もありません（2026-12-09の決定）。
+- 画面のロジック（`src-ui/logics`、`src-ui/views`、`packages/segal/src`）かRustのクレートの`src/`を変えたら、`mise run mutation:changed`でミューテーションテストを回すことを勧めます（必須ではありません）。PRの本文の「確認したこと」に、SurvivedとNoCoverageの件数と、それを1件ずつ読んだかどうかを書きます。回さなかったときは、その理由を書かなくてかまいません（2026-12-09の決定）。決まりの正本は`docs/development.md`の「ミューテーションテストを回す場面」です。
 - 段階ごとにコミットします。1つのコミットには1つの理由で変えたものだけを入れます。
 - コミットメッセージはConventional Commitsで、英語で書きます。種別、スコープ、フッターの決まりは`CONTRIBUTING.md`の「Commit messages」にあります。コミットする前に`cog verify "<メッセージ>"`で確かめ、まとめて`python tools/dev.py check --scope commits --base origin/main`を通します。
 - `fixup!`、`squash!`、`amend!`のコミットはCIが止めるので、PRを出す前にまとめます。
@@ -271,7 +271,7 @@ PR、Issue、コミット、リリースノート、文書は公開物です。�
    |---|---|
    | `## Summary / 概要` | 最初に英語の要点を数文で書く。何をなぜ変えたかと、コードオーナーのレビューが要るか（下の4）を書き、「判断が要ること」の各項目を番号付きで1行ずつ添える。項目がなければ、ないと書く。続けて日本語で、何をなぜ変えたかを書く。Issueは`Refs #NNN`か`Fixes #NNN`でつなぐ |
    | `## Decisions needed / 判断が要ること` | 5の形で、保守担当者が決める点を番号付きで並べる。なければ省略するか「なし」 |
-   | `## Verification / 確認したこと` | 実行した検証と結果、実行しなかった検証と理由。成功、失敗、スキップ、未実行、環境不足を分ける。CIの成功は実機での確認に数えない |
+   | `## Verification / 確認したこと` | 実行した検証と結果、実行しなかった検証と理由。回さなかったミューテーションテストには、理由が要らない（2）。成功、失敗、スキップ、未実行、環境不足を分ける。CIの成功は実機での確認に数えない |
    | `## Unrelated check failures / 変更と無関係なチェックの失敗` | 必須でないチェックを失敗したままマージするときに、そのチェックと、失敗がこのPRと無関係だと言える根拠を6の形で書く。マージするまでと、該当するチェックがないときは「なし」 |
    | `## Platforms / 対応環境` | OSに依存する変更のとき。なければ「影響なし」 |
    | `## Checklist / チェックリスト` | テンプレートの項目 |

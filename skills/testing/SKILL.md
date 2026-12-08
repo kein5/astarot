@@ -74,7 +74,7 @@ Mutation testing puts small changes into the source and checks whether any test 
   mise run mutation:changed -- --dry-run                # only show what would run
   ```
 
-- If you run it, write the numbers of Survived and NoCoverage mutants, and whether you read each one, in the "Verification" section of the pull request description. If you do not run it, write why (the pull-request skill).
+- If you run it, write the numbers of Survived and NoCoverage mutants, and whether you read each one, in the "Verification" section of the pull request description (the pull-request skill). If you do not run it, you do not have to say why.
 - For each mutant that is left, read the code and decide whether a test is missing or the mutant is equivalent, that is, no input changes the result. If it is equivalent on the UI side, record it with a reason using `npx mutator accept <key> --reason "<reason>"`, and commit `mutator.accepted.json`.
 
 **At milestones (before a stable release)**
@@ -165,7 +165,7 @@ Mutation testing puts small changes into the source and checks whether any test 
   mise run mutation:changed -- --dry-run                # 何が流れるかだけを見る
   ```
 
-- 回したら、PRの本文の「確認したこと」に、SurvivedとNoCoverageの数と、1つずつ読んだかを書きます。回さなかったら、その理由を書きます（pull-requestスキル）。
+- 回したら、PRの本文の「確認したこと」に、SurvivedとNoCoverageの数と、1つずつ読んだかを書きます（pull-requestスキル）。回さなかったら、その理由は書かなくてかまいません。
 - 残った変異は1つずつコードを読み、試験が足りないのか、どの入力でも結果が変わらない等価な変異なのかを決めます。画面の側で等価なら、理由を付けて`npx mutator accept <key> --reason "<理由>"`で記録し、`mutator.accepted.json`をコミットします。
 
 **節目（正式版の前）に**
