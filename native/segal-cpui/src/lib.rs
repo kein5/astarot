@@ -27,7 +27,7 @@ pub mod tokens;
 pub mod widgets;
 
 pub use components::{
-    NARROW_BREAKPOINT, ReadoutTone, restart_offer, section_header, setting_group, setting_row,
+    NARROW_BREAKPOINT, ReadoutTone, focus_tooltip, restart_offer, section_header, setting_group, setting_row,
     setting_row_label_width, setting_row_with_focus, status_readout,
 };
 pub use fonts::{
@@ -46,6 +46,6 @@ pub use tokens::{
 };
 pub use widgets::{
     ConfirmDialog, SIDEBAR_COMPACT_WIDTH_BASE, SIDEBAR_WIDTH_BASE, SidebarEntry, ToastPlacement, ToastTone, combobox,
-    confirm_dialog, dialog, focus_when_shown, fold, place_toasts, progress, sidebar, sidebar_action,
+    confirm_dialog, dialog, focus_when_shown, fold, group, place_toasts, progress, sidebar, sidebar_action,
     sidebar_compact_width, sidebar_entry, sidebar_group, sidebar_group_rule, sidebar_item, sidebar_width, tab_panel, tabs, toast,
 };

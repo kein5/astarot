@@ -23,12 +23,12 @@ use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::Services;
 use astarot_core::errors::UiErrorCode;
-use astarot_core::ui_snapshot::Changed;
+use astarot_core::ui_snapshot::{Changed, UiChange};
 use astarot_overlay::OverlayError;
 use astarot_platform::Platform;
 use astarot_ui::core_link::{CoreError, CoreLink, Hooks, RequestSlot, Watch, endpoint};
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
-use astarot_ui::{RealtimePhase, SettingsApp};
+use astarot_ui::{RealtimeController, RealtimePhase, SettingsApp};
 use cpui::{App, Context, Key, Offscreen, Ui, Waker, Window};
 use segal_cpui::{FontConfig, SegalTheme};
 use serde_json::{Value, json};
@@ -848,18 +848,24 @@ fn the_voice_pipeline_and_the_screens_share_one_link() {
     let link = Arc::clone(app.core_link().expect("the controller's link is attached with it"));
     assert!(Arc::ptr_eq(&link, realtime.link()));
     // A screen with a controller keeps the controller's link: its end stops that one. Another
-    // link is not taken in its place, though the screen shows that link's settings.
+    // link is not taken in its place.
     let other = Run::start(json!({}));
+    let app = app.with_core_link(Arc::clone(&other.link));
+    assert!(app.core_link().is_some_and(|attached| Arc::ptr_eq(attached, realtime.link())));
+    // A screen that shows the other core's settings does not take the controller: its core is
+    // the one that holds them, and that core's link is attached.
     let mixed = SettingsApp::new(
         Arc::clone(other.link.backend().core().config()),
         Platform::noop("0.8.0-cpui-test", true),
         FontConfig::default(),
     )
     .with_realtime(Arc::clone(&realtime))
-    .with_core_link(Arc::clone(&other.link))
     .with_close_config_on_exit(false)
     .with_bench_disabled();
-    assert!(mixed.core_link().is_some_and(|attached| Arc::ptr_eq(attached, realtime.link())));
+    assert!(mixed.realtime().is_none(), "the controller is refused");
+    assert!(mixed.core_link().is_none(), "and its link with it");
+    let mixed = mixed.with_core_link(Arc::clone(&other.link));
+    assert!(mixed.core_link().is_some_and(|attached| Arc::ptr_eq(attached, &other.link)));
     drop(mixed);
     assert!(other.link.shutdown(TIMEOUT));
     assert!(realtime.wait_ready(Duration::from_secs(60)));
@@ -891,6 +897,80 @@ fn the_voice_pipeline_and_the_screens_share_one_link() {
     eventually("the link hears the end", || link.exit_code().is_some(), String::new);
     assert!(link.take_reply(pending).is_some());
     assert_eq!(realtime.snapshot().backend_exit_code, link.exit_code());
+}
+
+#[test]
+fn a_controller_whose_core_holds_other_settings_than_the_screen_is_not_attached() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    save(dir.path(), json!({ "UI_SCALING": 100 }));
+    let realtime = start_realtime_controller(
+        environment(dir.path()),
+        true,
+        Some(services()),
+        Err(OverlayError::Unsupported("headless test")),
+    );
+    assert!(realtime.wait_ready(Duration::from_secs(60)));
+    // A second `Config` on the file the controller's core saves. Each writes every setting it
+    // holds, so whichever saves last would take the other's changes back.
+    let screen = astarot_app::open_config(environment(dir.path()), true);
+    assert!(!Arc::ptr_eq(&screen, &realtime.config()));
+    let mut app = SettingsApp::new(Arc::clone(&screen), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_bench_disabled();
+    assert!(app.realtime().is_none(), "the controller is refused");
+    assert!(app.core_link().is_none(), "and its link with it");
+    screen.set("UI_SCALING", json!(140)).expect("a size the settings allow");
+    assert!(app.close_requested(Window::MAIN), "no tray: closing quits");
+    // The screen saved what it edited, and no save of the controller's core came after it.
+    assert_eq!(saved(dir.path())["UI_SCALING"], json!(140));
+    assert_eq!(realtime.link().exit_code(), None, "the screen does not stop a core it is not attached to");
+    realtime.shutdown();
+}
+
+#[test]
+fn a_setting_changed_while_the_core_ends_is_saved_when_the_screen_closes() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    save(dir.path(), json!({ "UI_SCALING": 100 }));
+    let mut options = Options::new(environment(dir.path()));
+    options.watchdog = None;
+    options.services = services();
+    // Holds the run's end where the core has closed the settings and the link has not heard of
+    // the end yet: the core says "not ready" between the two.
+    let gate = Arc::new(Gate::default());
+    let passed = Arc::clone(&gate);
+    let ending = Arc::new(AtomicUsize::new(0));
+    let reached = Arc::clone(&ending);
+    options.ui_observer = Some(Arc::new(move |change: &UiChange| {
+        if change.line.is_none() && !change.slices.status.ready {
+            reached.fetch_add(1, Ordering::SeqCst);
+            passed.pass("the end");
+        }
+    }));
+    let realtime = RealtimeController::start(options, Err(OverlayError::Unsupported("headless test")));
+    assert!(realtime.wait_ready(Duration::from_secs(60)));
+    let link = Arc::clone(realtime.link());
+    eventually("the link hears that the core is ready", || link.is_ready(), String::new);
+    let config = realtime.config();
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_bench_disabled();
+    assert!(app.realtime().is_some());
+
+    // The core ends by itself, and is held before it tells of its end.
+    let before = ending.load(Ordering::SeqCst);
+    gate.hold("the end");
+    realtime.backend().close_input();
+    eventually("the core closes the settings", || ending.load(Ordering::SeqCst) > before, String::new);
+    assert_eq!(link.exit_code(), None, "the link has not heard the end");
+    // The settings still take the change, but no save of it is to come.
+    config.set("UI_SCALING", json!(140)).expect("a size the settings allow");
+    assert_eq!(saved(dir.path())["UI_SCALING"], json!(100));
+    // The screen's stop finds a core that has stopped already and saves nothing; the screen does.
+    assert!(app.close_requested(Window::MAIN), "no tray: closing quits");
+    assert_eq!(saved(dir.path())["UI_SCALING"], json!(140));
+
+    gate.release();
+    eventually("the link hears the end", || link.exit_code().is_some(), String::new);
 }
 
 // ------------------------------------------------------------------------- the settings frame

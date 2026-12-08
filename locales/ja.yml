@@ -4222,10 +4222,6 @@ talk_ai:
 # CPUIのアプリの画面（native/ui、native/ui-vr）の文言。TauriのUIにはない画面のもの。
 # TauriのUIにもある文言は、そちらのキー（studio.minimize など）を使う。
 cpui:
-    # トレイのメニューのうち、まだ出していない音声の 2 項目（native/app/src/tray.rs）。
-    tray:
-        stop_speech: "読み上げを止める"
-        mute: "ミュートする"
     # 設定画面（native/ui/src/settings.rs）。
     settings:
         heading: "設定"

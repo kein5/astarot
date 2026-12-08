@@ -63,6 +63,7 @@ pub fn menu_id(action: TrayAction) -> i32 {
         TrayAction::OpenMainWindow => 3,
         TrayAction::OpenSettings => 4,
         TrayAction::Quit => 5,
+        TrayAction::OpenControlPanel => 6,
     }
 }
 
@@ -575,6 +576,7 @@ mod tests {
         TrayLabels {
             open_main: "Open ASTAROT".into(),
             open_settings: "Open settings".into(),
+            open_panel: "Open the ASTAROT control panel".into(),
             stop_speech: "Stop speech".into(),
             mute: "Mute".into(),
             quit: "Quit".into(),
@@ -605,7 +607,7 @@ mod tests {
     fn a_menu_id_picks_its_own_action_and_never_the_menu_a_separator_or_a_greyed_line() {
         let voice = TrayVoice { can_stop_speech: false, can_toggle_mute: true, muted: false };
         let menu = tray_menu(&labels(), Some(voice));
-        assert_eq!(menu_ids(&menu), [1, 2, 100, 3, 4, 101, 5]);
+        assert_eq!(menu_ids(&menu), [1, 2, 100, 3, 4, 101, 6, 102, 5]);
         assert_eq!(action_for_menu_id(&menu, 0), None, "0 is the menu itself");
         assert_eq!(action_for_menu_id(&menu, -1), None);
         assert_eq!(action_for_menu_id(&menu, 1), None, "stop speech is greyed out");
@@ -613,14 +615,15 @@ mod tests {
         assert_eq!(action_for_menu_id(&menu, 100), None, "a separator");
         assert_eq!(action_for_menu_id(&menu, 3), Some(TrayAction::OpenMainWindow));
         assert_eq!(action_for_menu_id(&menu, 5), Some(TrayAction::Quit));
-        assert_eq!(action_for_menu_id(&menu, 6), None, "no such line");
+        assert_eq!(action_for_menu_id(&menu, 6), Some(TrayAction::OpenControlPanel));
+        assert_eq!(action_for_menu_id(&menu, 7), None, "no such line");
     }
 
     #[test]
     fn an_id_keeps_its_action_when_the_menu_changes_under_a_desktop_that_shows_the_old_one() {
         let with_voice = tray_menu(&labels(), Some(TrayVoice { can_stop_speech: true, can_toggle_mute: true, muted: false }));
         let plain = tray_menu(&labels(), None);
-        assert_eq!(menu_ids(&plain), [3, 4, 100, 5]);
+        assert_eq!(menu_ids(&plain), [3, 4, 100, 6, 101, 5]);
         // The line the user saw as "Open ASTAROT" is the same id in both menus, and never Quit.
         let open = menu_id(TrayAction::OpenMainWindow);
         assert_eq!(action_for_menu_id(&with_voice, open), Some(TrayAction::OpenMainWindow));
@@ -631,6 +634,7 @@ mod tests {
         let ids: std::collections::HashSet<i32> = [
             TrayAction::OpenMainWindow,
             TrayAction::OpenSettings,
+            TrayAction::OpenControlPanel,
             TrayAction::StopSpeech,
             TrayAction::ToggleMute,
             TrayAction::Quit,
@@ -638,7 +642,7 @@ mod tests {
         .into_iter()
         .map(menu_id)
         .collect();
-        assert_eq!(ids.len(), 5);
+        assert_eq!(ids.len(), 6);
     }
 
     #[test]

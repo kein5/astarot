@@ -1,0 +1,304 @@
+//! Stop speech and Mute against a running core: the presses of the control panel, the tray menu
+//! and the hotkeys reach the core's voice, and the tray menu is told what its two items can do.
+//!
+//! The core runs in-process with stand-ins: no audio device is listed, no SteamVR runs, the API
+//! keys stay in memory and the providers are not on any network. What the panel draws from a
+//! state is covered in `native/ui/tests/control_panel.rs`.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use astarot_audio_routing::graph::OutputOption;
+use astarot_audio_routing::identity::Device;
+use astarot_audio_routing::manager::{DeviceBackend, Topology, Watch as DeviceWatch};
+use astarot_audio_routing::platform::AudioPlatform;
+use astarot_audio_routing::report::Reporter;
+use astarot_audio_routing::snapshot::{DefaultMic, RawLists};
+use astarot_audio_routing::tracker::{Flow, MeterFactory, MeterSource};
+use astarot_audio_routing::virtual_mic::CableDevices;
+use astarot_core::Options;
+use astarot_core::config::secrets::MemoryStore;
+use astarot_core::config::{Environment, Platform as CorePlatform};
+use astarot_core::controller::Services;
+use astarot_platform::{AppCommand, HotkeyId, Platform, TrayService, TrayState, TrayVoice};
+use astarot_ui::core_link::{CoreLink, Hooks, endpoint};
+use astarot_ui::settings::CommandEffect;
+use astarot_ui::{SettingsApp, StopPhase, VoiceControls};
+use segal_cpui::FontConfig;
+use serde_json::{Value, json};
+
+/// How long a wait may take on a busy machine before the test says what it saw.
+const TIMEOUT: Duration = Duration::from_secs(20);
+
+// ------------------------------------------------------------------------- stand-ins
+
+struct NoMeters;
+impl MeterFactory for NoMeters {
+    fn available(&self) -> bool {
+        false
+    }
+    fn open(&self, _: Flow) -> Option<Box<dyn MeterSource>> {
+        None
+    }
+}
+
+struct NoWatch;
+impl DeviceWatch for NoWatch {}
+
+/// A PC with no audio device.
+#[derive(Clone)]
+struct NoAudio;
+
+impl DeviceBackend for NoAudio {
+    fn enumerate(&self) -> RawLists {
+        RawLists {
+            default_mic_device: DefaultMic::none(),
+            default_speaker_device: Device::no_device(),
+            mic_devices: Vec::new(),
+            speaker_devices: Vec::new(),
+        }
+    }
+    fn endpoint_ids(&self) -> std::collections::HashMap<String, Vec<String>> {
+        std::collections::HashMap::new()
+    }
+    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn DeviceWatch>> {
+        Some(Box::new(NoWatch))
+    }
+    fn meters(&self) -> Arc<dyn MeterFactory> {
+        Arc::new(NoMeters)
+    }
+}
+
+impl AudioPlatform for NoAudio {
+    fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
+        Arc::new(self.clone())
+    }
+    fn outputs(&self, _: &[String]) -> astarot_audio_routing::Result<Vec<OutputOption>> {
+        Ok(Vec::new())
+    }
+    fn cables(&self) -> Option<Arc<dyn CableDevices>> {
+        None
+    }
+}
+
+fn services() -> Services {
+    let mut services = Services {
+        secret_store: Arc::new(|_| MemoryStore::new()),
+        audio: Arc::new(NoAudio),
+        ..Services::default()
+    };
+    services.translation.transport = astarot_translation::http::loopback_only();
+    services.transcription.transport = astarot_translation::http::loopback_only();
+    services.translation.endpoints = astarot_translation::providers::Endpoints::all_at("http://provider.invalid");
+    services.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at("http://provider.invalid");
+    services.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
+    services.ops.telemetry_forced_off = Arc::new(|| true);
+    services
+}
+
+/// A core started through a link, with its settings in a folder of its own.
+struct Run {
+    link: Arc<CoreLink>,
+    _dir: tempfile::TempDir,
+}
+
+impl Run {
+    fn start() -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let settings = json!({ "OSC_QUERY": false, "SELECTED_TRANSCRIPTION_ENGINE": null, "CHECK_SOFTWARE_UPDATES": false });
+        std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
+        let mut options = Options::new(Environment {
+            version: "0.8.0-cpui-test".to_string(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().to_path_buf(),
+            data_dir: dir.path().to_path_buf(),
+            platform: CorePlatform::Windows,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: None,
+        });
+        options.watchdog = None;
+        options.services = services();
+        let link = CoreLink::start(options, Hooks::default());
+        Self { link, _dir: dir }
+    }
+
+    fn ready(&self) {
+        assert!(self.link.backend().wait_ready(Duration::from_secs(60)), "the core did not finish its start-up");
+        eventually("the link hears that the core is ready", || self.link.is_ready());
+        assert!(self.link.backend().dispatcher().wait_idle(TIMEOUT));
+    }
+
+    /// The answer to a read of `name`, waited for.
+    fn read(&self, name: &str) -> Value {
+        let id = self.link.request(&endpoint::get_data(name), None);
+        let mut reply = None;
+        eventually("the read is answered", || {
+            reply = self.link.take_reply(id);
+            reply.is_some()
+        });
+        reply.expect("answered").outcome.expect("a read is not refused")
+    }
+}
+
+fn eventually(what: &str, mut condition: impl FnMut() -> bool) {
+    let deadline = Instant::now() + TIMEOUT;
+    while !condition() {
+        assert!(Instant::now() < deadline, "{what} did not happen within {TIMEOUT:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Polls the controls as frames do until `condition` holds.
+fn poll_until(what: &str, voice: &mut VoiceControls, link: &CoreLink, mut condition: impl FnMut(&VoiceControls) -> bool) {
+    eventually(what, || {
+        voice.poll(link, Instant::now());
+        condition(voice)
+    });
+}
+
+/// A tray that keeps what its menu was told of the voice.
+#[derive(Default)]
+struct RecordingTray {
+    told: Mutex<Vec<Option<TrayVoice>>>,
+}
+
+impl TrayService for RecordingTray {
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn set_state(&self, _: TrayState) {}
+    fn set_tooltip(&self, _: &str) {}
+    fn set_visible(&self, _: bool) {}
+    fn set_voice(&self, voice: Option<TrayVoice>) {
+        self.told.lock().unwrap().push(voice);
+    }
+}
+
+impl RecordingTray {
+    fn last(&self) -> Option<TrayVoice> {
+        self.told.lock().unwrap().last().copied().flatten()
+    }
+}
+
+// ------------------------------------------------------------------------- the controls
+
+#[test]
+fn nothing_is_asked_of_a_core_that_is_not_ready() {
+    let run = Run::start();
+    run.ready();
+    // A core that has ended is not ready, and stays so: the same refusal as before the
+    // start-up ends, without a race against the start-up.
+    assert!(run.link.shutdown(TIMEOUT));
+    assert!(!run.link.is_ready());
+    let mut voice = VoiceControls::new();
+    assert!(!voice.press_stop(&run.link, Instant::now()));
+    assert!(!voice.press_stop_unseen(&run.link, Instant::now()));
+    assert!(!voice.toggle_mute(&run.link));
+    assert_eq!(voice.state().stop_phase(), StopPhase::Idle);
+    assert_eq!(voice.state().refusal(), None);
+}
+
+#[test]
+fn mute_and_unmute_go_through_the_core_and_leave_the_switches_alone() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut voice = VoiceControls::new();
+    poll_until("the route's mute is reported", &mut voice, link, |voice| voice.state().mute_known());
+    assert!(!voice.state().muted(), "nothing is muted at the start");
+    let speech_before = run.read("voice_status");
+
+    assert!(voice.toggle_mute(link), "the mute is sent");
+    assert_eq!(voice.state().refusal(), None, "the core takes the mute");
+    assert!(voice.state().muted(), "the core's answer says it is muted");
+    // The core agrees, read apart from the controls.
+    assert_eq!(run.read("voice_route")["requested_muted"], json!(true));
+    // Muting turned no switch: text to speech is as it was.
+    let speech_muted = run.read("voice_status");
+    assert_eq!(speech_muted["tts_enabled"], speech_before["tts_enabled"]);
+
+    // Unmuting waits for the route to confirm the mute, then goes through.
+    poll_until("the route confirms the mute", &mut voice, link, |voice| !voice.state().resume_blocked());
+    assert!(voice.toggle_mute(link), "the resume is sent");
+    assert_eq!(voice.state().refusal(), None);
+    poll_until("the route reports the resume", &mut voice, link, |voice| !voice.state().muted());
+    assert_eq!(run.read("voice_route")["requested_muted"], json!(false));
+
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn stop_is_answered_by_the_core_and_changes_nothing_about_the_mute() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut voice = VoiceControls::new();
+    poll_until("the route's mute is reported", &mut voice, link, |voice| voice.state().mute_known());
+    assert!(voice.toggle_mute(link));
+    assert!(voice.state().muted());
+
+    // Nothing plays: the panel does not offer the stop, and its press is not sent.
+    assert!(!voice.state().stop_offered());
+    assert!(!voice.press_stop(link, Instant::now()));
+
+    // A press from the tray or a hotkey is sent whatever the last read says, since speech may
+    // have begun after it, and the core answers it.
+    assert!(voice.press_stop_unseen(link, Instant::now()));
+    assert_eq!(voice.state().stop_phase(), StopPhase::Stopped, "the core answered inside the press");
+    assert_eq!(voice.state().refusal(), None);
+    assert!(voice.state().muted(), "stopping does not unmute");
+    assert_eq!(run.read("voice_route")["requested_muted"], json!(true));
+
+    assert!(link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the app
+
+fn app_on(run: &Run, tray: &Arc<RecordingTray>) -> SettingsApp {
+    let mut platform = Platform::noop("0.8.0-cpui-test", true);
+    platform.tray = tray.clone();
+    SettingsApp::new(Arc::clone(run.link.backend().core().config()), platform, FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled()
+        .with_core_link(Arc::clone(&run.link))
+}
+
+#[test]
+fn the_tray_menu_and_the_hotkeys_press_the_same_mute_and_the_tray_is_told() {
+    let run = Run::start();
+    run.ready();
+    let tray = Arc::new(RecordingTray::default());
+    let mut app = app_on(&run, &tray);
+
+    // Stop speech from the tray, before anything looked at the voice: sent, and answered by the
+    // core inside the press. No window is asked for.
+    assert_eq!(app.apply_command(AppCommand::StopSpeech), CommandEffect::None);
+    assert_eq!(app.voice().state().stop_phase(), StopPhase::Stopped);
+    assert!(!tray.last().expect("the tray was told of the voice").can_stop_speech, "a press being answered takes no other");
+
+    // The tray menu's Mute.
+    assert_eq!(app.apply_command(AppCommand::ToggleMute), CommandEffect::None);
+    assert!(app.voice().state().muted());
+    let told = tray.last().expect("the tray was told of the voice");
+    assert!(told.muted, "the menu's Mute carries its check mark");
+    assert_eq!(run.read("voice_route")["requested_muted"], json!(true));
+
+    // The hotkey unmutes once the route has confirmed the mute.
+    eventually("the route confirms the mute", || run.read("voice_route")["phase"] == json!("muted"));
+    eventually("the hotkey's press unmutes", || {
+        app.apply_command(AppCommand::Hotkey(HotkeyId("toggle_voice_mute".into())));
+        !app.voice().state().muted() && run.read("voice_route")["requested_muted"] == json!(false)
+    });
+    assert!(!tray.last().expect("told again").muted);
+
+    // The hotkey's stop is the same press, and asks for no window either.
+    assert_eq!(app.apply_command(AppCommand::Hotkey(HotkeyId("stop_voice".into()))), CommandEffect::None);
+
+    // The panel has a command of its own, which the app's turn carries out.
+    assert_eq!(app.apply_command(AppCommand::OpenControlPanel), CommandEffect::OpenControlPanel);
+    assert!(SettingsApp::SERVED_HOTKEYS.contains(&"stop_voice"));
+    assert!(SettingsApp::SERVED_HOTKEYS.contains(&"toggle_voice_mute"));
+
+    assert!(run.link.shutdown(TIMEOUT));
+}
