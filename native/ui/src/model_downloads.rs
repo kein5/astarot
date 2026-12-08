@@ -338,6 +338,8 @@ pub struct ModelDownloads {
     downloaded: BTreeSet<String>,
     state_read: RequestSlot,
     state_asked: Option<Instant>,
+    /// The newest state taken, by the core's number for it.
+    observation: Option<u128>,
     /// The start or the cancel on its way, and when it was sent.
     request: RequestSlot,
     request_sent: Option<Instant>,
@@ -414,9 +416,10 @@ impl ModelDownloads {
                 }
             }
         }
-        // A request the core never answered is given up, and the state says what came of it.
+        // A request the core has not answered in time is said to be unconfirmed, once. It is
+        // still waited for: the core may yet start the download, and its answer then brings the
+        // job. Meanwhile the state is read on, as for any request on its way.
         if self.request_sent.is_some_and(|sent| now.saturating_duration_since(sent) >= REQUEST_WAIT) {
-            self.request.cancel();
             self.request_sent = None;
             self.refusal = Some("request_unconfirmed".to_owned());
         }
@@ -441,7 +444,18 @@ impl ModelDownloads {
             .unwrap_or_default();
     }
 
+    /// Takes a state of the downloads, unless a newer one was taken already: a read that set out
+    /// before a start may arrive after the start's own answer, and would take the job away.
     fn take_state(&mut self, state: &Value) {
+        let observation = state.get("observation_id").and_then(Value::as_str).and_then(|id| id.parse::<u128>().ok());
+        if let (Some(seen), Some(new)) = (self.observation, observation)
+            && new < seen
+        {
+            return;
+        }
+        if observation.is_some() {
+            self.observation = observation;
+        }
         if let Some(jobs) = state.get("jobs").and_then(Value::as_object) {
             self.jobs = jobs.iter().filter_map(|(id, job)| Some((id.clone(), Job::parse(job)?))).collect();
         }
@@ -798,6 +812,20 @@ mod tests {
         assert_eq!(failed.words(), "Download failed.");
         assert_eq!(failed.error_words(), Some(text::errors::INSUFFICIENT_SPACE.to_string()));
         assert_eq!(error_words("made_up_code"), "made_up_code");
+    }
+
+    #[test]
+    fn an_older_state_that_arrives_late_does_not_take_a_running_job_away() {
+        let mut downloads = ModelDownloads::new();
+        let running = json!({ "observation_id": "200", "jobs": { "nllb": { "job_id": "j1", "action": "download", "phase": "downloading" } } });
+        downloads.take_state(&running);
+        assert!(downloads.is_busy());
+        // Read before the start, answered after it.
+        downloads.take_state(&json!({ "observation_id": "100", "jobs": {} }));
+        assert!(downloads.job("nllb").is_some(), "the older state changes nothing");
+        assert!(downloads.is_busy(), "so the state is still read, and the download can be cancelled");
+        downloads.take_state(&json!({ "observation_id": "300", "jobs": {} }));
+        assert!(downloads.job("nllb").is_none(), "a newer one is taken");
     }
 
     #[test]
