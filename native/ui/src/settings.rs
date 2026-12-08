@@ -1391,6 +1391,14 @@ impl App for SettingsApp {
         if !self.virtual_mic.is_supported() {
             absent_sections.push(sections::VIRTUAL_MIC);
         }
+        // "Start with SteamVR" exists only where SteamVR can start the app: asked once, on any
+        // page, so that the search leads to the row only where it is drawn.
+        if let Some(link) = &self.core_link {
+            self.captions.poll_support(link);
+        }
+        if self.captions.steamvr_supported() != Some(true) {
+            absent_sections.push(sections::VR_STEAMVR);
+        }
         let frame_cx = FrameContext {
             theme: &theme,
             config: &frame_config,
@@ -2815,6 +2823,9 @@ impl SettingsApp {
                 self.captions.poll(link, Instant::now());
             }
             self.captions.show(ui, theme, page, &self.config, link.as_deref());
+        } else {
+            // Shown anew, the page reads again what SteamVR holds.
+            self.captions.left();
         }
 
         // The virtual microphone, on the text to speech page: its row is shown only where a

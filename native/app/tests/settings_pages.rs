@@ -104,6 +104,10 @@ fn a_switch_of_the_vrchat_page_is_saved_by_the_core_and_a_refusal_is_said() {
     });
     assert!(config.read(keys::SEND_ONLY_TRANSLATED_MESSAGES));
     assert_eq!(page.writes_mut().refusal(row), None);
+    // That the change was answered is told once, for a row that reads its value again then.
+    assert!(page.writes_mut().take_ended(row));
+    assert!(!page.writes_mut().take_ended(row));
+    assert!(!page.writes_mut().take_ended("vrchat.vrc_mic_mute_sync"), "another row was not changed");
 
     // The mute sync needs OSCQuery, which these settings have off: the core refuses, the row
     // says why in words, and the setting stays as it was.
@@ -213,9 +217,12 @@ fn the_vrchat_page_is_used_with_the_keyboard_and_saves_what_is_typed() {
     assert_eq!(stage.node(Role::Switch, only).toggled(), Some(Toggled::True));
 
     // The mute sync cannot be used here (OSCQuery is off): its switch says why and takes no press.
+    // The core says so from a thread of its own, which may end after the start-up has.
     stage.click(Role::Button, "More settings");
+    stage.frames_until("the core says that OSC reception is not ready", |stage| {
+        stage.says("Not available while OSCQuery is off. Turn it on in Advanced settings.")
+    });
     assert!(stage.node(Role::Switch, "VRC mic mute sync").is_disabled());
-    assert!(stage.says("Not available while OSCQuery is off. Turn it on in Advanced settings."));
 
     // A text of the format that is sent: typed, shown in the preview at once, saved on Enter.
     let before = "Before the original";
@@ -277,8 +284,9 @@ fn the_captions_page_turns_the_headsets_captions_on_with_the_keyboard() {
     assert_eq!(stage.node(Role::Switch, single).toggled(), Some(Toggled::True));
     assert!(!stage.app.config().read(keys::OVERLAY_LARGE_LOG), "the other overlay is a switch of its own");
 
-    // This install has no SteamVR manifest beside it, so SteamVR cannot start the app: no row.
-    stage.frames(5);
+    // SteamVR cannot start the app in these tests: once the core has said so, there is no row.
+    stage.frames_until("the core says that SteamVR cannot start the app here", |stage| stage.app.captions.steamvr_supported() == Some(false));
+    stage.frames(3);
     assert!(stage.find(Role::Switch, "Start with SteamVR").is_none());
 
     // Behind "More settings": what the captions show.

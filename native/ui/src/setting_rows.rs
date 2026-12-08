@@ -39,6 +39,9 @@ pub struct Writes {
     pending: Vec<(&'static str, RequestSlot)>,
     /// What the core refused of a row's last change, in words.
     refusals: HashMap<&'static str, String>,
+    /// The rows whose change was answered and whose page has not looked yet
+    /// ([`Self::take_ended`]).
+    ended: Vec<&'static str>,
 }
 
 impl Writes {
@@ -50,11 +53,14 @@ impl Writes {
     /// (the link was replaced under it) is free again. Answers whether a row's wait ended.
     pub fn poll(&mut self, link: &CoreLink) -> bool {
         let before = self.pending.len();
-        let refusals = &mut self.refusals;
+        let (refusals, ended) = (&mut self.refusals, &mut self.ended);
         self.pending.retain_mut(|(id, slot)| match slot.poll(link) {
             Some(reply) => {
                 if let Err(error) = &reply.outcome {
                     refusals.insert(*id, refusal_words(error, &reply.endpoint));
+                }
+                if !ended.contains(id) {
+                    ended.push(*id);
                 }
                 false
             }
@@ -74,6 +80,16 @@ impl Writes {
         slot.send(link, endpoint, data);
         self.pending.push((id, slot));
         true
+    }
+
+    /// Whether the core has answered a change of the row since this was last asked, saved or
+    /// refused: once for each answer. For a row whose value is not in the settings and is read
+    /// again after a change. It tells of an answer however short the wait was, also one that
+    /// came and was taken between two frames.
+    pub fn take_ended(&mut self, id: &str) -> bool {
+        let before = self.ended.len();
+        self.ended.retain(|row| *row != id);
+        self.ended.len() != before
     }
 
     /// Whether the row's change still waits for the core's answer.

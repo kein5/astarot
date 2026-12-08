@@ -79,7 +79,6 @@ pub fn vr_in_sight(environment: Environment, small_log: bool, large_log: bool, s
 }
 
 /// The page over a [`CoreLink`].
-#[derive(Default)]
 pub struct CaptionsPage {
     writes: Writes,
     /// Whether SteamVR can start the app on this install; none until the core has answered.
@@ -88,19 +87,64 @@ pub struct CaptionsPage {
     /// What SteamVR holds; none until it was read.
     steamvr: Option<SteamVr>,
     steamvr_read: RequestSlot,
-    /// Whether what SteamVR holds was asked for since the page was last shown anew.
-    asked: bool,
-    /// The number of the core's last line about SteamVR that was taken.
+    /// Whether what SteamVR holds is to be read: when the page is shown anew, after a change of
+    /// it was answered, and when the core said that it changed.
+    read_due: bool,
+    /// The number of the core's last line about SteamVR that was heard.
     steamvr_seq: u64,
-    /// Whether a change of the SteamVR setting was on its way in the last frame: once it has
-    /// ended, what SteamVR holds is read again.
-    steamvr_changing: bool,
     was_ready: bool,
+}
+
+impl Default for CaptionsPage {
+    fn default() -> Self {
+        Self {
+            writes: Writes::new(),
+            steamvr_supported: None,
+            supported_read: RequestSlot::new(),
+            steamvr: None,
+            steamvr_read: RequestSlot::new(),
+            // Read the first time the page is shown.
+            read_due: true,
+            steamvr_seq: 0,
+            was_ready: false,
+        }
+    }
 }
 
 impl CaptionsPage {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether SteamVR can start the app on this install; none until the core has answered.
+    pub fn steamvr_supported(&self) -> Option<bool> {
+        self.steamvr_supported
+    }
+
+    /// Once a frame, whichever page is shown: asks the core once whether SteamVR can start the
+    /// app here, so that the search knows whether that row exists before the page is opened.
+    pub fn poll_support(&mut self, link: &CoreLink) {
+        let ready = link.is_ready();
+        if ready != self.was_ready {
+            *self = Self { was_ready: ready, ..Self::default() };
+        }
+        if !ready {
+            return;
+        }
+        if let Some(reply) = self.supported_read.poll(link)
+            && let Ok(answer) = reply.outcome
+        {
+            self.steamvr_supported = answer.as_bool().or(self.steamvr_supported);
+        }
+        if self.steamvr_supported.is_none() && !self.supported_read.is_pending() {
+            self.supported_read.send(link, &endpoint::get_data("steamvr_auto_launch_supported"), None);
+        }
+    }
+
+    /// The page is no longer shown: what SteamVR holds is read again when it is shown anew, as
+    /// it may have been changed in SteamVR meanwhile, which the core does not say.
+    pub fn left(&mut self) {
+        self.read_due = true;
     }
 
     pub fn steamvr(&self) -> Option<&SteamVr> {
@@ -110,39 +154,31 @@ impl CaptionsPage {
     /// Once a frame while the page is shown: takes the answers and what the core said of
     /// SteamVR, and reads what SteamVR holds once and again after a change. Changes nothing.
     pub fn poll(&mut self, link: &CoreLink, _now: Instant) {
-        let ready = link.is_ready();
-        if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
-        }
-        if !ready {
+        self.poll_support(link);
+        if !link.is_ready() {
             return;
         }
         self.writes.poll(link);
-        if let Some(reply) = self.supported_read.poll(link)
-            && let Ok(answer) = reply.outcome
-        {
-            self.steamvr_supported = answer.as_bool().or(self.steamvr_supported);
-        }
         if let Some(reply) = self.steamvr_read.poll(link)
             && let Ok(answer) = reply.outcome
         {
             self.steamvr = SteamVr::parse(&answer).or(self.steamvr.take());
         }
-        // What the core said by itself since: SteamVR came or went, or its setting changed.
+        // What the core said by itself since (SteamVR came or went, or its setting changed) is
+        // a sign to read again, and not the value: a line and an answer carry nothing that
+        // says which of them is newer.
         if let Some(said) = link.latest_push(STEAMVR_LINE).filter(|said| said.seq > self.steamvr_seq) {
             self.steamvr_seq = said.seq;
-            self.steamvr = SteamVr::parse(&said.result).or(self.steamvr.take());
+            self.read_due = true;
         }
-        if self.steamvr_supported.is_none() && !self.supported_read.is_pending() {
-            self.supported_read.send(link, &endpoint::get_data("steamvr_auto_launch_supported"), None);
+        // A change of it that the core has answered, saved or refused: what SteamVR holds now
+        // is read. The answer is told also when it came between two frames.
+        if self.writes.take_ended(STEAMVR_ROW) {
+            self.read_due = true;
         }
-        // Read when the page is shown, and again once a change has ended: a refusal leaves
-        // what SteamVR holds as it was, and the row shows that.
-        let changing = self.writes.is_pending(STEAMVR_ROW);
-        let changed = self.steamvr_changing && !changing;
-        self.steamvr_changing = changing;
-        if self.steamvr_supported == Some(true) && (!self.asked || changed) && !self.steamvr_read.is_pending() {
-            self.asked = true;
+        if self.steamvr_supported == Some(true) && self.read_due {
+            // A read on its way was sent before the sign: it is given up for a new one.
+            self.read_due = false;
             self.steamvr_read.send(link, &endpoint::get_data("steamvr_auto_launch"), None);
         }
     }
@@ -152,7 +188,7 @@ impl CaptionsPage {
     pub fn set_for_test(&mut self, supported: bool, steamvr: Option<SteamVr>) {
         self.steamvr_supported = Some(supported);
         self.steamvr = steamvr;
-        self.asked = true;
+        self.read_due = false;
     }
 
     /// The changes of the rows on their way, for a test that sends or refuses one.

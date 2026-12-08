@@ -86,6 +86,9 @@ fn services() -> Services {
     services.transcription.endpoints = astarot_transcription::providers::Endpoints::all_at("http://provider.invalid");
     services.vr.runtime = Arc::new(astarot_core::vr_overlay::runtime::fake::FakeVr::default());
     services.ops.telemetry_forced_off = Arc::new(|| true);
+    // SteamVR cannot start this app, whatever stands beside the test's executable: the tests
+    // that expect no such setting do not depend on where they are built.
+    services.vr.steamvr_install = None;
     services
 }
 
@@ -137,6 +140,17 @@ impl Run {
             reply.is_some()
         });
         reply.expect("answered").outcome.expect("a read is not refused")
+    }
+}
+
+impl Drop for Run {
+    /// A test that failed before its own stop still stops its core: the core's workers wait
+    /// until they are told to, and would go on beside the tests that run after it. A core that
+    /// was stopped already is left alone, and nothing here fails a test.
+    fn drop(&mut self) {
+        if self.link.exit_code().is_none() {
+            let _ = self.link.shutdown(Duration::from_secs(5));
+        }
     }
 }
 

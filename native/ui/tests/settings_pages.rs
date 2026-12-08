@@ -272,9 +272,13 @@ fn a_message_format_shows_its_preview_and_its_texts() {
     // The preview of the default format: the original, then its translation on the next line.
     assert!(stage.says("Original + translation"));
     assert!(stage.says("Hello") && stage.says("こんにちは"));
-    // The examples kept for later are behind their own fold, for the format that is sent.
-    assert!(!stage.says("Translation only (multi-language)") || stage.find(Role::Button, "More examples (3)").is_some());
-    assert!(stage.find(Role::Button, "More examples (3)").is_some(), "{:?}", stage.labels(Role::Button));
+    // The examples kept for later are behind their own fold, for the format that is sent:
+    // not shown until it is opened.
+    assert!(!stage.says("Translation only (multi-language)"));
+    stage.click(Role::Button, "More examples (3)");
+    assert!(stage.says("Translation only (multi-language)"));
+    stage.click(Role::Button, "More examples (3)");
+    assert!(!stage.says("Translation only (multi-language)"));
 
     // A line break is shown as it is typed. Both formats have the five texts; only the one
     // that is sent has the text between several translations.
@@ -422,4 +426,25 @@ fn on_the_desktop_alone_the_headsets_settings_are_kept_behind_more_settings() {
     assert!(stage.app.frame.open_setting("vr.overlay_small_log"));
     stage.frames(4);
     assert!(stage.find(Role::Switch, single).is_some(), "{:?}", stage.labels(Role::Switch));
+}
+
+#[test]
+fn the_search_leaves_out_start_with_steamvr_where_steamvr_cannot_start_the_app() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_config(dir.path());
+    config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    for _ in 0..3 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    // No core has said that SteamVR can start the app, so the row is not drawn: a result
+    // would lead nowhere, and there is none. The other rows of the page are found.
+    assert!(!app.settings_frame_mut().open_setting("vr.steamvr_auto_launch"));
+    assert!(app.settings_frame_mut().open_setting("vr.overlay_small_log"));
+    assert_eq!(app.settings_frame().page(), PageId::Vr);
 }
