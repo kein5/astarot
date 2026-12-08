@@ -1,54 +1,33 @@
 {
-  "updated_at": "2026-12-08T21:15:27Z",
-  "commit": "b218fd860398f65939b21f13446ba4d7a809112d",
-  "workflow_run_id": 48160088591,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/48160088591",
-  "ui": {
-    "lines": {
-      "covered": 19582,
-      "total": 19895,
-      "pct": 98.42
-    },
-    "unit": {
-      "passed": true,
-      "files": 220,
-      "tests": 2338,
-      "failed": 0
-    },
-    "integration": {
-      "passed": true,
-      "files": 249,
-      "tests": 2119,
-      "failed": 0
-    },
-    "other": {
-      "passed": true,
-      "files": 2,
-      "tests": 58,
-      "failed": 0
-    }
-  },
+  "updated_at": "2026-12-08T21:30:23Z",
+  "commit": "53d8c0b9bd0b2e2769af7f555dbdc316fd628d5f",
+  "workflow_run_id": 48160079538,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/48160079538",
+  "ui": null,
   "rust_coverage": {
-    "covered": 90035,
-    "count": 103715,
+    "covered": 90008,
+    "count": 103681,
     "pct": 86.81,
     "measured_crates": 30
   },
   "status": {
-    "unit_passed": true,
-    "integration_passed": true,
+    "unit_passed": false,
+    "integration_passed": false,
     "jobs": {
       "rust-coverage": "success",
-      "integration (ubuntu-latest)": "success",
+      "integration (windows-latest)": "failure",
+      "headless (windows-latest)": "success",
       "crates (ubuntu-latest)": "success",
-      "core-integration (windows-latest)": "success",
-      "crates (windows-latest)": "success",
-      "integration (windows-latest)": "success",
-      "headless (ubuntu-latest)": "success",
+      "integration (ubuntu-latest)": "cancelled",
+      "headless (ubuntu-latest)": "failure",
       "core-integration (ubuntu-latest)": "success",
-      "headless (windows-latest)": "success"
+      "core-integration (windows-latest)": "success",
+      "crates (windows-latest)": "success"
     },
     "src_tauri_passed": true,
-    "reasons": []
+    "reasons": [
+      "missing UI metrics",
+      "headless (ubuntu-latest): failure"
+    ]
   }
 }
