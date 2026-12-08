@@ -147,3 +147,106 @@ pub fn eventually(what: &str, mut condition: impl FnMut() -> bool) {
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+// ------------------------------------------------------------------------- a screen drawn off screen
+
+/// A screen drawn off screen, pressed and typed into as a user would.
+pub struct Stage<A: cpui::App> {
+    pub ctx: cpui::Context,
+    pub target: cpui::Offscreen,
+    pub app: A,
+    start: Instant,
+    ms: u64,
+}
+
+impl<A: cpui::App> Stage<A> {
+    pub fn new(app: A, theme: cpui::Theme, width: f32, height: f32) -> Self {
+        let mut ctx = cpui::Context::new(theme);
+        ctx.set_window_focused(true);
+        let target = cpui::Offscreen::new(width, height, 1.0).expect("offscreen");
+        let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0 };
+        stage.frames(3);
+        stage
+    }
+
+    /// Draws `count` frames, 16 ms apart.
+    pub fn frames(&mut self, count: u32) {
+        for _ in 0..count {
+            self.ms += 16;
+            self.ctx.input.time = Some(self.start + Duration::from_millis(self.ms));
+            let _ = self.ctx.frame(&mut self.target, &mut self.app);
+        }
+    }
+
+    /// Draws frames until `condition` holds, as a screen woken by the core's answers does.
+    pub fn frames_until(&mut self, what: &str, mut condition: impl FnMut(&mut Self) -> bool) {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            self.frames(1);
+            if condition(self) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "{what} did not happen within {TIMEOUT:?}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    pub fn key(&mut self, key: cpui::Key) {
+        self.ctx.input.keys.push(key);
+        self.frames(3);
+    }
+
+    pub fn type_text(&mut self, text: &str) {
+        self.ctx.input.text.push_str(text);
+        self.frames(3);
+    }
+
+    /// Presses and releases in the middle of a widget, then takes the pointer away.
+    pub fn click(&mut self, role: cpui::accesskit::Role, label: &str) {
+        let b = self.node(role, label).bounds().expect("bounds");
+        self.ctx.input.pointer = Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+        self.frames(1);
+        (self.ctx.input.pressed, self.ctx.input.down) = (true, true);
+        self.frames(1);
+        (self.ctx.input.released, self.ctx.input.down) = (true, false);
+        self.frames(1);
+        self.ctx.input.pointer = None;
+        self.frames(3);
+    }
+
+    pub fn find(&self, role: cpui::accesskit::Role, label: &str) -> Option<cpui::accesskit::Node> {
+        self.ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == role && n.label() == Some(label)).map(|(_, n)| n)
+    }
+
+    pub fn node(&self, role: cpui::accesskit::Role, label: &str) -> cpui::accesskit::Node {
+        self.find(role, label).unwrap_or_else(|| panic!("no {role:?} named {label}: {:?}", self.labels(role)))
+    }
+
+    /// The names of the widgets of a role, in the order they are declared.
+    pub fn labels(&self, role: cpui::accesskit::Role) -> Vec<String> {
+        self.ctx.accessibility().nodes.into_iter().filter(|(_, n)| n.role() == role).map(|(_, n)| n.label().unwrap_or_default().to_owned()).collect()
+    }
+
+    pub fn says(&self, words: &str) -> bool {
+        self.ctx.accessibility().nodes.iter().any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|text| text.contains(words)))
+    }
+
+    /// The role and the name of the widget that has the keyboard.
+    pub fn focused(&self) -> Option<(cpui::accesskit::Role, String)> {
+        let tree = self.ctx.accessibility();
+        let focus = tree.focus;
+        let node = tree.nodes.into_iter().find(|(id, n)| *id == focus && n.role() != cpui::accesskit::Role::Window)?.1;
+        Some((node.role(), node.label().unwrap_or_default().to_owned()))
+    }
+
+    /// Presses Tab until the widget has the keyboard.
+    pub fn tab_to(&mut self, role: cpui::accesskit::Role, label: &str) {
+        for _ in 0..80 {
+            if self.focused().is_some_and(|(r, l)| r == role && l == label) {
+                return;
+            }
+            self.key(cpui::Key::Tab);
+        }
+        panic!("Tab never reached {role:?} {label}: {:?}", self.focused());
+    }
+}
