@@ -16,7 +16,7 @@ use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
 use astarot_i18n::keys::cpui::settings as text;
 use astarot_i18n::keys::virtual_mic::entry as virtual_mic_text;
-use astarot_i18n::keys::{app_update, config_page, main_page, studio, voice_ui};
+use astarot_i18n::keys::{app_update, common_error, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{
     AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayVoice, WindowRect,
@@ -27,14 +27,20 @@ use segal_cpui::{
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
     TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, packaged_font, section_header,
     setting_group, setting_row_with_focus,
-    restart_offer, status_readout, window_border_color, window_frame,
+    ToastTone, dialog, focus_when_shown, restart_offer, status_readout, toast, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
 
 use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
+use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
-use crate::panel::{ControlPanel, PanelAction, PanelContext};
+use crate::io_flow::IoFlow;
+use crate::language_settings::LanguageSettings;
+use crate::message_box::{MessageBox, SendRules};
+use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
+use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
+use crate::quick_settings::QuickSettings;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
 use crate::virtual_mic::{GuideAction, VirtualMic};
@@ -227,6 +233,20 @@ pub struct SettingsApp {
     voice: VoiceControls,
     /// What the tray menu was last told its voice items can do.
     tray_voice: Option<TrayVoice>,
+    /// The control panel's six feature switches.
+    switches: FeatureSwitches,
+    /// The control panel's message box.
+    message: MessageBox,
+    /// What the core says by itself: its refusals and failures, and how far its start-up is.
+    notices: Notices,
+    /// The control panel's quick settings.
+    quick: QuickSettings,
+    /// The control panel's language settings.
+    languages: LanguageSettings,
+    io_flow: IoFlow,
+    /// Whether the notice of a start-up that failed was shown, and put away, in this run.
+    startup_failure_shown: bool,
+    startup_failure_closed: bool,
     /// Wakes the app once a second while it has a tray icon, so the tray menu follows the voice
     /// also while no window draws.
     voice_clock: Option<VoiceClock>,
@@ -234,6 +254,9 @@ pub struct SettingsApp {
     panel: ControlPanel,
     /// The theme the control panel's window was last given; none while it is closed.
     panel_theme: Option<cpui::Theme>,
+    /// When the control panel last drew a frame. While it is open and shown it draws at least
+    /// once a second, to read the voice's state.
+    panel_drawn: Option<Instant>,
     /// The main window closed for good: the app ends, whatever other window is open.
     ended: bool,
 }
@@ -242,6 +265,12 @@ pub struct SettingsApp {
 pub fn control_panel_window() -> Window {
     Window::named("control_panel")
 }
+
+/// How long a notice stays that does not stay until it is closed, as in the shipping app.
+const NOTICE_STAYS: Duration = Duration::from_secs(5);
+/// How long after its last frame the control panel still counts as showing its notices.
+const PANEL_SHOWS_FOR: Duration = Duration::from_secs(2);
+const STARTUP_FAILURE_DIALOG: &str = "startup-failure";
 
 /// The control panel's title, as the shipping app's panel has it. Not translated there either.
 const CONTROL_PANEL_TITLE: &str = "ASTAROT Control Panel";
@@ -431,9 +460,18 @@ impl SettingsApp {
             virtual_mic: VirtualMic::new(),
             voice: VoiceControls::new(),
             tray_voice: None,
+            switches: FeatureSwitches::new(),
+            message: MessageBox::new(),
+            notices: Notices::new(),
+            quick: QuickSettings::new(),
+            languages: LanguageSettings::new(),
+            io_flow: IoFlow::new(),
+            startup_failure_shown: false,
+            startup_failure_closed: false,
             voice_clock: None,
             panel: ControlPanel::new(),
             panel_theme: None,
+            panel_drawn: None,
             ended: false,
         };
         app.sync_from_config();
@@ -1630,6 +1668,7 @@ impl App for SettingsApp {
             }
             // The hotkeys start from what the screen asked for until the core answers it.
             if realtime_actions.translation_toggled {
+                self.switches.note_asked(Feature::Translation, self.realtime_translation, Instant::now());
                 self.translation_hotkey.ask(self.realtime_translation, Instant::now());
                 realtime.set_translation_enabled(self.realtime_translation);
             }
@@ -1637,6 +1676,7 @@ impl App for SettingsApp {
                 realtime.set_send_to_chatbox(self.realtime_chatbox);
             }
             if realtime_actions.tts_toggled {
+                self.switches.note_asked(Feature::Tts, self.realtime_tts, Instant::now());
                 self.tts_hotkey.ask(self.realtime_tts, Instant::now());
                 realtime.set_tts_enabled(self.realtime_tts);
             }
@@ -1669,6 +1709,21 @@ impl App for SettingsApp {
             }
         }
 
+        // What the core says by itself: its notices show here unless the control panel is open
+        // and shows them, and a start-up that failed is said over the settings.
+        if let Some(link) = self.core_link.clone() {
+            self.hear_notices(&link);
+            // A panel that is minimized draws nothing and takes no notice: they show here then.
+            let panel_wait = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed()));
+            match panel_wait {
+                // Left to the panel for now. Looked at again when its time is up: a panel that
+                // was minimized meanwhile has taken nothing, and the notices then show here.
+                Some(wait) => ui.request_repaint_after(wait.max(Duration::from_millis(16))),
+                None => self.show_notices(ui),
+            }
+            self.show_startup_failure(ui, &theme, &link);
+        }
+
         // After everything that may have asked for a picker in this frame.
         self.dialog_pump.pump(ui, self.platform.dialogs.as_ref());
 
@@ -1686,8 +1741,14 @@ impl App for SettingsApp {
     /// keeps running; otherwise it shuts down.
     fn close_requested(&mut self, window: Window) -> bool {
         if window != Window::MAIN {
-            // The control panel closes by itself: the app and the main window go on.
+            // The control panel closes by itself: the app and the main window go on. What is
+            // typed in its message box stays; VRChat's typing indicator goes with the panel.
             self.panel_theme = None;
+            self.panel_drawn = None;
+            self.io_flow.forget();
+            if let Some(link) = self.core_link.clone() {
+                self.message.left(&link);
+            }
             return true;
         }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
@@ -1780,8 +1841,16 @@ pub enum CommandEffect {
 impl SettingsApp {
     /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
     /// bound: a key bound for nothing would be taken from every other program for no effect.
-    pub const SERVED_HOTKEYS: [&'static str; 5] =
-        ["toggle_vrct_visibility", "toggle_translation", "toggle_tts", "stop_voice", "toggle_voice_mute"];
+    pub const SERVED_HOTKEYS: [&'static str; 8] = [
+        "toggle_vrct_visibility",
+        "toggle_translation",
+        "toggle_tts",
+        "stop_voice",
+        "toggle_voice_mute",
+        "toggle_transcription_send",
+        "toggle_transcription_receive",
+        "toggle_rvc",
+    ];
 
     /// Carries out the hotkey action `action`, as pressing the control on the screen does.
     fn press_hotkey(&mut self, action: &str) -> CommandEffect {
@@ -1796,24 +1865,69 @@ impl SettingsApp {
             // the press before it asked for, so two presses flip the switch twice.
             "toggle_translation" => {
                 if let Some(realtime) = &self.realtime {
-                    let on = self.translation_hotkey.press(realtime.snapshot().translation_enabled, Instant::now());
+                    let now = Instant::now();
+                    let on = self.translation_hotkey.press(realtime.snapshot().translation_enabled, now);
                     realtime.set_translation_enabled(on);
+                    // The panel's switch waits for the same answer.
+                    self.switches.note_asked(Feature::Translation, on, now);
                 }
                 CommandEffect::None
             }
             "toggle_tts" => {
                 if let Some(realtime) = &self.realtime {
-                    let on = self.tts_hotkey.press(realtime.snapshot().tts_enabled, Instant::now());
+                    let now = Instant::now();
+                    let on = self.tts_hotkey.press(realtime.snapshot().tts_enabled, now);
                     realtime.set_tts_enabled(on);
+                    self.switches.note_asked(Feature::Tts, on, now);
                 }
                 CommandEffect::None
             }
             // The same presses as the control panel's two buttons and the tray menu's two items.
             "stop_voice" => self.apply_command(AppCommand::StopSpeech),
             "toggle_voice_mute" => self.apply_command(AppCommand::ToggleMute),
+            // The same presses as the control panel's switches, with their rules: a switch that
+            // misses something is not turned on, and the panel shows why.
+            "toggle_transcription_send" => self.press_switch(Feature::MicInput),
+            "toggle_transcription_receive" => self.press_switch(Feature::Listening),
+            "toggle_rvc" => self.press_switch(Feature::Rvc),
             // An action this screen does not serve is never bound; one that arrives anyway does
             // nothing.
             _ => CommandEffect::None,
+        }
+    }
+
+    /// A feature switch pressed by its hotkey: the same press as on the control panel, with the
+    /// state of this moment. Asks for no window.
+    fn press_switch(&mut self, feature: Feature) -> CommandEffect {
+        if let Some(link) = self.core_link.clone() {
+            let now = Instant::now();
+            let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+            let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+            // The answers that came since the panel last drew, so the press starts from them.
+            self.switches.poll(&link, now, &inputs);
+            self.press_switch_with(feature, &link, &inputs, now);
+        }
+        CommandEffect::None
+    }
+
+    /// Presses a switch, and tells the hotkeys of Translation and Text to speech what was asked:
+    /// a hotkey pressed before the core answers then starts from it, and takes a start back
+    /// where it would otherwise ask for it a second time.
+    fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
+        if !self.switches.press(feature, link, self.realtime.as_deref(), inputs, now) {
+            return;
+        }
+        match (feature, self.switches.asked_of(feature)) {
+            (Feature::Translation, Some(target)) => self.translation_hotkey.ask(target, now),
+            (Feature::Tts, Some(target)) => self.tts_hotkey.ask(target, now),
+            _ => {}
+        }
+    }
+
+    /// Makes the press that waited for the core's first answers, once they are in.
+    fn press_queued_switch(&mut self, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
+        for feature in self.switches.take_queued(inputs, now) {
+            self.press_switch_with(feature, link, inputs, now);
         }
     }
 
@@ -1825,16 +1939,95 @@ impl SettingsApp {
     /// Takes what the core answered about the voice, reads its state again when that is a
     /// second old, and tells the tray menu what its two voice items can do. Returns how long
     /// until there is something to do again, or nothing without a core.
-    fn sync_voice(&mut self) -> Option<Duration> {
+    pub fn sync_voice(&mut self) -> Option<Duration> {
         let link = self.core_link.clone()?;
         let now = Instant::now();
+        self.hear_notices(&link);
         self.voice.poll(&link, now);
         let tray_voice = self.voice.state().tray_voice(link.is_ready());
         if self.tray_voice != Some(tray_voice) {
             self.tray_voice = Some(tray_voice);
             self.platform.tray.set_voice(Some(tray_voice));
         }
+        // A switch pressed by its hotkey is answered here too, with no panel open: the voice
+        // changer's start goes on once the core has named the microphone to convert.
+        if self.switches.is_waiting() {
+            let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+            let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+            self.switches.poll(&link, now, &inputs);
+            self.press_queued_switch(&link, &inputs, now);
+        }
         Some(self.voice.next_poll(now))
+    }
+
+    /// Reads what the core said by itself since the last look. Why Chat reading did not start
+    /// comes that way: it takes the place of the switch's own, vaguer refusal.
+    fn hear_notices(&mut self, link: &CoreLink) {
+        self.notices.poll(link);
+        if self.notices.heard("/run/enable_ocr_capture") {
+            self.switches.dismiss_refusal(Feature::ChatReading);
+        }
+    }
+
+    /// A core that ended before it was ever ready did not start: says how its start-up ended
+    /// and what to do, with the two ways on, starting again and quitting. Shown once; put away,
+    /// it stays away for this run, and the panel goes on saying that the core is gone.
+    fn show_startup_failure(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: &CoreLink) {
+        let failed = link.exit_code().filter(|_| !self.notices.was_ready());
+        let Some(exit_code) = failed.filter(|_| !self.startup_failure_closed) else {
+            return;
+        };
+        if !ui.is_dialog_open(STARTUP_FAILURE_DIALOG) {
+            if self.startup_failure_shown {
+                // Closed by Escape or a press outside.
+                self.startup_failure_closed = true;
+                return;
+            }
+            self.startup_failure_shown = true;
+            ui.open_dialog(STARTUP_FAILURE_DIALOG);
+        }
+        let (mut retry, mut quit) = (false, false);
+        let title = tr!(common_error::BACKEND_STARTUP_TITLE).to_string();
+        dialog(ui, theme, STARTUP_FAILURE_DIALOG, &title, |ui| {
+            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                ui.text(startup_failure_reason(exit_code));
+                ui.text(tr!(common_error::BACKEND_STARTUP_NEXT)).text_size(theme.typography.description);
+                ui.row().w_fill().gap(theme.spacing.small).justify_end().children(|ui| {
+                    quit = ui.button(tr!(common_error::BACKEND_STARTUP_QUIT)).outline().clicked();
+                    let again = ui.button(tr!(common_error::BACKEND_STARTUP_RETRY)).primary().response();
+                    focus_when_shown(ui, &again);
+                    retry = again.clicked();
+                });
+            });
+        });
+        // Starting again is a quit followed by a new run, as for a setting that needs one.
+        if retry {
+            self.platform.commands.send(AppCommand::Restart);
+        } else if quit {
+            self.platform.commands.send(AppCommand::Quit);
+        }
+    }
+
+    /// Shows the notices that wait, in the window being drawn. Each keeps the place of an
+    /// earlier one about the same thing; one that tells of a failure that lasts stays until it
+    /// is closed.
+    fn show_notices(&mut self, ui: &mut Ui<'_>) {
+        for Notice { tone, text, key, sticky, replaces } in self.notices.take() {
+            if let Some(replaced) = replaces {
+                ui.close_toast(replaced);
+            }
+            let tone = match tone {
+                NoticeTone::Warning => ToastTone::Warning,
+                NoticeTone::Failed => ToastTone::Failed,
+                NoticeTone::Success => ToastTone::Success,
+            };
+            let shown = toast(ui, tone, text).key(key);
+            if sticky {
+                shown.persistent();
+            } else {
+                shown.duration(NOTICE_STAYS);
+            }
+        }
     }
 
     /// What the control panel's window opens with: the main window's look, in the panel's size
@@ -1865,14 +2058,148 @@ impl SettingsApp {
         }
         // While the panel shows the voice, it reads it: a frame is drawn when the next read or
         // the next change of the stop's words is due.
-        if let Some(wait) = self.sync_voice() {
+        let voice_wait = self.sync_voice();
+        let now = Instant::now();
+        self.panel_drawn = Some(now);
+        let link = self.core_link.clone();
+        let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+        let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+        // The switches read their state while the panel shows them, and only then.
+        let switch_wait = link.as_ref().map(|link| {
+            self.switches.poll(link, now, &inputs);
+            self.press_queued_switch(link, &inputs, now);
+            self.switches.next_poll(now)
+        });
+        // A core that has ended is read no more: no frame is asked for on its account.
+        let ended = link.as_ref().is_some_and(|link| link.exit_code().is_some());
+        if let Some(wait) = [voice_wait, switch_wait].into_iter().flatten().min().filter(|_| !ended) {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         }
         let theme = self.theme;
-        let ready = self.core_link.as_ref().is_some_and(|link| link.is_ready());
-        let actions = self.panel.show(ui, &PanelContext { theme: &theme, ready, voice: self.voice.state() });
+        let ready = link.as_ref().is_some_and(|link| link.is_ready());
+        let views = if link.is_some() { self.switches.views(&inputs, now) } else { Vec::new() };
+        // A refusal of a switch pressed here, or what the voice pipeline last failed with (a
+        // text to speech that could not start). A start the user took back is no failure.
+        let switch_refusal = self.switches.refusal().map(|refusal| refusal.words()).or_else(|| {
+            realtime_snap.as_ref().and_then(|snap| snap.last_error.clone()).filter(|error| !error.contains("tts_enable_cancelled"))
+        });
+        // The message box sends through the core, by the saved rules for Enter and the button.
+        if let Some(link) = &link {
+            self.message.poll(link);
+        }
+        // Both rules as the core has them now: another screen may have changed them since.
+        let rules = SendRules::from_settings(&self.config.read(keys::SEND_MESSAGE_BUTTON_TYPE), self.config.read(keys::AUTO_CLEAR_MESSAGE_BOX));
+        let failure = self.message.failure().map(str::to_owned);
+        let message = link.as_ref().map(|_| MessageView { rules, sending: self.message.is_sending(), failure: failure.as_deref() });
+        let quick = link.as_ref().map(|link| {
+            self.quick.poll(link);
+            self.quick.view(link, realtime_snap.as_ref())
+        });
+        let quick_refusal = self.quick.refusal().map(str::to_owned);
+        // The language settings are read while the panel is open, and again after each change.
+        if let Some(link) = &link
+            && let Some(wait) = self.languages.poll(link, now)
+        {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        }
+        let languages = self.languages.view();
+        // The inputs and outputs keep the times of each message the core reports, and read the
+        // routes and the GPUs' memory only while their section is open.
+        let flow = link.as_ref().map(|link| {
+            if let Some(wait) = self.io_flow.poll(link, now, self.panel.is_flow_open()) {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            self.io_flow.view()
+        });
+        let language_refusal = self.languages.refusal().map(str::to_owned);
+        let mut draft = std::mem::take(&mut self.message.text);
+        let actions = self.panel.show(
+            ui,
+            &PanelContext {
+                theme: &theme,
+                ready,
+                ended: link.as_ref().is_some_and(|link| link.exit_code().is_some()),
+                startup_step: self.notices.startup_step(),
+                voice: self.voice.state(),
+                switches: &views,
+                explained: self.switches.explained(),
+                switch_refusal: switch_refusal.as_deref(),
+                message,
+                languages: languages.as_ref(),
+                language_refusal: language_refusal.as_deref(),
+                quick,
+                quick_refusal: quick_refusal.as_deref(),
+                flow: flow.as_ref(),
+            },
+            &mut draft,
+        );
+        self.message.text = draft;
+        // The notices show where the user is: on the panel while it is open.
+        self.show_notices(ui);
         for action in actions {
             match action {
+                PanelAction::Toggle(feature) => {
+                    if let Some(link) = &link {
+                        self.press_switch_with(feature, link, &inputs, now);
+                    }
+                    ui.request_repaint();
+                }
+                PanelAction::ToggleMuteSync => {
+                    if let Some(link) = &link {
+                        self.quick.toggle_mute_sync(link);
+                    }
+                    ui.request_repaint();
+                }
+                // The language settings: each press asks the core for one change.
+                PanelAction::SetPreset(_)
+                | PanelAction::SetYourLanguage(_)
+                | PanelAction::SetTargetLanguage(..)
+                | PanelAction::AddTarget
+                | PanelAction::RemoveTarget
+                | PanelAction::SwapLanguages
+                | PanelAction::SetTranslator(_) => {
+                    if let Some(link) = &link {
+                        match &action {
+                            PanelAction::SetPreset(preset) => self.languages.set_preset(link, *preset),
+                            PanelAction::SetYourLanguage(key) => self.languages.set_yours(link, key),
+                            PanelAction::SetTargetLanguage(target, key) => self.languages.set_target(link, *target, key),
+                            PanelAction::AddTarget => self.languages.set_target_count(link, true),
+                            PanelAction::RemoveTarget => self.languages.set_target_count(link, false),
+                            PanelAction::SwapLanguages => self.languages.swap(link),
+                            PanelAction::SetTranslator(id) => self.languages.set_engine(link, id),
+                            _ => false,
+                        };
+                    }
+                    ui.request_repaint();
+                }
+                PanelAction::ToggleCaptionOverlay => {
+                    // The same switch as on the speech recognition page, with the core's value.
+                    if let (Some(realtime), Some(on)) = (&self.realtime, quick.and_then(|quick| quick.caption_overlay)) {
+                        realtime.set_caption_overlay_enabled(!on);
+                    }
+                    ui.request_repaint();
+                }
+                PanelAction::SendMessage => {
+                    if let Some(link) = &link {
+                        self.message.submit(link, rules);
+                    }
+                    ui.request_repaint();
+                }
+                PanelAction::MessageEdited => {
+                    if let Some(link) = &link {
+                        self.message.edited(link, now);
+                    }
+                }
+                PanelAction::MessageLeft => {
+                    if let Some(link) = &link {
+                        self.message.left(link);
+                    }
+                }
+                // The settings open on the page that provides what the switch misses.
+                PanelAction::OpenSettingsPage(page) => {
+                    self.frame.open_page(page);
+                    self.platform.commands.send(AppCommand::OpenSettings);
+                }
                 PanelAction::StopSpeech => {
                     // The panel shows the stop's state, so its press is sent only while offered.
                     if let Some(link) = self.core_link.clone() {
@@ -1890,6 +2217,11 @@ impl SettingsApp {
                 PanelAction::Quit => self.platform.commands.send(AppCommand::Quit),
                 PanelAction::Close => {
                     self.panel_theme = None;
+                    self.panel_drawn = None;
+                    self.io_flow.forget();
+                    if let Some(link) = &link {
+                        self.message.left(link);
+                    }
                     ui.close_window();
                 }
             }
@@ -1990,7 +2322,7 @@ impl SettingsApp {
         // Realtime audio pipeline controls & status (only when attached in-process), on the speech
         // recognition page.
         if let Some(snap) = realtime_snap.filter(|_| page.id() == PageId::Transcription) {
-            page.section(ui, sections::VOICE_ROUTE, |ui, _| {
+            page.section(ui, sections::VOICE_ROUTE, |ui, page| {
             setting_group(
                 ui,
                 theme,
@@ -2105,6 +2437,10 @@ impl SettingsApp {
                                 if refresh_resp.clicked() {
                                     realtime_actions.refresh_mics = true;
                                 }
+                                // A search result lands on the first of the three that can be
+                                // pressed now.
+                                let target = if can_start { &start_resp } else if can_stop { &stop_resp } else { &refresh_resp };
+                                page.reveal_target(ui, "voice_route.start_stop", target);
                                 focused = start_resp.focused()
                                     || stop_resp.focused()
                                     || refresh_resp.focused();
@@ -2119,17 +2455,25 @@ impl SettingsApp {
                     let desc: &str = &tr!(text::voice_route::AUTO_MIC_SELECT_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::AUTO_MIC_SELECT).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                        ui.switch(&mut self.auto_mic_select, "").aria_label(label).response().focused()
+                        let response = ui.switch(&mut self.auto_mic_select, "").aria_label(label).response();
+                        page.reveal_target(ui, "voice_route.auto_mic_select", &response);
+                        response.focused()
                     });
                     let desc: &str = &tr!(text::voice_route::MICROPHONE_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::MICROPHONE).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                        ui.select(&mut self.selected_mic, &self.realtime_mic_options)
+                        let response = ui
+                            .select(&mut self.selected_mic, &self.realtime_mic_options)
                             .w_fill()
                             .disabled(self.auto_mic_select)
                             .aria_label(label)
-                            .response()
-                            .focused()
+                            .response();
+                        // While the automatic choice is on the select takes no keyboard: the
+                        // result then lands on the section's head, as before.
+                        if !self.auto_mic_select {
+                            page.reveal_target(ui, "voice_route.microphone", &response);
+                        }
+                        response.focused()
                     });
 
                     let desc: &str = &tr!(text::voice_route::OUTPUTS_DESCRIPTION).to_string();
@@ -2147,6 +2491,7 @@ impl SettingsApp {
                                         tr!(text::voice_route::TRANSLATION),
                                     )
                                     .response();
+                                page.reveal_target(ui, "voice_route.outputs", &r1);
                                 if r1.changed() {
                                     realtime_actions.translation_toggled = true;
                                 }
@@ -2187,7 +2532,7 @@ impl SettingsApp {
 
         // Group 1: IME text input, translation prompt & enumerated compute devices, on the translation page
         if page.id() == PageId::Translation {
-        page.section(ui, sections::TRANSLATION, |ui, _| {
+        page.section(ui, sections::TRANSLATION, |ui, page| {
         setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {
             let desc: &str = &tr!(text::translation::INSTRUCTIONS_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::translation::llm_translation_instructions::LABEL).to_string();
@@ -2200,6 +2545,7 @@ impl SettingsApp {
                         .w_fill()
                         .aria_label(label)
                         .response();
+                    page.reveal_target(ui, "translation.instructions", &response);
                     focused = response.focused();
                     if response.changed() {
                         // A problem is about the text it was said of.
@@ -2238,12 +2584,13 @@ impl SettingsApp {
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 let mut focused = false;
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    focused = ui
+                    let response = ui
                         .select(&mut self.selected_compute_device_key, &self.compute_device_options)
                         .w_fill()
                         .aria_label(label)
-                        .response()
-                        .focused();
+                        .response();
+                    page.reveal_target(ui, "translation.compute_device", &response);
+                    focused = response.focused();
                     if waits {
                         focused |= restart_offer_row(ui, theme, &mut restart_clicked);
                     }
@@ -2254,11 +2601,9 @@ impl SettingsApp {
             let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
             let label: &str = &tr!(compute_text::LABEL_TYPE).to_string();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                ui.select(&mut self.compute_type, &self.compute_type_options)
-                    .w_fill()
-                    .aria_label(label)
-                    .response()
-                    .focused()
+                let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).response();
+                page.reveal_target(ui, "translation.compute_type", &response);
+                response.focused()
             });
         });
         });
@@ -2270,7 +2615,7 @@ impl SettingsApp {
 
         // Group 2: Display, font strategy & behavior, on the appearance page
         if page.id() == PageId::Appearance {
-        page.section(ui, sections::DISPLAY, |ui, _| {
+        page.section(ui, sections::DISPLAY, |ui, page| {
         setting_group(ui, theme, &tr!(text::display::TITLE).to_string(), |ui| {
             let desc: &str = &tr!(text::display::FONT_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::appearance::font_family::LABEL).to_string();
@@ -2278,12 +2623,9 @@ impl SettingsApp {
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 let mut focused = false;
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    focused = ui
-                        .select(&mut self.font_family, &self.font_options)
-                        .w_fill()
-                        .aria_label(label)
-                        .response()
-                        .focused();
+                    let response = ui.select(&mut self.font_family, &self.font_options).w_fill().aria_label(label).response();
+                    page.reveal_target(ui, "display.font", &response);
+                    focused = response.focused();
                     if waits {
                         focused |= restart_offer_row(ui, theme, &mut restart_clicked);
                     }
@@ -2316,6 +2658,7 @@ impl SettingsApp {
                             // Tauri app's slider says it.
                             .aria_value(&said)
                             .response();
+                        page.reveal_target(ui, "display.scaling", &slider_resp);
                         if slider_resp.changed() {
                             self.ui_scaling = onto_ui_scaling_steps(self.ui_scaling, slider_val);
                             // The words for the value were made before the slider took the
@@ -2345,20 +2688,22 @@ impl SettingsApp {
             // One row each, the item's name on the left and its switch in the control's place,
             // in the order of the Tauri app's pages. The switch carries no text of its own, so
             // it is named for assistive technology by the row.
-            let switch_row = |ui: &mut Ui<'_>, label: Key, desc: Option<Key>, value: &mut bool, changed: &mut bool| {
+            let mut switch_row = |ui: &mut Ui<'_>, id: &str, label: Key, desc: Option<Key>, value: &mut bool, changed: &mut bool| {
                 let label = label.to_string();
                 let desc = desc.map(|desc| desc.to_string());
                 setting_row_with_focus(ui, theme, &label, desc.as_deref(), |ui| {
                     let response = ui.switch(value, "").aria_label(&label).response();
+                    page.reveal_target(ui, id, &response);
                     if response.changed() {
                         *changed = true;
                     }
                     response.focused()
                 });
             };
-            switch_row(ui, text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
+            switch_row(ui, "display.foreground", text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
             switch_row(
                 ui,
+                "display.resend_button",
                 config_page::appearance::show_resend_button::LABEL,
                 Some(text::display::RESEND_BUTTON_DESCRIPTION),
                 &mut self.show_resend_button,
@@ -2366,6 +2711,7 @@ impl SettingsApp {
             );
             switch_row(
                 ui,
+                "display.auto_clear",
                 config_page::others::auto_clear_the_message_box::LABEL,
                 None,
                 &mut self.auto_clear_message_box,
@@ -2373,6 +2719,7 @@ impl SettingsApp {
             );
             switch_row(
                 ui,
+                "display.update_check",
                 app_update::CHECK_AT_START,
                 Some(text::display::UPDATE_CHECK_DESCRIPTION),
                 &mut self.check_software_updates,

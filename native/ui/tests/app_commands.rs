@@ -135,13 +135,17 @@ fn the_visibility_hotkey_minimizes_in_the_next_frame_and_other_actions_are_left_
     let before = app.snapshot();
     assert_eq!(app.apply_command(hotkey("toggle_translation")), CommandEffect::None);
     assert_eq!(app.apply_command(hotkey("toggle_tts")), CommandEffect::None);
+    assert_eq!(app.apply_command(hotkey("toggle_transcription_send")), CommandEffect::None);
+    assert_eq!(app.apply_command(hotkey("toggle_rvc")), CommandEffect::None);
     // Actions this screen does not serve are never bound; one that arrives anyway does nothing.
     assert_eq!(app.apply_command(hotkey("open_quick_chat")), CommandEffect::None);
-    assert_eq!(app.apply_command(hotkey("toggle_transcription_send")), CommandEffect::None);
     assert_eq!(app.snapshot(), before);
 
     assert!(SettingsApp::SERVED_HOTKEYS.contains(&"toggle_vrct_visibility"));
-    assert!(!SettingsApp::SERVED_HOTKEYS.contains(&"toggle_transcription_send"), "no hotkey turns the microphone on here");
+    // The microphone's hotkey is served now that the control panel shows its switch, says why
+    // it cannot turn on, and has the stop and the mute beside it.
+    assert!(SettingsApp::SERVED_HOTKEYS.contains(&"toggle_transcription_send"));
+    assert!(!SettingsApp::SERVED_HOTKEYS.contains(&"open_quick_chat"), "the quick chat has no window yet");
     config.close();
 }
 
