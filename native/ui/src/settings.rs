@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 
 use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
+use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
 use crate::panel::{ControlPanel, PanelAction, PanelContext};
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
@@ -223,6 +224,8 @@ pub struct SettingsApp {
     voice: VoiceControls,
     /// What the tray menu was last told its voice items can do.
     tray_voice: Option<TrayVoice>,
+    /// The control panel's six feature switches.
+    switches: FeatureSwitches,
     /// Wakes the app once a second while it has a tray icon, so the tray menu follows the voice
     /// also while no window draws.
     voice_clock: Option<VoiceClock>,
@@ -426,6 +429,7 @@ impl SettingsApp {
             },
             voice: VoiceControls::new(),
             tray_voice: None,
+            switches: FeatureSwitches::new(),
             voice_clock: None,
             panel: ControlPanel::new(),
             panel_theme: None,
@@ -1746,8 +1750,16 @@ pub enum CommandEffect {
 impl SettingsApp {
     /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
     /// bound: a key bound for nothing would be taken from every other program for no effect.
-    pub const SERVED_HOTKEYS: [&'static str; 5] =
-        ["toggle_vrct_visibility", "toggle_translation", "toggle_tts", "stop_voice", "toggle_voice_mute"];
+    pub const SERVED_HOTKEYS: [&'static str; 8] = [
+        "toggle_vrct_visibility",
+        "toggle_translation",
+        "toggle_tts",
+        "stop_voice",
+        "toggle_voice_mute",
+        "toggle_transcription_send",
+        "toggle_transcription_receive",
+        "toggle_rvc",
+    ];
 
     /// Carries out the hotkey action `action`, as pressing the control on the screen does.
     fn press_hotkey(&mut self, action: &str) -> CommandEffect {
@@ -1777,10 +1789,29 @@ impl SettingsApp {
             // The same presses as the control panel's two buttons and the tray menu's two items.
             "stop_voice" => self.apply_command(AppCommand::StopSpeech),
             "toggle_voice_mute" => self.apply_command(AppCommand::ToggleMute),
+            // The same presses as the control panel's switches, with their rules: a switch that
+            // misses something is not turned on, and the panel shows why.
+            "toggle_transcription_send" => self.press_switch(Feature::MicInput),
+            "toggle_transcription_receive" => self.press_switch(Feature::Listening),
+            "toggle_rvc" => self.press_switch(Feature::Rvc),
             // An action this screen does not serve is never bound; one that arrives anyway does
             // nothing.
             _ => CommandEffect::None,
         }
+    }
+
+    /// A feature switch pressed by its hotkey: the same press as on the control panel, with the
+    /// state of this moment. Asks for no window.
+    fn press_switch(&mut self, feature: Feature) -> CommandEffect {
+        if let Some(link) = self.core_link.clone() {
+            let now = Instant::now();
+            let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+            let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+            // The answers that came since the panel last drew, so the press starts from them.
+            self.switches.poll(&link, now, &inputs);
+            self.switches.press(feature, &link, self.realtime.as_deref(), &inputs, now);
+        }
+        CommandEffect::None
     }
 
     /// Stop speech and Mute as the core has them now, for the control panel and the tray menu.
@@ -1831,14 +1862,47 @@ impl SettingsApp {
         }
         // While the panel shows the voice, it reads it: a frame is drawn when the next read or
         // the next change of the stop's words is due.
-        if let Some(wait) = self.sync_voice() {
+        let voice_wait = self.sync_voice();
+        let now = Instant::now();
+        let link = self.core_link.clone();
+        let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+        let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+        // The switches read their state while the panel shows them, and only then.
+        let switch_wait = link.as_ref().map(|link| {
+            self.switches.poll(link, now, &inputs);
+            self.switches.next_poll(now)
+        });
+        if let Some(wait) = [voice_wait, switch_wait].into_iter().flatten().min() {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         }
         let theme = self.theme;
-        let ready = self.core_link.as_ref().is_some_and(|link| link.is_ready());
-        let actions = self.panel.show(ui, &PanelContext { theme: &theme, ready, voice: self.voice.state() });
+        let ready = link.as_ref().is_some_and(|link| link.is_ready());
+        let views = if link.is_some() { self.switches.views(&inputs, now) } else { Vec::new() };
+        let switch_refusal = self.switches.refusal().map(|refusal| refusal.words());
+        let actions = self.panel.show(
+            ui,
+            &PanelContext {
+                theme: &theme,
+                ready,
+                voice: self.voice.state(),
+                switches: &views,
+                explained: self.switches.explained(),
+                switch_refusal: switch_refusal.as_deref(),
+            },
+        );
         for action in actions {
             match action {
+                PanelAction::Toggle(feature) => {
+                    if let Some(link) = &link {
+                        self.switches.press(feature, link, self.realtime.as_deref(), &inputs, now);
+                    }
+                    ui.request_repaint();
+                }
+                // The settings open on the page that provides what the switch misses.
+                PanelAction::OpenSettingsPage(page) => {
+                    self.frame.open_page(page);
+                    self.platform.commands.send(AppCommand::OpenSettings);
+                }
                 PanelAction::StopSpeech => {
                     // The panel shows the stop's state, so its press is sent only while offered.
                     if let Some(link) = self.core_link.clone() {

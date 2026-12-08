@@ -23,7 +23,7 @@ use astarot_core::controller::Services;
 use astarot_platform::{AppCommand, HotkeyId, Platform, TrayService, TrayState, TrayVoice};
 use astarot_ui::core_link::{CoreLink, Hooks, endpoint};
 use astarot_ui::settings::CommandEffect;
-use astarot_ui::{SettingsApp, StopPhase, VoiceControls};
+use astarot_ui::{Feature, FeatureSwitches, SettingsApp, StopPhase, SwitchInputs, VoiceControls};
 use segal_cpui::FontConfig;
 use serde_json::{Value, json};
 
@@ -301,4 +301,94 @@ fn the_tray_menu_and_the_hotkeys_press_the_same_mute_and_the_tray_is_told() {
     assert!(SettingsApp::SERVED_HOTKEYS.contains(&"toggle_voice_mute"));
 
     assert!(run.link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the switches
+
+const NO_INPUTS: SwitchInputs<'static> = SwitchInputs { realtime: None, muted: false };
+
+/// Polls the switches as frames do until `condition` holds.
+fn switches_until(what: &str, switches: &mut FeatureSwitches, link: &CoreLink, mut condition: impl FnMut(&FeatureSwitches) -> bool) {
+    eventually(what, || {
+        switches.poll(link, Instant::now(), &NO_INPUTS);
+        condition(switches)
+    });
+}
+
+#[test]
+fn drawing_the_switches_turns_nothing_on_and_a_blocked_press_sends_nothing() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut switches = FeatureSwitches::new();
+    // The core says what each switch misses on a PC with no audio device and no model.
+    switches_until("the core answers which switches are blocked", &mut switches, link, |switches| {
+        switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).block.is_some()
+    });
+    for _ in 0..5 {
+        switches.poll(link, Instant::now(), &NO_INPUTS);
+    }
+    let views = switches.views(&NO_INPUTS, Instant::now());
+    assert!(views.iter().all(|view| !view.on && !view.pending), "{views:?}");
+    assert_eq!(run.read("voice_status")["tts_enabled"], json!(false), "reading the switches turned nothing on");
+    assert_eq!(run.read("direct_voice_state")["requested"], json!(false));
+
+    // The voice changer has no model: the press turns nothing on and shows why instead.
+    let rvc = switches.view(Feature::Rvc, &NO_INPUTS, Instant::now());
+    let block = rvc.block.expect("blocked");
+    assert!(!block.words().is_empty());
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()), "nothing is sent");
+    assert_eq!(switches.explained(), Some(Feature::Rvc));
+    assert_eq!(switches.refusal(), None);
+    assert_eq!(run.read("direct_voice_state")["requested"], json!(false));
+    // Pressed again, the reason is put away.
+    assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
+    assert_eq!(switches.explained(), None);
+
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn a_press_asks_the_core_and_the_switch_ends_on_the_cores_answer() {
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut switches = FeatureSwitches::new();
+    switches_until("the core's answers are read", &mut switches, link, |switches| {
+        switches.view(Feature::Rvc, &NO_INPUTS, Instant::now()).block.is_some()
+    });
+
+    for feature in [Feature::Listening, Feature::ChatReading] {
+        let before = switches.view(feature, &NO_INPUTS, Instant::now());
+        if before.block.is_some() {
+            // Blocked on this PC: covered by the test above.
+            continue;
+        }
+        assert!(switches.press(feature, link, None, &NO_INPUTS, Instant::now()), "{feature:?}: the press is sent");
+        switches_until("the press is answered", &mut switches, link, |switches| {
+            !switches.view(feature, &NO_INPUTS, Instant::now()).pending
+        });
+        let after = switches.view(feature, &NO_INPUTS, Instant::now());
+        // On this PC there is nothing to listen to and nothing to read: the core refuses, and
+        // says why; were it to accept, the switch would show on. Never both, never neither.
+        match switches.refusal() {
+            Some(refusal) => {
+                assert_eq!(refusal.feature, feature);
+                assert!(!after.on, "{feature:?}: a refused switch stays off");
+                assert!(!refusal.words().is_empty());
+            }
+            None => assert!(after.on, "{feature:?}: accepted, so it is on"),
+        }
+        if after.on {
+            assert!(switches.press(feature, link, None, &NO_INPUTS, Instant::now()));
+            switches_until("the switch is off again", &mut switches, link, |switches| {
+                let view = switches.view(feature, &NO_INPUTS, Instant::now());
+                !view.on && !view.pending
+            });
+        }
+    }
+    // Without the voice pipeline, its three switches take no press.
+    assert!(!switches.press(Feature::MicInput, link, None, &NO_INPUTS, Instant::now()));
+
+    assert!(link.shutdown(TIMEOUT));
 }
