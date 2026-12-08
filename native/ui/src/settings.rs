@@ -15,6 +15,7 @@ use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
 use astarot_i18n::keys::cpui::settings as text;
+use astarot_i18n::keys::model_downloads as model_text;
 use astarot_i18n::keys::{app_update, common_error, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{
@@ -34,6 +35,7 @@ use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
+use crate::model_downloads::ModelDownloads;
 use crate::io_flow::IoFlow;
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
@@ -224,6 +226,8 @@ pub struct SettingsApp {
     /// The menu of pages, the search and the page open now. It knows nothing of this window.
     frame: SettingsFrame,
 
+    /// The models offered for download, their review and consent, and the downloads that run.
+    downloads: ModelDownloads,
     /// Stop speech and Mute, read and pressed the same way from the control panel, the tray
     /// menu and the hotkeys.
     voice: VoiceControls,
@@ -453,6 +457,7 @@ impl SettingsApp {
                 frame.set_absent_sections(&[sections::VOICE_ROUTE]);
                 frame
             },
+            downloads: ModelDownloads::new(),
             voice: VoiceControls::new(),
             tray_voice: None,
             switches: FeatureSwitches::new(),
@@ -2696,6 +2701,23 @@ impl SettingsApp {
         } else if self.ui_scaling_held {
             self.ui_scaling_held = false;
             ui.request_repaint();
+        }
+
+        // The models offered for download, on the advanced page. The list only reads the catalog
+        // and the state: a download starts from its review alone, after the consent.
+        if page.id() == PageId::AdvancedSettings {
+            page.section(ui, sections::MODEL_DOWNLOADS, |ui, _| {
+                setting_group(ui, theme, &tr!(model_text::TITLE).to_string(), |ui| {
+                    let now = Instant::now();
+                    let link = self.core_link.clone();
+                    if let Some(link) = &link
+                        && let Some(wait) = self.downloads.poll(link, now)
+                    {
+                        ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+                    }
+                    self.downloads.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now);
+                });
+            });
         }
 
         // A page this screen has nothing for yet says so.

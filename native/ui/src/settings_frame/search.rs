@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, main_page};
+use astarot_i18n::keys::{app_update, config_page, main_page, model_downloads};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -25,6 +25,8 @@ pub mod sections {
     pub const TRANSLATION: &str = "translation";
     /// The font, the UI size and the window's behavior.
     pub const DISPLAY: &str = "display";
+    /// The models offered for download, each with its review and consent.
+    pub const MODEL_DOWNLOADS: &str = "model_downloads";
 }
 
 /// One setting the search finds.
@@ -156,6 +158,14 @@ pub const SETTINGS: &[SettingEntry] = &[
         app_update::CHECK_AT_START,
         Some(text::display::UPDATE_CHECK_DESCRIPTION),
         &[],
+    ),
+    entry(
+        "models.catalog",
+        PageId::AdvancedSettings,
+        sections::MODEL_DOWNLOADS,
+        model_downloads::TITLE,
+        Some(model_downloads::HELP),
+        &[model_downloads::REVIEW],
     ),
 ];
 
