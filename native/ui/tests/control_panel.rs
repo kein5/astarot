@@ -371,7 +371,7 @@ fn both_controls_stay_inside_narrow_and_scaled_panels_in_both_languages() {
 // ---- The feature switches ----
 
 fn switch(feature: Feature) -> SwitchView {
-    SwitchView { feature, on: false, pending: false, starting: false, block: None, status: None, level: None }
+    SwitchView { feature, on: false, pending: false, starting: false, waiting: false, block: None, status: None, level: None }
 }
 
 fn six() -> Vec<SwitchView> {

@@ -1834,7 +1834,7 @@ impl SettingsApp {
 
     /// Makes the press that waited for the core's first answers, once they are in.
     fn press_queued_switch(&mut self, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
-        if let Some(feature) = self.switches.take_queued(inputs, now) {
+        for feature in self.switches.take_queued(inputs, now) {
             self.press_switch_with(feature, link, inputs, now);
         }
     }
