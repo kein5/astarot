@@ -243,6 +243,34 @@ def compare(path: str, english: list[Heading], japanese: list[Heading], offset: 
             return
 
 
+def quoted_scalar(first: str, following: list[str]) -> tuple[str, bool]:
+    """The text of the quoted YAML scalar that `first` opens, and whether it closes where the value ends.
+
+    A quoted scalar may run over the lines that follow it, and YAML folds them into one line. It ends at
+    the next quote of its kind that is not escaped ('' in single quotes, a backslash in double quotes),
+    and only a comment may follow that quote on its line.
+    """
+    quote, parts = first[0], []
+    for line in [first[1:], *(next_line.strip() for next_line in following)]:
+        piece, at = [], 0
+        while at < len(line):
+            if quote == '"' and line[at] == "\\":
+                piece.append(line[at:at + 2])
+                at += 2
+            elif quote == "'" and line[at:at + 2] == "''":
+                piece.append("'")
+                at += 2
+            elif line[at] == quote:
+                rest = line[at + 1:]
+                parts.append("".join(piece))
+                return " ".join(parts), not rest.strip() or re.match(r"\s+#", rest) is not None
+            else:
+                piece.append(line[at])
+                at += 1
+        parts.append("".join(piece))
+    return " ".join(parts), False
+
+
 def check_skill_description(path: str, lines: list[str], end: int, japanese: bool, errors: list[str]) -> None:
     """A skill's description is in the skill's language and stays within the format's limit."""
     body = lines[1:max(end - 1, 1)]
@@ -255,12 +283,11 @@ def check_skill_description(path: str, lines: list[str], end: int, japanese: boo
             text = " ".join(next_line.strip() for next_line in
                             takewhile(lambda next_line: next_line.startswith((" ", "\t")), body[index + 1:]))
         elif text[:1] in ("'", '"'):
-            # A quoted YAML scalar ends at the next quote of its kind that is not escaped ('' in single
-            # quotes, \" in double quotes). One that never closes, or closes early, breaks the front
-            # matter, and the skill does not load.
-            quote, inner = text[0], text[1:-1]
-            early = re.search(r"(?<!')'(?!')", inner.replace("''", "")) if quote == "'" else re.search(r'(?<!\\)"', inner)
-            if len(text) < 2 or text[-1] != quote or text.endswith('\\"') or early:
+            # One that never closes, or closes before the value ends, breaks the front matter, and the
+            # skill does not load.
+            quote = text[0]
+            text, closed = quoted_scalar(text, body[index + 1:])
+            if not closed:
                 errors.append(f"{path}:{index + 2}: the description opens with {quote} and that quote does not "
                               f"close at the end of the value, so YAML rejects the front matter")
         elif ": " in text or " #" in text:

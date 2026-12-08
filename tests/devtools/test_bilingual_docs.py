@@ -307,6 +307,22 @@ class FixtureTests(unittest.TestCase):
                     self.skill(fine)
                     self.assertEqual(self.findings(), [])
 
+    def test_a_quoted_skill_description_may_run_over_lines(self):
+        with mock.patch.object(TOOL, "AGENT_ONLY", {"skills/*.md": "reason"}):
+            for fine in ('"Steps for a demo.\n  Use when updating documentation."',
+                         "'Steps for a demo.\n  It''s short.'", '"Steps for a \\"demo\\".\n  More steps." # a note'):
+                with self.subTest(fine=fine):
+                    self.skill(fine)
+                    self.assertEqual(self.findings(), [])
+            # The lines after the first are part of the value: its language and its closing quote are checked.
+            self.skill('"Steps for a demo.\n  手順をまとめる。"')
+            self.assertFinds("skills/demo/SKILL.md:3: the description holds Japanese; this skill is in English only")
+            for broken in ('"Steps for a demo.\n  Use when updating documentation.',
+                           '"Steps for a demo.\n  Use when "updating" documentation."'):
+                with self.subTest(broken=broken):
+                    self.skill(broken)
+                    self.assertFinds("skills/demo/SKILL.md:3: the description opens with")
+
     def test_a_folded_skill_description_is_read_whole(self):
         with mock.patch.object(TOOL, "AGENT_ONLY", {"skills/*.md": "reason"}):
             self.skill(">\n  Steps.\n  More steps.")
