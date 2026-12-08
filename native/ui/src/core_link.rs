@@ -12,6 +12,10 @@
 //!   core refused with (the status and its error code). A screen polls for it once a frame
 //!   ([`CoreLink::take_reply`]), usually through a [`RequestSlot`].
 //!
+//! The core also sends lines nobody asked for by id: its notifications, and refusals of what
+//! was sent without one. The link keeps the last of them, numbered, and a screen reads on from
+//! the last one it saw ([`CoreLink::pushes_since`]).
+//!
 //! Making a link starts the core and listens to it. It sends nothing by itself: no request goes
 //! out until a caller sends one, and listening reads only the settings the core holds.
 //!
@@ -96,7 +100,7 @@
 //! }
 //! ```
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
@@ -112,6 +116,24 @@ pub const REQUEST_ID_PREFIX: &str = "cpui-req-";
 
 /// How an answer line repeats one of the link's ids. Only a line that holds it is parsed.
 const REPLY_MARKER: &str = "\"request_id\":\"cpui-req-";
+
+/// How a line repeats an id of this app's own, the link's or `RealtimeController`'s: an answer
+/// to something the app asked, and so no line the core sent by itself.
+const OWN_REQUEST_MARKER: &str = "\"request_id\":\"cpui-";
+
+/// How many of the lines the core sent by itself are kept for the screens to read.
+const PUSHES_KEPT: usize = 256;
+
+/// A line the core sent by itself: a notification, or a refusal no request asked for by id.
+/// The screens read them in order with [`CoreLink::pushes_since`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Push {
+    /// Its number among the lines kept, counted up from 1. A screen keeps the last one it read.
+    pub seq: u64,
+    pub endpoint: String,
+    pub status: u16,
+    pub result: Value,
+}
 
 /// Every part of the state a change can name.
 const SLICES: [Changed; 6] = [
@@ -296,9 +318,34 @@ struct State {
     done: HashMap<RequestId, Reply>,
     exit_code: Option<i32>,
     waker: Option<Waker>,
+    /// The lines the core sent by itself, newest last, each with its number. Only the last
+    /// [`PUSHES_KEPT`] are kept.
+    pushes: VecDeque<Push>,
+    /// The number of the last line kept.
+    push_seq: u64,
 }
 
 impl State {
+    /// Keeps `line` when the core sent it by itself: a notification (`/run/…`) or a refusal,
+    /// which no request of this app's own asked for by id. Answers whether it did.
+    fn push(&mut self, line: &UiLine) -> bool {
+        let Some(endpoint) = line.endpoint.as_deref() else { return false };
+        let told = endpoint.starts_with("/run/") || line.status != 200;
+        if !told || line.text.contains(OWN_REQUEST_MARKER) {
+            return false;
+        }
+        let result = match serde_json::from_str::<Value>(&line.text) {
+            Ok(Value::Object(mut object)) => object.remove("result").unwrap_or(Value::Null),
+            _ => Value::Null,
+        };
+        self.push_seq += 1;
+        if self.pushes.len() == PUSHES_KEPT {
+            self.pushes.pop_front();
+        }
+        self.pushes.push_back(Push { seq: self.push_seq, endpoint: endpoint.to_owned(), status: line.status, result });
+        true
+    }
+
     /// Keeps `line` when it answers a pending request. Answers whether it did.
     fn answer(&mut self, line: &UiLine, generation: u64) -> bool {
         if self.pending.is_empty() || !line.text.contains(REPLY_MARKER) {
@@ -363,6 +410,8 @@ impl Shared {
                 done: HashMap::new(),
                 exit_code: None,
                 waker: None,
+                pushes: VecDeque::new(),
+                push_seq: 0,
             }),
         }
     }
@@ -421,7 +470,8 @@ impl Shared {
                 .line
                 .as_ref()
                 .is_some_and(|line| state.answer(line, generation));
-            if changed.is_empty() && !answered {
+            let pushed = !answered && change.line.as_ref().is_some_and(|line| state.push(line));
+            if changed.is_empty() && !answered && !pushed {
                 return;
             }
             state.waker.clone()
@@ -760,6 +810,21 @@ impl CoreLink {
         self.shared.lock().done.remove(&id)
     }
 
+    /// The lines the core sent by itself after the one numbered `seq`, oldest first: its
+    /// notifications (`/run/…`) and the refusals no request asked for by id. A screen keeps
+    /// the number of the last one it read and asks from there once a frame; 0 asks for every
+    /// line still kept. Each line wakes the screens as a change does. Only the last few hundred
+    /// are kept, so a screen that reads seldom misses the oldest.
+    pub fn pushes_since(&self, seq: u64) -> Vec<Push> {
+        self.shared.lock().pushes.iter().filter(|push| push.seq > seq).cloned().collect()
+    }
+
+    /// The number of the last line the core sent by itself, for a screen that wants only what
+    /// comes from now on.
+    pub fn push_seq(&self) -> u64 {
+        self.shared.lock().push_seq
+    }
+
     /// Gives up the request: its answer is dropped, now or when it comes. The core still carries
     /// the request out.
     pub fn forget(&self, id: RequestId) {
@@ -998,6 +1063,42 @@ mod tests {
             count.fetch_add(1, Ordering::SeqCst);
         }));
         (shared, wakes)
+    }
+
+    #[test]
+    fn the_lines_the_core_sends_by_itself_are_kept_in_order_and_wake_the_screens() {
+        let (shared, wakes) = counted(40);
+        let slices = Slices::default();
+        let hear = |generation: u64, line: UiLine| shared.observe(&change(generation, Changed::NOTHING, &slices, Some(line)));
+        // A notification, and a refusal of something sent without an id.
+        hear(41, line(200, "/run/initialization_progress", json!(2), None));
+        hear(42, line(400, "/set/enable/transcription_send", json!({ "error_code": "DEVICE_NO_MIC" }), None));
+        // Not kept: an answer to a read or a write that was no refusal, and the answers to this
+        // app's own requests, whichever part of it asked.
+        hear(43, line(200, "/set/enable/translation", json!(true), None));
+        hear(44, line(200, "/get/data/voice_status", json!({}), None));
+        hear(45, line(400, "/run/stop_voice", json!({}), Some("cpui-stop-3".into())));
+        hear(46, line(200, "/run/send_message_box", json!({}), Some("cpui-req-9".into())));
+        let state = shared.lock();
+        let kept: Vec<(u64, &str, u16)> = state.pushes.iter().map(|push| (push.seq, push.endpoint.as_str(), push.status)).collect();
+        assert_eq!(kept, [(1, "/run/initialization_progress", 200), (2, "/set/enable/transcription_send", 400)]);
+        assert_eq!(state.pushes[0].result, json!(2));
+        assert_eq!(state.pushes[1].result["error_code"], "DEVICE_NO_MIC");
+        drop(state);
+        assert_eq!(wakes.load(Ordering::SeqCst), 2, "each line kept wakes the screens, and no other does");
+    }
+
+    #[test]
+    fn only_the_last_lines_are_kept_and_their_numbers_go_on() {
+        let (shared, _wakes) = counted(0);
+        let slices = Slices::default();
+        for n in 1..=(PUSHES_KEPT as u64 + 10) {
+            shared.observe(&change(n, Changed::NOTHING, &slices, Some(line(200, "/run/virtual_mic_level", json!(n), None))));
+        }
+        let state = shared.lock();
+        assert_eq!(state.pushes.len(), PUSHES_KEPT);
+        assert_eq!(state.pushes.front().map(|push| push.seq), Some(11));
+        assert_eq!(state.push_seq, PUSHES_KEPT as u64 + 10);
     }
 
     #[test]
