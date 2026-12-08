@@ -101,6 +101,31 @@ pub fn telemetry_rows(body: &Value) -> Vec<(String, String)> {
     rows
 }
 
+/// One line for each event that was sent, newest first: when, whether it arrived, its kind and,
+/// for an error, its code (`sent` of `/get/data/telemetry_preview`, oldest first there).
+pub fn sent_lines(preview: &Value) -> Vec<String> {
+    let rows = preview.get("sent").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    rows.iter()
+        .rev()
+        .map(|row| {
+            let at = row.get("at").map(raw).unwrap_or_default();
+            let arrived = if row.get("accepted").and_then(Value::as_bool) == Some(true) {
+                contents_text::SENT_ACCEPTED
+            } else {
+                contents_text::SENT_FAILED
+            };
+            let body = row.get("body").unwrap_or(&Value::Null);
+            let kind = body.get("event").map(raw).unwrap_or_default();
+            let kind = Key::find(&format!("telemetry_contents.events.{kind}")).map_or(kind, |key| key.to_string());
+            let what = match body.get("error_code").and_then(Value::as_str) {
+                Some(code) => format!("{kind} ({code})"),
+                None => kind,
+            };
+            [at, arrived.to_string(), what].join(" · ")
+        })
+        .collect()
+}
+
 /// What the core says of the notice and the setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NoticeState {
@@ -274,7 +299,10 @@ impl Telemetry {
 
     /// The fold "See what gets sent": the event this PC would send, field by field, where it
     /// goes, and the data itself.
-    fn show_contents(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>) {
+    ///
+    /// `with_sent` adds what has been sent so far, newest first: the settings show it, the
+    /// notice does not, as nothing has been sent before its answer.
+    fn show_contents(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>, with_sent: bool) {
         let mut open = self.preview_open;
         let title = tr!(contents_text::SHOW).to_string();
         let preview = self.preview.clone();
@@ -305,10 +333,24 @@ impl Telemetry {
                     ui.text(tr!(contents_text::RAW)).text_size(small).text_color(quiet);
                     let data = serde_json::to_string_pretty(event).unwrap_or_default();
                     ui.text(data).mono().text_size(small).selectable();
+                    if with_sent {
+                        ui.text(tr!(contents_text::SENT_TITLE)).text_size(small).text_color(quiet);
+                        let sent = sent_lines(preview);
+                        if sent.is_empty() {
+                            ui.text(tr!(contents_text::SENT_NONE)).text_size(small);
+                        }
+                        for line in sent {
+                            ui.text(line).text_size(small);
+                        }
+                    }
                 }
             });
         });
         if open && !self.preview_open {
+            // Read each time it is opened, with a core to ask: what has been sent grows.
+            if link.is_some_and(|link| link.is_ready()) && !self.preview_read.is_pending() {
+                self.preview = None;
+            }
             self.read_preview(link);
         }
         self.preview_open = open;
@@ -347,7 +389,7 @@ impl Telemetry {
                 ui.text(tr!(text::WHAT)).text_size(theme.typography.description);
                 ui.text(tr!(text::NOT_SENT)).text_size(theme.typography.description);
                 ui.text(tr!(text::CHANGE)).text_size(theme.typography.description);
-                self.show_contents(ui, theme, link);
+                self.show_contents(ui, theme, link, false);
                 if let Some(code) = &refusal {
                     let words = astarot_i18n::keys::common_error::UNEXPECTED_ERROR.message().arg("code", code.clone()).to_string();
                     status_readout(ui, theme, ReadoutTone::Failed, &words);
@@ -406,7 +448,7 @@ impl Telemetry {
             if state.pending {
                 status_readout(ui, theme, ReadoutTone::Info, &tr!(setting_text::telemetry::UNANSWERED).to_string());
             }
-            self.show_contents(ui, theme, link);
+            self.show_contents(ui, theme, link, true);
         });
         focused
     }
@@ -465,5 +507,22 @@ mod tests {
         assert_eq!(value("hw.new_part"), Some("x"), "nothing that is sent is left out");
         assert_eq!(value("new_field"), Some("true"));
         assert_eq!(rows.len(), event.as_object().unwrap().len() - 1 + 5, "one row per field, and one per part of the hardware");
+    }
+
+    #[test]
+    fn what_was_sent_is_listed_newest_first_with_whether_it_arrived() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let preview = json!({ "sent": [
+            { "at": "2026-12-07T10:00:00Z", "accepted": true, "body": { "event": "app_started" } },
+            { "at": "2026-12-08T09:00:00Z", "accepted": false, "body": { "event": "error", "error_code": "DEVICE_NO_MIC" } },
+        ] });
+        assert_eq!(
+            sent_lines(&preview),
+            [
+                "2026-12-08T09:00:00Z · Did not arrive · An error happened (DEVICE_NO_MIC)",
+                "2026-12-07T10:00:00Z · Sent · The app started",
+            ]
+        );
+        assert!(sent_lines(&json!({})).is_empty());
     }
 }
