@@ -40,7 +40,7 @@ This guideline gives the people who write and the people who review the same sta
 
 ## D. Consistency between ADRs and with the index
 
-- D-1 (MUST): Show changes of state in the front matter and the index, and do not rewrite the body (a restatement of the existing rule). When a decision changes, write a new ADR and update `validity` and `superseded_by` of the old ADR.
+- D-1 (MUST): Show changes of state in the front matter and the index, and do not rewrite what the body decides or why (a restatement of the existing rule). When a decision changes, write a new ADR and update `validity` and `superseded_by` of the old ADR. A mechanical fix to a path or a term goes into the body without a note, and an ADR whose decision notes changed the body may carry a "Current decision" note at its top ("Writing a new ADR" in the [README](README.md)).
 
 - D-2 (MUST): When you finish writing, regenerate the index and pass the ADR check (as in the existing steps).
 
@@ -126,7 +126,7 @@ ADR は、コードを読んでも分からない判断の理由を残す記録�
 
 ## D. ADR 同士と索引の整合
 
-- D-1（MUST）: 状態の変化は front matter と索引で表し、本文は書き換えない（既存ルールの再確認）。決定が変わったら新しい ADR を書き、古い ADR の validity と superseded_by を更新する。
+- D-1（MUST）: 状態の変化は front matter と索引で表し、本文が決めたことと理由は書き換えない（既存ルールの再確認）。決定が変わったら新しい ADR を書き、古い ADR の validity と superseded_by を更新する。パスと用語の機械的な直しは、注記なしで本文を直す。決定の注記が本文を変えている ADR は、冒頭に「いまの決定」の注記を置いてよい（[README](README.md) の「新しい ADR の書き方」）。
 
 - D-2（MUST）: 書き終えたら索引を作り直し、adr のチェックを通す（既存手順どおり）。
 

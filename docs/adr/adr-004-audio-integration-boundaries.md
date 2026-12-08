@@ -1,17 +1,27 @@
 ---
 date: 2026-10-27
-status: proposed
+status: deprecated
 era: python-sidecar
-validity: unknown
-validity_note: 製品として採用するかが決まっていない（原文の Status）。いまの構成（別プロセスの speech.cpp と、Rust と OS の音声経路）は案 B の形に近いが、本文の確認表の項目を Rust の中核で確かめた記録はない。
+validity: replaced
+validity_note: 製品として採用するかを決めないまま、2026-12-09 の決定で廃止にした。案 B（外部の推論と OS の音声経路）の形は、ADR-005（仮想マイクの寿命と続くミュート）、ADR-006（外部入力の接続の確認）、ADR-007（訳文の読み上げを声の変換へ通す）、ADR-012（音声 AI の推論は原則として speech.cpp で、RVC などは管理対象の例外。音声の入出力は Rust と OS）が、それぞれの決定として実質的に採用した。本文の確認表の項目を Rust の中核で確かめた記録はない。
+superseded_by:
+  - ADR-005
+  - ADR-006
+  - ADR-007
+  - ADR-012
 implementation_status: unknown
 implementation_note: 限定の PoC と局所の修正は Python の実装で行った（本文の追記）。採用の範囲が決まっていないので、実装済みとする基準も決まっていない。
 evidence:
+  - docs/adr/adr-005-managed-microphone-lifetime.md
+  - docs/adr/adr-006-external-source-health.md
+  - docs/adr/adr-007-translated-speech-through-voice-conversion.md
   - docs/adr/adr-012-audio-ai-runtime-consolidation.md
 ---
 # ADR 004: Choose the boundaries of external inference and audio routes conditionally
 
 [日本語版](#adr-004-外部推論と音声経路の境界を条件付きで選ぶ日本語版)
+
+> **Status note** (2026-12-09): This proposal was deprecated by a decision of 2026-12-09. Product adoption of option B was never decided in this ADR. In practice, later ADRs adopted the shape of option B (external inference plus the OS audio route), each as its own decision: [ADR-005](adr-005-managed-microphone-lifetime.md) (the lifetime of the virtual microphone and the persistent mute), [ADR-006](adr-006-external-source-health.md) (the connection check of external input), [ADR-007](adr-007-translated-speech-through-voice-conversion.md) (translated speech through voice conversion) and [ADR-012](adr-012-audio-ai-runtime-consolidation.md) (audio AI inference in speech.cpp as the rule, with managed exceptions such as RVC; audio input and output in Rust and the OS). For the decisions in force, read those ADRs. The comparison of the three options, the conditions that would reverse adoption and the records of the PoCs below stay as a record. There is no record that the items of the check table were checked on the Rust core. The body below has not been rewritten.
 
 Status: **proposed for product adoption / B validation authorized**, 2026-10-27. The requester approved validating B and running model-free tests ahead of the rest. A limited PoC has been run; product adoption is not settled.
 
@@ -99,6 +109,8 @@ The full counts and the measurement boundaries of the repeated and continuous te
 ---
 
 # ADR 004: 外部推論と音声経路の境界を条件付きで選ぶ（日本語版）
+
+> **状態の注記**（2026-12-09）：この提案は、2026-12-09 の決定で廃止にした。案 B を製品として採用するかは、この ADR では決まらなかった。案 B（外部の推論と OS の音声経路）の形は、後続の ADR が、それぞれの決定として実質的に採用した。[ADR-005](adr-005-managed-microphone-lifetime.md)（仮想マイクの寿命と続くミュート）、[ADR-006](adr-006-external-source-health.md)（外部入力の接続の確認）、[ADR-007](adr-007-translated-speech-through-voice-conversion.md)（訳文の読み上げを声の変換へ通す）、[ADR-012](adr-012-audio-ai-runtime-consolidation.md)（音声 AI の推論は原則として speech.cpp で、RVC などは管理対象の例外。音声の入出力は Rust と OS）である。いまの決定は、これらの ADR を読む。下の 3 つの案の比較、採用を覆す条件、PoC の記録は、記録として残す。確認表の項目を Rust の中核で確かめた記録はない。以下の本文は書き換えていない。
 
 Status: **proposed for product adoption / B validation authorized**, 2026-10-27。依頼者がBの検証とモデル不要の先行試験を承認。限定PoCを実行済みで、製品採用は未確定。
 

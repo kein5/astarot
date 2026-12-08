@@ -62,7 +62,12 @@ When a decision made in the conversation meets the conditions, say that you will
 
 ## 4. Update the state
 
-The body is a record of the time of writing, so do not rewrite it. Show what changed later in the front matter and in a dated note added at the top of the body. For the form of the note, see the "Status note" in ADR-003.
+The body is a record of the time of writing, so do not rewrite what it decides or why. Show what changed later in the front matter and in a dated note added at the top of the body. For the form of the note, see the "Status note" in ADR-003.
+
+Two things are allowed (decision of 2026-12-09, "Writing a new ADR" in `docs/adr/README.md`).
+
+- A mechanical fix to a path or a term goes into the body, with no note: a path, a link or a name that moved or was renamed, and a term that the project now writes another way. It changes no decision, reason, value or date.
+- When decision notes have changed what the body decides, you may put a "Current decision" note at the top of the ADR. It says in a few lines what holds now and points to the notes. Update it when you add a decision note.
 
 `status` and `validity` are separate axes. `status` says whether the decision was adopted, and `validity` says whether the decision still holds. ADR-003 has `validity: replaced` while it stays at `status: accepted`.
 
@@ -162,7 +167,12 @@ ADRは公開物です。人の名前、担当者、開発環境の情報を書�
 
 ## 4. 状態を更新する
 
-本文は書いた時点の記録なので書き換えません。後から変わったことは、front matterと、本文の冒頭に足す日付つきの注記で示します。注記の形はADR-003の「状態の注記」を見ます。
+本文は書いた時点の記録なので、本文が決めたことと理由は書き換えません。後から変わったことは、front matterと、本文の冒頭に足す日付つきの注記で示します。注記の形はADR-003の「状態の注記」を見ます。
+
+次の2つはしてかまいません（2026-12-09の決定。`docs/adr/README.md`の「新しい ADR の書き方」）。
+
+- パスと用語の機械的な直しは、注記なしで本文を直します。移したり改名したりしたパス、リンク、名前と、プロジェクトが別の書き方に替えた用語が当たります。決定、理由、値、日付は変えません。
+- 決定の注記が本文の決めたことを変えているときは、ADRの冒頭に「いまの決定」の注記を置けます。いま有効なことを数行で書き、注記を指します。決定の注記を足したら、これも直します。
 
 `status`と`validity`は別の軸です。`status`は判断を採用したかどうか、`validity`はその判断がいまも当てはまるかを表します。ADR-003は`status: accepted`のまま`validity: replaced`になっています。
 
