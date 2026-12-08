@@ -41,7 +41,7 @@ Users run ASTAROT beside VRChat (`PRODUCT.md`), and beside SteamVR when they use
 
 The VR UI depends on the WebView in a second way. Its page is a WebView that is never shown on the desktop: on Windows the app photographs a window parked off screen, and on Linux it moves the page into an offscreen GTK window (`src-tauri/src/vr_panel_surface.rs`). The pixels then go to the SteamVR overlay.
 
-On 2026-12-05 a prototype drew the same small settings screen on three bases, to compare them: CPUI, GPUI with gpui-kit, and a minimal Tauri app without React. The screen had a text field for Japanese input, a switch, a slider, a button with a state label and a scrolling list of 200 rows, in a window of 860 by 640. The table gives what was measured on Linux (Wayland, WebKitGTK 2.54.4, an NVIDIA GPU), with each app idle 8 seconds after it started. These are results on one PC under one load, not a guarantee, and the record of the prototype is not in the repository (section 7).
+On 2026-12-05 a prototype drew the same small settings screen on three bases, to compare them: CPUI, GPUI with gpui-kit, and a minimal Tauri app without React. The screen had a text field for Japanese input, a switch, a slider, a button with a state label and a scrolling list of 200 rows, in a window of 860 by 640. The table gives what was measured on Linux (Wayland, WebKitGTK 2.54.4, an NVIDIA GPU), with each app idle 8 seconds after it started. These are results on one PC under one load, not a guarantee. The record of the prototype is not in the repository: it was written as a working report that names the PC it ran on and paths on that PC, and it has not been edited into a record for `docs/records/`. The figures in the table were copied from that report on 2026-12-09. Whether to add the record is an open question (section 7).
 
 | Base | Start to the first frame (median of 5 runs) | Idle memory, PSS of all processes (median of 3 runs) | Idle GPU memory |
 |---|---|---|---|
@@ -101,6 +101,7 @@ Migration approach
 |---|---|---|
 | Behavior to keep | The items of section 2, decision 3, hold on the CPUI screens | The contracts in `docs/spec/contracts.md` and their tests, and a review of each screen against `DESIGN.md` |
 | Settings | The CPUI app reads and writes the settings file the Tauri app uses, and loses no value | Tests of the CPUI crates against the core's settings |
+| Saving | On a CPUI screen a setting saves by itself, and leaving with a refused or unsaved value drops that value without asking (CT-43) | Tests of the CPUI screens. The tests that CT-43 lists drive the React UI and do not cover them. Which layer the new tests belong to is an open question (section 7) |
 | Japanese input | Composition, conversion and commit work with the input methods of Windows and Linux | Tests that feed input events, and checks by hand on real PCs |
 | Accessibility | Keyboard operation, visible focus, the names a screen reader gets, reduced motion, long Japanese text and narrow windows | Tests of the accessibility tree, and checks by hand on real PCs |
 | Resources | Memory, GPU memory and startup time of the CPUI app on Windows and Linux | Measured on real PCs, with the conditions stated |
@@ -140,7 +141,7 @@ Status: 採用。保守担当者は 2026-12-05 に移行を決め、最初の段
 
 VR の UI は、もう 1 つの形でも WebView に頼っている。VR のページは、デスクトップには出さない WebView である。Windows では画面の外に置いたウィンドウを撮影し、Linux ではページを画面に出ない GTK のウィンドウへ移す（`src-tauri/src/vr_panel_surface.rs`）。その画素を SteamVR のオーバーレイへ渡している。
 
-2026-12-05 に、同じ小さな設定画面を 3 つの基盤で作って比べる試作をした。基盤は、CPUI、GPUI と gpui-kit、React を載せない最小の Tauri のアプリである。画面は 860×640 のウィンドウで、日本語を入力する欄、スイッチ、スライダー、状態のラベルが付いたボタン、200 行のスクロールする一覧を置いた。下の表は、Linux（Wayland、WebKitGTK 2.54.4、NVIDIA の GPU）で、起動から 8 秒たって待機しているアプリを測った値である。1 台の PC の、そのときの負荷での結果であり、保証ではない。試作の記録はリポジトリにない（7）。
+2026-12-05 に、同じ小さな設定画面を 3 つの基盤で作って比べる試作をした。基盤は、CPUI、GPUI と gpui-kit、React を載せない最小の Tauri のアプリである。画面は 860×640 のウィンドウで、日本語を入力する欄、スイッチ、スライダー、状態のラベルが付いたボタン、200 行のスクロールする一覧を置いた。下の表は、Linux（Wayland、WebKitGTK 2.54.4、NVIDIA の GPU）で、起動から 8 秒たって待機しているアプリを測った値である。1 台の PC の、そのときの負荷での結果であり、保証ではない。試作の記録はリポジトリにない。作業の報告として書いたもので、測った PC の名前とその PC のパスを含み、`docs/records/` に置く形に直していないためである。表の値は、2026-12-09 にその報告から写した。記録を足すかは未決である（7）。
 
 | 基盤 | 起動から最初のフレームまで（5 回の中央値） | 待機時のメモリ、全プロセスの PSS（3 回の中央値） | 待機時の GPU のメモリ |
 |---|---|---|---|
@@ -200,6 +201,7 @@ CPUI（crates.io の `cpui`、Apache-2.0）は、CPU で描く Rust の UI の�
 |---|---|---|
 | 守る振る舞い | 2 の決定 3 の項目が、CPUI の画面で成り立つ | `docs/spec/contracts.md` の契約とその試験、画面ごとの `DESIGN.md` との照らし合わせ |
 | 設定 | CPUI のアプリが、Tauri のアプリの使う設定のファイルを読み書きし、値を失わない | 中核の設定に対する CPUI のクレートの試験 |
+| 保存 | CPUI の画面で、設定が自分で保存され、断られた値や保存していない値のまま離れると、何も聞かずにその値を捨てる（CT-43） | CPUI の画面の試験。CT-43 が挙げる試験は React の UI を動かすもので、CPUI の画面には届かない。新しい試験がどの層に入るかは未決である（7） |
 | 日本語の入力 | Windows と Linux の入力方式で、未確定の文字、変換、確定が働く | 入力のイベントを流す試験と、実機での手の確認 |
 | アクセシビリティ | キーボードでの操作、見えるフォーカス、スクリーンリーダーに渡る名前、動きを減らす設定、長い日本語、狭いウィンドウ | アクセシビリティの木の試験と、実機での手の確認 |
 | 資源 | Windows と Linux での、CPUI のアプリのメモリ、GPU のメモリ、起動の時間 | 実機で測り、条件を添える |
