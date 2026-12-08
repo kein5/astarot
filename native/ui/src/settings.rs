@@ -2731,7 +2731,7 @@ impl SettingsApp {
 
         // Usage data, on the advanced page: the switch, and what gets sent.
         if page.id() == PageId::AdvancedSettings {
-            page.section(ui, sections::TELEMETRY, |ui, _| {
+            page.section(ui, sections::TELEMETRY, |ui, page| {
                 setting_group(ui, theme, &tr!(telemetry_text::SECTION_LABEL_TELEMETRY).to_string(), |ui| {
                     let link = self.core_link.clone();
                     // The answers that came are taken before the row is drawn: what was read of
@@ -2741,7 +2741,11 @@ impl SettingsApp {
                     }
                     let label: &str = &tr!(telemetry_text::telemetry::LABEL).to_string();
                     let desc: &str = &tr!(telemetry_text::telemetry::LEAD).to_string();
-                    setting_row_with_focus(ui, theme, label, Some(desc), |ui| self.telemetry.show_setting(ui, theme, link.as_deref()));
+                    setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
+                        // The switch is a stop of Tab also where it has scrolled out of view,
+                        // and what a search result leads to.
+                        self.telemetry.show_setting(ui, theme, link.as_deref(), &mut |ui, switch| page.reveal_target(ui, "usage_data.send", switch))
+                    });
                 });
             });
         }

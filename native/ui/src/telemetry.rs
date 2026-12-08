@@ -427,18 +427,26 @@ impl Telemetry {
     }
 
     /// Draws the setting's row content: the switch, the note while the notice is unanswered,
-    /// and what gets sent. Returns whether the switch has the keyboard.
-    pub fn show_setting(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>) -> bool {
+    /// and what gets sent. `placed` is told of the switch right after it is declared, while
+    /// it can be pressed: its host makes it a stop of Tab and what a search result leads to.
+    /// Returns whether the switch has the keyboard.
+    pub fn show_setting(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        placed: &mut dyn FnMut(&mut Ui<'_>, &cpui::Response),
+    ) -> bool {
         let label = tr!(setting_text::telemetry::LABEL).to_string();
         let state = self.state.unwrap_or_default();
         let mut focused = false;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let mut shown = state.shown();
-            let switch = ui
-                .switch(&mut shown, "")
-                .disabled(self.state.is_none() || self.is_answering() || link.is_none())
-                .aria_label(&label)
-                .response();
+            let disabled = self.state.is_none() || self.is_answering() || link.is_none();
+            let switch = ui.switch(&mut shown, "").disabled(disabled).aria_label(&label).response();
+            if !disabled {
+                placed(ui, &switch);
+            }
             focused = switch.focused();
             if switch.changed()
                 && let Some(link) = link
