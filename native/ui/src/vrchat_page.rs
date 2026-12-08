@@ -220,6 +220,14 @@ impl VrchatPage {
         Some(self.asked.map_or(Duration::ZERO, |asked| (asked + PRESENCE_EVERY).saturating_duration_since(now)))
     }
 
+    /// The page is no longer shown: a text typed into a message format and not saved yet is
+    /// saved now, as when the keyboard leaves its editor. Its host calls this for every frame
+    /// that draws another page; it sends at most once for each editor that was left.
+    pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
+        self.send_format.leave(config, link, &mut self.writes);
+        self.received_format.leave(config, link, &mut self.writes);
+    }
+
     /// Shows or hides the way from this page to `page`: the OSC destination on the advanced
     /// page, the speech output on the text to speech page, chat reading on its own page. Hidden
     /// until the host says that the page has what the way leads to, so that no button opens a

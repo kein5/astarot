@@ -85,6 +85,20 @@ const FORMAT_TEXTS: &[Key] = &[
     config_page::others::message_format_common::settings::AFTER_TRANSLATION,
 ];
 
+/// The same, with the text only the format that is sent has: the one between several
+/// translations.
+const SEND_FORMAT_TEXTS: &[Key] = &[
+    config_page::others::SECTION_LABEL_MESSAGE_FORMATS,
+    config_page::others::message_format_common::example_view::TITLE,
+    config_page::others::message_format_common::settings::BEFORE_ORIGINAL,
+    config_page::others::message_format_common::settings::AFTER_ORIGINAL,
+    config_page::others::message_format_common::settings::BETWEEN,
+    config_page::others::message_format_common::settings::BEFORE_TRANSLATION,
+    config_page::others::message_format_common::settings::AFTER_TRANSLATION,
+    config_page::others::message_format_common::settings::FOR_MULTI_TRANSLATION,
+    config_page::others::message_format_common::settings::BETWEEN_TRANSLATIONS,
+];
+
 /// Every setting the search finds, in the order of the menu's pages and of their rows.
 pub const SETTINGS: &[SettingEntry] = &[
     entry(
@@ -216,7 +230,7 @@ pub const SETTINGS: &[SettingEntry] = &[
             sections::VRCHAT_FORMATS,
             config_page::others::send_message_format::LABEL,
             Some(config_page::others::send_message_format::DESC),
-            FORMAT_TEXTS,
+            SEND_FORMAT_TEXTS,
         )
     },
     SettingEntry {
@@ -482,6 +496,15 @@ mod tests {
         assert_eq!(found("Always on top", "en"), ["display.foreground"]);
         // English shown: the Japanese words find nothing.
         assert_eq!(found("フォント", "en"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_text_only_one_of_two_alike_settings_has_finds_that_one() {
+        let _language = astarot_i18n::testing::use_language("en");
+        // Both message formats are found by what they share; the text between several
+        // translations is in the format that is sent only.
+        assert_eq!(found("before the original", "en"), ["vrchat.send_message_format", "vrchat.received_message_format"]);
+        assert_eq!(found("between translations", "en"), ["vrchat.send_message_format"]);
     }
 
     #[test]

@@ -165,14 +165,22 @@ impl Fields {
         }
     }
 
-    fn format(&self) -> MessageFormat {
+    /// The format the fields hold, over the saved one: a field that still shows the saved text
+    /// keeps that text as it is, and only a field that was edited is read as typed. A saved
+    /// text that holds a backslash and an `n` is shown like a line break, and is not turned
+    /// into one by a change of another field.
+    fn format(&self, saved: &MessageFormat) -> MessageFormat {
+        let part = |field: &str, kept: &str| if field == shown(kept) { kept.to_owned() } else { typed(field) };
         MessageFormat {
-            message: MessageAffixes { prefix: typed(&self.before_original), suffix: typed(&self.after_original) },
-            separator: typed(&self.between),
+            message: MessageAffixes {
+                prefix: part(&self.before_original, &saved.message.prefix),
+                suffix: part(&self.after_original, &saved.message.suffix),
+            },
+            separator: part(&self.between, &saved.separator),
             translation: TranslationAffixes {
-                prefix: typed(&self.before_translation),
-                separator: typed(&self.between_translations),
-                suffix: typed(&self.after_translation),
+                prefix: part(&self.before_translation, &saved.translation.prefix),
+                separator: part(&self.between_translations, &saved.translation.separator),
+                suffix: part(&self.after_translation, &saved.translation.suffix),
             },
             translation_first: self.translation_first,
         }
@@ -198,9 +206,19 @@ impl FormatEditor {
         Self { kind, fields: Fields::default(), taken: None, focused: false, more_open: false }
     }
 
-    /// The format the fields hold now, saved or not.
-    pub fn edited(&self) -> MessageFormat {
-        self.fields.format()
+    /// The format the fields hold now, saved or not, over the saved one.
+    pub fn edited(&self, saved: &MessageFormat) -> MessageFormat {
+        self.fields.format(saved)
+    }
+
+    /// The page is no longer shown: what was typed and not yet saved is saved now, as when the
+    /// keyboard leaves the editor. The editor is not drawn any more, so it cannot notice by
+    /// itself that the keyboard left.
+    pub fn leave(&mut self, config: &Config, link: Option<&CoreLink>, writes: &mut Writes) {
+        if std::mem::take(&mut self.focused) {
+            let saved = config.read(self.kind.setting());
+            self.save(link, writes, &saved);
+        }
     }
 
     /// Takes the saved format into the fields when it changed since they were last taken, unless
@@ -214,8 +232,13 @@ impl FormatEditor {
 
     /// Asks the core to save what the fields hold, when it differs from what is saved.
     fn save(&mut self, link: Option<&CoreLink>, writes: &mut Writes, saved: &MessageFormat) {
-        let edited = self.edited();
-        if edited == *saved {
+        let edited = self.edited(saved);
+        self.send(link, writes, saved, &edited);
+    }
+
+    /// Asks the core to save `format`, when it differs from what is saved.
+    fn send(&mut self, link: Option<&CoreLink>, writes: &mut Writes, saved: &MessageFormat, edited: &MessageFormat) {
+        if edited == saved {
             return;
         }
         if let Some(link) = link
@@ -245,7 +268,7 @@ impl FormatEditor {
         let mut any_focused = false;
         let kind = self.kind;
         let id = kind.id();
-        let preview = examples(kind, &self.edited(), &language);
+        let preview = examples(kind, &self.edited(&saved), &language);
         let mut more_open = self.more_open;
         let fields = &mut self.fields;
         setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
@@ -345,8 +368,9 @@ impl FormatEditor {
             self.save(link, writes, &saved);
             ui.request_repaint();
         } else if reset {
+            // The default itself is written, whatever the saved texts look like in the fields.
             self.fields = Fields::of(&default_format());
-            self.save(link, writes, &saved);
+            self.send(link, writes, &saved, &default_format());
             ui.request_repaint();
         } else if submit || (self.focused && !any_focused) {
             // Enter, or the keyboard left the editor: the texts are saved together.
@@ -379,8 +403,29 @@ mod tests {
         };
         let fields = Fields::of(&format);
         assert_eq!(fields.between, "\\n", "the line break is shown as it is typed");
-        assert_eq!(fields.format(), format);
-        assert_eq!(Fields::of(&default_format()).format(), default_format());
+        assert_eq!(fields.format(&format), format);
+        assert_eq!(Fields::of(&default_format()).format(&default_format()), default_format());
+        // Over another saved format, a field that differs from it is read as typed.
+        assert_eq!(fields.format(&default_format()), format);
+    }
+
+    #[test]
+    fn a_saved_backslash_and_n_is_kept_unless_its_own_field_is_edited() {
+        // Saved as the two characters, which the field shows like a line break.
+        let mut saved = default_format();
+        saved.message.prefix = "\\n".into();
+        let mut fields = Fields::of(&saved);
+        assert_eq!(fields.before_original, "\\n");
+        // Another field is changed: the prefix stays the two characters.
+        fields.translation_first = true;
+        fields.after_original = "]".into();
+        let edited = fields.format(&saved);
+        assert_eq!(edited.message.prefix, "\\n", "not turned into a line break");
+        assert_eq!(edited.message.suffix, "]");
+        assert_eq!(edited.separator, "\n", "a saved line break stays one");
+        // Its own field edited: what is typed is read, and `\n` typed is a line break.
+        fields.before_original = "> \\n".into();
+        assert_eq!(fields.format(&saved).message.prefix, "> \n");
     }
 
     #[test]
