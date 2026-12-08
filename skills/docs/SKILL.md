@@ -90,7 +90,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 2. With `python tools/dev.py check --scope links`, check the links between Markdown files and the links to headings. The links between the user guide's pages are checked by `check_site_anchors.mjs` after the site build.
 3. When you changed only documents, the verification may be scaled to match (AGENTS.md). Write the verification you did not run in the pull request description, with the reason.
 4. Put moves of files and metadata-only changes in a separate pull request from changes to content.
-5. A pull request that includes a file in the code owners' list (`.github/CODEOWNERS`: `CHANGELOG.md`, `docs/release-notes/`, `docs/internals/release-candidates.md`, `NOTICE.md` and others) is merged by a maintainer (the pull-request skill). The user guide (`site/`), the root `README.md` and `docs/readmes/` are not in the list (decision of 2026-12-09), so a pull request that changes only those follows the usual conditions for merging.
+5. A pull request that includes a file in the code owners' list (`.github/CODEOWNERS`: `CHANGELOG.md`, `docs/release-notes/`, `docs/internals/release-candidates.md`, `NOTICE.md` and others) is merged by a maintainer (the pull-request skill). The user guide (`site/`), the workflow that publishes it (`.github/workflows/pages.yml`), the root `README.md` and `docs/readmes/` are not in the list (decisions of 2026-12-09), so a pull request that changes only those follows the usual conditions for merging.
 
 ---
 
@@ -179,4 +179,4 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 2. `python tools/dev.py check --scope links`で、Markdownのファイルどうしのリンクと見出しへのリンクを確かめます。マニュアルのページどうしのリンクは、サイトのビルドのあとの`check_site_anchors.mjs`が確かめます。
 3. 文書だけを直したときは、検証もそれに見合った範囲で構いません（AGENTS.md）。実行しなかった検証は、理由と一緒にPRの本文に書きます。
 4. ファイルの移動やメタデータだけの変更は、内容を変える変更と別のPRにします。
-5. コードオーナーの一覧（`.github/CODEOWNERS`）にあるファイル（`CHANGELOG.md`、`docs/release-notes/`、`docs/internals/release-candidates.md`、`NOTICE.md`など）を含むPRは、保守担当者がマージします（pull-requestスキル）。利用者向けのガイド（`site/`）、ルートの`README.md`、`docs/readmes/`は一覧に入っていません（2026-12-09の決定）。これらだけを変えるPRは、ふつうのマージの条件に従います。
+5. コードオーナーの一覧（`.github/CODEOWNERS`）にあるファイル（`CHANGELOG.md`、`docs/release-notes/`、`docs/internals/release-candidates.md`、`NOTICE.md`など）を含むPRは、保守担当者がマージします（pull-requestスキル）。利用者向けのガイド（`site/`）、それを公開するワークフロー（`.github/workflows/pages.yml`）、ルートの`README.md`、`docs/readmes/`は一覧に入っていません（2026-12-09の決定）。これらだけを変えるPRは、ふつうのマージの条件に従います。

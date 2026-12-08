@@ -1,9 +1,13 @@
 # Code owners review the pull requests that change what the project publishes: the release
 # builds, their signatures and notes, what the packages hold and the licenses shipped in them,
-# the models the app offers for download, and the workflow that publishes the user documentation.
+# and the models the app offers for download.
 # The branch rulesets require a code owner's approval for these files. Other files have no owner,
 # and the pull-request skill (skills/pull-request/SKILL.md, "CI and the conditions for merging")
 # says who may merge them.
+#
+# The user documentation has no owner: its pages (site/), the workflow that deploys them to GitHub
+# Pages (.github/workflows/pages.yml) and the repository's front page (README.md, docs/readmes/).
+# A mistake in them can be corrected by the next pull request (decisions of 2026-12-09).
 #
 # A pull request opened from a code owner's own account cannot be approved by that account, so
 # only a code owner merges it, past the ruleset. Keep the skill in step when this list changes.
@@ -76,8 +80,3 @@
 /native/ops/src/downloads/catalog.rs @kein5
 /native/ocr-runtime/src/models.rs @kein5
 /tools/translation_onnx/publish.py @kein5
-
-# The workflow that deploys the user documentation to GitHub Pages. The pages themselves (site/)
-# and the repository's front page (README.md, docs/readmes/) have no owner: a mistake in them
-# can be corrected by the next pull request (decision of 2026-12-09).
-/.github/workflows/pages.yml @kein5
