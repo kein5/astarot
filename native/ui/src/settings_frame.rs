@@ -90,6 +90,7 @@ use segal_cpui::{
 };
 
 use crate::core_link::{CoreLink, Watch};
+use crate::tab_stops::TabStops;
 
 pub use pages::{PAGES, PageGroup, PageId, PageSpec, split_feature_label};
 pub use search::{SETTINGS, SettingEntry, sections};
@@ -195,6 +196,8 @@ pub struct SettingsFrame {
     last_key: Option<Duration>,
     /// Which of the menu's controls had the keyboard in the last frame, by its place among them.
     menu_stop: Option<usize>,
+    /// The controls of the page open now, so that Tab goes through them where the page scrolls.
+    page_stops: TabStops,
     /// The page whose row the menu last brought into view.
     menu_page: Option<PageId>,
     /// The row of the page open is to take the keyboard.
@@ -880,9 +883,14 @@ impl SettingsFrame {
                     advanced_open: &mut self.advanced_open,
                     folds_open: &mut self.folds_open,
                     reveal: &mut self.reveal,
+                    stops: &mut self.page_stops,
                     has_content: false,
                 };
+                page_ui.stops.begin();
                 content(ui, &mut page_ui);
+                // CPUI's Tab goes only to what is in sight: the control after the one the
+                // keyboard reached comes into view, so Tab goes through a page that scrolls.
+                page_ui.stops.end(ui);
             });
             // If the page did not draw the target section (e.g. an absent or unimplemented
             // section), drop the reveal so it does not stay stuck.
@@ -915,6 +923,7 @@ pub struct PageUi<'f> {
     advanced_open: &'f mut HashSet<PageId>,
     folds_open: &'f mut HashSet<(PageId, &'static str)>,
     reveal: &'f mut Option<Reveal>,
+    stops: &'f mut TabStops,
     has_content: bool,
 }
 
@@ -992,11 +1001,20 @@ impl<'f> PageUi<'f> {
         result
     }
 
+    /// Tells the frame of a control of the page that takes the keyboard, in Tab order, so that
+    /// Tab reaches it also while it is scrolled out of view ([`TabStops`]). A control named
+    /// with [`Self::reveal_target`] is told already; this is for the others of its row, and
+    /// for controls no setting names. Leave a disabled control out.
+    pub fn tab_stop(&mut self, control: &Response) {
+        self.stops.add(control);
+    }
+
     /// Tells the frame which control sets a setting of [`SETTINGS`]: when a search result leads
     /// to the setting, this control takes the keyboard and comes into view, as the first field
     /// of a setting does in the Tauri UI. Call it inside the setting's [section](Self::section),
-    /// right after the control is declared.
+    /// right after the control is declared. The control is a [Tab stop](Self::tab_stop) too.
     pub fn reveal_target(&mut self, ui: &mut Ui<'_>, setting: &str, control: &Response) {
+        self.stops.add(control);
         let Some(reveal) = self.reveal.as_mut().filter(|reveal| reveal.entry.id == setting) else {
             return;
         };
