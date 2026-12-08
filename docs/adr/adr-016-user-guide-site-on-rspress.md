@@ -29,6 +29,8 @@ In this ADR, "the site" means the guide and manual for users that are published 
 
 > **Status note** (2026-12-07): The decision to build the user-facing site on Rspress has not changed. Under [ADR-020](adr-020-trunk-based-development.md) (D6), `.github/workflows/pages.yml` now publishes the site to GitHub Pages on merges into `main` rather than `develop`. The UI kit named in section 7 (`src-ui/views/kit/`) moved into `packages/segal/` (#1431).
 
+> **Status note** (2026-12-09): The third revisit trigger in section 6, "When the app's UI moves from React to another framework", is met. [ADR-021](adr-021-native-ui-on-cpui.md) moves the app's UI from React to native Rust on CPUI. Section 1 gives the app's UI being React as the reason to write the site's components in React, and that reason ends when the Tauri app retires. The review that the trigger asks for has not been done. Until it is, the decision to build the site on Rspress stands.
+
 ## 1. Context
 
 As of 2026-11-19, the site is built with VitePress 1.6.4 (Vue 3). The theme has about 20 Vue components, and the search screen is a copy (`LocalSearchBox.vue`, 1,019 lines) that imports internal files of VitePress 1.6.4. VitePress 1.6.4 does not emit each page's `*.lean.js` under Vite 8, so the site's Vite is pinned to the 6 series (PR #690).
@@ -103,6 +105,8 @@ Related: PR #701、[サイトの再設計](../design/site-redesign/README.md)、
 この ADR の「サイト」は、GitHub Pages で公開している利用者向けのガイドとマニュアル（`site/`）を指す。
 
 > **状態の注記**（2026-12-07）：利用者向けサイトを Rspress で構築する決定自体は変わらない。[ADR-020](adr-020-trunk-based-development.md)（D6）により、`.github/workflows/pages.yml` が GitHub Pages へ公開する契機は `develop` へのマージから `main` へのマージへ移った。また7節の UI 部品キット（`src-ui/views/kit/`）は `packages/segal/` へ移動した（#1431）。
+
+> **状態の注記**（2026-12-09）：6 の 3 つ目の見直す条件「アプリの UI が React から別の枠組みに移るとき」が満たされた。[ADR-021](adr-021-native-ui-on-cpui.md) が、アプリの UI を React から CPUI による Rust ネイティブへ移す。1 は、サイトの部品を React で書く理由に、アプリの UI が React であることを挙げている。この理由は、Tauri のアプリをやめたときになくなる。この条件が求める見直しは、まだしていない。見直すまで、サイトを Rspress で作る決定は有効である。
 
 ## 1. Context（背景）
 
