@@ -14,6 +14,7 @@ use astarot_core::config::{ComputeDevice, Config, SaveOutcome, SettingValue, key
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::config_page::translation::llm_translation_instructions::errors as instructions_error;
+use astarot_i18n::keys::config_page::advanced_settings as telemetry_text;
 use astarot_i18n::keys::cpui::settings as text;
 use astarot_i18n::keys::model_downloads as model_text;
 use astarot_i18n::keys::vc_runtime as runtime_text;
@@ -46,6 +47,7 @@ use crate::quick_settings::QuickSettings;
 use crate::runtime_setup::RuntimeSetup;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
+use crate::telemetry::Telemetry;
 use crate::voice_controls::{POLL_EVERY, VoiceControls};
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
@@ -228,6 +230,8 @@ pub struct SettingsApp {
     /// The menu of pages, the search and the page open now. It knows nothing of this window.
     frame: SettingsFrame,
 
+    /// The one-time notice about usage data, and the setting that changes the choice.
+    telemetry: Telemetry,
     /// The models offered for download, their review and consent, and the downloads that run.
     downloads: ModelDownloads,
     runtimes: RuntimeSetup,
@@ -460,6 +464,7 @@ impl SettingsApp {
                 frame.set_absent_sections(&[sections::VOICE_ROUTE]);
                 frame
             },
+            telemetry: Telemetry::new(),
             downloads: ModelDownloads::new(),
             runtimes: RuntimeSetup::new(),
             voice: VoiceControls::new(),
@@ -1684,6 +1689,13 @@ impl App for SettingsApp {
             self.request_close(ui);
         }
 
+        // The one-time notice about usage data: asked of the core once it is ready, and shown
+        // over the settings while an answer is pending. Nothing is sent before the answer.
+        if let Some(link) = self.core_link.clone() {
+            self.telemetry.poll(&link);
+            self.telemetry.show_notice(ui, &theme, Some(&link));
+        }
+
         // What the core says by itself: its notices show here unless the control panel is open
         // and shows them, and a start-up that failed is said over the settings.
         if let Some(link) = self.core_link.clone() {
@@ -2719,6 +2731,27 @@ impl SettingsApp {
         } else if self.ui_scaling_held {
             self.ui_scaling_held = false;
             ui.request_repaint();
+        }
+
+        // Usage data, on the advanced page: the switch, and what gets sent.
+        if page.id() == PageId::AdvancedSettings {
+            page.section(ui, sections::TELEMETRY, |ui, page| {
+                setting_group(ui, theme, &tr!(telemetry_text::SECTION_LABEL_TELEMETRY).to_string(), |ui| {
+                    let link = self.core_link.clone();
+                    // The answers that came are taken before the row is drawn: what was read of
+                    // the contents shows in the frame its answer woke, with no other event needed.
+                    if let Some(link) = &link {
+                        self.telemetry.poll(link);
+                    }
+                    let label: &str = &tr!(telemetry_text::telemetry::LABEL).to_string();
+                    let desc: &str = &tr!(telemetry_text::telemetry::LEAD).to_string();
+                    setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
+                        // The switch is a stop of Tab also where it has scrolled out of view,
+                        // and what a search result leads to.
+                        self.telemetry.show_setting(ui, theme, link.as_deref(), &mut |ui, switch| page.reveal_target(ui, "usage_data.send", switch))
+                    });
+                });
+            });
         }
 
         // The models offered for download, on the advanced page. The list only reads the catalog
