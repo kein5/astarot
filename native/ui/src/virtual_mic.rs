@@ -166,6 +166,10 @@ pub struct VirtualMic {
     /// Whether the cable's download page could not be opened.
     link_failed: bool,
     was_ready: bool,
+    /// Whether the guide offers the way to the setting where the text to speech output is
+    /// chosen. Off until the settings have that item: the button would lead to a page that
+    /// cannot change it. Its host turns it on with [`Self::offer_output_setting`].
+    offers_output_setting: bool,
 }
 
 /// What a press on the guide asks of its host.
@@ -178,6 +182,13 @@ pub enum GuideAction {
 impl VirtualMic {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Shows or hides the button that opens the text to speech settings while the output is
+    /// not on the cable. Hidden by default; to be turned on by the host once those settings
+    /// have the item that chooses the output device.
+    pub fn offer_output_setting(&mut self, offered: bool) {
+        self.offers_output_setting = offered;
     }
 
     pub fn status(&self) -> Option<&MicStatus> {
@@ -209,7 +220,7 @@ impl VirtualMic {
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
         let ready = link.is_ready();
         if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+            *self = Self { was_ready: ready, offers_output_setting: self.offers_output_setting, ..Self::default() };
         }
         if !ready {
             return None;
@@ -373,7 +384,7 @@ impl VirtualMic {
                     tr!(text::found::OUTPUT_UNSET, playback = playback).to_string()
                 };
                 ui.text(output).text_size(small);
-                if !on_cable {
+                if !on_cable && self.offers_output_setting {
                     open_tts = ui.button(tr!(text::found::OPEN_TTS)).small().outline().disabled(running).clicked();
                 }
 

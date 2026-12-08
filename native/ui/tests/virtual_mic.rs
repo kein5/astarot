@@ -157,7 +157,12 @@ fn a_cable_found_shows_its_two_ends_and_whether_speech_plays_into_it() {
     // The test's button has the keyboard, and nothing was played by opening.
     assert_eq!(stage.focused(), Some((Role::Button, text::test::START.to_string())));
     assert_eq!(*stage.app.guide.check(), Check::Idle);
-    // The settings where the output is chosen are one press away; the guide changes nothing itself.
+    // No way to the text to speech settings is offered while they have no item that chooses
+    // the output: the guide says what is not set, and changes nothing itself.
+    assert!(stage.find(Role::Button, &text::found::OPEN_TTS.to_string()).is_none());
+    // Once its host offers it, the settings are one press away.
+    stage.app.guide.offer_output_setting(true);
+    stage.frames(3);
     stage.click(Role::Button, &text::found::OPEN_TTS.to_string());
     assert_eq!(stage.app.actions, [GuideAction::OpenTtsSettings]);
     assert!(!stage.app.guide.is_open());
