@@ -201,6 +201,8 @@ fn stop_asks_for_nothing_while_there_is_nothing_to_stop_and_says_when_it_can_be_
     let stop = stage.node(Role::Button, &stop_name());
     assert!(!stop.is_disabled());
     assert_eq!(stage.tooltip(), Some(voice_ui::TOPBAR_STOP_IDLE.to_string()));
+    // Assistive technology reads the same after the button's name.
+    assert_eq!(stop.value(), Some(voice_ui::TOPBAR_STOP_IDLE.to_string().as_str()));
     stage.key(Key::Enter);
     stage.click(Role::Button, &stop_name());
     assert_eq!(stage.take_asked(), [], "a press with nothing to stop asks for nothing");
@@ -239,7 +241,13 @@ fn stop_says_what_its_press_is_doing_and_takes_no_other_press_meanwhile() {
     voice.stop_answered(&json!({ "active": false, "queued": 0 }), now);
     stage.app.voice = voice;
     stage.frames(3);
-    assert!(stage.says(&voice_ui::TOPBAR_STOPPED_ANNOUNCE.to_string()), "the stop is said in a line of its own");
+    // The stop is announced once, as a live notice, while the keyboard stays where it is.
+    let announce = voice_ui::TOPBAR_STOPPED_ANNOUNCE.to_string();
+    let notices = |stage: &Stage| stage.nodes().into_iter().filter(|(_, n)| n.role() == Role::Status && n.label() == Some(announce.as_str())).count();
+    assert_eq!(notices(&stage), 1, "{:?}", stage.names());
+    assert!(stage.node(Role::Status, &announce).live().is_some());
+    stage.frames(10);
+    assert_eq!(notices(&stage), 1, "announced once, not once a frame");
 }
 
 #[test]

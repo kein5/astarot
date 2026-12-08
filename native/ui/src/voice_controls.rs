@@ -345,8 +345,6 @@ pub struct VoiceControls {
     mute: RequestSlot,
     /// When the state was last asked for.
     asked: Option<Instant>,
-    /// When the voice's status was last read.
-    read: Option<Instant>,
     /// Whether the core was ready when last looked at: its coming and going resets the state.
     was_ready: bool,
 }
@@ -374,7 +372,6 @@ impl VoiceControls {
             && let Ok(status) = reply.outcome
         {
             self.state.apply_status(&status);
-            self.read = Some(now);
         }
         if let Some(reply) = self.route.poll(link)
             && let Ok(route) = reply.outcome
@@ -407,7 +404,6 @@ impl VoiceControls {
             self.stop.cancel();
             self.mute.cancel();
             self.asked = None;
-            self.read = None;
             self.state.reset();
         }
         ready
@@ -419,17 +415,21 @@ impl VoiceControls {
         self.state.next_tick(now).map_or(read, |tick| tick.min(read))
     }
 
-    /// Whether the voice's status was read a moment ago: while a window or the tray's clock keeps
-    /// reading it, it says whether there is something to stop.
-    pub fn is_fresh(&self, now: Instant) -> bool {
-        self.read.is_some_and(|read| now.saturating_duration_since(read) < 2 * POLL_EVERY)
+    /// Stop speech was pressed on a screen that shows it: sent only while the screen offers it,
+    /// that is while there is something to stop. True when it was sent.
+    pub fn press_stop(&mut self, link: &CoreLink, now: Instant) -> bool {
+        self.send_stop(link, now, false)
     }
 
-    /// Stop speech was pressed, on the panel, in the tray or by its hotkey. True when it was
-    /// sent. While the status is not fresh the press is sent whatever it says: nothing has
-    /// looked for speech since, and the stop must not wait for a look.
-    pub fn press_stop(&mut self, link: &CoreLink, now: Instant) -> bool {
-        let unseen = !self.is_fresh(now);
+    /// Stop speech was pressed where its state is not seen: in the tray menu or by its hotkey.
+    /// Sent whatever the last read says, unless an earlier press still waits for its answer:
+    /// speech may have begun since the read, and a stop that finds nothing to stop does no
+    /// harm. True when it was sent.
+    pub fn press_stop_unseen(&mut self, link: &CoreLink, now: Instant) -> bool {
+        self.send_stop(link, now, true)
+    }
+
+    fn send_stop(&mut self, link: &CoreLink, now: Instant, unseen: bool) -> bool {
         if !self.see_readiness(link) || !self.state.press_stop_with(now, unseen) {
             return false;
         }
@@ -455,7 +455,13 @@ impl VoiceControls {
     fn take_stop_answer(&mut self, link: &CoreLink, now: Instant) {
         if let Some(reply) = self.stop.poll(link) {
             match reply.outcome {
-                Ok(status) => self.state.stop_answered(&status, now),
+                Ok(status) => {
+                    self.state.stop_answered(&status, now);
+                    // A read that set out before the stop would bring back the queue as it was:
+                    // it is given up, and the status is read again at once.
+                    self.status.cancel();
+                    self.asked = None;
+                }
                 Err(error) => self.state.stop_refused(error.error_code()),
             }
         }
