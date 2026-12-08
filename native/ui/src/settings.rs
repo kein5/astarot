@@ -2734,6 +2734,11 @@ impl SettingsApp {
             page.section(ui, sections::TELEMETRY, |ui, _| {
                 setting_group(ui, theme, &tr!(telemetry_text::SECTION_LABEL_TELEMETRY).to_string(), |ui| {
                     let link = self.core_link.clone();
+                    // The answers that came are taken before the row is drawn: what was read of
+                    // the contents shows in the frame its answer woke, with no other event needed.
+                    if let Some(link) = &link {
+                        self.telemetry.poll(link);
+                    }
                     let label: &str = &tr!(telemetry_text::telemetry::LABEL).to_string();
                     let desc: &str = &tr!(telemetry_text::telemetry::LEAD).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| self.telemetry.show_setting(ui, theme, link.as_deref()));
