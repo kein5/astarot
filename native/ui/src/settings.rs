@@ -1669,9 +1669,12 @@ impl App for SettingsApp {
         if let Some(link) = self.core_link.clone() {
             self.hear_notices(&link);
             // A panel that is minimized draws nothing and takes no notice: they show here then.
-            let panel_shows = self.panel_drawn.is_some_and(|drawn| drawn.elapsed() < PANEL_SHOWS_FOR);
-            if !panel_shows {
-                self.show_notices(ui);
+            let panel_wait = self.panel_drawn.and_then(|drawn| PANEL_SHOWS_FOR.checked_sub(drawn.elapsed()));
+            match panel_wait {
+                // Left to the panel for now. Looked at again when its time is up: a panel that
+                // was minimized meanwhile has taken nothing, and the notices then show here.
+                Some(wait) => ui.request_repaint_after(wait.max(Duration::from_millis(16))),
+                None => self.show_notices(ui),
             }
             self.show_startup_failure(ui, &theme, &link);
         }
@@ -1697,6 +1700,7 @@ impl App for SettingsApp {
             // typed in its message box stays; VRChat's typing indicator goes with the panel.
             self.panel_theme = None;
             self.panel_drawn = None;
+            self.io_flow.forget();
             if let Some(link) = self.core_link.clone() {
                 self.message.left(&link);
             }
@@ -2169,6 +2173,7 @@ impl SettingsApp {
                 PanelAction::Close => {
                     self.panel_theme = None;
                     self.panel_drawn = None;
+                    self.io_flow.forget();
                     if let Some(link) = &link {
                         self.message.left(link);
                     }

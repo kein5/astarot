@@ -356,10 +356,16 @@ fn lane_view(input: Input, lane: &Value, traces: &[Trace]) -> LaneView {
 /// The GPUs' memory as the section shows it. An answer that is not one, and a reading left from
 /// the last time the section was open, read as "measuring": the new one follows within a poll.
 pub fn gpu_view(answer: Option<&Value>) -> GpuView {
+    gpu_view_after(answer, Duration::ZERO)
+}
+
+/// [`gpu_view`] of an answer taken `since` ago: the reading has aged that much more.
+pub fn gpu_view_after(answer: Option<&Value>, since: Duration) -> GpuView {
     let measuring = || GpuView::Words(text::gpu::state::MEASURING.to_string());
     let Some(answer) = answer else { return measuring() };
     let Some(gpus) = answer.get("gpus").and_then(Value::as_array) else { return measuring() };
-    if answer.get("age_ms").and_then(Value::as_u64).is_some_and(|age| age > STALE_MS) {
+    let waited = u64::try_from(since.as_millis()).unwrap_or(u64::MAX);
+    if answer.get("age_ms").and_then(Value::as_u64).is_some_and(|age| age.saturating_add(waited) > STALE_MS) {
         return measuring();
     }
     match answer.get("state").and_then(Value::as_str) {
@@ -418,6 +424,8 @@ pub struct IoFlow {
     gpu: Option<Value>,
     gpu_read: RequestSlot,
     gpu_asked: Option<Instant>,
+    /// When the reading of the GPUs' memory was taken: it ages on from then.
+    gpu_taken: Option<Instant>,
     traces: Vec<Trace>,
     /// The last line of the core read ([`CoreLink::pushes_since`]).
     seq: u64,
@@ -451,15 +459,10 @@ impl IoFlow {
             && let Ok(gpu) = reply.outcome
         {
             self.gpu = Some(gpu);
+            self.gpu_taken = Some(now);
         }
         if !open || !link.is_ready() {
-            // Closed, nothing is read, and what was read is not kept to be shown as new later.
-            self.flow_read.cancel();
-            self.gpu_read.cancel();
-            self.flow = None;
-            self.gpu = None;
-            self.flow_asked = None;
-            self.gpu_asked = None;
+            self.forget();
             return None;
         }
         let due = |asked: Option<Instant>, every: Duration| asked.is_none_or(|asked| now.saturating_duration_since(asked) >= every);
@@ -479,13 +482,26 @@ impl IoFlow {
         Some(wait(self.flow_asked, FLOW_EVERY).min(wait(self.gpu_asked, GPU_EVERY)))
     }
 
+    /// Drops what was read of the routes and the GPUs' memory and the reads on their way, as
+    /// when the section closes: nothing read before is shown as new later. The times of the
+    /// messages are kept. Called also when the whole panel closes.
+    pub fn forget(&mut self) {
+        self.flow_read.cancel();
+        self.gpu_read.cancel();
+        self.flow = None;
+        self.gpu = None;
+        self.flow_asked = None;
+        self.gpu_asked = None;
+        self.gpu_taken = None;
+    }
+
     /// What the section shows now.
     pub fn view(&self) -> FlowView {
         let lanes = self.flow.as_ref().map_or_else(Vec::new, |flow| {
             Input::ALL.into_iter().filter_map(|input| Some(lane_view(input, flow.get(input.id()).filter(|lane| lane.is_object())?, &self.traces))).collect()
         });
         let round_trip = self.flow.as_ref().and_then(|flow| flow.get("conversion_round_trip_ms")).and_then(Value::as_u64);
-        FlowView { lanes, round_trip: round_trip.map(|ms| tr!(text::CONVERSION_LIVE, ms = ms).to_string()), gpu: gpu_view(self.gpu.as_ref()) }
+        FlowView { lanes, round_trip: round_trip.map(|ms| tr!(text::CONVERSION_LIVE, ms = ms).to_string()), gpu: gpu_view_after(self.gpu.as_ref(), self.gpu_taken.map_or(Duration::ZERO, |taken| taken.elapsed())) }
     }
 
     /// The traces kept, newest last.
@@ -664,6 +680,10 @@ mod tests {
         let integrated = json!({ "name": "GPU B", "total": 128 * 1024 * 1024, "used": 0, "app": { "speech": 0, "conversion": 0, "other": 0 }, "app_shared": 0 });
         // A reading left from before the section was opened again is not shown.
         assert_eq!(words(gpu_view(Some(&json!({ "state": "ready", "gpus": [discrete.clone()], "age_ms": 6000 })))), "Reading the VRAM in use.");
+        // So is one that was fresh when it came and has waited here since.
+        let fresh = json!({ "state": "ready", "gpus": [discrete.clone()], "age_ms": 200 });
+        assert!(matches!(gpu_view_after(Some(&fresh), Duration::from_secs(4)), GpuView::Rows(_)));
+        assert_eq!(words(gpu_view_after(Some(&fresh), Duration::from_secs(6))), "Reading the VRAM in use.");
         // An integrated GPU the app does not work on has no row.
         assert_eq!(words(gpu_view(Some(&json!({ "state": "ready", "gpus": [integrated.clone()], "age_ms": 100 })))), "No GPU with memory of its own was found.");
 

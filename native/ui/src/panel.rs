@@ -216,10 +216,18 @@ impl ControlPanel {
     /// While the core starts: that it is starting, and how far it has come. The controls under
     /// it keep their places and take no press until it is ready.
     fn startup(&self, ui: &mut Ui<'_>, cx: &PanelContext<'_>) {
-        if cx.ready || cx.ended {
-            return;
-        }
         let theme = cx.theme;
+        // In a scope of its own: when it goes, the controls after it keep their identity, and
+        // with it the keyboard.
+        ui.key("panel-startup", |ui| {
+            if cx.ready || cx.ended {
+                return;
+            }
+            Self::startup_rows(ui, cx, theme);
+        });
+    }
+
+    fn startup_rows(ui: &mut Ui<'_>, cx: &PanelContext<'_>, theme: &SegalTheme) {
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             ui.text(tr!(studio::STARTUP_STATUS)).text_size(theme.typography.description);
             // Nothing is said of the steps before the core's first report.
@@ -309,7 +317,9 @@ impl ControlPanel {
         let theme = cx.theme;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             for switch in cx.switches {
-                self.switch_row(ui, cx, switch, actions);
+                // Each row by its feature: a reason that opens or closes under one switch leaves
+                // the identity of the others, and the keyboard on the switch it was on.
+                ui.key(("switch", switch.feature.id()), |ui| self.switch_row(ui, cx, switch, actions));
             }
             if let Some(refusal) = cx.switch_refusal {
                 status_readout(ui, theme, ReadoutTone::Failed, refusal);

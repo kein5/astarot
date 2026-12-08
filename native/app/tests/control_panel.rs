@@ -674,6 +674,8 @@ fn the_language_settings_change_one_thing_at_a_time_through_the_core() {
     assert_eq!(swapped.targets[0].0, first.yours);
     assert_eq!(run.read("selected_tab_no"), json!("1"), "the preset is as it was");
 
+    // Another preset's targets as they are before the changes, for what follows to leave alone.
+    let other_before = run.read("selected_target_languages")["2"].clone();
     // A second target is added, and removed again; it keeps its language.
     assert!(languages.set_target_count(link, true));
     let added = settle(&mut languages, "the target is added");
@@ -685,7 +687,7 @@ fn the_language_settings_change_one_thing_at_a_time_through_the_core() {
     assert!(!languages.set_target_count(link, false), "the first target cannot be removed");
     // A change names only its own slot: the other presets' targets are not sent back.
     let others = run.read("selected_target_languages");
-    assert_eq!(others["2"], run.read("selected_target_languages")["2"]);
+    assert_eq!(others["2"], other_before);
     assert!(others["1"]["2"]["language"].is_string(), "the slot that was turned off keeps its language: {others}");
 
     // Another preset.
