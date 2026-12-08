@@ -21,6 +21,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use astarot_core::config::keys;
 use astarot_i18n::keys::{main_page, realtime as realtime_text, voice_ui};
 use astarot_i18n::{Key, tr};
 use serde_json::{Value, json};
@@ -37,6 +38,9 @@ pub const LEVEL_EVERY: Duration = Duration::from_millis(500);
 pub const SWITCH_WAITS: Duration = Duration::from_millis(5000);
 /// The level at which Mic input's meter is full (`mic_threshold_max` of the shipping UI).
 pub const LEVEL_MAX: f64 = 2000.0;
+
+/// The code of a switch the core answered "off" for when it was asked to turn it on.
+const NOT_TURNED_ON: &str = "switch_not_turned_on";
 
 /// One of the six switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -186,6 +190,11 @@ pub struct SwitchView {
     pub on: bool,
     /// A press is on its way to the core.
     pub pending: bool,
+    /// The press on its way turns it on. A start can be taken back; a stop cannot.
+    pub starting: bool,
+    /// The press waits for the core's first answers and was not sent yet: a second press
+    /// takes it back, whichever switch it is.
+    pub waiting: bool,
     /// Why it cannot be turned on; only while it is off and nothing is on its way.
     pub block: Option<Block>,
     /// What it is doing, under its name.
@@ -198,7 +207,7 @@ impl SwitchView {
     /// Whether a press does something now: turns it on or off, takes a start back, or says why
     /// it cannot be turned on. A request on its way that cannot be taken back takes no press.
     pub fn pressable(&self) -> bool {
-        !self.pending || self.on || matches!(self.feature, Feature::MicInput | Feature::Tts | Feature::Rvc)
+        !self.pending || self.waiting || (self.starting && matches!(self.feature, Feature::MicInput | Feature::Tts | Feature::Rvc))
     }
 }
 
@@ -207,6 +216,8 @@ impl SwitchView {
 struct CoreSwitch {
     on: bool,
     slot: RequestSlot,
+    /// What the press on its way asked for.
+    asked: Option<bool>,
 }
 
 /// A switch whose state arrives apart from the answer to its press.
@@ -216,6 +227,18 @@ struct Asked(Option<(bool, Instant)>);
 impl Asked {
     fn pending(self, actual: bool, now: Instant) -> bool {
         self.0.is_some_and(|(target, at)| target != actual && now.saturating_duration_since(at) < SWITCH_WAITS)
+    }
+
+    fn target(self) -> Option<bool> {
+        self.0.map(|(target, _)| target)
+    }
+
+    /// The core reports `actual`: a press that asked for it has arrived and is over. Kept
+    /// longer, it would read as on its way again when the state changes for another reason.
+    fn observe(&mut self, actual: bool) {
+        if self.target() == Some(actual) {
+            self.0 = None;
+        }
     }
 }
 
@@ -231,6 +254,10 @@ struct DirectState {
     settings: Value,
     /// Whether direct voice goes to a chosen output device (Windows) and not the managed route.
     to_device: bool,
+    /// Why the conversion ended by itself, by its code.
+    error: Option<String>,
+    /// The core's number for this report, which orders the reports.
+    observation: Option<u128>,
 }
 
 impl DirectState {
@@ -244,6 +271,8 @@ impl DirectState {
             converted: value.get("mode").and_then(Value::as_str) == Some("converted"),
             settings: value.get("settings").cloned().unwrap_or(Value::Null),
             to_device: value.get("output_route").and_then(Value::as_str) == Some("device"),
+            error: value.get("error").and_then(Value::as_str).filter(|code| !code.is_empty()).map(str::to_owned),
+            observation: value.get("observation_id").and_then(Value::as_str).and_then(|id| id.parse().ok()),
         }
     }
 
@@ -304,6 +333,20 @@ pub struct FeatureSwitches {
     recorder_read: RequestSlot,
     asked: Option<Instant>,
     level_asked: Option<Instant>,
+    /// How often the captions are read now ([`Self::poll`]).
+    level_every: Duration,
+    /// Whether the core has answered what the switches miss, and the voice changer's state:
+    /// before both, a press that turns a switch on waits.
+    readiness_known: bool,
+    /// The switches a press asked to turn on before the core's answers were in, in the order
+    /// they were pressed.
+    queued: Vec<Feature>,
+    /// The voice changer's request on its way is a stop.
+    rvc_stopping: bool,
+    /// Listening's answer to a press stands until the captions' state has been read after it.
+    listening_held: bool,
+    /// The voice pipeline's last error seen, to tell a new one.
+    seen_error: Option<String>,
     was_ready: bool,
     refusal: Option<SwitchRefusal>,
     /// The blocked switch whose reason is shown: the one last pressed.
@@ -333,16 +376,31 @@ impl FeatureSwitches {
             && let Ok(Value::Object(answer)) = reply.outcome
         {
             self.blocks = answer.iter().filter_map(|(id, value)| Some((id.clone(), Block::parse(value)?))).collect();
+            self.readiness_known = true;
         }
         if let Some(reply) = self.direct_read.poll(link)
             && let Ok(state) = reply.outcome
         {
-            self.direct = DirectState::parse(&state);
+            self.take_direct(&state);
         }
         if let Some(reply) = self.captions_read.poll(link)
             && let Ok(state) = reply.outcome
         {
             self.captions = state;
+            self.listening_held = false;
+        }
+        // The voice pipeline's switches: a press is over once the core reports what it asked
+        // for, and when the pipeline says that it failed.
+        if let Some(snap) = inputs.realtime {
+            self.translation.observe(snap.translation_enabled);
+            self.tts.observe(snap.tts_enabled);
+            if snap.last_error != self.seen_error {
+                self.seen_error.clone_from(&snap.last_error);
+                if snap.last_error.is_some() {
+                    self.translation = Asked::default();
+                    self.tts = Asked::default();
+                }
+            }
         }
         if let Some(reply) = self.recorder_read.poll(link)
             && let Ok(levels) = reply.outcome
@@ -351,8 +409,25 @@ impl FeatureSwitches {
         }
         for (feature, switch) in [(Feature::Listening, &mut self.listening), (Feature::ChatReading, &mut self.chat_reading)] {
             if let Some(reply) = switch.slot.poll(link) {
+                let asked = switch.asked.take();
+                if feature == Feature::Listening {
+                    // Its answer stands until the captions are read after it. A read on its
+                    // way was asked before the answer and may tell the state before the press:
+                    // it is dropped, and the captions are read again.
+                    self.listening_held = true;
+                    self.captions_read.cancel();
+                    self.level_asked = None;
+                }
                 match reply.outcome {
-                    Ok(on) => switch.on = on.as_bool().unwrap_or(switch.on),
+                    Ok(on) => {
+                        switch.on = on.as_bool().unwrap_or(switch.on);
+                        // Asked to turn on and answered "off": the core did not start it. Why
+                        // it did not comes on a line of its own, which this screen does not
+                        // hear yet, so the refusal names the page to check.
+                        if asked == Some(true) && !switch.on {
+                            self.refusal = Some(SwitchRefusal { feature, code: NOT_TURNED_ON.to_owned() });
+                        }
+                    }
                     Err(error) => {
                         let code = error.error_code().unwrap_or("request_failed").to_owned();
                         self.refusal = Some(SwitchRefusal { feature, code });
@@ -364,6 +439,18 @@ impl FeatureSwitches {
         if !ready {
             return;
         }
+        // The core's own state of the two switches it keeps: it also turns them off by itself
+        // (a changed engine stops Listening), which no answer to a press tells.
+        // Listening runs on one of two paths. The recorder's keeps the setting on; realtime
+        // captions turn the setting off and say in their own state that the speaker is asked for.
+        let config = link.backend().core().config();
+        if !self.listening.slot.is_pending() && !self.listening_held {
+            let captions = self.captions.get("speaker").and_then(|speaker| speaker.get("requested")).and_then(Value::as_bool);
+            self.listening.on = config.read(keys::ENABLE_TRANSCRIPTION_RECEIVE) || captions == Some(true);
+        }
+        if !self.chat_reading.slot.is_pending() {
+            self.chat_reading.on = config.read(keys::ENABLE_OCR_CAPTURE);
+        }
         if self.asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY) {
             self.asked = Some(now);
             if !self.readiness.is_pending() {
@@ -373,21 +460,38 @@ impl FeatureSwitches {
                 self.direct_read.send(link, &endpoint::get_data("direct_voice_state"), None);
             }
         }
-        // Mic input's words and level, only while it is on or on its way.
+        // The captions' state: every second for Listening, and twice as often while Mic input
+        // is on or on its way, for its words and its level. The recorder's level only then.
         let mic_runs = inputs.realtime.is_some_and(mic_on_or_pending);
         if !mic_runs {
-            self.captions = Value::Null;
             self.recorder_level = None;
-            self.level_asked = None;
-        } else if self.level_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= LEVEL_EVERY) {
+        }
+        let every = if mic_runs { LEVEL_EVERY } else { POLL_EVERY };
+        self.level_every = every;
+        if self.level_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= every) {
             self.level_asked = Some(now);
             if !self.captions_read.is_pending() {
                 self.captions_read.send(link, &endpoint::get_data("realtime_asr_state"), None);
             }
-            if !self.recorder_read.is_pending() {
+            if mic_runs && !self.recorder_read.is_pending() {
                 self.recorder_read.send(link, &endpoint::get_data("recorder_level"), None);
             }
         }
+    }
+
+    /// Takes a report of the voice changer, unless a newer one was taken already. A conversion
+    /// that ended by itself says why, once.
+    fn take_direct(&mut self, state: &Value) {
+        let new = DirectState::parse(state);
+        if let (Some(seen), Some(now)) = (self.direct.observation, new.observation)
+            && now < seen
+        {
+            return;
+        }
+        if let Some(code) = new.error.clone().filter(|_| new.error != self.direct.error) {
+            self.refusal = Some(SwitchRefusal { feature: Feature::Rvc, code });
+        }
+        self.direct = new;
     }
 
     /// How long until [`Self::poll`] has something to read, for a frame to be drawn then.
@@ -395,8 +499,9 @@ impl FeatureSwitches {
         let due = |asked: Option<Instant>, every: Duration| {
             asked.map_or(Duration::ZERO, |asked| (asked + every).saturating_duration_since(now))
         };
-        let state = due(self.asked, POLL_EVERY);
-        if self.level_asked.is_some() { state.min(due(self.level_asked, LEVEL_EVERY)) } else { state }
+        // The captions are due as often as [`Self::poll`] last read them: twice a second
+        // only while Mic input shows its level.
+        due(self.asked, POLL_EVERY).min(due(self.level_asked, self.level_every))
     }
 
     fn take_rvc_answers(&mut self, link: &CoreLink) {
@@ -414,8 +519,9 @@ impl FeatureSwitches {
             }
         }
         if let Some(reply) = self.rvc_request.poll(link) {
+            self.rvc_stopping = false;
             match reply.outcome {
-                Ok(state) => self.direct = DirectState::parse(&state),
+                Ok(state) => self.take_direct(&state),
                 Err(error) => {
                     let code = error.error_code().unwrap_or("voice_request_failed").to_owned();
                     self.refusal = Some(SwitchRefusal { feature: Feature::Rvc, code });
@@ -432,33 +538,44 @@ impl FeatureSwitches {
     /// What one switch shows now.
     pub fn view(&self, feature: Feature, inputs: &SwitchInputs<'_>, now: Instant) -> SwitchView {
         let snap = inputs.realtime;
-        let (on, pending) = match feature {
+        // On, a press on its way, and whether that press turns it on.
+        let (on, pending, starting) = match feature {
             Feature::Translation => {
                 let on = snap.is_some_and(|snap| snap.translation_enabled);
-                (on, self.translation.pending(on, now))
+                let pending = self.translation.pending(on, now);
+                (on, pending, pending && self.translation.target() == Some(true))
             }
             Feature::MicInput => {
                 let on = snap.is_some_and(|snap| snap.mic_active);
-                let pending = snap.is_some_and(|snap| {
-                    snap.mic_request_pending || matches!(snap.phase, RealtimePhase::Starting | RealtimePhase::Stopping)
-                });
-                (on, pending)
+                let stopping = snap.is_some_and(|snap| snap.phase == RealtimePhase::Stopping);
+                let pending = stopping || snap.is_some_and(|snap| snap.mic_request_pending || snap.phase == RealtimePhase::Starting);
+                (on, pending, pending && !stopping)
             }
-            Feature::Listening => (self.listening.on, self.listening.slot.is_pending()),
-            Feature::ChatReading => (self.chat_reading.on, self.chat_reading.slot.is_pending()),
+            Feature::Listening | Feature::ChatReading => {
+                let switch = if feature == Feature::Listening { &self.listening } else { &self.chat_reading };
+                let pending = switch.slot.is_pending();
+                (switch.on, pending, pending && switch.asked == Some(true))
+            }
             Feature::Tts => {
                 let on = snap.is_some_and(|snap| snap.tts_enabled);
-                (on, self.tts.pending(on, now))
+                let pending = self.tts.pending(on, now);
+                (on, pending, pending && self.tts.target() == Some(true))
             }
             Feature::Rvc => {
                 let on = self.direct.converted && self.direct.requested;
-                let starting = self.rvc_sources.is_pending() || self.rvc_request.is_pending();
-                (on, starting || (self.direct.converted && (self.direct.pending || self.direct.stopping)))
+                let asked = self.rvc_sources.is_pending() || self.rvc_request.is_pending() || self.queued.contains(&Feature::Rvc);
+                let stopping = self.rvc_stopping || (self.direct.converted && self.direct.stopping);
+                let pending = asked || stopping || (self.direct.converted && self.direct.pending);
+                (on, pending, pending && !stopping)
             }
         };
+        let waiting = self.queued.contains(&feature);
+        let pending = pending || waiting;
+        let starting = starting || waiting;
         let block = (!on && !pending).then(|| self.blocks.get(feature.id()).cloned()).flatten();
-        let (status, level) = if feature == Feature::MicInput { self.mic_status(on, inputs) } else { (None, None) };
-        SwitchView { feature, on, pending, block, status, level }
+        let mic_runs = feature == Feature::MicInput && snap.is_some_and(mic_on_or_pending);
+        let (status, level) = if mic_runs { self.mic_status(on, inputs) } else { (None, None) };
+        SwitchView { feature, on, pending, starting, waiting, block, status, level }
     }
 
     /// Every switch, in order.
@@ -509,6 +626,21 @@ impl FeatureSwitches {
         }
         let view = self.view(feature, inputs, now);
         self.refusal = None;
+        // Turning a switch on needs the core's answer of what it misses first, and the voice
+        // changer its own state: before them a press would be sent where the panel would have
+        // said why not. The press waits for them, and is made once they are in
+        // ([`Self::take_queued`]). Turning off never waits.
+        // A second press on the switch that waits takes the press back: nothing was sent yet.
+        if self.queued.contains(&feature) {
+            self.queued.retain(|queued| *queued != feature);
+            return false;
+        }
+        if !view.on && !view.pending && !self.is_known() {
+            // Each switch waits on its own: a press on another one takes nothing away.
+            self.queued.push(feature);
+            self.asked = None;
+            return false;
+        }
         if view.block.is_some() {
             // Blocked: nothing is turned on. The reason is shown, and hidden by a second press.
             self.explained = if self.explained == Some(feature) { None } else { Some(feature) };
@@ -546,11 +678,13 @@ impl FeatureSwitches {
                 } else {
                     (&mut self.chat_reading, "ocr_capture")
                 };
+                switch.asked = Some(!view.on);
                 switch.slot.send(link, &endpoint::set_enabled(name, !view.on), None);
             }
             Feature::Rvc => {
                 if view.on || view.pending {
                     self.rvc_sources.cancel();
+                    self.rvc_stopping = true;
                     self.rvc_request.send(link, &endpoint::run("stop_direct_voice"), None);
                     self.take_rvc_answers(link);
                 } else if self.direct.busy() {
@@ -566,6 +700,61 @@ impl FeatureSwitches {
             }
         }
         true
+    }
+
+    /// Whether a press still waits for an answer of the core. While one does, the answers are
+    /// taken also with no panel open ([`Self::poll`]): the voice changer starts in two steps,
+    /// and the second is sent when the first is answered.
+    pub fn is_waiting(&self) -> bool {
+        !self.queued.is_empty()
+            || self.rvc_sources.is_pending()
+            || self.rvc_request.is_pending()
+            || self.listening.slot.is_pending()
+            || self.chat_reading.slot.is_pending()
+    }
+
+    /// Whether the core's answers a press needs are in: what each switch misses, and the voice
+    /// changer's state.
+    fn is_known(&self) -> bool {
+        self.readiness_known && self.direct.known
+    }
+
+    /// The switches a press asked to turn on before the core's answers were in, once they are,
+    /// in the order they were pressed: their host makes each press again, with everything it
+    /// needs. A press that waited means "turn on": a switch that is on by now, or has a press
+    /// on its way, is left as it is, where a press would turn it off.
+    pub fn take_queued(&mut self, inputs: &SwitchInputs<'_>, now: Instant) -> Vec<Feature> {
+        if !self.is_known() {
+            return Vec::new();
+        }
+        let queued = std::mem::take(&mut self.queued);
+        queued
+            .into_iter()
+            .filter(|feature| {
+                let view = self.view(*feature, inputs, now);
+                !view.on && !view.pending
+            })
+            .collect()
+    }
+
+    /// What the press on its way asked of Translation or Text to speech, for whatever else
+    /// presses the same switch (a hotkey) to start from.
+    pub fn asked_of(&self, feature: Feature) -> Option<bool> {
+        match feature {
+            Feature::Translation => self.translation.target(),
+            Feature::Tts => self.tts.target(),
+            _ => None,
+        }
+    }
+
+    /// Another control asked the core to turn Translation or Text to speech on or off (a
+    /// switch of the settings, a hotkey): the panel's switch waits for the same answer.
+    pub fn note_asked(&mut self, feature: Feature, target: bool, now: Instant) {
+        match feature {
+            Feature::Translation => self.translation = Asked(Some((target, now))),
+            Feature::Tts => self.tts = Asked(Some((target, now))),
+            _ => {}
+        }
     }
 
     /// The refusal of the last press, until the next press.
@@ -591,6 +780,7 @@ impl FeatureSwitches {
         }
         self.direct = DirectState::parse(direct);
         self.captions = captions.clone();
+        self.readiness_known = true;
     }
 
     /// Shows or hides a blocked switch's reason, for a screen drawn without a core.
@@ -709,5 +899,80 @@ mod tests {
         assert!(!asked.pending(true, now + Duration::from_millis(100)), "the core reports what was asked for");
         assert!(!asked.pending(false, now + SWITCH_WAITS), "not answered in time: the switch is the core's again");
         assert!(!Asked::default().pending(false, now));
+    }
+
+    #[test]
+    fn a_press_is_over_once_the_core_reports_what_it_asked_for() {
+        let now = Instant::now();
+        let mut asked = Asked(Some((true, now)));
+        asked.observe(false);
+        assert_eq!(asked.target(), Some(true), "still on its way");
+        asked.observe(true);
+        assert_eq!(asked.target(), None);
+        // The state changing again for another reason is not a press on its way.
+        assert!(!asked.pending(false, now + Duration::from_millis(100)));
+    }
+
+    #[test]
+    fn an_older_report_of_the_voice_changer_is_left_out_and_a_conversion_that_ended_says_why() {
+        let mut switches = FeatureSwitches::new();
+        switches.take_direct(&json!({ "observation_id": "20", "requested": false, "mode": "converted" }));
+        // Read before the stop, answered after it.
+        switches.take_direct(&json!({ "observation_id": "19", "requested": true, "mode": "converted" }));
+        assert!(!switches.view(Feature::Rvc, &no_inputs(), Instant::now()).on, "the older report changes nothing");
+        assert_eq!(switches.refusal(), None);
+
+        switches.take_direct(&json!({ "observation_id": "21", "requested": false, "mode": "converted", "error": "vc_backend_failed" }));
+        let refusal = switches.refusal().expect("the conversion ended by itself").clone();
+        assert_eq!((refusal.feature, refusal.code.as_str()), (Feature::Rvc, "vc_backend_failed"));
+        // Said once: the same error in the next report is not a new refusal.
+        switches.refusal = None;
+        switches.take_direct(&json!({ "observation_id": "22", "requested": false, "mode": "converted", "error": "vc_backend_failed" }));
+        assert_eq!(switches.refusal(), None);
+    }
+
+    #[test]
+    fn only_a_start_on_its_way_can_be_taken_back() {
+        let view = |feature, on, pending, starting| SwitchView { feature, on, pending, starting, waiting: false, block: None, status: None, level: None };
+        assert!(view(Feature::MicInput, false, true, true).pressable());
+        assert!(view(Feature::Tts, false, true, true).pressable());
+        assert!(!view(Feature::Tts, true, true, false).pressable(), "a stop on its way takes no second press");
+        assert!(!view(Feature::Listening, false, true, true).pressable(), "Listening's start cannot be taken back");
+        // A press that still waits was not sent: any switch takes it back.
+        assert!(SwitchView { waiting: true, ..view(Feature::Listening, false, true, true) }.pressable());
+        assert!(view(Feature::Listening, true, false, false).pressable());
+    }
+
+    #[test]
+    fn a_press_that_waited_only_turns_a_switch_on() {
+        let now = Instant::now();
+        let known = |switches: &mut FeatureSwitches, direct: Value| switches.set_for_test(&json!({}), &direct, &Value::Null);
+        // Nothing is given back before the core's answers are in.
+        let mut switches = FeatureSwitches { queued: vec![Feature::MicInput, Feature::Rvc], ..FeatureSwitches::default() };
+        assert_eq!(switches.take_queued(&no_inputs(), now), []);
+        assert_eq!(switches.queued, [Feature::MicInput, Feature::Rvc], "each switch waits on its own");
+        // Still off once they are: the press is made.
+        known(&mut switches, json!({ "observation_id": "1" }));
+        assert_eq!(switches.take_queued(&no_inputs(), now), [Feature::MicInput, Feature::Rvc]);
+        assert_eq!(switches.queued, []);
+        // Turned on by something else meanwhile: a press now would turn it off, so none is made.
+        let mut switches = FeatureSwitches { queued: vec![Feature::MicInput, Feature::Rvc], ..FeatureSwitches::default() };
+        known(&mut switches, json!({ "observation_id": "1", "mode": "converted", "requested": true }));
+        assert!(switches.view(Feature::Rvc, &no_inputs(), now).on);
+        assert_eq!(switches.take_queued(&no_inputs(), now), [Feature::MicInput]);
+        assert_eq!(switches.queued, []);
+        // The same while its start is on its way.
+        let mut switches = FeatureSwitches { queued: vec![Feature::MicInput, Feature::Rvc], ..FeatureSwitches::default() };
+        known(&mut switches, json!({ "observation_id": "1", "mode": "converted", "pending": true }));
+        assert_eq!(switches.take_queued(&no_inputs(), now), [Feature::MicInput]);
+    }
+
+    #[test]
+    fn the_next_read_is_due_as_often_as_the_captions_are_read() {
+        let now = Instant::now();
+        let switches = FeatureSwitches { asked: Some(now), level_asked: Some(now), level_every: POLL_EVERY, ..FeatureSwitches::default() };
+        assert_eq!(switches.next_poll(now), POLL_EVERY, "no frame twice a second while nothing shows a level");
+        let switches = FeatureSwitches { level_every: LEVEL_EVERY, ..switches };
+        assert_eq!(switches.next_poll(now), LEVEL_EVERY);
     }
 }

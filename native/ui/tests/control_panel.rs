@@ -11,6 +11,8 @@ use astarot_i18n::keys::{companion, voice, voice_ui};
 use astarot_ui::voice_controls::{STOPPED_FOR, VoiceAction, VoiceState};
 use astarot_ui::feature_switches::Block;
 use astarot_ui::settings_frame::PageId;
+use astarot_ui::message_box::SendRules;
+use astarot_ui::panel::MessageView;
 use astarot_ui::{ControlPanel, Feature, PanelAction, PanelContext, SwitchView};
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
@@ -21,10 +23,13 @@ struct Host {
     panel: ControlPanel,
     theme: SegalTheme,
     ready: bool,
+    ended: bool,
     voice: VoiceState,
     switches: Vec<SwitchView>,
     explained: Option<Feature>,
     switch_refusal: Option<String>,
+    message: Option<MessageView<'static>>,
+    draft: String,
     /// Everything the panel asked for, in order.
     asked: Vec<PanelAction>,
 }
@@ -37,11 +42,14 @@ impl App for Host {
             &PanelContext {
                 theme: &theme,
                 ready: self.ready,
+                ended: self.ended,
                 voice: &self.voice,
                 switches: &self.switches,
                 explained: self.explained,
                 switch_refusal: self.switch_refusal.as_deref(),
+                message: self.message,
             },
+            &mut self.draft,
         );
         self.asked.extend(actions);
     }
@@ -66,10 +74,13 @@ impl Stage {
             panel: ControlPanel::new(),
             theme,
             ready: true,
+            ended: false,
             voice,
             switches: Vec::new(),
             explained: None,
             switch_refusal: None,
+            message: None,
+            draft: String::new(),
             asked: Vec::new(),
         };
         let mut ctx = Context::new(theme.to_cpui_theme());
@@ -304,6 +315,10 @@ fn before_the_core_is_ready_only_the_foot_can_be_pressed() {
     stage.app.ready = false;
     stage.frames(3);
     assert!(stage.says(&companion::STATE_STARTING.to_string()));
+    // A core that ended is not said to be starting.
+    stage.app.ended = true;
+    stage.frames(3);
+    assert!(stage.says("Engine disconnected") && !stage.says(&companion::STATE_STARTING.to_string()));
     assert!(stage.node(Role::Button, &mute_name()).is_disabled());
     stage.click(Role::Button, "Stop speech (1)");
     assert_eq!(stage.take_asked(), [], "nothing is sent to a core that is not ready");
@@ -356,7 +371,7 @@ fn both_controls_stay_inside_narrow_and_scaled_panels_in_both_languages() {
 // ---- The feature switches ----
 
 fn switch(feature: Feature) -> SwitchView {
-    SwitchView { feature, on: false, pending: false, block: None, status: None, level: None }
+    SwitchView { feature, on: false, pending: false, starting: false, waiting: false, block: None, status: None, level: None }
 }
 
 fn six() -> Vec<SwitchView> {
@@ -413,9 +428,12 @@ fn a_pending_switch_takes_no_press_unless_its_start_can_be_taken_back() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut switches = six();
     switches[2].pending = true;
-    switches[1].pending = true;
+    (switches[1].pending, switches[1].starting) = (true, true);
+    // Text to speech is on and its stop is on its way: a stop cannot be taken back.
+    (switches[4].on, switches[4].pending) = (true, true);
     let mut stage = with_switches(switches);
     assert!(stage.node(Role::Switch, &name(Feature::Listening)).is_disabled());
+    assert!(stage.node(Role::Switch, &name(Feature::Tts)).is_disabled(), "no second stop while the first is answered");
     // Mic input's start can be taken back while it is on its way.
     assert!(!stage.node(Role::Switch, &name(Feature::MicInput)).is_disabled());
     stage.click(Role::Switch, &name(Feature::MicInput));
@@ -508,4 +526,155 @@ fn the_switches_fit_narrow_and_scaled_panels_in_both_languages() {
             }
         }
     }
+}
+
+// ---- The message box ----
+
+fn with_message(rules: SendRules) -> Stage {
+    let mut stage = Stage::new(VoiceState::default());
+    stage.app.message = Some(MessageView { rules, sending: false, failure: None });
+    stage.frames(3);
+    stage
+}
+
+fn field_name() -> String {
+    astarot_i18n::keys::studio::MESSAGE_INPUT.to_string()
+}
+
+fn send_name() -> String {
+    astarot_i18n::keys::studio::SEND_MESSAGE.to_string()
+}
+
+fn type_in(stage: &mut Stage, text: &str) {
+    stage.tab_to(Role::TextInput, &field_name());
+    stage.ctx.input.text.push_str(text);
+    stage.frames(3);
+}
+
+#[test]
+fn enter_and_the_button_both_ask_to_send_what_is_typed() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = with_message(SendRules::default());
+        type_in(&mut stage, "hello");
+        assert_eq!(stage.app.draft, "hello", "{language}");
+        assert_eq!(stage.take_asked(), [PanelAction::MessageEdited], "{language}: typing is told, nothing is sent");
+        stage.key(Key::Enter);
+        assert_eq!(stage.take_asked(), [PanelAction::SendMessage], "{language}");
+        stage.click(Role::Button, &send_name());
+        let asked = stage.take_asked();
+        assert!(asked.contains(&PanelAction::SendMessage), "{language}: {asked:?}");
+    }
+}
+
+#[test]
+fn enter_does_not_send_where_the_settings_leave_sending_to_the_button() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules { enter_sends: false, ..SendRules::default() });
+    type_in(&mut stage, "hello");
+    stage.take_asked();
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [], "Enter sends nothing");
+    stage.click(Role::Button, &send_name());
+    assert!(stage.take_asked().contains(&PanelAction::SendMessage));
+}
+
+#[test]
+fn a_hidden_button_leaves_enter_and_no_second_message_goes_while_one_is_on_its_way() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules { show_button: false, ..SendRules::default() });
+    assert!(stage.find(Role::Button, &send_name()).is_none());
+    type_in(&mut stage, "hello");
+    stage.take_asked();
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [PanelAction::SendMessage]);
+
+    // The host says a message is on its way: Enter and the button send no other.
+    stage.app.message = Some(MessageView { rules: SendRules::default(), sending: true, failure: None });
+    stage.frames(3);
+    assert!(stage.node(Role::Button, &send_name()).is_disabled());
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), []);
+}
+
+#[test]
+fn the_notice_shows_one_past_144_and_does_not_hold_the_send_back() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules::default());
+    let notice = "VRChat's chatbox shows up to 144 characters";
+    type_in(&mut stage, &"a".repeat(144));
+    assert!(!stage.says(notice), "144 is still within the chatbox");
+    stage.ctx.input.text.push('b');
+    stage.frames(3);
+    assert!(stage.says(notice), "{:?}", stage.names());
+    assert!(stage.says("145 / 144"), "{:?}", stage.names());
+    stage.take_asked();
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [PanelAction::SendMessage], "a long message is still sent");
+}
+
+#[test]
+fn leaving_the_box_is_told_and_escape_in_the_box_does_not_close_the_panel() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules::default());
+    type_in(&mut stage, "hello");
+    stage.take_asked();
+    stage.key(Key::Tab);
+    assert_eq!(stage.take_asked(), [PanelAction::MessageLeft], "so that the typing indicator goes");
+
+    stage.tab_to(Role::TextInput, &field_name());
+    stage.take_asked();
+    stage.key(Key::Escape);
+    assert!(!stage.take_asked().contains(&PanelAction::Close), "Escape is the field's own key there");
+}
+
+#[test]
+fn a_message_that_was_not_sent_is_said_above_the_box() {
+    let mut stage = with_message(SendRules::default());
+    stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: Some("not sent, in words") });
+    stage.frames(3);
+    assert!(stage.says("not sent, in words"));
+}
+
+#[test]
+fn the_message_box_fits_narrow_and_scaled_panels_and_is_reached_by_tab() {
+    for (width, height, scaling) in [(280.0, 240.0, 100), (340.0, 420.0, 150), (280.0, 300.0, 200)] {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut stage = Stage::sized(VoiceState::default(), width, height, scaling);
+        stage.app.switches = six();
+        stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: None });
+        stage.frames(3);
+        for (role, name) in [(Role::TextInput, field_name()), (Role::Button, send_name())] {
+            stage.tab_to(role, &name);
+            let rect = stage.rect(role, &name);
+            let at = format!("{width}x{height} at {scaling}%: {name} {rect:?}");
+            assert!(rect.w > 0.0 && rect.x >= 0.0 && rect.x + rect.w <= width + 0.5, "{at}");
+            assert!(rect.y >= 0.0 && rect.y + rect.h <= height + 0.5, "{at}");
+        }
+    }
+}
+#[test]
+fn tab_goes_round_a_low_panel_from_its_last_control_to_its_first_and_back() {
+    let _language = astarot_i18n::testing::use_language("en");
+    // Low enough that the first and the last control are never in view together.
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 240.0, 100);
+    stage.app.switches = six();
+    stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: None });
+    stage.frames(3);
+    let (first, last) = (stop_name(), companion::QUIT.to_string());
+    stage.tab_to(Role::Button, &last);
+    let quit = stage.rect(Role::Button, &last);
+    assert!(quit.y >= 0.0 && quit.y + quit.h <= 240.5, "the last control is in view: {quit:?}");
+    // On: the first control, which was scrolled away.
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some((Role::Button, first.clone())));
+    let stop = stage.rect(Role::Button, &first);
+    assert!(stop.y >= 0.0 && stop.y + stop.h <= 240.5, "the first control came into view: {stop:?}");
+    // And back: Shift+Tab from the first lands on the last.
+    stage.ctx.input.shift = true;
+    stage.ctx.input.keys.push(Key::Tab);
+    stage.frames(1);
+    stage.ctx.input.shift = false;
+    stage.frames(3);
+    assert_eq!(stage.focused(), Some((Role::Button, last)));
 }
