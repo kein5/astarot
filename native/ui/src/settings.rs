@@ -5,6 +5,7 @@
 //! settings prototype while keeping every control backed by real persisted settings.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,7 @@ use astarot_i18n::keys::cpui::settings as text;
 use astarot_i18n::keys::{app_update, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{
-    AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, WindowRect,
+    AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayVoice, WindowRect,
 };
 use cpui::{Align, App, AppControl, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
@@ -32,8 +33,10 @@ use serde_json::{Value, json};
 use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
 use crate::hotkey_state::VisibilityPress;
+use crate::panel::{ControlPanel, PanelAction, PanelContext};
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
+use crate::voice_controls::{POLL_EVERY, VoiceControls};
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
 const EXTRA_SENSITIVE_KEYS: &[&str] = &[
@@ -214,6 +217,74 @@ pub struct SettingsApp {
 
     /// The menu of pages, the search and the page open now. It knows nothing of this window.
     frame: SettingsFrame,
+
+    /// Stop speech and Mute, read and pressed the same way from the control panel, the tray
+    /// menu and the hotkeys.
+    voice: VoiceControls,
+    /// What the tray menu was last told its voice items can do.
+    tray_voice: Option<TrayVoice>,
+    /// Wakes the app once a second while it has a tray icon, so the tray menu follows the voice
+    /// also while no window draws.
+    voice_clock: Option<VoiceClock>,
+    /// The control panel's screen, drawn in a window of its own ([control_panel_window]).
+    panel: ControlPanel,
+    /// The theme the control panel's window was last given; none while it is closed.
+    panel_theme: Option<cpui::Theme>,
+    /// The main window closed for good: the app ends, whatever other window is open.
+    ended: bool,
+}
+
+/// The control panel's window.
+pub fn control_panel_window() -> Window {
+    Window::named("control_panel")
+}
+
+/// The control panel's title, as the shipping app's panel has it. Not translated there either.
+const CONTROL_PANEL_TITLE: &str = "ASTAROT Control Panel";
+/// The control panel's size when it opens and the smallest it gets, in logical px.
+const CONTROL_PANEL_SIZE: (f32, f32) = (340.0, 420.0);
+const CONTROL_PANEL_MIN_SIZE: (f32, f32) = (280.0, 240.0);
+
+/// Wakes the app every [POLL_EVERY] from a thread of its own, until dropped or stopped.
+struct VoiceClock {
+    stopped: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl VoiceClock {
+    fn start(wake: impl Fn() + Send + 'static) -> Option<Self> {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&stopped);
+        let thread = std::thread::Builder::new()
+            .name("astarot-voice-clock".into())
+            .spawn(move || {
+                while !seen.load(Ordering::SeqCst) {
+                    std::thread::park_timeout(POLL_EVERY);
+                    if !seen.load(Ordering::SeqCst) {
+                        wake();
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self { stopped, thread: Some(thread) })
+    }
+
+    /// Stops the waking. Does not wait for the thread, which ends on its own.
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        if let Some(thread) = &self.thread {
+            thread.thread().unpark();
+        }
+    }
+}
+
+impl Drop for VoiceClock {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 /// What the core lists and names as the chosen microphone when there is none (`NO_DEVICE` in
@@ -353,6 +424,12 @@ impl SettingsApp {
                 frame.set_absent_sections(&[sections::VOICE_ROUTE]);
                 frame
             },
+            voice: VoiceControls::new(),
+            tray_voice: None,
+            voice_clock: None,
+            panel: ControlPanel::new(),
+            panel_theme: None,
+            ended: false,
         };
         app.sync_from_config();
         app.startup_font_family = app.persisted_font_family.clone();
@@ -592,6 +669,9 @@ impl SettingsApp {
     }
 
     fn shutdown_on_exit(&self) {
+        if let Some(clock) = &self.voice_clock {
+            clock.stop();
+        }
         // First: the window's last place must be in before the settings are closed.
         self.place_saver.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).finish();
         if !self.close_config_on_exit {
@@ -1116,6 +1196,10 @@ impl SettingsApp {
 
 impl App for SettingsApp {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if ui.window() == control_panel_window() {
+            self.control_panel_ui(ui);
+            return;
+        }
         let render_start = Instant::now();
         let (is_new_frame, should_quit) = self.bench.begin_frame(ui);
         self.poll_persistence_status();
@@ -1566,7 +1650,12 @@ impl App for SettingsApp {
     /// The one place that decides what closing the window does: the close button, Alt+F4, the
     /// system menu and the taskbar all end here. With a tray icon the window hides and the app
     /// keeps running; otherwise it shuts down.
-    fn close_requested(&mut self, _window: Window) -> bool {
+    fn close_requested(&mut self, window: Window) -> bool {
+        if window != Window::MAIN {
+            // The control panel closes by itself: the app and the main window go on.
+            self.panel_theme = None;
+            return true;
+        }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
         self.save_llm_instructions_on_leaving();
         if self.close_hides_to_tray() {
@@ -1581,8 +1670,9 @@ impl App for SettingsApp {
                 return true;
             }
         }
-        // Closing for good: nothing stays in the tray.
+        // Closing for good: nothing stays in the tray, and no other window keeps the app.
         self.closed_to_tray = false;
+        self.ended = true;
         self.shutdown_on_exit();
         true
     }
@@ -1598,6 +1688,13 @@ impl App for SettingsApp {
         if app.windows().contains(&Window::MAIN) {
             self.main_window_is_open();
         }
+        // With a tray icon the voice is read every second, also while no window draws: the
+        // tray menu's Stop speech and Mute then say what a press would do now.
+        if self.voice_clock.is_none() && self.core_link.is_some() && self.platform.tray.is_available() {
+            let waker = app.waker();
+            self.voice_clock = VoiceClock::start(move || waker.wake());
+        }
+        self.sync_voice();
         for command in self.platform.commands.drain() {
             match self.apply_command(command) {
                 CommandEffect::None => {}
@@ -1605,6 +1702,14 @@ impl App for SettingsApp {
                 CommandEffect::ReopenMainWindow => {
                     if let Some(options) = &self.main_window_options {
                         app.open_window(Window::MAIN, options.clone());
+                    }
+                }
+                CommandEffect::OpenControlPanel => {
+                    let panel = control_panel_window();
+                    if app.windows().contains(&panel) {
+                        app.focus_window(panel);
+                    } else {
+                        app.open_window(panel, self.control_panel_options());
                     }
                 }
                 CommandEffect::Quit => {
@@ -1616,7 +1721,9 @@ impl App for SettingsApp {
         // A window closed to the tray leaves no window open and the app running. That holds
         // until the window is seen open again: a window asked for is not open yet when this
         // turn ends, and one that could not be made leaves the tray able to ask again.
-        if app.windows().is_empty() && !self.closed_to_tray {
+        // Once the main window closed for good the core is stopped, so the app ends although
+        // the control panel may still be open.
+        if self.ended || (app.windows().is_empty() && !self.closed_to_tray) {
             app.quit();
         }
     }
@@ -1630,6 +1737,8 @@ pub enum CommandEffect {
     FocusMainWindow,
     /// Open the main window again after it closed to the tray.
     ReopenMainWindow,
+    /// Open the control panel's window, or bring it to the front when it is open.
+    OpenControlPanel,
     /// Close every window and end the window loop.
     Quit,
 }
@@ -1637,7 +1746,8 @@ pub enum CommandEffect {
 impl SettingsApp {
     /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
     /// bound: a key bound for nothing would be taken from every other program for no effect.
-    pub const SERVED_HOTKEYS: [&'static str; 3] = ["toggle_vrct_visibility", "toggle_translation", "toggle_tts"];
+    pub const SERVED_HOTKEYS: [&'static str; 5] =
+        ["toggle_vrct_visibility", "toggle_translation", "toggle_tts", "stop_voice", "toggle_voice_mute"];
 
     /// Carries out the hotkey action `action`, as pressing the control on the screen does.
     fn press_hotkey(&mut self, action: &str) -> CommandEffect {
@@ -1664,9 +1774,91 @@ impl SettingsApp {
                 }
                 CommandEffect::None
             }
+            // The same presses as the control panel's two buttons and the tray menu's two items.
+            "stop_voice" => self.apply_command(AppCommand::StopSpeech),
+            "toggle_voice_mute" => self.apply_command(AppCommand::ToggleMute),
             // An action this screen does not serve is never bound; one that arrives anyway does
             // nothing.
             _ => CommandEffect::None,
+        }
+    }
+
+    /// Stop speech and Mute as the core has them now, for the control panel and the tray menu.
+    pub fn voice(&self) -> &VoiceControls {
+        &self.voice
+    }
+
+    /// Takes what the core answered about the voice, reads its state again when that is a
+    /// second old, and tells the tray menu what its two voice items can do. Returns how long
+    /// until there is something to do again, or nothing without a core.
+    fn sync_voice(&mut self) -> Option<Duration> {
+        let link = self.core_link.clone()?;
+        let now = Instant::now();
+        self.voice.poll(&link, now);
+        let tray_voice = self.voice.state().tray_voice(link.is_ready());
+        if self.tray_voice != Some(tray_voice) {
+            self.tray_voice = Some(tray_voice);
+            self.platform.tray.set_voice(Some(tray_voice));
+        }
+        Some(self.voice.next_poll(now))
+    }
+
+    /// What the control panel's window opens with: the main window's look, in the panel's size
+    /// and with the system's title bar, so it can be moved and closed as any window.
+    fn control_panel_options(&self) -> cpui::Options {
+        let mut options = self.main_window_options.clone().unwrap_or_default();
+        options.title = CONTROL_PANEL_TITLE.to_owned();
+        options.size = CONTROL_PANEL_SIZE;
+        options.min_size = Some(CONTROL_PANEL_MIN_SIZE);
+        options.max_size = None;
+        options.position = None;
+        options.decorations = true;
+        options.integrated_title_bar = false;
+        options.fullscreen = false;
+        options.resizable = true;
+        options
+    }
+
+    /// A frame of the control panel's window.
+    fn control_panel_ui(&mut self, ui: &mut Ui<'_>) {
+        // The panel's window has a theme of its own: it follows the settings also while it is
+        // open, so a UI size changed in the settings shows here without opening it again.
+        let cpui_theme = self.theme.to_cpui_theme();
+        if self.panel_theme != Some(cpui_theme) {
+            self.panel_theme = Some(cpui_theme);
+            ui.set_themes(cpui_theme, cpui_theme);
+            ui.set_appearance(Appearance::Dark);
+        }
+        // While the panel shows the voice, it reads it: a frame is drawn when the next read or
+        // the next change of the stop's words is due.
+        if let Some(wait) = self.sync_voice() {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        }
+        let theme = self.theme;
+        let ready = self.core_link.as_ref().is_some_and(|link| link.is_ready());
+        let actions = self.panel.show(ui, &PanelContext { theme: &theme, ready, voice: self.voice.state() });
+        for action in actions {
+            match action {
+                PanelAction::StopSpeech => {
+                    // The panel shows the stop's state, so its press is sent only while offered.
+                    if let Some(link) = self.core_link.clone() {
+                        self.voice.press_stop(&link, Instant::now());
+                        self.sync_voice();
+                    }
+                    ui.request_repaint();
+                }
+                PanelAction::ToggleMute => {
+                    self.apply_command(AppCommand::ToggleMute);
+                    ui.request_repaint();
+                }
+                // The app's turn between frames carries these out, as it does for the tray.
+                PanelAction::OpenSettings => self.platform.commands.send(AppCommand::OpenSettings),
+                PanelAction::Quit => self.platform.commands.send(AppCommand::Quit),
+                PanelAction::Close => {
+                    self.panel_theme = None;
+                    ui.close_window();
+                }
+            }
         }
     }
 
@@ -1713,8 +1905,24 @@ impl SettingsApp {
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
-            // This screen has no stop or mute control yet, so there is nothing to press.
-            AppCommand::StopSpeech | AppCommand::ToggleMute => CommandEffect::None,
+            AppCommand::OpenControlPanel => CommandEffect::OpenControlPanel,
+            // Pressed from the tray menu or by a hotkey: the same press as the control panel's
+            // button, with the state of this moment. Before the core is ready, or without one,
+            // there is nothing to press.
+            AppCommand::StopSpeech => {
+                if let Some(link) = self.core_link.clone() {
+                    self.voice.press_stop_unseen(&link, Instant::now());
+                    self.sync_voice();
+                }
+                CommandEffect::None
+            }
+            AppCommand::ToggleMute => {
+                if let Some(link) = self.core_link.clone() {
+                    self.voice.toggle_mute(&link);
+                    self.sync_voice();
+                }
+                CommandEffect::None
+            }
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
         }
     }

@@ -4235,10 +4235,6 @@ talk_ai:
 # The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
 cpui:
-    # The two voice items of the tray menu, which are not shown yet (native/app/src/tray.rs).
-    tray:
-        stop_speech: "Stop speech"
-        mute: "Mute"
     # The settings screen (native/ui/src/settings.rs).
     settings:
         heading: "Settings"
