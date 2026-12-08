@@ -480,7 +480,8 @@ impl SettingsApp {
     /// a link: it is attached only when that core holds the very `Config` this screen was made
     /// with. Make the screen with [`RealtimeController::config`]. Any other controller is left
     /// out, with its link: [`SettingsApp::realtime`] and [`SettingsApp::core_link`] stay as they
-    /// were, and the screen neither shows nor stops that controller.
+    /// were, and the screen neither shows nor stops that controller. The reference handed over
+    /// is dropped here, so keep one: a controller nobody holds any more stops, as always.
     #[must_use]
     pub fn with_realtime(mut self, realtime: Arc<RealtimeController>) -> Self {
         if !Arc::ptr_eq(&self.config, realtime.link().backend().core().config()) {
@@ -608,7 +609,8 @@ impl SettingsApp {
         // A core that ended before the screen closed the settings with it: they still take a
         // change, but save none after that. Asked of the settings, and after the stop: whether the
         // core has ended can turn between a look at it and the stop, and the stop saves nothing
-        // once it has. What was changed on the screen since is saved here, as nothing else will.
+        // once it has. What was changed on the screen since is saved here, as nothing else will,
+        // and a key the store has not taken is handed to it once more.
         if self.config.holds_unsaved_change() {
             let _ = self.config.try_save_now();
         }

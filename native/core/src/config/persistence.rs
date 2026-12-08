@@ -834,16 +834,21 @@ impl Config {
         }
     }
 
-    /// Whether a change is not in the file yet: its save is still to come, failed, or will not
-    /// come because the settings were closed before the change ([`Config::close`]). False while
-    /// the file could not be read, as nothing is saved then.
+    /// Whether a change is not where it is kept yet:
+    ///
+    /// - a setting not in the file: its save is still to come, failed, or will not come because
+    ///   the settings were closed before the change ([`Config::close`]). Not counted while the
+    ///   file could not be read, as nothing is saved then.
+    /// - a key not in the store: one the store did not take or did not delete, or one still to
+    ///   move there. The store is tried again with every save, also while the file cannot be
+    ///   saved, and no longer by itself once the settings are closed.
     ///
     /// For whoever ends the run: [`Config::try_save_now`] writes what is left. A change stored
     /// while a save was writing may count as unsaved though that save held it; saving once more
     /// is harmless.
     pub fn holds_unsaved_change(&self) -> bool {
         let state = self.state.lock().unwrap();
-        state.file.loaded && state.file.changes != state.file.changes_saved
+        state.file.secrets.left() || (state.file.loaded && state.file.changes != state.file.changes_saved)
     }
 
     /// Saves what is pending and stops the saver.
@@ -1504,5 +1509,27 @@ mod persistence_api_tests {
         blocked.set("UI_SCALING", serde_json::json!(140)).unwrap();
         assert!(!blocked.holds_unsaved_change());
         blocked.close();
+    }
+
+    #[test]
+    fn a_key_the_store_did_not_take_is_unsaved_until_a_save_hands_it_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::new();
+        let config = Config::open_with(test_env(dir.path()), store.clone());
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        assert!(!config.holds_unsaved_change());
+
+        // A key that is no setting asks for no save of the file; the store does not take it.
+        store.set_faults(crate::config::secrets::Faults { write: true, ..Default::default() });
+        assert_eq!(config.keep_secret("TEST/entry", "value", Box::new(|| {})), Kept::InMemory);
+        assert!(config.holds_unsaved_change());
+        // Closed settings try the store no more by themselves.
+        config.close();
+        assert!(config.holds_unsaved_change());
+
+        store.set_faults(Default::default());
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+        assert!(!config.holds_unsaved_change());
+        assert_eq!(store.get("TEST/entry").as_deref(), Some("value"));
     }
 }
