@@ -112,7 +112,9 @@ components:
 
 **Creative North Star: "Dark Studio"**
 
-The maintainer chose a complete redesign on 2026-10-30. Its navy palette gave way to the ASTAROT brand colors in dark plum and lilac on 2026-11-18. Conversation and audio control take precedence over visual effects. Keep familiar chat, settings and native window controls in the existing React and vanilla-extract application.
+The maintainer chose a complete redesign on 2026-10-30. Its navy palette gave way to the ASTAROT brand colors in dark plum and lilac on 2026-11-18. Conversation and audio control take precedence over visual effects. Keep familiar chat, settings and native window controls. The screens that ship are the React and vanilla-extract application in Tauri's WebView. The desktop and VR UI is moving to native Rust on CPUI ([ADR-021](docs/adr/adr-021-native-ui-on-cpui.md)), and the CPUI app does not ship yet.
+
+**What a CPUI screen keeps.** A CPUI screen keeps the policy, the colors, the roles, the names and the way settings save (ADR-021, section 2, item 3). In this document, those are the Principles and the Do's and Don'ts, the palette and contrast rules in Colors, the roles in "Roles in settings", the one name that each feature, stop and mute has, and the rule that every setting saves by itself. Where this document names a React component, a property, a file or CSS, it describes how the Tauri UI builds the screen. A CPUI screen reaches the same result with its own parts and is not held to those names.
 
 **Key Characteristics:**
 - A deep rail separates navigation from the conversation workspace.
@@ -339,7 +341,7 @@ The guide is a reading surface in the same Dark Studio, chosen on 2026-11-15 aft
 - Do check Japanese labels, long paths, keyboard navigation and narrow windows using production components.
 - Do retain the distinction between configured, pending, active and failed states.
 - Don't add a secondary label or an always-visible explanation where the layout can carry the meaning; a longer explanation goes in a tooltip (`Hint`).
-- Don't introduce remote fonts or a new UI framework for this redesign.
+- Don't introduce remote fonts, or a UI framework other than the two that ADR-021 names: React for the Tauri UI and CPUI for the native UI.
 - Don't imply connection, model readiness or microphone activity through decorative indicators.
 
 ---
@@ -350,7 +352,9 @@ The guide is a reading surface in the same Dark Studio, chosen on 2026-11-15 aft
 
 **目指す姿はDark Studio（暗いスタジオ）**
 
-保守担当者は2026-10-30に全面的な作り直しを選びました。その紺の配色は2026-11-18にASTAROTのブランドの色であるダークプラムとライラックに替わりました。見た目の効果より会話と音声の操作を優先します。使い慣れたチャット、設定、ネイティブのウィンドウの操作は、Reactとvanilla-extractで作った既存のアプリの中に保ちます。
+保守担当者は2026-10-30に全面的な作り直しを選びました。その紺の配色は2026-11-18にASTAROTのブランドの色であるダークプラムとライラックに替わりました。見た目の効果より会話と音声の操作を優先します。使い慣れたチャット、設定、ネイティブのウィンドウの操作を保ちます。配布している画面は、TauriのWebViewで動く、Reactとvanilla-extractで作ったアプリです。デスクトップとVRのUIは、CPUIによるRustネイティブへ移している途中で（[ADR-021](docs/adr/adr-021-native-ui-on-cpui.md)）、CPUIのアプリはまだ配布していません。
+
+**CPUIの画面が守るもの。** CPUIの画面が守るのは、方針、色、役割、名前、保存の振る舞いです（ADR-021の2の3）。この文書では、「原則」と「することとしないこと」、「色」の配色とコントラストの決まり、「設定画面の役割」の役割、機能・停止・ミュートにそれぞれ1つある名前、どの設定も自分で保存するという決まりが当たります。この文書がReactの部品、プロパティ、ファイル、CSSの名前を挙げているところは、TauriのUIが画面をどう作っているかの説明です。CPUIの画面は、自分の部品で同じ結果を出し、それらの名前には縛られません。
 
 **主な特徴**
 - 濃い色のレールでナビゲーションと会話の作業領域を分けます。
@@ -577,5 +581,5 @@ Tailwindで書かれたshadcn/uiに対応するものがない点は、引き続
 - 日本語のラベル、長いパス、キーボードでの移動、狭いウィンドウを、製品の部品を使って確かめます。
 - 設定済み、待ち、動作中、失敗の状態の区別を保ちます。
 - 配置で意味を伝えられるところに、補助のラベルや常に見える説明を足しません。長い説明は吹き出し（`Hint`）に入れます。
-- この作り直しのために、リモートのフォントや新しいUIフレームワークを入れません。
+- リモートのフォントを入れません。ADR-021が挙げる2つ（TauriのUIのReactと、ネイティブのUIのCPUI）のほかに、UIフレームワークを入れません。
 - 飾りの表示で、接続、モデルの準備、マイクの動作をほのめかしません。

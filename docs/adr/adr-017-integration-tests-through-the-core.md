@@ -26,6 +26,8 @@ Related: Issue #821, Issue #810, PR #816, [the development guide](../development
 
 In this ADR, "the app" means the app in this repository. Its display name is ASTAROT (ADR-011), and its identifiers remain VRCT-VOX.
 
+> **Status note** (2026-12-09): [ADR-021](adr-021-native-ui-on-cpui.md) moves the app's UI from React in Tauri's WebView to native Rust on CPUI. The integration tests of this ADR drive the React UI in a browser and put a fake in place of Tauri's IPC (section 2, items 3 and 4), so they cover the shipping Tauri app and not the CPUI screens. During the transition, the CPUI screens are tested inside their Rust crates, by drawing them into memory, and those tests run with the Rust checks (the testing skill). Two things have not been decided: which of the three layers in section 2, item 1, those tests belong to, and what takes the place of the Playwright integration tests once the shipping app is the CPUI app. This ADR has not been reviewed for them, and its decision has not changed.
+
 ## 1. Context
 
 As of 0.6.0, the UI is drawn with React in Tauri's WebView (WebView2 on Windows, WebKitGTK on Linux), and the core (`native/core`) runs inside the app process. The UI exchanges messages with the core one line at a time through `invoke("backend_start" / "backend_write" / "backend_kill")` and a Tauri Channel (`src-ui/logics/common/backendCommand.ts`, `src-tauri/src/backend_host.rs`).
@@ -102,6 +104,8 @@ Decision owners: リポジトリの保守担当者
 Related: Issue #821、Issue #810、PR #816、[開発の手順](../development.md)、`tests/platform/`、`tools/native_acceptance.py`
 
 この ADR の「アプリ」は本リポジトリのアプリを指す。表示名は ASTAROT（ADR-011）で、識別子は VRCT-VOX のままである。
+
+> **状態の注記**（2026-12-09）：[ADR-021](adr-021-native-ui-on-cpui.md) が、アプリの UI を Tauri の WebView の React から CPUI による Rust ネイティブへ移す。この ADR の結合テストは、ブラウザーで React の UI を動かし、Tauri の IPC を偽物で受ける（2 の 3 と 4）。そのため、確かめるのは配布している Tauri のアプリで、CPUI の画面は確かめない。移行の間、CPUI の画面は Rust のクレートの中で、メモリへ描いて試験し、その試験は Rust の検査と一緒に流す（testing スキル）。決まっていないことは 2 つある。その試験が 2 の 1 の 3 層のどれに入るかと、配布するアプリが CPUI のアプリになったあとに Playwright の結合テストの代わりを何にするかである。この 2 つについて、この ADR はまだ見直していない。決定は変わっていない。
 
 ## 1. Context（背景）
 
