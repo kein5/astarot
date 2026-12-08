@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, main_page, model_downloads, telemetry_contents, virtual_mic};
+use astarot_i18n::keys::{app_update, config_page, main_page, model_downloads, telemetry_contents, vc_runtime, virtual_mic};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -31,6 +31,8 @@ pub mod sections {
     pub const TELEMETRY: &str = "telemetry";
     /// The models offered for download, each with its review and consent.
     pub const MODEL_DOWNLOADS: &str = "model_downloads";
+    /// The runtimes the features run on, each with its review and consent.
+    pub const RUNTIME_SETUP: &str = "runtime_setup";
 }
 
 /// One setting the search finds.
@@ -49,6 +51,9 @@ pub struct SettingEntry {
     pub description: Option<Key>,
     /// More texts the setting is found by: the words of its choices and its buttons.
     pub texts: &'static [Key],
+    /// Names it is found by that are written the same in every language: the names of what
+    /// its rows list, as the core's catalog gives them.
+    pub names: &'static [&'static str],
     /// The setting it is shown under, by its id: the results say that it needs that one.
     pub under: Option<&'static str>,
     /// Whether the page keeps it in its "More settings" fold, which a result opens.
@@ -56,8 +61,12 @@ pub struct SettingEntry {
 }
 
 const fn entry(id: &'static str, page: PageId, section: &'static str, label: Key, description: Option<Key>, texts: &'static [Key]) -> SettingEntry {
-    SettingEntry { id, page, section, label, description, texts, under: None, advanced: false }
+    SettingEntry { id, page, section, label, description, texts, names: &[], under: None, advanced: false }
 }
+
+/// The names of the runtimes in the core's catalog (`native/voice-conversion/src/runtime.rs`), as
+/// their rows show them. A test with the core's own catalog keeps the two alike.
+pub const RUNTIME_NAMES: &[&str] = &["RVC", "ONNX Runtime · CUDA", "ONNX Runtime · DirectML", "llama.cpp · Vulkan", "VOICEVOX CORE"];
 
 /// Every setting the search finds, in the order of the menu's pages and of their rows.
 pub const SETTINGS: &[SettingEntry] = &[
@@ -187,6 +196,19 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(model_downloads::HELP),
         &[model_downloads::REVIEW],
     ),
+    // The runtimes are listed under the models, in a section of their own. Their rows show the
+    // catalog's names, which the search finds them by.
+    SettingEntry {
+        names: RUNTIME_NAMES,
+        ..entry(
+            "runtimes.catalog",
+            PageId::AdvancedSettings,
+            sections::RUNTIME_SETUP,
+            vc_runtime::WARNING_TITLE,
+            None,
+            &[vc_runtime::REVIEW, vc_runtime::RESUME, vc_runtime::INSTALLED],
+        )
+    },
 ];
 
 impl SettingEntry {
@@ -208,10 +230,11 @@ impl SettingEntry {
     /// Whether `query`, already [`searchable`], stands in one of the setting's texts: those of
     /// the language shown and, when `english` is set, the English ones too.
     fn matches(&self, query: &str, english: bool) -> bool {
-        self.keys().any(|key| {
-            searchable(&key.to_string()).contains(query)
-                || (english && searchable(key.reference_text()).contains(query))
-        })
+        self.names.iter().any(|name| searchable(name).contains(query))
+            || self.keys().any(|key| {
+                searchable(&key.to_string()).contains(query)
+                    || (english && searchable(key.reference_text()).contains(query))
+            })
     }
 }
 
@@ -333,6 +356,21 @@ mod tests {
         assert_eq!(found("  ", "ja"), Vec::<&str>::new());
         assert_eq!(found("", "ja"), Vec::<&str>::new());
         assert_eq!(found("どこにもない言葉", "ja"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn the_runtimes_are_found_by_the_names_their_rows_show_and_lead_to_their_own_section() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        for query in ["ONNX Runtime", "onnx runtime · directml", "llama.cpp", "VOICEVOX CORE", "rvc"] {
+            assert!(found(query, "ja").contains(&"runtimes.catalog"), "{query}");
+        }
+        let runtimes = SettingEntry::find("runtimes.catalog").expect("the runtimes");
+        let models = SettingEntry::find("models.catalog").expect("the models");
+        assert_ne!(runtimes.section, models.section, "a result leads to the runtimes, not to the top of the models");
+        // One language at a time: the first is let go before the next is asked for.
+        drop(_language);
+        let _language = astarot_i18n::testing::use_language("en");
+        assert!(found("Review and resume", "en").contains(&"runtimes.catalog"));
     }
 
     #[test]
