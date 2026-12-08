@@ -1321,3 +1321,37 @@ fn changing_usage_environment_refreshes_the_developer_settings_list() {
     assert_eq!(app.config_row_display("USAGE_ENVIRONMENT"), Some("USAGE_ENVIRONMENT = \"desktop\""));
     config.close();
 }
+
+#[test]
+fn a_search_result_puts_the_keyboard_on_the_settings_own_control() {
+    use astarot_ui::settings_frame::SETTINGS;
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        show_every_page(&config);
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        // Low enough that the later rows of a page start out of view.
+        let mut target = Offscreen::new(870.0, 420.0, 1.0).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut landed = 0;
+        for entry in SETTINGS.iter().filter(|entry| matches!(entry.page, PageId::Translation | PageId::Appearance)) {
+            assert!(app.settings_frame_mut().open_setting(entry.id), "{language}: {}", entry.id);
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let tree = ctx.accessibility();
+            let (_, node) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).expect("something has the keyboard");
+            // The row's own control, named as the row, and not the head of its section.
+            assert_ne!(node.role(), Role::Group, "{language}: {} landed on the section's head", entry.id);
+            assert_eq!(node.label(), Some(entry.label.to_string().as_str()), "{language}: {}", entry.id);
+            let bounds = node.bounds().expect("bounds");
+            assert!(bounds.y0 >= 0.0 && bounds.y1 <= 420.5, "{language}: {} is in view: {bounds:?}", entry.id);
+            landed += 1;
+        }
+        assert_eq!(landed, 9, "{language}: every setting of the two pages");
+    }
+}

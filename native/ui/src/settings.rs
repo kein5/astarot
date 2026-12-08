@@ -2100,7 +2100,7 @@ impl SettingsApp {
         // Realtime audio pipeline controls & status (only when attached in-process), on the speech
         // recognition page.
         if let Some(snap) = realtime_snap.filter(|_| page.id() == PageId::Transcription) {
-            page.section(ui, sections::VOICE_ROUTE, |ui, _| {
+            page.section(ui, sections::VOICE_ROUTE, |ui, page| {
             setting_group(
                 ui,
                 theme,
@@ -2215,6 +2215,10 @@ impl SettingsApp {
                                 if refresh_resp.clicked() {
                                     realtime_actions.refresh_mics = true;
                                 }
+                                // A search result lands on the first of the three that can be
+                                // pressed now.
+                                let target = if can_start { &start_resp } else if can_stop { &stop_resp } else { &refresh_resp };
+                                page.reveal_target(ui, "voice_route.start_stop", target);
                                 focused = start_resp.focused()
                                     || stop_resp.focused()
                                     || refresh_resp.focused();
@@ -2229,17 +2233,25 @@ impl SettingsApp {
                     let desc: &str = &tr!(text::voice_route::AUTO_MIC_SELECT_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::AUTO_MIC_SELECT).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                        ui.switch(&mut self.auto_mic_select, "").aria_label(label).response().focused()
+                        let response = ui.switch(&mut self.auto_mic_select, "").aria_label(label).response();
+                        page.reveal_target(ui, "voice_route.auto_mic_select", &response);
+                        response.focused()
                     });
                     let desc: &str = &tr!(text::voice_route::MICROPHONE_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::MICROPHONE).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                        ui.select(&mut self.selected_mic, &self.realtime_mic_options)
+                        let response = ui
+                            .select(&mut self.selected_mic, &self.realtime_mic_options)
                             .w_fill()
                             .disabled(self.auto_mic_select)
                             .aria_label(label)
-                            .response()
-                            .focused()
+                            .response();
+                        // While the automatic choice is on the select takes no keyboard: the
+                        // result then lands on the section's head, as before.
+                        if !self.auto_mic_select {
+                            page.reveal_target(ui, "voice_route.microphone", &response);
+                        }
+                        response.focused()
                     });
 
                     let desc: &str = &tr!(text::voice_route::OUTPUTS_DESCRIPTION).to_string();
@@ -2257,6 +2269,7 @@ impl SettingsApp {
                                         tr!(text::voice_route::TRANSLATION),
                                     )
                                     .response();
+                                page.reveal_target(ui, "voice_route.outputs", &r1);
                                 if r1.changed() {
                                     realtime_actions.translation_toggled = true;
                                 }
@@ -2297,7 +2310,7 @@ impl SettingsApp {
 
         // Group 1: IME text input, translation prompt & enumerated compute devices, on the translation page
         if page.id() == PageId::Translation {
-        page.section(ui, sections::TRANSLATION, |ui, _| {
+        page.section(ui, sections::TRANSLATION, |ui, page| {
         setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {
             let desc: &str = &tr!(text::translation::INSTRUCTIONS_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::translation::llm_translation_instructions::LABEL).to_string();
@@ -2310,6 +2323,7 @@ impl SettingsApp {
                         .w_fill()
                         .aria_label(label)
                         .response();
+                    page.reveal_target(ui, "translation.instructions", &response);
                     focused = response.focused();
                     if response.changed() {
                         // A problem is about the text it was said of.
@@ -2348,12 +2362,13 @@ impl SettingsApp {
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 let mut focused = false;
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    focused = ui
+                    let response = ui
                         .select(&mut self.selected_compute_device_key, &self.compute_device_options)
                         .w_fill()
                         .aria_label(label)
-                        .response()
-                        .focused();
+                        .response();
+                    page.reveal_target(ui, "translation.compute_device", &response);
+                    focused = response.focused();
                     if waits {
                         focused |= restart_offer_row(ui, theme, &mut restart_clicked);
                     }
@@ -2364,11 +2379,9 @@ impl SettingsApp {
             let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
             let label: &str = &tr!(compute_text::LABEL_TYPE).to_string();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                ui.select(&mut self.compute_type, &self.compute_type_options)
-                    .w_fill()
-                    .aria_label(label)
-                    .response()
-                    .focused()
+                let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).response();
+                page.reveal_target(ui, "translation.compute_type", &response);
+                response.focused()
             });
         });
         });
@@ -2380,7 +2393,7 @@ impl SettingsApp {
 
         // Group 2: Display, font strategy & behavior, on the appearance page
         if page.id() == PageId::Appearance {
-        page.section(ui, sections::DISPLAY, |ui, _| {
+        page.section(ui, sections::DISPLAY, |ui, page| {
         setting_group(ui, theme, &tr!(text::display::TITLE).to_string(), |ui| {
             let desc: &str = &tr!(text::display::FONT_DESCRIPTION).to_string();
             let label: &str = &tr!(config_page::appearance::font_family::LABEL).to_string();
@@ -2388,12 +2401,9 @@ impl SettingsApp {
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 let mut focused = false;
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    focused = ui
-                        .select(&mut self.font_family, &self.font_options)
-                        .w_fill()
-                        .aria_label(label)
-                        .response()
-                        .focused();
+                    let response = ui.select(&mut self.font_family, &self.font_options).w_fill().aria_label(label).response();
+                    page.reveal_target(ui, "display.font", &response);
+                    focused = response.focused();
                     if waits {
                         focused |= restart_offer_row(ui, theme, &mut restart_clicked);
                     }
@@ -2426,6 +2436,7 @@ impl SettingsApp {
                             // Tauri app's slider says it.
                             .aria_value(&said)
                             .response();
+                        page.reveal_target(ui, "display.scaling", &slider_resp);
                         if slider_resp.changed() {
                             self.ui_scaling = onto_ui_scaling_steps(self.ui_scaling, slider_val);
                             // The words for the value were made before the slider took the
@@ -2455,20 +2466,22 @@ impl SettingsApp {
             // One row each, the item's name on the left and its switch in the control's place,
             // in the order of the Tauri app's pages. The switch carries no text of its own, so
             // it is named for assistive technology by the row.
-            let switch_row = |ui: &mut Ui<'_>, label: Key, desc: Option<Key>, value: &mut bool, changed: &mut bool| {
+            let mut switch_row = |ui: &mut Ui<'_>, id: &str, label: Key, desc: Option<Key>, value: &mut bool, changed: &mut bool| {
                 let label = label.to_string();
                 let desc = desc.map(|desc| desc.to_string());
                 setting_row_with_focus(ui, theme, &label, desc.as_deref(), |ui| {
                     let response = ui.switch(value, "").aria_label(&label).response();
+                    page.reveal_target(ui, id, &response);
                     if response.changed() {
                         *changed = true;
                     }
                     response.focused()
                 });
             };
-            switch_row(ui, text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
+            switch_row(ui, "display.foreground", text::display::FOREGROUND, None, &mut self.foreground, foreground_changed);
             switch_row(
                 ui,
+                "display.resend_button",
                 config_page::appearance::show_resend_button::LABEL,
                 Some(text::display::RESEND_BUTTON_DESCRIPTION),
                 &mut self.show_resend_button,
@@ -2476,6 +2489,7 @@ impl SettingsApp {
             );
             switch_row(
                 ui,
+                "display.auto_clear",
                 config_page::others::auto_clear_the_message_box::LABEL,
                 None,
                 &mut self.auto_clear_message_box,
@@ -2483,6 +2497,7 @@ impl SettingsApp {
             );
             switch_row(
                 ui,
+                "display.update_check",
                 app_update::CHECK_AT_START,
                 Some(text::display::UPDATE_CHECK_DESCRIPTION),
                 &mut self.check_software_updates,
