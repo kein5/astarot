@@ -384,6 +384,30 @@ class FixtureTests(unittest.TestCase):
                        "---\nname: demo\ndescription: Steps.\nmetadata:\n  note: てじゅん\n---\n\n# Demo\n\nText.\n")
             self.assertEqual(self.findings(), [])
 
+    def test_a_skill_description_may_start_on_the_line_after_its_key(self):
+        # Whether the value is quoted, a block or plain is read from the line it starts on, so what a
+        # quoted value or a block may hold is not taken for the syntax of a plain one.
+        with mock.patch.object(TOOL, "AGENT_ONLY", {"skills/*.md": "reason"}):
+            for fine in ('\n  "Steps: update docs."', "\n  'Steps: update docs.'", '\n  "Steps: update\n  docs."',
+                         "\n  >-\n  Steps: update docs.\n  More steps.", "\n  |\n    Steps: update docs.",
+                         '\n\n  "Steps: update docs."', ">- # folded\n  Steps: update docs."):
+                with self.subTest(fine=fine):
+                    self.skill(fine)
+                    self.assertEqual(self.findings(), [])
+            for japanese in ('\n  "手順: まとめる。"', "\n  >-\n  Steps.\n  手順をまとめる。"):
+                with self.subTest(japanese=japanese):
+                    self.skill(japanese)
+                    self.assertFinds("skills/demo/SKILL.md:3: the description holds Japanese; every skill's "
+                                     "description is in English")
+            self.skill('\n  "Steps: update docs.')
+            self.assertFinds("skills/demo/SKILL.md:3: the description opens with")
+            self.skill("\n  >-")
+            self.assertFinds("skills/demo/SKILL.md:3: the description is empty")
+            # A key with nothing under it has no value: the next key's value is not the description.
+            self.write("skills/demo/SKILL.md",
+                       "---\nname: demo\ndescription:\nmetadata:\n  note: Steps.\n---\n\n# Demo\n\nText.\n")
+            self.assertFinds("skills/demo/SKILL.md:3: the description is empty")
+
     def test_a_japanese_only_section_is_skipped_until_it_is_gone(self):
         self.write("docs/guide.md", GOOD + "\n## 日本語だけの節\n\n本文。\n")
         with mock.patch.object(TOOL, "JAPANESE_ONLY_SECTIONS", {"docs/guide.md": ("日本語だけの節",)}):

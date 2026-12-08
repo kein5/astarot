@@ -287,6 +287,18 @@ def continuation(following: list[str]) -> list[str]:
     return [line.strip() for line in lines if line.strip()]
 
 
+def value_start(first: str, following: list[str]) -> tuple[str, list[str]]:
+    """Where a key's value starts, and the lines after that. A value may start on a line after its
+    key's, further in than the key, and the blank lines before it hold nothing. Its form (quoted, a
+    block or plain) is read from the line it starts on."""
+    if first:
+        return first, following
+    for at, line in enumerate(following):
+        if line.strip():
+            return (line.strip(), following[at + 1:]) if line.startswith((" ", "\t")) else ("", [])
+    return "", []
+
+
 def check_skill_description(path: str, lines: list[str], end: int, errors: list[str]) -> None:
     """A skill's description is in English, whatever language its body is in, and stays within the
     format's limit. The value is read whole, over all the lines it runs over. The front matter is not
@@ -296,14 +308,15 @@ def check_skill_description(path: str, lines: list[str], end: int, errors: list[
         match = re.match(r"description:\s*(.*)$", line)
         if not match:
             continue
-        text = match.group(1).strip()
-        if re.fullmatch(r"[>|][0-9+-]{0,2}", text):  # a block scalar: the indented lines that follow
-            text = " ".join(continuation(body[index + 1:]))
+        text, rest = value_start(match.group(1).strip(), body[index + 1:])
+        # A block scalar is the indented lines that follow its header, and a comment may follow the header.
+        if re.fullmatch(r"[>|][0-9+-]{0,2}(\s+#.*)?", text):
+            text = " ".join(continuation(rest))
         elif text[:1] in ("'", '"'):
             # One that never closes, or closes before the value ends, breaks the front matter, and the
             # skill does not load.
             quote = text[0]
-            text, closed = quoted_scalar(text, body[index + 1:])
+            text, closed = quoted_scalar(text, rest)
             if not closed:
                 errors.append(f"{path}:{index + 2}: the description opens with {quote} and that quote does not "
                               f"close at the end of the value, so YAML rejects the front matter")
@@ -311,7 +324,7 @@ def check_skill_description(path: str, lines: list[str], end: int, errors: list[
             # A plain scalar runs over the indented lines that follow it too, and YAML folds them into
             # one line. In it ": " starts a mapping and " #" a comment, so a strict parser stops there
             # or rejects the front matter.
-            text = " ".join([text, *continuation(body[index + 1:])]).strip()
+            text = " ".join([text, *continuation(rest)]).strip()
             if ": " in text or " #" in text:
                 errors.append(f"{path}:{index + 2}: the description holds ': ' or ' #', which YAML reads as "
                               f"syntax; reword it or quote the whole value")
