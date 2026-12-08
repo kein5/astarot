@@ -1286,6 +1286,9 @@ impl App for SettingsApp {
             let cpui_theme = self.theme.to_cpui_theme();
             ui.set_themes(cpui_theme, cpui_theme);
             ui.set_appearance(Appearance::Dark);
+            // A window made anew (the settings shown again from the tray) has not been told
+            // yet, whatever the one before it was told.
+            self.main_on_top = None;
         }
         // Always on top as it is saved now: the control panel's quick setting changes it too.
         let on_top: bool = self.config.read(keys::ENABLE_FOREGROUND);
@@ -1840,6 +1843,10 @@ impl App for SettingsApp {
                     if app.windows().contains(&panel) {
                         app.focus_window(panel);
                     } else {
+                        // The new window has not been told to stay on top. Forgotten here and
+                        // not only where the panel closes: a frame drawn after the close was
+                        // asked for tells the closing window again.
+                        self.panel_on_top = None;
                         app.open_window(panel, self.control_panel_options());
                     }
                 }
