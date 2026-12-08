@@ -7,9 +7,17 @@
 
 use std::time::{Duration, Instant};
 
+use astarot_i18n::keys::main_page as main_page_text;
 use astarot_i18n::keys::{companion, voice, voice_ui};
 use astarot_ui::voice_controls::{STOPPED_FOR, VoiceAction, VoiceState};
-use astarot_ui::{ControlPanel, PanelAction, PanelContext};
+use astarot_ui::feature_switches::Block;
+use astarot_ui::settings_frame::PageId;
+use astarot_ui::message_box::SendRules;
+use astarot_ui::panel::MessageView;
+use astarot_ui::io_flow::{FlowView, IoFlow};
+use astarot_ui::language_settings::LanguageView;
+use astarot_ui::quick_settings::QuickView;
+use astarot_ui::{ControlPanel, Feature, PanelAction, PanelContext, SwitchView};
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
 use segal_cpui::SegalTheme;
@@ -19,7 +27,17 @@ struct Host {
     panel: ControlPanel,
     theme: SegalTheme,
     ready: bool,
+    ended: bool,
+    startup_step: Option<u8>,
     voice: VoiceState,
+    switches: Vec<SwitchView>,
+    explained: Option<Feature>,
+    switch_refusal: Option<String>,
+    message: Option<MessageView<'static>>,
+    quick: Option<QuickView>,
+    languages: Option<LanguageView>,
+    flow: Option<FlowView>,
+    draft: String,
     /// Everything the panel asked for, in order.
     asked: Vec<PanelAction>,
 }
@@ -27,7 +45,26 @@ struct Host {
 impl App for Host {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let theme = self.theme;
-        let actions = self.panel.show(ui, &PanelContext { theme: &theme, ready: self.ready, voice: &self.voice });
+        let actions = self.panel.show(
+            ui,
+            &PanelContext {
+                theme: &theme,
+                ready: self.ready,
+                ended: self.ended,
+                startup_step: self.startup_step,
+                voice: &self.voice,
+                switches: &self.switches,
+                explained: self.explained,
+                switch_refusal: self.switch_refusal.as_deref(),
+                message: self.message,
+                languages: self.languages.as_ref(),
+                language_refusal: None,
+                quick: self.quick,
+                quick_refusal: None,
+                flow: self.flow.as_ref(),
+            },
+            &mut self.draft,
+        );
         self.asked.extend(actions);
     }
 }
@@ -47,7 +84,23 @@ impl Stage {
 
     fn sized(voice: VoiceState, width: f32, height: f32, scaling: i64) -> Self {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true).with_ui_scaling(scaling);
-        let app = Host { panel: ControlPanel::new(), theme, ready: true, voice, asked: Vec::new() };
+        let app = Host {
+            panel: ControlPanel::new(),
+            theme,
+            ready: true,
+            ended: false,
+            startup_step: None,
+            voice,
+            switches: Vec::new(),
+            explained: None,
+            switch_refusal: None,
+            message: None,
+            quick: None,
+            languages: None,
+            flow: None,
+            draft: String::new(),
+            asked: Vec::new(),
+        };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(width, height, 1.0).expect("offscreen");
@@ -280,6 +333,10 @@ fn before_the_core_is_ready_only_the_foot_can_be_pressed() {
     stage.app.ready = false;
     stage.frames(3);
     assert!(stage.says(&companion::STATE_STARTING.to_string()));
+    // A core that ended is not said to be starting.
+    stage.app.ended = true;
+    stage.frames(3);
+    assert!(stage.says("Engine disconnected") && !stage.says(&companion::STATE_STARTING.to_string()));
     assert!(stage.node(Role::Button, &mute_name()).is_disabled());
     stage.click(Role::Button, "Stop speech (1)");
     assert_eq!(stage.take_asked(), [], "nothing is sent to a core that is not ready");
@@ -327,4 +384,508 @@ fn both_controls_stay_inside_narrow_and_scaled_panels_in_both_languages() {
             assert!(stop.x + stop.w <= mute.x + 0.5, "the two do not overlap; {at}");
         }
     }
+}
+
+// ---- The feature switches ----
+
+fn switch(feature: Feature) -> SwitchView {
+    SwitchView { feature, on: false, pending: false, starting: false, waiting: false, block: None, status: None, level: None }
+}
+
+fn six() -> Vec<SwitchView> {
+    Feature::ALL.iter().map(|feature| switch(*feature)).collect()
+}
+
+fn with_switches(switches: Vec<SwitchView>) -> Stage {
+    let mut stage = Stage::new(VoiceState::default());
+    stage.app.switches = switches;
+    stage.frames(3);
+    stage
+}
+
+fn name(feature: Feature) -> String {
+    feature.label().to_string()
+}
+
+#[test]
+fn the_six_switches_are_listed_in_order_under_their_names_in_both_languages() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let stage = with_switches(six());
+        let listed: Vec<String> = stage.names().into_iter().filter(|(role, _)| *role == Role::Switch).map(|(_, name)| name).collect();
+        let expected: Vec<String> = Feature::ALL.iter().map(|feature| name(*feature)).collect();
+        assert_eq!(listed, expected, "{language}");
+        assert!(stage.says(&companion::STATE_IDLE.to_string()), "{language}: all off");
+    }
+}
+
+#[test]
+fn a_switch_shows_the_reported_state_and_asks_for_its_toggle() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut switches = six();
+    switches[0].on = true;
+    switches[4].on = true;
+    let mut stage = with_switches(switches);
+    assert!(stage.says("In use (2 on)"), "{:?}", stage.names());
+    assert_eq!(stage.node(Role::Switch, &name(Feature::Translation)).toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Switch, &name(Feature::Listening)).toggled(), Some(Toggled::False));
+
+    stage.click(Role::Switch, &name(Feature::Listening));
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::Listening)]);
+    // The press changes nothing by itself: the switch shows the core's state.
+    assert_eq!(stage.node(Role::Switch, &name(Feature::Listening)).toggled(), Some(Toggled::False));
+
+    // By the keyboard, and turning off what is on.
+    stage.tab_to(Role::Switch, &name(Feature::Translation));
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::Translation)]);
+}
+
+#[test]
+fn a_pending_switch_takes_no_press_unless_its_start_can_be_taken_back() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut switches = six();
+    switches[2].pending = true;
+    (switches[1].pending, switches[1].starting) = (true, true);
+    // Text to speech is on and its stop is on its way: a stop cannot be taken back.
+    (switches[4].on, switches[4].pending) = (true, true);
+    let mut stage = with_switches(switches);
+    assert!(stage.node(Role::Switch, &name(Feature::Listening)).is_disabled());
+    assert!(stage.node(Role::Switch, &name(Feature::Tts)).is_disabled(), "no second stop while the first is answered");
+    // Mic input's start can be taken back while it is on its way.
+    assert!(!stage.node(Role::Switch, &name(Feature::MicInput)).is_disabled());
+    stage.click(Role::Switch, &name(Feature::MicInput));
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::MicInput)]);
+}
+
+#[test]
+fn a_blocked_switch_says_that_it_needs_setup_and_its_press_shows_why_and_where() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let block = Block { reason: "ocr_models".into(), action: Some("ocr_models".into()), missing: Vec::new() };
+    // At the panel's own size, and where the button under the switch starts out of view: in a
+    // lower panel whose switches scroll, and in one that scrolls as a whole.
+    for height in [420.0, 390.0, 300.0] {
+    let mut switches = six();
+    switches[3].block = Some(block.clone());
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, height, 100);
+    stage.app.switches = switches;
+    stage.frames(3);
+    let said = "Chat reading (OCR), Needs setup";
+    let blocked = stage.node(Role::Switch, said);
+    assert!(!blocked.is_disabled(), "a blocked switch stays pressable, so that it can say why");
+    assert!(!stage.says(&block.words()), "the reason is not shown before the press");
+    stage.tab_to(Role::Switch, said);
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::ChatReading)]);
+
+    // The host shows the reason of the switch that was pressed.
+    stage.app.explained = Some(Feature::ChatReading);
+    stage.frames(3);
+    assert!(stage.says(&block.words()), "{:?}", stage.names());
+    // Reached by Tab right after its switch, also where the panel scrolls.
+    stage.tab_to(Role::Switch, said);
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some((Role::Button, "Open Chat reading (OCR) settings".to_owned())), "at height {height}");
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [PanelAction::OpenSettingsPage(PageId::Ocr)], "at height {height}");
+    }
+}
+
+#[test]
+fn mic_input_says_what_it_is_doing_and_that_it_stays_on_while_muted() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut switches = six();
+    switches[1].on = true;
+    switches[1].status = Some(astarot_i18n::keys::realtime::STATE_HEARING);
+    switches[1].level = Some(0.4);
+    let mut stage = with_switches(switches.clone());
+    assert!(stage.says("Hearing the microphone"), "{:?}", stage.names());
+
+    switches[1].status = Some(astarot_i18n::keys::main_page::MIC_INPUT_MUTED);
+    stage.app.switches = switches;
+    stage.app.voice = muted("muted");
+    stage.frames(3);
+    assert!(stage.says("Still on while muted"), "{:?}", stage.names());
+    assert_eq!(stage.node(Role::Switch, &name(Feature::MicInput)).toggled(), Some(Toggled::True), "Mute turns no switch off");
+}
+
+#[test]
+fn a_refused_switch_is_said_under_the_switches_and_nothing_is_pressable_before_the_core_is_ready() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = with_switches(six());
+    stage.app.switch_refusal = Some("refused, in words".into());
+    stage.app.ready = false;
+    stage.frames(3);
+    assert!(stage.says("refused, in words"));
+    for feature in Feature::ALL {
+        assert!(stage.node(Role::Switch, &name(feature)).is_disabled(), "{feature:?}");
+    }
+}
+
+#[test]
+fn the_switches_fit_narrow_and_scaled_panels_in_both_languages() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        for (width, height, scaling) in [(280.0, 240.0, 100), (340.0, 420.0, 100), (340.0, 420.0, 150), (280.0, 300.0, 200)] {
+            let mut switches = six();
+            switches[1].on = true;
+            switches[1].status = Some(astarot_i18n::keys::realtime::STATE_HEARING);
+            switches[1].level = Some(1.0);
+            let mut stage = Stage::sized(VoiceState::default(), width, height, scaling);
+            stage.app.switches = switches;
+            stage.frames(3);
+            // Every switch is reached by Tab, also where the panel scrolls, and is then in sight.
+            for feature in Feature::ALL {
+                stage.tab_to(Role::Switch, &name(feature));
+                let rect = stage.rect(Role::Switch, &name(feature));
+                let at = format!("{language} {width}x{height} at {scaling}%: {feature:?} {rect:?}");
+                assert!(rect.w > 0.0 && rect.x >= 0.0 && rect.x + rect.w <= width + 0.5, "{at}");
+                assert!(rect.y >= 0.0 && rect.y + rect.h <= height + 0.5, "{at}");
+            }
+        }
+    }
+}
+
+// ---- The message box ----
+
+fn with_message(rules: SendRules) -> Stage {
+    let mut stage = Stage::new(VoiceState::default());
+    stage.app.message = Some(MessageView { rules, sending: false, failure: None });
+    stage.frames(3);
+    stage
+}
+
+fn field_name() -> String {
+    astarot_i18n::keys::studio::MESSAGE_INPUT.to_string()
+}
+
+fn send_name() -> String {
+    astarot_i18n::keys::studio::SEND_MESSAGE.to_string()
+}
+
+fn type_in(stage: &mut Stage, text: &str) {
+    stage.tab_to(Role::TextInput, &field_name());
+    stage.ctx.input.text.push_str(text);
+    stage.frames(3);
+}
+
+#[test]
+fn enter_and_the_button_both_ask_to_send_what_is_typed() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = with_message(SendRules::default());
+        type_in(&mut stage, "hello");
+        assert_eq!(stage.app.draft, "hello", "{language}");
+        assert_eq!(stage.take_asked(), [PanelAction::MessageEdited], "{language}: typing is told, nothing is sent");
+        stage.key(Key::Enter);
+        assert_eq!(stage.take_asked(), [PanelAction::SendMessage], "{language}");
+        stage.click(Role::Button, &send_name());
+        let asked = stage.take_asked();
+        assert!(asked.contains(&PanelAction::SendMessage), "{language}: {asked:?}");
+    }
+}
+
+#[test]
+fn enter_does_not_send_where_the_settings_leave_sending_to_the_button() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules { enter_sends: false, ..SendRules::default() });
+    type_in(&mut stage, "hello");
+    stage.take_asked();
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [], "Enter sends nothing");
+    stage.click(Role::Button, &send_name());
+    assert!(stage.take_asked().contains(&PanelAction::SendMessage));
+}
+
+#[test]
+fn a_hidden_button_leaves_enter_and_no_second_message_goes_while_one_is_on_its_way() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules { show_button: false, ..SendRules::default() });
+    assert!(stage.find(Role::Button, &send_name()).is_none());
+    type_in(&mut stage, "hello");
+    stage.take_asked();
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [PanelAction::SendMessage]);
+
+    // The host says a message is on its way: Enter and the button send no other.
+    stage.app.message = Some(MessageView { rules: SendRules::default(), sending: true, failure: None });
+    stage.frames(3);
+    assert!(stage.node(Role::Button, &send_name()).is_disabled());
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), []);
+}
+
+#[test]
+fn the_notice_shows_one_past_144_and_does_not_hold_the_send_back() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules::default());
+    let notice = "VRChat's chatbox shows up to 144 characters";
+    type_in(&mut stage, &"a".repeat(144));
+    assert!(!stage.says(notice), "144 is still within the chatbox");
+    stage.ctx.input.text.push('b');
+    stage.frames(3);
+    assert!(stage.says(notice), "{:?}", stage.names());
+    assert!(stage.says("145 / 144"), "{:?}", stage.names());
+    stage.take_asked();
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [PanelAction::SendMessage], "a long message is still sent");
+}
+
+#[test]
+fn leaving_the_box_is_told_and_escape_in_the_box_does_not_close_the_panel() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules::default());
+    type_in(&mut stage, "hello");
+    stage.take_asked();
+    stage.key(Key::Tab);
+    assert_eq!(stage.take_asked(), [PanelAction::MessageLeft], "so that the typing indicator goes");
+
+    stage.tab_to(Role::TextInput, &field_name());
+    stage.take_asked();
+    stage.key(Key::Escape);
+    assert!(!stage.take_asked().contains(&PanelAction::Close), "Escape is the field's own key there");
+}
+
+#[test]
+fn a_message_that_was_not_sent_is_said_above_the_box() {
+    let mut stage = with_message(SendRules::default());
+    stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: Some("not sent, in words") });
+    stage.frames(3);
+    assert!(stage.says("not sent, in words"));
+}
+
+#[test]
+fn the_message_box_fits_narrow_and_scaled_panels_and_is_reached_by_tab() {
+    for (width, height, scaling) in [(280.0, 240.0, 100), (340.0, 420.0, 150), (280.0, 300.0, 200)] {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let mut stage = Stage::sized(VoiceState::default(), width, height, scaling);
+        stage.app.switches = six();
+        stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: None });
+        stage.frames(3);
+        for (role, name) in [(Role::TextInput, field_name()), (Role::Button, send_name())] {
+            stage.tab_to(role, &name);
+            let rect = stage.rect(role, &name);
+            let at = format!("{width}x{height} at {scaling}%: {name} {rect:?}");
+            assert!(rect.w > 0.0 && rect.x >= 0.0 && rect.x + rect.w <= width + 0.5, "{at}");
+            assert!(rect.y >= 0.0 && rect.y + rect.h <= height + 0.5, "{at}");
+        }
+    }
+}
+#[test]
+fn tab_goes_round_a_low_panel_from_its_last_control_to_its_first_and_back() {
+    let _language = astarot_i18n::testing::use_language("en");
+    // Low enough that the first and the last control are never in view together.
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 240.0, 100);
+    stage.app.switches = six();
+    stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: None });
+    stage.frames(3);
+    let (first, last) = (stop_name(), companion::QUIT.to_string());
+    stage.tab_to(Role::Button, &last);
+    let quit = stage.rect(Role::Button, &last);
+    assert!(quit.y >= 0.0 && quit.y + quit.h <= 240.5, "the last control is in view: {quit:?}");
+    // On: the first control, which was scrolled away.
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some((Role::Button, first.clone())));
+    let stop = stage.rect(Role::Button, &first);
+    assert!(stop.y >= 0.0 && stop.y + stop.h <= 240.5, "the first control came into view: {stop:?}");
+    // And back: Shift+Tab from the first lands on the last.
+    stage.ctx.input.shift = true;
+    stage.ctx.input.keys.push(Key::Tab);
+    stage.frames(1);
+    stage.ctx.input.shift = false;
+    stage.frames(3);
+    assert_eq!(stage.focused(), Some((Role::Button, last)));
+}
+#[test]
+fn while_the_core_starts_the_panel_says_so_and_how_far_it_has_come() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = with_switches(six());
+        stage.app.ready = false;
+        stage.frames(3);
+        let status = astarot_i18n::keys::studio::STARTUP_STATUS.to_string();
+        assert!(stage.says(&status), "{language}");
+        // Nothing is said of the steps before the core's first report.
+        assert!(stage.nodes().iter().all(|(_, n)| n.role() != Role::ProgressIndicator), "{language}");
+        stage.app.startup_step = Some(3);
+        stage.frames(3);
+        let step = astarot_i18n::keys::studio::STARTUP_STEP.message().arg("step", 3).arg("total", 4).to_string();
+        assert!(stage.says(&step), "{language}: {:?}", stage.names());
+        let bar = stage.nodes().into_iter().find(|(_, n)| n.role() == Role::ProgressIndicator).map(|(_, n)| n).expect("the progress");
+        assert_eq!(bar.label(), Some(astarot_i18n::keys::studio::STARTUP_LABEL.to_string().as_str()), "{language}");
+        // Ready: the progress goes, and so do its words.
+        stage.app.ready = true;
+        stage.frames(3);
+        assert!(!stage.says(&status), "{language}");
+        // Ended instead: no progress either.
+        stage.app.ready = false;
+        stage.app.ended = true;
+        stage.frames(3);
+        assert!(!stage.says(&status), "{language}");
+    }
+}
+// ---- The quick settings ----
+
+#[test]
+fn the_quick_settings_open_from_a_button_that_says_how_many_are_on() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_switches(six());
+    stage.app.quick = Some(QuickView { mute_sync: true, mute_sync_pending: false, caption_overlay: Some(false) });
+    stage.frames(3);
+    let opener = "Quick settings · 1 on";
+    assert_eq!(stage.node(Role::Button, opener).toggled(), Some(Toggled::False));
+    let sync = "VRC mic mute sync";
+    assert!(stage.find(Role::Switch, sync).is_none(), "closed until asked for");
+
+    stage.tab_to(Role::Button, opener);
+    stage.key(Key::Space);
+    assert_eq!(stage.node(Role::Switch, sync).toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Switch, "Caption overlay").toggled(), Some(Toggled::False));
+    // Each asks its host for the toggle, and shows the core's value until it changes.
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some((Role::Switch, sync.to_owned())));
+    stage.key(Key::Space);
+    stage.key(Key::Tab);
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [PanelAction::ToggleMuteSync, PanelAction::ToggleCaptionOverlay]);
+    assert_eq!(stage.node(Role::Switch, sync).toggled(), Some(Toggled::True));
+
+    // All off, and no caption overlay on this PC: its switch is not offered.
+    stage.app.quick = Some(QuickView { mute_sync: false, mute_sync_pending: true, caption_overlay: None });
+    stage.frames(3);
+    assert!(stage.find(Role::Button, "Quick settings · All off").is_some(), "{:?}", stage.names());
+    assert!(stage.find(Role::Switch, "Caption overlay").is_none());
+    assert!(stage.node(Role::Switch, sync).is_disabled(), "a change on its way takes no other");
+}
+// ---- The inputs and outputs ----
+
+#[test]
+fn the_inputs_and_outputs_open_from_a_button_and_say_the_routes_the_times_and_the_gpu_memory() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut flow = IoFlow::new();
+    let mut stage = with_switches(six());
+    stage.app.flow = Some(flow.view());
+    stage.frames(3);
+    let opener = "Inputs and outputs";
+    assert_eq!(stage.node(Role::Button, opener).toggled(), Some(Toggled::False));
+    assert!(!stage.app.panel.is_flow_open(), "closed, so its host reads nothing");
+    assert!(!stage.says("Reading the settings"));
+
+    stage.tab_to(Role::Button, opener);
+    stage.key(Key::Space);
+    assert!(stage.app.panel.is_flow_open());
+    // Open before the core has answered: it says that it is reading.
+    assert!(stage.says("Reading the settings"), "{:?}", stage.names());
+    assert!(stage.says("Reading the VRAM in use."));
+
+    let route = json!({
+        "voice": { "on": true, "translation": { "on": false, "targets": [] }, "outputs": [
+            { "id": "chatbox", "on": true, "reason": null, "content": "original" },
+            { "id": "speech", "on": false, "reason": "tts_off" },
+        ] },
+        "chat": { "on": true, "translation": { "on": false, "targets": [] }, "outputs": [] },
+    });
+    let gb = 1024_u64 * 1024 * 1024;
+    let memory = json!({ "state": "ready", "age_ms": 100, "gpus": [
+        { "name": "GPU A", "total": 8 * gb, "used": 3 * gb, "app": { "speech": 2 * gb, "conversion": 0, "other": 0 }, "app_shared": 0 },
+    ] });
+    let spoken = json!({ "id": "a", "input": "voice", "text": "hello", "origin": "recognition",
+        "stages": { "recognition": 300, "deliver": 10 }, "outputs": { "chatbox": { "state": "sent", "at_ms": 320 } } });
+    flow.set_for_test(Some(route), Some(memory), &[spoken]);
+    stage.app.flow = Some(flow.view());
+    stage.frames(3);
+    assert!(!stage.says("Reading the settings"));
+    // Each input is a group of its own, named for assistive technology.
+    assert!(stage.find(Role::Group, "Your voice").is_some(), "{:?}", stage.names());
+    assert!(stage.find(Role::Group, "Chat").is_some());
+    for words in [
+        "VRChat chatbox",
+        "Original",
+        "Not used: Text to speech (Text to speech (TTS) is off)",
+        "Latest: “hello”",
+        "Speech recognition",
+        "300 ms",
+        "Handing to outputs",
+        "10 ms",
+        "Total",
+        "320 ms",
+        "Counted from the start of speech recognition",
+        // The chat has no message measured yet.
+        "Nothing measured yet. Speak or send a chat message to see it here.",
+        "GPU memory (VRAM)",
+        "GPU A",
+        "ASTAROT uses 2.0 GB",
+        "Whole GPU 3.0 GB / 8.0 GB",
+    ] {
+        assert!(stage.says(words), "{words}: {:?}", stage.names());
+    }
+    assert_eq!(stage.take_asked(), [], "reading it asks for nothing");
+}
+
+// ---- The language settings ----
+
+fn language_view() -> LanguageView {
+    let key = |language: &str, country: &str| format!("{language}\u{1f}{country}");
+    LanguageView {
+        preset: 0,
+        yours: key("Japanese", "Japan"),
+        targets: vec![(key("English", "United States"), true), (key("Korean", "South Korea"), false), (key("French", "France"), false)],
+        languages: vec![
+            (key("Japanese", "Japan"), "Japanese (Japan)".into()),
+            (key("English", "United States"), "English (United States)".into()),
+            (key("Korean", "South Korea"), "Korean (South Korea)".into()),
+            (key("French", "France"), "French (France)".into()),
+        ],
+        engine: "CTranslate2".into(),
+        engines: vec![("CTranslate2".into(), "AI translation (local)".into()), ("DeepL_API".into(), "DeepL API".into())],
+        some_engines_unavailable: true,
+        busy: false,
+    }
+}
+
+#[test]
+fn the_language_settings_open_from_a_button_that_names_the_pair_in_use() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
+    stage.app.languages = Some(language_view());
+    stage.frames(3);
+    let opener = "Language settings · Japanese (Japan) → English (United States)";
+    assert!(stage.find(Role::Button, "Switch languages").is_none(), "closed until asked for");
+    stage.tab_to(Role::Button, opener);
+    stage.key(Key::Space);
+
+    // The three presets by their numbers, the one in use pressed.
+    assert_eq!(stage.node(Role::Button, "Preset 1").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Button, "Preset 2").toggled(), Some(Toggled::False));
+    stage.click(Role::Button, "Preset 3");
+    assert_eq!(stage.take_asked(), [PanelAction::SetPreset(2)]);
+    // Pressing the preset in use asks for nothing.
+    stage.click(Role::Button, "Preset 1");
+    assert_eq!(stage.take_asked(), []);
+
+    stage.click(Role::Button, "Switch languages");
+    stage.click(Role::Button, "Add a target language");
+    assert_eq!(stage.take_asked(), [PanelAction::SwapLanguages, PanelAction::AddTarget]);
+    // One target is in use: there is none to remove, and one select for it.
+    assert!(stage.node(Role::Button, "Remove the last target language").is_disabled());
+    assert!(stage.says("Engines you cannot select do not work with these languages or your current settings."));
+}
+
+#[test]
+fn while_a_language_change_is_on_its_way_the_controls_take_no_other() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
+    let mut view = language_view();
+    view.busy = true;
+    view.targets[1].1 = true;
+    stage.app.languages = Some(view);
+    stage.frames(3);
+    let opener = stage.names().into_iter().find(|(role, name)| *role == Role::Button && name.contains('→')).map(|(_, name)| name).expect("the opener");
+    stage.tab_to(Role::Button, &opener);
+    stage.key(Key::Space);
+    for name in [main_page_text::SWAP_BUTTON_LABEL, main_page_text::ADD_TARGET_LANGUAGE, main_page_text::REMOVE_TARGET_LANGUAGE] {
+        assert!(stage.node(Role::Button, &name.to_string()).is_disabled(), "{name:?}");
+    }
+    stage.click(Role::Button, &main_page_text::SWAP_BUTTON_LABEL.to_string());
+    assert_eq!(stage.take_asked(), []);
 }

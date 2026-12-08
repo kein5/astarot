@@ -116,6 +116,10 @@ pub struct VoiceState {
     /// Whether speech is being read now, and how many wait to be read.
     active: bool,
     queued: u64,
+    /// Whether a voice is being auditioned, which the stop also ends.
+    auditioning: bool,
+    /// Whether the virtual microphone's test tone plays, which the stop also ends.
+    checking: bool,
     /// The mute the route was last asked for; none until the core has reported one.
     requested_muted: Option<bool>,
     route_phase: Option<RoutePhase>,
@@ -137,6 +141,18 @@ impl VoiceState {
         self.active = status.get("active").and_then(Value::as_bool) == Some(true);
         // The core reports a count; anything else counts as an empty queue.
         self.queued = status.get("queued").and_then(Value::as_u64).unwrap_or(0);
+    }
+
+    /// Takes an answer of `/get/data/voice_audition_state`: an audition that plays is something
+    /// to stop. The core says `state: "playing"` while one runs and `"idle"` otherwise.
+    pub fn apply_audition(&mut self, audition: &Value) {
+        self.auditioning = audition.get("state").and_then(Value::as_str) == Some("playing");
+    }
+
+    /// Says whether the virtual microphone's test tone plays, which the screen that runs it
+    /// knows.
+    pub fn set_checking(&mut self, checking: bool) {
+        self.checking = checking;
     }
 
     /// Takes an answer of `/get/data/voice_route`, also as the mute and the resume give it. One
@@ -164,7 +180,7 @@ impl VoiceState {
 
     /// Whether there is something to stop, or a press is being answered.
     pub fn stop_offered(&self) -> bool {
-        self.active || self.queued > 0 || self.stop != StopPhase::Idle
+        self.active || self.queued > 0 || self.auditioning || self.checking || self.stop != StopPhase::Idle
     }
 
     pub fn stop_phase(&self) -> StopPhase {
@@ -216,7 +232,11 @@ impl VoiceState {
     /// although nothing is known to play: the state may be older than the speech, and a stop
     /// that finds nothing to stop does no harm.
     pub fn press_stop_with(&mut self, now: Instant, unseen: bool) -> bool {
-        if self.stop != StopPhase::Idle || !(unseen || self.stop_offered()) {
+        // A press that waits for its answer takes no other. One that was answered is over: its
+        // "stopped" is only being said, and speech that began since can be stopped unseen.
+        let waiting = self.stop == StopPhase::Stopping;
+        let being_said = self.stop == StopPhase::Stopped && !unseen;
+        if waiting || being_said || !(unseen || self.stop_offered()) {
             return false;
         }
         self.stop = StopPhase::Stopping;
@@ -228,6 +248,9 @@ impl VoiceState {
     /// The core answered the stop with the voice's status.
     pub fn stop_answered(&mut self, status: &Value, now: Instant) {
         self.apply_status(status);
+        // The stop ended these too.
+        self.auditioning = false;
+        self.checking = false;
         if self.stop == StopPhase::Stopping {
             self.stop = StopPhase::Stopped;
             self.stop_since = Some(now);
@@ -349,6 +372,7 @@ impl VoiceState {
 pub struct VoiceControls {
     state: VoiceState,
     status: RequestSlot,
+    audition: RequestSlot,
     route: RequestSlot,
     stop: RequestSlot,
     mute: RequestSlot,
@@ -382,6 +406,11 @@ impl VoiceControls {
         {
             self.state.apply_status(&status);
         }
+        if let Some(reply) = self.audition.poll(link)
+            && let Ok(audition) = reply.outcome
+        {
+            self.state.apply_audition(&audition);
+        }
         if let Some(reply) = self.route.poll(link)
             && let Ok(route) = reply.outcome
         {
@@ -394,6 +423,9 @@ impl VoiceControls {
             self.asked = Some(now);
             if !self.status.is_pending() {
                 self.status.send(link, &endpoint::get_data("voice_status"), None);
+            }
+            if !self.audition.is_pending() {
+                self.audition.send(link, &endpoint::get_data("voice_audition_state"), None);
             }
             if !self.route.is_pending() {
                 self.route.send(link, &endpoint::get_data("voice_route"), None);
@@ -409,6 +441,7 @@ impl VoiceControls {
         if ready != self.was_ready {
             self.was_ready = ready;
             self.status.cancel();
+            self.audition.cancel();
             self.route.cancel();
             self.stop.cancel();
             self.mute.cancel();
@@ -469,6 +502,7 @@ impl VoiceControls {
                     // A read that set out before the stop would bring back the queue as it was:
                     // it is given up, and the status is read again at once.
                     self.status.cancel();
+                    self.audition.cancel();
                     self.asked = None;
                 }
                 Err(error) => self.state.stop_refused(error.error_code()),
@@ -522,6 +556,30 @@ mod tests {
         assert!(state.press_stop_with(now, true), "nothing is known to play, and the press is still sent");
         assert_eq!(state.stop_phase(), StopPhase::Stopping);
         assert!(!state.press_stop_with(now, true), "a press that waits for its answer takes no other");
+        // Answered: speech that begins while "stopped" is still said can be stopped unseen.
+        state.stop_answered(&json!({ "active": false, "queued": 0 }), now);
+        assert_eq!(state.stop_phase(), StopPhase::Stopped);
+        assert!(!state.press_stop(now), "the panel's own button waits until it has said so");
+        assert!(state.press_stop_with(now, true));
+        assert_eq!(state.stop_phase(), StopPhase::Stopping);
+    }
+
+    #[test]
+    fn an_audition_or_the_test_tone_alone_is_something_to_stop() {
+        let mut state = VoiceState::default();
+        // The core's own words for it (`Audition::status`).
+        state.apply_audition(&json!({ "state": "playing", "run": 3, "kind": "tts" }));
+        assert!(state.can_stop(), "nothing is queued, and the audition plays");
+        state.apply_audition(&json!({ "state": "idle", "run": 3 }));
+        assert!(!state.stop_offered());
+        state.apply_audition(&json!({}));
+        state.set_checking(true);
+        assert!(state.can_stop(), "the virtual microphone's test tone plays");
+        let now = Instant::now();
+        assert!(state.press_stop(now));
+        state.stop_answered(&json!({ "active": false, "queued": 0 }), now);
+        assert!(state.tick(now + STOPPED_FOR));
+        assert!(!state.stop_offered(), "the stop ended the tone as well");
     }
 
     #[test]
