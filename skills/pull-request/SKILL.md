@@ -71,7 +71,7 @@ Before you post or update, search the text for people's names and local paths.
    |---|---|
    | `## Summary / 概要` | First the key points in English, in a few sentences: what changed and why, whether a code owner review is needed (4 below), and each item of "Decisions needed" in one line with its number, or that there are none. Then, in Japanese, what changed and why. Link issues with `Refs #NNN` or `Fixes #NNN` |
    | `## Decisions needed / 判断が要ること` | The points a maintainer decides, numbered, in the form given in 5. If there are none, omit the section or write 「なし」 |
-   | `## Verification / 確認したこと` | The checks you ran and their results, and the checks you did not run and why. Separate passed, failed, skipped, not run and missing environment. CI passing does not count as a check on a real PC |
+   | `## Verification / 確認したこと` | The checks you ran and their results, and the checks you did not run and why. Mutation testing that you did not run needs no reason (section 2). Separate passed, failed, skipped, not run and missing environment. CI passing does not count as a check on a real PC |
    | `## Unrelated check failures / 変更と無関係なチェックの失敗` | The checks that are not required and that you leave failing when you merge, each with the evidence that its failure is unrelated to this pull request, as given in 6. Until then, or if there are none, write 「なし」 |
    | `## Platforms / 対応環境` | For a change that depends on the OS. Otherwise 「影響なし」 |
    | `## Checklist / チェックリスト` | The template's items |
@@ -271,7 +271,7 @@ PR、Issue、コミット、リリースノート、文書は公開物です。�
    |---|---|
    | `## Summary / 概要` | 最初に英語の要点を数文で書く。何をなぜ変えたかと、コードオーナーのレビューが要るか（下の4）を書き、「判断が要ること」の各項目を番号付きで1行ずつ添える。項目がなければ、ないと書く。続けて日本語で、何をなぜ変えたかを書く。Issueは`Refs #NNN`か`Fixes #NNN`でつなぐ |
    | `## Decisions needed / 判断が要ること` | 5の形で、保守担当者が決める点を番号付きで並べる。なければ省略するか「なし」 |
-   | `## Verification / 確認したこと` | 実行した検証と結果、実行しなかった検証と理由。成功、失敗、スキップ、未実行、環境不足を分ける。CIの成功は実機での確認に数えない |
+   | `## Verification / 確認したこと` | 実行した検証と結果、実行しなかった検証と理由。回さなかったミューテーションテストには、理由が要らない（2）。成功、失敗、スキップ、未実行、環境不足を分ける。CIの成功は実機での確認に数えない |
    | `## Unrelated check failures / 変更と無関係なチェックの失敗` | 必須でないチェックを失敗したままマージするときに、そのチェックと、失敗がこのPRと無関係だと言える根拠を6の形で書く。マージするまでと、該当するチェックがないときは「なし」 |
    | `## Platforms / 対応環境` | OSに依存する変更のとき。なければ「影響なし」 |
    | `## Checklist / チェックリスト` | テンプレートの項目 |
