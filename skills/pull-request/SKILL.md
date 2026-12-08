@@ -148,7 +148,7 @@ Who decides to merge depends on the files the pull request changes.
 | At least one file listed in `.github/CODEOWNERS` | The code owner | Approval in a GitHub review, which the ruleset requires |
 | Only other files | The worker entrusted with merging | An instruction in the chat |
 
-`.github/CODEOWNERS` lists the files that affect what is published. These are the steps for building, signing and publishing a release, the release notes and the CHANGELOG, the contents of the packages, the bundled licenses, the catalog of models the app recommends downloading and the public pages (`site/` and the README). The authoritative list is `.github/CODEOWNERS`; this skill does not copy it.
+`.github/CODEOWNERS` lists the files that affect what is published. These are the steps for building, signing and publishing a release, the release notes and the CHANGELOG, the contents of the packages, the bundled licenses, the catalog of models the app recommends downloading and the workflow that publishes the user guide. The user guide itself (`site/`) and the READMEs are not in the list (decision of 2026-12-09). The authoritative list is `.github/CODEOWNERS`; this skill does not copy it.
 
 Handle a pull request that changes code owner files as follows.
 
@@ -348,7 +348,7 @@ gh pr view <番号> --json headRefOid,mergeable,mergeStateStatus
 | `.github/CODEOWNERS`に載っているファイルを1つでも含む | コードオーナー | GitHubのレビューでの承認。ルールセットが求める |
 | それ以外のファイルだけ | マージを任された作業者 | チャットでの指示 |
 
-`.github/CODEOWNERS`に載っているのは、公開に響くファイルです。リリースのビルドと署名と公開の手順、リリースノートとCHANGELOG、配布物の中身、同梱するライセンス、アプリが取得を勧めるモデルのカタログ、公開ページ（`site/`とREADME）が当たります。一覧の正本は`.github/CODEOWNERS`で、このスキルには書き写しません。
+`.github/CODEOWNERS`に載っているのは、公開に響くファイルです。リリースのビルドと署名と公開の手順、リリースノートとCHANGELOG、配布物の中身、同梱するライセンス、アプリが取得を勧めるモデルのカタログ、利用者向けのガイドを公開するワークフローが当たります。利用者向けのガイドそのもの（`site/`）とREADMEは、一覧に入っていません（2026-12-09の決定）。一覧の正本は`.github/CODEOWNERS`で、このスキルには書き写しません。
 
 コードオーナーのファイルを変えるPRは、次のとおりに扱います。
 
