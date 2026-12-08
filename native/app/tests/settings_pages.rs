@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use astarot_core::config::{Config, keys};
+use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::core_link::{CoreLink, endpoint};
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
 use astarot_ui::vrchat_page::{Presence, VrchatPage};
@@ -24,6 +25,7 @@ struct Host {
     link: Arc<CoreLink>,
     theme: SegalTheme,
     vrchat: VrchatPage,
+    captions: CaptionsPage,
 }
 
 impl Host {
@@ -48,6 +50,10 @@ impl App for Host {
                         page_opened(open);
                     }
                 }
+                PageId::Vr => {
+                    self.captions.poll(&link, Instant::now());
+                    self.captions.show(ui, &theme, page, config, Some(&link));
+                }
                 _ => page.pending(ui),
             });
         });
@@ -65,7 +71,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -233,5 +239,43 @@ fn the_vrchat_page_is_used_with_the_keyboard_and_saves_what_is_typed() {
     stage.frames_until("the editor takes a press again", |stage| !stage.node(Role::Button, "Swap the order (now Original first)").is_disabled());
     stage.click(Role::Button, "Swap the order (now Original first)");
     stage.frames_until("the core saves the order", |stage| stage.app.config().read(keys::SEND_MESSAGE_FORMAT_PARTS).translation_first);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the "Captions and VR" page
+
+#[test]
+fn the_captions_page_turns_the_headsets_captions_on_with_the_keyboard() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Vr);
+
+    // No SteamVR runs here (the VR runtime is a stand-in): the captions are turned on and kept,
+    // and would show once SteamVR runs.
+    let single = "Show captions (single line)";
+    stage.tab_to(Role::Switch, single);
+    stage.key(Key::Space);
+    stage.frames_until("the core saves it", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG));
+    stage.frames_until("the row is free again", |stage| !stage.node(Role::Switch, single).is_disabled());
+    assert_eq!(stage.node(Role::Switch, single).toggled(), Some(Toggled::True));
+    assert!(!stage.app.config().read(keys::OVERLAY_LARGE_LOG), "the other overlay is a switch of its own");
+
+    // This install has no SteamVR manifest beside it, so SteamVR cannot start the app: no row.
+    stage.frames(5);
+    assert!(stage.find(Role::Switch, "Start with SteamVR").is_none());
+
+    // Behind "More settings": what the captions show.
+    stage.click(Role::Button, "More settings");
+    let only = "Show only translated messages";
+    stage.click(Role::Switch, only);
+    stage.frames_until("the core saves it", |stage| stage.app.config().read(keys::OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES));
+    // Voice typing is left off: it would paste into whatever window has the keyboard.
+    assert!(!stage.app.config().read(keys::ENABLE_CLIPBOARD));
+
+    // Off again, so nothing of this test stays on.
+    stage.frames_until("the row is free again", |stage| !stage.node(Role::Switch, single).is_disabled());
+    stage.click(Role::Switch, single);
+    stage.frames_until("the core saves it", |stage| !stage.app.config().read(keys::OVERLAY_SMALL_LOG));
     assert!(run.link.shutdown(TIMEOUT));
 }

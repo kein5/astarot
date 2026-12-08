@@ -38,6 +38,21 @@ fn open_config(dir: &Path) -> Arc<Config> {
     Config::open_with(env, MemoryStore::new())
 }
 
+/// The sections this host does not draw: the voice route and the virtual microphone, as
+/// `SettingsApp` leaves them out without a core, and every section of the pages whose settings
+/// came after these tests of the frame were written. The search then finds what these tests
+/// name, however many settings the other pages get.
+fn absent_sections() -> Vec<&'static str> {
+    const KNOWN_PAGES: [PageId; 5] = [PageId::Translation, PageId::Transcription, PageId::Tts, PageId::Appearance, PageId::AdvancedSettings];
+    let mut absent = vec![sections::VOICE_ROUTE, sections::VIRTUAL_MIC];
+    for entry in astarot_ui::settings_frame::SETTINGS {
+        if !KNOWN_PAGES.contains(&entry.page) && !absent.contains(&entry.section) {
+            absent.push(entry.section);
+        }
+    }
+    absent
+}
+
 /// Picks "Everything" and turns the saved phrases on, so the menu has all sixteen pages.
 fn show_every_page(config: &Config) {
     config.write(keys::USAGE_PRESETS, vec!["all".to_string()]).expect("uses");
@@ -163,7 +178,7 @@ impl Stage {
             field: String::new(),
             advanced_switch: false,
             drawn: Vec::new(),
-            absent_sections: vec![sections::VOICE_ROUTE, sections::VIRTUAL_MIC],
+            absent_sections: absent_sections(),
         };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
