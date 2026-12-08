@@ -295,6 +295,7 @@ fn a_pointer_of_the_settings_window_opens_its_page_at_either_height_of_the_windo
         (ctx.input.released, ctx.input.down) = (true, false);
         frames(&mut ctx, &mut app, 1);
         ctx.input.pointer = None;
-        frames(&mut ctx, &mut app, 4);        assert_eq!(app.settings_frame().page(), PageId::Ocr, "at height {height}");
+        frames(&mut ctx, &mut app, 4);
+        assert_eq!(app.settings_frame().page(), PageId::Ocr, "at height {height}");
     }
 }
