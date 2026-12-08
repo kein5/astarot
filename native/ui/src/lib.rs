@@ -9,12 +9,16 @@ pub mod core_link;
 pub mod dialogs;
 pub mod hotkey_state;
 pub mod model_downloads;
+pub mod panel;
 pub mod realtime;
 pub mod settings;
 pub mod settings_frame;
+pub mod voice_controls;
 
 pub use core_link::{CoreError, CoreLink, Reply, RequestId, RequestSlot, Watch};
 pub use dialogs::DialogPump;
+pub use panel::{ControlPanel, PanelAction, PanelContext};
 pub use realtime::{MicDeviceOption, RealtimeController, RealtimePhase, RealtimeSnapshot};
 pub use settings::{LayoutMetrics, SettingsApp, SettingsSnapshot};
 pub use settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
+pub use voice_controls::{StopPhase, VoiceControls, VoiceState};
