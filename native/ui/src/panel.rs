@@ -67,7 +67,8 @@ pub struct ControlPanel {
     /// The panel's controls, so that Tab goes through them also where they scroll.
     stops: TabStops,
     /// Whether the stop that is being answered was already announced.
-    stop_announced: bool,
+    /// The stop last announced ([`VoiceState::stops`]).
+    stop_announced: Option<u64>,
 }
 
 impl ControlPanel {
@@ -184,10 +185,12 @@ impl ControlPanel {
         // Said once when the core has stopped the speech, as a notice that assistive technology
         // announces while the keyboard stays on the button.
         let stopped = voice.stop_phase() == StopPhase::Stopped;
-        if stopped && !self.stop_announced {
+        // Each stop is said once: a second stop answered before a frame showed the first one over
+        // is another stop, and is said too.
+        if stopped && self.stop_announced != Some(voice.stops()) {
+            self.stop_announced = Some(voice.stops());
             toast(ui, ToastTone::Info, tr!(voice_ui::TOPBAR_STOPPED_ANNOUNCE)).duration(STOPPED_FOR);
         }
-        self.stop_announced = stopped;
         if let Some(refusal) = voice.refusal() {
             status_readout(ui, theme, ReadoutTone::Failed, &refusal.words());
         }
