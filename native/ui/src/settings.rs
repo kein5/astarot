@@ -34,6 +34,7 @@ use crate::bench::BenchHooks;
 use crate::core_link::CoreLink;
 use crate::feature_switches::{Feature, FeatureSwitches, SwitchInputs};
 use crate::hotkey_state::VisibilityPress;
+use crate::io_flow::IoFlow;
 use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
@@ -238,6 +239,7 @@ pub struct SettingsApp {
     quick: QuickSettings,
     /// The control panel's language settings.
     languages: LanguageSettings,
+    io_flow: IoFlow,
     /// Whether the notice of a start-up that failed was shown, and put away, in this run.
     startup_failure_shown: bool,
     startup_failure_closed: bool,
@@ -453,6 +455,7 @@ impl SettingsApp {
             notices: Notices::new(),
             quick: QuickSettings::new(),
             languages: LanguageSettings::new(),
+            io_flow: IoFlow::new(),
             startup_failure_shown: false,
             startup_failure_closed: false,
             voice_clock: None,
@@ -2038,6 +2041,14 @@ impl SettingsApp {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         }
         let languages = self.languages.view();
+        // The inputs and outputs keep the times of each message the core reports, and read the
+        // routes and the GPUs' memory only while their section is open.
+        let flow = link.as_ref().map(|link| {
+            if let Some(wait) = self.io_flow.poll(link, now, self.panel.is_flow_open()) {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            self.io_flow.view()
+        });
         let language_refusal = self.languages.refusal().map(str::to_owned);
         let mut draft = std::mem::take(&mut self.message.text);
         let actions = self.panel.show(
@@ -2056,6 +2067,7 @@ impl SettingsApp {
                 language_refusal: language_refusal.as_deref(),
                 quick,
                 quick_refusal: quick_refusal.as_deref(),
+                flow: flow.as_ref(),
             },
             &mut draft,
         );

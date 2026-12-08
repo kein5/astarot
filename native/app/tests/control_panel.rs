@@ -587,8 +587,56 @@ fn a_quick_setting_asks_the_core_and_ends_on_its_answer() {
     }
     assert!(link.shutdown(TIMEOUT));
 }
-// ------------------------------------------------------------------------- the language settings
+// ------------------------------------------------------------------------- the inputs and outputs
+#[test]
+fn the_inputs_and_outputs_are_read_only_while_open_and_keep_the_times_of_a_message() {
+    use astarot_ui::io_flow::{GpuView, IoFlow};
 
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let link = &run.link;
+    let mut flow = IoFlow::new();
+    // Closed: nothing is asked of the core, and nothing is shown.
+    assert_eq!(flow.poll(link, Instant::now(), false), None);
+    assert!(flow.view().lanes.is_empty());
+
+    // A chat message is measured by the core, which reports its times by itself. Nothing
+    // leaves the process: sending to VRChat is off in this run's settings.
+    let id = link.request(&endpoint::run("send_message_box"), Some(&json!({ "id": "flow-1", "message": "hello" })));
+    eventually("the message is answered", || link.take_reply(id).is_some());
+    eventually("the core reports the message's times", || {
+        flow.poll(link, Instant::now(), false);
+        !flow.traces().is_empty()
+    });
+    assert!(flow.view().lanes.is_empty(), "still closed");
+
+    // Open: the routes are read, and the chat shows the message that was measured.
+    eventually("the routes are read", || {
+        assert!(flow.poll(link, Instant::now(), true).is_some());
+        !flow.view().lanes.is_empty()
+    });
+    let view = flow.view();
+    assert_eq!(view.lanes.iter().map(|lane| lane.name.as_str()).collect::<Vec<_>>(), ["Your voice", "Chat"]);
+    let chat = &view.lanes[1];
+    assert_eq!(chat.latest.as_deref(), Some("Latest: “hello”"));
+    assert!(chat.total.is_some(), "{chat:?}");
+    assert_eq!(chat.origin.as_deref(), Some("Counted from when the chat was accepted"));
+    // The microphone is off in this run, and the lane says so.
+    assert!(view.lanes[0].note.is_some());
+    // The GPUs' memory is answered too, whatever this PC has: a reading, or words in its place.
+    eventually("the GPUs' memory is read", || {
+        flow.poll(link, Instant::now(), true);
+        flow.view().gpu != GpuView::Words("Reading the VRAM in use.".into())
+    });
+
+    // Closed again: what was read is dropped, and the times are kept.
+    assert_eq!(flow.poll(link, Instant::now(), false), None);
+    assert!(flow.view().lanes.is_empty());
+    assert_eq!(flow.traces().len(), 1);
+    assert!(link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the language settings
 #[test]
 fn the_language_settings_change_one_thing_at_a_time_through_the_core() {
     use astarot_ui::language_settings::LanguageSettings;

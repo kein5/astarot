@@ -14,6 +14,7 @@
 
 use astarot_i18n::keys::config_page::others::vrc_mic_mute_sync as mute_sync_text;
 use astarot_i18n::keys::cpui::settings::voice_route as route_text;
+use astarot_i18n::keys::io_flow as flow_text;
 use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
@@ -24,6 +25,7 @@ use crate::feature_switches::{Feature, SwitchView};
 use crate::language_settings::LanguageView;
 use crate::message_box::{CHATBOX_MAX_LENGTH, SendRules, chatbox_length, is_too_long};
 use crate::notices::STARTUP_STEPS;
+use crate::io_flow::{FlowView, GpuView, LaneView};
 use crate::quick_settings::QuickView;
 use crate::settings_frame::PageId;
 use crate::tab_stops::TabStops;
@@ -106,6 +108,9 @@ pub struct PanelContext<'a> {
     pub quick: Option<QuickView>,
     /// Why the last change of a quick setting was refused, in words.
     pub quick_refusal: Option<&'a str>,
+    /// Where the voice and the chat go and how long the latest took; none where the host has
+    /// no core to read them from.
+    pub flow: Option<&'a FlowView>,
 }
 
 /// What the message box is drawn from, beside its text.
@@ -131,6 +136,8 @@ pub struct ControlPanel {
     quick_open: bool,
     /// Whether the language settings are open.
     languages_open: bool,
+    /// Whether the inputs and outputs are open.
+    flow_open: bool,
 }
 
 impl Default for ControlPanel {
@@ -142,7 +149,7 @@ impl Default for ControlPanel {
 impl ControlPanel {
     pub fn new() -> Self {
         // Every control of the panel is a stop: Tab goes round among them.
-        Self { stops: TabStops::new().closed(), stop_announced: None, message_focused: false, quick_open: false, languages_open: false }
+        Self { stops: TabStops::new().closed(), stop_announced: None, message_focused: false, quick_open: false, languages_open: false, flow_open: false }
     }
 
     /// Draws the panel and returns what was pressed in this frame.
@@ -307,6 +314,68 @@ impl ControlPanel {
             }
             self.language_settings(ui, cx, actions);
             self.quick_settings(ui, cx, actions);
+            self.io_flow(ui, cx);
+        });
+    }
+
+    /// Whether the inputs and outputs are open: their host reads them from the core only then.
+    pub fn is_flow_open(&self) -> bool {
+        self.flow_open
+    }
+
+    /// The inputs and outputs, under a button that opens them: for each of the voice and the
+    /// chat, the outputs in use and what they carry, the outputs not in use and why, and the
+    /// times of the latest message; then the GPUs' memory. All of it is read, none is pressed.
+    fn io_flow(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>) {
+        let Some(view) = cx.flow else { return };
+        let theme = cx.theme;
+        let opener = ui
+            .toggle(&mut self.flow_open, tr!(flow_text::OPEN))
+            .small()
+            .outline()
+            .self_stretch()
+            .tooltip(tr!(flow_text::OPEN_HINT))
+            .response();
+        focus_tooltip(ui, &opener, &flow_text::OPEN_HINT.to_string(), theme.spacing.medium);
+        self.stops.add(&opener);
+        if !self.flow_open {
+            return;
+        }
+        let small = theme.typography.description;
+        let quiet = theme.palette.secondary_text;
+        ui.text(tr!(flow_text::HINT)).w_fill().text_size(small).text_color(quiet);
+        if view.lanes.is_empty() {
+            status_readout(ui, theme, ReadoutTone::Info, &flow_text::LOADING.to_string());
+        }
+        for lane in &view.lanes {
+            flow_lane(ui, theme, lane);
+        }
+        if let Some(round_trip) = &view.round_trip {
+            ui.text(round_trip).w_fill().text_size(small).text_color(quiet);
+        }
+        group(ui, Style::default().w_fill().gap(theme.spacing.xsmall), &flow_text::gpu::TITLE.to_string(), |ui| {
+            ui.text(tr!(flow_text::gpu::TITLE)).text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD);
+            match &view.gpu {
+                GpuView::Words(words) => {
+                    ui.text(words).w_fill().text_size(small).text_color(quiet);
+                }
+                GpuView::Rows(rows) => {
+                    for gpu in rows {
+                        ui.text(&gpu.name).w_fill().text_size(small).truncate();
+                        if let Some(share) = gpu.share {
+                            level_meter(ui, theme, share);
+                        }
+                        ui.text(&gpu.app).w_fill().text_size(small);
+                        for part in &gpu.parts {
+                            ui.text(part).w_fill().text_size(small).text_color(quiet);
+                        }
+                        if let Some(whole) = &gpu.whole {
+                            ui.text(whole).w_fill().text_size(small).text_color(quiet);
+                        }
+                    }
+                }
+            }
+            ui.text(tr!(flow_text::gpu::NOTE)).w_fill().text_size(small).text_color(quiet);
         });
     }
 
@@ -586,6 +655,49 @@ impl ControlPanel {
 
 /// Mic input's small meter: how loud the microphone is while it is heard, `level` 0 to 1. The
 /// words beside it say that the microphone is heard, so the meter itself is for the eye only.
+/// One input of the flow: its name, the outputs in use, the outputs not in use, and the times
+/// of its latest message.
+fn flow_lane(ui: &mut Ui<'_>, theme: &SegalTheme, lane: &LaneView) {
+    let small = theme.typography.description;
+    let quiet = theme.palette.secondary_text;
+    group(ui, Style::default().w_fill().gap(theme.spacing.xsmall), &lane.name, |ui| {
+        ui.text(&lane.name).text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD);
+        if let Some(note) = &lane.note {
+            ui.text(note).w_fill().text_size(small).text_color(quiet);
+        }
+        for output in &lane.used {
+            ui.text(&output.name).w_fill().text_size(small);
+            ui.text(&output.detail).w_fill().text_size(small).text_color(quiet);
+        }
+        for unused in &lane.unused {
+            ui.text(unused).w_fill().text_size(small).text_color(quiet);
+        }
+        let Some(total) = &lane.total else {
+            ui.text(tr!(flow_text::NO_TRACE)).w_fill().text_size(small).text_color(quiet);
+            return;
+        };
+        if let Some(latest) = &lane.latest {
+            ui.text(latest).w_fill().text_size(small).truncate();
+        }
+        let time = |ui: &mut Ui<'_>, label: &str, value: &str| {
+            ui.row().w_fill().gap(theme.spacing.small).children(|ui| {
+                ui.text(label).w_fill().text_size(small).truncate();
+                ui.text(value).text_size(small);
+            });
+        };
+        for row in &lane.rows {
+            time(ui, &row.label, &row.value);
+        }
+        time(ui, &flow_text::TOTAL.to_string(), total);
+        if let Some(median) = &lane.median {
+            ui.text(median).w_fill().text_size(small).text_color(quiet);
+        }
+        if let Some(origin) = &lane.origin {
+            ui.text(origin).w_fill().text_size(small).text_color(quiet);
+        }
+    });
+}
+
 fn level_meter(ui: &mut Ui<'_>, theme: &SegalTheme, level: f32) {
     const WIDTH: f32 = 40.0;
     const HEIGHT: f32 = 4.0;
