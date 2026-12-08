@@ -1,0 +1,257 @@
+//! The list of models offered for download and the review that asks for consent, drawn off
+//! screen from a made-up catalog: what the review shows, that nothing can start before the
+//! consent and every restriction are ticked, and that the boxes are cleared when it opens again.
+//!
+//! The requests reaching a running core are covered in `native/app/tests/model_downloads.rs`.
+
+use std::time::{Duration, Instant};
+
+use astarot_i18n::keys::model_downloads as text;
+use astarot_platform::RecordingUrlOpener;
+use astarot_ui::model_downloads::ModelDownloads;
+use cpui::accesskit::{Node, NodeId, Role, Toggled};
+use cpui::{App, Context, Key, Offscreen, Rect, Ui};
+use segal_cpui::SegalTheme;
+use serde_json::{Value, json};
+
+struct Host {
+    downloads: ModelDownloads,
+    theme: SegalTheme,
+    urls: RecordingUrlOpener,
+}
+
+impl App for Host {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        let theme = self.theme;
+        ui.scroll().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
+            self.downloads.show(ui, &theme, None, &self.urls, Instant::now());
+        });
+    }
+}
+
+struct Stage {
+    ctx: Context,
+    target: Offscreen,
+    app: Host,
+    start: Instant,
+    ms: u64,
+}
+
+fn catalog() -> Value {
+    json!({
+        "catalog_version": "v3",
+        "models": [
+            {
+                "id": "free", "name": "Free Voice", "target": "tts", "total_bytes": 30 * 1024 * 1024,
+                "provider": "Example Lab", "license": "Apache-2.0", "source": "https://huggingface.co/example/free",
+                "licenses": ["https://huggingface.co/example/free"], "destination": "downloaded_models/free/1",
+                "notice": "qwen", "artifacts": [{ "filename": "voice.gguf", "size": 31457280 }], "restrictions": [],
+            },
+            {
+                "id": "nc", "name": "NC Translator", "target": "translation", "total_bytes": 650000000u64,
+                "provider": "Example Lab", "license": "CC-BY-NC-4.0", "source": "https://huggingface.co/example/nc",
+                "licenses": ["https://huggingface.co/example/nc"], "destination": "downloaded_models/nc/1",
+                "notice": "none", "artifacts": [{ "filename": "model.bin", "size": 650000000u64 }],
+                "restrictions": ["non_commercial"],
+            },
+            {
+                "id": "odd", "name": "Odd Terms", "target": "tts", "total_bytes": 1024, "license": "Odd-1.0",
+                "licenses": [], "destination": "downloaded_models/odd/1", "notice": "none", "artifacts": [],
+                "restrictions": ["made_up_terms"],
+            },
+        ],
+    })
+}
+
+impl Stage {
+    fn new(state: Value) -> Self {
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut downloads = ModelDownloads::new();
+        downloads.set_for_test(&catalog(), &state);
+        let app = Host { downloads, theme, urls: RecordingUrlOpener::default() };
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let target = Offscreen::new(640.0, 900.0, 1.0).expect("offscreen");
+        let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0 };
+        stage.frames(3);
+        stage
+    }
+
+    fn frames(&mut self, count: u32) {
+        for _ in 0..count {
+            self.ms += 16;
+            self.ctx.input.time = Some(self.start + Duration::from_millis(self.ms));
+            let _ = self.ctx.frame(&mut self.target, &mut self.app);
+        }
+    }
+
+    fn key(&mut self, key: Key) {
+        self.ctx.input.keys.push(key);
+        self.frames(3);
+    }
+
+    fn nodes(&self) -> Vec<(NodeId, Node)> {
+        self.ctx.accessibility().nodes
+    }
+
+    fn named(&self, role: Role, label: &str) -> Vec<Node> {
+        self.nodes().into_iter().filter(|(_, n)| n.role() == role && n.label() == Some(label)).map(|(_, n)| n).collect()
+    }
+
+    fn node(&self, role: Role, label: &str) -> Node {
+        self.named(role, label).into_iter().next().unwrap_or_else(|| panic!("no {role:?} named {label}: {:?}", self.names()))
+    }
+
+    fn names(&self) -> Vec<(Role, String)> {
+        self.nodes().into_iter().filter_map(|(_, n)| Some((n.role(), n.label()?.to_owned()))).collect()
+    }
+
+    fn says(&self, words: &str) -> bool {
+        self.nodes().iter().any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|text| text.contains(words)))
+    }
+
+    fn press(&mut self, node: &Node) {
+        let b = node.bounds().expect("bounds");
+        let r = Rect::new(b.x0 as f32, b.y0 as f32, (b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32);
+        self.ctx.input.pointer = Some((r.x + r.w / 2.0, r.y + r.h / 2.0));
+        self.frames(1);
+        (self.ctx.input.pressed, self.ctx.input.down) = (true, true);
+        self.frames(1);
+        (self.ctx.input.released, self.ctx.input.down) = (true, false);
+        self.frames(1);
+        self.ctx.input.pointer = None;
+        self.frames(3);
+    }
+
+    fn click(&mut self, role: Role, label: &str) {
+        let node = self.node(role, label);
+        self.press(&node);
+    }
+
+    /// Opens the review of the model at `index` in the list.
+    fn review(&mut self, index: usize) {
+        let buttons = self.named(Role::Button, &text::REVIEW.to_string());
+        self.press(&buttons[index]);
+    }
+
+    fn focused(&self) -> Option<(Role, String)> {
+        let tree = self.ctx.accessibility();
+        let focus = tree.focus;
+        let node = tree.nodes.into_iter().find(|(id, n)| *id == focus && n.role() != Role::Window)?.1;
+        Some((node.role(), node.label().unwrap_or_default().to_owned()))
+    }
+}
+
+#[test]
+fn the_list_names_each_model_with_its_license_and_size_and_starts_nothing() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let stage = Stage::new(json!({}));
+        assert!(stage.says("Free Voice") && stage.says("NC Translator"), "{language}: {:?}", stage.names());
+        assert!(stage.says("Apache-2.0 · 30.0 MiB"), "{language}: {:?}", stage.names());
+        assert!(stage.says("CC-BY-NC-4.0 · 0.61 GiB"), "{language}");
+        assert_eq!(stage.named(Role::Button, &text::REVIEW.to_string()).len(), 3, "{language}: one review per model");
+        assert!(stage.named(Role::Button, &text::START.to_string()).is_empty(), "{language}: no start outside a review");
+        assert_eq!(stage.app.downloads.reviewed(), None);
+    }
+}
+
+#[test]
+fn the_review_shows_the_file_its_license_and_size_and_cannot_start_before_the_consent() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(json!({}));
+    stage.review(0);
+    assert_eq!(stage.app.downloads.reviewed(), Some("free"));
+    assert!(stage.says("Model download and terms"), "{:?}", stage.names());
+    assert!(stage.says("Free Voice · Apache-2.0 · 30.0 MiB"), "{:?}", stage.names());
+    assert!(stage.says("This connects to Hugging Face"), "what the download connects to is said");
+    // Back has the keyboard: Enter starts nothing.
+    assert_eq!(stage.focused(), Some((Role::Button, text::BACK.to_string())));
+    let consent = text::CONSENT.to_string();
+    assert_eq!(stage.node(Role::CheckBox, &consent).toggled(), Some(Toggled::False));
+    assert!(stage.node(Role::Button, &text::START.to_string()).is_disabled());
+
+    stage.click(Role::CheckBox, &consent);
+    assert!(!stage.node(Role::Button, &text::START.to_string()).is_disabled(), "the consent alone is enough for a free model");
+}
+
+#[test]
+fn a_restricted_model_needs_its_restriction_ticked_as_well_as_the_consent() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(json!({}));
+    stage.review(1);
+    assert!(stage.says("Non-commercial use only."), "{:?}", stage.names());
+    assert!(stage.says("CC-BY-NC-4.0, allows only non-commercial use"), "the note names the license");
+    let consent = text::CONSENT.to_string();
+    let acknowledge = "I will use this model only for non-commercial purposes, as CC-BY-NC-4.0 requires.";
+    let start = text::START.to_string();
+
+    stage.click(Role::CheckBox, &consent);
+    assert!(stage.node(Role::Button, &start).is_disabled(), "the consent does not stand for the restriction");
+    stage.click(Role::CheckBox, acknowledge);
+    assert!(!stage.node(Role::Button, &start).is_disabled());
+    stage.click(Role::CheckBox, &consent);
+    assert!(stage.node(Role::Button, &start).is_disabled(), "nor the restriction for the consent");
+}
+
+#[test]
+fn a_restriction_without_words_is_shown_and_can_never_be_started() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(json!({}));
+    stage.review(2);
+    assert!(stage.says("Its license restricts its use."), "{:?}", stage.names());
+    assert!(stage.says("It cannot be downloaded here."));
+    stage.click(Role::CheckBox, &text::CONSENT.to_string());
+    assert_eq!(stage.nodes().iter().filter(|(_, n)| n.role() == Role::CheckBox).count(), 1, "no box to acknowledge it with");
+    assert!(stage.node(Role::Button, &text::START.to_string()).is_disabled());
+}
+
+#[test]
+fn closing_the_review_forgets_what_was_ticked() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(json!({}));
+    let consent = text::CONSENT.to_string();
+    stage.review(0);
+    stage.click(Role::CheckBox, &consent);
+    assert_eq!(stage.node(Role::CheckBox, &consent).toggled(), Some(Toggled::True));
+
+    // Back closes it, and so does Escape. Each time it opens with nothing ticked.
+    stage.click(Role::Button, &text::BACK.to_string());
+    assert_eq!(stage.app.downloads.reviewed(), None);
+    assert!(stage.named(Role::CheckBox, &consent).is_empty());
+    stage.review(0);
+    assert_eq!(stage.node(Role::CheckBox, &consent).toggled(), Some(Toggled::False));
+    stage.click(Role::CheckBox, &consent);
+    stage.key(Key::Escape);
+    assert_eq!(stage.app.downloads.reviewed(), None);
+    stage.review(0);
+    assert_eq!(stage.node(Role::CheckBox, &consent).toggled(), Some(Toggled::False));
+}
+
+#[test]
+fn a_running_download_shows_its_progress_and_offers_no_other_review() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let state = json!({
+        "jobs": { "free": { "job_id": "j1", "action": "download", "phase": "downloading", "received_bytes": 15728640, "total_bytes": 31457280 } },
+        "downloaded": { "nc": { "model": "somewhere" } },
+    });
+    let stage = Stage::new(state);
+    assert!(stage.says("Downloading model… · 15.0 MiB / 30.0 MiB"), "{:?}", stage.names());
+    assert!(stage.nodes().iter().any(|(_, n)| n.role() == Role::ProgressIndicator));
+    assert_eq!(stage.named(Role::Button, &text::CANCEL.to_string()).len(), 1);
+    // The downloaded model says so and has no review; the remaining one waits for the download.
+    assert!(stage.says("Downloaded and verified."));
+    let reviews = stage.named(Role::Button, &text::REVIEW.to_string());
+    assert_eq!(reviews.len(), 1);
+    assert!(reviews[0].is_disabled(), "one download at a time");
+}
+
+#[test]
+fn a_failed_download_says_why_and_is_started_again_through_a_new_review() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let state = json!({ "jobs": { "free": { "job_id": "j1", "action": "download", "phase": "failed", "error_code": "hash_mismatch" } } });
+    let stage = Stage::new(state);
+    assert!(stage.says(&text::PHASE_FAILED.to_string()), "{:?}", stage.names());
+    assert!(stage.says(&text::errors::HASH_MISMATCH.to_string()));
+    assert_eq!(stage.named(Role::Button, &text::REVIEW.to_string()).len(), 3, "the review is offered again");
+}

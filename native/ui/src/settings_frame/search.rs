@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, main_page, virtual_mic};
+use astarot_i18n::keys::{app_update, config_page, main_page, model_downloads, virtual_mic};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -27,6 +27,8 @@ pub mod sections {
     pub const DISPLAY: &str = "display";
     /// The virtual microphone guide, where a virtual cable is needed.
     pub const VIRTUAL_MIC: &str = "virtual_mic";
+    /// The models offered for download, each with its review and consent.
+    pub const MODEL_DOWNLOADS: &str = "model_downloads";
 }
 
 /// One setting the search finds.
@@ -166,6 +168,14 @@ pub const SETTINGS: &[SettingEntry] = &[
         app_update::CHECK_AT_START,
         Some(text::display::UPDATE_CHECK_DESCRIPTION),
         &[],
+    ),
+    entry(
+        "models.catalog",
+        PageId::AdvancedSettings,
+        sections::MODEL_DOWNLOADS,
+        model_downloads::TITLE,
+        Some(model_downloads::HELP),
+        &[model_downloads::REVIEW],
     ),
 ];
 
