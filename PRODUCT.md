@@ -3,7 +3,7 @@
 [日本語版](#astarot日本語版)
 
 ## Platform
-web
+adaptive
 
 ## Product purpose
 A desktop communication application with a Rust backend (up to 0.4.x the backend was a bundled Python program). It combines chat translation, transcription, text-to-speech and optional voice conversion for VRChat. The interface that ships is React 19 in Tauri's desktop WebView, not a marketing website. The desktop and VR UI is moving to native Rust on CPUI ([ADR-021](docs/adr/adr-021-native-ui-on-cpui.md)); the CPUI app does not ship yet.
@@ -28,7 +28,7 @@ Keyboard access, visible focus, readable contrast, reduced motion, long Japanese
 # ASTAROT（日本語版）
 
 ## プラットフォーム
-web
+adaptive
 
 ## 製品の目的
 Rustのバックエンドを持つ、デスクトップで会話に使うアプリです（0.4.xまでは、同梱したPythonのプログラムがバックエンドでした）。VRChat向けに、チャットの翻訳、音声認識、テキスト読み上げ、任意で使う声質変換をまとめています。配布している画面は、TauriのデスクトップのWebViewで動くReact 19で、宣伝用のWebサイトではありません。デスクトップとVRのUIは、CPUIによるRustネイティブへ移している途中です（[ADR-021](docs/adr/adr-021-native-ui-on-cpui.md)）。CPUIのアプリはまだ配布していません。
