@@ -213,6 +213,17 @@ fn the_vrchat_page_leads_to_the_pages_that_set_the_rest() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Vrchat);
     stage.open_more();
+    // No way is shown before its page has what it leads to.
+    assert!(!stage.says("Set on other pages"));
+    assert!(stage.find(Role::Button, "Chat reading (OCR)").is_none());
+    stage.app.vrchat.offer_way_to(PageId::Tts, true);
+    stage.frames(3);
+    assert!(stage.find(Role::Button, "Speech output: Choose the output").is_some());
+    assert!(stage.find(Role::Button, "OSC destination: Change the destination").is_none(), "each page is said for itself");
+    for page in [PageId::AdvancedSettings, PageId::Ocr] {
+        stage.app.vrchat.offer_way_to(page, true);
+    }
+    stage.frames(3);
     // Each button says where it leads; its row says what is set there.
     stage.click(Role::Button, "OSC destination: Change the destination");
     stage.click(Role::Button, "Speech output: Choose the output");
@@ -302,6 +313,8 @@ fn a_pointer_of_the_settings_window_opens_its_page_at_either_height_of_the_windo
             .with_close_config_on_exit(false)
             .with_bench_disabled();
         app.settings_frame_mut().open_page(PageId::Vrchat);
+        // The way to chat reading is not offered yet in the app: shown here to use it.
+        app.vrchat_page_mut().offer_way_to(PageId::Ocr, true);
         let mut target = Offscreen::new(870.0, height, 1.0).expect("offscreen");
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         ctx.set_window_focused(true);
