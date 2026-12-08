@@ -59,7 +59,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 - Follow the [jp-writing skill](../jp-writing/SKILL.md) for Japanese and `docs/writing/english-guideline.md` for English. Documents for users (the user guide, UI text, release notes) also follow each guideline's rules for user-facing text.
 - Write facts after checking them against the code. Quote UI text as `locales` has it, and write a settings location in the form "Settings" → "page" → "item".
 - `docs/records/` holds the dated verification records, and `docs/design/` holds the proposals. The documents in `docs/internals/` also have many dated sections. Words such as "unreleased" (未公開), "next step" (次工程) and "this time" (今回) describe the state at the time of writing. Do not rewrite the body of a record. Show the current state in another document or in a note.
-- Do not rewrite the body of an old ADR. Show what changed in the front matter, in a note or in a later ADR (the adr skill).
+- Do not rewrite what the body of an old ADR decides or why. Show what changed in the front matter, in a note or in a later ADR. A mechanical fix to a path or a term goes into the body without a note (the adr skill).
 - When a dated record linked to a file you delete, replace the link with a GitHub link pinned to the commit before the deletion.
 - Do not write people's names, who was in charge or the environment used for the work in a published document.
 
@@ -148,7 +148,7 @@ Tools write the documents below. Do not edit them by hand. Regenerate them with 
 - 日本語は[jp-writingスキル](../jp-writing/SKILL.md)、英語は`docs/writing/english-guideline.md`に従います。利用者向けの文書（マニュアル、画面の文言、リリースノート）は、それぞれの「利用者向け」の決まりにも従います。
 - 事実はコードと照らして書きます。画面の文言は`locales`のまま引き、設定の場所は「設定」→「ページ」→「項目」の形にします。
 - `docs/records/`には日付付きの検証の記録が、`docs/design/`には提案が残っています。`docs/internals/`の文書にも、日付付きの節が多くあります。「未公開」「次工程」「今回」などは書いた時点の状態です。記録の本文は書き換えず、今の状態は別の文書か注記で示します。
-- 古いADRの本文は書き換えません。変わったことはfront matter、注記、後続のADRで示します（adrスキル）。
+- 古いADRの本文が決めたことと理由は書き換えません。変わったことはfront matter、注記、後続のADRで示します。パスと用語の機械的な直しは、注記なしで本文を直します（adrスキル）。
 - 消したファイルに、日付付きの記録からリンクしていたときは、消す前のコミットに固定したGitHubのリンクに置き換えます。
 - 公開する文書に、人の名前、担当、作業に使った環境を書きません。
 

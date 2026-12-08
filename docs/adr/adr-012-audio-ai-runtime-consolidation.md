@@ -110,7 +110,9 @@ If upstream does not accept the proposal, porting is not practical or it would n
 
 ### 2.4 Adopting a new runtime as an exception
 
-Adding another inference runtime for audio AI requires approval as an exception in an ADR of its own. The exception ADR states at least the following.
+> **Decision note** (2026-12-09): Until this date, this section said that the exception ADR "states at least the following" six items. On 2026-12-09 it was decided that the exception ADR states the items that are known when the exception is decided, and puts the items that are not yet known into its open questions, each with where it will be decided. The paragraph below was rewritten to say so. Three things did not change: an exception needs an ADR of its own, the list of items, and the two conditions for approval.
+
+Adding another inference runtime for audio AI requires approval as an exception in an ADR of its own. The exception ADR covers the items below. It states the ones that are known when the exception is decided. An item that is not yet known goes into the open questions of that ADR, together with where it will be decided.
 
 - The specific feature, quality and performance requirements that speech.cpp cannot meet, and the results of verifying them
 - Why proposing or porting upstream is unsuitable, impractical or too late
@@ -360,7 +362,9 @@ ASR、TTS、VAD、話者に関わるモデル、音声強調、VC の新しい�
 
 ### 2.4 新しいランタイムを例外として採用する
 
-音声 AI のために別の推論ランタイムを足すには、そのための ADR で例外として承認する。例外の ADR には、少なくとも次を書く。
+> **決定の注記**（2026-12-09）：この日まで、この節は例外の ADR に 6 項目を「少なくとも」書くとしていた。2026-12-09 に、例外の ADR は、例外を決める時点で分かっている項目を書き、まだ分かっていない項目は、どこで決めるかと一緒にその ADR の未決の節に書くと決まった。下の段落は、そのとおりに書き直した。例外にそのための ADR が要ること、項目の一覧、承認の 2 つの条件は変わっていない。
+
+音声 AI のために別の推論ランタイムを足すには、そのための ADR で例外として承認する。例外の ADR は、下の項目を扱う。例外を決める時点で分かっている項目を書く。まだ分かっていない項目は、どこで決めるかと一緒に、その ADR の未決の節に書く。
 
 - speech.cpp では満たせない具体的な機能、品質、性能の要件と、その検証の結果
 - 上流への提案や移植が適切でない、現実的でない、時期に間に合わない理由
