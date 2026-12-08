@@ -3,8 +3,9 @@
 
 The English version of every document that people read is the authoritative one, and the
 Japanese version is made from it (AGENTS.md, "English and Japanese"). The documents that only
-agents read, AGENTS.md and the skills, are in English only, and the skill for writing Japanese
-is in Japanese only (decision of 2026-12-09). A bilingual file takes this form (the docs skill,
+agents read (AGENTS.md, the skills and docs/agent-tools.md) are in English only. The skill for
+writing Japanese alone keeps its title and its body in Japanese; its description is in English,
+as every skill's is (decisions of 2026-12-09). A bilingual file takes this form (the docs skill,
 section 3):
 
     # <title>
@@ -22,7 +23,7 @@ section 3):
 
 - a file with no Japanese version (an H1 ending in "（日本語版）"), unless it is listed below
   as exempt, as English only (the release notes and the changelog), as read by agents only, as
-  Japanese only, or as one of the paired README files;
+  written in Japanese, or as one of the paired README files;
 - a Japanese version without the divider (a line "---" after a blank line) before its title,
   an English version that is missing or comes second, and a missing link from the English
   title to the Japanese title;
@@ -34,11 +35,12 @@ section 3):
   bilingual document (apart from the link to the Japanese version) or to the other language's
   user-guide directory under site/ (unless both language pages are linked together);
 - for a file read by agents only, a Japanese version that came back (an H1 ending in
-  "（日本語版）") and a heading in Japanese; for the Japanese-only skill, a title that still ends
-  in "（日本語版）" and a body with no Japanese in it;
-- for a skill, a description in its front matter that is missing, is not in the skill's
-  language, goes over the 1,024 characters of the Agent Skills format or, when it is not quoted,
-  holds ": " or " #" (YAML would read them as syntax).
+  "（日本語版）") and a heading in Japanese; for the skill written in Japanese, a title that still
+  ends in "（日本語版）" and a body with no Japanese in it;
+- for a skill, a description in its front matter that is missing, holds Japanese (the skill
+  written in Japanese included), goes over the 1,024 characters of the Agent Skills format,
+  opens with a quote that does not close where the value ends or, when it is not quoted, holds
+  ": " or " #" (YAML would read them as syntax).
 
 What it cannot check: whether the two versions say the same thing. A machine cannot judge that
 two sentences in different languages mean the same, so the check stops at the structure. The
@@ -97,17 +99,20 @@ SECTION_LINK_EXEMPT = {
     "docs/adr/adr-013-secret-store.md": "accepted ADR body kept unedited per ADR policy",
 }
 
-# AGENTS.md and the skills are read by agents only, so they are in English only and carry no
-# Japanese version (decision of 2026-12-09). The patterns match paths as fnmatch does, so "*"
-# crosses "/" too. A file that matches is not compared with anything: the check only keeps a
-# Japanese version from coming back, and reads a skill's description.
+# AGENTS.md, the skills and the list of the tools agents use are read by agents only, so they are
+# in English only and carry no Japanese version (decisions of 2026-12-09). The patterns match
+# paths as fnmatch does, so "*" crosses "/" too. A file that matches is not compared with
+# anything: the check only keeps a Japanese version from coming back, and reads a skill's
+# description.
 AGENT_ONLY = {
     "AGENTS.md": "read by agents only; English only",
     "skills/*.md": "read by agents only; English only",
+    "docs/agent-tools.md": "read by agents only; English only",
 }
 
-# The skill for writing Japanese is in Japanese only, because that reads more naturally for it
-# (the same decision). An entry here takes precedence over AGENT_ONLY.
+# The skill for writing Japanese keeps its title and its body in Japanese, because that reads more
+# naturally for it. Its description is in English, as every skill's is (the same decisions). An
+# entry here takes precedence over AGENT_ONLY.
 JAPANESE_ONLY = {
     "skills/jp-writing/SKILL.md": "the skill for writing Japanese",
 }
@@ -271,8 +276,9 @@ def quoted_scalar(first: str, following: list[str]) -> tuple[str, bool]:
     return " ".join(parts), False
 
 
-def check_skill_description(path: str, lines: list[str], end: int, japanese: bool, errors: list[str]) -> None:
-    """A skill's description is in the skill's language and stays within the format's limit."""
+def check_skill_description(path: str, lines: list[str], end: int, errors: list[str]) -> None:
+    """A skill's description is in English, whatever language its body is in, and stays within the
+    format's limit."""
     body = lines[1:max(end - 1, 1)]
     for index, line in enumerate(body):
         match = re.match(r"description:\s*(.*)$", line)
@@ -299,12 +305,9 @@ def check_skill_description(path: str, lines: list[str], end: int, japanese: boo
         if len(text) > DESCRIPTION_LIMIT:
             errors.append(f"{path}:{index + 2}: the description has {len(text)} characters; the limit is "
                           f"{DESCRIPTION_LIMIT}")
-        if japanese and not KANA.search(text):
-            errors.append(f"{path}:{index + 2}: the description holds no Japanese; this skill is in "
-                          f"Japanese only")
-        if not japanese and KANA.search(text):
-            errors.append(f"{path}:{index + 2}: the description holds Japanese; this skill is in "
-                          f"English only")
+        if KANA.search(text):
+            errors.append(f"{path}:{index + 2}: the description holds Japanese; every skill's description "
+                          f"is in English")
         return
     errors.append(f"{path}:1: no description in the front matter")
 
@@ -486,15 +489,15 @@ def check_file(root: Path, path: str, errors: list[str]) -> DocLayout | None:
 
 def check_single_language(root: Path, path: str, japanese: bool, errors: list[str]) -> None:
     """A file kept in one language: the other version has not come back, and a skill's
-    description is in that language."""
+    description is in English."""
     lines = (root / path).read_text(encoding="utf-8").splitlines()
     start = front_matter_end(lines)
     hs = headings(lines, start)
     title, _ = split_japanese(path, hs)
     if japanese:
         if title is not None:
-            errors.append(f"{path}:{title.line}: this file is in Japanese only (JAPANESE_ONLY in "
-                          f"tools/bilingual_docs.py); drop '{JA_SUFFIX}' from its title")
+            errors.append(f"{path}:{title.line}: this file's title and body are in Japanese (JAPANESE_ONLY "
+                          f"in tools/bilingual_docs.py); drop '{JA_SUFFIX}' from its title")
         if not KANA.search("\n".join(lines[start:])):
             errors.append(f"{path}:1: listed in JAPANESE_ONLY in tools/bilingual_docs.py but contains no "
                           f"Japanese text")
@@ -507,7 +510,7 @@ def check_single_language(root: Path, path: str, japanese: bool, errors: list[st
                 errors.append(f"{path}:{heading.line}: an English-only file has a heading in Japanese: "
                               f"{heading.text!r}")
     if PurePosixPath(path).name == "SKILL.md":
-        check_skill_description(path, lines, start, japanese, errors)
+        check_skill_description(path, lines, start, errors)
 
 
 def check_pair(root: Path, english_path: str, japanese_path: str, errors: list[str]) -> list[DocLayout]:

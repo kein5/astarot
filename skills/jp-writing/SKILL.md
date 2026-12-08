@@ -1,6 +1,6 @@
 ---
 name: jp-writing
-description: ASTAROTの開発者向け文書、利用者向け文面、PRとIssueの文面など、日本語の文章の執筆や推敲を頼まれたときに使う。短いメモや通常の返事と、英語だけで書くリリースノートは対象外。
+description: Use when asked to write or revise Japanese text for ASTAROT, such as developer documents, text for users, and pull request and issue text. Not for short notes or ordinary replies, or for release notes, which are in English only.
 ---
 
 # ASTAROTの日本語文書を書く
