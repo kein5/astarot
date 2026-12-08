@@ -1038,12 +1038,14 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
     for page in PageId::all() {
         let texts = draw(&mut app, page);
         let has = |words: &str| texts.iter().any(|text| text == words);
-        // The translation group on Translation, the display group on Appearance; without a
-        // running voice route the speech recognition page has nothing yet.
+        // The translation group on Translation, the display group on Appearance, the models
+        // offered for download on Advanced; without a running voice route the speech recognition
+        // page has nothing yet.
         assert_eq!(has("追加の指示"), page == PageId::Translation, "{}", page.id());
         assert_eq!(has("UIサイズ"), page == PageId::Appearance, "{}", page.id());
         // The usage data setting is on Advanced.
         assert_eq!(has("利用状況を送信する"), page == PageId::AdvancedSettings, "{}: {texts:?}", page.id());
+        assert_eq!(has("既定モデルのダウンロード"), page == PageId::AdvancedSettings, "{}: {texts:?}", page.id());
         let drawn = matches!(page, PageId::Translation | PageId::Appearance | PageId::AdvancedSettings);
         assert_eq!(has(pending), !drawn, "{}", page.id());
         // The status line under the settings stays on every page.
@@ -1356,5 +1358,57 @@ fn a_search_result_puts_the_keyboard_on_the_settings_own_control() {
             landed += 1;
         }
         assert_eq!(landed, 9, "{language}: every setting of the two pages");
+    }
+}
+#[test]
+fn tab_goes_through_every_control_of_a_page_that_scrolls() {
+    let _language = astarot_i18n::testing::use_language("en");
+    // The Appearance page has six rows. At twice the UI size the page scrolls inside the frame;
+    // in a low window the whole frame scrolls in the window. Either way some rows start out of
+    // view.
+    for (height, scaling) in [(760.0_f32, 200), (300.0, 100)] {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_config(dir.path());
+    show_every_page(&config);
+    config.write(keys::UI_SCALING, scaling).expect("scaling");
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut target = Offscreen::new(870.0, height, 1.0).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    // Start on the page's first control, as a search result leads there.
+    assert!(app.settings_frame_mut().open_setting("display.font"));
+    for _ in 0..4 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    let focused = |ctx: &Context| {
+        let tree = ctx.accessibility();
+        let (_, node) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).expect("something has the keyboard");
+        let bounds = node.bounds().expect("bounds");
+        (node.label().unwrap_or_default().to_owned(), bounds.y0, bounds.y1)
+    };
+    let mut reached = vec![focused(&ctx).0];
+    for _ in 0..8 {
+        ctx.input.keys.push(Key::Tab);
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let (name, top, bottom) = focused(&ctx);
+        assert!(top >= 0.0 && bottom <= f64::from(height) + 0.5, "{name} has the keyboard and is in view: {top}..{bottom}");
+        reached.push(name);
+    }
+    // Every row of the page, in its order: none is passed over for being out of view.
+    let rows: Vec<String> = astarot_ui::settings_frame::SETTINGS
+        .iter()
+        .filter(|entry| entry.page == PageId::Appearance)
+        .map(|entry| entry.label.to_string())
+        .collect();
+    let mut at = 0;
+    for row in &rows {
+        let found = reached[at..].iter().position(|name| name == row);
+        assert!(found.is_some(), "{height} at {scaling}%: Tab never reached {row} after {:?}: {reached:?}", &reached[..at]);
+        at += found.unwrap();
+    }
     }
 }

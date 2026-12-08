@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, main_page, telemetry_contents};
+use astarot_i18n::keys::{app_update, config_page, main_page, model_downloads, telemetry_contents};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -27,6 +27,8 @@ pub mod sections {
     pub const DISPLAY: &str = "display";
     /// Whether usage data is sent, and what is sent.
     pub const TELEMETRY: &str = "telemetry";
+    /// The models offered for download, each with its review and consent.
+    pub const MODEL_DOWNLOADS: &str = "model_downloads";
 }
 
 /// One setting the search finds.
@@ -166,6 +168,14 @@ pub const SETTINGS: &[SettingEntry] = &[
         config_page::advanced_settings::telemetry::LABEL,
         Some(config_page::advanced_settings::telemetry::LEAD),
         &[config_page::advanced_settings::SECTION_LABEL_TELEMETRY, telemetry_contents::SHOW],
+    ),
+    entry(
+        "models.catalog",
+        PageId::AdvancedSettings,
+        sections::MODEL_DOWNLOADS,
+        model_downloads::TITLE,
+        Some(model_downloads::HELP),
+        &[model_downloads::REVIEW],
     ),
 ];
 
