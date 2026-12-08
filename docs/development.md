@@ -89,6 +89,8 @@ Install mise with [the official instructions](https://mise.jdx.dev/getting-start
 
 Pick the latest version of a tool that has been public for at least 14 days (two weeks). This applies to the tools pinned in `mise.toml` (Biome included) and to development tools installed through npm or other means, both when you add a tool and when you upgrade one. The reason is to stay out of trouble when a fresh release is withdrawn, or hijacked and replaced. The rule was decided on 2026-11-20 in #828 (originally #582) and written here on 2026-11-21 in #832. Dependabot's version update proposals also wait until a release has been public for 14 days (`cooldown` in `.github/dependabot.yml`, decided on 2026-11-21 in #833). Security updates come out without waiting.
 
+There is one exception (decision of 2026-12-09). When the check for known vulnerabilities fails, an update to the version that fixes that advisory does not wait for the 14 days, and it needs no decision of its own.
+
 uv can find a Python installed outside mise first (including one that uv downloaded itself). The tasks that create environments (`setup:*`) set `UV_PYTHON_PREFERENCE=only-system` so that uv uses mise's Python on PATH. uv commands do not name a Python version (no `--python 3.14` or the like). uv picks the Python on PATH that matches `requires-python` in `pyproject.toml`, and `tools/dev.py` reads the version from `mise.toml`. To upgrade Python, edit `mise.toml`, `mise.lock`, `requires-python` in `pyproject.toml` and `uv.lock`. `tests/devtools/test_toolchain_pins.py` also checks that CI, the tasks, the bat files and `tools/dev.py` do not pass a version to uv. `mise.toml` has no uv settings under `[env]`. Values in `[env]` are passed on to every program that mise starts, so only the tasks that create environments set them, each for itself.
 
 The only value in `[env]` is `ORT_DISABLE_TELEMETRY=1`. With nothing set, ONNX Runtime creates a `deviceid` and an event database in `~/.cache/Microsoft/DeveloperTools/.onnxruntime/` when it creates a session, and tries to send usage data to Microsoft. This value can safely pass to every program, so it lives in `[env]`. The child processes of `tools/dev.py`, the translation model export (`tools/translation_onnx/`) and the HuBERT export (`native/rvc-runtime/reference/export_hubert_onnx.py`) also set the same value themselves. When you use ONNX Runtime from another script without going through mise, set `ORT_DISABLE_TELEMETRY=1` first. The ONNX Runtime bundled with the app is turned off by the app itself at startup (`docs/spec/external-interfaces.md`).
@@ -263,7 +265,7 @@ The workflows are in `.github/workflows/`. The audit of 2026-11-29 (`docs/ci/wor
 
 ## TypeScript and styles in the UI
 
-Under [ADR-010](adr/adr-010-frontend-stack.md), the UI moves from JavaScript to TypeScript in stages. The move of the styles from SCSS Modules to vanilla-extract finished in #957. Since stage 7, no JavaScript is left in `src-ui` or `locales`. What remains is the finishing work of stage 8: removing `allowJs` from `tsconfig.json` and tightening the checks ([the TypeScript migration plan](typescript-migration.md)). The conventions are below (a proposal set in the first stage, to be confirmed in review).
+Under [ADR-010](adr/adr-010-frontend-stack.md), the UI moves from JavaScript to TypeScript in stages. The move of the styles from SCSS Modules to vanilla-extract finished in #957. Since stage 7, no JavaScript is left in `src-ui` or `locales`. What remains is the finishing work of stage 8: removing `allowJs` from `tsconfig.json` and tightening the checks. It is on hold until it is decided when the CPUI app ships ([the TypeScript migration plan](typescript-migration.md)). The conventions are below (a proposal set in the first stage, to be confirmed in review).
 
 - Write new logic and views in TypeScript (`.ts`, or `.tsx` for files with JSX). Write styles with vanilla-extract (`.css.ts`). Do not use SCSS.
 - Type checking is `npm run typecheck`. `check --scope ui` runs it too, and so does CI. TypeScript files are checked with `strict`. JavaScript files are not checked; their types are only inferred when they are read.
@@ -446,7 +448,7 @@ mise run mutation:changed -- --ui-only                    # the UI only (--rust-
 
 Phase 3 of [Issue #550](https://github.com/kein5/astarot/issues/550) decided the following (2026-11-23, decision in PR #975). Mutation testing does not run in CI.
 
-- For a pull request that changes UI logic (`src-ui/logics`, `src-ui/views`, `packages/segal/src`) or the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required. If you run it, write the numbers of Survived and NoCoverage mutants, and whether you read each one, in the "Verification" section of the pull request description. If you do not run it, write why (the pull-request skill).
+- For a pull request that changes UI logic (`src-ui/logics`, `src-ui/views`, `packages/segal/src`) or the `src/` of a Rust crate, running `mise run mutation:changed` is recommended. It is not required. If you run it, write the numbers of Survived and NoCoverage mutants, and whether you read each one, in the "Verification" section of the pull request description (the pull-request skill). A pull request that does not run it does not have to say why (decision of 2026-12-09).
 - Before a stable release, run the whole UI side and all of the main Rust crates (the list below) (the release skill). Do not run it for betas.
   - UI: `npm run test:mutation -- --full-dry-run --reporter text --reporter json`. Every result goes to `.mutator/report/mutation.json`. Locally (Linux, 16 in parallel) it took from 40 minutes to two and a half hours (depending on the load on the machine). The run is long, so run it detached from the terminal.
   - Rust: run the whole list of main crates at each milestone (2026-11-23, decision in PR #982). The list is the pure logic, independent of time and waiting, that #871 and `native/translation/.cargo/mutants.toml` have targeted. To change the list, edit this table.
@@ -787,6 +789,8 @@ miseを[公式の手順](https://mise.jdx.dev/getting-started.html)で入れ、�
 
 道具の版は、公開から14日（2週間）以上たった最新の版から選びます。`mise.toml` で固定する道具（Biomeを含む）も、npmなどで入れる開発の道具も同じで、足すときも、版を上げるときも同じです。出たばかりの版が取り下げられたり、乗っ取られて差し替えられたりしたときに、巻き込まれないためです。この決まりは2026-11-20に #828 で決めたもので（元は #582）、2026-11-21に #832 で、ここに書きました。Dependabotの版の更新の提案も、公開から14日たつまで待ちます（`.github/dependabot.yml` の `cooldown`。2026-11-21に #833 で決めました）。セキュリティの更新は待たずに出ます。
 
+例外が1つあります（2026-12-09の決定）。既知の脆弱性の検査が落ちたとき、その勧告を直す版への更新は、14日を待たず、個別の判断なしで認めます。
+
 uvはmise以外で入れたPython（uvが自分で取得したものを含む）を先に見つけることがあります。環境を作るタスク（`setup:*`）は `UV_PYTHON_PREFERENCE=only-system` を付けて、PATHにあるmiseのPythonを使わせます。uvのコマンドにはPythonの版を書きません（`--python 3.14` などを付けない）。uvは `pyproject.toml` の `requires-python` に合うPythonをPATHから選び、`tools/dev.py` は `mise.toml` の版を読みます。Pythonの版を上げるときに書き換えるのは、`mise.toml`、`mise.lock`、`pyproject.toml` の `requires-python`、`uv.lock` です。`tests/devtools/test_toolchain_pins.py` は、CI、タスク、bat、`tools/dev.py` がuvに版を渡していないことも確かめます。`mise.toml` の `[env]` にはuvの設定を置いていません。`[env]` の値はmiseが起動するすべてのプログラムに引き継がれるため、環境を作るタスクだけが自分で設定します。
 
 `[env]` に置いているのは `ORT_DISABLE_TELEMETRY=1` だけです。ONNX Runtimeは、何も設定しないとセッションを作った時点で `~/.cache/Microsoft/DeveloperTools/.onnxruntime/` に `deviceid` とイベントのデータベースを作り、Microsoftへ利用状況を送ろうとします。この値はすべてのプログラムに引き継がれてかまわないため、`[env]` に置きます。`tools/dev.py` の子プロセス、翻訳モデルの書き出し（`tools/translation_onnx/`）とHuBERTの書き出し（`native/rvc-runtime/reference/export_hubert_onnx.py`）も、自分で同じ値を設定します。miseを通さずにほかのスクリプトでONNX Runtimeを使うときは、先に `ORT_DISABLE_TELEMETRY=1` を設定してください。アプリに同梱するONNX Runtimeは、アプリが起動時に自分で止めます（`docs/spec/external-interfaces.md`）。
@@ -961,7 +965,7 @@ Tauriのアプリ（`src-tauri`）と `native/` のクレートは、ルート�
 
 ## UIのTypeScriptとスタイル
 
-[ADR-010](adr/adr-010-frontend-stack.md)により、UIはJavaScriptからTypeScriptへ段階的に移ります。スタイルのSCSS Modulesからvanilla-extractへの移行は、#957で終わりました。第7段までで、`src-ui`と`locales`にJavaScriptは残っていません。残っているのは第8段の仕上げで、`tsconfig.json`から`allowJs`を外し、検査を強めます（[TypeScript移行計画](typescript-migration.md)）。規約は次のとおりです（第一段で定めた案で、レビューで確定します）。
+[ADR-010](adr/adr-010-frontend-stack.md)により、UIはJavaScriptからTypeScriptへ段階的に移ります。スタイルのSCSS Modulesからvanilla-extractへの移行は、#957で終わりました。第7段までで、`src-ui`と`locales`にJavaScriptは残っていません。残っているのは第8段の仕上げで、`tsconfig.json`から`allowJs`を外し、検査を強めます。この段は、CPUIのアプリを配布する時期が決まるまで止めています（[TypeScript移行計画](typescript-migration.md)）。規約は次のとおりです（第一段で定めた案で、レビューで確定します）。
 
 - 新しく書くロジックとビューはTypeScript（`.ts`、JSXを含むものは `.tsx`）で書きます。スタイルはvanilla-extract（`.css.ts`）で書きます。SCSSは使いません。
 - 型チェックは `npm run typecheck` です。`check --scope ui` も実行し、CIでも動きます。TypeScriptのファイルは `strict` で検査します。JavaScriptのファイルは検査せず、型を推論して読むだけです。
@@ -1144,7 +1148,7 @@ mise run mutation:changed -- --ui-only                    # 画面だけ（--rus
 
 [Issue #550](https://github.com/kein5/astarot/issues/550) の Phase 3 で、次のように決まりました（2026-11-23、PR #975 の判断）。CIでは回しません。
 
-- **PR**: 画面のロジック（`src-ui/logics`、`src-ui/views`、`packages/segal/src`）か、Rustのクレートの `src/` を変えたPRでは、`mise run mutation:changed` を回すことを勧めます。必須ではありません。回したら、PRの本文の「確認したこと」に、Survived と NoCoverage の件数と、それを1件ずつ読んだかどうかを書きます。回さなかったときは、その理由を書きます（pull-requestスキル）。
+- **PR**: 画面のロジック（`src-ui/logics`、`src-ui/views`、`packages/segal/src`）か、Rustのクレートの `src/` を変えたPRでは、`mise run mutation:changed` を回すことを勧めます。必須ではありません。回したら、PRの本文の「確認したこと」に、Survived と NoCoverage の件数と、それを1件ずつ読んだかどうかを書きます（pull-requestスキル）。回さなかったPRは、その理由を書かなくてかまいません（2026-12-09の決定）。
 - **正式版の前**: 画面側の全体と、Rustの主なクレート（下の一覧）の全部を回します（releaseスキル）。ベータでは回しません。
   - 画面: `npm run test:mutation -- --full-dry-run --reporter text --reporter json`。全件の結果は `.mutator/report/mutation.json` に出ます。手元（Linux、並列16）で40分から2時間半かかりました（機材の負荷によります）。長いので、端末から切り離して回します。
   - Rust: 主なクレートの一覧を、節目ごとに全部回します（2026-11-23、PR #982 の判断）。一覧は、#871 と `native/translation/.cargo/mutants.toml` で対象にしてきた、時刻や待ちに頼らない純粋なロジックです。一覧を変えるときは、この表を直します。
