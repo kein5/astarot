@@ -1038,11 +1038,14 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
     for page in PageId::all() {
         let texts = draw(&mut app, page);
         let has = |words: &str| texts.iter().any(|text| text == words);
-        // The translation group on Translation, the display group on Appearance; without a
-        // running voice route the speech recognition page has nothing yet.
+        // The translation group on Translation, the display group on Appearance, the models
+        // offered for download on Advanced; without a running voice route the speech recognition
+        // page has nothing yet.
         assert_eq!(has("追加の指示"), page == PageId::Translation, "{}", page.id());
         assert_eq!(has("UIサイズ"), page == PageId::Appearance, "{}", page.id());
-        assert_eq!(has(pending), !matches!(page, PageId::Translation | PageId::Appearance), "{}", page.id());
+        assert_eq!(has("既定モデルのダウンロード"), page == PageId::AdvancedSettings, "{}: {texts:?}", page.id());
+        let drawn = matches!(page, PageId::Translation | PageId::Appearance | PageId::AdvancedSettings);
+        assert_eq!(has(pending), !drawn, "{}", page.id());
         // The status line under the settings stays on every page.
         assert!(texts.iter().any(|text| text.starts_with("設定を読み込みました")), "{}: {texts:?}", page.id());
     }
