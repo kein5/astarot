@@ -134,10 +134,16 @@ pub fn voice_shown(saved: &str) -> &str {
     if saved == "none" { "" } else { saved }
 }
 
-/// The output devices the monitor may play on: not one of the app's own virtual devices, and not
-/// the output itself (`VoiceSettings.tsx`).
-pub fn monitor_devices<'a>(devices: &'a [(String, String)], output: &str) -> Vec<&'a (String, String)> {
-    devices.iter().filter(|(id, _)| !id.starts_with("vrct.") && id != output).collect()
+/// The output devices the monitor may play on, as the core checks them: not one of the app's
+/// own virtual devices under any of its names, and not the output speech plays on. On the
+/// managed route speech plays on the route itself, so the external output saved before stays a
+/// place for the monitor.
+pub fn monitor_devices<'a>(devices: &'a [(String, String)], output: &str, routing: &str) -> Vec<&'a (String, String)> {
+    devices
+        .iter()
+        .filter(|(id, _)| !id.starts_with("vrct.") && !astarot_app_identity::audio_route::is_route_name(id))
+        .filter(|(id, _)| routing == "managed" || id != output)
+        .collect()
 }
 
 /// Whether speech has to have an output device: something is read aloud, and the route is not
@@ -167,6 +173,11 @@ pub struct TtsPage {
     /// The last check of an installed engine, and its answer.
     engine_check: RequestSlot,
     engine_result: Option<Value>,
+    /// The engine and the address the last check asked: its answer belongs to them only.
+    engine_checked: Option<(String, String)>,
+    /// An engine whose check waits for a change of its address being saved: "Check again" was
+    /// pressed as the address was changed.
+    check_after_save: Option<&'static str>,
     checks_sent: u64,
     /// Whether the page's reads were sent since it was shown.
     asked: bool,
@@ -192,6 +203,15 @@ impl TtsPage {
         self.voice_write.is_pending()
     }
 
+    /// At the end of the app: whether a change sent from the page still waits for the core's
+    /// answer. The app waits for it before it stops the core.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        let _ = self.voice_write.poll(link);
+        // Also a switch of the page's own rows, such as starting the server at start.
+        self.writes.poll(link);
+        self.voice_write.is_pending() || self.writes.has_pending()
+    }
+
     /// The last answer of an engine's check.
     pub fn engine_result(&self) -> Option<&Value> {
         self.engine_result.as_ref()
@@ -211,6 +231,8 @@ impl TtsPage {
             self.asked = true;
             self.read_devices(link);
             self.read_servers(link);
+            // Shown again: a model may have been downloaded from another page meanwhile.
+            self.downloads.read_state_again();
         }
         self.writes.poll(link);
         if let Some(reply) = self.voice_write.poll(link) {
@@ -282,6 +304,7 @@ impl TtsPage {
         let request = json!({ "engine": engine, "url": url, "request_id": format!("cpui-tts-{}", self.checks_sent) });
         self.engine_check.send(link, &endpoint::get_data("tts_engine_voices"), Some(&request));
         self.engine_result = None;
+        self.engine_checked = Some((engine.to_owned(), url.to_owned()));
     }
 
     /// Sends a change of the settings: only the fields it changes. Not while another one waits.
@@ -592,7 +615,11 @@ impl TtsPage {
 
         // The check: at the saved address, only when it is asked for.
         let checking = self.engine_check.is_pending();
-        let result = self.engine_result.clone().filter(|result| result.get("engine").is_none_or(|id| id.as_str() == Some(engine.id)));
+        // The answer of a check of this engine at the address saved now: after a change of the
+        // address, the voices of the address before are not offered.
+        let saved_url = voice.get(engine.url_field).and_then(Value::as_str).unwrap_or(engine.example).to_owned();
+        let asked_here = self.engine_checked.as_ref().is_some_and(|(id, url)| id == engine.id && *url == saved_url);
+        let result = self.engine_result.clone().filter(|result| asked_here && result.get("engine").is_none_or(|id| id.as_str() == Some(engine.id)));
         let ready = link.is_some_and(CoreLink::is_ready);
         let words = voice_ui::engine::RECHECK.to_string();
         let disabled = !ready || checking;
@@ -615,10 +642,22 @@ impl TtsPage {
             };
             status_readout(ui, theme, tone, &said);
         });
-        if recheck && let Some(link) = link {
-            let url = voice.get(engine.url_field).and_then(Value::as_str).unwrap_or(engine.example).to_owned();
-            self.check_engine(link, engine.id, &url);
+        // "Check again" pressed as the address was changed checks the new address once it is
+        // saved; a refused address is said, and nothing is checked.
+        if recheck && (change.is_some() || self.voice_write.is_pending()) {
+            self.check_after_save = Some(engine.id);
+        } else if recheck && let Some(link) = link {
+            self.check_engine(link, engine.id, &saved_url);
             ui.request_repaint();
+        }
+        if self.check_after_save == Some(engine.id) && change.is_none() && !self.voice_write.is_pending() {
+            self.check_after_save = None;
+            if self.voice_refusal.is_none()
+                && let Some(link) = link
+            {
+                self.check_engine(link, engine.id, &saved_url);
+                ui.request_repaint();
+            }
         }
 
         // The voice, among the ones the check listed. The saved one stays while the engine is
@@ -641,7 +680,13 @@ impl TtsPage {
             change = Some(json!({ "engine_voice_id": chosen, "engine_voice_speaker": part("speaker"), "engine_voice_style": part("style") }));
         }
         if result.as_ref().is_some_and(|result| result.get("connected").and_then(Value::as_bool) == Some(true)) && voices.is_empty() {
-            describe(ui, theme, &voice_ui::engine::NO_VOICES.to_string());
+            // Reached, but the list could not be read: that is said, not that it has no voice.
+            let list_failed = result.as_ref().and_then(|result| result.get("error_code")).is_some_and(|code| code.as_str().is_some_and(|code| !code.is_empty()));
+            if list_failed {
+                status_readout(ui, theme, ReadoutTone::Warning, &own_text::VOICES_FAILED.to_string());
+            } else {
+                describe(ui, theme, &voice_ui::engine::NO_VOICES.to_string());
+            }
         }
         (change, open)
     }
@@ -719,12 +764,24 @@ impl TtsPage {
         let on = monitor == "on";
         let devices = self.device_list.clone().unwrap_or_default();
         let output = of("output_device");
-        let playable: Vec<(String, String)> = monitor_devices(&devices, &output).into_iter().cloned().collect();
+        let playable: Vec<(String, String)> = monitor_devices(&devices, &output, &of("routing")).into_iter().cloned().collect();
         let saved = of("monitor_device");
-        let options = device_options(&playable, &saved, voice::MONITOR_DEFAULT);
-        let row = ChoiceRow { id: rows::MONITOR_DEVICE, label: voice::MONITOR_DEVICE, description: None, value: &saved, options: &options, disabled: off || !on || self.device_list.is_none(), refusal: None };
+        let mut options = device_options(&playable, &saved, voice::MONITOR_DEFAULT);
+        // A saved output that is connected but is the speech output now: said as such, not as
+        // disconnected, with the way out.
+        let same_as_output = devices.iter().find(|(id, _)| *id == saved && !playable.iter().any(|(playable, _)| playable == id));
+        if let Some((id, label)) = same_as_output {
+            let device = if label.is_empty() { id.clone() } else { label.clone() };
+            if let Some(option) = options.iter_mut().find(|(option, _)| option == id) {
+                option.1 = tr!(own_text::MONITOR_SAME_AS_OUTPUT, device = device).to_string();
+            }
+        }
+        let row = ChoiceRow { id: rows::MONITOR_DEVICE, label: voice::MONITOR_DEVICE, description: None, value: &saved, options: &options, disabled: off || self.device_list.is_none(), refusal: None };
         if let Some(chosen) = choice_row(ui, theme, page, row) {
             change = Some(json!({ "monitor_device": chosen }));
+        }
+        if same_as_output.is_some() {
+            status_readout(ui, theme, ReadoutTone::Warning, &own_text::MONITOR_CHOOSE_OTHER.to_string());
         }
         let volume = of("monitor_volume").parse::<i64>().unwrap_or(100);
         let said = |value: i64| {
@@ -756,7 +813,7 @@ impl TtsPage {
         if conversion != "on" || policy == "mix" {
             policies.push(("mix".to_owned(), voice::DIRECT_MIX.to_string()));
         }
-        let row = ChoiceRow { id: rows::DIRECT_POLICY, label: voice::DIRECT_POLICY, description: None, value: &policy, options: &policies, disabled: off || mic_mode == "off", refusal: None };
+        let row = ChoiceRow { id: rows::DIRECT_POLICY, label: voice::DIRECT_POLICY, description: None, value: &policy, options: &policies, disabled: off, refusal: None };
         if let Some(chosen) = choice_row(ui, theme, page, row) {
             change = Some(json!({ "direct_policy": chosen }));
         }
@@ -945,8 +1002,17 @@ mod tests {
     #[test]
     fn the_monitor_does_not_play_on_the_output_or_the_apps_own_devices() {
         let devices = vec![("speakers".to_owned(), "Speakers".to_owned()), ("vrct.virtual".to_owned(), "Virtual".to_owned()), ("cable".to_owned(), "Cable".to_owned())];
-        let ids: Vec<&str> = monitor_devices(&devices, "cable").iter().map(|(id, _)| id.as_str()).collect();
+        let ids: Vec<&str> = monitor_devices(&devices, "cable", "external").iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, ["speakers"]);
+        // The app's devices under their current names are left out too.
+        let managed = format!("{}tts", astarot_app_identity::audio_route::NODE_PREFIX.current());
+        let devices = vec![("speakers".to_owned(), "Speakers".to_owned()), (managed.clone(), "Route".to_owned()), ("cable".to_owned(), "Cable".to_owned())];
+        let ids: Vec<&str> = monitor_devices(&devices, "cable", "external").iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["speakers"]);
+        // On the managed route speech plays on the route: the external output saved before is
+        // a place for the monitor.
+        let ids: Vec<&str> = monitor_devices(&devices, "cable", "managed").iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["speakers", "cable"]);
     }
 
     #[test]

@@ -463,7 +463,8 @@ impl HotkeysPage {
         let pointer_elsewhere = ui.input().pressed && !field.hovered();
         // A repeat of the starting key also presses the button it rests on: that press is the
         // repeat passed over, and the wait goes on. The pointer still ends it.
-        let pressed_by_repeat = repeated && !ui.input().pressed;
+        let pointer_used = ui.input().pressed || ui.input().released;
+        let pressed_by_repeat = repeated && !pointer_used;
         if pointer_elsewhere || (field.clicked() && !pressed_by_repeat) {
             self.recording = None;
         }

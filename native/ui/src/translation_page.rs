@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::fetch_flow::review_buttons;
 use crate::model_downloads::ModelDownloads;
-use crate::setting_rows::{CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyRow, TextSpec, Texts, Writes, choice_row, key_row, land, said_under, text_field};
+use crate::setting_rows::{CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyAction, KeyRow, TextSpec, Texts, Writes, choice_row, key_row, land, said_under, text_field};
 use crate::settings_frame::{PageUi, sections};
 
 /// The rows of the page, by their ids among the settings the search finds.
@@ -256,6 +256,9 @@ pub struct TranslationPage {
     /// Servers whose read under way was sent before a change that may change its answer: that
     /// answer is not taken, and the server is read again once it comes.
     read_again: Vec<Server>,
+    /// Servers whose last check the core refused (reached, but with no model): no connection
+    /// until the next check or a new address.
+    check_failed: Vec<Server>,
     /// Whether the page read since it was shown.
     asked: bool,
     asked_at: Option<Instant>,
@@ -369,7 +372,9 @@ impl TranslationPage {
             }
             None => slot.is_pending(),
         });
-        self.connected.extend(answered);
+        // A check that found no model stays failed: a read of the core's value does not undo it.
+        let check_failed = &self.check_failed;
+        self.connected.extend(answered.into_iter().map(|(server, connected)| (server, connected && !check_failed.contains(&server))));
         for server in stale {
             self.read_connected(link, server);
         }
@@ -382,7 +387,13 @@ impl TranslationPage {
                 // connection, also where the server was reached: it is not read back as one.
                 if checked && !moved && self.writes.refusal(rows[0]).is_some() {
                     self.connected.insert(server, false);
+                    // Kept until the next check or a new address: the core's own value still
+                    // says that the server was reached, and is not read back as a connection.
+                    if !self.check_failed.contains(&server) {
+                        self.check_failed.push(server);
+                    }
                 } else {
+                    self.check_failed.retain(|failed| *failed != server);
                     self.read_connected(link, server);
                 }
             }
@@ -592,7 +603,7 @@ impl TranslationPage {
                     let has_key = saved_keys.has(service.engine);
                     let description = (service.row == rows::DEEPL_KEY).then(|| tr!(text::deepl_auth_key::DESC, translator = main_page::TRANSLATOR.to_string()).to_string());
                     let description = description.or_else(|| (service.row == rows::GOOGLE_KEY).then(|| text::google_cloud_auth_key::DESC.to_string()));
-                    if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page), pair_url: None }) {
+                    if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page), pair_url: None }).get_key {
                         open = Some(service.page);
                     }
                     if service.row == rows::GOOGLE_KEY {
@@ -623,10 +634,11 @@ impl TranslationPage {
                 // with the address saved before.
                 let url_saving = self.writes.is_pending(rows::COMPATIBLE_URL);
                 let key_waited = self.writes.is_pending(rows::COMPATIBLE_KEY);
-                self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None, pair_url: pair.as_deref() });
-                // A key sent now: the address it went with is noted for its answer.
+                let action = self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None, pair_url: pair.as_deref() });
+                // A request sent now: a key sent with an address notes that address for its
+                // answer; a key sent alone, or a deletion, notes none.
                 if !key_waited && self.writes.is_pending(rows::COMPATIBLE_KEY) {
-                    self.compatible_key_pair = pair;
+                    self.compatible_key_pair = action.sent_with;
                 }
                 let model = ModelChoice {
                     row: rows::COMPATIBLE_MODEL,
@@ -699,14 +711,13 @@ impl TranslationPage {
         // The core checks the secret with the Client ID it has saved: while a new ID is on its
         // way, the secret waits, so that it is not checked against the ID before.
         let id_saving = self.writes.is_pending(rows::PAPAGO_ID);
-        if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None }) {
+        if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None }).get_key {
             *open = Some(page_url);
         }
     }
 
-    /// A row with an API key ([`key_row`]). Answers whether the page that gives keys was asked
-    /// for.
-    fn key_row(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>) -> bool {
+    /// A row with an API key ([`key_row`]). Answers what was done.
+    fn key_row(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>) -> KeyAction {
         key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready, row)
     }
 

@@ -636,10 +636,9 @@ pub fn key_write(name: &str, pair_url: Option<&str>, typed: &str) -> (String, Va
 
 /// Draws a row with an API key: whether one is saved, a field that hides what is typed, and the
 /// way to delete the saved key. What is typed is sent on Enter and when the keyboard leaves the
-/// field; an empty field keeps the saved key. Answers whether the page that gives keys was
-/// asked for: its host opens it.
+/// field; an empty field keeps the saved key. Answers what was done ([`KeyAction`]).
 #[allow(clippy::too_many_arguments)]
-pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: &mut Texts, writes: &mut Writes, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>) -> bool {
+pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: &mut Texts, writes: &mut Writes, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>) -> KeyAction {
     use astarot_i18n::keys::config_page::common as common_text;
     use astarot_i18n::keys::cpui::settings::translation as key_text;
 
@@ -647,6 +646,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
     let pending = writes.is_pending(row.id);
     let refusal = writes.refusal(row.id).map(str::to_owned);
     let (mut focused, mut submitted, mut delete, mut get_key) = (false, false, false, false);
+    let mut sent_with = None;
     setting_row_with_focus(ui, theme, &label, row.description, |ui| {
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let state = if row.has_key { key_text::KEY_SAVED } else { key_text::KEY_NONE };
@@ -697,6 +697,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         let (endpoint, data) = key_write(row.name, row.pair_url, &typed);
         if writes.send(link, row.id, &endpoint, Some(&data)) {
             texts.sent(row.id);
+            sent_with = row.pair_url.map(str::to_owned);
         }
     }
     if delete && let Some(link) = link {
@@ -706,7 +707,17 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
         ui.request_repaint();
     }
-    get_key
+    KeyAction { get_key, sent_with }
+}
+
+/// What a key row did in a frame.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct KeyAction {
+    /// The page that gives keys was asked for: its host opens it.
+    pub get_key: bool,
+    /// A key was sent together with this address (`/set/data/<name>_and_url`). A key sent alone
+    /// or a deletion leaves it `None`.
+    pub sent_with: Option<String>,
 }
 
 #[cfg(test)]

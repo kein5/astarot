@@ -682,6 +682,7 @@ dependencies = [
 name = "astarot-ui"
 version = "0.0.0"
 dependencies = [
+ "astarot-app-identity",
  "astarot-core",
  "astarot-i18n",
  "astarot-overlay",

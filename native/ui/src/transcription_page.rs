@@ -479,12 +479,14 @@ impl TranscriptionPage {
                     // The key of one's own server waits for a change of its address on its way.
                     let url_saving = service.key_row == rows::CUSTOM_KEY && self.writes.is_pending(rows::CUSTOM_URL);
                     let key_waited = self.writes.is_pending(service.key_row);
-                    if key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready && !url_saving, row) {
+                    let action = key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready && !url_saving, row);
+                    if action.get_key {
                         open = service.page;
                     }
-                    // A key of one's own server sent now: the address it went with is noted.
+                    // A request of one's own server sent now: a key sent with an address notes
+                    // that address for its answer; a key sent alone, or a deletion, notes none.
                     if service.key_row == rows::CUSTOM_KEY && !key_waited && self.writes.is_pending(service.key_row) {
-                        self.custom_key_pair = pair.clone();
+                        self.custom_key_pair = action.sent_with;
                     }
                     let blocked = (!has_key).then(|| common_text::CORRECT_AUTH_KEY_REQUIRED.to_string());
                     self.show_model(ui, theme, page, config, link, ready, &service, blocked);
@@ -572,14 +574,15 @@ impl TranscriptionPage {
         if self.engine_not_chosen {
             note(ui, theme, &own_text::ENGINE_NOT_CHOSEN.to_string(), true);
         }
-        // The engines that cannot be chosen yet, and what each needs.
+        // The engines that cannot be used now, and what each needs: also the one chosen, which
+        // stays chosen when its key is deleted, and is then said as a warning.
         let custom_url = config.transcription().custom_url;
         for (id, name) in engines() {
-            if can_use(id) || id == saved || id == LOCAL_ENGINE {
+            if can_use(id) || id == LOCAL_ENGINE {
                 continue;
             }
             let reason = if id == "Custom_Whisper" && custom_url.trim().is_empty() { text::select_transcription_engine::NEEDS_URL } else { text::select_transcription_engine::NEEDS_KEY };
-            note(ui, theme, &tr!(own_text::ENGINE_UNAVAILABLE, engine = name.to_string(), reason = reason.to_string()).to_string(), false);
+            note(ui, theme, &tr!(own_text::ENGINE_UNAVAILABLE, engine = name.to_string(), reason = reason.to_string()).to_string(), id == saved);
         }
         if let Some(chosen) = chosen.filter(|chosen| !chosen.is_empty())
             && let Some(link) = link

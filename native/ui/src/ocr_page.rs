@@ -269,6 +269,21 @@ pub struct OcrPage {
     was_ready: bool,
 }
 
+/// A language chat reading reads, in the language of the screen; a name this screen does not
+/// know is shown as the core gave it. The saved value stays the core's name.
+pub fn ocr_language_name(language: &str) -> String {
+    use astarot_i18n::keys::cpui::settings::ocr_languages as names;
+    match language {
+        "Arabic" => names::ARABIC.to_string(),
+        "Hindi" => names::HINDI.to_string(),
+        "Korean" => names::KOREAN.to_string(),
+        "Russian" => names::RUSSIAN.to_string(),
+        "Thai" => names::THAI.to_string(),
+        "Ukrainian" => names::UKRAINIAN.to_string(),
+        other => other.to_owned(),
+    }
+}
+
 impl OcrPage {
     pub fn new() -> Self {
         Self::default()
@@ -536,7 +551,7 @@ impl OcrPage {
     /// The language of the chat bubbles.
     fn show_language(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, ready: bool, link: Option<&CoreLink>) {
         let saved: String = config.read(keys::OCR_SOURCE_LANGUAGE);
-        let name = |language: &str| if language == "auto" { text::source_language::AUTO.to_string() } else { language.to_owned() };
+        let name = |language: &str| if language == "auto" { text::source_language::AUTO.to_string() } else { ocr_language_name(language) };
         let mut options: Vec<(String, String)> = config.read(keys::SELECTABLE_OCR_SOURCE_LANGUAGE_LIST).iter().map(|language| (language.clone(), name(language))).collect();
         // A saved language that is not offered any more is still shown by its name.
         if !options.iter().any(|(id, _)| *id == saved) {
