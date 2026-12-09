@@ -401,7 +401,8 @@ pub const SETTINGS: &[SettingEntry] = &[
         PageId::Transcription,
         sections::TRANSCRIPTION_ENGINE,
         config_page::transcription::select_transcription_engine::LABEL,
-        Some(config_page::transcription::select_transcription_engine::DESC),
+        // The page's own words: the shipping description leads to rows this screen does not have.
+        Some(text::transcription::ENGINE_DESC),
         &[config_page::transcription::SECTION_LABEL_TRANSCRIPTION_ENGINES, config_page::transcription::select_transcription_engine::engines::SPEECHCPP],
     ),
     SettingEntry {
@@ -411,7 +412,7 @@ pub const SETTINGS: &[SettingEntry] = &[
             PageId::Transcription,
             sections::TRANSCRIPTION_LOCAL,
             config_page::transcription::speechcpp_section::LABEL,
-            Some(config_page::transcription::speechcpp_section::DESC),
+            Some(text::transcription::LOCAL_DESC),
             &[model_downloads::HELP],
         )
     },
@@ -438,6 +439,39 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[config_page::transcription::cloud_section::LABEL],
     ),
     entry("transcription.select_custom_whisper_model", PageId::Transcription, sections::TRANSCRIPTION_API, config_page::transcription::select_custom_whisper_model::LABEL, None, &[config_page::transcription::cloud_section::LABEL]),
+    // The filter of Whisper's results: drawn, and so found, while a Whisper engine is chosen.
+    entry(
+        "transcription.mic_avg_logprob",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_FILTER,
+        config_page::transcription::whisper_filter::mic_avg_logprob::LABEL,
+        Some(config_page::transcription::whisper_filter::mic_avg_logprob::DESC),
+        &[config_page::transcription::whisper_filter::TITLE],
+    ),
+    entry(
+        "transcription.mic_no_speech_prob",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_FILTER,
+        config_page::transcription::whisper_filter::mic_no_speech_prob::LABEL,
+        Some(config_page::transcription::whisper_filter::mic_no_speech_prob::DESC),
+        &[config_page::transcription::whisper_filter::TITLE],
+    ),
+    entry(
+        "transcription.speaker_avg_logprob",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_FILTER,
+        config_page::transcription::whisper_filter::speaker_avg_logprob::LABEL,
+        Some(config_page::transcription::whisper_filter::speaker_avg_logprob::DESC),
+        &[config_page::transcription::whisper_filter::TITLE],
+    ),
+    entry(
+        "transcription.speaker_no_speech_prob",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_FILTER,
+        config_page::transcription::whisper_filter::speaker_no_speech_prob::LABEL,
+        Some(config_page::transcription::whisper_filter::speaker_no_speech_prob::DESC),
+        &[config_page::transcription::whisper_filter::TITLE],
+    ),
     SettingEntry {
         advanced: true,
         ..entry(
@@ -1461,6 +1495,17 @@ impl SettingEntry {
                 searchable(&key.to_string()).contains(query)
                     || (english && searchable(key.reference_text()).contains(query))
             })
+            || self.filled_label_matches(query, english)
+    }
+
+    /// Whether `query` stands in the label as the results show it, with its placeholder filled
+    /// ("Toggle Text to speech (TTS)"), and in its English text when `english` is set.
+    fn filled_label_matches(&self, query: &str, english: bool) -> bool {
+        let Some((name, value)) = self.label_arg else { return false };
+        if searchable(&self.label_text()).contains(query) {
+            return true;
+        }
+        english && searchable(&self.label.reference_text().replace(&format!("{{{{{name}}}}}"), value.reference_text())).contains(query)
     }
 }
 
@@ -1565,7 +1610,14 @@ mod tests {
         assert_ne!(tts, rvc);
         assert!(tts.contains("TTS") && rvc.contains("RVC"), "{tts} / {rvc}");
         assert!(!tts.contains("{{"), "the placeholder is filled: {tts}");
+        // The name the results show finds the setting, also while another language is shown.
+        assert!(found(&tts, "en").contains(&"hotkeys.toggle_tts"), "{tts}");
+        assert!(!found(&tts, "en").contains(&"hotkeys.toggle_rvc"), "{tts}");
+        drop(_language);
+        let _language = astarot_i18n::testing::use_language("ja");
+        assert!(found(&tts, "ja").contains(&"hotkeys.toggle_tts"), "the English name: {tts}");
     }
+
     fn found(query: &str, language: &str) -> Vec<&'static str> {
         search(query, language, |_| true).into_iter().map(|entry| entry.id).collect()
     }

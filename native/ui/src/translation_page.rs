@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::fetch_flow::review_buttons;
 use crate::model_downloads::ModelDownloads;
-use crate::setting_rows::{ChoiceRow, KeyRow, TextSpec, Texts, Writes, choice_row, key_row, land, said_under, text_field};
+use crate::setting_rows::{CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyRow, TextSpec, Texts, Writes, choice_row, key_row, land, said_under, text_field};
 use crate::settings_frame::{PageUi, sections};
 
 /// The rows of the page, by their ids among the settings the search finds.
@@ -235,6 +235,13 @@ impl Server {
 /// The page over a [`CoreLink`].
 #[derive(Default)]
 pub struct TranslationPage {
+    /// The address of the OpenAI-compatible server last sent, and one the core did not save
+    /// alone because a key is saved: a key typed after it goes with it.
+    compatible_sent: Option<String>,
+    compatible_unsaved: Option<String>,
+    /// The address the last key of the OpenAI-compatible server was sent with: its success ends
+    /// only that address's wait, not one refused after it.
+    compatible_key_pair: Option<String>,
     writes: Writes,
     texts: Texts,
     downloads: ModelDownloads,
@@ -244,6 +251,9 @@ pub struct TranslationPage {
     /// Whether each server was reached at its last check, as read last.
     connected: HashMap<Server, bool>,
     connected_reads: Vec<(Server, RequestSlot)>,
+    /// Servers whose read under way was sent before a change that may change its answer: that
+    /// answer is not taken, and the server is read again once it comes.
+    read_again: Vec<Server>,
     /// Whether the page read since it was shown.
     asked: bool,
     asked_at: Option<Instant>,
@@ -286,6 +296,10 @@ impl TranslationPage {
 
     fn read_connected(&mut self, link: &CoreLink, server: Server) {
         if self.connected_reads.iter().any(|(read, slot)| *read == server && slot.is_pending()) {
+            // The read under way may tell how things were before: it is asked again after it.
+            if !self.read_again.contains(&server) {
+                self.read_again.push(server);
+            }
             return;
         }
         let mut slot = RequestSlot::new();
@@ -304,6 +318,25 @@ impl TranslationPage {
             return None;
         }
         self.writes.poll(link);
+        // An address the core refused alone is kept for the key typed next; a key saved with
+        // it, or an address saved, ends that.
+        if self.writes.take_ended(rows::COMPATIBLE_URL) {
+            let sent = self.compatible_sent.take();
+            match self.writes.refusal_code(rows::COMPATIBLE_URL) {
+                // Refused because a key is saved: the address waits for the key typed next.
+                Some(code) if code == CREDENTIAL_REENTRY_REQUIRED => self.compatible_unsaved = sent,
+                // Refused for itself: the row says why, and the user corrects the address.
+                Some(_) => {}
+                None if self.writes.refusal(rows::COMPATIBLE_URL).is_some() => {}
+                None => self.compatible_unsaved = None,
+            }
+        }
+        if self.writes.take_ended(rows::COMPATIBLE_KEY) {
+            let pair = self.compatible_key_pair.take();
+            if self.writes.refusal(rows::COMPATIBLE_KEY).is_none() && self.compatible_unsaved == pair {
+                self.compatible_unsaved = None;
+            }
+        }
         let due = self.asked_at.is_some_and(|at| now.saturating_duration_since(at) >= READ_AGAIN);
         if !self.asked || (due && self.catalog.is_none() && !self.catalog_read.is_pending()) {
             self.asked = true;
@@ -312,14 +345,22 @@ impl TranslationPage {
             for server in [Server::LmStudio, Server::Ollama] {
                 self.read_connected(link, server);
             }
+            // Shown again: a model may have been downloaded from another page meanwhile.
+            self.downloads.read_state_again();
         }
         if let Some(Ok(catalog)) = self.catalog_read.poll(link).map(|reply| reply.outcome) {
             self.catalog = Some(catalog);
         }
         let mut answered = Vec::new();
+        let mut stale = Vec::new();
+        let read_again = &mut self.read_again;
         self.connected_reads.retain_mut(|(server, slot)| match slot.poll(link) {
             Some(reply) => {
-                if let Ok(Value::Bool(connected)) = reply.outcome {
+                if let Some(at) = read_again.iter().position(|again| again == server) {
+                    // Sent before the change: its answer is not taken.
+                    read_again.remove(at);
+                    stale.push(*server);
+                } else if let Ok(Value::Bool(connected)) = reply.outcome {
                     answered.push((*server, connected));
                 }
                 false
@@ -327,14 +368,21 @@ impl TranslationPage {
             None => slot.is_pending(),
         });
         self.connected.extend(answered);
+        for server in stale {
+            self.read_connected(link, server);
+        }
         // A check, or a new address, says anew whether the server is reached.
         for (server, rows) in [(Server::LmStudio, [rows::LMSTUDIO_CONNECTION, rows::LMSTUDIO_URL]), (Server::Ollama, [rows::OLLAMA_CONNECTION, rows::OLLAMA_URL])] {
-            let mut ended = false;
-            for row in rows {
-                ended |= self.writes.take_ended(row);
-            }
-            if ended {
-                self.read_connected(link, server);
+            let checked = self.writes.take_ended(rows[0]);
+            let moved = self.writes.take_ended(rows[1]);
+            if checked || moved {
+                // A check the core refused (the server answered with no model) is no
+                // connection, also where the server was reached: it is not read back as one.
+                if checked && !moved && self.writes.refusal(rows[0]).is_some() {
+                    self.connected.insert(server, false);
+                } else {
+                    self.read_connected(link, server);
+                }
             }
         }
         // A model added to the catalog may have been downloaded: its name is read again.
@@ -359,6 +407,13 @@ impl TranslationPage {
         self.asked_at = None;
     }
 
+    /// Whether a change sent from the page still waits for the core's answer: the app waits
+    /// for it before it stops the core.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
+    }
+
     /// Checks what was typed into a field and sends it, or says why it is not sent.
     fn save_text(&mut self, id: &'static str, typed: &str, config: &Config, link: Option<&CoreLink>) {
         let Some(link) = link else { return };
@@ -373,9 +428,17 @@ impl TranslationPage {
                 let (name, invalid) = if id == rows::LMSTUDIO_URL { ("lmstudio_url", text::lmstudio_url::errors::INVALID) } else { ("ollama_url", text::ollama_url::errors::INVALID) };
                 (name.into(), json!(typed), (!server_url_holds(typed)).then(|| invalid.to_string()))
             }
-            rows::COMPATIBLE_URL => ("openai_compatible_url".into(), json!(typed.trim()), None),
+            rows::COMPATIBLE_URL => {
+                self.compatible_sent = Some(typed.trim().to_owned());
+                ("openai_compatible_url".into(), json!(typed.trim()), None)
+            }
             rows::PAPAGO_ID => {
                 let typed = typed.trim();
+                // An empty field keeps the saved ID: it is not a change to send.
+                if typed.is_empty() {
+                    self.texts.sent(id);
+                    return;
+                }
                 ("papago_client_id".into(), json!(typed), (!client_id_holds(typed)).then(|| text::papago_client_id::errors::INVALID.to_string()))
             }
             // A key: an empty field keeps the saved key, and nothing is sent.
@@ -384,7 +447,19 @@ impl TranslationPage {
                     return;
                 }
                 let Some(name) = key_name(key) else { return };
-                (name.to_owned(), json!(typed), None)
+                // A key of the OpenAI-compatible server goes with the address the core did not
+                // save alone, never to the address saved before.
+                if key == rows::COMPATIBLE_KEY && self.writes.is_pending(rows::COMPATIBLE_URL) {
+                    return;
+                }
+                let pair = if key == rows::COMPATIBLE_KEY { self.compatible_unsaved.clone() } else { None };
+                if key == rows::COMPATIBLE_KEY {
+                    self.compatible_key_pair = pair.clone();
+                }
+                match pair {
+                    Some(url) => (format!("{name}_and_url"), json!({ "url": url, "auth_key": typed }), None),
+                    None => (name.to_owned(), json!(typed), None),
+                }
             }
         };
         if let Some(problem) = problem {
@@ -400,6 +475,12 @@ impl TranslationPage {
             _ => None,
         };
         if saved.as_ref().is_some_and(|saved| value.as_str() == Some(saved.as_str())) {
+            // The saved address of the OpenAI-compatible server again: an address the core did
+            // not save alone is given up, and a key typed next goes to the saved one alone.
+            if id == rows::COMPATIBLE_URL {
+                self.compatible_unsaved = None;
+                self.compatible_sent = None;
+            }
             self.texts.sent(id);
             return;
         }
@@ -509,7 +590,7 @@ impl TranslationPage {
                     let has_key = saved_keys.has(service.engine);
                     let description = (service.row == rows::DEEPL_KEY).then(|| tr!(text::deepl_auth_key::DESC, translator = main_page::TRANSLATOR.to_string()).to_string());
                     let description = description.or_else(|| (service.row == rows::GOOGLE_KEY).then(|| text::google_cloud_auth_key::DESC.to_string()));
-                    if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page) }) {
+                    if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page), pair_url: None }) {
                         open = Some(service.page);
                     }
                     if service.row == rows::GOOGLE_KEY {
@@ -535,7 +616,16 @@ impl TranslationPage {
                 let translation = config.translation();
                 self.show_text(ui, theme, page, config, link, ready, rows::COMPATIBLE_URL, own_text::COMPATIBLE_URL, Some(text::openai_compatible_url::DESC), &translation.openai_compatible_url);
                 let has_key = config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
-                self.key_row(ui, theme, page, link, ready, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None });
+                let pair = self.compatible_unsaved.clone();
+                // The key waits for a change of the address on its way: the core would check it
+                // with the address saved before.
+                let url_saving = self.writes.is_pending(rows::COMPATIBLE_URL);
+                let key_waited = self.writes.is_pending(rows::COMPATIBLE_KEY);
+                self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None, pair_url: pair.as_deref() });
+                // A key sent now: the address it went with is noted for its answer.
+                if !key_waited && self.writes.is_pending(rows::COMPATIBLE_KEY) {
+                    self.compatible_key_pair = pair;
+                }
                 let model = ModelChoice {
                     row: rows::COMPATIBLE_MODEL,
                     name: "selected_openai_compatible_model",
@@ -588,6 +678,11 @@ impl TranslationPage {
             });
             focused
         });
+        // Enter on the saved address of the OpenAI-compatible server gives up an address that
+        // waits for a key, also when nothing was typed (the field shows the saved one).
+        if submitted && id == rows::COMPATIBLE_URL && self.texts.text(id).unwrap_or(saved).trim() == saved.trim() {
+            self.compatible_unsaved = None;
+        }
         if let Some(typed) = self.texts.settle(id, saved, focused, submitted) {
             self.save_text(id, &typed, config, link);
         }
@@ -599,7 +694,10 @@ impl TranslationPage {
         let saved = config.translation().papago_client_id;
         self.show_text(ui, theme, page, config, link, ready, rows::PAPAGO_ID, text::papago_client_id::LABEL, Some(text::papago_client_id::DESC), &saved);
         let page_url = "https://www.ncloud.com/product/aiService/papagoTranslation";
-        if self.key_row(ui, theme, page, link, ready, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url) }) {
+        // The core checks the secret with the Client ID it has saved: while a new ID is on its
+        // way, the secret waits, so that it is not checked against the ID before.
+        let id_saving = self.writes.is_pending(rows::PAPAGO_ID);
+        if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None }) {
             *open = Some(page_url);
         }
     }
@@ -644,10 +742,21 @@ impl TranslationPage {
             Server::LmStudio => (rows::LMSTUDIO_URL, rows::LMSTUDIO_CONNECTION, translation.lmstudio_url.clone(), own_text::LMSTUDIO_URL, None, text::lmstudio_connection_check::LABEL),
             Server::Ollama => (rows::OLLAMA_URL, rows::OLLAMA_CONNECTION, translation.ollama_url.clone(), text::ollama_url::LABEL, Some(text::ollama_url::DESC), text::ollama_connection_check::LABEL),
         };
-        self.show_text(ui, theme, page, config, link, ready, url_row, url_label, url_description, &url);
+        // The address and the check of one server go one after the other: a check that read the
+        // address before a change of it would end on the server before. The address takes no
+        // change while a check runs, and no check starts while a change of it waits.
+        let checking = self.writes.is_pending(connection_row);
+        // The model of the server goes in the same line: while it is being set, neither the
+        // address nor the check starts, and it is not chosen while either of them, or the read
+        // of the connection after them, is under way.
+        let model_row_id = match server {
+            Server::LmStudio => rows::LMSTUDIO_MODEL,
+            Server::Ollama => rows::OLLAMA_MODEL,
+        };
+        let model_pending = self.writes.is_pending(model_row_id);
+        self.show_text(ui, theme, page, config, link, ready && !checking && !model_pending, url_row, url_label, url_description, &url);
 
         // Whether it was reached at its last check, and the check.
-        let checking = self.writes.is_pending(connection_row);
         let connected = self.connected(server);
         let label = check_label.to_string();
         let mut check = false;
@@ -665,7 +774,7 @@ impl TranslationPage {
                 }
                 let words = common_text::connection_check::BUTTON_LABEL.to_string();
                 let said = [label.as_str(), words.as_str()].join(": ");
-                let off = !ready || checking;
+                let off = !ready || checking || model_pending || self.writes.is_pending(url_row);
                 let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
                 land(ui, page, connection_row, &button, off);
                 check = button.clicked() && !off;
@@ -687,7 +796,13 @@ impl TranslationPage {
             Server::LmStudio => text::select_lmstudio_model::CONNECTION_REQUIRED,
             Server::Ollama => text::select_ollama_model::CONNECTION_REQUIRED,
         };
-        let blocked = (connected != Some(true)).then(|| required.to_string());
+        let reading = self.connected_reads.iter().any(|(read, slot)| *read == server && slot.is_pending());
+        let settling = checking || reading || self.writes.is_pending(url_row);
+        let blocked = if settling {
+            Some(common_text::connection_check::CHECKING.to_string())
+        } else {
+            (connected != Some(true)).then(|| required.to_string())
+        };
         self.model_row(ui, theme, page, config, link, ready, &model, blocked);
     }
 

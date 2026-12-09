@@ -67,6 +67,12 @@ use crate::voice_controls::{POLL_EVERY, VoiceControls};
 
 /// How long the end of the app waits for the core to answer what was typed last.
 const EXIT_SAVE_WAIT: Duration = Duration::from_secs(2);
+/// How long the end of the app waits at most for a change of the settings pages that the core
+/// has not answered yet. The core runs a few requests at a time, and drops what still waits when
+/// it stops: a change queued behind checks of servers that take long is waited for this long.
+const EXIT_QUEUED_SAVE_WAIT: Duration = Duration::from_secs(12);
+/// How long a minimize this app asked for may go unseen before it is given up.
+const MINIMIZE_UNSEEN: Duration = Duration::from_secs(2);
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
 const EXTRA_SENSITIVE_KEYS: &[&str] = &[
@@ -175,6 +181,10 @@ pub struct SettingsApp {
     closed_to_tray: bool,
     /// The window was hidden in the tray by its host, and not shown again yet.
     hidden_in_tray: bool,
+    /// The window was minimized by this app, and when: `true` once it was seen away (minimized,
+    /// or without the keyboard), until it is seen back. Its pages are not seen meanwhile. A
+    /// minimize that was never seen to happen is given up after [`MINIMIZE_UNSEEN`].
+    minimized: Option<(bool, Instant)>,
     close_config_on_exit: bool,
     place_saver: Mutex<PlaceSaver>,
     bench: BenchHooks,
@@ -467,6 +477,7 @@ impl SettingsApp {
             main_window_options: None,
             closed_to_tray: false,
             hidden_in_tray: false,
+            minimized: None,
             close_config_on_exit: true,
             place_saver: Mutex::new(PlaceSaver::default()),
             bench: BenchHooks::from_env(),
@@ -639,6 +650,12 @@ impl SettingsApp {
     }
 
     /// Whether the main window closed and the app stays in the tray.
+    /// Whether the window is minimized: its pages are not seen. A minimized window may still
+    /// draw, and the Hotkeys page then binds the hotkeys again, as when another page is shown.
+    fn window_minimized(&self) -> bool {
+        self.minimized.is_some() || self.platform.chrome.is_minimized() == Some(true)
+    }
+
     pub fn closed_to_tray(&self) -> bool {
         self.closed_to_tray
     }
@@ -828,10 +845,14 @@ impl SettingsApp {
             self.device.left(&self.config, link.as_deref());
             self.appearance.left(&self.config, link.as_deref());
             self.ocr.left(&self.config, link.as_deref());
+            self.translation_page.left(&self.config, link.as_deref());
+            self.transcription_page.left(&self.config, link.as_deref());
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
-                let until = Instant::now() + EXIT_SAVE_WAIT;
-                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link)) && Instant::now() < until {
+                let until = Instant::now() + EXIT_QUEUED_SAVE_WAIT;
+                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link))
+                    && Instant::now() < until
+                {
                     std::thread::sleep(Duration::from_millis(5));
                 }
             }
@@ -1075,7 +1096,9 @@ impl SettingsApp {
         let scaling = u32::try_from(appearance.ui_scaling).unwrap_or(100);
         self.ui_scaling = scaling;
         self.persisted_ui_scaling = scaling;
-        self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
+        // The theme and the value it is compared with come from the same read.
+        self.theme = theme_of(&appearance, self.platform.accessibility.prefers_reduced_motion());
+        self.applied_theme = appearance.theme.clone();
 
         self.foreground = appearance.foreground;
         self.auto_clear_message_box = messages.auto_clear_message_box;
@@ -1387,7 +1410,9 @@ impl SettingsApp {
                 let stored_u32 = u32::try_from(stored).unwrap_or(self.ui_scaling);
                 self.ui_scaling = stored_u32;
                 self.persisted_ui_scaling = stored_u32;
-                self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
+                let (theme, applied) = theme_and_saved(&self.config, self.platform.accessibility.prefers_reduced_motion());
+                self.theme = theme;
+                self.applied_theme = applied;
                 ui.set_theme(self.theme.to_cpui_theme());
                 self.record_write_ok(
                     tr!(text::status::SCALING_CHANGED, percent = stored).to_string(),
@@ -1449,6 +1474,16 @@ impl App for SettingsApp {
         // The visibility hotkey minimizes here, where there is a window to ask.
         if self.visibility_hotkey.frame(ui.window_focused(), Instant::now()) {
             ui.minimize_window();
+            self.minimized = Some((false, Instant::now()));
+        }
+        // A window this app minimized is back once it is seen shown with the keyboard again.
+        if let Some((seen_away, since)) = self.minimized {
+            let away = self.platform.chrome.is_minimized() == Some(true) || !ui.window_focused();
+            if away {
+                self.minimized = Some((true, since));
+            } else if seen_away || since.elapsed() >= MINIMIZE_UNSEEN {
+                self.minimized = None;
+            }
         }
 
         let realtime_snap = self.realtime.as_ref().map(|rt| rt.snapshot());
@@ -1556,6 +1591,11 @@ impl App for SettingsApp {
         if !matches!(self.platform.updater.mode(), astarot_platform::UpdateMode::Install | astarot_platform::UpdateMode::Manual) {
             absent_sections.push(sections::UPDATER_CHECK);
             absent_sections.push(sections::UPDATER_SETTINGS);
+        }
+        // The filter of Whisper's results is drawn only while a Whisper engine is chosen.
+        let whisper = self.config.transcription().engine.as_deref().is_some_and(|engine| crate::transcription_page::WHISPER_ENGINES.contains(&engine));
+        if !whisper {
+            absent_sections.push(sections::TRANSCRIPTION_FILTER);
         }
         let frame_cx = FrameContext {
             theme: &theme,
@@ -1882,6 +1922,7 @@ impl App for SettingsApp {
 
         if window_actions.minimize {
             ui.minimize_window();
+            self.minimized = Some((false, Instant::now()));
         }
         if window_actions.toggle_maximize {
             ui.set_window_maximized(!ui.window_maximized());
@@ -2008,7 +2049,7 @@ impl App for SettingsApp {
         // seen: a change of a hotkey that was on its way is waited for here, and the hotkeys are
         // bound again once it is answered; a volume check that was being started as the window
         // went is stopped from here once it is answered.
-        if self.hidden_in_tray || self.closed_to_tray {
+        if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() {
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
             self.device.left(&self.config, self.core_link.as_deref());
         }
@@ -2814,7 +2855,11 @@ impl SettingsApp {
         if page.id() == PageId::Transcription {
             let link = self.core_link.clone();
             let now = Instant::now();
-            if let Some(link) = &link
+            // A window hidden in the tray or minimized may still draw: its page is not seen. It
+            // reads nothing then, and reads again once it is seen.
+            if self.hidden_in_tray || self.window_minimized() {
+                self.transcription_page.left(&self.config, link.as_deref());
+            } else if let Some(link) = &link
                 && let Some(wait) = self.transcription_page.poll(link, &self.config, now)
             {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
@@ -2834,7 +2879,11 @@ impl SettingsApp {
         // servers. Showing the page reads what the core keeps and asks no service.
         let translation_link = self.core_link.clone();
         let translation_now = Instant::now();
-        if let Some(link) = &translation_link
+        // A window hidden in the tray or minimized may still draw: its page is not seen. It
+        // reads nothing then, and reads again once it is seen.
+        if self.hidden_in_tray || self.window_minimized() {
+            self.translation_page.left(&self.config, translation_link.as_deref());
+        } else if let Some(link) = &translation_link
             && let Some(wait) = self.translation_page.poll(link, translation_now)
         {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
@@ -3081,7 +3130,7 @@ impl SettingsApp {
 
         // The Hotkeys page: the hotkeys are paused while it is shown, and bound again as saved
         // when another page is shown.
-        if page.id() == PageId::Hotkeys && !self.hidden_in_tray {
+        if page.id() == PageId::Hotkeys && !self.hidden_in_tray && !self.window_minimized() {
             let link = self.core_link.clone();
             if let Some(link) = &link {
                 self.hotkeys_page.poll(link);
