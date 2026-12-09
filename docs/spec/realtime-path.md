@@ -118,7 +118,7 @@ stateDiagram-v2
 |---|---|---|---|
 | `Off` | `/set/enable/transcription_*` | `Recognizing` | Under the source's lock, checks the ticket and the selected engine, writes the switch key true, then starts a recorder with a new revision. A start that fails revokes the delivery epoch and writes the key back to false. |
 | `Recognizing` | The device moves, or the meter is turned on or off | `Recognizing` | Restarts the recorder with a new revision. The result in flight and the queued audio are dropped. The delivery epoch stays, so what was heard before is still delivered. |
-| `Recognizing` | `/set/disable/transcription_*` from the user, a change of the engine (`leave_transcription_route`), or Talk AI's claim | `Off` | Revokes the delivery epoch first, then takes the source's lock, writes the key false, moves the revision on and stops the recorder. A settings pause (`settings_pause`) does the same without the revocation. |
+| `Recognizing` | `/set/disable/transcription_*` from the user, a change of the engine (`leave_transcription_route`), or Talk AI's claim | `Off` | When the switch key is on, moves the revision on, then revokes the delivery epoch, both before it waits for the source's lock. Then, under that lock, it writes the key false, moves the revision on again and stops the recorder. A settings pause (`settings_pause`) does the same without moving the revision first or revoking the epoch. |
 | `Recognizing` | Realtime recognition takes the source | `Off` | The recorder stops before realtime recognition places its session, under the source's lock. The epoch stays. |
 | `Recognizing` | A read failure on the capture thread, or an engine failure | `Failed` | The recorder sets its stop flag and reports `Failed` once. |
 | `Failed` | `recorder_failed` on its own thread | `Off` | When the revision is still the failed recorder's: writes the switches off, revokes the epoch and sends `/set/disable/transcription_*` and the error. |
@@ -238,7 +238,7 @@ The core keeps late work from acting on newer state mostly with numbers that mov
 | Number | Code | Moved on by | Compared at | Keeps from happening |
 |---|---|---|---|---|
 | Delivery epoch, per source | `Transcription::epochs`, `revoke` | The user turning a switch off, a failed start or a pipeline error, VRChat holding the microphone back, losing mute sync, the end of the run | `publication_guard`, before each output | A late result of a run that was turned off reaching an output |
-| Recorder revision, per source | `Transcription::revisions` | Each restart, stop and pipeline error of a recorder | `on_recorder_event`, `recorder_failed` | The events or the failure of an older recorder acting on the new one |
+| Recorder revision, per source | `Transcription::revisions` | Each restart, stop and pipeline error of a recorder. Turning a switch off that is on also moves it before the off waits for the source's lock | `on_recorder_event`, `recorder_failed` | The events or the failure of an older recorder acting on the new one |
 | Device generation, per source | `AudioDevices` | Switch requests, device choices, device loss | Device reconciliation | A queued reconciliation acting after a newer change |
 | Realtime generation, per source | `realtime_asr::State::generation`, `advance` | Every invalidation and every placement of a session. The receiving thread stamps it on a request as `_realtime_generation` | Each step of a start, and the delivery's `current` check | A start or a result of an older session acting after a stop |
 | Server slot generation | `SpeechServers` (`native/speech-server/src/servers.rs`) | Each start, stop, end and close of a profile's server | A start or a stop that names a generation | A late stop or end acting on a newer server ([Bundled server lifecycle](reference/state-machines.md#bundled-server-lifecycle)) |
@@ -280,7 +280,7 @@ Each row is an order that the code relies on. "Enforced by" says what keeps it; 
 | RO-02 | A notification that a handler sends goes out before the handler's answer: both go into the one output from the handler's thread. A notification from another thread has no order with the answer. | `Core::run`, `Output::answer` | Only the code's order | None |
 | RO-03 | Talk AI claims the microphone before it stops speech recognition, and a recognition start reads its ticket again where it places its recorder or its session. | `microphone.rs`, `set_enable_transcription`, `start_realtime_session`, `talk_ai/audio.rs` | The arbiter's epoch and the source's lock or the realtime state lock | The unit tests in `microphone.rs`; `talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server` and the two tests after it in `native/core/tests/realtime_servers.rs` |
 | RO-04 | The arbiter's lock is taken last and never held across a wait. | `microphone.rs` | Only the code's order (the module comment says so) | None |
-| RO-05 | A recorder's revision moves on before the old recorder stops, and a transcript's guard is made before the revision is checked (#278). | `reconfigure`, `on_recorder_event` | Atomics and the code's order | None directly |
+| RO-05 | A recorder's revision moves on before the old recorder stops, and a transcript's guard is made before the revision is checked (#278). | `reconfigure`, `on_recorder_event` | Atomics and the code's order | `a_transcript_handed_in_while_turning_off_waits_for_the_source_reaches_nothing` (unit test in `transcription.rs`), for a switch turned off while another request holds the source's lock (RR-01). Nothing pins the rest directly |
 | RO-06 | A stop either waits for an engine request or the request does not start. | `Asking` in `recorder.rs` | The `asking` mutex | `turning_recognition_off_waits_for_the_engine_and_drops_what_it_answers` (`native/core/tests/transcription.rs`), `stop_within_reports_in_flight_request_and_drops_late_result` (`native/transcription/tests/recorder.rs`) |
 | RO-07 | A recorder failure is handled on a thread of its own, so the capture thread never takes the source's lock. A stop that holds that lock waits in `capture.stop()`. | `on_recorder_event` | Only the code's order; not stated in the code | None |
 | RO-08 | When VRChat holds the microphone back, the delivery epoch is revoked before the recorder is paused, under the OSC mute lock, and each message reads `mic_held_back` again. | `mic_mute_hooks`, `process_message_stamped` | The mute lock; not stated in the code | The mute tests in `native/core/tests/recognition_revocation.rs`, for text waiting in translation |
@@ -308,7 +308,6 @@ These interleavings were found by reading the code on 2026-12-09. None was repro
 
 | ID | Interleaving | Code | What happens | Confidence |
 |---|---|---|---|---|
-| RR-01 | The user turns a recorder switch off. The handler revokes the epoch, then waits for the source's lock, which a recorder restart can hold for up to 15 s while it waits for an engine request, or a device open for up to 8 s. A transcript comes meanwhile: its guard reads the new epoch, and the revision has not moved yet. | `set_disable_transcription`, `on_recorder_event` | Text heard before the switch went off can still reach every output, against "turning off drops what was heard". Talk AI's claim takes the same path. | Medium |
 | RR-02 | VRChat holds the microphone back and lets it go while the recorder's engine request runs. The transcript's guard is made when the result comes, after the release. | `mic_mute_hooks`, `on_recorder_event`, `transcribe` in `recorder.rs` | The utterance from before the mute is delivered. Audio queued before the mute is also sent to the cloud engine during the mute. See RD-05. | Medium |
 | RR-03 | Mute sync is lost: the core writes Mic input off and starts a thread to stop the recorder. The user turns Mic input on before that thread takes the source's lock. | `sync_lost` in `mic_mute_hooks`, `set_enable_transcription` | The enable answers `true` because the recorder still runs; then the thread stops it and tells nothing. The switch shows on while the recorder is off. | Medium |
 | RR-04 | The run ends while an enable is between its start and the `Legacy` lock (for example inside `drain_realtime`). `stop_transcription` calls `stop_legacy` without the source's lock. | `stop_transcription`, `set_enable_transcription` | The enable opens the capture after the stop; it runs until the process exits. Its events are dropped. | Medium-low |
@@ -334,6 +333,7 @@ Incidents and flaky tests on this path in the two months before 2026-12-09 whose
 
 | Change | Date | What failed | The order assumed | Fix |
 |---|---|---|---|---|
+| #2010 (RR-01) | 2026-12-09 | Found by reading, not seen in use: a transcript the recorder handed in after the user turned its switch off, but before the off had the source's lock, reached every output (reproduced by a unit test) | That the off's revocation refuses what comes after it. The revision moved only under the lock, which another request can hold before it moves the revision, such as realtime recognition's start on the same source while it looks the device up | When the switch key is on, the off moves the revision on before it revokes the epoch, both before it waits for the lock. A volume meter alone keeps its revision and its levels |
 | #2008 (RR-10) | 2026-12-09 | Found by reading, not seen in use: a recorder microphone line or a typed message that lost its chatbox turn to a message admitted after it was skipped with no mark on its row and nothing in the log | That only a realtime final waits long enough to lose its turn; a slow translation lets a later message of any input go first | The skip stays (RO-18). A row of the user's own says `superseded`, and `process.log` gets a line without the text |
 | #2003 (RR-05) | 2026-12-09 | Found by reading, not seen in use: a stop between a realtime start placing its owner and starting the session left the owner in place, so every later start of that source failed with `realtime_previous_owner_busy` until the app restarted | That a session and delivery placed as the owner always start | A delivery waits only for the threads it started and never starts after a stop; the start cut short answers `realtime_stale_start` |
 | #1987 | 2026-12-09 | `talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server` read `sending_audio` false, on Windows CI | That the flag was up by the time the switch's 409 came | The test waits for it. The core can still answer before the flag rises (RR-16) |
@@ -517,7 +517,7 @@ stateDiagram-v2
 |---|---|---|---|
 | `Off` | `/set/enable/transcription_*` | `Recognizing` | 入力元のロックの下で、チケットと選んだエンジンを確かめ、スイッチのキーをtrueに書き、新しいリビジョンで従来の録音を始める。開始に失敗すると、配送世代を取り消し、キーをfalseに戻す。 |
 | `Recognizing` | デバイスの移動、音量計のオンオフ | `Recognizing` | 新しいリビジョンで従来の録音を起動し直す。処理中の結果と待ち行列の音声は捨てる。配送世代は変えないので、それまでに聞いたものは届ける。 |
-| `Recognizing` | 利用者の`/set/disable/transcription_*`、エンジンの変更（`leave_transcription_route`）、おしゃべりAIの取得 | `Off` | 先に配送世代を取り消し、それから入力元のロックを取って、キーをfalseに書き、リビジョンを進め、従来の録音を止める。設定による一時停止（`settings_pause`）は、取り消しをせずに同じことをする。 |
+| `Recognizing` | 利用者の`/set/disable/transcription_*`、エンジンの変更（`leave_transcription_route`）、おしゃべりAIの取得 | `Off` | スイッチのキーがオンなら、リビジョンを進めてから配送世代を取り消す。どちらも入力元のロックを待つ前に行う。そのあと、そのロックの下でキーをfalseに書き、リビジョンをもう一度進め、従来の録音を止める。設定による一時停止（`settings_pause`）は、先にリビジョンを進めることも取り消しもせずに同じことをする。 |
 | `Recognizing` | リアルタイムの音声認識が入力元を取る | `Off` | 入力元のロックの下で、リアルタイムの音声認識がセッションを置く前に従来の録音を止める。配送世代は変えない。 |
 | `Recognizing` | 取り込みのスレッドでの読み取りの失敗、またはエンジンの失敗 | `Failed` | 従来の録音が停止フラグを立て、`Failed`を1回だけ知らせる。 |
 | `Failed` | 専用のスレッドでの`recorder_failed` | `Off` | リビジョンがまだ失敗した従来の録音のものなら、スイッチをオフに書き、配送世代を取り消し、`/set/disable/transcription_*`とエラーを送る。 |
@@ -637,7 +637,7 @@ stateDiagram-v2
 | 番号 | コード | 進めるもの | 比べる場所 | 防ぐこと |
 |---|---|---|---|---|
 | 配送世代（入力元ごと） | `Transcription::epochs`、`revoke` | 利用者がスイッチをオフにしたとき、開始の失敗やメッセージの処理のエラー、VRChatがマイクを止めたとき、ミュートの同期を失ったとき、実行の終わり | 各出力の前の`publication_guard` | オフにした実行の遅れた結果が出力に届くこと |
-| 従来の録音のリビジョン（入力元ごと） | `Transcription::revisions` | 従来の録音の起動し直し、停止、メッセージの処理のエラーのたび | `on_recorder_event`、`recorder_failed` | 古い従来の録音の出来事や失敗が新しいものに効くこと |
+| 従来の録音のリビジョン（入力元ごと） | `Transcription::revisions` | 従来の録音の起動し直し、停止、メッセージの処理のエラーのたび。オンのスイッチをオフにするときは、入力元のロックを待つ前にも進める | `on_recorder_event`、`recorder_failed` | 古い従来の録音の出来事や失敗が新しいものに効くこと |
 | デバイスの世代（入力元ごと） | `AudioDevices` | スイッチの要求、デバイスの選択、デバイスがなくなったとき | デバイスの照合 | 待っていた照合が、新しい変更のあとで効くこと |
 | リアルタイムの世代（入力元ごと） | `realtime_asr::State::generation`、`advance` | 無効化とセッションの配置のたび。受信スレッドが要求に`_realtime_generation`として押す | 開始の各段階と、配送の`current`の確認 | 古いセッションの開始や結果が、停止のあとで効くこと |
 | サーバーの枠の世代 | `SpeechServers`（`native/speech-server/src/servers.rs`） | プロファイルのサーバーの開始、停止、終わり、閉じるたび | 世代を名指しする開始と停止 | 遅れた停止や終わりが、新しいサーバーに効くこと（[同梱サーバーのライフサイクル](reference/state-machines.md#同梱サーバーのライフサイクル)） |
@@ -679,7 +679,7 @@ stateDiagram-v2
 | RO-02 | ハンドラーが送る通知は、ハンドラーの答えより先に出る。どちらもハンドラーのスレッドから同じ出力に入るためである。ほかのスレッドからの通知と答えの間に順序はない。 | `Core::run`、`Output::answer` | コードの並びだけ | なし |
 | RO-03 | おしゃべりAIは、音声認識を止める前にマイクを取得する。認識の開始は、従来の録音やセッションを置く場所でチケットを読み直す。 | `microphone.rs`、`set_enable_transcription`、`start_realtime_session`、`talk_ai/audio.rs` | arbiterのエポックと、入力元のロックかリアルタイムの状態のロック | `microphone.rs`の単体試験。`native/core/tests/realtime_servers.rs`の`talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server`とそのあとの2つの試験 |
 | RO-04 | arbiterのロックは最後に取り、待ちの間は持たない。 | `microphone.rs` | コードの並びだけ（モジュールのコメントに書いてある） | なし |
-| RO-05 | 従来の録音のリビジョンは、古いものを止める前に進める。文字起こしの結果のガードは、リビジョンを確かめる前に作る（#278）。 | `reconfigure`、`on_recorder_event` | アトミックとコードの並び | 直接のものはない |
+| RO-05 | 従来の録音のリビジョンは、古いものを止める前に進める。文字起こしの結果のガードは、リビジョンを確かめる前に作る（#278）。 | `reconfigure`、`on_recorder_event` | アトミックとコードの並び | `a_transcript_handed_in_while_turning_off_waits_for_the_source_reaches_nothing`（`transcription.rs`の単体試験）。ほかの要求が入力元のロックを持つ間にスイッチをオフにする場合（RR-01）。ほかの部分を直接固定するものはない |
 | RO-06 | 停止は、エンジンへの要求を待つか、その要求が始まらないかのどちらかである。 | `recorder.rs`の`Asking` | `asking`のミューテックス | `turning_recognition_off_waits_for_the_engine_and_drops_what_it_answers`（`native/core/tests/transcription.rs`）、`stop_within_reports_in_flight_request_and_drops_late_result`（`native/transcription/tests/recorder.rs`） |
 | RO-07 | 従来の録音の失敗は専用のスレッドで処理するので、取り込みのスレッドは入力元のロックを取らない。そのロックを持つ停止は、`capture.stop()`の中で待つ。 | `on_recorder_event` | コードの並びだけ。コードに書いていない | なし |
 | RO-08 | VRChatがマイクを止めると、OSCのミュートのロックの下で、従来の録音を一時停止する前に配送世代を取り消す。各メッセージは`mic_held_back`を読み直す。 | `mic_mute_hooks`、`process_message_stamped` | ミュートのロック。コードに書いていない | `native/core/tests/recognition_revocation.rs`のミュートの試験（翻訳を待つ文について） |
@@ -707,7 +707,6 @@ stateDiagram-v2
 
 | ID | 割り込み | コード | 起きること | 確度 |
 |---|---|---|---|---|
-| RR-01 | 利用者が従来の録音のスイッチをオフにする。ハンドラーは配送世代を取り消してから、入力元のロックを待つ。このロックは、エンジンへの要求を待つ従来の録音の起動し直しが最大15秒、デバイスを開く処理が最大8秒持つことがある。その間に文字起こしの結果が来ると、そのガードは新しい配送世代を読み、リビジョンはまだ進んでいない。 | `set_disable_transcription`、`on_recorder_event` | スイッチをオフにする前に聞いた文が、すべての出力に届きうる。「オフにすると聞いたものを捨てる」に反する。おしゃべりAIの取得も同じ道を通る。 | 中 |
 | RR-02 | 従来の録音のエンジンへの要求の間に、VRChatがマイクを止めて戻す。結果のガードは、結果が来たとき、つまり戻したあとに作る。 | `mic_mute_hooks`、`on_recorder_event`、`recorder.rs`の`transcribe` | ミュートの前の発話が届く。ミュートの前に待ち行列にあった音声も、ミュートの間にクラウドのエンジンへ送る。RD-05を参照。 | 中 |
 | RR-03 | ミュートの同期を失う。中核はマイク入力をオフに書き、従来の録音を止めるスレッドを始める。そのスレッドが入力元のロックを取る前に、利用者がマイク入力をオンにする。 | `mic_mute_hooks`の`sync_lost`、`set_enable_transcription` | 従来の録音がまだ動いているので、開始は`true`で答える。そのあとスレッドがそれを止め、何も知らせない。スイッチはオンなのに、従来の録音はオフになる。 | 中 |
 | RR-04 | 開始が始まってから`Legacy`のロックを取るまでの間（たとえば`drain_realtime`の中）に、実行が終わる。`stop_transcription`は入力元のロックなしに`stop_legacy`を呼ぶ。 | `stop_transcription`、`set_enable_transcription` | 開始は停止のあとで取り込みを開き、プロセスが終わるまで動く。その出来事は捨てる。 | 中から低 |
@@ -733,6 +732,7 @@ stateDiagram-v2
 
 | 変更 | 日付 | 失敗したこと | 前提にしていた順序 | 直し |
 |---|---|---|---|---|
+| #2010（RR-01） | 2026-12-09 | 使っていて起きたのではなく、コードを読んで見つけた（単体試験で再現した）。利用者がスイッチをオフにしたあと、オフが入力元のロックを取るまでに従来の録音が渡した文字起こしの結果が、すべての出力に届いた | オフの取り消しが、そのあとに来るものを断ること。リビジョンはロックの下でしか進まなかった。そのロックは、リビジョンを進める前のほかの要求が持つことがある。たとえば、デバイスを探している間の、同じ入力元のリアルタイムの音声認識の開始 | スイッチのキーがオンなら、オフはリビジョンを進めてから配送世代を取り消す。どちらもロックを待つ前に行う。音量計だけの従来の録音はリビジョンを保ち、音量を送り続ける |
 | #2008（RR-10） | 2026-12-09 | 使っていて起きたのではなく、コードを読んで見つけた。あとで受け付けたメッセージにチャットボックスの順番を取られた従来の録音のマイクの行や入力したメッセージが、行に印もログにも何も残さずに飛ばされた | 順番を取られるほど待つのは、リアルタイムの確定結果だけであること。翻訳が遅ければ、どの入力でも、あとのメッセージが先に出る | 飛ばすことは変えない（RO-18）。利用者の自分の行は`superseded`を示し、`process.log`に文を含まない行を書く |
 | #2003（RR-05） | 2026-12-09 | 使っていて起きたのではなく、コードを読んで見つけた。リアルタイムの開始が持ち主を置いてからセッションを始めるまでの間の停止で持ち主が残り、アプリを起動し直すまで、その入力元のあとの開始はどれも`realtime_previous_owner_busy`で失敗した | 持ち主として置いたセッションと配送は必ず始まること | 配送は自分が始めたスレッドだけを待ち、停止のあとは始めない。こうして止められた開始は`realtime_stale_start`で答える |
 | #1987 | 2026-12-09 | `talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server`がWindowsのCIで`sending_audio`のfalseを読んだ | スイッチの409が来るころには立っていること | 試験がそれを待つようにした。中核は今も、立つ前に答えることがある（RR-16） |
