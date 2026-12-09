@@ -93,6 +93,17 @@ pub fn log_folder_of(typed: &str) -> Result<String, &'static str> {
     }
 }
 
+/// The folder the picker gave, as it is, or the code of why it names none.
+pub fn picked_log_folder(picked: &str) -> Result<String, &'static str> {
+    if picked.trim().is_empty() {
+        Err("log_directory_invalid")
+    } else if !is_absolute_path(picked) {
+        Err("log_directory_not_absolute")
+    } else {
+        Ok(picked.to_owned())
+    }
+}
+
 /// What became of a folder that was typed or chosen for the message logs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FolderCommit {
@@ -217,8 +228,10 @@ impl AdvancedPage {
                 if let Some(path) = paths.first().map(|path| path.to_string_lossy().into_owned()) {
                     self.texts.put(rows::LOG_FOLDER, &path);
                     // Checked as a typed folder is: one removed since it was chosen is not sent.
+                    // The picker's path is kept as it is, spaces at its ends too: only what is
+                    // typed is trimmed.
                     let in_use = self.folder_in_use.clone();
-                    self.commit_log_folder(&path, &in_use, Some(link));
+                    self.commit_log_folder_as(&path, &in_use, Some(link), false);
                 }
             }
             Some(DialogOutcome::Unavailable) => self.log_problem = Some(log_folder_words("folder_picker_unavailable")),
@@ -301,7 +314,14 @@ impl AdvancedPage {
     /// logs back into the default folder when it refuses one, so a folder that is not there is
     /// not sent at all.
     fn commit_log_folder(&mut self, typed: &str, in_use: &str, link: Option<&CoreLink>) -> FolderCommit {
-        let problem = match log_folder_of(typed) {
+        self.commit_log_folder_as(typed, in_use, link, true)
+    }
+
+    /// [`Self::commit_log_folder`], with the spaces at the ends of `typed` taken off only when
+    /// `trim`: a folder chosen in the picker is taken as the picker gave it.
+    fn commit_log_folder_as(&mut self, typed: &str, in_use: &str, link: Option<&CoreLink>, trim: bool) -> FolderCommit {
+        let checked = if trim { log_folder_of(typed) } else { picked_log_folder(typed) };
+        let problem = match checked {
             Err(code) => code,
             // The same folder with spaces around it: nothing changes, and the default stays
             // the default rather than becoming a folder of the user's.

@@ -1866,6 +1866,8 @@ impl App for SettingsApp {
         // So is what is typed on the advanced page, also when the app stays in the tray.
         self.save_llm_instructions_on_leaving();
         self.advanced.left(&self.config, self.core_link.as_deref());
+        // A volume check stops with the window: no device stays open for a meter nobody sees.
+        self.device.left(&self.config, self.core_link.as_deref());
         if self.close_hides_to_tray() {
             if self.platform.chrome.hide_window() {
                 return false;

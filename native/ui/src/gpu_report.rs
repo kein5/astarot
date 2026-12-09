@@ -416,6 +416,8 @@ impl GpuReport {
             && let Some(link) = link
         {
             (self.view.phase, self.view.error) = (Phase::Pending, None);
+            // What the check before found is not this one's: it is not shown or copied again.
+            (self.view.outcome, self.view.report, self.view.text, self.view.step) = (None, None, None, None);
             (self.copied, self.pasted, self.link_failed, self.stop_wanted) = (false, false, None, false);
             self.start.send(link, &endpoint::run("start_gpu_check"), None);
             ui.request_repaint();
