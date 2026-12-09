@@ -19,6 +19,7 @@ use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::ocr_page::OcrPage;
 use astarot_ui::transcription_page::TranscriptionPage;
 use astarot_ui::translation_page::{Server, TranslationPage};
+use astarot_ui::tts_page::TtsPage;
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
 use astarot_ui::core_link::{CoreLink, endpoint};
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
@@ -35,6 +36,10 @@ struct Host {
     theme: SegalTheme,
     vrchat: VrchatPage,
     captions: CaptionsPage,
+    /// Whether the desktop captions are on, where the PC can show them, and what their switch
+    /// was pressed for, in order: the realtime controller's part in the settings window.
+    desktop: Option<bool>,
+    desktop_toggles: Vec<bool>,
     updater_page: UpdaterPage,
     updater: Arc<dyn UpdateService>,
     urls: RecordingUrlOpener,
@@ -51,6 +56,7 @@ struct Host {
     ocr: OcrPage,
     translation: TranslationPage,
     transcription: TranscriptionPage,
+    tts: TtsPage,
 }
 
 /// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
@@ -143,6 +149,9 @@ impl App for Host {
                 if shown != PageId::Transcription {
                     self.transcription.left(config, Some(&link));
                 }
+                if shown != PageId::Tts {
+                    self.tts.left(config, Some(&link));
+                }
                 match shown {
                 PageId::Vrchat => {
                     self.vrchat.poll(&link, config, Instant::now());
@@ -171,7 +180,11 @@ impl App for Host {
                     self.vrchat.left(config, Some(&link));
                     let now = Instant::now();
                     self.captions.poll(&link, config, now);
-                    self.captions.show(ui, &theme, page, config, Some(&link), now);
+                    self.captions.show(ui, &theme, page, config, Some(&link), self.desktop, now);
+                    if let Some(on) = self.captions.take_desktop_toggle() {
+                        self.desktop_toggles.push(on);
+                        self.desktop = Some(on);
+                    }
                     self.appearance.poll(&link, true);
                     self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &self.caption_families);
                 }
@@ -194,6 +207,15 @@ impl App for Host {
                     self.translation.poll(&link, now);
                     self.translation.show_local(ui, &theme, page, config, Some(&link));
                     self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now);
+                }
+                PageId::Tts => {
+                    let now = Instant::now();
+                    self.tts.poll(&link, now);
+                    self.tts.show_main(ui, &theme, page, config, Some(&link));
+                    self.tts.show_engines(ui, &theme, page, config, Some(&link));
+                    if let Some(open) = self.tts.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now) {
+                        page_opened(open);
+                    }
                 }
                 PageId::Transcription => {
                     let now = Instant::now();
@@ -218,7 +240,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -503,6 +525,49 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
     stage.frames_until("the core saves both defaults", |stage| {
         stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small) && stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS) == default_look(Log::Large)
     });
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn the_desktop_captions_are_turned_on_through_the_switch_and_their_look_is_saved_whole() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let saved_before = run.link.backend().core().config().read(keys::OVERLAY_DESKTOP_SETTINGS);
+    assert_eq!(saved_before, serde_json::json!({ "position": "bottom", "font_size": 28, "display_duration": 6, "opacity": 0.6 }));
+    let mut stage = stage_on(&run, PageId::Vr);
+    // This PC can show them, and they are off.
+    stage.app.desktop = Some(false);
+    stage.frames(3);
+    assert_eq!(stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS), saved_before, "drawing writes nothing");
+
+    // The switch asks the realtime controller, which opens the window and saves the choice.
+    stage.tab_to(Role::Switch, "Show captions on the desktop");
+    stage.key(Key::Space);
+    stage.frames(2);
+    assert_eq!(stage.app.desktop_toggles, [true]);
+    assert_eq!(stage.node(Role::Switch, "Show captions on the desktop").toggled(), Some(Toggled::True));
+
+    // A step by the keyboard is saved at once, with the rest of the look as it was.
+    stage.click(Role::Button, "More settings");
+    stage.tab_to(Role::Slider, "Caption text size");
+    stage.key(Key::Right);
+    stage.frames_until("the core saves the size", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["font_size"] == serde_json::json!(30));
+    assert!(stage.says("30 px"));
+    stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Caption background darkness").is_disabled());
+    stage.tab_to(Role::Slider, "Caption background darkness");
+    stage.key(Key::Left);
+    stage.frames_until("the core saves the darkness", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["opacity"] == serde_json::json!(0.55));
+    stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Caption display duration").is_disabled());
+    stage.tab_to(Role::Slider, "Caption display duration");
+    stage.key(Key::Right);
+    stage.frames_until("the core saves the time", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["display_duration"] == serde_json::json!(7));
+    let saved = stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS);
+    assert_eq!(saved["position"], "bottom", "the other parts are as they were: {saved}");
+    // What the realtime controller draws follows the saved look.
+    let look = astarot_ui::realtime::DesktopCaptionLook::from_config(stage.app.config());
+    assert_eq!((look.top, look.font_size, look.display), (false, 30, std::time::Duration::from_secs(7)));
+    assert!((look.opacity - 0.55).abs() < 1e-6);
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -1693,6 +1758,8 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     stage.key(Key::Enter);
     stage.frames_until("the core saves the words", |stage| stage.app.config().transcription().mic_word_filter == ["spam", "ham"]);
     stage.frames_until("the field empties", |stage| stage.node(Role::TextInput, filter).value().unwrap_or_default().is_empty());
+    // The buttons take a press again once the core has answered the change before.
+    stage.frames_until("the word's button can be pressed", |stage| !stage.node(Role::Button, "Remove spam").is_disabled());
     stage.click(Role::Button, "Remove spam");
     stage.frames_until("the core removes the word", |stage| stage.app.config().transcription().mic_word_filter == ["ham"]);
 
@@ -1742,5 +1809,70 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     stage.frames_until("the core saves the engine", |stage| stage.app.config().transcription().engine.as_deref() == Some("Deepgram"));
     assert!(!stage.app.transcription.engine_not_chosen());
     assert!(!stage.says("Deepgram: Register its API key"), "a usable engine is not listed as one that needs something");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the TTS page
+
+#[test]
+fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Tts);
+    let voice = |stage: &Stage<Host>, field: &str| stage.app.config().get("VOICE_SETTINGS")[field].as_str().unwrap_or_default().to_owned();
+
+    // Shown, the page reaches no engine and downloads nothing.
+    let mode = "Chat voice";
+    stage.frames_until("what is read can be chosen", |stage| !stage.node(Role::ComboBox, mode).is_disabled());
+    assert!(stage.app.tts.engine_result().is_none(), "no engine was checked");
+    let jobs = run.read("model_download_state");
+    assert!(jobs["jobs"].as_object().is_none_or(serde_json::Map::is_empty), "no download was started: {jobs}");
+
+    // What is read: chosen with the keyboard. With no output device on the external route the
+    // core refuses it, and the refusal is said in its words.
+    assert!(stage.app.frame.open_setting("tts.mode"));
+    stage.frames_until("the keyboard is on what is read", |stage| stage.focused() == Some((Role::ComboBox, mode.to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("the core refuses what is read", |stage| stage.says("The speech settings could not be saved. Choose an output and the server to use."));
+    assert_eq!(voice(&stage, "mode"), "off", "nothing was saved");
+    assert_eq!(stage.node(Role::ComboBox, mode).value(), Some("Off / silent send"), "the saved choice again");
+
+    // A voice name is saved on Enter; an empty field is no reference recording.
+    let name = "Multilingual voice name";
+    assert!(stage.app.frame.open_setting("tts.multilingual_voice"));
+    stage.frames_until("the keyboard is on the voice", |stage| stage.focused() == Some((Role::TextInput, name.to_owned())));
+    clear_field(&mut stage, name);
+    stage.type_text("aiden");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the voice", |stage| voice(stage, "multilingual_voice") == "aiden");
+    stage.frames_until("the rows are free again", |stage| !stage.app.tts.is_saving());
+    assert!(stage.app.frame.open_setting("tts.multilingual_voice"));
+    stage.frames_until("the keyboard is on the voice again", |stage| stage.focused() == Some((Role::TextInput, name.to_owned())));
+    clear_field(&mut stage, name);
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves no reference recording", |stage| voice(stage, "multilingual_voice") == "none");
+    stage.frames_until("the rows are free again", |stage| !stage.app.tts.is_saving());
+
+    // Another engine: the voice of the one before is forgotten, and the chosen one is checked.
+    let engine = "Engine that reads Japanese";
+    assert!(stage.app.frame.open_setting("tts.engine"));
+    stage.frames_until("the keyboard is on the engine", |stage| stage.focused() == Some((Role::ComboBox, engine.to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("the core saves the engine", |stage| voice(stage, "japanese_engine") == "voicevox");
+    assert_eq!(voice(&stage, "engine_voice_id"), "");
+    stage.frames_until("the engine was checked", |stage| stage.app.tts.engine_result().is_some());
+    assert_eq!(stage.app.tts.engine_result().expect("an answer")["engine"], "voicevox");
+    stage.frames_until("the rows are free again", |stage| !stage.app.tts.is_saving());
+
+    // The monitor, under "More settings": on, then a step of its volume by the keyboard.
+    assert!(stage.app.frame.open_setting("tts.monitor"));
+    stage.frames_until("the keyboard is on the monitor", |stage| stage.focused() == Some((Role::ComboBox, "Hear it on my speakers".to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("the core saves the monitor", |stage| voice(stage, "monitor") == "on");
+    stage.frames_until("the rows are free again", |stage| !stage.app.tts.is_saving());
+    assert!(stage.app.frame.open_setting("tts.monitor_volume"));
+    stage.frames_until("the keyboard is on the volume", |stage| stage.focused() == Some((Role::Slider, "Monitor volume".to_owned())));
+    stage.key(Key::Left);
+    stage.frames_until("the core saves the volume", |stage| voice(stage, "monitor_volume") == "95");
     assert!(run.link.shutdown(TIMEOUT));
 }

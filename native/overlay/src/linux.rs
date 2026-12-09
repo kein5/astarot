@@ -28,7 +28,7 @@ use crate::wayland::{
     WAYLAND_LAYER_SHELL_PROTOCOL_MISSING, WaylandConnectError, WaylandOverlayBackend,
 };
 use crate::{
-    OverlayBackend, OverlayCapabilities, OverlayError, OverlayKind, OverlayWindowSpec,
+    OverlayBackend, OverlayCapabilities, OverlayError, OverlayKind, OverlayRect, OverlayWindowSpec,
     validate_spec_against_capabilities,
 };
 
@@ -322,6 +322,7 @@ impl X11OverlayBackend {
 
         // Pass `opacity = 1.0` to the software renderer so `spec.opacity` is applied exactly once
         // by `_NET_WM_WINDOW_OPACITY` instead of being double-attenuated.
+        self.renderer.set_style(spec.caption_style.clone().unwrap_or_default());
         let surface = self.renderer.render_caption(
             caption_text,
             spec.bounds.width.max(1),
@@ -556,9 +557,39 @@ impl Drop for X11OverlayBackend {
     }
 }
 
+/// The work area of `_NET_WORKAREA` on `root` for the desktop shown now
+/// (`_NET_CURRENT_DESKTOP`, the first where it is not set), when the window manager sets one.
+fn announced_work_area<C: RequestConnection>(conn: &C, root: Window) -> Option<OverlayRect> {
+    let atom_of = |name: &[u8]| -> Option<xproto::Atom> {
+        let atom = conn.intern_atom(true, name).ok()?.reply().ok()?.atom;
+        (atom != x11rb::NONE).then_some(atom)
+    };
+    let areas = atom_of(b"_NET_WORKAREA")?;
+    let current = atom_of(b"_NET_CURRENT_DESKTOP")
+        .and_then(|atom| conn.get_property(false, root, atom, AtomEnum::CARDINAL, 0, 1).ok()?.reply().ok()?.value32()?.next())
+        .unwrap_or(0);
+    // Four values a desktop, the offset in 32-bit units.
+    let reply = conn.get_property(false, root, areas, AtomEnum::CARDINAL, current.saturating_mul(4), 4).ok()?.reply().ok()?;
+    let mut values = reply.value32()?;
+    let (x, y, width, height) = (values.next()?, values.next()?, values.next()?, values.next()?);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some(OverlayRect { x: i32::try_from(x).ok()?, y: i32::try_from(y).ok()?, width, height })
+}
+
 impl OverlayBackend for X11OverlayBackend {
     fn capabilities(&self) -> OverlayCapabilities {
         self.capabilities
+    }
+
+    /// The work area the window manager announces (`_NET_WORKAREA`): the screen without its
+    /// panels. Where it announces none, the whole screen. With more than one monitor it spans
+    /// them all: X11 says which monitor is which only through RandR, which this does not ask.
+    fn work_area(&self) -> Option<OverlayRect> {
+        let screen = &self.conn.setup().roots[self.screen_num];
+        let whole = OverlayRect { x: 0, y: 0, width: u32::from(screen.width_in_pixels), height: u32::from(screen.height_in_pixels) };
+        Some(announced_work_area(&self.conn, screen.root).unwrap_or(whole))
     }
 
     fn open(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {

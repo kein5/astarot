@@ -4369,6 +4369,22 @@ cpui:
             local_desc: "音声はお使いのPCの外に出ません。下の一覧からモデルを取得します。"
             # A record timeout longer than the phrase timeout is refused, so it is not sent.
             record_after_phrase: "1回の録音の長さの上限は、発話を区切るまでの待ち時間より長くできません。先に上限を短くするか、待ち時間を長くしてください。"
+        tts:
+            # The state of a bundled speech.cpp server, after the server's name.
+            server_state: "{{server}}：{{state}}"
+            # An installed engine is checked only when the user asks: opening the page reaches no
+            # engine.
+            check_on_request: "「再確認」を押すと、エンジンにつながるか確かめて、声の一覧を読みます。"
+            # A voice of an installed engine in the list: its speaker and its style.
+            engine_voice: "{{speaker}}（{{style}}）"
+            # A voice name the core would refuse is not sent.
+            voice_invalid: "声の名前は、改行のない128文字までです。"
+        # The desktop captions' rows on the "Captions and VR" page. The CPUI caption window shows
+        # the latest words of the microphone; it does not move with Ctrl or show the message log.
+        desktop_captions:
+            switch_desc: "マイクで聞き取った言葉と翻訳を、ほかのウィンドウの上に字幕で出します。ヘッドセットなしで遊ぶVRChatの上にも出ます。字幕をクリックすると、下のウィンドウに届きます。"
+            position_desc: "メインの画面のどちらの端に字幕を出すかを選びます。"
+            display_desc: "字幕は、最後に変わってからこの時間がたつと消えます。"
         display:
             title: "表示"
             font_description: "画面の文字に使うフォント"

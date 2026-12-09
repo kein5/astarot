@@ -112,6 +112,23 @@ pub fn compute_layer_placement(spec: &OverlayWindowSpec) -> LayerPlacement {
     } else {
         Layer::Top
     };
+    // A window kept off the bottom edge: the compositor knows the output's size, this side
+    // does not, and a top margin taken from an assumed size could put it below a smaller output.
+    // Anchored to the bottom edge alone, it is centred across the output.
+    if let Some(margin) = spec.bottom_margin {
+        return LayerPlacement {
+            layer,
+            anchor: Anchor::BOTTOM,
+            margin_top: 0,
+            margin_right: 0,
+            margin_bottom: margin.max(0),
+            margin_left: 0,
+            width: spec.bounds.width.max(1),
+            height: spec.bounds.height.max(1),
+            exclusive_zone: -1,
+            keyboard_interactivity: KeyboardInteractivity::None,
+        };
+    }
     LayerPlacement {
         layer,
         anchor: Anchor::TOP | Anchor::LEFT,
@@ -264,6 +281,7 @@ impl WaylandWorkerState {
 
         let width = entry.width.max(1);
         let height = entry.height.max(1);
+        self.renderer.set_style(entry.spec.caption_style.clone().unwrap_or_default());
         let rendered = match entry.spec.caption_text.as_deref() {
             Some(text) => self.renderer.render_caption(
                 text,
@@ -951,6 +969,17 @@ mod tests {
         assert_eq!(placed2.layer, Layer::Top);
         assert_eq!(placed2.width, 1);
         assert_eq!(placed2.height, 1);
+    }
+
+    #[test]
+    fn a_window_kept_off_the_bottom_edge_is_anchored_to_it() {
+        let mut caption = OverlayWindowSpec::caption_default(OverlayRect { x: 192, y: 917, width: 1536, height: 130 });
+        caption.bottom_margin = Some(32);
+        let placed = compute_layer_placement(&caption);
+        // The bottom edge alone: centred across whatever size the output has.
+        assert_eq!(placed.anchor, Anchor::BOTTOM);
+        assert_eq!((placed.margin_top, placed.margin_bottom, placed.margin_left), (0, 32, 0));
+        assert_eq!((placed.width, placed.height), (1536, 130));
     }
 
     #[test]

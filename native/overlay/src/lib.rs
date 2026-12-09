@@ -75,6 +75,13 @@ pub struct OverlayWindowSpec {
     /// Optional path to a bundled or user-selected TrueType/OpenType font file for caption glyph
     /// rendering (falls back to bundled discovery and OS Japanese fonts when `None`).
     pub font_path: Option<PathBuf>,
+    /// The look of the caption: its size, plate and text. The renderer's default when None.
+    pub caption_style: Option<caption::CaptionStyle>,
+    /// For a backend that cannot tell the size of the screen it shows on
+    /// ([`OverlayBackend::work_area`] is None): a window kept this far above the screen's bottom
+    /// edge, centred across it, instead of at [`Self::bounds`]' place. None for a window placed
+    /// by its bounds.
+    pub bottom_margin: Option<i32>,
 }
 
 impl OverlayWindowSpec {
@@ -92,6 +99,8 @@ impl OverlayWindowSpec {
             opacity: 1.0,
             caption_text: None,
             font_path: None,
+            caption_style: None,
+            bottom_margin: None,
         }
     }
 
@@ -109,6 +118,8 @@ impl OverlayWindowSpec {
             opacity: 1.0,
             caption_text: None,
             font_path: None,
+            caption_style: None,
+            bottom_margin: None,
         }
     }
 
@@ -126,6 +137,8 @@ impl OverlayWindowSpec {
             opacity: 1.0,
             caption_text: None,
             font_path: None,
+            caption_style: None,
+            bottom_margin: None,
         }
     }
 
@@ -213,6 +226,12 @@ pub trait OverlayBackend: Send {
     fn supports_caption_glyph_rendering(&self) -> bool {
         false
     }
+
+    /// The part of the screen a window may take without covering the taskbar or the panels,
+    /// in the same pixels as [`OverlayWindowSpec::bounds`]; None where it cannot be told.
+    fn work_area(&self) -> Option<OverlayRect> {
+        None
+    }
 }
 
 impl OverlayBackend for Box<dyn OverlayBackend> {
@@ -242,6 +261,10 @@ impl OverlayBackend for Box<dyn OverlayBackend> {
 
     fn supports_caption_glyph_rendering(&self) -> bool {
         (**self).supports_caption_glyph_rendering()
+    }
+
+    fn work_area(&self) -> Option<OverlayRect> {
+        (**self).work_area()
     }
 }
 
@@ -401,6 +424,11 @@ impl<B: OverlayBackend> OverlayManager<B> {
 
     pub fn is_open(&self, kind: OverlayKind) -> bool {
         self.backend.is_open(kind)
+    }
+
+    /// The part of the screen a window may take ([`OverlayBackend::work_area`]).
+    pub fn work_area(&self) -> Option<OverlayRect> {
+        self.backend.work_area()
     }
 }
 

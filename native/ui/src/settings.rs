@@ -52,12 +52,13 @@ use crate::device_page::DevicePage;
 use crate::hotkeys_page::HotkeysPage;
 use crate::ocr_page::OcrPage;
 use crate::transcription_page::TranscriptionPage;
+use crate::tts_page::TtsPage;
 use crate::translation_page::TranslationPage;
 use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
 use crate::runtime_setup::RuntimeSetup;
-use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
+use crate::realtime::{DesktopCaptionLook, RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
@@ -295,6 +296,7 @@ pub struct SettingsApp {
     ocr: OcrPage,
     translation_page: TranslationPage,
     transcription_page: TranscriptionPage,
+    tts_page: TtsPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -527,7 +529,12 @@ impl SettingsApp {
                 frame.set_absent_sections(&[sections::VOICE_ROUTE, sections::VIRTUAL_MIC]);
                 frame
             },
-            virtual_mic: VirtualMic::new(),
+            virtual_mic: {
+                // The text to speech page chooses the output device: the guide leads there.
+                let mut virtual_mic = VirtualMic::new();
+                virtual_mic.offer_output_setting(true);
+                virtual_mic
+            },
             telemetry: Telemetry::new(),
             downloads: ModelDownloads::new(),
             runtimes: RuntimeSetup::new(),
@@ -543,6 +550,7 @@ impl SettingsApp {
                 let mut vrchat = VrchatPage::new();
                 vrchat.offer_way_to(PageId::AdvancedSettings, true);
                 vrchat.offer_way_to(PageId::Ocr, true);
+                vrchat.offer_way_to(PageId::Tts, true);
                 vrchat
             },
             captions: CaptionsPage::new(),
@@ -554,6 +562,7 @@ impl SettingsApp {
             ocr: OcrPage::new(),
             translation_page: TranslationPage::new(),
             transcription_page: TranscriptionPage::new(),
+            tts_page: TtsPage::new(),
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme,
@@ -1438,6 +1447,10 @@ impl App for SettingsApp {
         if let Some(ref snap) = realtime_snap {
             self.sync_realtime_fields(snap);
         }
+        // The desktop captions follow their settings, also while the settings page is not shown.
+        if let Some(realtime) = &self.realtime {
+            realtime.set_desktop_caption_look(DesktopCaptionLook::from_config(&self.config));
+        }
         let mut realtime_actions = RealtimeActions::default();
 
         let theme = self.theme;
@@ -1512,6 +1525,10 @@ impl App for SettingsApp {
         }
         if !self.virtual_mic.is_supported() {
             absent_sections.push(sections::VIRTUAL_MIC);
+        }
+        // The desktop captions' rows are drawn only where this PC can show them.
+        if !realtime_snap.as_ref().is_some_and(|snap| snap.caption_overlay_available) {
+            absent_sections.extend([sections::VR_DESKTOP, sections::VR_DESKTOP_LOOK]);
         }
         // "Start with SteamVR" exists only where SteamVR can start the app: asked once, on any
         // page, so that the search leads to the row only where it is drawn.
@@ -1942,6 +1959,7 @@ impl App for SettingsApp {
         self.ocr.left(&self.config, self.core_link.as_deref());
         self.translation_page.left(&self.config, self.core_link.as_deref());
         self.transcription_page.left(&self.config, self.core_link.as_deref());
+        self.tts_page.left(&self.config, self.core_link.as_deref());
         // A volume check stops with the window: no device stays open for a meter nobody sees.
         // What is typed on the Device and Appearance pages is sent as on leaving them.
         self.device.left(&self.config, self.core_link.as_deref());
@@ -3111,7 +3129,21 @@ impl SettingsApp {
             {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
-            self.captions.show(ui, theme, page, &self.config, link.as_deref(), now);
+            // The desktop captions, where this PC can show them: their switch goes through the
+            // realtime controller, as the voice route's does.
+            let desktop = self
+                .realtime
+                .as_ref()
+                .map(|realtime| realtime.snapshot())
+                .filter(|snap| snap.caption_overlay_available)
+                .map(|snap| snap.caption_overlay_enabled);
+            self.captions.show(ui, theme, page, &self.config, link.as_deref(), desktop, now);
+            if let Some(on) = self.captions.take_desktop_toggle()
+                && let Some(realtime) = &self.realtime
+            {
+                realtime.set_caption_overlay_enabled(on);
+                self.realtime_caption_overlay = on;
+            }
             // The font of the headset's captions, among the fonts the app offers.
             if let Some(link) = &link {
                 self.appearance.poll(link, true);
@@ -3126,23 +3158,41 @@ impl SettingsApp {
             self.captions.left();
         }
 
-        // The virtual microphone, on the text to speech page: its row is shown only where a
-        // virtual cable is needed (Windows). The row reads the cables; nothing plays before the
-        // guide's own button is pressed.
-        if page.id() == PageId::Tts
-            && let Some(link) = self.core_link.clone()
-        {
-            if let Some(wait) = self.virtual_mic.poll(&link, Instant::now()) {
+        // The text to speech page: what is read aloud and where it plays, then the virtual
+        // microphone's row, the engines, the models and the monitor. Showing it plays nothing and
+        // changes no route; an installed engine is reached only when the user asks.
+        if page.id() == PageId::Tts {
+            let link = self.core_link.clone();
+            let now = Instant::now();
+            if let Some(link) = &link
+                && let Some(wait) = self.tts_page.poll(link, now)
+            {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
-            if self.virtual_mic.is_supported() {
-                page.section(ui, sections::VIRTUAL_MIC, |ui, _| {
-                    setting_group(ui, theme, &tr!(virtual_mic_text::LABEL).to_string(), |ui| {
-                        let label: &str = &tr!(virtual_mic_text::LABEL).to_string();
-                        setting_row_with_focus(ui, theme, label, None, |ui| self.virtual_mic.show_entry(ui, theme));
+            self.tts_page.show_main(ui, theme, page, &self.config, link.as_deref());
+            // The virtual microphone: its row is shown only where a virtual cable is needed
+            // (Windows). The row reads the cables; nothing plays before the guide's own button is
+            // pressed.
+            if let Some(link) = &link {
+                if let Some(wait) = self.virtual_mic.poll(link, now) {
+                    ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+                }
+                if self.virtual_mic.is_supported() {
+                    page.section(ui, sections::VIRTUAL_MIC, |ui, _| {
+                        setting_group(ui, theme, &tr!(virtual_mic_text::LABEL).to_string(), |ui| {
+                            let label: &str = &tr!(virtual_mic_text::LABEL).to_string();
+                            setting_row_with_focus(ui, theme, label, None, |ui| self.virtual_mic.show_entry(ui, theme));
+                        });
                     });
-                });
+                }
             }
+            self.tts_page.show_engines(ui, theme, page, &self.config, link.as_deref());
+            if let Some(open) = self.tts_page.show_rest(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), now) {
+                self.page_to_open = Some(open);
+            }
+        } else {
+            // Another page is shown: a voice name or an address that was typed is saved.
+            self.tts_page.left(&self.config, self.core_link.as_deref());
         }
 
         // The advanced page starts with the message logs and where the settings are kept.

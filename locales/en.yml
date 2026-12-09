@@ -4382,6 +4382,22 @@ cpui:
             local_desc: "Audio stays on your PC. Download a model from the list below."
             # A record timeout longer than the phrase timeout is refused, so it is not sent.
             record_after_phrase: "The record timeout cannot be longer than the phrase timeout. Shorten the record timeout, or lengthen the phrase timeout first."
+        tts:
+            # The state of a bundled speech.cpp server, after the server's name.
+            server_state: "{{server}}: {{state}}"
+            # An installed engine is checked only when the user asks: opening the page reaches no
+            # engine.
+            check_on_request: "Press \"Check again\" to check the engine and list its voices."
+            # A voice of an installed engine in the list: its speaker and its style.
+            engine_voice: "{{speaker}} ({{style}})"
+            # A voice name the core would refuse is not sent.
+            voice_invalid: "A voice name is one line of up to 128 characters."
+        # The desktop captions' rows on the "Captions and VR" page. The CPUI caption window shows
+        # the latest words of the microphone; it does not move with Ctrl or show the message log.
+        desktop_captions:
+            switch_desc: "Shows what the microphone heard, with its translation, as a caption above other windows. It also shows over VRChat played without a headset. Clicks go through the caption to the window under it."
+            position_desc: "The edge of the main screen where the caption appears."
+            display_desc: "A caption goes away this long after it last changed."
         display:
             title: "Display"
             font_description: "Font for the text on the screen"
