@@ -1120,13 +1120,16 @@ mod tests {
         // Nor is an answer to an id its caller chose, or a line of a level meter.
         hear(47, line(200, "/run/stop_voice", json!({}), Some("stop-1".into())));
         hear(48, line(200, "/run/check_mic_volume", json!(0.5), None));
+        // The level of the virtual microphone's test is kept: its lines are few, the test is
+        // short, and the guide reads them while it runs.
+        hear(49, line(200, "/run/virtual_mic_level", json!({ "playback": "CABLE Input", "level": 0.4 }), None));
         let state = shared.lock();
         let kept: Vec<(u64, &str, u16)> = state.pushes.iter().map(|push| (push.seq, push.endpoint.as_str(), push.status)).collect();
-        assert_eq!(kept, [(1, "/run/initialization_progress", 200), (2, "/set/enable/transcription_send", 400)]);
+        assert_eq!(kept, [(1, "/run/initialization_progress", 200), (2, "/set/enable/transcription_send", 400), (3, "/run/virtual_mic_level", 200)]);
         assert_eq!(state.pushes[0].result, json!(2));
         assert_eq!(state.pushes[1].result["error_code"], "DEVICE_NO_MIC");
         drop(state);
-        assert_eq!(wakes.load(Ordering::SeqCst), 2, "each line kept wakes the screens, and no other does");
+        assert_eq!(wakes.load(Ordering::SeqCst), 3, "each line kept wakes the screens, and no other does");
     }
 
     #[test]
