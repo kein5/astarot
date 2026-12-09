@@ -91,8 +91,8 @@ pub struct Hold {
     /// The owner's delivery epoch of the source (#1999, RR-02). What is heard belongs to the epoch
     /// it was heard in: once the epoch moves, it is not asked about, and the transcript of a
     /// request that began before carries the older epoch. An owner that pauses and revokes at once
-    /// sets `paused` first, so that the listener, which reads the epoch before `paused`, never
-    /// hears in the new epoch what the pause holds back.
+    /// sets `paused` first, so that audio marked with the new epoch, which is read before `paused`
+    /// as it comes and again by the listener, is never heard while the pause holds it back.
     pub epoch: Arc<AtomicU64>,
 }
 
@@ -178,6 +178,14 @@ impl Shared {
         self.hold.epoch.load(Ordering::SeqCst)
     }
 
+    /// Marks audio as it comes with the epoch, then the pause: in the order the listener reads
+    /// them, so audio marked with a new epoch is marked paused too when the owner paused first.
+    fn chunk(&self, samples: &[i16], rate: u32, channels: u16) -> Chunk {
+        let heard_in = self.epoch();
+        let paused = self.hold.paused.load(Ordering::SeqCst);
+        Chunk { samples: samples.to_vec(), rate, channels, heard_in, paused }
+    }
+
     fn heard(&self, level: u32) {
         let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
@@ -261,7 +269,16 @@ pub struct Recorder {
     pub device: Device,
 }
 
-type Chunk = (Vec<i16>, u32, u16);
+/// A piece of audio as the capture handed it over, with the delivery epoch it came in and
+/// whether the hold paused it then (RR-02). It can wait in the channel while the listener is
+/// busy, so a mute that came and went meanwhile still holds it back.
+struct Chunk {
+    samples: Vec<i16>,
+    rate: u32,
+    channels: u16,
+    heard_in: u64,
+    paused: bool,
+}
 
 impl Recorder {
     /// Opens the first of `candidates` that opens (the chosen device, then the default, then
@@ -293,7 +310,7 @@ impl Recorder {
                 if !feeding.running() {
                     return false;
                 }
-                match sender.try_send((samples.to_vec(), rate, channels)) {
+                match sender.try_send(feeding.chunk(samples, rate, channels)) {
                     Ok(()) | Err(TrySendError::Full(_)) => true,
                     Err(TrySendError::Disconnected(_)) => false,
                 }
@@ -427,7 +444,7 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
     // The delivery epoch of what the segmenter holds and the queue keeps.
     let mut heard_in = shared.clips.lock().unwrap_or_else(|e| e.into_inner()).epoch;
     while shared.running() {
-        let (samples, rate, channels) = match receiver.recv_timeout(Duration::from_millis(100)) {
+        let Chunk { samples, rate, channels, heard_in: came_in, paused: came_paused } = match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(chunk) => chunk,
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
@@ -447,7 +464,9 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
             queue.reset = true;
             queue.epoch = epoch;
         }
-        if shared.hold.paused.load(Ordering::SeqCst) {
+        // Held back when it came or now, or heard before the last revocation: audio that waited
+        // in the channel through a mute is not heard after it either (RR-02).
+        if came_paused || came_in != epoch || shared.hold.paused.load(Ordering::SeqCst) {
             if let Some((listener, _, _)) = listener.as_mut() {
                 listener.reset();
             }
@@ -643,7 +662,7 @@ fn noted(diagnostics: &Diagnostics, source: Source, vad: bool, notes: Vec<Note>)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vad::Cut;
+    use crate::vad::{Cut, Segments, VadEngine};
 
     #[test]
     fn no_request_starts_once_delivery_was_revoked_since_the_audio_was_heard() {
@@ -658,6 +677,59 @@ mod tests {
 
         shared.stop.store(true, Ordering::SeqCst);
         assert!(Asking::begin(&shared, heard_in + 1).is_none(), "asked while stopping");
+    }
+
+    /// A VAD that cuts nothing and keeps the first sample of each piece of audio it is fed.
+    struct Fed(Arc<Mutex<Vec<i16>>>);
+
+    impl Segmenter for Fed {
+        fn feed(&mut self, samples: &[i16]) -> Segments {
+            self.0.lock().unwrap().push(samples[0]);
+            Segments::default()
+        }
+
+        fn reset(&mut self) {}
+    }
+
+    impl VadEngine for Fed {
+        fn segmenter(&self, _: u32, _: usize, _: f64, _: Box<dyn Segmenter>) -> Box<dyn Segmenter> {
+            Box::new(Fed(Arc::clone(&self.0)))
+        }
+    }
+
+    fn settings(vad: Option<Vad>) -> Settings {
+        Settings {
+            threshold: 300.0,
+            automatic_threshold: false,
+            record_timeout: 0.25,
+            phrase_timeout: 0.25,
+            max_phrases: 3,
+            vad,
+            diagnostics: None,
+        }
+    }
+
+    /// The listener is busy while the capture hands audio over, and a mute comes and goes before
+    /// it reads that audio.
+    #[test]
+    fn audio_that_waited_for_the_listener_through_a_mute_is_not_heard() {
+        let hold = Hold::default();
+        let shared = Arc::new(Shared::new(Source::Mic, None, hold.clone(), Arc::new(|_| {})));
+        let fed = Arc::new(Mutex::new(Vec::new()));
+        let (sender, receiver) = sync_channel(8);
+        let piece = |first: i16| shared.chunk(&[first; 160], 16000, 1);
+        sender.send(piece(1)).unwrap();
+        // VRChat holds the microphone back, as the owner does: the pause, then the revocation.
+        hold.paused.store(true, Ordering::SeqCst);
+        hold.epoch.fetch_add(1, Ordering::SeqCst);
+        sender.send(piece(2)).unwrap();
+        hold.paused.store(false, Ordering::SeqCst);
+        sender.send(piece(3)).unwrap();
+        drop(sender);
+        listen(Arc::clone(&shared), receiver, settings(Some(Vad(Arc::new(Fed(Arc::clone(&fed)))))), false, true);
+
+        assert_eq!(*fed.lock().unwrap(), [3], "audio from before the mute or from during it was heard");
+        assert_eq!(shared.recent.lock().unwrap().len(), 3, "the meter did not hear all of it");
     }
 
     fn until(what: &str, condition: impl Fn() -> bool) {
@@ -694,15 +766,7 @@ mod tests {
                 Ok(Some(crate::Transcript { text: samples.len().to_string(), language: None, asr_ms: 1 }))
             })
         };
-        let settings = Settings {
-            threshold: 300.0,
-            automatic_threshold: false,
-            record_timeout: 0.25,
-            phrase_timeout: 0.25,
-            max_phrases: 3,
-            vad: None,
-            diagnostics: None,
-        };
+        let settings = settings(None);
         // 16 kHz mono. The first two clips make one phrase. The third starts after the phrase
         // timeout, so the first two are asked about, the third starts a phrase that waits, and
         // the fourth waits in the queue.
