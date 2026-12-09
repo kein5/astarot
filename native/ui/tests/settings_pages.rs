@@ -640,6 +640,12 @@ fn a_fetch_that_fails_or_is_stopped_says_so_and_offers_the_version_again() {
     stage.click(Role::Button, "Check for updates");
     stage.until_idle();
     assert!(stage.says("You have the latest version."));
+    // That nothing is newer is the stable channel's: another channel chosen has not been asked.
+    stage.app.config.write(keys::SELECTED_RELEASE_CHANNEL, "beta".to_owned()).expect("saved");
+    stage.until_idle();
+    assert!(!stage.says("You have the latest version."));
+    assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Idle);
+    stage.app.config.write(keys::SELECTED_RELEASE_CHANNEL, "stable".to_owned()).expect("saved");
     stage.app.updater = Arc::new(FakeUpdater { check: UpdateCheckResult::Unavailable { reason: "update_check_network".into() }, ..FakeUpdater::installer() });
     stage.click(Role::Button, "Check for updates");
     stage.until_idle();

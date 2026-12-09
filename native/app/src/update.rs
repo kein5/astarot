@@ -556,18 +556,7 @@ impl AppUpdater {
     /// name of why nothing could be found out. `channel` is "stable" or "beta"; anything else
     /// means the running build's channel.
     fn offer(&self, channel: Option<&str>) -> Result<Option<Offer>, &'static str> {
-        if let Some(reason) = self.install.no_check_reason() {
-            return Err(reason);
-        }
-        let target = self.install.target().ok_or("unsupported_install")?;
-        let current = semver::Version::parse(&self.version).map_err(|_| "unreadable_version")?;
-        let channel = update_channel(channel, &current);
-        // The beta channel falls back to the stable address when its own cannot be read, as the
-        // Tauri shell does: a beta tester still learns of the next stable release.
-        let manifest = (self.fetch)(manifest_url(channel)).or_else(|error| {
-            if channel == "beta" { (self.fetch)(STABLE_MANIFEST) } else { Err(error) }
-        });
-        manifest.and_then(|manifest| newer_offer(&manifest, target, &current)).map_err(CheckError::code)
+        find_offer(&self.fetch, &self.install, &self.version, channel)
     }
 
     /// Looks for a version newer than the running one on `channel` ("stable" or "beta"; anything
@@ -593,7 +582,28 @@ impl AppUpdater {
         let Some(folder) = &self.folder else {
             return failed("update_unsupported");
         };
-        let offer = match self.offer(channel) {
+        // The manifest is read again on a thread of its own, so that a stop is not kept waiting
+        // for the network (the stable address too, when the beta one cannot be read). A read that
+        // is given up ends at its own timeout, and what it found is dropped.
+        let (send, found) = std::sync::mpsc::channel();
+        let (manifests, install, version, named) = (Arc::clone(&self.fetch), self.install.clone(), self.version.clone(), channel.map(str::to_owned));
+        let started = std::thread::Builder::new().name("astarot-update-manifest".to_owned()).spawn(move || {
+            let _ = send.send(find_offer(&manifests, &install, &version, named.as_deref()));
+        });
+        if started.is_err() {
+            return failed("update_check_failed");
+        }
+        let offer = loop {
+            if cancel.load(Ordering::SeqCst) {
+                return UpdateFetchResult::Cancelled;
+            }
+            match found.recv_timeout(STOP_LOOK) {
+                Ok(found) => break found,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return failed("update_check_failed"),
+            }
+        };
+        let offer = match offer {
             Ok(Some(offer)) => offer,
             Ok(None) => return UpdateFetchResult::UpToDate,
             Err(reason) => return failed(reason),
@@ -604,6 +614,22 @@ impl AppUpdater {
             Err(error) => failed(error.code()),
         }
     }
+}
+
+/// What the channel's manifest offers that is newer than `version`, or the fixed name of why
+/// nothing could be found out. `channel` is "stable" or "beta"; anything else means the running
+/// build's channel.
+fn find_offer(fetch: &FetchManifest, install: &InstallKind, version: &str, channel: Option<&str>) -> Result<Option<Offer>, &'static str> {
+    if let Some(reason) = install.no_check_reason() {
+        return Err(reason);
+    }
+    let target = install.target().ok_or("unsupported_install")?;
+    let current = semver::Version::parse(version).map_err(|_| "unreadable_version")?;
+    let channel = update_channel(channel, &current);
+    // The beta channel falls back to the stable address when its own cannot be read, as the
+    // Tauri shell does: a beta tester still learns of the next stable release.
+    let manifest = fetch(manifest_url(channel)).or_else(|error| if channel == "beta" { fetch(STABLE_MANIFEST) } else { Err(error) });
+    manifest.and_then(|manifest| newer_offer(&manifest, target, &current)).map_err(CheckError::code)
 }
 
 fn channel_name(channel: UpdateChannel) -> &'static str {
@@ -1101,6 +1127,35 @@ mod tests {
         assert_eq!(*asked.lock().unwrap(), 2);
         assert_eq!(files_in(folder.path()), ["ASTAROT_setup.exe"]);
         assert_eq!(std::fs::read(folder.path().join("ASTAROT_setup.exe")).unwrap(), signed.payload);
+    }
+
+    #[test]
+    fn a_stop_while_the_manifest_is_read_again_is_told_as_a_stop() {
+        let folder = tempfile::tempdir().unwrap();
+        let (asked, is_asked) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
+        // A manifest that does not come until it is let go.
+        let fetch: FetchManifest = Arc::new(move |_| {
+            let _ = asked.send(());
+            let _ = wait.lock().unwrap().recv();
+            Err(CheckError::Network)
+        });
+        let installer = if cfg!(windows) { InstallKind::WindowsInstaller } else { InstallKind::AppImage };
+        let updater = AppUpdater::new("0.8.0", installer, fetch).with_folder(folder.path().join("updates"));
+        let stop = AtomicBool::new(false);
+
+        let outcome = std::thread::scope(|scope| {
+            let fetching = scope.spawn(|| updater.fetch(Some("stable"), &quiet, &stop));
+            is_asked.recv_timeout(Duration::from_secs(10)).expect("the manifest is asked for");
+            stop.store(true, Ordering::SeqCst);
+            let outcome = fetching.join().unwrap();
+            go.send(()).unwrap();
+            outcome
+        });
+
+        // Told at once, as a stop: not as a check that failed once the network gave up.
+        assert_eq!(outcome, UpdateFetchResult::Cancelled);
     }
 
     /// A manifest that offers the fixture's file as version 9.9.9.

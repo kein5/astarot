@@ -535,7 +535,7 @@ fn what_the_check_at_start_found_is_taken_for_its_channel_and_not_over_the_pages
     let fails: Arc<dyn UpdateService> = Arc::new(Answers(UpdateCheckResult::Unavailable { reason: "update_check_network".into() }));
     assert!(page.check(&fails, UpdateChannel::Stable, true));
     until_free(&mut page, &run.link, config);
-    page.poll(Some(&run.link), config);
+    // In the look the check ended in: nothing draws again for it afterwards.
     assert_eq!(*page.status(), UpdateStatus::Available);
     assert_eq!(page.offered().expect("the offer of the check at start").version, "9.9.9");
 
@@ -548,6 +548,90 @@ fn what_the_check_at_start_found_is_taken_for_its_channel_and_not_over_the_pages
     assert_eq!(*page.status(), UpdateStatus::UpToDate);
     assert!(page.offered().is_none());
     assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// The app's updater as the core asks it: version 9.9.9 is out on the channel that is asked.
+struct NewerIsOutAsAsked;
+
+impl astarot_core::controller::updates::SoftwareUpdates for NewerIsOutAsAsked {
+    fn check(&self, channel: &str) -> serde_json::Value {
+        serde_json::json!({ "is_update_available": true, "new_version": "9.9.9", "channel": channel })
+    }
+    fn releases(&self, _channel: &str) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+    fn install(&self, _target_version: Option<&str>, _channel: &str) -> astarot_core::controller::updates::UpdateOutcome {
+        astarot_core::controller::updates::UpdateOutcome::DownloadFailed
+    }
+}
+
+/// A copy that fetches its updates: 9.9.9 is out, and its fetch ends, verified, once it is let go.
+struct FetchesWhenLetGo(std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>);
+
+impl UpdateService for FetchesWhenLetGo {
+    fn current_version(&self) -> &str {
+        "0.8.0"
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, _: UpdateChannel) -> UpdateCheckResult {
+        UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: None }
+    }
+    fn mode(&self) -> UpdateMode {
+        UpdateMode::Install
+    }
+    fn fetch_update(
+        &self,
+        _: UpdateChannel,
+        _: &(dyn Fn(astarot_platform::UpdateFetchProgress) + Sync),
+        _: &std::sync::atomic::AtomicBool,
+    ) -> astarot_platform::UpdateFetchResult {
+        if let Some(go) = self.0.lock().unwrap().take() {
+            let _ = go.recv();
+        }
+        astarot_platform::UpdateFetchResult::Verified { version: "9.9.9".into(), path: "ASTAROT_setup.exe".into() }
+    }
+}
+
+#[test]
+fn a_fetch_of_the_channel_before_does_not_use_up_what_the_check_of_the_new_channel_said() {
+    use astarot_ui::updater_page::UPDATE_INFO_LINE;
+
+    let run = Run::start_with(|settings, services| {
+        settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
+        services.software_updates = Arc::new(NewerIsOutAsAsked);
+    });
+    run.ready();
+    let link = &run.link;
+    let config = link.backend().core().config();
+    let said_on = |channel: &str| link.latest_push(UPDATE_INFO_LINE).is_some_and(|said| said.result["channel"] == channel);
+    eventually("the core says what its check of the stable channel found", || said_on("stable"));
+
+    // The offer of the stable channel is being fetched.
+    let (go, wait) = std::sync::mpsc::channel();
+    let updater: Arc<dyn UpdateService> = Arc::new(FetchesWhenLetGo(std::sync::Mutex::new(Some(wait))));
+    let mut page = UpdaterPage::new();
+    page.poll(Some(link), config);
+    assert_eq!(*page.status(), UpdateStatus::Available);
+    assert!(page.fetch(&updater, UpdateChannel::Stable));
+
+    // Meanwhile the beta channel is chosen, and the core says what its check of that one found.
+    link.send(&endpoint::set_data("release_channel"), Some(&serde_json::json!("beta")));
+    eventually("the beta channel is saved and checked", || config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" && said_on("beta"));
+    page.poll(Some(link), config);
+    assert!(page.is_busy());
+
+    // The fetch of the stable channel ends: its file is not the beta channel's, and the offer of
+    // the beta channel is shown, in the look the fetch ended in.
+    go.send(()).unwrap();
+    eventually("the fetch ends", || {
+        page.poll(Some(link), config);
+        !page.is_busy()
+    });
+    assert_eq!(*page.status(), UpdateStatus::Available);
+    assert_eq!(page.offered().expect("the offer of the beta channel").version, "9.9.9");
+    assert!(link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -629,14 +713,20 @@ fn where_osc_is_sent_is_typed_checked_and_saved_on_the_advanced_page() {
     run.ready();
     let mut stage = stage_on(&run, PageId::AdvancedSettings);
 
-    // The port: only digits can be typed, and it is saved as a number on Enter.
+    // The port is checked whole: "1.5" is refused with the reason, not saved as 15.
     let port = "OSC port";
     stage.frames_until("the fields take typing", |stage| !stage.node(Role::TextInput, port).is_disabled());
     assert_eq!(stage.node(Role::TextInput, port).value(), Some("9000"));
     stage.click(Role::TextInput, port);
     clear_field(&mut stage, port);
-    stage.type_text("90x0 1");
-    assert_eq!(stage.node(Role::TextInput, port).value(), Some("9001"), "what is not a digit is not typed");
+    stage.type_text("1.5");
+    stage.key(Key::Enter);
+    assert!(stage.says("Enter a whole number from 1 to 65535 for the OSC port."));
+    stage.frames(3);
+    assert_eq!(stage.app.config().read(keys::OSC_PORT), 9000);
+    // A port is saved as a number on Enter.
+    clear_field(&mut stage, port);
+    stage.type_text("9001");
     assert_eq!(stage.app.config().read(keys::OSC_PORT), 9000, "not saved while it is typed");
     stage.key(Key::Enter);
     stage.frames_until("the core saves the port", |stage| stage.app.config().read(keys::OSC_PORT) == 9001);
@@ -738,26 +828,36 @@ fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
     stage.frames(5);
     assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()));
 
-    // A folder that is not there: the core refuses it, says why, and keeps the logs in the
-    // default folder.
+    // A folder chosen in the picker that is gone by then is not sent either.
+    stage.click(Role::Button, "Conversation log destination: Choose folder");
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![chosen.path().join("gone")]));
+    stage.frames(5);
+    assert!(stage.says("does not exist"), "the reason is said in words");
+    assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()), "the folder chosen before stays");
+    // A folder that is not there is not sent: the core would put the logs back into the
+    // default folder. Why is said, and the folder chosen stays; Escape puts it back in the
+    // field and ends what was said.
     let missing = chosen.path().join("not-here").to_string_lossy().into_owned();
     stage.click(Role::TextInput, folder);
     clear_field(&mut stage, folder);
     stage.type_text(&missing);
     stage.key(Key::Enter);
-    stage.frames_until("the core answers", |stage| !stage.app.advanced.log_folder_is_pending() && saved(stage).is_none());
-    stage.frames(3);
-    assert!(stage.says("does not exist"), "the refusal is said in words");
-    assert_eq!(stage.node(Role::TextInput, folder).value(), Some(default.as_str()), "the field shows where the logs go now");
+    assert!(stage.says("does not exist"), "the reason is said in words");
+    stage.frames(5);
+    assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()), "the folder chosen stays");
+    stage.key(Key::Escape);
+    assert_eq!(stage.node(Role::TextInput, folder).value(), Some(chosen_path.as_str()));
+    assert!(!stage.says("does not exist"), "what was typed is given up, and so is its reason");
 
-    // "Reset to default" puts the default folder back.
+    // "Reset to default" puts the default folder back. ("Open", which saves a changed folder
+    // first, is not pressed here: it would open the file manager of this PC.)
     stage.click(Role::TextInput, folder);
     clear_field(&mut stage, folder);
     stage.type_text(&typed_path);
     stage.key(Key::Enter);
     stage.frames_until("the core keeps the folder", |stage| saved(stage).as_deref() == Some(typed_path.as_str()));
     stage.frames_until("the buttons take a press again", |stage| !stage.node(Role::Button, "Conversation log destination: Reset to default").is_disabled());
-    assert!(!stage.says("does not exist"), "a folder that was taken ends what was said of the one before");
     stage.click(Role::Button, "Conversation log destination: Reset to default");
     stage.frames_until("the default folder is in use again", |stage| saved(stage).is_none());
     assert!(run.link.shutdown(TIMEOUT));
@@ -876,6 +976,23 @@ fn the_websocket_server_and_the_obs_page_are_set_up_without_being_started() {
     assert_eq!(stage.app.config().read(keys::WEBSOCKET_TLS_KEY_FILE), "");
     stage.frames_until("the fields show what is saved", |stage| stage.node(Role::TextInput, cert).value().unwrap_or_default().is_empty());
 
+    // A picker gives one of the two: it waits in its field, and nothing is sent for it alone.
+    let pick = |stage: &mut Stage<Host>, field: &str, path: &str| {
+        stage.click(Role::Button, &format!("Choose file for \"{field}\""));
+        let (picker, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+        stage.app.dialogs.finish(&picker, DialogOutcome::Picked(vec![path.into()]));
+    };
+    pick(&mut stage, cert, "C:\\nowhere\\new-cert.pem");
+    stage.frames(5);
+    assert_eq!(stage.node(Role::TextInput, cert).value(), Some("C:\\nowhere\\new-cert.pem"), "the choice stays in its field");
+    assert!(!stage.node(Role::TextInput, cert).is_disabled(), "nothing was sent for one of the two");
+    assert!(!stage.says("Enter both the certificate and the private key"));
+    // The other one is chosen too: the two are sent as one pair, and the core answers.
+    pick(&mut stage, key, "C:\\nowhere\\new-key.pem");
+    stage.frames_until("the core refuses the pair, and the fields show what is saved", |stage| {
+        stage.node(Role::TextInput, cert).value().unwrap_or_default().is_empty() && stage.node(Role::TextInput, key).value().unwrap_or_default().is_empty()
+    });
+
     // A number of the OBS page has its range; a color is # and six hexadecimal digits.
     let max = "Max messages";
     enter(&mut stage, max, "99");
@@ -883,6 +1000,12 @@ fn the_websocket_server_and_the_obs_page_are_set_up_without_being_started() {
     assert_eq!(stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES), 14);
     enter(&mut stage, max, "20");
     stage.frames_until("the core saves the number", |stage| stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES) == 20);
+    // A number with a point is not a whole number: it is refused, not saved as 15.
+    enter(&mut stage, max, "1.5");
+    assert!(stage.says("Enter a whole number from 1 to 50."));
+    stage.frames(5);
+    assert_eq!(stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES), 20);
+    stage.key(Key::Escape);
     let color = "Font color (#RRGGBB)";
     enter(&mut stage, color, "red");
     assert!(stage.says("Enter the font color as # and six characters"));
