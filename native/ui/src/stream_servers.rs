@@ -268,6 +268,9 @@ pub struct StreamServers {
     token_made: bool,
     /// Why a picker of the certificate or the key could not be shown, in words.
     picker_problem: Option<String>,
+    /// Whether a picker's choice waits in its field for the other one: the pair is not sent
+    /// for the keyboard being elsewhere, until the keyboard has been in the two rows again.
+    tls_held: bool,
     was_ready: bool,
 }
 
@@ -280,6 +283,13 @@ impl StreamServers {
     #[doc(hidden)]
     pub fn writes_mut(&mut self) -> &mut Writes {
         &mut self.writes
+    }
+
+    /// Takes the answers that came, and answers whether a change still waits for its own: for
+    /// the end of the app, which waits for them.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
     }
 
     /// Once a frame while the page is shown: takes the answers, and what a picker chose.
@@ -301,11 +311,18 @@ impl StreamServers {
                 Some(DialogOutcome::Picked(paths)) => {
                     if let Some(path) = paths.first().map(|path| path.to_string_lossy().into_owned()) {
                         self.texts.put(field, &path);
-                        // Saved once the other one is there too: one of the two alone is not
-                        // a pair yet, and nothing is said of it while the user is choosing.
+                        // Sent once both were chosen anew: a new certificate with the key
+                        // saved before is not a pair the core can load, and its refusal would
+                        // put the saved one back over the choice. Until then the choice waits
+                        // in its field, and Enter or leaving the two rows sends the pair as it
+                        // stands (a new certificate for the same key).
                         let (cert, key) = self.tls_typed();
-                        if !cert.trim().is_empty() && !key.trim().is_empty() {
+                        let both_new = self.texts.is_changed(rows::TLS_CERT) && self.texts.is_changed(rows::TLS_KEY);
+                        if both_new && !cert.trim().is_empty() && !key.trim().is_empty() {
+                            self.tls_held = false;
                             self.save_tls(Some(link));
+                        } else {
+                            self.tls_held = true;
                         }
                     }
                 }
@@ -327,7 +344,9 @@ impl StreamServers {
                 self.commit(id, typed, link);
             }
         }
-        if tls {
+        // A picker's choice that waits for the other one is not sent by leaving the page: it
+        // stays in its field for when the page is shown again.
+        if tls && !self.tls_held {
             let saved = (config.read(keys::WEBSOCKET_TLS_CERT_FILE), config.read(keys::WEBSOCKET_TLS_KEY_FILE));
             if self.tls_typed() != saved {
                 self.save_tls(link);
@@ -446,7 +465,6 @@ impl StreamServers {
                     description: Some(text::websocket_host::DESC),
                     saved: &host,
                     width: 200.0,
-                    digits: false,
                     disabled: !ready,
                     pending: self.writes.is_pending(rows::HOST),
                     refusal: self.writes.refusal(rows::HOST),
@@ -469,7 +487,7 @@ impl StreamServers {
                     setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
                         let mut focused = false;
                         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            let spec = TextSpec { id, name: &label, saved, width: None, digits: false, disabled: !ready, pending };
+                            let spec = TextSpec { id, name: &label, saved, width: None, disabled: !ready, pending };
                             let (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
                             submitted |= entered;
                             let disabled = !ready || pending || !dialogs.is_available();
@@ -493,8 +511,15 @@ impl StreamServers {
                     });
                 }
                 // Enter in either field, or the keyboard left the two fields and their buttons.
-                let cert_changed = self.texts.settle(rows::TLS_CERT, &saved.0, group_focused, submitted).is_some();
-                let key_changed = self.texts.settle(rows::TLS_KEY, &saved.1, group_focused, submitted).is_some();
+                // Not while a picker is open, nor right after it gave one of the two: the
+                // keyboard was taken by the picker's window, not moved on by the user.
+                let picking = [CERT_PICKER, KEY_PICKER].into_iter().any(|picker| dialogs.is_pending(&DialogKey::new(picker)));
+                if group_focused {
+                    self.tls_held = false;
+                }
+                let stays = group_focused || picking || self.tls_held;
+                let cert_changed = self.texts.settle(rows::TLS_CERT, &saved.0, stays, submitted).is_some();
+                let key_changed = self.texts.settle(rows::TLS_KEY, &saved.1, stays, submitted).is_some();
                 save_tls = cert_changed || key_changed;
 
                 let url = websocket_url(&host, config.read(keys::WEBSOCKET_PORT), &token);
@@ -623,7 +648,6 @@ fn color_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: 
         description: None,
         saved: &saved,
         width: 140.0,
-        digits: false,
         disabled: !ready,
         pending: writes.is_pending(color.id),
         refusal: writes.refusal(color.id),
@@ -631,7 +655,8 @@ fn color_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: 
     typed.extend(text_row(ui, theme, page, texts, row).map(|text| (color.id, text)));
 }
 
-/// A row with a whole number: only digits can be typed.
+/// A row with a whole number. What is typed is checked whole before it is sent, and why a text
+/// is not a number of the range is said under it: "1.5" is refused, not saved as another number.
 #[allow(clippy::too_many_arguments)]
 fn number_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: &mut Texts, writes: &Writes, config: &Config, ready: bool, number: &Number, typed: &mut Vec<(&'static str, String)>) {
     let saved = config.read(number.key).to_string();
@@ -641,7 +666,6 @@ fn number_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts:
         description: number.description,
         saved: &saved,
         width: 140.0,
-        digits: true,
         disabled: !ready,
         pending: writes.is_pending(number.id),
         refusal: writes.refusal(number.id),

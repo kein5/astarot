@@ -49,6 +49,9 @@ pub enum UpdateFetchResult {
     Verified { version: String, path: PathBuf },
     /// There is nothing newer to fetch.
     UpToDate,
+    /// What is out now is `version`, not the version that was asked for. Nothing was fetched:
+    /// the user is offered `version` and chooses again.
+    Changed { version: String },
     /// The fetch was stopped before it ended. Nothing is kept.
     Cancelled,
     /// It could not be fetched, or its signature does not hold. Nothing is kept. `reason` is a
@@ -75,10 +78,11 @@ pub trait UpdateService: Send + Sync {
     }
 
     /// Fetches the update of `channel` and verifies its signature, without running or replacing
-    /// anything. `progress` is told as the bytes arrive, on the calling thread; `cancel`, set
-    /// from another thread, stops the fetch. It blocks until it has ended: call it off the
-    /// thread that draws.
-    fn fetch_update(&self, _channel: UpdateChannel, _progress: &(dyn Fn(UpdateFetchProgress) + Sync), _cancel: &AtomicBool) -> UpdateFetchResult {
+    /// anything. Only `version`, the one the user was offered, is fetched: when the channel
+    /// offers another one now, nothing is fetched and that one is told. `progress` is told as
+    /// the bytes arrive, on the calling thread; `cancel`, set from another thread, stops the
+    /// fetch. It blocks until it has ended: call it off the thread that draws.
+    fn fetch_update(&self, _channel: UpdateChannel, _version: &str, _progress: &(dyn Fn(UpdateFetchProgress) + Sync), _cancel: &AtomicBool) -> UpdateFetchResult {
         UpdateFetchResult::Failed { reason: "update_unsupported".to_owned() }
     }
 }
