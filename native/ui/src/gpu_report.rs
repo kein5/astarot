@@ -325,6 +325,11 @@ impl GpuReport {
             self.state_read.send(link, &endpoint::get_data("gpu_check_state"), None);
         }
         if busy {
+            // While a read waits in the core's queue, its answer wakes the screen: the next look
+            // is not asked for sooner than the read after it would be.
+            if self.state_read.is_pending() && due {
+                return Some(POLL_EVERY);
+            }
             Some(self.asked.map_or(Duration::ZERO, |asked| (asked + POLL_EVERY).saturating_duration_since(now)))
         } else {
             // A read that is still owed (one was on its way) is asked at the next look.
@@ -416,6 +421,8 @@ impl GpuReport {
             && let Some(link) = link
         {
             (self.view.phase, self.view.error) = (Phase::Pending, None);
+            // What the check before found is not this one's: it is not shown or copied again.
+            (self.view.outcome, self.view.report, self.view.text, self.view.step) = (None, None, None, None);
             (self.copied, self.pasted, self.link_failed, self.stop_wanted) = (false, false, None, false);
             self.start.send(link, &endpoint::run("start_gpu_check"), None);
             ui.request_repaint();

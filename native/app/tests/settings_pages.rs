@@ -1366,6 +1366,9 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Press a key combination".to_owned())));
     press_keys(&mut stage, 's', true, true, false);
     stage.frames_until("the core saves the keys", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));
+    // The core saves the keys before it answers: the rows take the next press once it has.
+    let mute_row = "Mute or unmute ASTAROT's audio output: Not set";
+    stage.frames_until("the rows are free again", |stage| stage.find(Role::Button, mute_row).is_some_and(|row| !row.is_disabled()));
     assert!(stage.find(Role::Button, "Stop speech: Ctrl + Shift + S").is_some());
     // They were tried before they were saved, under an id of no action.
     assert!(stage.app.keys.calls().contains(&"register hotkeys_page.trial Ctrl+Shift+S".to_owned()), "{:?}", stage.app.keys.calls());
@@ -1397,6 +1400,7 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     stage.click(Role::Button, "Toggle Translation: Not set");
     press_keys(&mut stage, cpui::Key::F7, false, false, false);
     stage.frames_until("the core saves the key", |stage| saved_hotkey(stage, "toggle_translation") == serde_json::json!(["F7"]));
+    stage.frames_until("the rows are free again", |stage| stage.find(Role::Button, "Clear shortcut: Stop speech").is_some_and(|button| !button.is_disabled()));
 
     // Clear removes the keys.
     stage.click(Role::Button, "Clear shortcut: Stop speech");

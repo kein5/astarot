@@ -417,7 +417,11 @@ impl Texts {
             return None;
         }
         field.problem = None;
-        (field.text != saved).then(|| field.text.clone())
+        // Leaving a field sends only what was typed into it: a field that kept the value it
+        // took sends nothing, also when the core saved another value meanwhile. Enter sends
+        // what the field holds when it differs from the saved value.
+        let edited = field.taken.as_deref() != Some(field.text.as_str());
+        ((submitted || edited) && field.text != saved).then(|| field.text.clone())
     }
 
     /// The text was sent: once the core has answered, the field takes the saved value again,

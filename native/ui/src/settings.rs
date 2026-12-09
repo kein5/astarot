@@ -402,6 +402,9 @@ impl SettingsApp {
     /// Creates the Settings screen wired directly to `config` and `platform`.
     pub fn new(config: Arc<Config>, platform: Platform, font_config: FontConfig) -> Self {
         let reduced_motion = platform.accessibility.prefers_reduced_motion();
+        // The theme drawn with, and the saved value it was made from: a later change is
+        // compared with this one, also before the first frame.
+        let applied_theme = config.read(keys::THEME);
         let theme = theme_from_config(&config, reduced_motion);
 
         let save_state = Arc::new(Mutex::new(SaveCallbackState::default()));
@@ -537,7 +540,7 @@ impl SettingsApp {
             ocr: OcrPage::new(),
             page_to_open: None,
             appearance: AppearancePage::new(),
-            applied_theme: Value::Null,
+            applied_theme,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
             startup_failure_shown: false,
@@ -1677,13 +1680,10 @@ impl App for SettingsApp {
         // A theme the core saved since the last frame is the one to draw with.
         let saved_theme = self.config.read(keys::THEME);
         if saved_theme != self.applied_theme {
-            let first = self.applied_theme.is_null();
             self.applied_theme = saved_theme;
-            if !first {
-                self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
-                ui.set_theme(self.theme.to_cpui_theme());
-                ui.request_repaint();
-            }
+            self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
+            ui.set_theme(self.theme.to_cpui_theme());
+            ui.request_repaint();
         }
 
         if let Some(prev_unified) = self.prev_unified_scroll
@@ -1892,6 +1892,10 @@ impl App for SettingsApp {
         self.save_llm_instructions_on_leaving();
         self.advanced.left(&self.config, self.core_link.as_deref());
         self.ocr.left(&self.config, self.core_link.as_deref());
+        // A volume check stops with the window: no device stays open for a meter nobody sees.
+        // What is typed on the Device and Appearance pages is sent as on leaving them.
+        self.device.left(&self.config, self.core_link.as_deref());
+        self.appearance.left(&self.config, self.core_link.as_deref());
         // The hotkeys paused for their page work again, also while the window is hidden.
         self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
         if self.close_hides_to_tray() {
@@ -1925,9 +1929,10 @@ impl App for SettingsApp {
             let waker = app.waker();
             self.platform.commands.set_waker(Arc::new(move || waker.wake()));
         }
-        // While the window is hidden in the tray, a change of a hotkey that was on its way is
+        // While the window is hidden in the tray, or closed with the app in the tray, a change
+        // of a hotkey that was on its way is
         // waited for here, and the hotkeys are bound again once it is answered.
-        if self.hidden_in_tray {
+        if self.hidden_in_tray || self.closed_to_tray {
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
         }
         if app.windows().contains(&Window::MAIN) {
@@ -3017,7 +3022,9 @@ impl SettingsApp {
             if let Some(link) = &link {
                 self.appearance.poll(link, true);
             }
-            let families = self.font_options.clone();
+            // The app's fonts, with the caption font that is saved: not the app's own font,
+            // which may be one no caption was set to.
+            let families = build_font_options(&self.config.read(keys::OVERLAY_FONT_FAMILY), &self.font_config.strategy);
             self.appearance.show_caption_font(ui, theme, page, &self.config, link.as_deref(), &families);
         } else {
             self.appearance.left_captions();

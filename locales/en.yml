@@ -4260,6 +4260,12 @@ cpui:
         ocr:
             capture_unavailable: "Window capture is not available in this session. On Linux, run VRChat as an X11/XWayland window (the Proton default)."
             shared_window_ended: "The shared window is gone: it was closed, or sharing was stopped. This screen cannot share a window yet. On Linux, run VRChat as an X11/XWayland window (the Proton default)."
+        # The languages the core checks the caption fonts for, by the names it gives them.
+        caption_languages:
+            japanese: "Japanese"
+            korean: "Korean"
+            chinese_simplified: "Chinese (Simplified)"
+            chinese_traditional: "Chinese (Traditional)"
         # The Device page (native/ui/src/device_page.rs).
         device:
             mic_level: "Microphone level"

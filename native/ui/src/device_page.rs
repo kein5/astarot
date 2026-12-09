@@ -553,6 +553,9 @@ impl DevicePage {
         self.sliders.clear();
         self.asked = false;
         self.route_asked = None;
+        // The direct voice may start or stop while the page is not shown: the route takes no
+        // change until its state is read again.
+        self.direct = None;
         for source in Source::BOTH {
             let check = &mut self.checks[source.at()];
             let running = check.on || (check.write.is_pending() && check.wanted);

@@ -47,6 +47,10 @@ const STOP: [&str; 2] = ["stop_voice", "toggle_voice_mute"];
 /// The actions of the "Window and feature toggles" part, in the page's "More settings" fold.
 const TOGGLES: [&str; 6] = ["toggle_vrct_visibility", "toggle_translation", "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc"];
 
+/// How long after the key that started a wait the same key still counts as held: longer than
+/// a keyboard's delay before it repeats.
+const REPEAT_GAP: std::time::Duration = std::time::Duration::from_millis(1200);
+
 /// The id the keys are tried under before they are saved: none of the actions'.
 const TRIAL: &str = "hotkeys_page.trial";
 
@@ -193,6 +197,9 @@ pub struct HotkeysPage {
     writes: Writes,
     /// The action whose row waits for keys.
     recording: Option<&'static str>,
+    /// When Enter or Space came last while a row waits: the key that started the wait repeats
+    /// while it is held, and is not taken as the keys to use.
+    starter_seen: Option<std::time::Instant>,
     /// What was said under a row, by its action.
     said: Option<(&'static str, Said)>,
     /// Whether the hotkeys were dropped for the page.
@@ -362,11 +369,14 @@ impl HotkeysPage {
                         // The button waits for keys; it keeps the keyboard, so that the keys
                         // pressed next come to it.
                         self.recording = Some(action);
+                        self.starter_seen = Some(std::time::Instant::now());
                         self.said = None;
                         ui.focus(&field);
                     }
                     let clear_words = tr!(quick_chat::CLEAR_SHORTCUT, action = &label).to_string();
-                    let cannot_clear = disabled || keys.is_none();
+                    // A saved value this screen cannot read is still keys to clear: only an
+                    // action with none saved has nothing to clear.
+                    let cannot_clear = disabled || saved.get(action).is_none_or(Value::is_null);
                     let clear = ui.button(own_text::CLEAR.to_string()).small().outline().disabled(cannot_clear).aria_label(&clear_words).response();
                     if !cannot_clear {
                         page.tab_stop(&clear);
@@ -398,8 +408,22 @@ impl HotkeysPage {
     /// held, or stops waiting on Esc, on Tab, on a press of the pointer elsewhere, or on a press
     /// of the button itself.
     fn listen(&mut self, ui: &mut Ui<'_>, action: &'static str, field: &cpui::Response, saved: &Value, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
-        // Only the first key of the frame counts: waiting ends with it.
+        // Only the first key of the frame counts: waiting ends with it. Enter or Space alone
+        // that comes within REPEAT_GAP of the one before is the key that started the wait,
+        // repeating while it is held: it is passed over. Pressed again after a pause, it is
+        // taken.
         let first: Option<Shortcut> = ui.input().shortcuts.first().cloned();
+        if let Some(shortcut) = &first
+            && shortcut.mods == cpui::Mods::default()
+            && matches!(shortcut.key, KeyCode::Named(Key::Enter | Key::Space) | KeyCode::Char(' '))
+            && let Some(seen) = self.starter_seen
+        {
+            let now = std::time::Instant::now();
+            if now.duration_since(seen) < REPEAT_GAP {
+                self.starter_seen = Some(now);
+                return;
+            }
+        }
         if let Some(shortcut) = first {
             self.recording = None;
             if !matches!(shortcut.key, KeyCode::Named(Key::Escape | Key::Tab)) {
