@@ -4465,6 +4465,9 @@ cpui:
         prepare_lead: "Models are downloaded on each feature's page, after you check their license and size. Nothing starts until you press a button there."
         language_later: "The screen changes to this language after ASTAROT restarts."
         done_hint: "You can open First-run setup again on the Speech recognition page while speech recognition is not set up."
+    # The Quick Chat window (native/ui/src/quick_chat.rs).
+    quick_chat:
+        not_ready: "You can send once ASTAROT has finished starting. What you type is kept."
     # The state and the failures of the realtime voice route (native/ui/src/realtime.rs).
     realtime:
         phase_initializing: "Initializing"

@@ -4450,6 +4450,9 @@ cpui:
         prepare_lead: "モデルは、各機能のページでライセンスとサイズを確かめてから取得します。そのページでボタンを押すまで、何も始まりません。"
         language_later: "画面は、ASTAROT を再起動すると、この言語に変わります。"
         done_hint: "音声認識の準備ができていない間は、音声認識のページから初回の準備をもう一度開けます。"
+    # 入力の小窓（native/ui/src/quick_chat.rs）。
+    quick_chat:
+        not_ready: "ASTAROT の起動が終わると送信できます。入力した文は残ります。"
     # リアルタイム音声経路の状態と失敗（native/ui/src/realtime.rs）。
     realtime:
         phase_initializing: "初期化中"
