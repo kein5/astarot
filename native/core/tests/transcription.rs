@@ -328,6 +328,28 @@ fn the_volume_meter_reports_levels_and_needs_a_device() {
 }
 
 #[test]
+fn turning_mic_input_off_leaves_the_volume_meter_reporting() {
+    // RR-01 (#1999): turning Mic input off cuts off what its recorder hands in at once, before it
+    // waits for the source. The volume meter shares that recorder, and still reports levels after
+    // the off, whether Mic input was on or already off: Talk AI turns it off each time it takes the
+    // microphone.
+    for recognising in [true, false] {
+        let run = start(cloud());
+        assert_eq!(run.ui.ok("/set/enable/check_mic_threshold", None), true);
+        if recognising {
+            assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+        }
+        assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false);
+        let mark = run.ui.lines().len();
+        run.capture.hear(Source::Mic, &[speech(300)]);
+        eventually("a loud level after the off", || {
+            run.ui.on(mark, "/run/check_mic_volume").iter().any(|l| l["result"].as_u64() == Some(3000))
+        });
+        run.ui.stop();
+    }
+}
+
+#[test]
 fn mic_input_reports_how_loud_the_recorder_hears_the_microphone() {
     // #1622: Mic input's meter on the recorder, as realtime captions report theirs (#1516): the
     // loudest audio of the last half second, on the volume meter's scale, while it recognises.
