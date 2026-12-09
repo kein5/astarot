@@ -135,7 +135,8 @@ pub struct UpdaterPage {
     job: Option<Job>,
     /// The number of the core's last line about its own check that was taken.
     info_seq: u64,
-    /// The channel the offer belongs to: another channel's is not shown.
+    /// The channel what the page found belongs to (an offer, or that nothing is newer): another
+    /// channel's is not shown.
     offered_on: Option<UpdateChannel>,
     link_failed: Arc<Mutex<Option<String>>>,
 }
@@ -267,12 +268,12 @@ impl UpdaterPage {
                 }
             },
             Some(Job::Fetch { result, received, total, cancel, channel: asked_on }) => match result.try_recv() {
-                Ok(fetched) => Some((self.take_fetch(fetched), asked_on)),
+                Ok(fetched) => Some((self.take_fetch(fetched, asked_on), asked_on)),
                 Err(TryRecvError::Empty) => {
                     self.job = Some(Job::Fetch { result, received, total, cancel, channel: asked_on });
                     None
                 }
-                Err(TryRecvError::Disconnected) => Some((self.take_fetch(UpdateFetchResult::Failed { reason: "update_download_failed".to_owned() }), asked_on)),
+                Err(TryRecvError::Disconnected) => Some((self.take_fetch(UpdateFetchResult::Failed { reason: "update_download_failed".to_owned() }, asked_on), asked_on)),
             },
             None => None,
         };
@@ -285,7 +286,8 @@ impl UpdaterPage {
         {
             self.info_seq = said.seq;
         }
-        // An offer of another channel than the one chosen now is no offer any more.
+        // An offer of another channel than the one chosen now is no offer any more, and that
+        // nothing is newer there says nothing of the channel chosen now.
         if self.offered_on.is_some_and(|on| on != channel) && !self.is_busy() {
             self.forget_offer();
         }
@@ -322,7 +324,7 @@ impl UpdaterPage {
             }
             UpdateCheckResult::UpToDate => {
                 self.offered = None;
-                self.offered_on = None;
+                self.offered_on = Some(asked_on);
                 self.status = UpdateStatus::UpToDate;
                 true
             }
@@ -337,8 +339,8 @@ impl UpdaterPage {
         }
     }
 
-    /// What a fetch ended with. Whether it found out how things are.
-    fn take_fetch(&mut self, fetched: UpdateFetchResult) -> bool {
+    /// What a fetch of `asked_on` ended with. Whether it found out how things are.
+    fn take_fetch(&mut self, fetched: UpdateFetchResult, asked_on: UpdateChannel) -> bool {
         match fetched {
             UpdateFetchResult::Verified { version, .. } => {
                 // The fetch read the manifest again: the version it verified is the one that
@@ -352,7 +354,7 @@ impl UpdaterPage {
             }
             UpdateFetchResult::UpToDate => {
                 self.offered = None;
-                self.offered_on = None;
+                self.offered_on = Some(asked_on);
                 self.status = UpdateStatus::UpToDate;
                 true
             }
