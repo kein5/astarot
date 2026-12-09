@@ -2819,10 +2819,13 @@ impl SettingsApp {
         // The captions of the headset, starting with SteamVR, and the VR UI.
         if page.id() == PageId::Vr {
             let link = self.core_link.clone();
-            if let Some(link) = &link {
-                self.captions.poll(link, Instant::now());
+            let now = Instant::now();
+            if let Some(link) = &link
+                && let Some(wait) = self.captions.poll(link, &self.config, now)
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
-            self.captions.show(ui, theme, page, &self.config, link.as_deref());
+            self.captions.show(ui, theme, page, &self.config, link.as_deref(), now);
         } else {
             // Shown anew, the page reads again what SteamVR holds.
             self.captions.left();

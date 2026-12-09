@@ -52,8 +52,9 @@ impl App for Host {
                 }
                 PageId::Vr => {
                     self.vrchat.left(config, Some(&link));
-                    self.captions.poll(&link, Instant::now());
-                    self.captions.show(ui, &theme, page, config, Some(&link));
+                    let now = Instant::now();
+                    self.captions.poll(&link, config, now);
+                    self.captions.show(ui, &theme, page, config, Some(&link), now);
                 }
                 _ => {
                     // As the settings window does for a page that is no longer shown.
@@ -301,5 +302,49 @@ fn the_captions_page_turns_the_headsets_captions_on_with_the_keyboard() {
     stage.frames_until("the row is free again", |stage| !stage.node(Role::Switch, single).is_disabled());
     stage.click(Role::Switch, single);
     stage.frames_until("the core saves it", |stage| !stage.app.config().read(keys::OVERLAY_SMALL_LOG));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
+    use astarot_ui::caption_look::{Log, default_look};
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    // What "Reset to default settings" writes is what a new profile has.
+    {
+        let config = run.link.backend().core().config();
+        assert_eq!(config.read(keys::OVERLAY_SMALL_LOG_SETTINGS), default_look(Log::Small));
+        assert_eq!(config.read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
+    }
+    let mut stage = stage_on(&run, PageId::Vr);
+    stage.click(Role::Button, "More settings");
+
+    // A step by the keyboard holds nothing: it is saved at once, with the rest of the look.
+    stage.tab_to(Role::Slider, "Opacity");
+    stage.key(Key::Left);
+    stage.frames_until("the core saves the look", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["opacity"] == serde_json::json!(0.95));
+    let saved = stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS);
+    assert_eq!(saved["tracker"], "HMD", "the other parts are as they were: {saved}");
+    assert_eq!(saved["display_duration"], 5);
+    assert_eq!(stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large), "the other overlay is not touched");
+    stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Opacity").is_disabled());
+    assert!(stage.says("95%"));
+
+    // A whole number of seconds is saved as one.
+    stage.tab_to(Role::Slider, "Display duration");
+    stage.key(Key::Right);
+    stage.frames_until("the core saves the look", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["display_duration"] == serde_json::json!(6));
+
+    // No overlay is on: the sample text cannot be sent, and nothing was sent by drawing.
+    let start = "Check how it looks: Send sample text to the caption overlay";
+    assert!(stage.node(Role::Button, start).is_disabled());
+
+    // Both overlays go back to their defaults.
+    stage.frames_until("the rows are free again", |stage| !stage.node(Role::Button, "Reset to default settings: Reset to default").is_disabled());
+    stage.click(Role::Button, "Reset to default settings: Reset to default");
+    stage.frames_until("the core saves the defaults", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small));
+    assert_eq!(stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
     assert!(run.link.shutdown(TIMEOUT));
 }

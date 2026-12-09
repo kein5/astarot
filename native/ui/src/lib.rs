@@ -5,6 +5,7 @@
 //! screens through [`core_link`].
 
 pub mod bench;
+pub mod caption_look;
 pub mod captions_page;
 pub mod core_link;
 pub mod dialogs;
