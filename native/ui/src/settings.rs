@@ -58,7 +58,7 @@ use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
 use crate::runtime_setup::RuntimeSetup;
-use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
+use crate::realtime::{DesktopCaptionLook, RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
@@ -1383,6 +1383,10 @@ impl App for SettingsApp {
         if let Some(ref snap) = realtime_snap {
             self.sync_realtime_fields(snap);
         }
+        // The desktop captions follow their settings, also while the settings page is not shown.
+        if let Some(realtime) = &self.realtime {
+            realtime.set_desktop_caption_look(DesktopCaptionLook::from_config(&self.config));
+        }
         let mut realtime_actions = RealtimeActions::default();
 
         let theme = self.theme;
@@ -1457,6 +1461,10 @@ impl App for SettingsApp {
         }
         if !self.virtual_mic.is_supported() {
             absent_sections.push(sections::VIRTUAL_MIC);
+        }
+        // The desktop captions' rows are drawn only where this PC can show them.
+        if !realtime_snap.as_ref().is_some_and(|snap| snap.caption_overlay_available) {
+            absent_sections.extend([sections::VR_DESKTOP, sections::VR_DESKTOP_LOOK]);
         }
         // "Start with SteamVR" exists only where SteamVR can start the app: asked once, on any
         // page, so that the search leads to the row only where it is drawn.
@@ -3012,7 +3020,21 @@ impl SettingsApp {
             {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
-            self.captions.show(ui, theme, page, &self.config, link.as_deref(), now);
+            // The desktop captions, where this PC can show them: their switch goes through the
+            // realtime controller, as the voice route's does.
+            let desktop = self
+                .realtime
+                .as_ref()
+                .map(|realtime| realtime.snapshot())
+                .filter(|snap| snap.caption_overlay_available)
+                .map(|snap| snap.caption_overlay_enabled);
+            self.captions.show(ui, theme, page, &self.config, link.as_deref(), desktop, now);
+            if let Some(on) = self.captions.take_desktop_toggle()
+                && let Some(realtime) = &self.realtime
+            {
+                realtime.set_caption_overlay_enabled(on);
+                self.realtime_caption_overlay = on;
+            }
             // The font of the headset's captions, among the fonts the app offers.
             if let Some(link) = &link {
                 self.appearance.poll(link, true);

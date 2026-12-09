@@ -17,6 +17,7 @@ use astarot_core::dispatch::Dispatcher;
 use astarot_core::{Backend, Options};
 use astarot_i18n::keys::cpui::realtime as text;
 use astarot_i18n::{Key, tr};
+use astarot_overlay::caption::CaptionStyle;
 use astarot_overlay::{
     OverlayBackend, OverlayError, OverlayKind, OverlayManager, OverlayRect, OverlayWindowSpec,
 };
@@ -33,6 +34,90 @@ const DEFAULT_CAPTION_RECT: OverlayRect = OverlayRect {
 };
 
 const MAX_CAPTION_TITLE_CHARS: usize = 240;
+
+/// The screen the captions are placed on where the overlay cannot tell its work area.
+const ASSUMED_WORK_AREA: OverlayRect = OverlayRect { x: 0, y: 0, width: 1920, height: 1080 };
+
+/// How the desktop captions look and where they stand, as the settings say
+/// (`OVERLAY_DESKTOP_SETTINGS`, `OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES`). The rules are the
+/// shipping overlay's (`captionOverlay.rs`, `captionOverlay.css`, `lines.ts`) as far as one
+/// caption goes:
+///
+/// - A band 80% of the work area wide, centred, 3% of its height from the bottom or the top edge.
+///   It is as high as three lines of the text size need, and never more than 34% of the area.
+/// - The text size in px; the plate behind the words takes the opacity, and the words stay
+///   opaque with a dark shadow, so that they read also at 0%.
+/// - A caption is shown for the display time after it last changed, and is then taken away.
+/// - With "show only the translation" on, a caption that has a translation shows only it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesktopCaptionLook {
+    pub top: bool,
+    pub font_size: u32,
+    pub opacity: f32,
+    pub display: Duration,
+    pub translation_only: bool,
+}
+
+impl Default for DesktopCaptionLook {
+    fn default() -> Self {
+        Self { top: false, font_size: 28, opacity: 0.6, display: Duration::from_secs(6), translation_only: false }
+    }
+}
+
+impl DesktopCaptionLook {
+    /// The look the settings give; a part they do not hold keeps the default.
+    pub fn from_config(config: &Config) -> Self {
+        let saved: Value = config.read(keys::OVERLAY_DESKTOP_SETTINGS);
+        let default = Self::default();
+        Self {
+            top: saved.get("position").and_then(Value::as_str) == Some("top"),
+            font_size: saved.get("font_size").and_then(Value::as_u64).map_or(default.font_size, |n| n.clamp(16, 72) as u32),
+            opacity: saved.get("opacity").and_then(Value::as_f64).map_or(default.opacity, |n| n.clamp(0.0, 1.0) as f32),
+            display: saved.get("display_duration").and_then(Value::as_u64).map_or(default.display, |n| Duration::from_secs(n.clamp(1, 60))),
+            translation_only: config.read(keys::OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES),
+        }
+    }
+
+    /// The renderer's style for this look.
+    pub fn style(&self) -> CaptionStyle {
+        let size = self.font_size as f32;
+        let plate = (self.opacity * 255.0).round() as u8;
+        CaptionStyle {
+            background_rgba: [8, 12, 22, plate],
+            border_rgba: [92, 104, 128, (self.opacity * 180.0).round() as u8],
+            shadow_rgba: [0, 0, 0, 230],
+            corner_radius: size * 0.5,
+            pad_x: size * 0.7,
+            pad_y: size * 0.35,
+            font_size: size,
+            ..CaptionStyle::default()
+        }
+    }
+
+    /// Where the window stands on `area` (the overlay's work area, or an assumed 1920 x 1080 one
+    /// where it cannot tell).
+    pub fn bounds(&self, area: Option<OverlayRect>) -> OverlayRect {
+        let area = area.filter(|area| area.width > 0 && area.height > 0).unwrap_or(ASSUMED_WORK_AREA);
+        let style = self.style();
+        let needed = (style.font_size * style.line_height_factor * style.max_lines as f32 + style.pad_y * 2.0).ceil() as u32 + 2;
+        let height = needed.min((area.height as f32 * 0.34) as u32).max(1);
+        let width = ((area.width as f32 * 0.8) as u32).max(1);
+        let margin = (area.height as f32 * 0.03) as i32;
+        let x = area.x + (area.width.saturating_sub(width) / 2) as i32;
+        let y = if self.top { area.y + margin } else { area.y + area.height as i32 - margin - height as i32 };
+        OverlayRect { x, y, width, height }
+    }
+}
+
+/// The caption the overlay shows: the translation alone when `translation_only` and there is one,
+/// else the original and its translation as [`format_caption_line`] joins them.
+fn overlay_caption(original: &str, translation: &str, translation_only: bool) -> String {
+    if translation_only && !translation.trim().is_empty() {
+        translation.trim().to_string()
+    } else {
+        format_caption_line(original, translation)
+    }
+}
 
 /// Maximum time stop, disable, shutdown, and caption push wait for the caption overlay worker
 /// before returning so a stalled compositor (e.g. a wedged Wayland worker) can never delay
@@ -143,6 +228,8 @@ struct SharedState {
     latest_caption_item_id: Option<String>,
     latest_caption_epoch: Option<u64>,
     latest_caption_seq: u64,
+    /// Whether the overlay shows only the translation of a caption that has one.
+    caption_translation_only: bool,
     pending_mic_op: Option<PendingMicOp>,
     mic_op_in_flight: bool,
     pending_start: bool,
@@ -218,12 +305,17 @@ struct CaptionOverlayGate {
     session_active: bool,
     session_epoch: u64,
     font_path: Option<PathBuf>,
+    /// How the captions look and where they stand, from the settings.
+    look: DesktopCaptionLook,
 }
 
 struct ShowRequest {
     spec: OverlayWindowSpec,
     expected_epoch: Option<u64>,
     caption_seq: Option<u64>,
+    /// Where the window stands and how long the caption stays: the window is placed on the
+    /// overlay's work area by the worker, which knows it.
+    look: DesktopCaptionLook,
     reply: mpsc::SyncSender<()>,
 }
 
@@ -270,6 +362,7 @@ impl CaptionOverlayHandle {
             session_active,
             session_epoch,
             font_path: None,
+            look: DesktopCaptionLook::default(),
         }));
         let (inbox, worker) = match manager {
             Some(mut mgr) => {
@@ -285,11 +378,15 @@ impl CaptionOverlayHandle {
                         // `gate.session_epoch` already advanced to a newer session before the
                         // worker ran `Hide`.
                         let mut displayed_epoch: Option<u64> = None;
+                        // When the caption on screen has been shown for its display time.
+                        let mut hide_at: Option<Instant> = None;
                         loop {
                             enum Action {
                                 Shutdown(Vec<mpsc::SyncSender<()>>),
                                 Hide(HideRequest),
                                 Show(ShowRequest),
+                                /// The caption on screen was shown for its display time.
+                                Expire,
                             }
                             let action = {
                                 let (lock, cv) = &*worker_inbox;
@@ -298,7 +395,19 @@ impl CaptionOverlayHandle {
                                     && q.pending_hide.is_none()
                                     && q.pending_show.is_none()
                                 {
-                                    q = cv.wait(q).unwrap_or_else(|e| e.into_inner());
+                                    match hide_at {
+                                        Some(at) => {
+                                            let now = Instant::now();
+                                            if now >= at {
+                                                break;
+                                            }
+                                            q = cv
+                                                .wait_timeout(q, at - now)
+                                                .map(|(q, _)| q)
+                                                .unwrap_or_else(|e| e.into_inner().0);
+                                        }
+                                        None => q = cv.wait(q).unwrap_or_else(|e| e.into_inner()),
+                                    }
                                 }
                                 if q.shutdown {
                                     let replies = std::mem::take(&mut q.shutdown_replies);
@@ -315,10 +424,26 @@ impl CaptionOverlayHandle {
                                     }
                                     Action::Show(show)
                                 } else {
-                                    continue;
+                                    Action::Expire
                                 }
                             };
                             match action {
+                                Action::Expire => {
+                                    hide_at = None;
+                                    if mgr.hide(OverlayKind::Caption).is_ok() {
+                                        displayed_epoch = None;
+                                        let waker = {
+                                            let mut guard = worker_state
+                                                .lock()
+                                                .unwrap_or_else(|e| e.into_inner());
+                                            guard.snapshot.caption_overlay_open = false;
+                                            guard.waker.clone()
+                                        };
+                                        if let Some(waker) = waker {
+                                            waker.wake();
+                                        }
+                                    }
+                                }
                                 Action::Shutdown(replies) => {
                                     let _ = mgr.hide(OverlayKind::Caption);
                                     drop(mgr);
@@ -328,6 +453,7 @@ impl CaptionOverlayHandle {
                                     return;
                                 }
                                 Action::Hide(hide) => {
+                                    hide_at = None;
                                     let skip_for_newer_caption = hide.epoch.is_some_and(|epoch| {
                                         displayed_epoch.is_some_and(|shown| shown > epoch)
                                     });
@@ -403,8 +529,12 @@ impl CaptionOverlayHandle {
                                         }
                                     };
                                     if let Some(epoch) = shown_epoch {
+                                        show.spec.bounds = show.look.bounds(mgr.work_area());
+                                        show.spec.caption_style = Some(show.look.style());
                                         let res = mgr.show(&show.spec);
                                         if res.is_ok() {
+                                            // Shown anew or changed: it stays for its display time.
+                                            hide_at = Some(Instant::now() + show.look.display);
                                             // Always record the displayed epoch regardless of gate
                                             // changes that raced with `mgr.show()` so any queued
                                             // `Hide` knows which session's caption is on screen.
@@ -479,6 +609,7 @@ impl CaptionOverlayHandle {
         spec: OverlayWindowSpec,
         expected_epoch: Option<u64>,
         caption_seq: Option<u64>,
+        look: DesktopCaptionLook,
     ) -> Option<mpsc::Receiver<()>> {
         let inbox = self.inbox.as_ref()?;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
@@ -508,6 +639,7 @@ impl CaptionOverlayHandle {
             spec,
             expected_epoch,
             caption_seq,
+            look,
             reply: reply_tx,
         });
         cv.notify_one();
@@ -680,6 +812,7 @@ impl RealtimeController {
             latest_caption_item_id: None,
             latest_caption_epoch: None,
             latest_caption_seq: 0,
+            caption_translation_only: false,
             pending_mic_op: None,
             mic_op_in_flight: false,
             pending_start: false,
@@ -797,11 +930,13 @@ impl RealtimeController {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner());
                 gate.enabled = overlay_desktop;
+                gate.look = DesktopCaptionLook::from_config(&cfg);
             }
             let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
             guard.snapshot.translation_enabled = cfg.read(keys::ENABLE_TRANSLATION);
             guard.snapshot.send_to_chatbox = cfg.read(keys::SEND_MESSAGE_TO_VRC);
             guard.snapshot.caption_overlay_enabled = overlay_desktop;
+            guard.caption_translation_only = cfg.read(keys::OVERLAY_SHOW_ONLY_TRANSLATED_MESSAGES);
             guard.snapshot.auto_mic_select = cfg.read(keys::AUTO_MIC_SELECT);
             guard.snapshot.selected_mic_id = cfg.read(keys::SELECTED_MIC_DEVICE_ID);
             guard.snapshot.selected_mic_name = cfg.read(keys::SELECTED_MIC_DEVICE);
@@ -1139,7 +1274,7 @@ impl RealtimeController {
                         && !guard.snapshot.latest_caption.is_empty()
                     {
                         Some((
-                            guard.snapshot.latest_caption.clone(),
+                            overlay_caption(&guard.snapshot.latest_original, &guard.snapshot.latest_translation, guard.caption_translation_only),
                             guard.session_epoch,
                             guard.latest_caption_seq,
                         ))
@@ -1214,6 +1349,37 @@ impl RealtimeController {
     }
 
     /// Sends an arbitrary core endpoint request (used by tests and advanced controls).
+    /// Takes how the desktop captions look and where they stand, as the settings say now. Called
+    /// once a frame; a look that changed applies at once to the caption on screen.
+    pub fn set_desktop_caption_look(&self, look: DesktopCaptionLook) {
+        {
+            let mut gate = self.caption_overlay.gate.lock().unwrap_or_else(|e| e.into_inner());
+            if gate.look == look {
+                return;
+            }
+            gate.look = look.clone();
+        }
+        let on_screen = {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.caption_translation_only = look.translation_only;
+            (guard.snapshot.caption_overlay_open
+                && guard.accepting_speech
+                && guard.latest_caption_epoch == Some(guard.session_epoch)
+                && !guard.snapshot.latest_caption.is_empty())
+            .then(|| {
+                (
+                    overlay_caption(&guard.snapshot.latest_original, &guard.snapshot.latest_translation, look.translation_only),
+                    guard.session_epoch,
+                    guard.latest_caption_seq,
+                )
+            })
+        };
+        // The caption on screen is drawn again in the new look; one that was taken away stays away.
+        if let Some((text, epoch, caption_seq)) = on_screen {
+            push_caption_to_overlay_with_seq(&text, Some(epoch), Some(caption_seq), &self.caption_overlay, &self.shutting_down, false);
+        }
+    }
+
     pub fn send_request(&self, endpoint: &str, data: Option<&Value>) {
         self.link.send(endpoint, data);
     }
@@ -1499,6 +1665,7 @@ fn push_caption_to_overlay_with_seq(
         truncate_chars(caption, MAX_CAPTION_TITLE_CHARS)
     );
     spec.caption_text = Some(caption.trim().to_string());
+    let look;
 
     // Fast pre-check under the non-blocking gate so disabled/stopped/stale captions never even
     // touch the overlay worker queue; the worker re-checks the same gate right before `show()`.
@@ -1512,9 +1679,10 @@ fn push_caption_to_overlay_with_seq(
             return;
         }
         spec.font_path = gate.font_path.clone();
+        look = gate.look.clone();
     }
 
-    let Some(reply_rx) = caption_overlay.enqueue_show(spec, expected_epoch, caption_seq) else {
+    let Some(reply_rx) = caption_overlay.enqueue_show(spec, expected_epoch, caption_seq, look) else {
         return;
     };
     // Core notification paths (`handle_backend_line`) pass `wait_for_completion = false` so they
@@ -1832,11 +2000,12 @@ fn handle_backend_line(
                     };
                     let caption = format_caption_line(orig, &trans_joined);
                     if !caption.is_empty() {
-                        guard.snapshot.latest_caption = caption.clone();
+                        guard.snapshot.latest_caption = caption;
                         guard.latest_caption_epoch = Some(guard.session_epoch);
                         guard.latest_caption_seq += 1;
+                        let shown = overlay_caption(orig, &trans_joined, guard.caption_translation_only);
                         caption_to_push =
-                            Some((caption, guard.session_epoch, guard.latest_caption_seq));
+                            Some((shown, guard.session_epoch, guard.latest_caption_seq));
                     }
                 }
             }
@@ -1922,11 +2091,16 @@ fn handle_backend_line(
                                     &guard.snapshot.latest_translation,
                                 );
                                 if !caption.is_empty() {
-                                    guard.snapshot.latest_caption = caption.clone();
+                                    guard.snapshot.latest_caption = caption;
                                     guard.latest_caption_epoch = Some(guard.session_epoch);
                                     guard.latest_caption_seq += 1;
+                                    let shown = overlay_caption(
+                                        &guard.snapshot.latest_original,
+                                        &guard.snapshot.latest_translation,
+                                        guard.caption_translation_only,
+                                    );
                                     caption_to_push = Some((
-                                        caption,
+                                        shown,
                                         guard.session_epoch,
                                         guard.latest_caption_seq,
                                     ));
@@ -2309,6 +2483,7 @@ mod tests {
             latest_caption_item_id: None,
             latest_caption_epoch: None,
             latest_caption_seq: 0,
+            caption_translation_only: false,
             pending_mic_op: None,
             mic_op_in_flight: false,
             pending_start: false,
@@ -3772,7 +3947,7 @@ mod tests {
         for i in 1..=8 {
             let mut spec = OverlayWindowSpec::caption_default(DEFAULT_CAPTION_RECT);
             spec.caption_text = Some(format!("caption-{i}"));
-            let _ = overlay.enqueue_show(spec, Some(1), Some(i as u64));
+            let _ = overlay.enqueue_show(spec, Some(1), Some(i as u64), DesktopCaptionLook::default());
         }
 
         // Release the stalled first Show and wait for the latest coalesced caption to land.
@@ -4256,7 +4431,7 @@ mod tests {
         {
             let mut spec = OverlayWindowSpec::caption_default(DEFAULT_CAPTION_RECT);
             spec.caption_text = Some("Show B".to_string());
-            let _ = overlay.enqueue_show(spec, Some(1), Some(2));
+            let _ = overlay.enqueue_show(spec, Some(1), Some(2), DesktopCaptionLook::default());
         }
 
         // 3. Release Show A: Show A finishes, then worker executes Hide (closing the window),
@@ -4281,6 +4456,108 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         assert!(state.lock().unwrap().snapshot.caption_overlay_open);
+    }
+
+    #[test]
+    fn the_desktop_caption_stands_on_the_work_area_as_its_settings_say() {
+        let look = DesktopCaptionLook::default();
+        let area = OverlayRect { x: 0, y: 0, width: 2000, height: 1000 };
+        // 80% of the width, centred; 3% of the height from the bottom; three lines high.
+        let bottom = look.bounds(Some(area));
+        assert_eq!((bottom.x, bottom.width), (200, 1600));
+        assert_eq!(bottom.y + bottom.height as i32, 1000 - 30);
+        let style = look.style();
+        assert_eq!(style.font_size, 28.0);
+        assert!(bottom.height as f32 >= style.font_size * style.line_height_factor * 3.0 + style.pad_y * 2.0);
+        // At the top: 3% from the top edge, on a work area that does not start at 0.
+        let top = DesktopCaptionLook { top: true, ..look.clone() }.bounds(Some(OverlayRect { x: -1920, y: 40, width: 1920, height: 1000 }));
+        assert_eq!((top.x, top.y), (-1920 + 192, 40 + 30));
+        // A large text is never more than 34% of the area high.
+        let large = DesktopCaptionLook { font_size: 72, ..look.clone() }.bounds(Some(OverlayRect { x: 0, y: 0, width: 800, height: 400 }));
+        assert_eq!(large.height, 136);
+        // Where the overlay cannot tell its work area, a 1920 x 1080 one is assumed.
+        assert_eq!(look.bounds(None), look.bounds(Some(OverlayRect { x: 0, y: 0, width: 1920, height: 1080 })));
+        // The plate takes the opacity; the words stay opaque.
+        let clear = DesktopCaptionLook { opacity: 0.0, ..look.clone() }.style();
+        assert_eq!((clear.background_rgba[3], clear.text_rgba[3]), (0, 255));
+        assert_eq!(DesktopCaptionLook { opacity: 1.0, ..look }.style().background_rgba[3], 255);
+    }
+
+    #[test]
+    fn only_the_translation_is_shown_when_asked_and_when_there_is_one() {
+        assert_eq!(overlay_caption("こんにちは", "Hello", false), "Hello (こんにちは)");
+        assert_eq!(overlay_caption("こんにちは", "Hello", true), "Hello");
+        // Without a translation the original still shows.
+        assert_eq!(overlay_caption("こんにちは", " ", true), "こんにちは");
+    }
+
+    /// Records the specs it is shown and says when it is closed.
+    struct RecordingBackend {
+        shown: Arc<Mutex<Vec<OverlayWindowSpec>>>,
+        closed: mpsc::Sender<()>,
+        open: bool,
+    }
+
+    impl OverlayBackend for RecordingBackend {
+        fn capabilities(&self) -> OverlayCapabilities {
+            OverlayCapabilities { frameless: true, transparent: true, always_on_top: true, click_through: true, skip_taskbar: true, programmatic_placement: true }
+        }
+        fn open(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+            self.open = true;
+            self.shown.lock().unwrap().push(spec.clone());
+            Ok(())
+        }
+        fn update(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
+            self.shown.lock().unwrap().push(spec.clone());
+            Ok(())
+        }
+        fn set_click_through(&mut self, _kind: OverlayKind, _enabled: bool) -> Result<(), OverlayError> {
+            Ok(())
+        }
+        fn close(&mut self, _kind: OverlayKind) -> Result<(), OverlayError> {
+            self.open = false;
+            let _ = self.closed.send(());
+            Ok(())
+        }
+        fn is_open(&self, _kind: OverlayKind) -> bool {
+            self.open
+        }
+        fn work_area(&self) -> Option<OverlayRect> {
+            Some(OverlayRect { x: 0, y: 0, width: 1000, height: 1000 })
+        }
+    }
+
+    #[test]
+    fn a_desktop_caption_is_placed_and_styled_by_its_look_and_goes_away_after_its_time() {
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let (closed_tx, closed) = mpsc::channel();
+        let (state, overlay, shutting_down) =
+            test_state_with_backend(true, Box::new(RecordingBackend { shown: Arc::clone(&shown), closed: closed_tx, open: false }));
+        overlay.gate.lock().unwrap().look = DesktopCaptionLook { top: true, font_size: 40, display: Duration::from_millis(150), ..DesktopCaptionLook::default() };
+
+        push_caption_to_overlay_with_seq("字幕", Some(1), Some(1), &overlay, &shutting_down, true);
+        let spec = shown.lock().unwrap().last().cloned().expect("the caption was shown");
+        // On the backend's work area, at the top, in the size asked for.
+        assert_eq!((spec.bounds.x, spec.bounds.y, spec.bounds.width), (100, 30, 800));
+        assert_eq!(spec.caption_style.as_ref().map(|style| style.font_size), Some(40.0));
+        assert!(state.lock().unwrap().snapshot.caption_overlay_open);
+
+        // After its display time it is taken away, and the screen is told.
+        closed.recv_timeout(Duration::from_secs(2)).expect("the caption went away after its time");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && state.lock().unwrap().snapshot.caption_overlay_open {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!state.lock().unwrap().snapshot.caption_overlay_open);
+
+        // A caption that changes in time stays: each change counts its time again.
+        overlay.gate.lock().unwrap().look.display = Duration::from_millis(400);
+        push_caption_to_overlay_with_seq("一", Some(1), Some(2), &overlay, &shutting_down, true);
+        thread::sleep(Duration::from_millis(250));
+        push_caption_to_overlay_with_seq("一二", Some(1), Some(3), &overlay, &shutting_down, true);
+        thread::sleep(Duration::from_millis(250));
+        assert!(closed.try_recv().is_err(), "not taken away while it changed within its time");
+        closed.recv_timeout(Duration::from_secs(2)).expect("taken away once it stopped changing");
     }
 
     #[test]

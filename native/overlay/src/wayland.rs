@@ -264,6 +264,7 @@ impl WaylandWorkerState {
 
         let width = entry.width.max(1);
         let height = entry.height.max(1);
+        self.renderer.set_style(entry.spec.caption_style.clone().unwrap_or_default());
         let rendered = match entry.spec.caption_text.as_deref() {
             Some(text) => self.renderer.render_caption(
                 text,

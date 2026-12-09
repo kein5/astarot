@@ -28,7 +28,7 @@ use crate::wayland::{
     WAYLAND_LAYER_SHELL_PROTOCOL_MISSING, WaylandConnectError, WaylandOverlayBackend,
 };
 use crate::{
-    OverlayBackend, OverlayCapabilities, OverlayError, OverlayKind, OverlayWindowSpec,
+    OverlayBackend, OverlayCapabilities, OverlayError, OverlayKind, OverlayRect, OverlayWindowSpec,
     validate_spec_against_capabilities,
 };
 
@@ -322,6 +322,7 @@ impl X11OverlayBackend {
 
         // Pass `opacity = 1.0` to the software renderer so `spec.opacity` is applied exactly once
         // by `_NET_WM_WINDOW_OPACITY` instead of being double-attenuated.
+        self.renderer.set_style(spec.caption_style.clone().unwrap_or_default());
         let surface = self.renderer.render_caption(
             caption_text,
             spec.bounds.width.max(1),
@@ -559,6 +560,12 @@ impl Drop for X11OverlayBackend {
 impl OverlayBackend for X11OverlayBackend {
     fn capabilities(&self) -> OverlayCapabilities {
         self.capabilities
+    }
+
+    /// The whole screen: X11 tells no work area of its own without asking the window manager.
+    fn work_area(&self) -> Option<OverlayRect> {
+        let screen = &self.conn.setup().roots[self.screen_num];
+        Some(OverlayRect { x: 0, y: 0, width: u32::from(screen.width_in_pixels), height: u32::from(screen.height_in_pixels) })
     }
 
     fn open(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {

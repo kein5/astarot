@@ -15,6 +15,9 @@
 //!   that says so.
 //! - Behind "More settings": where each overlay stands and how it looks
 //!   ([`caption_look`](crate::caption_look)), showing the translation only, and voice typing.
+//! - The desktop captions ([`desktop_captions`](crate::desktop_captions)), where this PC can show
+//!   them: the switch is at the head of the page unless the app is used in VR alone and they are
+//!   off; where they stand and how they look is behind "More settings".
 //!
 //! The page changes nothing by being shown: every change is a press.
 
@@ -28,6 +31,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
 use serde_json::Value;
 
 use crate::caption_look::CaptionLook;
+use crate::desktop_captions::DesktopCaptions;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::setting_rows::{ButtonRow, SwitchRow, Writes, button_row, switch_row};
 use crate::settings_frame::{Environment, PageUi, sections};
@@ -87,6 +91,8 @@ pub struct CaptionsPage {
     writes: Writes,
     /// The look of the two caption overlays.
     look: CaptionLook,
+    /// The desktop captions' rows.
+    desktop: DesktopCaptions,
     /// Whether SteamVR can start the app on this install; none until the core has answered.
     steamvr_supported: Option<bool>,
     supported_read: RequestSlot,
@@ -109,6 +115,7 @@ impl Default for CaptionsPage {
         Self {
             writes: Writes::new(),
             look: CaptionLook::new(),
+            desktop: DesktopCaptions::new(),
             steamvr_supported: None,
             supported_read: RequestSlot::new(),
             steamvr: None,
@@ -156,6 +163,7 @@ impl CaptionsPage {
     /// it may have been changed in SteamVR meanwhile, which the core does not say.
     pub fn left(&mut self) {
         self.look.left();
+        self.desktop.left();
         self.retry_at = None;
         self.read_due = true;
     }
@@ -226,8 +234,25 @@ impl CaptionsPage {
         &mut self.writes
     }
 
-    /// Draws the page.
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, now: Instant) {
+    /// What the desktop captions' switch was pressed for since the last look, once: its host
+    /// hands it to the realtime controller, which opens or closes the caption window.
+    pub fn take_desktop_toggle(&mut self) -> Option<bool> {
+        self.desktop.take_toggle()
+    }
+
+    /// Draws the page. `desktop` is whether the desktop captions are on, where this PC can show
+    /// them; none where it cannot.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        config: &Config,
+        link: Option<&CoreLink>,
+        desktop: Option<bool>,
+        now: Instant,
+    ) {
         let small_log: bool = config.read(keys::OVERLAY_SMALL_LOG);
         let large_log: bool = config.read(keys::OVERLAY_LARGE_LOG);
         let vr_panel: bool = config.read(keys::OVERLAY_VR_PANEL);
@@ -236,12 +261,28 @@ impl CaptionsPage {
         if in_sight {
             self.headset(ui, theme, page, config, link);
         }
+        // The desktop captions are at the head of the page unless the app is used in VR alone
+        // and they are off.
+        let ready = link.is_some_and(CoreLink::is_ready);
+        let desktop_in_sight = page.usage().environment != Environment::Vr || desktop == Some(true);
+        if let Some(on) = desktop
+            && desktop_in_sight
+        {
+            self.desktop.show_switch(ui, theme, page, on, ready);
+        }
         page.advanced(ui, |ui, page| {
             if !in_sight {
                 // Used on the desktop alone: what belongs to the headset is kept here.
                 let kept = [text::vr_fold::TITLE.to_string(), text::vr_fold::STATUS.to_string()].join(" · ");
                 status_readout(ui, theme, ReadoutTone::Info, &kept);
                 self.headset(ui, theme, page, config, link);
+            }
+            if let Some(on) = desktop {
+                if !desktop_in_sight {
+                    self.desktop.show_switch(ui, theme, page, on, ready);
+                }
+                // Where the desktop captions stand and how they look.
+                self.desktop.show_look(ui, theme, page, config, link, &mut self.writes);
             }
             // Where each overlay stands and how it looks.
             self.look.show(ui, theme, page, config, link, &mut self.writes, now);

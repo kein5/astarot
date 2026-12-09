@@ -53,6 +53,10 @@ struct Host {
     theme: SegalTheme,
     vrchat: VrchatPage,
     captions: CaptionsPage,
+    /// Whether the desktop captions are on, where the PC can show them, and what their switch
+    /// was pressed for, in order: the realtime controller's part in the settings window.
+    desktop: Option<bool>,
+    desktop_toggles: Vec<bool>,
     updater_page: UpdaterPage,
     about: AboutPage,
     advanced: AdvancedPage,
@@ -86,7 +90,11 @@ impl App for Host {
             frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
                 PageId::Vrchat => self.opened.extend(self.vrchat.show(ui, &theme, page, &config, None)),
                 PageId::Vr => {
-                    self.captions.show(ui, &theme, page, &config, None, Instant::now());
+                    self.captions.show(ui, &theme, page, &config, None, self.desktop, Instant::now());
+                    if let Some(on) = self.captions.take_desktop_toggle() {
+                        self.desktop_toggles.push(on);
+                        self.desktop = Some(on);
+                    }
                     let families = [(String::new(), "Noto Sans JP".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
                     self.appearance.show_caption_font(ui, &theme, page, &config, None, &families);
                 }
@@ -187,7 +195,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -554,8 +562,56 @@ fn the_search_leaves_out_start_with_steamvr_where_steamvr_cannot_start_the_app()
     // No core has said that SteamVR can start the app, so the row is not drawn: a result
     // would lead nowhere, and there is none. The other rows of the page are found.
     assert!(!app.settings_frame_mut().open_setting("vr.steamvr_auto_launch"));
+    // Without the realtime controller nothing can show desktop captions: their rows are not
+    // drawn, and the search leads to none of them.
+    for id in ["vr.desktop_overlay", "vr.desktop_overlay_position", "vr.desktop_overlay_opacity"] {
+        assert!(!app.settings_frame_mut().open_setting(id), "{id}");
+    }
     assert!(app.settings_frame_mut().open_setting("vr.overlay_small_log"));
     assert_eq!(app.settings_frame().page(), PageId::Vr);
+}
+
+#[test]
+fn the_desktop_captions_switch_goes_to_the_realtime_controller_and_their_look_is_behind_more_settings() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Vr);
+    // Where the PC cannot show desktop captions, none of their rows is drawn.
+    assert!(stage.find(Role::Switch, "Show captions on the desktop").is_none());
+    stage.open_more();
+    assert!(stage.find(Role::Slider, "Caption text size").is_none());
+    stage.click(Role::Button, "More settings");
+
+    // Where it can: the switch is at the head of the page while the app is used on the desktop.
+    stage.app.desktop = Some(false);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::Switch, "Show captions on the desktop").toggled(), Some(Toggled::False));
+    assert!(stage.says("Clicks go through the caption to the window under it."));
+    // Without a core it takes no press: the realtime controller is not asked.
+    stage.click(Role::Switch, "Show captions on the desktop");
+    assert!(stage.app.desktop_toggles.is_empty());
+
+    // Their look is behind "More settings", with the saved values.
+    assert!(stage.find(Role::Slider, "Caption text size").is_none());
+    stage.open_more();
+    assert!(stage.says("Where the captions appear"));
+    assert!(stage.says("28 px"), "the saved size");
+    assert!(stage.says("6 seconds"), "the saved display time");
+    assert!(stage.says("60%"), "the saved darkness");
+    for name in ["Caption text size", "Caption display duration", "Caption background darkness"] {
+        assert!(stage.node(Role::Slider, name).is_disabled(), "{name}: no change without a core");
+    }
+    // Nothing the CPUI captions cannot do is offered.
+    assert!(!stage.says("Hold Ctrl"));
+    assert!(!stage.says("Reset the caption position and text size"));
+
+    // Used in VR alone and off, the switch is kept behind "More settings" too.
+    let mut stage = Stage::on(PageId::Vr);
+    stage.app.config.write(keys::USAGE_ENVIRONMENT, "vr".to_string()).expect("saved");
+    stage.app.desktop = Some(false);
+    stage.frames(3);
+    assert!(stage.find(Role::Switch, "Show captions on the desktop").is_none(), "{:?}", stage.labels(Role::Switch));
+    stage.open_more();
+    assert!(stage.find(Role::Switch, "Show captions on the desktop").is_some());
 }
 
 #[test]
