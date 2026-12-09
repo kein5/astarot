@@ -3,7 +3,8 @@
 //! The check is local: no DNS and no request. Plain HTTP is allowed only to this PC and the LAN
 //! ([`is_local_host`]: `localhost`, loopback, the private IPv4 ranges, link-local, IPv6 unique
 //! local addresses and `.local` names); everything else needs HTTPS. A URL may not carry user
-//! info, a fragment, a backslash, port 0 or a query parameter whose name looks like a secret.
+//! info, a fragment, a backslash, port 0, a host in brackets that is not IPv6 or a query parameter
+//! whose name looks like a secret.
 //! When it connects, the HTTP client of `astarot_translation` also refuses plain HTTP to a name
 //! that resolves outside this PC and the LAN.
 //!
@@ -49,17 +50,25 @@ fn urlsplit(url: &str) -> Option<Split<'_>> {
     Some(Split { scheme: scheme.to_ascii_lowercase(), netloc, query, fragment })
 }
 
-/// `hostname` and `port` of a netloc without user info; `Err` where Python raises.
+/// `hostname` and `port` of a netloc without user info; `Err` where Python raises. Brackets hold
+/// an IPv6 address and nothing else, only `:` and the port may follow them, and a host outside
+/// them has no bracket (RFC 3986). The HTTP client reads a URL by the same rule
+/// (`astarot_net_transport::url::Url::parse`), so that a URL saved here is one it can use. Python
+/// also takes an IPvFuture or a zone ID in the brackets, which the client cannot read.
 fn host_and_port(hostinfo: &str) -> Result<(String, Option<u32>), ()> {
     let (host, port) = if let Some(bracketed) = hostinfo.strip_prefix('[') {
         let (host, after) = bracketed.split_once(']').ok_or(())?;
-        (host, after.strip_prefix(':'))
+        host.parse::<std::net::Ipv6Addr>().map_err(|_| ())?;
+        (host, if after.is_empty() { None } else { Some(after.strip_prefix(':').ok_or(())?) })
     } else {
         match hostinfo.split_once(':') {
             Some((host, port)) => (host, Some(port)),
             None => (hostinfo, None),
         }
     };
+    if host.contains(['[', ']']) {
+        return Err(());
+    }
     let port = match port {
         None | Some("") => None,
         Some(text) => {
@@ -175,6 +184,28 @@ mod tests {
             assert!(validate_api_url(bad, true).is_err(), "{bad}");
         }
         assert!(validate_api_url("", false).is_err());
+    }
+
+    /// The HTTP client refuses these when it connects (PR #2015): a bracketed host that is not
+    /// IPv6, text after `]` without `:`, and a bracket outside a bracketed host. Before, they were
+    /// saved and then read as another port or host, or refused only at the connection.
+    #[test]
+    fn brackets_hold_an_ipv6_address_and_only_a_port_follows_them() {
+        for ok in [
+            "http://[::1]/v1", "http://[::1]:/v1", "http://[FD00::5]:11434", "https://[2001:db8::1]:443/v1",
+            "https://[::ffff:192.0.2.1]/v1",
+        ] {
+            assert!(validate_api_url(ok, false).is_ok(), "{ok}");
+        }
+        for bad in [
+            "http://[::1]x/", "http://[::1]8080/", "https://[example.com]/", "http://[127.0.0.1]/",
+            "https://[]/", "https://[v1.fe80::1]/", "https://[fe80::1%25eth0]/", "https://[::1]:80:90/",
+            "https://a[b]/", "https://[::1][::2]/", "https://x[::1]/", "https://[[::1]]/",
+        ] {
+            assert!(validate_api_url(bad, true).is_err(), "{bad}");
+            assert!(!valid_saved_api_url(&serde_json::json!(bad)), "{bad}");
+        }
+        assert!(!is_loopback_url("http://[127.0.0.1]/"));
     }
 
     #[test]
