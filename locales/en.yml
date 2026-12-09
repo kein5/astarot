@@ -4352,6 +4352,20 @@ cpui:
             instructions_control_characters: "Additional instructions cannot use tabs or other control characters. Remove them."
             compute_device_description: "The device that does the processing for translation"
             compute_type_description: "Processing types the selected device can use"
+            # The address of LM Studio. The shipping screen writes the label as it is, without a key.
+            lmstudio_url: "LM Studio URL"
+            # Whether an API key is saved. The saved key itself is never shown.
+            key_saved: "A key is saved. To change it, paste the new key and press Enter."
+            key_none: "No key is saved. Paste the key and press Enter."
+            delete_key: "Delete the key"
+            # The button that opens the page of the service where a key is made.
+            get_key: "Get a key"
+            # The group of the OpenAI-compatible server, and its rows. The shipping labels hold
+            # "OpenAI-compatible", one word too wide for a narrow window, so the group names it.
+            compatible_title: "Server compatible with OpenAI"
+            compatible_url: "Server URL"
+            compatible_key: "Server API key"
+            compatible_model: "Server model"
         display:
             title: "Display"
             font_description: "Font for the text on the screen"

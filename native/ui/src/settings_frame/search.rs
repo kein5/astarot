@@ -23,6 +23,14 @@ pub mod sections {
     pub const VOICE_ROUTE: &str = "voice_route";
     /// The translation's instructions and its processing device.
     pub const TRANSLATION: &str = "translation";
+    /// The model that translates on this PC, and the downloads of the models.
+    pub const TRANSLATION_LOCAL: &str = "translation_local";
+    /// The API keys of the translation services, and their models.
+    pub const TRANSLATION_API: &str = "translation_api";
+    /// LM Studio, Ollama and the OpenAI-compatible server.
+    pub const TRANSLATION_SERVERS: &str = "translation_servers";
+    /// What the LLM engines are asked besides the text: the temperature.
+    pub const TRANSLATION_LLM: &str = "translation_llm";
     /// The font, the UI size and the window's behavior.
     pub const DISPLAY: &str = "display";
     /// The virtual microphone guide, where a virtual cable is needed.
@@ -176,6 +184,24 @@ const SEND_FORMAT_TEXTS: &[Key] = &[
 /// Every setting the search finds, in the order of the menu's pages and of their rows.
 pub const SETTINGS: &[SettingEntry] = &[
     entry(
+        "translation.model",
+        PageId::Translation,
+        sections::TRANSLATION_LOCAL,
+        config_page::translation::ctranslate2_weight_type::LABEL,
+        Some(config_page::translation::ctranslate2_weight_type::DESC),
+        &[config_page::translation::local_section::LABEL],
+    ),
+    SettingEntry {
+        names: &["M2M100", "NLLB-200"],
+        ..entry(
+            "translation.downloads",
+            PageId::Translation,
+            sections::TRANSLATION_LOCAL,
+            model_downloads::TITLE,
+            None,
+            &[model_downloads::REVIEW],
+        )
+    },    entry(
         "translation.instructions",
         PageId::Translation,
         sections::TRANSLATION,
@@ -198,7 +224,109 @@ pub const SETTINGS: &[SettingEntry] = &[
         compute_text::LABEL_TYPE,
         Some(text::translation::COMPUTE_TYPE_DESCRIPTION),
         &[],
-    ),
+    ),    SettingEntry {
+        names: &["DeepL"],
+        ..entry("translation.deepl_auth_key", PageId::Translation, sections::TRANSLATION_API, config_page::translation::deepl_auth_key::LABEL, Some(config_page::translation::deepl_auth_key::DESC), &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["Google Cloud"],
+        ..entry("translation.google_cloud_auth_key", PageId::Translation, sections::TRANSLATION_API, config_page::translation::google_cloud_auth_key::LABEL, Some(config_page::translation::google_cloud_auth_key::DESC), &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["Papago"],
+        ..entry("translation.papago_client_id", PageId::Translation, sections::TRANSLATION_API, config_page::translation::papago_client_id::LABEL, Some(config_page::translation::papago_client_id::DESC), &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["Papago"],
+        ..entry("translation.papago_auth_key", PageId::Translation, sections::TRANSLATION_API, config_page::translation::papago_auth_key::LABEL, None, &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["Plamo"],
+        ..entry("translation.plamo_auth_key", PageId::Translation, sections::TRANSLATION_API, config_page::translation::plamo_auth_key::LABEL, None, &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["Plamo"],
+        ..entry("translation.select_plamo_model", PageId::Translation, sections::TRANSLATION_API, config_page::translation::select_plamo_model::LABEL, None, &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["Gemini"],
+        ..entry("translation.gemini_auth_key", PageId::Translation, sections::TRANSLATION_API, config_page::translation::gemini_auth_key::LABEL, None, &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["Gemini"],
+        ..entry("translation.select_gemini_model", PageId::Translation, sections::TRANSLATION_API, config_page::translation::select_gemini_model::LABEL, None, &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["OpenAI"],
+        ..entry("translation.openai_auth_key", PageId::Translation, sections::TRANSLATION_API, config_page::translation::openai_auth_key::LABEL, None, &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["OpenAI"],
+        ..entry("translation.select_openai_model", PageId::Translation, sections::TRANSLATION_API, config_page::translation::select_openai_model::LABEL, None, &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["Groq"],
+        ..entry("translation.groq_auth_key", PageId::Translation, sections::TRANSLATION_API, config_page::translation::groq_auth_key::LABEL, None, &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["Groq"],
+        ..entry("translation.select_groq_model", PageId::Translation, sections::TRANSLATION_API, config_page::translation::select_groq_model::LABEL, None, &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["OpenRouter"],
+        ..entry("translation.openrouter_auth_key", PageId::Translation, sections::TRANSLATION_API, config_page::translation::openrouter_auth_key::LABEL, None, &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["OpenRouter"],
+        ..entry("translation.select_openrouter_model", PageId::Translation, sections::TRANSLATION_API, config_page::translation::select_openrouter_model::LABEL, None, &[config_page::translation::api_section::LABEL])
+    },
+    SettingEntry {
+        names: &["LM Studio"],
+        ..entry("translation.lmstudio_url", PageId::Translation, sections::TRANSLATION_SERVERS, text::translation::LMSTUDIO_URL, None, &[config_page::common::connection_check::BUTTON_LABEL])
+    },
+    SettingEntry {
+        names: &["LM Studio"],
+        ..entry("translation.lmstudio_connection", PageId::Translation, sections::TRANSLATION_SERVERS, config_page::translation::lmstudio_connection_check::LABEL, None, &[config_page::common::connection_check::BUTTON_LABEL])
+    },
+    SettingEntry {
+        names: &["LM Studio"],
+        ..entry("translation.select_lmstudio_model", PageId::Translation, sections::TRANSLATION_SERVERS, config_page::translation::select_lmstudio_model::LABEL, None, &[config_page::common::connection_check::BUTTON_LABEL])
+    },
+    SettingEntry {
+        names: &["Ollama"],
+        ..entry("translation.ollama_url", PageId::Translation, sections::TRANSLATION_SERVERS, config_page::translation::ollama_url::LABEL, Some(config_page::translation::ollama_url::DESC), &[config_page::common::connection_check::BUTTON_LABEL])
+    },
+    SettingEntry {
+        names: &["Ollama"],
+        ..entry("translation.ollama_connection", PageId::Translation, sections::TRANSLATION_SERVERS, config_page::translation::ollama_connection_check::LABEL, None, &[config_page::common::connection_check::BUTTON_LABEL])
+    },
+    SettingEntry {
+        names: &["Ollama"],
+        ..entry("translation.select_ollama_model", PageId::Translation, sections::TRANSLATION_SERVERS, config_page::translation::select_ollama_model::LABEL, None, &[config_page::common::connection_check::BUTTON_LABEL])
+    },
+    SettingEntry {
+        names: &["OpenAI-compatible"],
+        ..entry("translation.openai_compatible_url", PageId::Translation, sections::TRANSLATION_SERVERS, text::translation::COMPATIBLE_URL, Some(config_page::translation::openai_compatible_url::DESC), &[config_page::common::connection_check::BUTTON_LABEL])
+    },
+    SettingEntry {
+        names: &["OpenAI-compatible"],
+        ..entry("translation.openai_compatible_auth_key", PageId::Translation, sections::TRANSLATION_SERVERS, text::translation::COMPATIBLE_KEY, None, &[config_page::common::connection_check::BUTTON_LABEL])
+    },
+    SettingEntry {
+        names: &["OpenAI-compatible"],
+        ..entry("translation.select_openai_compatible_model", PageId::Translation, sections::TRANSLATION_SERVERS, text::translation::COMPATIBLE_MODEL, None, &[config_page::common::connection_check::BUTTON_LABEL])
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "translation.temperature",
+            PageId::Translation,
+            sections::TRANSLATION_LLM,
+            config_page::translation::llm_translation_temperature::LABEL,
+            Some(config_page::translation::llm_translation_temperature::DESC),
+            &[config_page::translation::SECTION_LABEL_LLM_OPTIONS],
+        )
+    },
     entry(
         "voice_route.start_stop",
         PageId::Transcription,
@@ -1102,6 +1230,17 @@ impl SettingEntry {
                 searchable(&key.to_string()).contains(query)
                     || (english && searchable(key.reference_text()).contains(query))
             })
+            || self.filled_label_matches(query, english)
+    }
+
+    /// Whether `query` stands in the label as the results show it, with its placeholder filled
+    /// ("Toggle Text to speech (TTS)"), and in its English text when `english` is set.
+    fn filled_label_matches(&self, query: &str, english: bool) -> bool {
+        let Some((name, value)) = self.label_arg else { return false };
+        if searchable(&self.label_text()).contains(query) {
+            return true;
+        }
+        english && searchable(&self.label.reference_text().replace(&format!("{{{{{name}}}}}"), value.reference_text())).contains(query)
     }
 }
 
@@ -1206,7 +1345,14 @@ mod tests {
         assert_ne!(tts, rvc);
         assert!(tts.contains("TTS") && rvc.contains("RVC"), "{tts} / {rvc}");
         assert!(!tts.contains("{{"), "the placeholder is filled: {tts}");
+        // The name the results show finds the setting, also while another language is shown.
+        assert!(found(&tts, "en").contains(&"hotkeys.toggle_tts"), "{tts}");
+        assert!(!found(&tts, "en").contains(&"hotkeys.toggle_rvc"), "{tts}");
+        drop(_language);
+        let _language = astarot_i18n::testing::use_language("ja");
+        assert!(found(&tts, "ja").contains(&"hotkeys.toggle_tts"), "the English name: {tts}");
     }
+
     fn found(query: &str, language: &str) -> Vec<&'static str> {
         search(query, language, |_| true).into_iter().map(|entry| entry.id).collect()
     }

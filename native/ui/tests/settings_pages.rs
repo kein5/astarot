@@ -21,6 +21,7 @@ use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::ocr_page::OcrPage;
+use astarot_ui::translation_page::{Server, TranslationPage};
 use astarot_ui::gpu_report::{CheckView, Phase};
 use astarot_ui::captions_page::{CaptionsPage, SteamVr};
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
@@ -57,6 +58,7 @@ struct Host {
     appearance: AppearancePage,
     hotkeys: HotkeysPage,
     ocr: OcrPage,
+    translation: TranslationPage,
     /// Whether a row asked for a restart.
     restart: bool,
     dialogs: QueuedDialogs,
@@ -102,7 +104,10 @@ impl App for Host {
                 // A session with no global keys, as a Wayland session is for now.
                 PageId::Hotkeys => self.hotkeys.show(ui, &theme, page, &config, None, &astarot_platform::NoopHotkeys),
                 PageId::Ocr => self.ocr.show(ui, &theme, page, &config, None, &self.urls, Instant::now()),
-                _ => page.pending(ui),
+                PageId::Translation => {
+                    self.translation.show_local(ui, &theme, page, &config, None);
+                    self.translation.show_rest(ui, &theme, page, &config, None, &self.urls, Instant::now());
+                }                _ => page.pending(ui),
             });
         });
         self.frame = frame;
@@ -175,7 +180,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -1215,4 +1220,58 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
     stage.frames(3);
     assert!(stage.says("SteamVR headset view (left eye): Text recognition failed."));
     assert!(stage.find(Role::Slider, "SteamVR headset reading area: Width (%)").is_none(), "the headset's area only where it can be read");
+}
+
+// ------------------------------------------------------------------------- the Translation page
+
+#[test]
+fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Translation);
+    // The model in use, and what it may be used for.
+    assert!(stage.says("On your PC"));
+    assert_eq!(stage.node(Role::ComboBox, "Translation model").value(), Some("M2M100 418M · int8"));
+    assert!(stage.says("License: MIT (commercial use allowed)"));
+    assert!(stage.node(Role::ComboBox, "Translation model").is_disabled(), "no core: nothing can be changed");
+
+    // A key is typed into a field that hides it; with none saved, the page says so and the
+    // service's model waits for one.
+    assert!(stage.says("No key is saved. Paste the key and press Enter."));
+    assert!(stage.node(Role::PasswordInput, "DeepL API key").is_disabled());
+    assert!(stage.find(Role::Button, "DeepL API key: Delete the key").is_none(), "no key to delete");
+    assert!(stage.find(Role::Button, "DeepL API key: Open the API key management page").is_some());
+    assert!(stage.says("Correct API key required"));
+
+    // A key that is saved is said to be, and is not shown: the field stays empty.
+    stage.app.config.update_key(keys::AUTH_KEYS, "Gemini_API", Some("gemini-secret-that-is-never-shown")).unwrap();
+    stage.frames(2);
+    assert!(stage.says("A key is saved. To change it, paste the new key and press Enter."));
+    assert!(stage.find(Role::Button, "Gemini API key: Delete the key").is_some());
+    assert!(!stage.says("gemini-secret"), "the saved key is never on the screen");
+
+    // A server's model waits for its connection; a check that reached it says so.
+    assert!(stage.says("LM Studio connection required"));
+    stage.app.translation.set_for_test(None, &[(Server::LmStudio, true), (Server::Ollama, false)]);
+    stage.frames(2);
+    assert!(stage.says("Connected"));
+    assert!(stage.says("Disconnected"));
+
+    // The downloads list the translation models only, each with its review.
+    stage.app.translation.downloads_mut().set_for_test(
+        &serde_json::json!({
+            "catalog_version": "v1",
+            "models": [
+                { "id": "m2m100-1-2b-onnx-int8", "name": "M2M100 1.2B", "target": "translation", "total_bytes": 1_200_000_000u64, "license": "MIT" },
+                { "id": "ppocrv6-small", "name": "PP-OCRv6 small", "target": "ocr", "total_bytes": 20_000_000u64, "license": "Apache-2.0" },
+            ],
+        }),
+        &serde_json::json!({}),
+    );
+    stage.frames(2);
+    assert!(stage.says("M2M100 1.2B"));
+    assert!(!stage.says("PP-OCRv6 small"));
+    // The temperature is under "More settings".
+    assert!(stage.find(Role::TextInput, "Temperature").is_none());
+    stage.open_more();
+    assert!(stage.find(Role::TextInput, "Temperature").is_some());
 }
