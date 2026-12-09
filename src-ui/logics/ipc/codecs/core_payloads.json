@@ -3691,6 +3691,916 @@
           "restrictions": []
         },
         {
+          "id": "cohere-transcribe-20-q8",
+          "target": "asr",
+          "name": "Cohere Transcribe 2.0 · Q8_0",
+          "provider": "Cohere Labs / sakasegawa",
+          "repo": "sakasegawa/cohere-transcribe-2.0-GGUF",
+          "revision": "2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/blob/2216e3e003943341daeebb0bdcd82cf9f749c188/README.md",
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/blob/2216e3e003943341daeebb0bdcd82cf9f749c188/LICENSE"
+          ],
+          "notice": "cohere_asr",
+          "artifacts": [
+            {
+              "filename": "cohere-transcribe-2.1B-v2.0-Q8_0.gguf",
+              "size": 2294619296,
+              "sha256": "1c4cd29d85424305b0f9b0b16b730a153e36fd0dd80f1e66a0f2f120c31caf7a",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 2294619296,
+          "destination": "<state>/downloaded_models/cohere-transcribe-20-q8/2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "source": "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "cohere-transcribe-2.0",
+            "label": "Cohere Transcribe 2.0",
+            "type": "q8_0",
+            "default": true,
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "detects": true,
+            "start": [],
+            "version": "0.15.0"
+          },
+          "profile": {
+            "summary": "cohere_asr_2",
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 2501818450,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "medium",
+            "cpu": "unverified",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "cohere-transcribe-20-f16",
+          "target": "asr",
+          "name": "Cohere Transcribe 2.0 · F16",
+          "provider": "Cohere Labs / sakasegawa",
+          "repo": "sakasegawa/cohere-transcribe-2.0-GGUF",
+          "revision": "2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/blob/2216e3e003943341daeebb0bdcd82cf9f749c188/README.md",
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/blob/2216e3e003943341daeebb0bdcd82cf9f749c188/LICENSE"
+          ],
+          "notice": "cohere_asr",
+          "artifacts": [
+            {
+              "filename": "cohere-transcribe-2.1B-v2.0-F16.gguf",
+              "size": 4303601856,
+              "sha256": "30b03b3425be979750912f9feca47a813e44e30a4838324d5ba022dbb42a8262",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 4303601856,
+          "destination": "<state>/downloaded_models/cohere-transcribe-20-f16/2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "source": "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "cohere-transcribe-2.0",
+            "label": "Cohere Transcribe 2.0",
+            "type": "f16",
+            "default": false,
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "detects": true,
+            "start": [],
+            "version": "0.15.0"
+          },
+          "profile": {
+            "summary": "cohere_asr_2",
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 4520453079,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "heavy",
+            "cpu": "unverified",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "cohere-transcribe-20-q6",
+          "target": "asr",
+          "name": "Cohere Transcribe 2.0 · Q6_K",
+          "provider": "Cohere Labs / sakasegawa",
+          "repo": "sakasegawa/cohere-transcribe-2.0-GGUF",
+          "revision": "2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/blob/2216e3e003943341daeebb0bdcd82cf9f749c188/README.md",
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/blob/2216e3e003943341daeebb0bdcd82cf9f749c188/LICENSE"
+          ],
+          "notice": "cohere_asr",
+          "artifacts": [
+            {
+              "filename": "cohere-transcribe-2.1B-v2.0-Q6_K.gguf",
+              "size": 1775632128,
+              "sha256": "fc4a08f48ed1f4c7c27a85b79ea7c20fd20036cd4f3bae0b7e183c7ba5c80bbe",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 1775632128,
+          "destination": "<state>/downloaded_models/cohere-transcribe-20-q6/2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "source": "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "cohere-transcribe-2.0",
+            "label": "Cohere Transcribe 2.0",
+            "type": "q6_k",
+            "default": false,
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "detects": true,
+            "start": [],
+            "version": "0.15.0"
+          },
+          "profile": {
+            "summary": "cohere_asr_2",
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 1986422374,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "medium",
+            "cpu": "unverified",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "cohere-transcribe-20-q5",
+          "target": "asr",
+          "name": "Cohere Transcribe 2.0 · Q5_K",
+          "provider": "Cohere Labs / sakasegawa",
+          "repo": "sakasegawa/cohere-transcribe-2.0-GGUF",
+          "revision": "2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/blob/2216e3e003943341daeebb0bdcd82cf9f749c188/README.md",
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/blob/2216e3e003943341daeebb0bdcd82cf9f749c188/LICENSE"
+          ],
+          "notice": "cohere_asr",
+          "artifacts": [
+            {
+              "filename": "cohere-transcribe-2.1B-v2.0-Q5_K.gguf",
+              "size": 1491026240,
+              "sha256": "67b4d3e5f1bb0d3fe90db3627050397a8edf67bb7c00e507951c451a81cd6c2b",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 1491026240,
+          "destination": "<state>/downloaded_models/cohere-transcribe-20-q5/2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "source": "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "cohere-transcribe-2.0",
+            "label": "Cohere Transcribe 2.0",
+            "type": "q5_k",
+            "default": false,
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "detects": true,
+            "start": [],
+            "version": "0.15.0"
+          },
+          "profile": {
+            "summary": "cohere_asr_2",
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 1696512082,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "medium",
+            "cpu": "unverified",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "cohere-transcribe-20-q4",
+          "target": "asr",
+          "name": "Cohere Transcribe 2.0 · Q4_K",
+          "provider": "Cohere Labs / sakasegawa",
+          "repo": "sakasegawa/cohere-transcribe-2.0-GGUF",
+          "revision": "2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/blob/2216e3e003943341daeebb0bdcd82cf9f749c188/README.md",
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/blob/2216e3e003943341daeebb0bdcd82cf9f749c188/LICENSE"
+          ],
+          "notice": "cohere_asr",
+          "artifacts": [
+            {
+              "filename": "cohere-transcribe-2.1B-v2.0-Q4_K.gguf",
+              "size": 1223161888,
+              "sha256": "f211ccfaa8babe6765906848b49d4e348d40f7132cae4634ba68664f440615c2",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 1223161888,
+          "destination": "<state>/downloaded_models/cohere-transcribe-20-q4/2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "source": "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "cohere-transcribe-2.0",
+            "label": "Cohere Transcribe 2.0",
+            "type": "q4_k",
+            "default": false,
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "detects": true,
+            "start": [],
+            "version": "0.15.0"
+          },
+          "profile": {
+            "summary": "cohere_asr_2",
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 1428076626,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "light",
+            "cpu": "unverified",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "cohere-transcribe-20-nano-q8",
+          "target": "asr",
+          "name": "Cohere Transcribe 2.0 Nano · Q8_0",
+          "provider": "Cohere Labs / sakasegawa",
+          "repo": "sakasegawa/cohere-transcribe-2.0-nano-GGUF",
+          "revision": "4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/blob/4155e4a616703c5ca9c62e75b3fb73c12abaaecf/README.md",
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/blob/4155e4a616703c5ca9c62e75b3fb73c12abaaecf/LICENSE"
+          ],
+          "notice": "cohere_asr",
+          "artifacts": [
+            {
+              "filename": "cohere-transcribe-456M-v2.0-Q8_0.gguf",
+              "size": 493259520,
+              "sha256": "5c697c255404e2dfc006c96500d34db677f2c750172065f5ff1ff3ce982fc672",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 493259520,
+          "destination": "<state>/downloaded_models/cohere-transcribe-20-nano-q8/4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "source": "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "cohere-transcribe-2.0-nano",
+            "label": "Cohere Transcribe 2.0 Nano",
+            "type": "q8_0",
+            "default": true,
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "detects": true,
+            "start": [],
+            "version": "0.15.0"
+          },
+          "profile": {
+            "summary": "cohere_asr_2_nano",
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 676457349,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "light",
+            "cpu": "unverified",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "cohere-transcribe-20-nano-f16",
+          "target": "asr",
+          "name": "Cohere Transcribe 2.0 Nano · F16",
+          "provider": "Cohere Labs / sakasegawa",
+          "repo": "sakasegawa/cohere-transcribe-2.0-nano-GGUF",
+          "revision": "4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/blob/4155e4a616703c5ca9c62e75b3fb73c12abaaecf/README.md",
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/blob/4155e4a616703c5ca9c62e75b3fb73c12abaaecf/LICENSE"
+          ],
+          "notice": "cohere_asr",
+          "artifacts": [
+            {
+              "filename": "cohere-transcribe-456M-v2.0-F16.gguf",
+              "size": 918262752,
+              "sha256": "8649fb005a0d5dec74215d17cf013dfc98fbd355bbe7452e6de2d5548fc22b9d",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 918262752,
+          "destination": "<state>/downloaded_models/cohere-transcribe-20-nano-f16/4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "source": "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "cohere-transcribe-2.0-nano",
+            "label": "Cohere Transcribe 2.0 Nano",
+            "type": "f16",
+            "default": false,
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "detects": true,
+            "start": [],
+            "version": "0.15.0"
+          },
+          "profile": {
+            "summary": "cohere_asr_2_nano",
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 1095216660,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "light",
+            "cpu": "unverified",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "cohere-transcribe-20-nano-q6",
+          "target": "asr",
+          "name": "Cohere Transcribe 2.0 Nano · Q6_K",
+          "provider": "Cohere Labs / sakasegawa",
+          "repo": "sakasegawa/cohere-transcribe-2.0-nano-GGUF",
+          "revision": "4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/blob/4155e4a616703c5ca9c62e75b3fb73c12abaaecf/README.md",
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/blob/4155e4a616703c5ca9c62e75b3fb73c12abaaecf/LICENSE"
+          ],
+          "notice": "cohere_asr",
+          "artifacts": [
+            {
+              "filename": "cohere-transcribe-456M-v2.0-Q6_K.gguf",
+              "size": 383467008,
+              "sha256": "c1e78a7e01e811501870e8290df9eea3ab6c7de59826e6e3bb7399cab995bd63",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 383467008,
+          "destination": "<state>/downloaded_models/cohere-transcribe-20-nano-q6/4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "source": "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "cohere-transcribe-2.0-nano",
+            "label": "Cohere Transcribe 2.0 Nano",
+            "type": "q6_k",
+            "default": false,
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "detects": true,
+            "start": [],
+            "version": "0.15.0"
+          },
+          "profile": {
+            "summary": "cohere_asr_2_nano",
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 558345748,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "light",
+            "cpu": "unverified",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "cohere-transcribe-20-nano-q5",
+          "target": "asr",
+          "name": "Cohere Transcribe 2.0 Nano · Q5_K",
+          "provider": "Cohere Labs / sakasegawa",
+          "repo": "sakasegawa/cohere-transcribe-2.0-nano-GGUF",
+          "revision": "4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/blob/4155e4a616703c5ca9c62e75b3fb73c12abaaecf/README.md",
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/blob/4155e4a616703c5ca9c62e75b3fb73c12abaaecf/LICENSE"
+          ],
+          "notice": "cohere_asr",
+          "artifacts": [
+            {
+              "filename": "cohere-transcribe-456M-v2.0-Q5_K.gguf",
+              "size": 323258208,
+              "sha256": "3d302912d2d61db4de9af715f36223272f968001694c5151c7d618ad4929614f",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 323258208,
+          "destination": "<state>/downloaded_models/cohere-transcribe-20-nano-q5/4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "source": "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "cohere-transcribe-2.0-nano",
+            "label": "Cohere Transcribe 2.0 Nano",
+            "type": "q5_k",
+            "default": false,
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "detects": true,
+            "start": [],
+            "version": "0.15.0"
+          },
+          "profile": {
+            "summary": "cohere_asr_2_nano",
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 493921239,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "light",
+            "cpu": "unverified",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "cohere-transcribe-20-nano-q4",
+          "target": "asr",
+          "name": "Cohere Transcribe 2.0 Nano · Q4_K",
+          "provider": "Cohere Labs / sakasegawa",
+          "repo": "sakasegawa/cohere-transcribe-2.0-nano-GGUF",
+          "revision": "4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "license": "Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/blob/4155e4a616703c5ca9c62e75b3fb73c12abaaecf/README.md",
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/blob/4155e4a616703c5ca9c62e75b3fb73c12abaaecf/LICENSE"
+          ],
+          "notice": "cohere_asr",
+          "artifacts": [
+            {
+              "filename": "cohere-transcribe-456M-v2.0-Q4_K.gguf",
+              "size": 266591104,
+              "sha256": "12e2d898e7df4261f96333448478e64f96d28c9d6543a2561021d9fd79349078",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 266591104,
+          "destination": "<state>/downloaded_models/cohere-transcribe-20-nano-q4/4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "source": "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf",
+          "guidance": {
+            "tier": "unknown",
+            "reference_memory_bytes": null,
+            "validation": {
+              "state": "pending",
+              "scope": null,
+              "device": null
+            }
+          },
+          "speech": {
+            "name": "cohere-transcribe-2.0-nano",
+            "label": "Cohere Transcribe 2.0 Nano",
+            "type": "q4_k",
+            "default": false,
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "detects": true,
+            "start": [],
+            "version": "0.15.0"
+          },
+          "profile": {
+            "summary": "cohere_asr_2_nano",
+            "languages": [
+              "ar",
+              "de",
+              "el",
+              "en",
+              "es",
+              "fr",
+              "it",
+              "ja",
+              "ko",
+              "nl",
+              "pl",
+              "pt",
+              "vi",
+              "zh"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 429496730,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "light",
+            "cpu": "unverified",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf"
+          ],
+          "restrictions": []
+        },
+        {
           "id": "silero-vad-v62",
           "target": "vad",
           "name": "Silero VAD v6.2 · F32",
@@ -4023,6 +4933,62 @@
           },
           "sources": [
             "https://huggingface.co/sakasegawa/Irodori-TTS-v4-Large-GGUF/tree/79cae5947a97e941c62912749e1387c8b35ec16b"
+          ],
+          "restrictions": []
+        },
+        {
+          "id": "irodori-v5-q8",
+          "target": "japanese",
+          "name": "Irodori-TTS v5 Small · Q8_0",
+          "provider": "Aratako / sakasegawa",
+          "repo": "sakasegawa/Irodori-TTS-v5-Small-GGUF",
+          "revision": "2ee8d8a2446038ea34ef09d55f5c0ad51251af33",
+          "license": "MIT + Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-GGUF/blob/2ee8d8a2446038ea34ef09d55f5c0ad51251af33/README.md",
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-GGUF/blob/2ee8d8a2446038ea34ef09d55f5c0ad51251af33/LICENSE-MIT",
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-GGUF/blob/2ee8d8a2446038ea34ef09d55f5c0ad51251af33/LICENSE-APACHE-2.0"
+          ],
+          "notice": "irodori_v5",
+          "artifacts": [
+            {
+              "filename": "Irodori-TTS-1.3B-v5-Q8_0.gguf",
+              "size": 1658369632,
+              "sha256": "b7e32a22df96c0de6c720b8f1fefcb44e4f4f2660e8e55d1ca310e703ac6cda7",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 1658369632,
+          "destination": "<state>/downloaded_models/irodori-v5-q8/2ee8d8a2446038ea34ef09d55f5c0ad51251af33",
+          "source": "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-GGUF/tree/2ee8d8a2446038ea34ef09d55f5c0ad51251af33",
+          "guidance": {
+            "tier": "standard",
+            "reference_memory_bytes": 2093796557,
+            "validation": {
+              "state": "passed",
+              "scope": "tts_speechcpp_0150_vulkan",
+              "device": "NVIDIA GeForce RTX 4080 SUPER",
+              "sampled_peak_bytes": 4005560320
+            }
+          },
+          "speech": null,
+          "profile": {
+            "summary": "irodori_v5",
+            "languages": [
+              "ja"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 1814623683,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "medium",
+            "cpu": "impractical",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-GGUF/tree/2ee8d8a2446038ea34ef09d55f5c0ad51251af33"
           ],
           "restrictions": []
         },
