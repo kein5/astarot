@@ -581,6 +581,18 @@ fn a_check_offers_the_newer_version_and_a_fetch_says_that_its_signature_holds() 
     assert!(stage.says("Version 9.9.9 was downloaded and its signature was verified. Installing it from this screen is not available yet."));
     assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Verified);
     assert!(stage.find(Role::Button, "Download 9.9.9 and check its signature").is_none(), "nothing more to fetch");
+
+    // A fetch reads what is out again. When a newer version came out since the check, the
+    // version it verified is the one that is told, with its own notes.
+    let mut stage = Stage::on(PageId::Updater);
+    stage.app.updater = Arc::new(FakeUpdater { fetch: UpdateFetchResult::Verified { version: "9.9.10".into(), path: "ASTAROT_setup.exe".into() }, ..FakeUpdater::installer() });
+    stage.click(Role::Button, "Check for updates");
+    stage.until_idle();
+    stage.click(Role::Button, "Download 9.9.9 and check its signature");
+    stage.until_idle();
+    assert!(stage.says("Version 9.9.10 was downloaded and its signature was verified."));
+    assert!(!stage.says("Version 9.9.9 was downloaded"));
+    assert!(stage.find(Role::Button, "Release notes for 9.9.10").is_some());
 }
 
 #[test]

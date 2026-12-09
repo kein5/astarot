@@ -259,18 +259,30 @@ impl UpdaterPage {
         if self.offered_on.is_some_and(|on| on != channel) && !self.is_busy() {
             self.forget_offer();
         }
-        match self.job.take() {
+        let answered = match self.job.take() {
             Some(Job::Check { result, asked_by_user, channel: asked_on }) => match result.try_recv() {
                 Ok(found) => self.take_check(found, asked_by_user, asked_on, channel),
-                Err(TryRecvError::Empty) => self.job = Some(Job::Check { result, asked_by_user, channel: asked_on }),
+                Err(TryRecvError::Empty) => {
+                    self.job = Some(Job::Check { result, asked_by_user, channel: asked_on });
+                    false
+                }
                 Err(TryRecvError::Disconnected) => self.take_check(UpdateCheckResult::Unavailable { reason: "update_check_failed".to_owned() }, asked_by_user, asked_on, channel),
             },
             Some(Job::Fetch { result, received, total, cancel }) => match result.try_recv() {
                 Ok(fetched) => self.take_fetch(fetched),
-                Err(TryRecvError::Empty) => self.job = Some(Job::Fetch { result, received, total, cancel }),
+                Err(TryRecvError::Empty) => {
+                    self.job = Some(Job::Fetch { result, received, total, cancel });
+                    false
+                }
                 Err(TryRecvError::Disconnected) => self.take_fetch(UpdateFetchResult::Failed { reason: "update_download_failed".to_owned() }),
             },
-            None => {}
+            None => false,
+        };
+        // The page's own check or fetch found out how things are: what the core's check said
+        // while it ran is older, and is not taken after it. One that found out nothing leaves
+        // the core's line to be taken at the next look.
+        if answered && let Some(said) = link.and_then(|link| link.latest_push(UPDATE_INFO_LINE)) {
+            self.info_seq = said.seq;
         }
         self.is_busy().then_some(BUSY_POLL)
     }
@@ -285,11 +297,11 @@ impl UpdaterPage {
     }
 
     /// What a check found. One that ended after another channel was chosen says nothing: its
-    /// answer belongs to the channel before.
-    fn take_check(&mut self, found: UpdateCheckResult, asked_by_user: bool, asked_on: UpdateChannel, now_on: UpdateChannel) {
+    /// answer belongs to the channel before. Whether it found out how things are.
+    fn take_check(&mut self, found: UpdateCheckResult, asked_by_user: bool, asked_on: UpdateChannel, now_on: UpdateChannel) -> bool {
         if asked_on != now_on {
             self.status = UpdateStatus::Idle;
-            return;
+            return false;
         }
         match found {
             UpdateCheckResult::Available { version, notes_url } => {
@@ -297,11 +309,13 @@ impl UpdaterPage {
                 self.offered_on = Some(asked_on);
                 self.verified = None;
                 self.status = UpdateStatus::Available;
+                true
             }
             UpdateCheckResult::UpToDate => {
                 self.offered = None;
                 self.offered_on = None;
                 self.status = UpdateStatus::UpToDate;
+                true
             }
             UpdateCheckResult::Unavailable { reason } => {
                 // An offer found before stays an offer; a check nobody pressed says nothing.
@@ -309,28 +323,39 @@ impl UpdaterPage {
                 if asked_by_user {
                     self.failure = Some(reason);
                 }
+                false
             }
         }
     }
 
-    fn take_fetch(&mut self, fetched: UpdateFetchResult) {
+    /// What a fetch ended with. Whether it found out how things are.
+    fn take_fetch(&mut self, fetched: UpdateFetchResult) -> bool {
         match fetched {
             UpdateFetchResult::Verified { version, .. } => {
+                // The fetch read the manifest again: the version it verified is the one that
+                // is told, with its own release notes, whatever the check before had found.
+                if self.offered.as_ref().is_none_or(|offered| offered.version != version) {
+                    self.offered = Some(Offered::of(&version, None));
+                }
                 self.verified = Some(version);
                 self.status = UpdateStatus::Verified;
+                true
             }
             UpdateFetchResult::UpToDate => {
                 self.offered = None;
                 self.offered_on = None;
                 self.status = UpdateStatus::UpToDate;
+                true
             }
             UpdateFetchResult::Cancelled => {
                 self.stopped = true;
                 self.status = UpdateStatus::Available;
+                false
             }
             UpdateFetchResult::Failed { reason } => {
                 self.failure = Some(reason);
                 self.status = UpdateStatus::Available;
+                false
             }
         }
     }
@@ -338,12 +363,25 @@ impl UpdaterPage {
     /// What the core's own check said since the last look: a newer version is an offer. That
     /// nothing is newer is not taken from it: it also says so when it did not ask.
     fn take_core_check(&mut self, link: &CoreLink, config: &Config) {
-        let Some(said) = link.latest_push(UPDATE_INFO_LINE).filter(|said| said.seq > self.info_seq) else { return };
-        self.info_seq = said.seq;
-        if self.is_busy() || said.status != 200 {
+        // While a check or a fetch of the page's own runs, the line waits: what that one finds
+        // decides whether the line is still wanted ([`Self::poll`]).
+        if self.is_busy() {
             return;
         }
-        if said.result.get("is_update_available").and_then(Value::as_bool) != Some(true) {
+        let Some(said) = link.latest_push(UPDATE_INFO_LINE).filter(|said| said.seq > self.info_seq) else { return };
+        self.info_seq = said.seq;
+        if said.status != 200 || said.result.get("is_update_available").and_then(Value::as_bool) != Some(true) {
+            return;
+        }
+        // The line names the channel that was asked. An offer of another channel than the one
+        // chosen now is none: the core checks the new channel itself and says so again.
+        let now_on = channel_of(config);
+        let asked_on = match said.result.get("channel").and_then(Value::as_str) {
+            Some("beta") => UpdateChannel::Beta,
+            Some(_) => UpdateChannel::Stable,
+            None => now_on,
+        };
+        if asked_on != now_on {
             return;
         }
         if let Some(version) = said.result.get("new_version").and_then(Value::as_str).filter(|version| !version.is_empty()) {
@@ -351,7 +389,7 @@ impl UpdaterPage {
                 return;
             }
             self.offered = Some(Offered::of(version, None));
-            self.offered_on = Some(channel_of(config));
+            self.offered_on = Some(asked_on);
             self.status = UpdateStatus::Available;
         }
     }
@@ -417,7 +455,8 @@ impl UpdaterPage {
                             progress(ui, theme, ReadoutTone::Info, &words, fraction);
                         }
                         UpdateStatus::Verified => {
-                            status_readout(ui, theme, ReadoutTone::Active, &tr!(text::VERIFIED, version = version_of(&offered)).to_string());
+                            let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
+                            status_readout(ui, theme, ReadoutTone::Active, &tr!(text::VERIFIED, version = verified).to_string());
                         }
                     }
                     if self.stopped {
