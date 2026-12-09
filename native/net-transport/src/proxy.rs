@@ -11,7 +11,7 @@
 //!
 //! The settings are read again for each request, as requests read them.
 
-use crate::url::{is_local_host, Url};
+use crate::url::{host_and_port, is_local_host, Url};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::IpAddr;
@@ -208,6 +208,9 @@ fn wildcard(pattern: &[u8], text: &[u8]) -> bool {
 }
 
 /// Reads a proxy URL: `http://[user:password@]host[:port][/]`, or the same without `http://`.
+/// The host and the port are read as [`Url::parse`] reads them (port 80 when none is given), so
+/// that a port with a sign, a bare IPv6 address or a host in brackets that is not IPv6 is not
+/// read as some other address.
 pub fn parse(text: &str) -> Proxy {
     let text = text.trim();
     let rest = match text.split_once("://") {
@@ -220,20 +223,7 @@ pub fn parse(text: &str) -> Proxy {
         Some((user_info, address)) => (Some(user_info), address),
         None => (None, authority),
     };
-    let (host, port) = if let Some(bracketed) = address.strip_prefix('[') {
-        let Some((host, after)) = bracketed.split_once(']') else { return Proxy::Unsupported };
-        match after.strip_prefix(':') {
-            Some(port) => (host, port.parse::<u16>().ok()),
-            None if after.is_empty() => (host, Some(80)),
-            None => return Proxy::Unsupported,
-        }
-    } else {
-        match address.rsplit_once(':') {
-            Some((host, port)) => (host, port.parse::<u16>().ok()),
-            None => (address, Some(80)),
-        }
-    };
-    let (Some(port), false) = (port.filter(|port| *port != 0), host.is_empty()) else { return Proxy::Unsupported };
+    let Ok((host, port)) = host_and_port(address, 80) else { return Proxy::Unsupported };
     let authorization = user_info.map(|user_info| {
         let (user, password) = user_info.split_once(':').unwrap_or((user_info, ""));
         format!("Basic {}", base64(format!("{}:{}", percent_decoded(user), percent_decoded(password)).as_bytes()))
