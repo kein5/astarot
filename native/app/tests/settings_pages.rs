@@ -1463,6 +1463,25 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
 }
 
 #[test]
+fn keys_that_come_with_the_starting_keys_repeat_in_one_frame_are_taken() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Hotkeys);
+    // Space on the row starts the wait; Space held repeats, and the keys pressed next come in
+    // the same frame as a repeat of it.
+    stage.tab_to(Role::Button, "Stop speech: Not set");
+    // Space comes as a key and as a shortcut, as the keyboard gives it.
+    stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
+    stage.key(cpui::Key::Space);
+    assert!(stage.says("Press the keys to use. Esc cancels."));
+    stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
+    stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods { cmd: false, ctrl: true, alt: false, shift: true }, key: 's'.into() });
+    stage.frames_until("the core saves the keys after the repeat", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn keys_saved_where_they_cannot_be_bound_are_said_under_their_row() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();

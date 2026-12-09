@@ -359,6 +359,9 @@ impl OcrPage {
             self.capture_read.send(link, &endpoint::get_data("ocr_capture_status"), None);
         }
         let next = self.capture_asked.map_or(CAPTURE_EVERY, |asked| (asked + CAPTURE_EVERY).saturating_duration_since(now));
+        // A read that is due while the one before still waits for its answer is not sent: the
+        // next look is a whole period away, not at once and again (its answer redraws anyway).
+        let next = if next.is_zero() && self.capture_read.is_pending() { CAPTURE_EVERY } else { next };
         Some(wait.map_or(next, |wait| wait.min(next)))
     }
 
@@ -438,7 +441,7 @@ impl OcrPage {
             });
         }
 
-        page.advanced(ui, |ui, page| {
+        let shown = page.advanced(ui, |ui, page| {
             page.section(ui, sections::OCR_DETECTION, |ui, page| {
                 setting_group(ui, theme, &tr!(text::DETECTION).to_string(), |ui| {
                     if let Some(found) = self.show_detector(ui, theme, page, config, link) {
@@ -499,6 +502,15 @@ impl OcrPage {
                 setting_group(ui, theme, &tr!(text::PERFORMANCE).to_string(), |ui| self.show_performance(ui, theme, page, config, link));
             });
         });
+        // "More settings" is closed: a window name typed there and not saved yet is saved now,
+        // as when the page is left (its field is no longer drawn to save it).
+        if shown.is_none() {
+            for (id, typed) in self.texts.take_left() {
+                if id == rows::WINDOW_TITLE {
+                    self.save_window_title(&typed, config, link);
+                }
+            }
+        }
 
         self.downloads.after_rows(ui, theme, link, urls, now, pressed);
     }

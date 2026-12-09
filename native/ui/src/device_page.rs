@@ -773,6 +773,10 @@ impl DevicePage {
             // given up, and the route takes no change until it is read again once reopened.
             self.direct = None;
             self.direct_read.cancel();
+            // The route's state (whether it is muted) is given up too: a mute changed meanwhile
+            // by a hotkey is not shown from the answer before.
+            self.route = None;
+            self.route_read.cancel();
             self.route_asked = None;
             // Its volume checks are no longer seen either: they are stopped, as when the page is
             // left, and a start still on its way is stopped once it is answered.
