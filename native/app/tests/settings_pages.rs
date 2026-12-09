@@ -42,6 +42,8 @@ struct Host {
     advanced: AdvancedPage,
     device: DevicePage,
     appearance: AppearancePage,
+    /// The families the caption font offers: automatic, and one this PC may or may not have.
+    caption_families: Vec<(String, String)>,
     /// The pickers the pages ask for: a test answers them in the user's place.
     dialogs: Arc<QueuedDialogs>,
     hotkeys: HotkeysPage,
@@ -55,6 +57,31 @@ struct Host {
 
 /// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
 struct ByHand;
+
+/// [`ByHand`] that records the channels it is asked to look at.
+#[derive(Default)]
+struct ByHandOnRecord {
+    channels: std::sync::Mutex<Vec<UpdateChannel>>,
+}
+
+impl UpdateService for ByHandOnRecord {
+    fn current_version(&self) -> &str {
+        ByHand.current_version()
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, channel: UpdateChannel) -> UpdateCheckResult {
+        self.channels.lock().unwrap().push(channel);
+        ByHand.check_for_update(channel)
+    }
+    fn mode(&self) -> UpdateMode {
+        ByHand.mode()
+    }
+    fn install_kind(&self) -> &str {
+        "windows_portable"
+    }
+}
 
 impl UpdateService for ByHand {
     fn current_version(&self) -> &str {
@@ -90,7 +117,38 @@ impl App for Host {
         self.updater_page.poll(Some(&link), config);
         let mut frame = std::mem::take(&mut self.frame);
         ui.column().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
-            frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
+            frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
+                // As the settings window does: every page that is not shown is told so, also
+                // when another page with content is shown.
+                let shown = page.id();
+                if shown != PageId::Hotkeys {
+                    self.hotkeys.left(config, Some(&link), self.keys.as_ref());
+                }
+                if shown != PageId::Ocr {
+                    self.ocr.left(config, Some(&link));
+                }
+                if shown != PageId::Appearance {
+                    self.appearance.left(config, Some(&link));
+                }
+                if shown != PageId::Device {
+                    self.device.left(config, Some(&link));
+                }
+                if shown != PageId::AdvancedSettings {
+                    self.advanced.left(config, Some(&link));
+                }
+                if shown != PageId::Vrchat {
+                    self.vrchat.left(config, Some(&link));
+                }
+                if shown != PageId::Translation {
+                    self.translation.left(config, Some(&link));
+                }
+                if shown != PageId::Transcription {
+                    self.transcription.left(config, Some(&link));
+                }
+                if shown != PageId::Tts {
+                    self.tts.left(config, Some(&link));
+                }
+                match shown {
                 PageId::Vrchat => {
                     self.vrchat.poll(&link, config, Instant::now());
                     if let Some(open) = self.vrchat.show(ui, &theme, page, config, Some(&link)) {
@@ -120,8 +178,7 @@ impl App for Host {
                     self.captions.poll(&link, config, now);
                     self.captions.show(ui, &theme, page, config, Some(&link), now);
                     self.appearance.poll(&link, true);
-                    let families = [(String::new(), "Noto Sans JP".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
-                    self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &families);
+                    self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &self.caption_families);
                 }
                 PageId::Appearance => {
                     self.appearance.poll(&link, false);
@@ -138,21 +195,12 @@ impl App for Host {
                     self.ocr.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
                 PageId::Translation => {
-                    // As the settings window does for the pages that are no longer shown.
-                    self.hotkeys.left(config, self.keys.as_ref());
-                    self.ocr.left(config, Some(&link));
-                    self.appearance.left(config, Some(&link));
-                    self.device.left(config, Some(&link));
-                    self.advanced.left(config, Some(&link));
-                    self.vrchat.left(config, Some(&link));
-                    self.transcription.left(config, Some(&link));
                     let now = Instant::now();
                     self.translation.poll(&link, now);
                     self.translation.show_local(ui, &theme, page, config, Some(&link));
                     self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
                 PageId::Tts => {
-                    self.transcription.left(config, Some(&link));
                     let now = Instant::now();
                     self.tts.poll(&link, now);
                     self.tts.show_main(ui, &theme, page, config, Some(&link));
@@ -162,24 +210,11 @@ impl App for Host {
                     }
                 }
                 PageId::Transcription => {
-                    self.tts.left(config, Some(&link));
-                    self.translation.left(config, Some(&link));
                     let now = Instant::now();
                     self.transcription.poll(&link, config, now);
                     self.transcription.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
-                _ => {
-                    // As the settings window does for a page that is no longer shown.
-                    self.hotkeys.left(config, self.keys.as_ref());
-                    self.ocr.left(config, Some(&link));
-                    self.translation.left(config, Some(&link));
-                    self.transcription.left(config, Some(&link));
-                    self.tts.left(config, Some(&link));
-                    self.appearance.left(config, Some(&link));
-                    self.device.left(config, Some(&link));
-                    self.advanced.left(config, Some(&link));
-                    self.vrchat.left(config, Some(&link));
-                    page.pending(ui);
+                _ => page.pending(ui),
                 }
             });
         });
@@ -197,7 +232,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -471,11 +506,17 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
     let start = "Check how it looks: Send sample text to the caption overlay";
     assert!(stage.node(Role::Button, start).is_disabled());
 
-    // Both overlays go back to their defaults.
+    // Both overlays go back to their defaults: the other one is moved away from them first, so
+    // that the reset is seen to reach it too.
+    let mut large = stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS);
+    large["opacity"] = serde_json::json!(0.5);
+    stage.app.config().write(keys::OVERLAY_LARGE_LOG_SETTINGS, large).expect("saved");
+    assert_ne!(stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
     stage.frames_until("the rows are free again", |stage| !stage.node(Role::Button, "Reset to default settings: Reset to default").is_disabled());
     stage.click(Role::Button, "Reset to default settings: Reset to default");
-    stage.frames_until("the core saves the defaults", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small));
-    assert_eq!(stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
+    stage.frames_until("the core saves both defaults", |stage| {
+        stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small) && stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS) == default_look(Log::Large)
+    });
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -603,7 +644,7 @@ fn what_the_check_at_start_found_is_taken_for_its_channel_and_not_over_the_pages
     let fails: Arc<dyn UpdateService> = Arc::new(Answers(UpdateCheckResult::Unavailable { reason: "update_check_network".into() }));
     assert!(page.check(&fails, UpdateChannel::Stable, true));
     until_free(&mut page, &run.link, config);
-    page.poll(Some(&run.link), config);
+    // In the look the check ended in: nothing draws again for it afterwards.
     assert_eq!(*page.status(), UpdateStatus::Available);
     assert_eq!(page.offered().expect("the offer of the check at start").version, "9.9.9");
 
@@ -616,6 +657,91 @@ fn what_the_check_at_start_found_is_taken_for_its_channel_and_not_over_the_pages
     assert_eq!(*page.status(), UpdateStatus::UpToDate);
     assert!(page.offered().is_none());
     assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// The app's updater as the core asks it: version 9.9.9 is out on the channel that is asked.
+struct NewerIsOutAsAsked;
+
+impl astarot_core::controller::updates::SoftwareUpdates for NewerIsOutAsAsked {
+    fn check(&self, channel: &str) -> serde_json::Value {
+        serde_json::json!({ "is_update_available": true, "new_version": "9.9.9", "channel": channel })
+    }
+    fn releases(&self, _channel: &str) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+    fn install(&self, _target_version: Option<&str>, _channel: &str) -> astarot_core::controller::updates::UpdateOutcome {
+        astarot_core::controller::updates::UpdateOutcome::DownloadFailed
+    }
+}
+
+/// A copy that fetches its updates: 9.9.9 is out, and its fetch ends, verified, once it is let go.
+struct FetchesWhenLetGo(std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>);
+
+impl UpdateService for FetchesWhenLetGo {
+    fn current_version(&self) -> &str {
+        "0.8.0"
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, _: UpdateChannel) -> UpdateCheckResult {
+        UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: None }
+    }
+    fn mode(&self) -> UpdateMode {
+        UpdateMode::Install
+    }
+    fn fetch_update(
+        &self,
+        _: UpdateChannel,
+        _: &str,
+        _: &(dyn Fn(astarot_platform::UpdateFetchProgress) + Sync),
+        _: &std::sync::atomic::AtomicBool,
+    ) -> astarot_platform::UpdateFetchResult {
+        if let Some(go) = self.0.lock().unwrap().take() {
+            let _ = go.recv();
+        }
+        astarot_platform::UpdateFetchResult::Verified { version: "9.9.9".into(), path: "ASTAROT_setup.exe".into() }
+    }
+}
+
+#[test]
+fn a_fetch_of_the_channel_before_does_not_use_up_what_the_check_of_the_new_channel_said() {
+    use astarot_ui::updater_page::UPDATE_INFO_LINE;
+
+    let run = Run::start_with(|settings, services| {
+        settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
+        services.software_updates = Arc::new(NewerIsOutAsAsked);
+    });
+    run.ready();
+    let link = &run.link;
+    let config = link.backend().core().config();
+    let said_on = |channel: &str| link.latest_push(UPDATE_INFO_LINE).is_some_and(|said| said.result["channel"] == channel);
+    eventually("the core says what its check of the stable channel found", || said_on("stable"));
+
+    // The offer of the stable channel is being fetched.
+    let (go, wait) = std::sync::mpsc::channel();
+    let updater: Arc<dyn UpdateService> = Arc::new(FetchesWhenLetGo(std::sync::Mutex::new(Some(wait))));
+    let mut page = UpdaterPage::new();
+    page.poll(Some(link), config);
+    assert_eq!(*page.status(), UpdateStatus::Available);
+    assert!(page.fetch(&updater, UpdateChannel::Stable));
+
+    // Meanwhile the beta channel is chosen, and the core says what its check of that one found.
+    link.send(&endpoint::set_data("release_channel"), Some(&serde_json::json!("beta")));
+    eventually("the beta channel is saved and checked", || config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" && said_on("beta"));
+    page.poll(Some(link), config);
+    assert!(page.is_busy());
+
+    // The fetch of the stable channel ends: its file is not the beta channel's, and the offer of
+    // the beta channel is shown, in the look the fetch ended in.
+    go.send(()).unwrap();
+    eventually("the fetch ends", || {
+        page.poll(Some(link), config);
+        !page.is_busy()
+    });
+    assert_eq!(*page.status(), UpdateStatus::Available);
+    assert_eq!(page.offered().expect("the offer of the beta channel").version, "9.9.9");
+    assert!(link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -654,6 +780,9 @@ fn the_update_channel_and_the_check_at_start_are_set_on_the_updater_page() {
     let run = Run::start();
     run.ready();
     let mut stage = stage_on(&run, PageId::Updater);
+    // An updater by hand that records the channels it is asked for.
+    let asked = Arc::new(ByHandOnRecord::default());
+    stage.app.updater = Arc::clone(&asked) as Arc<dyn UpdateService>;
     assert!(stage.says("The ZIP version cannot update itself."));
 
     // The check at start: off in these tests' settings, turned on with the keyboard.
@@ -673,6 +802,11 @@ fn the_update_channel_and_the_check_at_start_are_set_on_the_updater_page() {
     stage.key(Key::Down);
     stage.frames_until("the core saves the channel", |stage| stage.app.config().read(keys::SELECTED_RELEASE_CHANNEL) == "beta");
     assert!(stage.app.config().read(keys::RELEASE_CHANNEL_CHOSEN));
+    // Once it is saved, the channel chosen is looked at, as in the shipping app: what the
+    // other channel said is no answer for this one.
+    stage.frames_until("the page looks at the beta channel", |stage| *stage.app.updater_page.status() == UpdateStatus::UpToDate);
+    // It asked the updater for the beta channel.
+    assert_eq!(asked.channels.lock().unwrap().last(), Some(&UpdateChannel::Beta));
     assert!(run.link.shutdown(TIMEOUT));
 }
 // ------------------------------------------------------------------------- the advanced page
@@ -697,14 +831,20 @@ fn where_osc_is_sent_is_typed_checked_and_saved_on_the_advanced_page() {
     run.ready();
     let mut stage = stage_on(&run, PageId::AdvancedSettings);
 
-    // The port: only digits can be typed, and it is saved as a number on Enter.
+    // The port is checked whole: "1.5" is refused with the reason, not saved as 15.
     let port = "OSC port";
     stage.frames_until("the fields take typing", |stage| !stage.node(Role::TextInput, port).is_disabled());
     assert_eq!(stage.node(Role::TextInput, port).value(), Some("9000"));
     stage.click(Role::TextInput, port);
     clear_field(&mut stage, port);
-    stage.type_text("90x0 1");
-    assert_eq!(stage.node(Role::TextInput, port).value(), Some("9001"), "what is not a digit is not typed");
+    stage.type_text("1.5");
+    stage.key(Key::Enter);
+    assert!(stage.says("Enter a whole number from 1 to 65535 for the OSC port."));
+    stage.frames(3);
+    assert_eq!(stage.app.config().read(keys::OSC_PORT), 9000);
+    // A port is saved as a number on Enter.
+    clear_field(&mut stage, port);
+    stage.type_text("9001");
     assert_eq!(stage.app.config().read(keys::OSC_PORT), 9000, "not saved while it is typed");
     stage.key(Key::Enter);
     stage.frames_until("the core saves the port", |stage| stage.app.config().read(keys::OSC_PORT) == 9001);
@@ -798,6 +938,9 @@ fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
     stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![chosen.path().to_path_buf()]));
     stage.frames_until("the core keeps the chosen folder", |stage| saved(stage).as_deref() == Some(chosen_path.as_str()));
     stage.frames_until("the field shows it", |stage| stage.node(Role::TextInput, folder).value() == Some(chosen_path.as_str()));
+    // The core's answer frees the button: the field shows the folder before it comes.
+    let choose = "Conversation log destination: Choose folder";
+    stage.frames_until("the picker can be asked again", |stage| !stage.node(Role::Button, choose).is_disabled());
 
     // A picker closed without a choice changes nothing.
     stage.click(Role::Button, "Conversation log destination: Choose folder");
@@ -805,27 +948,38 @@ fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
     stage.app.dialogs.finish(&key, DialogOutcome::Cancelled);
     stage.frames(5);
     assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()));
+    stage.frames_until("the picker can be asked again", |stage| !stage.node(Role::Button, choose).is_disabled());
 
-    // A folder that is not there: the core refuses it, says why, and keeps the logs in the
-    // default folder.
+    // A folder chosen in the picker that is gone by then is not sent either.
+    stage.click(Role::Button, "Conversation log destination: Choose folder");
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![chosen.path().join("gone")]));
+    stage.frames(5);
+    assert!(stage.says("does not exist"), "the reason is said in words");
+    assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()), "the folder chosen before stays");
+    // A folder that is not there is not sent: the core would put the logs back into the
+    // default folder. Why is said, and the folder chosen stays; Escape puts it back in the
+    // field and ends what was said.
     let missing = chosen.path().join("not-here").to_string_lossy().into_owned();
     stage.click(Role::TextInput, folder);
     clear_field(&mut stage, folder);
     stage.type_text(&missing);
     stage.key(Key::Enter);
-    stage.frames_until("the core answers", |stage| !stage.app.advanced.log_folder_is_pending() && saved(stage).is_none());
-    stage.frames(3);
-    assert!(stage.says("does not exist"), "the refusal is said in words");
-    assert_eq!(stage.node(Role::TextInput, folder).value(), Some(default.as_str()), "the field shows where the logs go now");
+    assert!(stage.says("does not exist"), "the reason is said in words");
+    stage.frames(5);
+    assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()), "the folder chosen stays");
+    stage.key(Key::Escape);
+    assert_eq!(stage.node(Role::TextInput, folder).value(), Some(chosen_path.as_str()));
+    assert!(!stage.says("does not exist"), "what was typed is given up, and so is its reason");
 
-    // "Reset to default" puts the default folder back.
+    // "Reset to default" puts the default folder back. ("Open", which saves a changed folder
+    // first, is not pressed here: it would open the file manager of this PC.)
     stage.click(Role::TextInput, folder);
     clear_field(&mut stage, folder);
     stage.type_text(&typed_path);
     stage.key(Key::Enter);
     stage.frames_until("the core keeps the folder", |stage| saved(stage).as_deref() == Some(typed_path.as_str()));
     stage.frames_until("the buttons take a press again", |stage| !stage.node(Role::Button, "Conversation log destination: Reset to default").is_disabled());
-    assert!(!stage.says("does not exist"), "a folder that was taken ends what was said of the one before");
     stage.click(Role::Button, "Conversation log destination: Reset to default");
     stage.frames_until("the default folder is in use again", |stage| saved(stage).is_none());
     assert!(run.link.shutdown(TIMEOUT));
@@ -944,6 +1098,23 @@ fn the_websocket_server_and_the_obs_page_are_set_up_without_being_started() {
     assert_eq!(stage.app.config().read(keys::WEBSOCKET_TLS_KEY_FILE), "");
     stage.frames_until("the fields show what is saved", |stage| stage.node(Role::TextInput, cert).value().unwrap_or_default().is_empty());
 
+    // A picker gives one of the two: it waits in its field, and nothing is sent for it alone.
+    let pick = |stage: &mut Stage<Host>, field: &str, path: &str| {
+        stage.click(Role::Button, &format!("Choose file for \"{field}\""));
+        let (picker, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+        stage.app.dialogs.finish(&picker, DialogOutcome::Picked(vec![path.into()]));
+    };
+    pick(&mut stage, cert, "C:\\nowhere\\new-cert.pem");
+    stage.frames(5);
+    assert_eq!(stage.node(Role::TextInput, cert).value(), Some("C:\\nowhere\\new-cert.pem"), "the choice stays in its field");
+    assert!(!stage.node(Role::TextInput, cert).is_disabled(), "nothing was sent for one of the two");
+    assert!(!stage.says("Enter both the certificate and the private key"));
+    // The other one is chosen too: the two are sent as one pair, and the core answers.
+    pick(&mut stage, key, "C:\\nowhere\\new-key.pem");
+    stage.frames_until("the core refuses the pair, and the fields show what is saved", |stage| {
+        stage.node(Role::TextInput, cert).value().unwrap_or_default().is_empty() && stage.node(Role::TextInput, key).value().unwrap_or_default().is_empty()
+    });
+
     // A number of the OBS page has its range; a color is # and six hexadecimal digits.
     let max = "Max messages";
     enter(&mut stage, max, "99");
@@ -951,6 +1122,12 @@ fn the_websocket_server_and_the_obs_page_are_set_up_without_being_started() {
     assert_eq!(stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES), 14);
     enter(&mut stage, max, "20");
     stage.frames_until("the core saves the number", |stage| stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES) == 20);
+    // A number with a point is not a whole number: it is refused, not saved as 15.
+    enter(&mut stage, max, "1.5");
+    assert!(stage.says("Enter a whole number from 1 to 50."));
+    stage.frames(5);
+    assert_eq!(stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES), 20);
+    stage.key(Key::Escape);
     let color = "Font color (#RRGGBB)";
     enter(&mut stage, color, "red");
     assert!(stage.says("Enter the font color as # and six characters"));
@@ -972,9 +1149,12 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
     run.ready();
     let mut stage = stage_on(&run, PageId::Device);
     let (auto, device) = ("Speaker device: Auto select", "Speaker device: Device");
-    stage.frames_until("the page has read the speakers", |stage| stage.app.device.devices(Source::Speaker).len() == 2);
-    assert_eq!(stage.app.device.devices(Source::Mic).len(), 2);
-    assert_eq!(stage.node(Role::ComboBox, "Microphone device: Host/driver").value(), Some(support::AUDIO_SYSTEM));
+    // The page asks for the speakers, the microphones and the host each on its own.
+    stage.frames_until("the page has read both lists and the host", |stage| {
+        stage.app.device.devices(Source::Speaker).len() == 2
+            && stage.app.device.devices(Source::Mic).len() == 2
+            && stage.node(Role::ComboBox, "Microphone device: Host/driver").value() == Some(support::AUDIO_SYSTEM)
+    });
     assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Speaker A"), "the system's default");
     // While the core chooses, the choice takes no change.
     assert_eq!(stage.node(Role::Switch, auto).toggled(), Some(Toggled::True));
@@ -1007,14 +1187,21 @@ fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_
     stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, mode).is_disabled());
     // Showing the page started no check, and asked the core for none.
     assert!(!stage.app.config().read(keys::ENABLE_CHECK_ENERGY_SEND) && !stage.app.config().read(keys::ENABLE_CHECK_ENERGY_RECEIVE));
+    assert_eq!((stage.app.device.checks_sent(Source::Mic), stage.app.device.checks_sent(Source::Speaker)), (0, 0), "no start was sent");
     assert_eq!(stage.node(Role::Switch, check).toggled(), Some(Toggled::False));
 
     // The threshold: typed, kept within its range, and saved as a number on Enter.
     assert_eq!(stage.node(Role::TextInput, threshold).value(), Some("300"));
     stage.click(Role::TextInput, threshold);
     clear_field(&mut stage, threshold);
+    // What is not a whole number is kept as typed and not sent, not read as another number.
     stage.type_text("4x50");
-    assert_eq!(stage.node(Role::TextInput, threshold).value(), Some("450"), "what is not a digit is not typed");
+    assert_eq!(stage.node(Role::TextInput, threshold).value(), Some("4x50"));
+    stage.key(Key::Enter);
+    stage.frames(5);
+    assert_eq!(stage.app.config().read(keys::MIC_THRESHOLD), 300, "4x50 is not sent as 450");
+    clear_field(&mut stage, threshold);
+    stage.type_text("450");
     assert_eq!(stage.app.config().read(keys::MIC_THRESHOLD), 300, "not saved while it is typed");
     stage.key(Key::Enter);
     stage.frames_until("the core saves the threshold", |stage| stage.app.config().read(keys::MIC_THRESHOLD) == 450);
@@ -1053,12 +1240,22 @@ fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_
 
     // The volume check: a press asks the core to start it. This PC has no microphone, so the
     // core answers that it does not run, and the page says so.
+    assert_eq!(stage.app.device.checks_sent(Source::Mic), 0, "still none before the press");
     stage.tab_to(Role::Switch, check);
     stage.key(Key::Space);
+    assert_eq!(stage.app.device.checks_sent(Source::Mic), 1, "the press sends one start");
     stage.frames_until("the core has answered", |stage| stage.says("Could not start the volume check."));
     assert_eq!(stage.node(Role::Switch, check).toggled(), Some(Toggled::False));
     assert!(!stage.app.device.is_checking(Source::Mic));
     assert!(!stage.says("Mute control failed"), "the route's report is its own");
+
+    // A threshold typed and not saved is saved when another page with content is shown.
+    stage.frames_until("the field takes typing", |stage| stage.find(Role::TextInput, "Speaker sensitivity").is_some_and(|field| !field.is_disabled()));
+    stage.click(Role::TextInput, "Speaker sensitivity");
+    clear_field(&mut stage, "Speaker sensitivity");
+    stage.type_text("777");
+    stage.app.frame.open_page(PageId::Appearance);
+    stage.frames_until("the core saves the typed threshold", |stage| stage.app.config().read(keys::SPEAKER_THRESHOLD) == 777);
     assert!(run.link.shutdown(TIMEOUT));
 }
 // ------------------------------------------------------------------------- the Appearance page
@@ -1118,6 +1315,29 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+/// A family the core can find on this PC, as the overlay's font library finds it: none on a PC
+/// without fonts. Read once: it reads every font's names.
+fn installed_family() -> Option<&'static str> {
+    use astarot_core::vr_overlay::fonts::FontLibrary;
+    static FOUND: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let library = FontLibrary::new(Vec::new());
+            library.family_names().into_iter().find(|name| library.has_family(name) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' '))
+        })
+        .as_deref()
+}
+
+/// A family name no PC has.
+const NO_SUCH_FAMILY: &str = "No Such Family For The Test";
+
+/// The caption font's choices in these tests: automatic, and a family of this PC (or, on a PC
+/// without fonts, one that is not there).
+fn caption_families() -> Vec<(String, String)> {
+    let second = installed_family().unwrap_or(NO_SUCH_FAMILY).to_owned();
+    vec![(String::new(), "Noto Sans JP".to_owned()), (second.clone(), second)]
+}
+
 #[test]
 fn the_font_of_the_captions_is_chosen_on_the_captions_page() {
     let _language = astarot_i18n::testing::use_language("en");
@@ -1129,10 +1349,21 @@ fn the_font_of_the_captions_is_chosen_on_the_captions_page() {
     assert_eq!(stage.app.config().read(keys::OVERLAY_FONT_FAMILY), "");
     stage.tab_to(Role::ComboBox, font);
     stage.key(Key::Down);
-    stage.frames_until("the core saves the font", |stage| stage.app.config().read(keys::OVERLAY_FONT_FAMILY) == "Meiryo");
-    // No headset's captions run here: the core names no language that is left out.
-    stage.frames_until("the row is free again", |stage| !stage.node(Role::ComboBox, font).is_disabled());
-    assert!(!stage.says("No installed font can show"));
+    match installed_family() {
+        // A family of this PC is saved. The fonts differ from PC to PC: the test takes one that
+        // the core finds here.
+        Some(family) => {
+            stage.frames_until("the core saves the font", |stage| stage.app.config().read(keys::OVERLAY_FONT_FAMILY) == family);
+            // Whether the core names languages no installed font can show depends on the fonts
+            // of the PC (a CI runner has no CJK font): it is not checked here.
+            stage.frames_until("the row is free again", |stage| !stage.node(Role::ComboBox, font).is_disabled());
+        }
+        // A PC without fonts: the family is refused, and why is said.
+        None => {
+            stage.frames_until("the core refuses the font", |stage| stage.says("That font is not installed on your PC."));
+            assert_eq!(stage.app.config().read(keys::OVERLAY_FONT_FAMILY), "");
+        }
+    }
     assert!(run.link.shutdown(TIMEOUT));
 }
 // ------------------------------------------------------------------------- the Hotkeys page
@@ -1200,6 +1431,9 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Press a key combination".to_owned())));
     press_keys(&mut stage, 's', true, true, false);
     stage.frames_until("the core saves the keys", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));
+    // The core saves the keys before it answers: the rows take the next press once it has.
+    let mute_row = "Mute or unmute ASTAROT's audio output: Not set";
+    stage.frames_until("the rows are free again", |stage| stage.find(Role::Button, mute_row).is_some_and(|row| !row.is_disabled()));
     assert!(stage.find(Role::Button, "Stop speech: Ctrl + Shift + S").is_some());
     // They were tried before they were saved, under an id of no action.
     assert!(stage.app.keys.calls().contains(&"register hotkeys_page.trial Ctrl+Shift+S".to_owned()), "{:?}", stage.app.keys.calls());
@@ -1231,6 +1465,7 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     stage.click(Role::Button, "Toggle Translation: Not set");
     press_keys(&mut stage, cpui::Key::F7, false, false, false);
     stage.frames_until("the core saves the key", |stage| saved_hotkey(stage, "toggle_translation") == serde_json::json!(["F7"]));
+    stage.frames_until("the rows are free again", |stage| stage.find(Role::Button, "Clear shortcut: Stop speech").is_some_and(|button| !button.is_disabled()));
 
     // Clear removes the keys.
     stage.click(Role::Button, "Clear shortcut: Stop speech");
@@ -1240,13 +1475,38 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     // Another page shown: the saved keys are bound again, the cleared one not.
     stage.app.keys.forget();
     stage.app.frame.open_page(PageId::Translation);
-    stage.frames(3);
-    assert_eq!(stage.app.keys.calls(), ["unregister_all", "register toggle_translation F7"]);
+    // The keys are bound again once the core has answered the change: that takes real time.
+    stage.frames_until("the saved keys are bound again", |stage| stage.app.keys.calls() == ["unregister_all", "register toggle_translation F7"]);
     // Shown again, the page drops them again, once.
     stage.app.keys.forget();
     stage.app.frame.open_page(PageId::Hotkeys);
+    stage.frames_until("the page drops the keys", |stage| stage.app.keys.calls() == ["unregister_all"]);
     stage.frames(3);
     assert_eq!(stage.app.keys.calls(), ["unregister_all"]);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn keys_that_come_with_the_starting_keys_repeat_in_one_frame_are_taken() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Hotkeys);
+    // Space on the row starts the wait; Space held repeats, and the keys pressed next come in
+    // the same frame as a repeat of it.
+    stage.tab_to(Role::Button, "Stop speech: Not set");
+    // Space comes as a key and as a shortcut, as the keyboard gives it.
+    stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
+    stage.key(cpui::Key::Space);
+    assert!(stage.says("Press the keys to use. Esc cancels."));
+    // A frame of the repeat alone, as a shortcut and as a key that presses the button: the wait
+    // goes on.
+    stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
+    stage.key(cpui::Key::Space);
+    assert!(stage.says("Press the keys to use. Esc cancels."), "a repeat does not end the wait");
+    stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
+    stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods { cmd: false, ctrl: true, alt: false, shift: true }, key: 's'.into() });
+    stage.frames_until("the core saves the keys after the repeat", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -1360,7 +1620,9 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     stage.key(Key::Enter);
     stage.frames_until("the core refuses the key", |stage| stage.says("The Gemini API key is too short."));
     assert!(!stage.app.config().read(keys::AUTH_KEYS).has("Gemini_API"));
-    assert!(!stage.says("too-short"), "what was typed is not kept");
+    assert!(!stage.says("too-short"), "what was typed is not shown");
+    // The field itself is empty: a masked draft would not show either.
+    assert_eq!(stage.node(Role::PasswordInput, key).value().unwrap_or_default(), "", "what was typed is not kept");
     assert!(stage.says("No key is saved. Paste the key and press Enter."));
 
     // An address without http:// is not sent, and Escape puts the saved one back.

@@ -47,6 +47,15 @@ const STOP: [&str; 2] = ["stop_voice", "toggle_voice_mute"];
 /// The actions of the "Window and feature toggles" part, in the page's "More settings" fold.
 const TOGGLES: [&str; 6] = ["toggle_vrct_visibility", "toggle_translation", "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc"];
 
+/// How long after the key that started a wait the same key still counts as held: longer than
+/// a keyboard's delay before it repeats.
+const REPEAT_GAP: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// Whether `key` presses a button: the key that may have started a wait for keys.
+fn is_starter_key(key: KeyCode) -> bool {
+    matches!(key, KeyCode::Named(Key::Enter | Key::Space) | KeyCode::Char(' '))
+}
+
 /// The id the keys are tried under before they are saved: none of the actions'.
 const TRIAL: &str = "hotkeys_page.trial";
 
@@ -193,6 +202,10 @@ pub struct HotkeysPage {
     writes: Writes,
     /// The action whose row waits for keys.
     recording: Option<&'static str>,
+    /// The key that started the wait (Enter or Space, pressed on the row's button), and when it
+    /// came last: it repeats while it is held, and is not taken as the keys to use. None when
+    /// the pointer started the wait.
+    starter: Option<(KeyCode, std::time::Instant)>,
     /// What was said under a row, by its action.
     said: Option<(&'static str, Said)>,
     /// Whether the hotkeys were dropped for the page.
@@ -221,13 +234,28 @@ impl HotkeysPage {
         self.writes.poll(link);
     }
 
+    /// Whether a change of the keys still waits for the core's answer: the app waits for it
+    /// before it stops the core, so that a change made just before quitting is saved.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
+    }
+
     /// The page is no longer shown, or the window closes: the hotkeys are bound again as saved,
     /// and a row that waited for keys stops waiting. Its host calls this for every frame that
-    /// draws another page; it binds once after the page was shown.
-    pub fn left(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {
+    /// draws another page, and while the window is hidden; it binds once after the page was
+    /// shown. A change still on its way to the core is waited for: the keys are bound as the
+    /// core saved them, or as they were when it refused.
+    pub fn left(&mut self, config: &Config, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
         self.recording = None;
         if !self.paused {
             return;
+        }
+        if let Some(link) = link {
+            self.writes.poll(link);
+            if self.writes.has_pending() {
+                return;
+            }
         }
         self.paused = false;
         let saved = config.hotkeys().hotkeys;
@@ -354,11 +382,21 @@ impl HotkeysPage {
                         // The button waits for keys; it keeps the keyboard, so that the keys
                         // pressed next come to it.
                         self.recording = Some(action);
+                        // Started by the keyboard: the key that pressed the button is noted.
+                        let started_by = ui
+                            .input()
+                            .shortcuts
+                            .iter()
+                            .find(|shortcut| shortcut.mods == cpui::Mods::default() && is_starter_key(shortcut.key))
+                            .map(|shortcut| shortcut.key);
+                        self.starter = started_by.map(|key| (key, std::time::Instant::now()));
                         self.said = None;
                         ui.focus(&field);
                     }
                     let clear_words = tr!(quick_chat::CLEAR_SHORTCUT, action = &label).to_string();
-                    let cannot_clear = disabled || keys.is_none();
+                    // A saved value this screen cannot read is still keys to clear: only an
+                    // action with none saved has nothing to clear.
+                    let cannot_clear = disabled || saved.get(action).is_none_or(Value::is_null);
                     let clear = ui.button(own_text::CLEAR.to_string()).small().outline().disabled(cannot_clear).aria_label(&clear_words).response();
                     if !cannot_clear {
                         page.tab_stop(&clear);
@@ -390,24 +428,43 @@ impl HotkeysPage {
     /// held, or stops waiting on Esc, on Tab, on a press of the pointer elsewhere, or on a press
     /// of the button itself.
     fn listen(&mut self, ui: &mut Ui<'_>, action: &'static str, field: &cpui::Response, saved: &Value, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
-        let pressed: Vec<Shortcut> = ui.input().shortcuts.clone();
-        for shortcut in pressed {
-            match shortcut.key {
-                KeyCode::Named(Key::Escape | Key::Tab) => {
-                    self.recording = None;
-                    return;
+        // The first key of the frame that counts ends the wait. The key that started the wait,
+        // alone, within REPEAT_GAP of its last coming, is that key repeating while it is held:
+        // it is passed over, and the keys after it in the same frame are looked at. Pressed
+        // again after a pause, or any other key, is taken.
+        let shortcuts: Vec<Shortcut> = ui.input().shortcuts.clone();
+        let mut first: Option<Shortcut> = None;
+        let mut repeated = false;
+        for shortcut in shortcuts {
+            if shortcut.mods == cpui::Mods::default()
+                && let Some((key, seen)) = self.starter
+                && shortcut.key == key
+            {
+                let now = std::time::Instant::now();
+                if now.duration_since(seen) < REPEAT_GAP {
+                    self.starter = Some((key, now));
+                    repeated = true;
+                    continue;
                 }
-                _ => {}
             }
+            first = Some(shortcut);
+            break;
+        }
+        if let Some(shortcut) = first {
             self.recording = None;
-            match names_of(&shortcut) {
-                Some(names) => self.take(action, names, saved, link, hotkeys),
-                None => self.said = Some((action, Said::Refused(own_text::KEY_UNUSABLE.to_string()))),
+            if !matches!(shortcut.key, KeyCode::Named(Key::Escape | Key::Tab)) {
+                match names_of(&shortcut) {
+                    Some(names) => self.take(action, names, saved, link, hotkeys),
+                    None => self.said = Some((action, Said::Refused(own_text::KEY_UNUSABLE.to_string()))),
+                }
             }
             return;
         }
         let pointer_elsewhere = ui.input().pressed && !field.hovered();
-        if pointer_elsewhere || field.clicked() {
+        // A repeat of the starting key also presses the button it rests on: that press is the
+        // repeat passed over, and the wait goes on. The pointer still ends it.
+        let pressed_by_repeat = repeated && !ui.input().pressed;
+        if pointer_elsewhere || (field.clicked() && !pressed_by_repeat) {
             self.recording = None;
         }
     }

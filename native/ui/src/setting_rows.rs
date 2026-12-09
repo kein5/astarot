@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use astarot_i18n::{Key, errors};
+use astarot_i18n::{Key, errors, tr};
 use cpui::{Response, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, setting_row_with_focus, status_readout};
 use serde_json::Value;
@@ -32,6 +32,10 @@ pub fn refusal_words(error: &CoreError, endpoint: &str) -> String {
     }
 }
 
+/// The code of the core's refusal of an address of a server while a key is saved for it: the key
+/// is to be entered again with the new address.
+pub const CREDENTIAL_REENTRY_REQUIRED: &str = "CREDENTIAL_REENTRY_REQUIRED";
+
 /// The changes of a page's rows on their way to the core, and what the core refused.
 #[derive(Default)]
 pub struct Writes {
@@ -39,6 +43,8 @@ pub struct Writes {
     pending: Vec<(&'static str, RequestSlot)>,
     /// What the core refused of a row's last change, in words.
     refusals: HashMap<&'static str, String>,
+    /// The code of what the core refused of a row's last change, where it gave one.
+    codes: HashMap<&'static str, String>,
     /// The rows whose change was answered and whose page has not looked yet
     /// ([`Self::take_ended`]).
     ended: Vec<&'static str>,
@@ -53,11 +59,14 @@ impl Writes {
     /// (the link was replaced under it) is free again. Answers whether a row's wait ended.
     pub fn poll(&mut self, link: &CoreLink) -> bool {
         let before = self.pending.len();
-        let (refusals, ended) = (&mut self.refusals, &mut self.ended);
+        let (refusals, codes, ended) = (&mut self.refusals, &mut self.codes, &mut self.ended);
         self.pending.retain_mut(|(id, slot)| match slot.poll(link) {
             Some(reply) => {
                 if let Err(error) = &reply.outcome {
                     refusals.insert(*id, refusal_words(error, &reply.endpoint));
+                    if let Some(code) = error.error_code() {
+                        codes.insert(*id, code.to_owned());
+                    }
                 }
                 if !ended.contains(id) {
                     ended.push(*id);
@@ -76,6 +85,7 @@ impl Writes {
             return false;
         }
         self.refusals.remove(id);
+        self.codes.remove(id);
         let mut slot = RequestSlot::new();
         slot.send(link, endpoint, data);
         self.pending.push((id, slot));
@@ -92,6 +102,11 @@ impl Writes {
         self.ended.len() != before
     }
 
+    /// Whether any row's change still waits for the core's answer.
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     /// Whether the row's change still waits for the core's answer.
     pub fn is_pending(&self, id: &str) -> bool {
         self.pending.iter().any(|(row, _)| *row == id)
@@ -100,6 +115,11 @@ impl Writes {
     /// Why the row's last change was refused, until its next change.
     pub fn refusal(&self, id: &str) -> Option<&str> {
         self.refusals.get(id).map(String::as_str)
+    }
+
+    /// The code of the row's last refusal, where the core gave one, until its next change.
+    pub fn refusal_code(&self, id: &str) -> Option<&str> {
+        self.codes.get(id).map(String::as_str)
     }
 
     /// Takes a refusal as given, for a screen drawn without a core.
@@ -241,9 +261,20 @@ impl Sliders {
         self.held.contains_key(id)
     }
 
+    /// The value the slider holds while it is held, before it is let go.
+    pub fn held(&self, id: &str) -> Option<i64> {
+        self.held.get(id).copied()
+    }
+
     /// Forgets what was held: the page is no longer shown.
     pub fn clear(&mut self) {
         self.held.clear();
+    }
+
+    /// Forgets what one slider holds: it is no longer drawn, and a value it held is not saved
+    /// when it is drawn again.
+    pub fn forget(&mut self, id: &str) {
+        self.held.remove(id);
     }
 }
 
@@ -412,7 +443,11 @@ impl Texts {
             return None;
         }
         field.problem = None;
-        (field.text != saved).then(|| field.text.clone())
+        // Leaving a field sends only what was typed into it: a field that kept the value it
+        // took sends nothing, also when the core saved another value meanwhile. Enter sends
+        // what the field holds when it differs from the saved value.
+        let edited = field.taken.as_deref() != Some(field.text.as_str());
+        ((submitted || edited) && field.text != saved).then(|| field.text.clone())
     }
 
     /// The text was sent: once the core has answered, the field takes the saved value again,
@@ -443,13 +478,26 @@ impl Texts {
         self.fields.get(id).map(|field| field.text.as_str())
     }
 
-    /// The page is no longer shown: the fields that had the keyboard, with what they hold. The
-    /// page saves them as when the keyboard leaves a field, since a field that is not drawn
-    /// cannot notice that it left.
+    /// Whether the field holds another text than the saved one it was last given: it was typed
+    /// into, or a picker's choice was put into it.
+    pub fn is_changed(&self, id: &str) -> bool {
+        self.fields.get(id).is_some_and(|field| field.taken.as_deref() != Some(field.text.as_str()))
+    }
+
+    /// One field is no longer drawn while its page is: it gives up the keyboard, and what was
+    /// typed into it is dropped for the saved value.
+    pub fn forget(&mut self, id: &str) {
+        self.fields.remove(id);
+    }
+
+    /// The page is no longer shown: the fields that had the keyboard and were changed, with what
+    /// they hold. The page saves them as when the keyboard leaves a field, since a field that
+    /// is not drawn cannot notice that it left. A field that only had the keyboard sends
+    /// nothing, as on leaving it.
     pub fn take_left(&mut self) -> Vec<(&'static str, String)> {
         let mut left = Vec::new();
         for (id, field) in &mut self.fields {
-            if std::mem::take(&mut field.focused) {
+            if std::mem::take(&mut field.focused) && field.taken.as_deref() != Some(field.text.as_str()) {
                 left.push((*id, field.text.clone()));
             }
         }
@@ -468,8 +516,7 @@ pub struct TextSpec<'a> {
     pub saved: &'a str,
     /// The field's width; none fills the row.
     pub width: Option<f32>,
-    /// Whether only digits can be typed: a port, a count.
-    pub digits: bool,
+
     /// Whether the field takes no typing now: the core is not ready.
     pub disabled: bool,
     /// Whether a change of the field waits for the core's answer: it keeps what was sent and
@@ -490,6 +537,10 @@ pub fn text_field_with(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts
     // what was sent is answered, the field shows what the core kept.
     let answered = !spec.pending && std::mem::take(&mut field.sent);
     if answered || (!spec.pending && !field.focused && field.taken.as_deref() != Some(spec.saved)) {
+        // What was typed is given up for the saved value, and so is what was said of it.
+        if field.text != spec.saved {
+            field.problem = None;
+        }
         field.text = spec.saved.to_owned();
         field.taken = Some(spec.saved.to_owned());
     }
@@ -503,10 +554,7 @@ pub fn text_field_with(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts
         Some(width) => input.w(width).response(),
         None => input.w_fill().response(),
     };
-    if spec.digits && field.text.chars().any(|c| !c.is_ascii_digit()) {
-        field.text.retain(|c| c.is_ascii_digit());
-        ui.request_repaint();
-    }
+
     if field.text != before {
         // Typed over: what was said of the text before no longer holds.
         field.problem = None;
@@ -514,8 +562,10 @@ pub fn text_field_with(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts
     land(ui, page, spec.id, &response, disabled);
     let focused = response.focused();
     if focused && ui.key_pressed(cpui::Key::Escape) {
-        // The saved text again, and nothing is sent.
+        // The saved text again, and nothing is sent. It is what an edit is told from from now
+        // on: a text typed after it that differs is an edit, even when it is the one before.
         field.text = spec.saved.to_owned();
+        field.taken = Some(spec.saved.to_owned());
         field.problem = None;
         ui.request_repaint();
         return (focused, false);
@@ -532,7 +582,6 @@ pub struct TextRow<'a> {
     /// The saved value, as the field shows it.
     pub saved: &'a str,
     pub width: f32,
-    pub digits: bool,
     /// Whether the row takes no change now: the core is not ready.
     pub disabled: bool,
     /// Whether the row's last change waits for the core's answer.
@@ -550,7 +599,7 @@ pub fn text_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, text
     let (mut focused, mut submitted) = (false, false);
     setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let spec = TextSpec { id: row.id, name: &label, saved: row.saved, width: Some(row.width), digits: row.digits, disabled: row.disabled, pending: row.pending };
+            let spec = TextSpec { id: row.id, name: &label, saved: row.saved, width: Some(row.width), disabled: row.disabled, pending: row.pending };
             (focused, submitted) = text_field(ui, page, texts, spec);
             said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
         });
@@ -571,6 +620,18 @@ pub struct KeyRow<'a> {
     pub has_key: bool,
     /// Where the user gets a key, when the service has such a page.
     pub page_url: Option<&'static str>,
+    /// An address of the service that the core did not save alone because a key is saved: a
+    /// key typed now goes with it (`/set/data/<name>_and_url`), so that it never reaches the
+    /// address saved before.
+    pub pair_url: Option<&'a str>,
+}
+
+/// Where a typed key is sent, and with what: alone, or with the address it belongs to.
+pub fn key_write(name: &str, pair_url: Option<&str>, typed: &str) -> (String, Value) {
+    match pair_url {
+        Some(url) => (endpoint::set_data(&format!("{name}_and_url")), serde_json::json!({ "url": url, "auth_key": typed })),
+        None => (endpoint::set_data(name), serde_json::json!(typed)),
+    }
 }
 
 /// Draws a row with an API key: whether one is saved, a field that hides what is typed, and the
@@ -590,7 +651,12 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let state = if row.has_key { key_text::KEY_SAVED } else { key_text::KEY_NONE };
             ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-            let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, digits: false, disabled: !ready, pending };
+            // Where the key typed next goes, while it is not the address saved.
+            if let Some(url) = row.pair_url {
+                let words = tr!(key_text::KEY_WITH_URL, url = url).to_string();
+                ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.danger);
+            }
+            let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, disabled: !ready, pending };
             (focused, submitted) = text_field_with(ui, page, texts, spec, true);
             // One under the other: they keep their whole words in a narrow window.
             ui.column().gap(theme.spacing.xsmall).children(|ui| {
@@ -619,14 +685,24 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         });
         focused
     });
+    // Enter in an empty field deletes the saved key, as its button does; leaving an empty field
+    // keeps it.
+    if submitted && row.has_key && ready && !pending && texts.text(row.id).unwrap_or_default().trim().is_empty() {
+        delete = true;
+    }
     if let Some(typed) = texts.settle(row.id, "", focused, submitted)
         && !typed.trim().is_empty()
         && let Some(link) = link
-        && writes.send(link, row.id, &endpoint::set_data(row.name), Some(&serde_json::json!(typed)))
     {
-        texts.sent(row.id);
+        let (endpoint, data) = key_write(row.name, row.pair_url, &typed);
+        if writes.send(link, row.id, &endpoint, Some(&data)) {
+            texts.sent(row.id);
+        }
     }
     if delete && let Some(link) = link {
+        // What was typed over the saved key is given up with it: it is not sent later when the
+        // keyboard leaves the row.
+        texts.forget(row.id);
         writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
         ui.request_repaint();
     }
@@ -677,8 +753,17 @@ mod tests {
         texts.put("address", "127.0.0.2");
         texts.settle("port", "9000", true, false);
         texts.settle("address", "127.0.0.1", false, false);
+        assert!(texts.is_changed("port"));
         assert_eq!(texts.take_left(), [("port", "9001".to_owned())]);
         assert!(texts.take_left().is_empty());
         assert_eq!(texts.text("address"), Some("127.0.0.2"));
+
+        // A field that had the keyboard and still holds the saved text it was given sends
+        // nothing: the path of the default folder is not written as a folder of the user's.
+        let field = texts.fields.entry("folder").or_default();
+        (field.text, field.taken) = ("C:\\logs".to_owned(), Some("C:\\logs".to_owned()));
+        texts.settle("folder", "C:\\logs", true, false);
+        assert!(!texts.is_changed("folder"));
+        assert!(texts.take_left().is_empty());
     }
 }

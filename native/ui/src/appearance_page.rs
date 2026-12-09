@@ -91,6 +91,19 @@ pub fn caption_font_options(saved: &str, families: &[(String, String)]) -> Vec<(
     options
 }
 
+/// A language the core names for the caption fonts, in the language of the screen
+/// (`fontLanguages.ts`); a name this screen does not know is shown as the core gave it.
+pub fn caption_language_name(language: &str) -> String {
+    use astarot_i18n::keys::cpui::settings::caption_languages as names;
+    match language {
+        "Japanese" => names::JAPANESE.to_string(),
+        "Korean" => names::KOREAN.to_string(),
+        "Chinese Simplified" => names::CHINESE_SIMPLIFIED.to_string(),
+        "Chinese Traditional" => names::CHINESE_TRADITIONAL.to_string(),
+        other => other.to_owned(),
+    }
+}
+
 /// The rows over a [`CoreLink`].
 #[derive(Default)]
 pub struct AppearancePage {
@@ -101,6 +114,8 @@ pub struct AppearancePage {
     missing_read: RequestSlot,
     /// Whether the captions' page asked for them since it was shown.
     asked: bool,
+    /// The font was changed since the last read was sent: the languages are read again.
+    read_again: bool,
     was_ready: bool,
 }
 
@@ -133,13 +148,19 @@ impl AppearancePage {
             return;
         }
         self.writes.poll(link);
-        let changed = self.writes.take_ended(rows::CAPTION_FONT);
-        if captions && (!self.asked || changed) && !self.missing_read.is_pending() {
-            self.asked = true;
-            self.missing_read.send(link, &endpoint::get_data("overlay_font_missing_languages"), None);
+        // A change of the font asks again, also when a read from before it is still on its way:
+        // that read is taken, and the new one is sent after it.
+        if self.writes.take_ended(rows::CAPTION_FONT) {
+            self.read_again = true;
         }
+        // An answer that came is taken first: a read that is due then goes out in this look.
         if let Some(Ok(answer)) = self.missing_read.poll(link).map(|reply| reply.outcome) {
             self.missing = answer.as_array().map_or_else(Vec::new, |languages| languages.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+        }
+        if captions && (!self.asked || self.read_again) && !self.missing_read.is_pending() {
+            self.asked = true;
+            self.read_again = false;
+            self.missing_read.send(link, &endpoint::get_data("overlay_font_missing_languages"), None);
         }
     }
 
@@ -148,6 +169,12 @@ impl AppearancePage {
         self.asked = false;
     }
 
+    /// Whether a change of the page still waits for the core's answer: the app waits for it
+    /// before the core stops.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
+    }
     /// The Appearance page is no longer shown: a color that was typed and not saved yet is
     /// saved now, as when the keyboard leaves its field.
     pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
@@ -251,7 +278,7 @@ impl AppearancePage {
                         theme,
                         page,
                         &mut self.texts,
-                        TextRow { id, label, description: Some(description), saved: &color, width: COLOR_WIDTH, digits: false, disabled: !ready, pending, refusal: refusal.as_deref() },
+                        TextRow { id, label, description: Some(description), saved: &color, width: COLOR_WIDTH, disabled: !ready, pending, refusal: refusal.as_deref() },
                     );
                     if let Some(typed) = typed {
                         self.save_color(id, &typed, config, link);
@@ -340,7 +367,7 @@ impl AppearancePage {
                     ui.request_repaint();
                 }
                 if !self.missing.is_empty() {
-                    let languages = self.missing.join(&LIST_SEPARATOR.to_string());
+                    let languages = self.missing.iter().map(|language| caption_language_name(language)).collect::<Vec<_>>().join(&LIST_SEPARATOR.to_string());
                     status_readout(ui, theme, ReadoutTone::Warning, &tr!(font_text::MISSING, languages = languages).to_string());
                 }
             });

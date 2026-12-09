@@ -99,6 +99,8 @@ pub mod sections {
     pub const VR_LOOK: &str = "vr_look";
     /// The version that runs, whether a newer one is out, and fetching it.
     pub const UPDATER: &str = "updater";
+    /// The buttons that check for an update and fetch one, for the copies that look for updates.
+    pub const UPDATER_CHECK: &str = "updater_check";
     /// The update channel and the check at start, for the copies that look for updates.
     pub const UPDATER_SETTINGS: &str = "updater_settings";
     /// What the app is, where it comes from, and the notices it owes.
@@ -158,10 +160,22 @@ pub struct SettingEntry {
     pub under: Option<&'static str>,
     /// Whether the page keeps it in its "More settings" fold, which a result opens.
     pub advanced: bool,
+    /// A name the label takes in its placeholder, as its row fills it: (placeholder, value).
+    pub label_arg: Option<(&'static str, Key)>,
+}
+
+impl SettingEntry {
+    /// The setting's name as its row says it, with the placeholder of its label filled.
+    pub fn label_text(&self) -> String {
+        match self.label_arg {
+            Some((name, value)) => self.label.message().arg(name, value.to_string().as_str()).to_string(),
+            None => self.label.to_string(),
+        }
+    }
 }
 
 const fn entry(id: &'static str, page: PageId, section: &'static str, label: Key, description: Option<Key>, texts: &'static [Key]) -> SettingEntry {
-    SettingEntry { id, page, section, label, description, texts, names: &[], under: None, advanced: false }
+    SettingEntry { id, page, section, label, description, texts, names: &[], under: None, advanced: false, label_arg: None }
 }
 
 /// The names of the runtimes in the core's catalog (`native/voice-conversion/src/runtime.rs`), as
@@ -381,7 +395,8 @@ pub const SETTINGS: &[SettingEntry] = &[
         PageId::Transcription,
         sections::TRANSCRIPTION_ENGINE,
         config_page::transcription::select_transcription_engine::LABEL,
-        Some(config_page::transcription::select_transcription_engine::DESC),
+        // The page's own words: the shipping description leads to rows this screen does not have.
+        Some(text::transcription::ENGINE_DESC),
         &[config_page::transcription::SECTION_LABEL_TRANSCRIPTION_ENGINES, config_page::transcription::select_transcription_engine::engines::SPEECHCPP],
     ),
     SettingEntry {
@@ -391,7 +406,7 @@ pub const SETTINGS: &[SettingEntry] = &[
             PageId::Transcription,
             sections::TRANSCRIPTION_LOCAL,
             config_page::transcription::speechcpp_section::LABEL,
-            Some(config_page::transcription::speechcpp_section::DESC),
+            Some(text::transcription::LOCAL_DESC),
             &[model_downloads::HELP],
         )
     },
@@ -418,6 +433,39 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[config_page::transcription::cloud_section::LABEL],
     ),
     entry("transcription.select_custom_whisper_model", PageId::Transcription, sections::TRANSCRIPTION_API, config_page::transcription::select_custom_whisper_model::LABEL, None, &[config_page::transcription::cloud_section::LABEL]),
+    // The filter of Whisper's results: drawn, and so found, while a Whisper engine is chosen.
+    entry(
+        "transcription.mic_avg_logprob",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_FILTER,
+        config_page::transcription::whisper_filter::mic_avg_logprob::LABEL,
+        Some(config_page::transcription::whisper_filter::mic_avg_logprob::DESC),
+        &[config_page::transcription::whisper_filter::TITLE],
+    ),
+    entry(
+        "transcription.mic_no_speech_prob",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_FILTER,
+        config_page::transcription::whisper_filter::mic_no_speech_prob::LABEL,
+        Some(config_page::transcription::whisper_filter::mic_no_speech_prob::DESC),
+        &[config_page::transcription::whisper_filter::TITLE],
+    ),
+    entry(
+        "transcription.speaker_avg_logprob",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_FILTER,
+        config_page::transcription::whisper_filter::speaker_avg_logprob::LABEL,
+        Some(config_page::transcription::whisper_filter::speaker_avg_logprob::DESC),
+        &[config_page::transcription::whisper_filter::TITLE],
+    ),
+    entry(
+        "transcription.speaker_no_speech_prob",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_FILTER,
+        config_page::transcription::whisper_filter::speaker_no_speech_prob::LABEL,
+        Some(config_page::transcription::whisper_filter::speaker_no_speech_prob::DESC),
+        &[config_page::transcription::whisper_filter::TITLE],
+    ),
     SettingEntry {
         advanced: true,
         ..entry(
@@ -843,6 +891,68 @@ pub const SETTINGS: &[SettingEntry] = &[
             &[config_page::hotkeys::SECTION_LABEL_TOGGLES],
         )
     },
+    // Each feature's key, found by the feature's own name too (its label names it through a
+    // placeholder).
+    SettingEntry {
+        advanced: true,
+        label_arg: Some(("translation", main_page::TRANSLATION)),
+        ..entry(
+            "hotkeys.toggle_translation",
+            PageId::Hotkeys,
+            sections::HOTKEYS_TOGGLES,
+            config_page::hotkeys::toggle_translation::LABEL,
+            None,
+            &[config_page::hotkeys::SECTION_LABEL_TOGGLES, main_page::TRANSLATION],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        label_arg: Some(("transcription_send", main_page::TRANSCRIPTION_SEND)),
+        ..entry(
+            "hotkeys.toggle_transcription_send",
+            PageId::Hotkeys,
+            sections::HOTKEYS_TOGGLES,
+            config_page::hotkeys::toggle_transcription_send::LABEL,
+            None,
+            &[config_page::hotkeys::SECTION_LABEL_TOGGLES, main_page::TRANSCRIPTION_SEND],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        label_arg: Some(("transcription_receive", main_page::TRANSCRIPTION_RECEIVE)),
+        ..entry(
+            "hotkeys.toggle_transcription_receive",
+            PageId::Hotkeys,
+            sections::HOTKEYS_TOGGLES,
+            config_page::hotkeys::toggle_transcription_receive::LABEL,
+            None,
+            &[config_page::hotkeys::SECTION_LABEL_TOGGLES, main_page::TRANSCRIPTION_RECEIVE],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        label_arg: Some(("name", main_page::TTS)),
+        ..entry(
+            "hotkeys.toggle_tts",
+            PageId::Hotkeys,
+            sections::HOTKEYS_TOGGLES,
+            config_page::hotkeys::toggle_voice_switch::LABEL,
+            None,
+            &[config_page::hotkeys::SECTION_LABEL_TOGGLES, main_page::TTS],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        label_arg: Some(("name", main_page::RVC)),
+        ..entry(
+            "hotkeys.toggle_rvc",
+            PageId::Hotkeys,
+            sections::HOTKEYS_TOGGLES,
+            config_page::hotkeys::toggle_voice_switch::LABEL,
+            None,
+            &[config_page::hotkeys::SECTION_LABEL_TOGGLES, main_page::RVC],
+        )
+    },
     entry("appearance.ui_language", PageId::Appearance, sections::APPEARANCE_LOOK, config_page::appearance::ui_language::LABEL, None, &[]),
     entry(
         "appearance.theme",
@@ -956,11 +1066,13 @@ pub const SETTINGS: &[SettingEntry] = &[
     entry(
         "updater.check",
         PageId::Updater,
-        sections::UPDATER,
+        sections::UPDATER_CHECK,
         app_update::CHECK,
         None,
-        &[config_page::side_menu_labels::UPDATER, fork_distribution::RELEASES, app_update::status::UP_TO_DATE],
+        &[config_page::side_menu_labels::UPDATER, app_update::status::UP_TO_DATE],
     ),
+    // Every copy of the app has the way to the releases, also one that does not check.
+    entry("updater.releases", PageId::Updater, sections::UPDATER, fork_distribution::RELEASES, None, &[config_page::side_menu_labels::UPDATER]),
     entry(
         "updater.release_channel",
         PageId::Updater,
@@ -1322,6 +1434,17 @@ impl SettingEntry {
                 searchable(&key.to_string()).contains(query)
                     || (english && searchable(key.reference_text()).contains(query))
             })
+            || self.filled_label_matches(query, english)
+    }
+
+    /// Whether `query` stands in the label as the results show it, with its placeholder filled
+    /// ("Toggle Text to speech (TTS)"), and in its English text when `english` is set.
+    fn filled_label_matches(&self, query: &str, english: bool) -> bool {
+        let Some((name, value)) = self.label_arg else { return false };
+        if searchable(&self.label_text()).contains(query) {
+            return true;
+        }
+        english && searchable(&self.label.reference_text().replace(&format!("{{{{{name}}}}}"), value.reference_text())).contains(query)
     }
 }
 
@@ -1417,6 +1540,22 @@ pub fn highlight_parts<'a>(text: &'a str, query: &str) -> Vec<(&'a str, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_keys_of_the_tts_and_the_rvc_switch_are_named_apart() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let named = |id: &str| SETTINGS.iter().find(|entry| entry.id == id).expect("listed").label_text();
+        let (tts, rvc) = (named("hotkeys.toggle_tts"), named("hotkeys.toggle_rvc"));
+        assert_ne!(tts, rvc);
+        assert!(tts.contains("TTS") && rvc.contains("RVC"), "{tts} / {rvc}");
+        assert!(!tts.contains("{{"), "the placeholder is filled: {tts}");
+        // The name the results show finds the setting, also while another language is shown.
+        assert!(found(&tts, "en").contains(&"hotkeys.toggle_tts"), "{tts}");
+        assert!(!found(&tts, "en").contains(&"hotkeys.toggle_rvc"), "{tts}");
+        drop(_language);
+        let _language = astarot_i18n::testing::use_language("ja");
+        assert!(found(&tts, "ja").contains(&"hotkeys.toggle_tts"), "the English name: {tts}");
+    }
 
     fn found(query: &str, language: &str) -> Vec<&'static str> {
         search(query, language, |_| true).into_iter().map(|entry| entry.id).collect()

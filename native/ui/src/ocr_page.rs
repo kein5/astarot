@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::ocr as text;
+use astarot_i18n::keys::cpui::settings::ocr as own_text;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::Ui;
@@ -136,10 +137,18 @@ pub fn region_with(region: Region, edge: Edge, percent: i64) -> Region {
             out.y = value.clamp(0.0, 1.0 - MIN_SIDE);
             out.height = out.height.min(1.0 - out.y).max(MIN_SIDE);
         }
-        Edge::Width => out.width = value.clamp(MIN_SIDE, 1.0 - out.x),
-        Edge::Height => out.height = value.clamp(MIN_SIDE, 1.0 - out.y),
+        // A saved area may reach past 98 % by a rounding: the side keeps at least 2 % then.
+        Edge::Width => out.width = value.clamp(MIN_SIDE, (1.0 - out.x).max(MIN_SIDE)),
+        Edge::Height => out.height = value.clamp(MIN_SIDE, (1.0 - out.y).max(MIN_SIDE)),
     }
-    Region { x: round4(out.x), y: round4(out.y), width: round4(out.width), height: round4(out.height) }
+    // Rounded, each side keeps within the whole from its rounded start: a saved area whose sum
+    // was 1 must not reach past it by a rounding of a side that did not move.
+    let (x, y) = (round4(out.x), round4(out.y));
+    let within = |start: f64, side: f64| {
+        let side = round4(side);
+        if start + side > 1.0 { ((1.0 - start) * 10_000.0).floor() / 10_000.0 } else { side }
+    };
+    Region { x, y, width: within(x, out.width), height: within(y, out.height) }
 }
 
 /// A slider's value of an area, in whole percent.
@@ -178,7 +187,9 @@ pub fn status_words(readiness: Option<&Value>, capture: Option<&Value>) -> (Read
                 } else if !texts_of(readiness, "missing_models").is_empty() {
                     (ReadoutTone::Warning, text::readiness::MODELS_MISSING.to_string())
                 } else if check == "capture_unavailable" {
-                    (ReadoutTone::Warning, text::readiness::CAPTURE_UNAVAILABLE.to_string())
+                    // Not the shipping words: they lead to sharing a window, which this screen
+                    // cannot do yet.
+                    (ReadoutTone::Warning, own_text::CAPTURE_UNAVAILABLE.to_string())
                 } else if check == "window_not_found" {
                     let title = readiness.get("window_title").and_then(Value::as_str).unwrap_or_default();
                     (ReadoutTone::Warning, tr!(text::readiness::WINDOW_NOT_FOUND, title = title).to_string())
@@ -194,7 +205,7 @@ pub fn status_words(readiness: Option<&Value>, capture: Option<&Value>) -> (Read
         "reading" => (ReadoutTone::Active, text::runtime::READING),
         "retrying" => {
             let words = match said("stage") {
-                "capture" if said("shared_window") == "ended" => text::runtime::SHARED_WINDOW_ENDED,
+                "capture" if said("shared_window") == "ended" => own_text::SHARED_WINDOW_ENDED,
                 "capture" => text::runtime::FAILED_CAPTURE,
                 "detector" => text::runtime::FAILED_DETECTOR,
                 "recognition" => text::runtime::FAILED_RECOGNITION,
@@ -315,6 +326,8 @@ impl OcrPage {
         if !self.asked {
             self.asked = true;
             self.ask_readiness(link);
+            // Shown again: a model may have been downloaded from another page meanwhile.
+            self.downloads.read_state_again();
         }
         if let Some(reply) = self.readiness_read.poll(link) {
             if let Ok(answer) = reply.outcome {
@@ -346,7 +359,17 @@ impl OcrPage {
             self.capture_read.send(link, &endpoint::get_data("ocr_capture_status"), None);
         }
         let next = self.capture_asked.map_or(CAPTURE_EVERY, |asked| (asked + CAPTURE_EVERY).saturating_duration_since(now));
+        // A read that is due while the one before still waits for its answer is not sent: the
+        // next look is a whole period away, not at once and again (its answer redraws anyway).
+        let next = if next.is_zero() && self.capture_read.is_pending() { CAPTURE_EVERY } else { next };
         Some(wait.map_or(next, |wait| wait.min(next)))
+    }
+
+    /// Whether a change of the page still waits for the core's answer: the app waits for it
+    /// before the core stops.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
     }
 
     /// The page is no longer shown: a window name that was typed and not saved yet is saved now,
@@ -418,7 +441,7 @@ impl OcrPage {
             });
         }
 
-        page.advanced(ui, |ui, page| {
+        let shown = page.advanced(ui, |ui, page| {
             page.section(ui, sections::OCR_DETECTION, |ui, page| {
                 setting_group(ui, theme, &tr!(text::DETECTION).to_string(), |ui| {
                     if let Some(found) = self.show_detector(ui, theme, page, config, link) {
@@ -465,7 +488,6 @@ impl OcrPage {
                             description: Some(text::window_title::DESC),
                             saved: &saved,
                             width: 240.0,
-                            digits: false,
                             disabled: !ready,
                             pending,
                             refusal: refusal.as_deref(),
@@ -480,6 +502,15 @@ impl OcrPage {
                 setting_group(ui, theme, &tr!(text::PERFORMANCE).to_string(), |ui| self.show_performance(ui, theme, page, config, link));
             });
         });
+        // "More settings" is closed: a window name typed there and not saved yet is saved now,
+        // as when the page is left (its field is no longer drawn to save it).
+        if shown.is_none() {
+            for (id, typed) in self.texts.take_left() {
+                if id == rows::WINDOW_TITLE {
+                    self.save_window_title(&typed, config, link);
+                }
+            }
+        }
 
         self.downloads.after_rows(ui, theme, link, urls, now, pressed);
     }
@@ -687,10 +718,25 @@ mod tests {
         assert_eq!(region_with(narrow, Edge::Left, 10), Region { x: 0.1, y: 0.0, width: 0.5, height: 1.0 }, "the width stays where it fits");
         assert_eq!(percent_of(Region { x: 0.333, y: 0.0, width: 0.5, height: 1.0 }, Edge::Left), 33);
         assert_eq!(Region::of(&json!({ "x": 0.1 })), Region::WHOLE, "an area that cannot be read is the whole");
+        // The core keeps an area that reaches past 98 % by a rounding: its side stays 2 %.
+        let past = Region { x: 0.980_000_5, y: 0.980_000_5, width: 0.02, height: 0.02 };
+        assert_eq!(region_with(past, Edge::Width, 50).width, 0.02);
+        assert_eq!(region_with(past, Edge::Height, 50).height, 0.02);
     }
 
     fn readiness(missing: &[&str], capture: &str) -> Value {
         json!({ "engine": true, "language_supported": true, "missing_models": missing, "capture": capture, "window_title": "VRChat" })
+    }
+
+    #[test]
+    fn a_rounding_of_a_side_that_did_not_move_keeps_the_area_within_the_whole() {
+        // A valid saved area whose sum is 1 at five places: rounding it must not pass 1.
+        let saved = Region { x: 0.12345, y: 0.2, width: 0.87655, height: 0.5 };
+        let out = region_with(saved, Edge::Top, 30);
+        assert!(out.x + out.width <= 1.0 + 1e-9, "{out:?}");
+        assert_eq!(out.y, 0.3);
+        let out = region_with(Region { x: 0.2, y: 0.12345, width: 0.5, height: 0.87655 }, Edge::Left, 25);
+        assert!(out.y + out.height <= 1.0 + 1e-9, "{out:?}");
     }
 
     #[test]

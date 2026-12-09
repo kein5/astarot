@@ -13,7 +13,7 @@
 //! - `...die...` exits with an error once `MODEL.die` exists.
 //!
 //! Whatever the stem, a model file of the command line whose content starts with `GGUF DAMAGED`
-//! makes it exit at once as speech.cpp 0.11.2 and 0.11.4 do for a file cut short (#517). A file that does not
+//! makes it exit at once as speech.cpp 0.11.2 to 0.15.0 do for a file cut short (#517). A file that does not
 //! begin with `GGUF` never gets here: the settings' check refuses it first.
 //!
 //! Each `serve` leaves `MODEL.started` with its process id, so a test can tell that a server
