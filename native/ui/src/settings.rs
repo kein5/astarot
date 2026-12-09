@@ -1898,6 +1898,11 @@ impl App for SettingsApp {
             let waker = app.waker();
             self.platform.commands.set_waker(Arc::new(move || waker.wake()));
         }
+        // With the window closed and the app in the tray, no page is drawn: a volume check that
+        // was being started as the window closed is stopped from here once it is answered.
+        if self.closed_to_tray {
+            self.device.left(&self.config, self.core_link.as_deref());
+        }
         if app.windows().contains(&Window::MAIN) {
             self.main_window_is_open();
         }

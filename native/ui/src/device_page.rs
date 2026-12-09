@@ -563,13 +563,15 @@ impl DevicePage {
         let link = link.filter(|link| link.is_ready());
         for source in Source::BOTH {
             let check = &mut self.checks[source.at()];
+            // A start on its way: the stop waits for its answer. Noted before the answer is
+            // taken, so that an answer that came just now is stopped too.
+            if check.write.is_pending() && check.wanted {
+                check.stop_after_start = true;
+            }
             if let Some(link) = link {
                 settle_left_check(check, source, link);
             }
-            if check.write.is_pending() && check.wanted {
-                // A start on its way: the stop waits for its answer.
-                check.stop_after_start = true;
-            } else if check.on
+            if check.on
                 && let Some(link) = link
                 && !check.write.is_pending()
             {
