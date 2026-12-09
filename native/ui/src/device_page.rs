@@ -351,6 +351,10 @@ pub struct DevicePage {
     /// Whether the core said whether VAD can be used after the page asked: its answer is then
     /// older than what was said, and is not taken.
     vad_said_since_read: bool,
+    /// The same for the lists: the host list, then the microphone's and the speaker's devices.
+    /// A list the core sent by itself while its read was on its way is newer than the read's
+    /// answer, which is then not taken.
+    lists_said_since_read: [bool; 3],
     checks: [Check; 2],
     /// The threshold the meter of each source marks while it is being set: the slider's value
     /// while it is held, or a typed value that holds. None: the saved one.
@@ -440,6 +444,7 @@ impl DevicePage {
             self.hosts_read.send(link, &endpoint::get_data("selectable_mic_host_list"), None);
             self.devices_read[Source::Mic.at()].send(link, &endpoint::get_data("selectable_mic_device_options"), None);
             self.devices_read[Source::Speaker.at()].send(link, &endpoint::get_data("selectable_speaker_device_options"), None);
+            self.lists_said_since_read = [false; 3];
             self.vad_read.send(link, &endpoint::get_data("vad_available"), None);
             self.vad_said_since_read = false;
             for source in Source::BOTH {
@@ -457,6 +462,7 @@ impl DevicePage {
         // A change of the host or of a device may change the lists: they are read again.
         if self.writes.take_ended("device.mic_host") {
             self.devices_read[Source::Mic.at()].send(link, &endpoint::get_data("selectable_mic_device_options"), None);
+            self.lists_said_since_read[1 + Source::Mic.at()] = false;
         }
         for row in [rows::MUTE, "device.voice_resume", rows::ROUTE, "device.rename_notice"] {
             if self.writes.take_ended(row) {
@@ -480,11 +486,15 @@ impl DevicePage {
     }
 
     fn take_reads(&mut self, link: &CoreLink) {
-        if let Some(Ok(answer)) = self.hosts_read.poll(link).map(|reply| reply.outcome) {
+        if let Some(Ok(answer)) = self.hosts_read.poll(link).map(|reply| reply.outcome)
+            && !self.lists_said_since_read[0]
+        {
             self.mic_hosts = host_list(&answer);
         }
         for source in Source::BOTH {
-            if let Some(Ok(answer)) = self.devices_read[source.at()].poll(link).map(|reply| reply.outcome) {
+            if let Some(Ok(answer)) = self.devices_read[source.at()].poll(link).map(|reply| reply.outcome)
+                && !self.lists_said_since_read[1 + source.at()]
+            {
                 self.devices[source.at()] = device_options(&answer);
             }
             if let Some(Ok(answer)) = self.endpoints_read[source.at()].poll(link).map(|reply| reply.outcome) {
@@ -520,9 +530,18 @@ impl DevicePage {
         for push in link.pushes_since(self.push_seq) {
             self.push_seq = push.seq;
             match push.endpoint.as_str() {
-                "/run/selectable_mic_host_list" if push.status == 200 => self.mic_hosts = host_list(&push.result),
-                "/run/selectable_mic_device_options" if push.status == 200 => self.devices[Source::Mic.at()] = device_options(&push.result),
-                "/run/selectable_speaker_device_options" if push.status == 200 => self.devices[Source::Speaker.at()] = device_options(&push.result),
+                "/run/selectable_mic_host_list" if push.status == 200 => {
+                    self.mic_hosts = host_list(&push.result);
+                    self.lists_said_since_read[0] = self.hosts_read.is_pending();
+                }
+                "/run/selectable_mic_device_options" if push.status == 200 => {
+                    self.devices[Source::Mic.at()] = device_options(&push.result);
+                    self.lists_said_since_read[1 + Source::Mic.at()] = self.devices_read[Source::Mic.at()].is_pending();
+                }
+                "/run/selectable_speaker_device_options" if push.status == 200 => {
+                    self.devices[Source::Speaker.at()] = device_options(&push.result);
+                    self.lists_said_since_read[1 + Source::Speaker.at()] = self.devices_read[Source::Speaker.at()].is_pending();
+                }
                 "/run/error_device" => {
                     let code = push.result.get("error_code").and_then(Value::as_str).unwrap_or_default();
                     for source in Source::BOTH {
@@ -754,6 +773,10 @@ impl DevicePage {
             // given up, and the route takes no change until it is read again once reopened.
             self.direct = None;
             self.direct_read.cancel();
+            // The route's state (whether it is muted) is given up too: a mute changed meanwhile
+            // by a hotkey is not shown from the answer before.
+            self.route = None;
+            self.route_read.cancel();
             self.route_asked = None;
             // Its volume checks are no longer seen either: they are stopped, as when the page is
             // left, and a start still on its way is stopped once it is answered.
@@ -1005,7 +1028,8 @@ impl DevicePage {
         let (row, entry) = (source.threshold_row(), source.threshold_entry());
         let (saved, max) = (threshold(config, source), max_threshold(config, source));
         let pending = self.writes.is_pending(row);
-        let saved_text = saved.to_string();
+        // While the slider is held, the field shows the value being set, as the meter does.
+        let saved_text = self.sliders.held(row).unwrap_or(saved).to_string();
         let (mut slid, mut typed) = (None, None);
         setting_row_with_focus(ui, theme, &label, None, |ui| {
             let mut focused = false;

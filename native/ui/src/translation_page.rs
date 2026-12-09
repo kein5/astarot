@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::fetch_flow::review_buttons;
 use crate::model_downloads::ModelDownloads;
-use crate::setting_rows::{ChoiceRow, KeyRow, TextSpec, Texts, Writes, choice_row, key_row, land, said_under, text_field};
+use crate::setting_rows::{ChoiceRow, TextSpec, Texts, Writes, choice_row, land, said_under, text_field};
 use crate::settings_frame::{PageUi, sections};
 
 /// The rows of the page, by their ids among the settings the search finds.
@@ -244,6 +244,9 @@ pub struct TranslationPage {
     /// Whether each server was reached at its last check, as read last.
     connected: HashMap<Server, bool>,
     connected_reads: Vec<(Server, RequestSlot)>,
+    /// Servers whose read under way was sent before a change that may change its answer: that
+    /// answer is not taken, and the server is read again once it comes.
+    read_again: Vec<Server>,
     /// Whether the page read since it was shown.
     asked: bool,
     asked_at: Option<Instant>,
@@ -286,6 +289,10 @@ impl TranslationPage {
 
     fn read_connected(&mut self, link: &CoreLink, server: Server) {
         if self.connected_reads.iter().any(|(read, slot)| *read == server && slot.is_pending()) {
+            // The read under way may tell how things were before: it is asked again after it.
+            if !self.read_again.contains(&server) {
+                self.read_again.push(server);
+            }
             return;
         }
         let mut slot = RequestSlot::new();
@@ -312,14 +319,22 @@ impl TranslationPage {
             for server in [Server::LmStudio, Server::Ollama] {
                 self.read_connected(link, server);
             }
+            // Shown again: a model may have been downloaded from another page meanwhile.
+            self.downloads.read_state_again();
         }
         if let Some(Ok(catalog)) = self.catalog_read.poll(link).map(|reply| reply.outcome) {
             self.catalog = Some(catalog);
         }
         let mut answered = Vec::new();
+        let mut stale = Vec::new();
+        let read_again = &mut self.read_again;
         self.connected_reads.retain_mut(|(server, slot)| match slot.poll(link) {
             Some(reply) => {
-                if let Ok(Value::Bool(connected)) = reply.outcome {
+                if let Some(at) = read_again.iter().position(|again| again == server) {
+                    // Sent before the change: its answer is not taken.
+                    read_again.remove(at);
+                    stale.push(*server);
+                } else if let Ok(Value::Bool(connected)) = reply.outcome {
                     answered.push((*server, connected));
                 }
                 false
@@ -327,6 +342,9 @@ impl TranslationPage {
             None => slot.is_pending(),
         });
         self.connected.extend(answered);
+        for server in stale {
+            self.read_connected(link, server);
+        }
         // A check, or a new address, says anew whether the server is reached.
         for (server, rows) in [(Server::LmStudio, [rows::LMSTUDIO_CONNECTION, rows::LMSTUDIO_URL]), (Server::Ollama, [rows::OLLAMA_CONNECTION, rows::OLLAMA_URL])] {
             let mut ended = false;
@@ -357,6 +375,13 @@ impl TranslationPage {
         }
         self.asked = false;
         self.asked_at = None;
+    }
+
+    /// Whether a change sent from the page still waits for the core's answer: the app waits
+    /// for it before it stops the core.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
     }
 
     /// Checks what was typed into a field and sends it, or says why it is not sent.
@@ -598,15 +623,66 @@ impl TranslationPage {
         let saved = config.translation().papago_client_id;
         self.show_text(ui, theme, page, config, link, ready, rows::PAPAGO_ID, text::papago_client_id::LABEL, Some(text::papago_client_id::DESC), &saved);
         let page_url = "https://www.ncloud.com/product/aiService/papagoTranslation";
-        if self.key_row(ui, theme, page, link, ready, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url) }) {
+        // The core checks the secret with the Client ID it has saved: while a new ID is on its
+        // way, the secret waits, so that it is not checked against the ID before.
+        let id_saving = self.writes.is_pending(rows::PAPAGO_ID);
+        if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url) }) {
             *open = Some(page_url);
         }
     }
 
-    /// A row with an API key ([`key_row`]). Answers whether the page that gives keys was asked
-    /// for.
+    /// A row with an API key: whether one is saved, a field that hides what is typed, and the
+    /// way to delete the saved key. Answers whether the page that gives keys was asked for.
     fn key_row(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>) -> bool {
-        key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready, row)
+        let label = row.label.to_string();
+        let pending = self.writes.is_pending(row.id);
+        let refusal = self.writes.refusal(row.id).map(str::to_owned);
+        let (mut focused, mut submitted, mut delete, mut get_key) = (false, false, false, false);
+        setting_row_with_focus(ui, theme, &label, row.description, |ui| {
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                let state = if row.has_key { own_text::KEY_SAVED } else { own_text::KEY_NONE };
+                ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, disabled: !ready, pending };
+                (focused, submitted) = secret_field(ui, page, &mut self.texts, spec);
+                // One under the other: they keep their whole words in a narrow window.
+                ui.column().gap(theme.spacing.xsmall).children(|ui| {
+                    if row.has_key {
+                        let words = own_text::DELETE_KEY.to_string();
+                        let said = [label.as_str(), words.as_str()].join(": ");
+                        let off = !ready || pending;
+                        let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
+                        if !off {
+                            page.tab_stop(&button);
+                        }
+                        delete = button.clicked() && !off;
+                        focused |= button.focused();
+                    }
+                    if row.page_url.is_some() {
+                        // Short on the button, so that it fits a narrow window; whole for
+                        // assistive technology.
+                        let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
+                        let button = ui.button(own_text::GET_KEY.to_string()).small().outline().aria_label(&said).response();
+                        page.tab_stop(&button);
+                        get_key = button.clicked();
+                        focused |= button.focused();
+                    }
+                });
+                said_under(ui, theme, None, self.texts.problem(row.id).or(refusal.as_deref()));
+            });
+            focused
+        });
+        if let Some(typed) = self.texts.settle(row.id, "", focused, submitted)
+            && !typed.trim().is_empty()
+            && let Some(link) = link
+            && self.writes.send(link, row.id, &endpoint::set_data(row.name), Some(&json!(typed)))
+        {
+            self.texts.sent(row.id);
+        }
+        if delete && let Some(link) = link {
+            self.writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
+            ui.request_repaint();
+        }
+        get_key
     }
 
     /// The model of a service, among the ones it lists.
@@ -643,10 +719,21 @@ impl TranslationPage {
             Server::LmStudio => (rows::LMSTUDIO_URL, rows::LMSTUDIO_CONNECTION, translation.lmstudio_url.clone(), own_text::LMSTUDIO_URL, None, text::lmstudio_connection_check::LABEL),
             Server::Ollama => (rows::OLLAMA_URL, rows::OLLAMA_CONNECTION, translation.ollama_url.clone(), text::ollama_url::LABEL, Some(text::ollama_url::DESC), text::ollama_connection_check::LABEL),
         };
-        self.show_text(ui, theme, page, config, link, ready, url_row, url_label, url_description, &url);
+        // The address and the check of one server go one after the other: a check that read the
+        // address before a change of it would end on the server before. The address takes no
+        // change while a check runs, and no check starts while a change of it waits.
+        let checking = self.writes.is_pending(connection_row);
+        // The model of the server goes in the same line: while it is being set, neither the
+        // address nor the check starts, and it is not chosen while either of them, or the read
+        // of the connection after them, is under way.
+        let model_row_id = match server {
+            Server::LmStudio => rows::LMSTUDIO_MODEL,
+            Server::Ollama => rows::OLLAMA_MODEL,
+        };
+        let model_pending = self.writes.is_pending(model_row_id);
+        self.show_text(ui, theme, page, config, link, ready && !checking && !model_pending, url_row, url_label, url_description, &url);
 
         // Whether it was reached at its last check, and the check.
-        let checking = self.writes.is_pending(connection_row);
         let connected = self.connected(server);
         let label = check_label.to_string();
         let mut check = false;
@@ -664,7 +751,7 @@ impl TranslationPage {
                 }
                 let words = common_text::connection_check::BUTTON_LABEL.to_string();
                 let said = [label.as_str(), words.as_str()].join(": ");
-                let off = !ready || checking;
+                let off = !ready || checking || model_pending || self.writes.is_pending(url_row);
                 let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
                 land(ui, page, connection_row, &button, off);
                 check = button.clicked() && !off;
@@ -686,7 +773,13 @@ impl TranslationPage {
             Server::LmStudio => text::select_lmstudio_model::CONNECTION_REQUIRED,
             Server::Ollama => text::select_ollama_model::CONNECTION_REQUIRED,
         };
-        let blocked = (connected != Some(true)).then(|| required.to_string());
+        let reading = self.connected_reads.iter().any(|(read, slot)| *read == server && slot.is_pending());
+        let settling = checking || reading || self.writes.is_pending(url_row);
+        let blocked = if settling {
+            Some(common_text::connection_check::CHECKING.to_string())
+        } else {
+            (connected != Some(true)).then(|| required.to_string())
+        };
         self.model_row(ui, theme, page, config, link, ready, &model, blocked);
     }
 
@@ -755,6 +848,22 @@ fn key_name(row: &str) -> Option<&'static str> {
         return Some("papago_auth_key");
     }
     key_services().into_iter().find(|service| service.row == row).map(|service| service.name)
+}
+
+/// One row with an API key.
+struct KeyRow<'a> {
+    id: &'static str,
+    name: &'static str,
+    label: Key,
+    description: Option<&'a str>,
+    has_key: bool,
+    page_url: Option<&'static str>,
+}
+
+/// A text field that hides what is typed: a key. It never shows a saved key, which the page
+/// does not read.
+fn secret_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spec: TextSpec<'_>) -> (bool, bool) {
+    crate::setting_rows::text_field_with(ui, page, texts, spec, true)
 }
 
 #[cfg(test)]

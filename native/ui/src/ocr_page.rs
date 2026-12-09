@@ -141,7 +141,14 @@ pub fn region_with(region: Region, edge: Edge, percent: i64) -> Region {
         Edge::Width => out.width = value.clamp(MIN_SIDE, (1.0 - out.x).max(MIN_SIDE)),
         Edge::Height => out.height = value.clamp(MIN_SIDE, (1.0 - out.y).max(MIN_SIDE)),
     }
-    Region { x: round4(out.x), y: round4(out.y), width: round4(out.width), height: round4(out.height) }
+    // Rounded, each side keeps within the whole from its rounded start: a saved area whose sum
+    // was 1 must not reach past it by a rounding of a side that did not move.
+    let (x, y) = (round4(out.x), round4(out.y));
+    let within = |start: f64, side: f64| {
+        let side = round4(side);
+        if start + side > 1.0 { ((1.0 - start) * 10_000.0).floor() / 10_000.0 } else { side }
+    };
+    Region { x, y, width: within(x, out.width), height: within(y, out.height) }
 }
 
 /// A slider's value of an area, in whole percent.
@@ -352,6 +359,9 @@ impl OcrPage {
             self.capture_read.send(link, &endpoint::get_data("ocr_capture_status"), None);
         }
         let next = self.capture_asked.map_or(CAPTURE_EVERY, |asked| (asked + CAPTURE_EVERY).saturating_duration_since(now));
+        // A read that is due while the one before still waits for its answer is not sent: the
+        // next look is a whole period away, not at once and again (its answer redraws anyway).
+        let next = if next.is_zero() && self.capture_read.is_pending() { CAPTURE_EVERY } else { next };
         Some(wait.map_or(next, |wait| wait.min(next)))
     }
 
@@ -431,7 +441,7 @@ impl OcrPage {
             });
         }
 
-        page.advanced(ui, |ui, page| {
+        let shown = page.advanced(ui, |ui, page| {
             page.section(ui, sections::OCR_DETECTION, |ui, page| {
                 setting_group(ui, theme, &tr!(text::DETECTION).to_string(), |ui| {
                     if let Some(found) = self.show_detector(ui, theme, page, config, link) {
@@ -492,6 +502,15 @@ impl OcrPage {
                 setting_group(ui, theme, &tr!(text::PERFORMANCE).to_string(), |ui| self.show_performance(ui, theme, page, config, link));
             });
         });
+        // "More settings" is closed: a window name typed there and not saved yet is saved now,
+        // as when the page is left (its field is no longer drawn to save it).
+        if shown.is_none() {
+            for (id, typed) in self.texts.take_left() {
+                if id == rows::WINDOW_TITLE {
+                    self.save_window_title(&typed, config, link);
+                }
+            }
+        }
 
         self.downloads.after_rows(ui, theme, link, urls, now, pressed);
     }
@@ -707,6 +726,17 @@ mod tests {
 
     fn readiness(missing: &[&str], capture: &str) -> Value {
         json!({ "engine": true, "language_supported": true, "missing_models": missing, "capture": capture, "window_title": "VRChat" })
+    }
+
+    #[test]
+    fn a_rounding_of_a_side_that_did_not_move_keeps_the_area_within_the_whole() {
+        // A valid saved area whose sum is 1 at five places: rounding it must not pass 1.
+        let saved = Region { x: 0.12345, y: 0.2, width: 0.87655, height: 0.5 };
+        let out = region_with(saved, Edge::Top, 30);
+        assert!(out.x + out.width <= 1.0 + 1e-9, "{out:?}");
+        assert_eq!(out.y, 0.3);
+        let out = region_with(Region { x: 0.2, y: 0.12345, width: 0.5, height: 0.87655 }, Edge::Left, 25);
+        assert!(out.y + out.height <= 1.0 + 1e-9, "{out:?}");
     }
 
     #[test]

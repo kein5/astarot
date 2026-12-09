@@ -1451,6 +1451,17 @@ impl SettingEntry {
                 searchable(&key.to_string()).contains(query)
                     || (english && searchable(key.reference_text()).contains(query))
             })
+            || self.filled_label_matches(query, english)
+    }
+
+    /// Whether `query` stands in the label as the results show it, with its placeholder filled
+    /// ("Toggle Text to speech (TTS)"), and in its English text when `english` is set.
+    fn filled_label_matches(&self, query: &str, english: bool) -> bool {
+        let Some((name, value)) = self.label_arg else { return false };
+        if searchable(&self.label_text()).contains(query) {
+            return true;
+        }
+        english && searchable(&self.label.reference_text().replace(&format!("{{{{{name}}}}}"), value.reference_text())).contains(query)
     }
 }
 
@@ -1555,7 +1566,14 @@ mod tests {
         assert_ne!(tts, rvc);
         assert!(tts.contains("TTS") && rvc.contains("RVC"), "{tts} / {rvc}");
         assert!(!tts.contains("{{"), "the placeholder is filled: {tts}");
+        // The name the results show finds the setting, also while another language is shown.
+        assert!(found(&tts, "en").contains(&"hotkeys.toggle_tts"), "{tts}");
+        assert!(!found(&tts, "en").contains(&"hotkeys.toggle_rvc"), "{tts}");
+        drop(_language);
+        let _language = astarot_i18n::testing::use_language("ja");
+        assert!(found(&tts, "ja").contains(&"hotkeys.toggle_tts"), "the English name: {tts}");
     }
+
     fn found(query: &str, language: &str) -> Vec<&'static str> {
         search(query, language, |_| true).into_iter().map(|entry| entry.id).collect()
     }
