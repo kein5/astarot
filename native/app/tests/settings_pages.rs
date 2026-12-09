@@ -1268,9 +1268,9 @@ fn the_font_of_the_captions_is_chosen_on_the_captions_page() {
         // the core finds here.
         Some(family) => {
             stage.frames_until("the core saves the font", |stage| stage.app.config().read(keys::OVERLAY_FONT_FAMILY) == family);
-            // No headset's captions run here: the core names no language that is left out.
+            // Whether the core names languages no installed font can show depends on the fonts
+            // of the PC (a CI runner has no CJK font): it is not checked here.
             stage.frames_until("the row is free again", |stage| !stage.node(Role::ComboBox, font).is_disabled());
-            assert!(!stage.says("No installed font can show"));
         }
         // A PC without fonts: the family is refused, and why is said.
         None => {
