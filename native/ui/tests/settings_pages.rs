@@ -112,6 +112,8 @@ struct FakeUpdater {
     kind: &'static str,
     check: UpdateCheckResult,
     fetch: UpdateFetchResult,
+    /// The versions a fetch was asked for, in order.
+    fetched: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl FakeUpdater {
@@ -122,6 +124,7 @@ impl FakeUpdater {
             kind: "windows_installer",
             check: UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: Some("https://github.com/kein5/astarot/releases/tag/v9.9.9".into()) },
             fetch: UpdateFetchResult::Verified { version: "9.9.9".into(), path: "ASTAROT_setup.exe".into() },
+            fetched: Arc::default(),
         }
     }
 }
@@ -142,7 +145,8 @@ impl UpdateService for FakeUpdater {
     fn install_kind(&self) -> &str {
         self.kind
     }
-    fn fetch_update(&self, _: UpdateChannel, _: &str, progress: &(dyn Fn(UpdateFetchProgress) + Sync), _: &std::sync::atomic::AtomicBool) -> UpdateFetchResult {
+    fn fetch_update(&self, _: UpdateChannel, version: &str, progress: &(dyn Fn(UpdateFetchProgress) + Sync), _: &std::sync::atomic::AtomicBool) -> UpdateFetchResult {
+        self.fetched.lock().unwrap().push(version.to_owned());
         progress(UpdateFetchProgress { received: 50, total: Some(100) });
         self.fetch.clone()
     }
@@ -598,6 +602,8 @@ impl Stage {
 fn a_check_offers_the_newer_version_and_a_fetch_says_that_its_signature_holds() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Updater);
+    let fetched = Arc::new(std::sync::Mutex::new(Vec::new()));
+    stage.app.updater = Arc::new(FakeUpdater { fetched: Arc::clone(&fetched), ..FakeUpdater::installer() });
     // The version that runs, and what an update does for this copy. Nothing was asked yet.
     assert!(stage.says("ASTAROT 0.8.0"));
     assert!(stage.says("This screen downloads one and checks its signature. Installing it from here is not available yet."));
@@ -616,6 +622,8 @@ fn a_check_offers_the_newer_version_and_a_fetch_says_that_its_signature_holds() 
     stage.until_idle();
     assert!(stage.says("Version 9.9.9 was downloaded and its signature was verified. Installing it from this screen is not available yet."));
     assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Verified);
+    // The version on the button is the one asked for.
+    assert_eq!(*fetched.lock().unwrap(), ["9.9.9"]);
     assert!(stage.find(Role::Button, "Download 9.9.9 and check its signature").is_none(), "nothing more to fetch");
     // Where the file was kept, to find it.
     assert!(stage.says("Downloaded file:"));
@@ -624,12 +632,15 @@ fn a_check_offers_the_newer_version_and_a_fetch_says_that_its_signature_holds() 
     // A fetch reads what is out again. When another version is out than the one on the
     // button, nothing is fetched: that version is offered, to be chosen again.
     let mut stage = Stage::on(PageId::Updater);
-    stage.app.updater = Arc::new(FakeUpdater { fetch: UpdateFetchResult::Changed { version: "9.9.10".into() }, ..FakeUpdater::installer() });
+    let fetched = Arc::new(std::sync::Mutex::new(Vec::new()));
+    stage.app.updater = Arc::new(FakeUpdater { fetch: UpdateFetchResult::Changed { version: "9.9.10".into() }, fetched: Arc::clone(&fetched), ..FakeUpdater::installer() });
     stage.click(Role::Button, "Check for updates");
     stage.until_idle();
     stage.click(Role::Button, "Download 9.9.9 and check its signature");
     stage.until_idle();
     assert!(stage.says("Version 9.9.10 is out now"), "it says that the version changed");
+    // It was asked for the version on the button, and answered that another one is out.
+    assert_eq!(*fetched.lock().unwrap(), ["9.9.9"]);
     assert!(!stage.says("signature was verified"));
     assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Available);
     assert!(stage.find(Role::Button, "Download 9.9.10 and check its signature").is_some());

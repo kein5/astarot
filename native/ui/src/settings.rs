@@ -802,7 +802,7 @@ impl SettingsApp {
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
                 let until = Instant::now() + EXIT_SAVE_WAIT;
-                while (self.device.waits(link) || self.appearance.waits(link)) && Instant::now() < until {
+                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link)) && Instant::now() < until {
                     std::thread::sleep(Duration::from_millis(5));
                 }
             }
@@ -1922,15 +1922,12 @@ impl App for SettingsApp {
             let waker = app.waker();
             self.platform.commands.set_waker(Arc::new(move || waker.wake()));
         }
-        // While the window is hidden in the tray, or closed with the app in the tray, a change
-        // of a hotkey that was on its way is
-        // waited for here, and the hotkeys are bound again once it is answered.
+        // While the window is hidden in the tray, or closed with the app in the tray, no page is
+        // seen: a change of a hotkey that was on its way is waited for here, and the hotkeys are
+        // bound again once it is answered; a volume check that was being started as the window
+        // went is stopped from here once it is answered.
         if self.hidden_in_tray || self.closed_to_tray {
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
-        }
-        // With the window closed and the app in the tray, no page is drawn: a volume check that
-        // was being started as the window closed is stopped from here once it is answered.
-        if self.closed_to_tray {
             self.device.left(&self.config, self.core_link.as_deref());
         }
         if app.windows().contains(&Window::MAIN) {

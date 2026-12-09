@@ -50,6 +50,31 @@ struct Host {
 /// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
 struct ByHand;
 
+/// [`ByHand`] that records the channels it is asked to look at.
+#[derive(Default)]
+struct ByHandOnRecord {
+    channels: std::sync::Mutex<Vec<UpdateChannel>>,
+}
+
+impl UpdateService for ByHandOnRecord {
+    fn current_version(&self) -> &str {
+        ByHand.current_version()
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, channel: UpdateChannel) -> UpdateCheckResult {
+        self.channels.lock().unwrap().push(channel);
+        ByHand.check_for_update(channel)
+    }
+    fn mode(&self) -> UpdateMode {
+        ByHand.mode()
+    }
+    fn install_kind(&self) -> &str {
+        "windows_portable"
+    }
+}
+
 impl UpdateService for ByHand {
     fn current_version(&self) -> &str {
         "0.8.0"
@@ -710,6 +735,9 @@ fn the_update_channel_and_the_check_at_start_are_set_on_the_updater_page() {
     let run = Run::start();
     run.ready();
     let mut stage = stage_on(&run, PageId::Updater);
+    // An updater by hand that records the channels it is asked for.
+    let asked = Arc::new(ByHandOnRecord::default());
+    stage.app.updater = Arc::clone(&asked) as Arc<dyn UpdateService>;
     assert!(stage.says("The ZIP version cannot update itself."));
 
     // The check at start: off in these tests' settings, turned on with the keyboard.
@@ -732,6 +760,8 @@ fn the_update_channel_and_the_check_at_start_are_set_on_the_updater_page() {
     // Once it is saved, the channel chosen is looked at, as in the shipping app: what the
     // other channel said is no answer for this one.
     stage.frames_until("the page looks at the beta channel", |stage| *stage.app.updater_page.status() == UpdateStatus::UpToDate);
+    // It asked the updater for the beta channel.
+    assert_eq!(asked.channels.lock().unwrap().last(), Some(&UpdateChannel::Beta));
     assert!(run.link.shutdown(TIMEOUT));
 }
 // ------------------------------------------------------------------------- the advanced page
@@ -1389,11 +1419,12 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     // Another page shown: the saved keys are bound again, the cleared one not.
     stage.app.keys.forget();
     stage.app.frame.open_page(PageId::Translation);
-    stage.frames(3);
-    assert_eq!(stage.app.keys.calls(), ["unregister_all", "register toggle_translation F7"]);
+    // The keys are bound again once the core has answered the change: that takes real time.
+    stage.frames_until("the saved keys are bound again", |stage| stage.app.keys.calls() == ["unregister_all", "register toggle_translation F7"]);
     // Shown again, the page drops them again, once.
     stage.app.keys.forget();
     stage.app.frame.open_page(PageId::Hotkeys);
+    stage.frames_until("the page drops the keys", |stage| stage.app.keys.calls() == ["unregister_all"]);
     stage.frames(3);
     assert_eq!(stage.app.keys.calls(), ["unregister_all"]);
     assert!(run.link.shutdown(TIMEOUT));
