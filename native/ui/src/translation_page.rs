@@ -248,6 +248,9 @@ pub struct TranslationPage {
     /// Whether each server was reached at its last check, as read last.
     connected: HashMap<Server, bool>,
     connected_reads: Vec<(Server, RequestSlot)>,
+    /// Servers whose read under way was sent before a change that may change its answer: that
+    /// answer is not taken, and the server is read again once it comes.
+    read_again: Vec<Server>,
     /// Whether the page read since it was shown.
     asked: bool,
     asked_at: Option<Instant>,
@@ -290,6 +293,10 @@ impl TranslationPage {
 
     fn read_connected(&mut self, link: &CoreLink, server: Server) {
         if self.connected_reads.iter().any(|(read, slot)| *read == server && slot.is_pending()) {
+            // The read under way may tell how things were before: it is asked again after it.
+            if !self.read_again.contains(&server) {
+                self.read_again.push(server);
+            }
             return;
         }
         let mut slot = RequestSlot::new();
@@ -324,14 +331,22 @@ impl TranslationPage {
             for server in [Server::LmStudio, Server::Ollama] {
                 self.read_connected(link, server);
             }
+            // Shown again: a model may have been downloaded from another page meanwhile.
+            self.downloads.read_state_again();
         }
         if let Some(Ok(catalog)) = self.catalog_read.poll(link).map(|reply| reply.outcome) {
             self.catalog = Some(catalog);
         }
         let mut answered = Vec::new();
+        let mut stale = Vec::new();
+        let read_again = &mut self.read_again;
         self.connected_reads.retain_mut(|(server, slot)| match slot.poll(link) {
             Some(reply) => {
-                if let Ok(Value::Bool(connected)) = reply.outcome {
+                if let Some(at) = read_again.iter().position(|again| again == server) {
+                    // Sent before the change: its answer is not taken.
+                    read_again.remove(at);
+                    stale.push(*server);
+                } else if let Ok(Value::Bool(connected)) = reply.outcome {
                     answered.push((*server, connected));
                 }
                 false
@@ -339,6 +354,9 @@ impl TranslationPage {
             None => slot.is_pending(),
         });
         self.connected.extend(answered);
+        for server in stale {
+            self.read_connected(link, server);
+        }
         // A check, or a new address, says anew whether the server is reached.
         for (server, rows) in [(Server::LmStudio, [rows::LMSTUDIO_CONNECTION, rows::LMSTUDIO_URL]), (Server::Ollama, [rows::OLLAMA_CONNECTION, rows::OLLAMA_URL])] {
             let checked = self.writes.take_ended(rows[0]);
@@ -631,7 +649,10 @@ impl TranslationPage {
         let saved = config.translation().papago_client_id;
         self.show_text(ui, theme, page, config, link, ready, rows::PAPAGO_ID, text::papago_client_id::LABEL, Some(text::papago_client_id::DESC), &saved);
         let page_url = "https://www.ncloud.com/product/aiService/papagoTranslation";
-        if self.key_row(ui, theme, page, link, ready, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None }) {
+        // The core checks the secret with the Client ID it has saved: while a new ID is on its
+        // way, the secret waits, so that it is not checked against the ID before.
+        let id_saving = self.writes.is_pending(rows::PAPAGO_ID);
+        if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None }) {
             *open = Some(page_url);
         }
     }
@@ -680,7 +701,15 @@ impl TranslationPage {
         // address before a change of it would end on the server before. The address takes no
         // change while a check runs, and no check starts while a change of it waits.
         let checking = self.writes.is_pending(connection_row);
-        self.show_text(ui, theme, page, config, link, ready && !checking, url_row, url_label, url_description, &url);
+        // The model of the server goes in the same line: while it is being set, neither the
+        // address nor the check starts, and it is not chosen while either of them, or the read
+        // of the connection after them, is under way.
+        let model_row_id = match server {
+            Server::LmStudio => rows::LMSTUDIO_MODEL,
+            Server::Ollama => rows::OLLAMA_MODEL,
+        };
+        let model_pending = self.writes.is_pending(model_row_id);
+        self.show_text(ui, theme, page, config, link, ready && !checking && !model_pending, url_row, url_label, url_description, &url);
 
         // Whether it was reached at its last check, and the check.
         let connected = self.connected(server);
@@ -700,7 +729,7 @@ impl TranslationPage {
                 }
                 let words = common_text::connection_check::BUTTON_LABEL.to_string();
                 let said = [label.as_str(), words.as_str()].join(": ");
-                let off = !ready || checking || self.writes.is_pending(url_row);
+                let off = !ready || checking || model_pending || self.writes.is_pending(url_row);
                 let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
                 land(ui, page, connection_row, &button, off);
                 check = button.clicked() && !off;
@@ -722,7 +751,13 @@ impl TranslationPage {
             Server::LmStudio => text::select_lmstudio_model::CONNECTION_REQUIRED,
             Server::Ollama => text::select_ollama_model::CONNECTION_REQUIRED,
         };
-        let blocked = (connected != Some(true)).then(|| required.to_string());
+        let reading = self.connected_reads.iter().any(|(read, slot)| *read == server && slot.is_pending());
+        let settling = checking || reading || self.writes.is_pending(url_row);
+        let blocked = if settling {
+            Some(common_text::connection_check::CHECKING.to_string())
+        } else {
+            (connected != Some(true)).then(|| required.to_string())
+        };
         self.model_row(ui, theme, page, config, link, ready, &model, blocked);
     }
 
