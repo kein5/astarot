@@ -211,8 +211,10 @@ pub fn threshold_of(typed: &str, max: i64) -> Option<i64> {
 }
 
 /// What the speech recognition on this PC listens to instead of the page's choice, in words; none
-/// while it listens to the page's choice, or runs elsewhere.
-pub fn realtime_input_words(config: &Config, source: Source) -> Option<String> {
+/// while it listens to the page's choice, or runs elsewhere. A device chosen there is named as
+/// the list of `endpoints` (endpoint, label) names it, and is not connected while it is not in
+/// it, as the shipping app has it (`realtimeSourceInUse.ts`). Without the list, by its saved name.
+pub fn realtime_input_words(config: &Config, source: Source, endpoints: Option<&[(Value, String)]>) -> Option<String> {
     let engine: Option<String> = config.read(keys::SELECTED_TRANSCRIPTION_ENGINE);
     if engine.is_some_and(|engine| CLOUD_ENGINES.contains(&engine.as_str())) {
         return None;
@@ -225,11 +227,33 @@ pub fn realtime_input_words(config: &Config, source: Source) -> Option<String> {
     if input.follow_devices {
         return None;
     }
+    let missing = match source {
+        Source::Mic => text::realtime_mic_pointer::MISSING,
+        Source::Speaker => text::realtime_speaker_pointer::MISSING,
+    };
     Some(match &input.endpoint {
-        Some(endpoint) => endpoint.name.clone(),
+        Some(endpoint) => match endpoints {
+            Some(rows) => match rows.iter().find(|(row, _)| same_endpoint(row, (endpoint.cookie, endpoint.serial, &endpoint.name, &endpoint.media_class))) {
+                Some((_, label)) if !label.is_empty() => label.clone(),
+                Some(_) => endpoint.name.clone(),
+                None => missing.to_string(),
+            },
+            None => endpoint.name.clone(),
+        },
         None if input.follow_default => own.0.to_string(),
         None => own.1.to_string(),
     })
+}
+
+/// Whether an endpoint of the list is the one the settings saved: the same identity as the
+/// speech recognition page's choice (cookie, serial, name, media class). The list gives its
+/// numbers as text or as numbers.
+fn same_endpoint(row: &Value, (cookie, serial, name, media_class): (u32, u64, &str, &str)) -> bool {
+    let number = |field: &str| match &row[field] {
+        Value::String(text) => text.parse::<u64>().ok(),
+        value => value.as_u64(),
+    };
+    number("cookie") == Some(u64::from(cookie)) && number("serial") == Some(serial) && row["name"].as_str() == Some(name) && row["media_class"].as_str() == Some(media_class)
 }
 
 /// What the route reports of its mute, as the tone and the words of its readout.
@@ -288,6 +312,14 @@ struct Check {
     write: RequestSlot,
     /// What the request on its way asks for.
     wanted: bool,
+    /// The core stopped the check by itself while a start was on its way: the start's answer
+    /// is older than that stop.
+    stopped_while_asked: bool,
+    /// How many starts and stops the page sent (tests).
+    sent: u32,
+    /// The page was left while a start was on its way: once the start is answered, the check
+    /// is stopped.
+    stop_after_start: bool,
     /// The newest level, while the check runs.
     level: u32,
     /// The number of the level line taken last, and of the core's own stop.
@@ -316,7 +348,17 @@ pub struct DevicePage {
     /// The number of the last line of the core's own that was taken.
     push_seq: u64,
     vad_seq: u64,
+    /// Whether the core said whether VAD can be used after the page asked: its answer is then
+    /// older than what was said, and is not taken.
+    vad_said_since_read: bool,
+    /// The same for the lists: the host list, then the microphone's and the speaker's devices.
+    /// A list the core sent by itself while its read was on its way is newer than the read's
+    /// answer, which is then not taken.
+    lists_said_since_read: [bool; 3],
     checks: [Check; 2],
+    /// The threshold the meter of each source marks while it is being set: the slider's value
+    /// while it is held, or a typed value that holds. None: the saved one.
+    meter_at: [Option<i64>; 2],
     /// The route's report and the direct voice's state, read while the route is in view.
     route: Option<Value>,
     direct: Option<Value>,
@@ -325,6 +367,10 @@ pub struct DevicePage {
     route_asked: Option<Instant>,
     /// Whether the route's part was drawn in the last frame.
     route_in_view: bool,
+    /// The inputs the speech recognition on this PC can listen to, as (endpoint, label), read
+    /// once each time the page is shown: none until they are read.
+    endpoints: [Option<Vec<(Value, String)>>; 2],
+    endpoints_read: [RequestSlot; 2],
     was_ready: bool,
 }
 
@@ -398,7 +444,17 @@ impl DevicePage {
             self.hosts_read.send(link, &endpoint::get_data("selectable_mic_host_list"), None);
             self.devices_read[Source::Mic.at()].send(link, &endpoint::get_data("selectable_mic_device_options"), None);
             self.devices_read[Source::Speaker.at()].send(link, &endpoint::get_data("selectable_speaker_device_options"), None);
+            self.lists_said_since_read = [false; 3];
             self.vad_read.send(link, &endpoint::get_data("vad_available"), None);
+            self.vad_said_since_read = false;
+            for source in Source::BOTH {
+                let name = match source {
+                    Source::Mic => "mic",
+                    Source::Speaker => "speaker",
+                };
+                self.endpoints[source.at()] = None;
+                self.endpoints_read[source.at()].send(link, &endpoint::get_data("realtime_asr_endpoints"), Some(&json!({ "source": name })));
+            }
         }
         self.take_reads(link);
         self.take_lines(link);
@@ -406,6 +462,7 @@ impl DevicePage {
         // A change of the host or of a device may change the lists: they are read again.
         if self.writes.take_ended("device.mic_host") {
             self.devices_read[Source::Mic.at()].send(link, &endpoint::get_data("selectable_mic_device_options"), None);
+            self.lists_said_since_read[1 + Source::Mic.at()] = false;
         }
         for row in [rows::MUTE, "device.voice_resume", rows::ROUTE, "device.rename_notice"] {
             if self.writes.take_ended(row) {
@@ -429,15 +486,24 @@ impl DevicePage {
     }
 
     fn take_reads(&mut self, link: &CoreLink) {
-        if let Some(Ok(answer)) = self.hosts_read.poll(link).map(|reply| reply.outcome) {
+        if let Some(Ok(answer)) = self.hosts_read.poll(link).map(|reply| reply.outcome)
+            && !self.lists_said_since_read[0]
+        {
             self.mic_hosts = host_list(&answer);
         }
         for source in Source::BOTH {
-            if let Some(Ok(answer)) = self.devices_read[source.at()].poll(link).map(|reply| reply.outcome) {
+            if let Some(Ok(answer)) = self.devices_read[source.at()].poll(link).map(|reply| reply.outcome)
+                && !self.lists_said_since_read[1 + source.at()]
+            {
                 self.devices[source.at()] = device_options(&answer);
             }
+            if let Some(Ok(answer)) = self.endpoints_read[source.at()].poll(link).map(|reply| reply.outcome) {
+                self.endpoints[source.at()] = endpoint_rows(&answer);
+            }
         }
-        if let Some(Ok(answer)) = self.vad_read.poll(link).map(|reply| reply.outcome) {
+        if let Some(Ok(answer)) = self.vad_read.poll(link).map(|reply| reply.outcome)
+            && !self.vad_said_since_read
+        {
             self.vad_available = answer.as_bool() == Some(true);
         }
         if let Some(Ok(answer)) = self.route_read.poll(link).map(|reply| reply.outcome) {
@@ -464,9 +530,18 @@ impl DevicePage {
         for push in link.pushes_since(self.push_seq) {
             self.push_seq = push.seq;
             match push.endpoint.as_str() {
-                "/run/selectable_mic_host_list" if push.status == 200 => self.mic_hosts = host_list(&push.result),
-                "/run/selectable_mic_device_options" if push.status == 200 => self.devices[Source::Mic.at()] = device_options(&push.result),
-                "/run/selectable_speaker_device_options" if push.status == 200 => self.devices[Source::Speaker.at()] = device_options(&push.result),
+                "/run/selectable_mic_host_list" if push.status == 200 => {
+                    self.mic_hosts = host_list(&push.result);
+                    self.lists_said_since_read[0] = self.hosts_read.is_pending();
+                }
+                "/run/selectable_mic_device_options" if push.status == 200 => {
+                    self.devices[Source::Mic.at()] = device_options(&push.result);
+                    self.lists_said_since_read[1 + Source::Mic.at()] = self.devices_read[Source::Mic.at()].is_pending();
+                }
+                "/run/selectable_speaker_device_options" if push.status == 200 => {
+                    self.devices[Source::Speaker.at()] = device_options(&push.result);
+                    self.lists_said_since_read[1 + Source::Speaker.at()] = self.devices_read[Source::Speaker.at()].is_pending();
+                }
                 "/run/error_device" => {
                     let code = push.result.get("error_code").and_then(Value::as_str).unwrap_or_default();
                     for source in Source::BOTH {
@@ -483,6 +558,7 @@ impl DevicePage {
         if let Some(said) = link.latest_push("/get/data/vad_available").filter(|said| said.seq > self.vad_seq) {
             self.vad_seq = said.seq;
             self.vad_available = said.result.as_bool() == Some(true);
+            self.vad_said_since_read = self.vad_read.is_pending();
         }
     }
 
@@ -494,21 +570,32 @@ impl DevicePage {
                 match &reply.outcome {
                     // The core answers whether the check runs now: a start it could not make
                     // (the input is held, or there is no device) is "false", with no code.
+                    Ok(answer) if check.wanted && std::mem::take(&mut check.stop_after_start) => {
+                        // The page was left while this start was on its way: it is stopped.
+                        if answer.as_bool() == Some(true) {
+                            check.wanted = false;
+                            check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
+                        }
+                        check.on = false;
+                    }
                     Ok(answer) => {
-                        check.on = answer.as_bool() == Some(true);
+                        check.on = answer.as_bool() == Some(true) && !check.stopped_while_asked;
                         check.problem = (check.wanted && !check.on).then(|| own_text::CHECK_NOT_STARTED.to_string());
                     }
                     Err(error) => {
                         check.on = false;
+                        check.stop_after_start = false;
                         check.problem = Some(refusal_words(error, &reply.endpoint));
                     }
                 }
                 check.level = 0;
+                check.stopped_while_asked = false;
             }
             if let Some(stopped) = link.latest_push(source.stopped_line()).filter(|stopped| stopped.seq > check.stopped_seq) {
                 check.stopped_seq = stopped.seq;
                 check.on = false;
                 check.level = 0;
+                check.stopped_while_asked = check.write.is_pending();
             }
             if let Some(level) = link.latest_push(source.level_line()).filter(|level| level.seq > check.level_seq) {
                 check.level_seq = level.seq;
@@ -519,6 +606,12 @@ impl DevicePage {
         }
     }
 
+    /// Whether a change of the page still waits for the core's answer: the app waits for it
+    /// before the core stops.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
+    }
     /// The page is no longer shown: a threshold that was typed and not saved yet is saved now,
     /// and a volume check that runs is stopped, so that no device stays open for a meter nobody
     /// sees. Its host calls this for every frame that draws another page; it sends at most once.
@@ -531,20 +624,63 @@ impl DevicePage {
             }
         }
         self.sliders.clear();
+        self.meter_at = [None, None];
         self.asked = false;
         self.route_asked = None;
+        // The direct voice may start or stop while the page is not shown: the route takes no
+        // change until its state is read again. A read still on its way is of before: dropped.
+        self.direct = None;
+        self.direct_read.cancel();
+        // So is the mute: it may be lifted by a hotkey meanwhile. Until a new report comes, the
+        // mute is not said to hold, and resuming waits; muting can still be asked.
+        self.route = None;
+        self.route_read.cancel();
+        let link = link.filter(|link| link.is_ready());
         for source in Source::BOTH {
             let check = &mut self.checks[source.at()];
-            let running = check.on || (check.write.is_pending() && check.wanted);
-            if running && let Some(link) = link.filter(|link| link.is_ready()) {
+            // A start on its way: the stop waits for its answer. Noted before the answer is
+            // taken, so that an answer that came just now is stopped too.
+            if check.write.is_pending() && check.wanted {
+                check.stop_after_start = true;
+            }
+            if let Some(link) = link {
+                settle_left_check(check, source, link);
+            }
+            if check.on
+                && let Some(link) = link
+                && !check.write.is_pending()
+            {
                 check.wanted = false;
+                check.sent += 1;
                 check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
             }
             check.on = false;
             check.level = 0;
             check.problem = None;
         }
-        // The answer of a stop sent here is taken when the page is shown again.
+    }
+
+    /// Stops the volume checks while the page is shown but "More settings", where they are, is
+    /// closed. Their answers are taken by [`Self::poll`] as usual.
+    fn stop_hidden_checks(&mut self, link: Option<&CoreLink>) {
+        let link = link.filter(|link| link.is_ready());
+        for source in Source::BOTH {
+            let check = &mut self.checks[source.at()];
+            if check.write.is_pending() {
+                if check.wanted {
+                    check.stop_after_start = true;
+                }
+                continue;
+            }
+            if check.on
+                && let Some(link) = link
+            {
+                check.wanted = false;
+                check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
+                check.on = false;
+                check.level = 0;
+            }
+        }
     }
 
     fn save_typed_threshold(&mut self, source: Source, typed: &str, config: &Config, link: Option<&CoreLink>) {
@@ -579,7 +715,7 @@ impl DevicePage {
             page.section(ui, section, |ui, page| {
                 setting_group(ui, theme, &heading.to_string(), |ui| {
                     self.show_device(ui, theme, page, config, link, source);
-                    if let Some(device) = realtime_input_words(config, source) {
+                    if let Some(device) = realtime_input_words(config, source, self.endpoints[source.at()].as_deref()) {
                         let (label, status, desc, action) = match source {
                             Source::Mic => {
                                 let own = (text::realtime_mic_pointer::LABEL, text::realtime_mic_pointer::DESC, text::realtime_mic_pointer::ACTION);
@@ -628,8 +764,53 @@ impl DevicePage {
         });
         if shown.is_none() {
             self.route_in_view = false;
+            // "More settings" is closed: the meters and their stops are out of sight, and so a
+            // volume check that runs is stopped, as when the page is left.
+            if let Some(link) = link {
+                self.stop_checks(link);
+            }
+            // "More settings" is closed: as when the page is left, the direct voice's state is
+            // given up, and the route takes no change until it is read again once reopened.
+            self.direct = None;
+            self.direct_read.cancel();
+            self.route_asked = None;
+            // Its volume checks are no longer seen either: they are stopped, as when the page is
+            // left, and a start still on its way is stopped once it is answered.
+            self.stop_hidden_checks(link);
+            // A threshold typed there is saved as when the keyboard leaves its field, and a
+            // slider held there is let go of without saving.
+            for (id, typed) in self.texts.take_left() {
+                for source in Source::BOTH {
+                    if id == source.threshold_entry() {
+                        self.save_typed_threshold(source, &typed, config, link);
+                    }
+                }
+            }
+            self.sliders.clear();
+            self.meter_at = [None, None];
         }
         open
+    }
+
+    /// Stops the volume checks that run or are being started.
+    fn stop_checks(&mut self, link: &CoreLink) {
+        for source in Source::BOTH {
+            let check = &mut self.checks[source.at()];
+            let running = check.on || (check.write.is_pending() && check.wanted);
+            if running && link.is_ready() && !check.write.is_pending() {
+                check.wanted = false;
+                check.sent += 1;
+                check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
+                check.on = false;
+                check.level = 0;
+            }
+        }
+    }
+
+    /// How many starts and stops of the volume check of `source` the page sent.
+    #[doc(hidden)]
+    pub fn checks_sent(&self, source: Source) -> u32 {
+        self.checks[source.at()].sent
     }
 
     /// The device of a source: whether the core chooses it, and the choice.
@@ -690,7 +871,10 @@ impl DevicePage {
                     }
                 }
 
-                let disabled = !ready || chosen_by_core || self.writes.is_pending(source.device_id()) || self.devices[source.at()].is_empty();
+                // While the microphone's host changes, and until its list is read again, the list
+                // shown is the old host's: none of it is chosen.
+                let host_changes = source == Source::Mic && (self.writes.is_pending("device.mic_host") || self.devices_read[Source::Mic.at()].is_pending());
+                let disabled = !ready || chosen_by_core || host_changes || self.writes.is_pending(source.device_id()) || self.devices[source.at()].is_empty();
                 let mut chosen = device_id.clone();
                 let response = ui.select(&mut chosen, devices.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_DEVICE)).response();
                 if !disabled {
@@ -794,7 +978,8 @@ impl DevicePage {
             Source::Speaker => own_text::SPEAKER_LEVEL,
         }
         .to_string();
-        let (max, level_at) = (max_threshold(config, source), threshold(config, source));
+        // While the threshold is being set, the meter marks the value being set.
+        let (max, level_at) = (max_threshold(config, source), self.meter_at[source.at()].unwrap_or_else(|| threshold(config, source)));
         let check = &self.checks[source.at()];
         let (on, pending, level) = (check.on, check.write.is_pending(), check.level);
         let disabled = !ready || pending;
@@ -819,6 +1004,8 @@ impl DevicePage {
             check.level = 0;
             // The levels of a check before this one are not this one's.
             check.level_seq = link.latest_push(source.level_line()).map_or(check.level_seq, |push| push.seq);
+            check.stopped_while_asked = false;
+            check.sent += 1;
             check.write.send(link, &endpoint::set_enabled(check_name(source), !on), None);
             ui.request_repaint();
         }
@@ -837,13 +1024,19 @@ impl DevicePage {
         let (row, entry) = (source.threshold_row(), source.threshold_entry());
         let (saved, max) = (threshold(config, source), max_threshold(config, source));
         let pending = self.writes.is_pending(row);
-        let saved_text = saved.to_string();
+        // While the slider is held, the field shows the value being set, as the meter does.
+        let saved_text = self.sliders.held(row).unwrap_or(saved).to_string();
         let (mut slid, mut typed) = (None, None);
         setting_row_with_focus(ui, theme, &label, None, |ui| {
             let mut focused = false;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 if mode != Mode::Manual {
-                    // The core sets it by itself: there is nothing to set here.
+                    // The core sets it by itself: there is nothing to set here. A drag or a text
+                    // that was under way when the mode changed is dropped: it set a threshold this
+                    // mode does not use, and is not saved later when the field comes back.
+                    self.sliders.forget(row);
+                    self.texts.forget(entry);
+                    self.meter_at[source.at()] = None;
                     ui.text(automatic_word.to_string()).text_color(theme.palette.secondary_text);
                     return;
                 }
@@ -855,7 +1048,7 @@ impl DevicePage {
                     let slider = slider_field(ui, page, &mut self.sliders, spec);
                     focused |= slider.focused;
                     slid = slider.save;
-                    let spec = TextSpec { id: entry, name: &label, saved: &saved_text, width: Some(THRESHOLD_WIDTH), digits: true, disabled: !ready, pending };
+                    let spec = TextSpec { id: entry, name: &label, saved: &saved_text, width: Some(THRESHOLD_WIDTH), disabled: !ready, pending };
                     (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
                 });
                 focused |= field_focused;
@@ -864,6 +1057,11 @@ impl DevicePage {
             });
             focused
         });
+        // What the meter marks until the value is saved: the slider's while it is held, or a
+        // typed value that holds while the field is changed; else the saved one.
+        let held = (mode == Mode::Manual).then(|| self.sliders.held(row)).flatten();
+        let typed_value = (mode == Mode::Manual && self.texts.is_changed(entry)).then(|| self.texts.text(entry).and_then(|text| threshold_of(text, max))).flatten();
+        self.meter_at[source.at()] = held.or(typed_value);
         if let Some(value) = slid {
             self.save_threshold(source, value, link);
             ui.request_repaint();
@@ -1002,6 +1200,25 @@ fn check_name(source: Source) -> &'static str {
     }
 }
 
+/// While the page is not shown, once a frame: takes the answer of a start or a stop that was on
+/// its way when the page was left. A start that succeeded is stopped, and a stop the core could
+/// not take yet (423, another change holds it) is sent again.
+fn settle_left_check(check: &mut Check, source: Source, link: &CoreLink) {
+    let Some(reply) = check.write.poll(link) else { return };
+    let stop_again = match &reply.outcome {
+        Ok(answer) if check.wanted => std::mem::take(&mut check.stop_after_start) && answer.as_bool() == Some(true),
+        Err(error) if !check.wanted => error.status() == Some(423),
+        _ => false,
+    };
+    if !check.wanted {
+        check.stop_after_start = false;
+    }
+    if stop_again {
+        check.wanted = false;
+        check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
+    }
+}
+
 /// The saved switches of a source's sensitivity: (VAD, automatic threshold).
 fn switches(config: &Config, source: Source) -> (bool, bool) {
     match source {
@@ -1026,6 +1243,17 @@ fn max_threshold(config: &Config, source: Source) -> i64 {
 }
 
 /// The hosts of an answer: a list of names.
+/// The rows of `/get/data/realtime_asr_endpoints`, as (endpoint, label). None where the list
+/// could not be read (another platform, no audio graph): a device is then named as saved, not
+/// said to be missing.
+fn endpoint_rows(answer: &Value) -> Option<Vec<(Value, String)>> {
+    if answer["error_code"].as_str().is_some_and(|code| !code.is_empty()) {
+        return None;
+    }
+    let rows = answer["endpoints"].as_array()?;
+    Some(rows.iter().map(|row| (row["endpoint"].clone(), row["label"].as_str().unwrap_or_default().to_owned())).collect())
+}
+
 fn host_list(answer: &Value) -> Vec<String> {
     answer.as_array().map_or_else(Vec::new, |hosts| hosts.iter().filter_map(Value::as_str).map(str::to_owned).collect())
 }
@@ -1126,6 +1354,24 @@ mod tests {
         assert_eq!(words(json!({ "phase": "unavailable" })).1, "Mute control failed — silence is not confirmed");
         // Preparing the microphone is said before anything else.
         assert_eq!(words(json!({ "phase": "muted", "observed_muted": true, "preparing": true })), (ReadoutTone::Info, "Preparing the virtual microphone…".to_owned()));
+    }
+
+    #[test]
+    fn an_input_chosen_for_the_captions_is_found_in_the_list_by_its_identity() {
+        let rows = endpoint_rows(&json!({ "error_code": null, "endpoints": [
+            { "endpoint": { "cookie": "42", "serial": "7", "name": "alsa_input.usb", "media_class": "Audio/Source" }, "label": "USB mic" },
+            { "endpoint": { "cookie": 42, "serial": 8, "name": "alsa_input.pci", "media_class": "Audio/Source" } },
+        ] }))
+        .expect("a list");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].1, "USB mic");
+        assert!(same_endpoint(&rows[0].0, (42, 7, "alsa_input.usb", "Audio/Source")));
+        assert!(same_endpoint(&rows[1].0, (42, 8, "alsa_input.pci", "Audio/Source")), "numbers as numbers");
+        // Another serial: the device was plugged in again, and is another one.
+        assert!(!same_endpoint(&rows[0].0, (42, 9, "alsa_input.usb", "Audio/Source")));
+        assert!(!same_endpoint(&rows[0].0, (42, 7, "alsa_input.usb", "Audio/Sink")));
+        // A list that could not be read is no list: nothing is said to be missing.
+        assert_eq!(endpoint_rows(&json!({ "endpoints": [], "error_code": "REALTIME_PLATFORM_UNSUPPORTED" })), None);
     }
 
     #[test]

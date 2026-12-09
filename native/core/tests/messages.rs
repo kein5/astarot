@@ -9,10 +9,11 @@
 
 mod common;
 
-use common::net::{free_port, read_text, websocket};
+use common::net::{eventually, free_port, read_text, websocket};
 use common::{error_code, Setup, Ui};
 use serde_json::{json, Value};
 use std::net::UdpSocket;
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use astarot_adapters::osc::{decode_packet, OscArg};
@@ -373,6 +374,106 @@ fn recognised_speech_is_filtered_deduplicated_and_pushed() {
     let stopped: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(|| false);
     assert!(!core.deliver_transcription(Source::Speaker, heard("べつの"), Some(stopped)));
     assert!(run.ui.on(mark, "/run/transcription_receive_speaker_message").is_empty());
+    run.ui.stop();
+}
+
+const TRANSLATE: &str = "/deepl-free/v2/translate";
+
+/// What process.log says when the chatbox order skips a message (RR-10, #1999).
+const SKIPPED_FOR_ORDER: &str = "Chatbox: not sent because a later message went out first";
+
+/// Holds the translation of `text` until the returned sender sends or is dropped, for at most
+/// 5 s: the message keeps its place in the chatbox order meanwhile.
+fn hold_translation(fake: &FakeProviders, text: &'static str) -> Sender<()> {
+    let (release, held) = channel::<()>();
+    let held = Mutex::new(held);
+    fake.reply(move |_, _, source| {
+        if source == text {
+            let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(5));
+        }
+        None
+    });
+    release
+}
+
+fn heard(text: &str, language: &str) -> Recognized {
+    Recognized { text: text.into(), language: Some(language.into()), ..Recognized::default() }
+}
+
+#[test]
+fn a_microphone_line_that_loses_its_chatbox_turn_says_so_on_its_row_and_in_the_log() {
+    // RR-10 (#1999): the inputs share one chatbox order. A recorder's microphone line takes its
+    // number and waits for its translation; the other party's line, taken after it and sent on to
+    // VRChat, goes out first. The microphone line is then not sent, so that it does not arrive
+    // after the newer one (RO-18). Its row says why, and process.log says so without the text.
+    let run = start(json!({}), None);
+    run.translate_with_deepl();
+    let core = run.ui.backend.core().clone();
+    for switch in ["ENABLE_TRANSCRIPTION_SEND", "ENABLE_TRANSCRIPTION_RECEIVE", "SEND_RECEIVED_MESSAGE_TO_VRC"] {
+        core.config().set(switch, json!(true)).unwrap();
+    }
+    let release = hold_translation(&run.fake, "マイクの文");
+    let mark = run.ui.lines().len();
+    let before = run.fake.seen_under(TRANSLATE).len();
+    let line = heard("マイクの文", "Japanese");
+    let mic = {
+        let core = Arc::clone(&core);
+        std::thread::spawn(move || core.deliver_transcription(Source::Mic, line, None))
+    };
+    eventually("the microphone line is being translated", || run.fake.seen_under(TRANSLATE).len() > before);
+    core.deliver_transcription(Source::Speaker, heard("Over here", "English"), None);
+    let first = run.chatbox_text(Duration::from_secs(5)).expect("the other party's line went out");
+    assert!(first.contains("Over here"), "{first}");
+    release.send(()).unwrap();
+    assert!(mic.join().unwrap(), "the microphone line stopped being current");
+
+    let row = run.ui.wait_endpoint(mark, "/run/transcription_send_mic_message")["result"].clone();
+    assert_eq!(row["original"]["message"], "マイクの文", "{row}");
+    assert_eq!(row["delivery_reason"], "superseded", "{row}");
+    assert!(run.chatbox_text(Duration::from_millis(300)).is_none(), "the older line went out after the newer one");
+    let log = run.process_log();
+    let skipped: Vec<&str> = log.lines().filter(|line| line.contains(SKIPPED_FOR_ORDER)).collect();
+    assert_eq!(skipped.len(), 1, "{log}");
+    assert!(skipped[0].contains(r#""source":"mic""#), "{}", skipped[0]);
+    assert!(!log.contains("マイクの文"), "the text reached process.log");
+    run.ui.stop();
+}
+
+#[test]
+fn a_typed_message_that_loses_its_chatbox_turn_says_so_in_its_answer_and_in_the_log() {
+    // RR-10 (#1999): typed chat shares the order with the microphone. A typed message waits for
+    // its translation while a microphone line taken after it goes out: the typed message is not
+    // sent, and its answer says why.
+    let run = start(json!({}), None);
+    run.translate_with_deepl();
+    let core = run.ui.backend.core().clone();
+    core.config().set("ENABLE_TRANSCRIPTION_SEND", json!(true)).unwrap();
+    let release = hold_translation(&run.fake, "打った文");
+    let before = run.fake.seen_under(TRANSLATE).len();
+    let asked = run.ui.send("/run/send_message_box", Some(json!({ "id": "c-1", "message": "打った文" })));
+    eventually("the typed message is being translated", || run.fake.seen_under(TRANSLATE).len() > before);
+    core.deliver_transcription(Source::Mic, heard("マイクの文", "Japanese"), None);
+    let first = run.chatbox_text(Duration::from_secs(5)).expect("the microphone line went out");
+    assert!(first.contains("マイクの文"), "{first}");
+    release.send(()).unwrap();
+
+    let answer = run.ui.wait_endpoint(asked, "/run/send_message_box");
+    assert_eq!(answer["status"], 200, "{answer}");
+    assert_eq!(answer["result"]["id"], "c-1", "{answer}");
+    assert_eq!(answer["result"]["delivery_reason"], "superseded", "{answer}");
+    assert!(run.chatbox_text(Duration::from_millis(300)).is_none(), "the older message went out after the newer one");
+    // The flow panel's traces (`/run/io_trace`) say which of the two reached the chatbox.
+    let chatbox = |input: &str| {
+        run.ui.wait_from(asked, "a trace", |l| l["endpoint"] == "/run/io_trace" && l["result"]["input"] == input)["result"]
+            ["outputs"]["chatbox"]["state"]
+            .clone()
+    };
+    assert_eq!((chatbox("voice"), chatbox("chat")), (json!("sent"), json!("superseded")));
+    let log = run.process_log();
+    let skipped: Vec<&str> = log.lines().filter(|line| line.contains(SKIPPED_FOR_ORDER)).collect();
+    assert_eq!(skipped.len(), 1, "{log}");
+    assert!(skipped[0].contains(r#""source":"chat""#), "{}", skipped[0]);
+    assert!(!log.contains("打った文"), "the text reached process.log");
     run.ui.stop();
 }
 

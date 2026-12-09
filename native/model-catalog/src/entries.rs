@@ -159,6 +159,23 @@ pub const AFTER_RECOGNIZERS: &[Model] = &[
         notice: "irodori_large",
         artifacts: &[file("Irodori-TTS-3.4B-v4-Q8_0.gguf", 3875154272, "836a2deda5115e4400d25674612ff30d704a358d0b16cf96a3eb510dc416bc4e", "model")],
     },
+    // What speech.cpp 0.15.0 fetches for irodori-tts-v5. The other types of its catalog are left out.
+    Model {
+        id: "irodori-v5-q8",
+        target: "japanese",
+        name: "Irodori-TTS v5 Small · Q8_0",
+        provider: "Aratako / sakasegawa",
+        repo: "sakasegawa/Irodori-TTS-v5-Small-GGUF",
+        revision: IRODORI_V5_REV,
+        license: "MIT + Apache-2.0",
+        licenses: &[
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-GGUF/blob/2ee8d8a2446038ea34ef09d55f5c0ad51251af33/README.md",
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-GGUF/blob/2ee8d8a2446038ea34ef09d55f5c0ad51251af33/LICENSE-MIT",
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-GGUF/blob/2ee8d8a2446038ea34ef09d55f5c0ad51251af33/LICENSE-APACHE-2.0",
+        ],
+        notice: "irodori_v5",
+        artifacts: &[file("Irodori-TTS-1.3B-v5-Q8_0.gguf", 1658369632, "b7e32a22df96c0de6c720b8f1fefcb44e4f4f2660e8e55d1ca310e703ac6cda7", "model")],
+    },
     Model {
         id: "qwen3-17b-q8",
         target: "multilingual",

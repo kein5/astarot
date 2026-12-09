@@ -39,7 +39,7 @@ Each `[[transition]]` is one transition, or the same transition from several sta
 | `guard`, `guard_ja` | Optional: the condition under which the event causes it |
 | `effect`, `effect_ja` | Optional: what the machine does as it changes |
 
-A text is one line, without spaces at either end, and an optional text is given in both languages or not at all.
+A text is one line, without spaces at either end, and an optional text is given in both languages or not at all. Write the Japanese texts in the plain form (である・する), as the Japanese version of `docs/spec/` is written (`docs/writing/japanese-guideline.md`).
 
 ## Changing a state machine
 

@@ -340,6 +340,51 @@ mod tests {
         assert_eq!(memory, Some(816_043_786));
     }
 
+    // Cohere Transcribe 2.0 and its Nano (speech.cpp 0.13.0 added them; reviewed with the bump to
+    // 0.15.0 on 2026-12-09): one entry per file, at the revision speech.cpp names, Apache-2.0 on the
+    // cards and the repositories' own LICENSE, and the memory speech.cpp measured in GiB.
+    #[test]
+    fn cohere_transcribe_is_offered_at_its_reviewed_revision() {
+        for (repo, revision, prefix, file, size, sha256, memory) in [
+            ("sakasegawa/cohere-transcribe-2.0-GGUF", "2216e3e003943341daeebb0bdcd82cf9f749c188", "cohere-transcribe-20",
+                "cohere-transcribe-2.1B-v2.0-Q8_0.gguf", 2_294_619_296, "1c4cd29d85424305b0f9b0b16b730a153e36fd0dd80f1e66a0f2f120c31caf7a", 2_501_818_450_u64),
+            ("sakasegawa/cohere-transcribe-2.0-nano-GGUF", "4155e4a616703c5ca9c62e75b3fb73c12abaaecf", "cohere-transcribe-20-nano",
+                "cohere-transcribe-456M-v2.0-Q8_0.gguf", 493_259_520, "5c697c255404e2dfc006c96500d34db677f2c750172065f5ff1ff3ce982fc672", 676_457_349),
+        ] {
+            let rows: Vec<_> = asr_models().into_iter().filter(|row| row.repo == repo).collect();
+            let ids: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
+            assert_eq!(ids, ["q8", "f16", "q6", "q5", "q4"].map(|kind| format!("{prefix}-{kind}")), "{repo}");
+            for row in &rows {
+                assert_eq!(row.revision, revision, "{}", row.id);
+                assert_eq!((row.license.as_str(), row.notice.as_str()), ("Apache-2.0", "cohere_asr"), "{}", row.id);
+                assert_eq!(row.licenses, [
+                    format!("https://huggingface.co/{repo}/blob/{revision}/README.md"),
+                    format!("https://huggingface.co/{repo}/blob/{revision}/LICENSE"),
+                ], "{}", row.id);
+            }
+            let q8 = &rows[0].artifacts[0];
+            assert_eq!((q8.filename.as_str(), q8.size, q8.sha256.as_str()), (file, size, sha256), "{repo}");
+            let profile = model_profile(&rows[0].id);
+            assert_eq!(profile.get("memory_bytes").cloned(), Some(Json::from(memory)), "{repo}");
+            assert_eq!(profile.get("memory_measured_on").and_then(Json::as_str), Some("Apple M5 (Metal)"), "{repo}");
+            assert_eq!(speech_model(&rows[0].id).get("detects"), Some(&Json::Bool(true)), "{repo}: 14 languages");
+        }
+        // Neither stands in for another model yet: that is a decision of its own.
+        assert!(reviewed().stronger.values().flatten().all(|name| !name.starts_with("cohere-")));
+        assert!(reviewed().talk_ai.values().all(|name| !name.starts_with("cohere-")));
+    }
+
+    // Irodori-TTS v5 Small (speech.cpp 0.15.0): its hand-written entry has the profile of the name,
+    // the memory speech.cpp measured on an Apple M5, and no language it is recommended for.
+    #[test]
+    fn irodori_v5_has_the_profile_of_its_name() {
+        let profile = model_profile("irodori-v5-q8");
+        assert_eq!(profile.get("summary").and_then(Json::as_str), Some("irodori_v5"));
+        assert_eq!(profile.get("memory_bytes").cloned(), Some(Json::from(1_814_623_683_u64)));
+        assert_eq!(profile.get("recommended_for"), Some(&Json::Array(Vec::new())));
+        assert_eq!(profile.get("cpu").and_then(Json::as_str), Some("impractical"));
+    }
+
     // #1242: the catalog says which recognizers tell the language they hear, from speech.cpp's own
     // languages: Qwen3-ASR and Parakeet TDT v3 do, ReazonSpeech v2 and the Japanese-only ones do not.
     #[test]

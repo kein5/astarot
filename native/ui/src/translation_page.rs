@@ -359,6 +359,13 @@ impl TranslationPage {
         self.asked_at = None;
     }
 
+    /// Whether a change sent from the page still waits for the core's answer: the app waits
+    /// for it before it stops the core.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
+    }
+
     /// Checks what was typed into a field and sends it, or says why it is not sent.
     fn save_text(&mut self, id: &'static str, typed: &str, config: &Config, link: Option<&CoreLink>) {
         let Some(link) = link else { return };
@@ -581,7 +588,7 @@ impl TranslationPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, description.as_deref(), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id, name: &name, saved, width: None, digits: false, disabled: !ready, pending };
+                let spec = TextSpec { id, name: &name, saved, width: None, disabled: !ready, pending };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(id).or(refusal.as_deref()));
             });
@@ -643,10 +650,13 @@ impl TranslationPage {
             Server::LmStudio => (rows::LMSTUDIO_URL, rows::LMSTUDIO_CONNECTION, translation.lmstudio_url.clone(), own_text::LMSTUDIO_URL, None, text::lmstudio_connection_check::LABEL),
             Server::Ollama => (rows::OLLAMA_URL, rows::OLLAMA_CONNECTION, translation.ollama_url.clone(), text::ollama_url::LABEL, Some(text::ollama_url::DESC), text::ollama_connection_check::LABEL),
         };
-        self.show_text(ui, theme, page, config, link, ready, url_row, url_label, url_description, &url);
+        // The address and the check of one server go one after the other: a check that read the
+        // address before a change of it would end on the server before. The address takes no
+        // change while a check runs, and no check starts while a change of it waits.
+        let checking = self.writes.is_pending(connection_row);
+        self.show_text(ui, theme, page, config, link, ready && !checking, url_row, url_label, url_description, &url);
 
         // Whether it was reached at its last check, and the check.
-        let checking = self.writes.is_pending(connection_row);
         let connected = self.connected(server);
         let label = check_label.to_string();
         let mut check = false;
@@ -664,7 +674,7 @@ impl TranslationPage {
                 }
                 let words = common_text::connection_check::BUTTON_LABEL.to_string();
                 let said = [label.as_str(), words.as_str()].join(": ");
-                let off = !ready || checking;
+                let off = !ready || checking || self.writes.is_pending(url_row);
                 let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
                 land(ui, page, connection_row, &button, off);
                 check = button.clicked() && !off;

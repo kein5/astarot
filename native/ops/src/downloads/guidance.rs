@@ -52,6 +52,10 @@ pub fn model_guidance(id: &str) -> Json {
         // speech.cpp 0.10.0 model cards (RTX 2080, Vulkan); not yet checked here.
         "irodori-v41-small-f16" => guidance("standard", Some(2_200_000_000), validation("pending", None, None, None)),
         "irodori-v4-large-q8" => guidance("large", Some(4_445_291_151), validation("pending", None, None, None)),
+        // The reference: speech.cpp 0.15.0's model docs (RTX 2080, Vulkan, 1.95 GiB). The peak: the
+        // whole card's increase while the bundled speech.cpp 0.15.0 read 20 Japanese sentences on
+        // 2026-12-09, 3,820 MiB, twice the memory it takes once loaded (1,945 MiB).
+        "irodori-v5-q8" => guidance("standard", Some(2_093_796_557), validation("passed", Some("tts_speechcpp_0150_vulkan"), Some(RTX_4080_SUPER), Some(4_005_560_320))),
         "rvc-saisho" => guidance("voice", None, validation("passed", Some("rvc_runtime"), None, None)),
         // The translation's catalog id (publish.py), not the CTranslate2 weight's name.
         "nllb-200-distilled-600m-onnx-int8" => {

@@ -290,6 +290,19 @@ test("#1622: the recorder's line put in the message box says it was not sent, as
     assert.equal(label({ status: "ok", delivery_reason: "held" }).props.children, "main_page.message_log.sent", "only a row not sent says it");
 });
 
+test("#1999: a typed or recorder row the chatbox skipped for a newer message says so, as a realtime final does", async () => {
+    const runtime = hooks();
+    const { MessageContainer } = await load(runtime, { is_vr_panel: false });
+    const row = { id: "typed", category: "sent", created_at: "12:00",
+        messages: { original: { message: "Hello", transliteration: [] }, translations: [] } };
+    const label = (props: object) => findIn(runtime.render(MessageContainer.type, rowProps({ ...row, ...props })),
+        node => typeof node.props?.children === "string" && node.props.children.startsWith("main_page.message_log."));
+    const skipped = label({ status: "not_sent", delivery_reason: "superseded" });
+    assert.equal(skipped.props.children, "main_page.message_log.not_sent_superseded");
+    assert.match(skipped.props.className, /not_sent/);
+    assert.doesNotMatch(skipped.props.className, /failed/, "a skip by the order is not a fault");
+});
+
 // A row's words drawn with the row's own parts (OriginalMessage, WithTranslatedMessages and the
 // readings), as React draws them: these parts keep no hooks.
 const drawn = (node: unknown): unknown => {
