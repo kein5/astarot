@@ -573,8 +573,10 @@ impl AppUpdater {
 
     /// Fetches the update of `channel` and verifies its signature. The file is kept in the
     /// updater's folder; nothing is run or replaced. Only a copy that can replace itself
-    /// fetches: for the others the user downloads the new version.
-    pub fn fetch(&self, channel: Option<&str>, progress: &(dyn Fn(UpdateFetchProgress) + Sync), cancel: &AtomicBool) -> UpdateFetchResult {
+    /// fetches: for the others the user downloads the new version. With `wanted`, only that
+    /// version is fetched: when the channel offers another one now, nothing is fetched and that
+    /// one is told.
+    pub fn fetch(&self, channel: Option<&str>, wanted: Option<&str>, progress: &(dyn Fn(UpdateFetchProgress) + Sync), cancel: &AtomicBool) -> UpdateFetchResult {
         let failed = |reason: &str| UpdateFetchResult::Failed { reason: reason.to_owned() };
         if self.install.mode() != UpdateMode::Install {
             return failed("update_unsupported");
@@ -608,6 +610,9 @@ impl AppUpdater {
             Ok(None) => return UpdateFetchResult::UpToDate,
             Err(reason) => return failed(reason),
         };
+        if wanted.is_some_and(|asked| asked != offer.version.to_string()) {
+            return UpdateFetchResult::Changed { version: offer.version.to_string() };
+        }
         match fetch_and_verify(&offer, &self.public_key, &self.open, folder, progress, cancel) {
             Ok(path) => UpdateFetchResult::Verified { version: offer.version.to_string(), path },
             Err(FetchError::Cancelled) => UpdateFetchResult::Cancelled,
@@ -670,8 +675,8 @@ impl UpdateService for AppUpdater {
         self.install.name()
     }
 
-    fn fetch_update(&self, channel: UpdateChannel, progress: &(dyn Fn(UpdateFetchProgress) + Sync), cancel: &AtomicBool) -> UpdateFetchResult {
-        self.fetch(Some(channel_name(channel)), progress, cancel)
+    fn fetch_update(&self, channel: UpdateChannel, version: &str, progress: &(dyn Fn(UpdateFetchProgress) + Sync), cancel: &AtomicBool) -> UpdateFetchResult {
+        self.fetch(Some(channel_name(channel)), Some(version), progress, cancel)
     }
 }
 
@@ -1038,13 +1043,24 @@ mod tests {
         assert!(files_in(folder.path()).is_empty(), "nothing is left: {:?}", files_in(folder.path()));
     }
 
-    /// Bytes that never come: each read waits until the connection is told to stop, and then
-    /// fails as the transport's reads do.
-    struct WaitsForTheStop(Cancel);
+    /// Bytes that never come: each read says that it waits, waits until the connection is told
+    /// to stop, and then fails as the transport's reads do. A stop that never reaches it ends
+    /// the read after ten seconds and is noted in `gave_up`.
+    struct WaitsForTheStop {
+        stop: Cancel,
+        reading: std::sync::mpsc::Sender<()>,
+        gave_up: Arc<AtomicBool>,
+    }
 
     impl Read for WaitsForTheStop {
         fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-            while !self.0.is_cancelled() {
+            let _ = self.reading.send(());
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            while !self.stop.is_cancelled() {
+                if std::time::Instant::now() >= until {
+                    self.gave_up.store(true, Ordering::SeqCst);
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
                 std::thread::sleep(Duration::from_millis(5));
             }
             Err(std::io::ErrorKind::ConnectionAborted.into())
@@ -1056,9 +1072,11 @@ mod tests {
         let signed = signed();
         let folder = tempfile::tempdir().unwrap();
         let (reading, is_reading) = std::sync::mpsc::channel();
+        let reading = std::sync::Mutex::new(reading);
+        let gave_up = Arc::new(AtomicBool::new(false));
+        let noted = Arc::clone(&gave_up);
         let open: OpenDownload = Arc::new(move |_, stop| {
-            let _ = reading.send(());
-            let body: Box<dyn Read + Send> = Box::new(WaitsForTheStop(stop.clone()));
+            let body: Box<dyn Read + Send> = Box::new(WaitsForTheStop { stop: stop.clone(), reading: reading.lock().unwrap().clone(), gave_up: Arc::clone(&noted) });
             Ok((body, None))
         });
         let offer = offer_of(&signed.for_9_9_9);
@@ -1066,13 +1084,15 @@ mod tests {
 
         let outcome = std::thread::scope(|scope| {
             let fetch = scope.spawn(|| fetch_and_verify(&offer, &signed.key, &open, folder.path(), &quiet, &stop));
-            is_reading.recv_timeout(Duration::from_secs(10)).expect("the fetch opens its download");
+            is_reading.recv_timeout(Duration::from_secs(10)).expect("the fetch waits in a read");
             stop.store(true, Ordering::SeqCst);
             fetch.join().unwrap()
         });
 
-        // The read failed, and it is a stop that is told: not a download that broke.
+        // The read that waited ended through the connection's stop, and it is a stop that is
+        // told: not a download that broke, nor the read's own ten seconds.
         assert_eq!(outcome, Err(FetchError::Cancelled));
+        assert!(!gave_up.load(Ordering::SeqCst), "the stop reached the read that waited");
         assert!(files_in(folder.path()).is_empty(), "nothing is left: {:?}", files_in(folder.path()));
         // An opening that the stop broke off is a stop too.
         let refused: OpenDownload = Arc::new(|_, _| Err(FetchError::Download));
@@ -1146,7 +1166,7 @@ mod tests {
         let stop = AtomicBool::new(false);
 
         let outcome = std::thread::scope(|scope| {
-            let fetching = scope.spawn(|| updater.fetch(Some("stable"), &quiet, &stop));
+            let fetching = scope.spawn(|| updater.fetch(Some("stable"), None, &quiet, &stop));
             is_asked.recv_timeout(Duration::from_secs(10)).expect("the manifest is asked for");
             stop.store(true, Ordering::SeqCst);
             let outcome = fetching.join().unwrap();
@@ -1185,20 +1205,25 @@ mod tests {
 
         let (updater, asked) = with(installer.clone(), "0.8.0");
         assert_eq!(updater.mode(), PlatformUpdateMode::Install);
-        let fetched = updater.fetch_update(UpdateChannel::Stable, &quiet, &AtomicBool::new(false));
+        let fetched = updater.fetch_update(UpdateChannel::Stable, "9.9.9", &quiet, &AtomicBool::new(false));
         assert_eq!(fetched, UpdateFetchResult::Verified { version: "9.9.9".to_owned(), path: kept.join("ASTAROT_setup.exe") });
         assert_eq!(asked.lock().unwrap().len(), 1);
         // Fetched and verified is all: the app does not say that it can replace itself.
         assert!(!updater.can_self_update());
 
+        // Another version is out than the one offered: nothing is fetched, and it is told.
+        let (updater, asked) = with(installer.clone(), "0.8.0");
+        assert_eq!(updater.fetch_update(UpdateChannel::Stable, "9.9.8", &quiet, &AtomicBool::new(false)), UpdateFetchResult::Changed { version: "9.9.9".to_owned() });
+        assert!(asked.lock().unwrap().is_empty());
+
         // Nothing newer: nothing is fetched.
         let (updater, asked) = with(installer.clone(), "9.9.9");
-        assert_eq!(updater.fetch_update(UpdateChannel::Stable, &quiet, &AtomicBool::new(false)), UpdateFetchResult::UpToDate);
+        assert_eq!(updater.fetch_update(UpdateChannel::Stable, "9.9.9", &quiet, &AtomicBool::new(false)), UpdateFetchResult::UpToDate);
         assert!(asked.lock().unwrap().is_empty());
 
         // A stop is told as one, and is no failure.
         let (updater, _) = with(installer.clone(), "0.8.0");
-        assert_eq!(updater.fetch_update(UpdateChannel::Stable, &quiet, &AtomicBool::new(true)), UpdateFetchResult::Cancelled);
+        assert_eq!(updater.fetch_update(UpdateChannel::Stable, "9.9.9", &quiet, &AtomicBool::new(true)), UpdateFetchResult::Cancelled);
 
         // A copy the user updates by hand, or a package manager updates, fetches nothing.
         let by_hand = if cfg!(windows) { InstallKind::WindowsPortable } else { InstallKind::LinuxArchive };
@@ -1209,13 +1234,13 @@ mod tests {
         ] {
             let (updater, asked) = with(install, "0.8.0");
             assert_eq!(updater.mode(), mode);
-            assert_eq!(updater.fetch_update(UpdateChannel::Stable, &quiet, &AtomicBool::new(false)), UpdateFetchResult::Failed { reason: "update_unsupported".to_owned() });
+            assert_eq!(updater.fetch_update(UpdateChannel::Stable, "9.9.9", &quiet, &AtomicBool::new(false)), UpdateFetchResult::Failed { reason: "update_unsupported".to_owned() });
             assert!(asked.lock().unwrap().is_empty());
         }
 
         // Without a folder of its own the updater fetches nothing either.
         let (bare, _) = self::updater("0.8.0", installer, Ok(signed_manifest(&signed.for_9_9_9)));
-        assert_eq!(bare.fetch_update(UpdateChannel::Stable, &quiet, &AtomicBool::new(false)), UpdateFetchResult::Failed { reason: "update_unsupported".to_owned() });
+        assert_eq!(bare.fetch_update(UpdateChannel::Stable, "9.9.9", &quiet, &AtomicBool::new(false)), UpdateFetchResult::Failed { reason: "update_unsupported".to_owned() });
     }
 
     #[test]

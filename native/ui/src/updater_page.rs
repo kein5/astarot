@@ -24,6 +24,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -126,8 +127,15 @@ pub struct UpdaterPage {
     writes: Writes,
     status: UpdateStatus,
     offered: Option<Offered>,
-    /// The version whose file was verified.
+    /// The version whose file was verified, and where the file is.
     verified: Option<String>,
+    verified_at: Option<PathBuf>,
+    /// Whether the last fetch found another version out than the one it was asked for.
+    changed: bool,
+    /// The channel the page's own check or fetch last found out how things are on: a line of
+    /// the core's check that comes after it is older, as the core checks again only when the
+    /// channel changes.
+    answered_on: Option<UpdateChannel>,
     /// Why the last check or fetch the user asked for failed, by its fixed name.
     failure: Option<String>,
     /// Whether the last fetch was stopped by the user.
@@ -148,6 +156,9 @@ impl Default for UpdaterPage {
             status: UpdateStatus::Idle,
             offered: None,
             verified: None,
+            verified_at: None,
+            changed: false,
+            answered_on: None,
             failure: None,
             stopped: false,
             job: None,
@@ -200,6 +211,7 @@ impl UpdaterPage {
         self.status = UpdateStatus::Checking;
         self.failure = None;
         self.stopped = false;
+        self.changed = false;
         true
     }
 
@@ -209,6 +221,8 @@ impl UpdaterPage {
         if self.is_busy() || self.status != UpdateStatus::Available || updater.mode() != UpdateMode::Install {
             return false;
         }
+        // Only the version on the button is fetched.
+        let Some(version) = self.offered.as_ref().map(|offered| offered.version.clone()) else { return false };
         let (send, result) = channel_pair();
         let (received, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(UNKNOWN)), Arc::new(AtomicBool::new(false)));
         let updater = Arc::clone(updater);
@@ -220,13 +234,14 @@ impl UpdaterPage {
                     told_received.store(progress.received, Ordering::SeqCst);
                     told_total.store(progress.total.unwrap_or(UNKNOWN), Ordering::SeqCst);
                 };
-                let _ = send.send(updater.fetch_update(channel, &progress, &asked_to_stop));
+                let _ = send.send(updater.fetch_update(channel, &version, &progress, &asked_to_stop));
             })
             .ok();
         self.job = Some(Job::Fetch { result, received, total, cancel, channel });
         self.status = UpdateStatus::Fetching;
         self.failure = None;
         self.stopped = false;
+        self.changed = false;
         true
     }
 
@@ -282,9 +297,15 @@ impl UpdaterPage {
         // out nothing, or one of the channel before, leaves the core's line to be taken below.
         if let Some((true, asked_on)) = ended
             && asked_on == channel
-            && let Some(said) = link.and_then(|link| link.latest_push(UPDATE_INFO_LINE))
         {
-            self.info_seq = said.seq;
+            self.answered_on = Some(asked_on);
+            if let Some(said) = link.and_then(|link| link.latest_push(UPDATE_INFO_LINE)) {
+                self.info_seq = said.seq;
+            }
+        }
+        // What the page found out on another channel says nothing of the lines of this one.
+        if self.answered_on.is_some_and(|on| on != channel) {
+            self.answered_on = None;
         }
         // An offer of another channel than the one chosen now is no offer any more, and that
         // nothing is newer there says nothing of the channel chosen now.
@@ -302,6 +323,8 @@ impl UpdaterPage {
         self.offered = None;
         self.offered_on = None;
         self.verified = None;
+        self.verified_at = None;
+        self.changed = false;
         if matches!(self.status, UpdateStatus::Available | UpdateStatus::Verified | UpdateStatus::UpToDate) {
             self.status = UpdateStatus::Idle;
         }
@@ -342,14 +365,24 @@ impl UpdaterPage {
     /// What a fetch of `asked_on` ended with. Whether it found out how things are.
     fn take_fetch(&mut self, fetched: UpdateFetchResult, asked_on: UpdateChannel) -> bool {
         match fetched {
-            UpdateFetchResult::Verified { version, .. } => {
-                // The fetch read the manifest again: the version it verified is the one that
-                // is told, with its own release notes, whatever the check before had found.
+            UpdateFetchResult::Verified { version, path } => {
+                // The version it verified is the one that is told, with its own release notes.
                 if self.offered.as_ref().is_none_or(|offered| offered.version != version) {
                     self.offered = Some(Offered::of(&version, None));
                 }
                 self.verified = Some(version);
+                self.verified_at = Some(path);
                 self.status = UpdateStatus::Verified;
+                true
+            }
+            UpdateFetchResult::Changed { version } => {
+                // Another version is out than the one on the button: it is offered instead,
+                // and the user chooses again. Nothing was fetched.
+                self.offered = Some(Offered::of(&version, None));
+                self.offered_on = Some(asked_on);
+                self.verified = None;
+                self.changed = true;
+                self.status = UpdateStatus::Available;
                 true
             }
             UpdateFetchResult::UpToDate => {
@@ -392,7 +425,8 @@ impl UpdaterPage {
             Some(_) => UpdateChannel::Stable,
             None => now_on,
         };
-        if asked_on != now_on {
+        // The page found out how things are on this channel after the core's check began.
+        if asked_on != now_on || self.answered_on == Some(now_on) {
             return;
         }
         if let Some(version) = said.result.get("new_version").and_then(Value::as_str).filter(|version| !version.is_empty()) {
@@ -468,7 +502,16 @@ impl UpdaterPage {
                         UpdateStatus::Verified => {
                             let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
                             status_readout(ui, theme, ReadoutTone::Active, &tr!(text::VERIFIED, version = verified).to_string());
+                            // Where the file was kept, to find it: it can be selected and copied.
+                            if let Some(path) = &self.verified_at {
+                                ui.text(tr!(text::SAVED_AT)).text_size(small).text_color(quiet);
+                                // i18n-exempt: a path to copy
+                                ui.text(path.to_string_lossy().into_owned()).mono().text_size(small).selectable();
+                            }
                         }
+                    }
+                    if self.changed {
+                        status_readout(ui, theme, ReadoutTone::Info, &tr!(text::CHANGED, version = version_of(&offered)).to_string());
                     }
                     if self.stopped {
                         status_readout(ui, theme, ReadoutTone::Info, &tr!(text::STOPPED).to_string());
@@ -483,31 +526,31 @@ impl UpdaterPage {
                     // The buttons are a part of their own: the search leads to the check only
                     // on a copy that has it.
                     if looks {
-                    page.section(ui, sections::UPDATER_CHECK, |ui, page| {
-                    ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                        if mode == UpdateMode::Install && matches!(status, UpdateStatus::Available | UpdateStatus::Fetching) {
-                            if status == UpdateStatus::Fetching {
-                                let button = ui.button(tr!(text::STOP)).outline().response();
-                                page.tab_stop(&button);
-                                stop = button.clicked();
-                            } else {
-                                let words = tr!(text::FETCH, version = version_of(&offered)).to_string();
-                                let button = ui.button(&words).primary().disabled(busy).response();
-                                if !busy {
-                                    page.tab_stop(&button);
+                        page.section(ui, sections::UPDATER_CHECK, |ui, page| {
+                            ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                                if mode == UpdateMode::Install && matches!(status, UpdateStatus::Available | UpdateStatus::Fetching) {
+                                    if status == UpdateStatus::Fetching {
+                                        let button = ui.button(tr!(text::STOP)).outline().response();
+                                        page.tab_stop(&button);
+                                        stop = button.clicked();
+                                    } else {
+                                        let words = tr!(text::FETCH, version = version_of(&offered)).to_string();
+                                        let button = ui.button(&words).primary().disabled(busy).response();
+                                        if !busy {
+                                            page.tab_stop(&button);
+                                        }
+                                        fetch = button.clicked() && !busy;
+                                    }
                                 }
-                                fetch = button.clicked() && !busy;
-                            }
-                        }
-                        if looks {
-                            let button = ui.button(tr!(app_update::CHECK)).outline().disabled(busy).response();
-                            if !busy {
-                                page.reveal_target(ui, "updater.check", &button);
-                            }
-                            check = button.clicked() && !busy;
-                        }
-                    });
-                    });
+                                if looks {
+                                    let button = ui.button(tr!(app_update::CHECK)).outline().disabled(busy).response();
+                                    if !busy {
+                                        page.reveal_target(ui, "updater.check", &button);
+                                    }
+                                    check = button.clicked() && !busy;
+                                }
+                            });
+                        });
                     }
 
                     // The release notes of the version found, or else every release.

@@ -584,6 +584,7 @@ impl UpdateService for FetchesWhenLetGo {
     fn fetch_update(
         &self,
         _: UpdateChannel,
+        _: &str,
         _: &(dyn Fn(astarot_platform::UpdateFetchProgress) + Sync),
         _: &std::sync::atomic::AtomicBool,
     ) -> astarot_platform::UpdateFetchResult {
@@ -820,6 +821,9 @@ fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
     stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![chosen.path().to_path_buf()]));
     stage.frames_until("the core keeps the chosen folder", |stage| saved(stage).as_deref() == Some(chosen_path.as_str()));
     stage.frames_until("the field shows it", |stage| stage.node(Role::TextInput, folder).value() == Some(chosen_path.as_str()));
+    // The core's answer frees the button: the field shows the folder before it comes.
+    let choose = "Conversation log destination: Choose folder";
+    stage.frames_until("the picker can be asked again", |stage| !stage.node(Role::Button, choose).is_disabled());
 
     // A picker closed without a choice changes nothing.
     stage.click(Role::Button, "Conversation log destination: Choose folder");
@@ -827,6 +831,7 @@ fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
     stage.app.dialogs.finish(&key, DialogOutcome::Cancelled);
     stage.frames(5);
     assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()));
+    stage.frames_until("the picker can be asked again", |stage| !stage.node(Role::Button, choose).is_disabled());
 
     // A folder chosen in the picker that is gone by then is not sent either.
     stage.click(Role::Button, "Conversation log destination: Choose folder");
@@ -1027,9 +1032,12 @@ fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
     run.ready();
     let mut stage = stage_on(&run, PageId::Device);
     let (auto, device) = ("Speaker device: Auto select", "Speaker device: Device");
-    stage.frames_until("the page has read the speakers", |stage| stage.app.device.devices(Source::Speaker).len() == 2);
-    assert_eq!(stage.app.device.devices(Source::Mic).len(), 2);
-    assert_eq!(stage.node(Role::ComboBox, "Microphone device: Host/driver").value(), Some(support::AUDIO_SYSTEM));
+    // The page asks for the speakers, the microphones and the host each on its own.
+    stage.frames_until("the page has read both lists and the host", |stage| {
+        stage.app.device.devices(Source::Speaker).len() == 2
+            && stage.app.device.devices(Source::Mic).len() == 2
+            && stage.node(Role::ComboBox, "Microphone device: Host/driver").value() == Some(support::AUDIO_SYSTEM)
+    });
     assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Speaker A"), "the system's default");
     // While the core chooses, the choice takes no change.
     assert_eq!(stage.node(Role::Switch, auto).toggled(), Some(Toggled::True));
@@ -1068,8 +1076,14 @@ fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_
     assert_eq!(stage.node(Role::TextInput, threshold).value(), Some("300"));
     stage.click(Role::TextInput, threshold);
     clear_field(&mut stage, threshold);
+    // What is not a whole number is kept as typed and not sent, not read as another number.
     stage.type_text("4x50");
-    assert_eq!(stage.node(Role::TextInput, threshold).value(), Some("450"), "what is not a digit is not typed");
+    assert_eq!(stage.node(Role::TextInput, threshold).value(), Some("4x50"));
+    stage.key(Key::Enter);
+    stage.frames(5);
+    assert_eq!(stage.app.config().read(keys::MIC_THRESHOLD), 300, "4x50 is not sent as 450");
+    clear_field(&mut stage, threshold);
+    stage.type_text("450");
     assert_eq!(stage.app.config().read(keys::MIC_THRESHOLD), 300, "not saved while it is typed");
     stage.key(Key::Enter);
     stage.frames_until("the core saves the threshold", |stage| stage.app.config().read(keys::MIC_THRESHOLD) == 450);
