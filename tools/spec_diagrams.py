@@ -917,19 +917,19 @@ STATE_WORDS = {
         "service and when the tray companion's window may show. Each is drawn from its definition in "
         f"`{MACHINES}/`, which a test next to the code checks against the real state machine: a definition "
         "that drifts from the code fails that test.",
-        "ASTAROTの状態機械のうち、遷移が安全を決めるものを示します。サーバーのアドレスを使ってよいとき、"
+        "ASTAROTの状態機械のうち、遷移が安全を決めるものを示す。サーバーのアドレスを使ってよいとき、"
         "アプリが作る音声を聞こえるようにしてよいとき、会話のサービスに何を送ってよいか、"
-        "トレイのコンパニオンのウィンドウを表示してよいときです。"
-        f"どれも`{MACHINES}/`の定義から描き、コードの隣の試験が定義を本物の状態機械と照らし合わせます。"
-        "コードとずれた定義は、その試験で失敗します。"),
+        "トレイのコンパニオンのウィンドウを表示してよいときである。"
+        f"どれも`{MACHINES}/`の定義から描き、コードの隣の試験が定義を本物の状態機械と照らし合わせる。"
+        "コードとずれた定義は、その試験で失敗する。"),
     "reading": Text(
         "In each diagram, `[*]` is where the machine is made, or where it is done when a line goes to it. A "
         "line's label is what causes the transition; the table below the diagram gives its condition and what "
         "the machine does as it changes.",
-        "各図の`[*]`は、状態機械を作るところで、線が向かう側なら、状態機械が終わるところです。"
-        "線のラベルは遷移のきっかけで、図の下の表に、その条件と、変わるときに状態機械がすることを書きます。"),
+        "各図の`[*]`は、状態機械を作るところで、線が向かう側なら、状態機械が終わるところである。"
+        "線のラベルは遷移のきっかけで、図の下の表に、その条件と、変わるときに状態機械がすることを書く。"),
     "where": Text("The code is in {code}. {test} checks {definition} against it.",
-                  "コードは{code}にあります。{test}が、{definition}をコードと照らし合わせます。"),
+                  "コードは{code}にある。{test}が、{definition}をコードと照らし合わせる。"),
     "states": Text("States", "状態"),
     "state_columns": (Text("State", "状態"), Text("Description", "説明")),
     "transitions": Text("Transitions", "遷移"),
@@ -948,10 +948,10 @@ STATE_WORDS = {
         "(`tests/devtools/test_spec_diagrams.py`), and the test named under each machine fails while its "
         "definition and the code differ.",
         f"状態と遷移は、`{MACHINES}/`の定義（[項目](../../../{MACHINES}/README.md)）だけで直し、"
-        "状態機械とその試験の変更と同じプルリクエストに入れます。"
-        f"定義を変えたら、`{TASK}`（`{COMMAND}`）でこのページを作り直します。"
+        "状態機械とその試験の変更と同じプルリクエストに入れる。"
+        f"定義を変えたら、`{TASK}`（`{COMMAND}`）でこのページを作り直す。"
         "ページが古いままのときと定義に問題があるときは`check`が失敗し（`tests/devtools/test_spec_diagrams.py`）、"
-        "定義とコードが食い違うときは、各状態機械の下に挙げた試験が失敗します。"),
+        "定義とコードが食い違うときは、各状態機械の下に挙げた試験が失敗する。"),
 }
 
 

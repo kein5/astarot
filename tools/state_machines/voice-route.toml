@@ -4,41 +4,41 @@
 title = "Managed voice route mute control"
 title_ja = "管理対象の音声ルートのミュート制御"
 summary = "`VoiceRoute` decides whether the speech the app makes may be heard. Its output stays closed until the OS gate of the managed source (when the route is managed) and the saved mute state both confirm a resume, and any doubt mutes it again and asks for another explicit resume (CT-23). Its states are the variants of `RoutePhase`, which `RouteStatus::phase()` derives from the fields of its status; the core sends the state to the UI as `phase` of `/get/data/voice_route`, in lower case."
-summary_ja = "`VoiceRoute`は、アプリが作る音声を聞こえるようにしてよいかを決めます。出力は、管理対象の音源のOSのゲート（ルートが管理対象のとき）と保存したミュートの状態の両方が再開を確かめるまで閉じたままで、疑わしいことがあればミュートに戻し、もう一度はっきりした再開を求めます（CT-23）。状態は`RoutePhase`の列挙子で、`RouteStatus::phase()`が状態の報告のフィールドから決めます。中核は、この状態を`/get/data/voice_route`の`phase`として小文字でUIに送ります。"
+summary_ja = "`VoiceRoute`は、アプリが作る音声を聞こえるようにしてよいかを決める。出力は、管理対象の音源のOSのゲート（ルートが管理対象のとき）と保存したミュートの状態の両方が再開を確かめるまで閉じたままで、疑わしいことがあればミュートに戻し、もう一度はっきりした再開を求める（CT-23）。状態は`RoutePhase`の列挙子で、`RouteStatus::phase()`が状態の報告のフィールドから決める。中核は、この状態を`/get/data/voice_route`の`phase`として小文字でUIに送る。"
 code = ["native/audio-routing/src/voice_route.rs"]
 test = "native/audio-routing/src/voice_route/tests/conformance.rs"
 generation = "Each request, each change the worker finds and each close takes the next revision (`RouteStatus.generation`). The worker confirms a request only while its revision is still the latest, so a resume that a newer mute overtook never opens the output."
-generation_ja = "要求、作業スレッドが見つけた変化、閉じる操作のたびに、改訂番号（`RouteStatus.generation`）が進みます。作業スレッドは、要求の改訂番号がいまも最新のときだけそれを確定するので、新しいミュートに追い越された再開が出力を開くことはありません。"
+generation_ja = "要求、作業スレッドが見つけた変化、閉じる操作のたびに、改訂番号（`RouteStatus.generation`）が進む。作業スレッドは、要求の改訂番号がいまも最新のときだけそれを確定するので、新しいミュートに追い越された再開が出力を開くことはない。"
 
 [[state]]
 id = "Muted"
 description = "Ready, with nothing pending and a mute requested and confirmed. The output is closed."
-description_ja = "準備ができていて、待っている要求はなく、ミュートを求めて確かめた状態です。出力は閉じています。"
+description_ja = "準備ができていて、待っている要求はなく、ミュートを求めて確かめた状態である。出力は閉じている。"
 
 [[state]]
 id = "Open"
 description = "Ready, with nothing pending and a resume requested and confirmed. The output is open."
-description_ja = "準備ができていて、待っている要求はなく、再開を求めて確かめた状態です。出力は開いています。"
+description_ja = "準備ができていて、待っている要求はなく、再開を求めて確かめた状態である。出力は開いている。"
 
 [[state]]
 id = "Confirming"
 description = "A request is pending without an error: the worker applies it to the OS gate and the saved mute state. The output is closed meanwhile, also for a resume."
-description_ja = "エラーなしで要求を待っている状態です。作業スレッドが、OSのゲートと保存したミュートの状態にそれを当てています。その間は、再開の要求でも出力は閉じています。"
+description_ja = "エラーなしで要求を待っている状態である。作業スレッドが、OSのゲートと保存したミュートの状態にそれを当てている。その間は、再開の要求でも出力は閉じている。"
 
 [[state]]
 id = "Faulted"
 description = "Pending with an error: a control of the OS gate or the write of the saved state failed. Not ready; the worker keeps muting. The output is closed."
-description_ja = "エラーつきで要求を待っている状態です。OSのゲートの操作か、保存する状態の書き込みが失敗しました。準備はできておらず、作業スレッドはミュートを続けます。出力は閉じています。"
+description_ja = "エラーつきで要求を待っている状態である。OSのゲートの操作か、保存する状態の書き込みが失敗した。準備はできておらず、作業スレッドはミュートを続ける。出力は閉じている。"
 
 [[state]]
 id = "Unavailable"
 description = "The saved mute state could not be read when the route was made: not ready, nothing pending. The output is closed."
-description_ja = "ルートを作ったときに保存したミュートの状態を読めなかった状態です。準備はできておらず、待っている要求もありません。出力は閉じています。"
+description_ja = "ルートを作ったときに保存したミュートの状態を読めなかった状態である。準備はできておらず、待っている要求もない。出力は閉じている。"
 
 [[state]]
 id = "Closed"
 description = "Closed: every request is refused. A pending mute still drains."
-description_ja = "閉じた状態です。どの要求も断ります。待っているミュートは最後まで当てます。"
+description_ja = "閉じた状態である。どの要求も断る。待っているミュートは最後まで当てる。"
 
 [[transition]]
 id = "created_muted"
@@ -47,7 +47,7 @@ to = "Muted"
 event = "new(), saved muted"
 event_ja = "`new()`、保存した状態はミュート"
 effect = "Closes the output."
-effect_ja = "出力を閉じます。"
+effect_ja = "出力を閉じる。"
 
 [[transition]]
 id = "created_open"
@@ -65,7 +65,7 @@ to = "Unavailable"
 event = "new(), saved state unreadable"
 event_ja = "`new()`、保存した状態を読めない"
 effect = "Closes the output."
-effect_ja = "出力を閉じます。"
+effect_ja = "出力を閉じる。"
 
 [[transition]]
 id = "resume"
@@ -74,9 +74,9 @@ to = "Confirming"
 event = "resume()"
 event_ja = "`resume()`"
 guard = "Ready, and nothing pending. Otherwise the resume is refused."
-guard_ja = "準備ができていて、待っている要求がないとき。そうでなければ再開を断ります。"
+guard_ja = "準備ができていて、待っている要求がないとき。そうでなければ再開を断る。"
 effect = "Keeps the output closed until the resume is confirmed."
-effect_ja = "再開を確かめるまで出力を閉じたままにします。"
+effect_ja = "再開を確かめるまで出力を閉じたままにする。"
 
 [[transition]]
 id = "confirm_open"
@@ -87,7 +87,7 @@ event_ja = "再開を確かめた"
 guard = "The OS gate opened the source (when managed) and the saved state records the resume, with no newer request."
 guard_ja = "OSのゲートが音源を開き（管理対象のとき）、保存した状態に再開を書け、新しい要求がないとき。"
 effect = "Opens the output."
-effect_ja = "出力を開きます。"
+effect_ja = "出力を開く。"
 
 [[transition]]
 id = "mute"
@@ -96,7 +96,7 @@ to = "Confirming"
 event = "mute()"
 event_ja = "`mute()`"
 effect = "Closes the output at once."
-effect_ja = "すぐに出力を閉じます。"
+effect_ja = "すぐに出力を閉じる。"
 
 [[transition]]
 id = "revoke"
@@ -107,7 +107,7 @@ event_ja = "`configure()`か外での変化"
 guard = "The route enters or changes the managed route, or the OS gate finds the source replaced or changed outside the app."
 guard_ja = "ルートが管理対象になるか変わったとき、またはOSのゲートが、音源の差し替えかアプリの外での変化を見つけたとき。"
 effect = "Revokes the resume: closes the output and mutes."
-effect_ja = "再開を取り消し、出力を閉じてミュートします。"
+effect_ja = "再開を取り消し、出力を閉じてミュートする。"
 
 [[transition]]
 id = "confirm_muted"
@@ -127,7 +127,7 @@ event_ja = "操作か書き込みが失敗した"
 guard = "A control of the OS gate, or the write of the saved state, fails."
 guard_ja = "OSのゲートの操作か、保存する状態の書き込みが失敗したとき。"
 effect = "Closes the output and asks for a mute; a failed resume is never retried by itself."
-effect_ja = "出力を閉じてミュートを求めます。失敗した再開を勝手にやり直すことはありません。"
+effect_ja = "出力を閉じてミュートを求める。失敗した再開を勝手にやり直すことはない。"
 
 [[transition]]
 id = "recover"
@@ -138,7 +138,7 @@ event_ja = "やり直したミュートを確かめた"
 guard = "The worker's next round mutes and saves the mute."
 guard_ja = "作業スレッドの次の回でミュートし、ミュートを保存できたとき。"
 effect = "Stays muted until another explicit resume."
-effect_ja = "もう一度はっきり再開を求められるまでミュートのままです。"
+effect_ja = "もう一度はっきり再開を求められるまでミュートのままである。"
 
 [[transition]]
 id = "close"
@@ -147,4 +147,4 @@ to = "Closed"
 event = "close()"
 event_ja = "`close()`"
 effect = "Closes the output, mutes a managed route and refuses every later request."
-effect_ja = "出力を閉じ、管理対象のルートをミュートし、それ以降の要求をすべて断ります。"
+effect_ja = "出力を閉じ、管理対象のルートをミュートし、それ以降の要求をすべて断る。"
