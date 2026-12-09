@@ -3,9 +3,10 @@
 
 use std::net::{IpAddr, Ipv6Addr};
 
-/// A URL that [`Url::parse`] refuses: not `http` or `https`; with user info, a fragment or a
-/// backslash; with a host or a port it cannot read as written; or plain HTTP to a host outside
-/// this PC and the LAN. It says nothing of the URL, which may carry a key.
+/// A URL that [`Url::parse`] refuses: not `http` or `https`; with user info, a fragment, a
+/// backslash, whitespace or a control character; with a host or a port it cannot read as written;
+/// or plain HTTP to a host outside this PC and the LAN. It says nothing of the URL, which may
+/// carry a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidUrl;
 
@@ -80,8 +81,12 @@ pub fn is_local_host(host: &str) -> bool {
 
 impl Url {
     /// Parses `http(s)://host[:port][/path][?query]`. User info and fragments are refused, and
-    /// plain HTTP only goes to a local host.
+    /// plain HTTP only goes to a local host. Whitespace and control characters are refused
+    /// anywhere, so that the host and the target go into a request line and a header as they are.
     pub fn parse(text: &str) -> Result<Url, InvalidUrl> {
+        if text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(InvalidUrl);
+        }
         let (scheme, rest) = text.split_once("://").ok_or(InvalidUrl)?;
         let tls = match scheme.to_ascii_lowercase().as_str() {
             "https" => true,
@@ -160,6 +165,8 @@ mod tests {
             // The properties below found these. They were read as port 443, as host fd00::1 with
             // port 2, as port 80, and as the hosts example.com and `127.0.0.1]`.
             "https://example.com:+443/", "http://fd00::1:2/", "http://[::1]8080/", "https://[example.com]/", "http://127.0.0.1]/",
+            // Whitespace or a line break would end the request line or a header early.
+            "https://example.com/a b", "http://localhost/x\r\nX-Injected: 1",
         ] {
             assert_eq!(Url::parse(refused), Err(InvalidUrl), "{refused}");
         }
