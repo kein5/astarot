@@ -301,6 +301,8 @@ pub const LARGEST_UPDATE: u64 = 2 * 1024 * 1024 * 1024;
 const CHUNK: usize = 64 * 1024;
 /// The name a file has while it is fetched: one that is whole never has it.
 const PART_SUFFIX: &str = ".part";
+/// Held by the fetch that is under way: fetches run one after another.
+static FETCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Why an update was not fetched, as a fixed name for the log and the screen's words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -385,6 +387,10 @@ pub fn fetch_and_verify(
     let signature = text_of_base64(&offer.signature).and_then(|text| Signature::decode(&text).ok()).ok_or(FetchError::Signature)?;
     let mut verifier = key.verify_stream(&signature).map_err(|_| FetchError::Signature)?;
 
+    // One fetch at a time, from clearing the folder to the file taking its name: a second one
+    // into the same folder would remove the first one's file and put its own unverified bytes
+    // under that name. It waits here, and a stop that came meanwhile is noticed before it reads.
+    let _one_at_a_time = FETCHING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     std::fs::create_dir_all(folder).map_err(|_| FetchError::Download)?;
     clear_folder(folder);
     let staged = folder.join(format!("{name}{PART_SUFFIX}"));
@@ -424,6 +430,10 @@ pub fn fetch_and_verify(
         // validly signed file of another version cannot be passed off as this one.
         if signed_version(signature.trusted_comment()) != Some(offer.version.to_string().as_str()) {
             return Err(FetchError::Signature);
+        }
+        // A stop that came after the last read still leaves nothing.
+        if cancel.load(Ordering::SeqCst) {
+            return Err(FetchError::Cancelled);
         }
         let verified = folder.join(name);
         std::fs::rename(&staged, &verified).map_err(|_| FetchError::Download)?;
@@ -922,6 +932,87 @@ mod tests {
         assert!(files_in(folder.path()).is_empty());
         assert_eq!(FetchError::Download.code(), "update_download_failed");
         assert_eq!(FetchError::Rejected.code(), "update_download_failed");
+    }
+
+    /// Bytes that set `stop` once they have all been read: a stop that comes after the last read.
+    struct StopsAtTheEnd {
+        bytes: std::io::Cursor<Vec<u8>>,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl Read for StopsAtTheEnd {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.bytes.read(buffer)?;
+            if read == 0 {
+                self.stop.store(true, Ordering::SeqCst);
+            }
+            Ok(read)
+        }
+    }
+
+    #[test]
+    fn a_stop_after_the_last_read_still_leaves_nothing() {
+        let signed = signed();
+        let folder = tempfile::tempdir().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (bytes, at_the_end) = (signed.payload.clone(), Arc::clone(&stop));
+        let open: OpenDownload = Arc::new(move |_| {
+            let body: Box<dyn Read + Send> = Box::new(StopsAtTheEnd { bytes: std::io::Cursor::new(bytes.clone()), stop: Arc::clone(&at_the_end) });
+            Ok((body, None))
+        });
+
+        assert_eq!(fetch_and_verify(&offer_of(&signed.for_9_9_9), &signed.key, &open, folder.path(), &quiet, &stop), Err(FetchError::Cancelled));
+        assert!(files_in(folder.path()).is_empty(), "nothing is left: {:?}", files_in(folder.path()));
+    }
+
+    /// Bytes whose first read waits until `go` is sent.
+    struct WaitsToStart {
+        bytes: std::io::Cursor<Vec<u8>>,
+        go: Option<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl Read for WaitsToStart {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            if let Some(go) = self.go.take() {
+                let _ = go.recv();
+            }
+            self.bytes.read(buffer)
+        }
+    }
+
+    #[test]
+    fn a_second_fetch_into_the_folder_waits_for_the_first() {
+        let signed = signed();
+        let folder = tempfile::tempdir().unwrap();
+        let (go, wait) = std::sync::mpsc::channel();
+        let (opened, first_opened) = std::sync::mpsc::channel();
+        let wait = Arc::new(Mutex::new(Some(wait)));
+        let asked = Arc::new(Mutex::new(0));
+        let (bytes, count) = (signed.payload.clone(), Arc::clone(&asked));
+        // The first download waits to be let go; the ones after it answer at once.
+        let open: OpenDownload = Arc::new(move |_| {
+            *count.lock().unwrap() += 1;
+            let _ = opened.send(());
+            let body: Box<dyn Read + Send> = Box::new(WaitsToStart { bytes: std::io::Cursor::new(bytes.clone()), go: wait.lock().unwrap().take() });
+            Ok((body, None))
+        });
+        let offer = offer_of(&signed.for_9_9_9);
+
+        std::thread::scope(|scope| {
+            let fetch = || fetch_and_verify(&offer, &signed.key, &open, folder.path(), &quiet, &AtomicBool::new(false));
+            let first = scope.spawn(fetch);
+            first_opened.recv_timeout(Duration::from_secs(10)).expect("the first fetch opens its download");
+            let second = scope.spawn(fetch);
+            // The second has not opened its download while the first reads.
+            std::thread::sleep(Duration::from_millis(200));
+            assert_eq!(*asked.lock().unwrap(), 1);
+            go.send(()).unwrap();
+            assert_eq!(first.join().unwrap(), Ok(folder.path().join("ASTAROT_setup.exe")));
+            assert_eq!(second.join().unwrap(), Ok(folder.path().join("ASTAROT_setup.exe")));
+        });
+        assert_eq!(*asked.lock().unwrap(), 2);
+        assert_eq!(files_in(folder.path()), ["ASTAROT_setup.exe"]);
+        assert_eq!(std::fs::read(folder.path().join("ASTAROT_setup.exe")).unwrap(), signed.payload);
     }
 
     /// A manifest that offers the fixture's file as version 9.9.9.
