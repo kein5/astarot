@@ -369,7 +369,7 @@ class CrateDependencyFixtureTests(unittest.TestCase):
         self.assertIn("The workspace has 5 packages, with 6 dependencies between them in the builds: 1 applies only on "
                       "some systems and 1 is optional. The diagram draws 5 of them. The manifests also name 2 "
                       "dev-dependencies or build-dependencies", english)
-        self.assertIn("ワークスペースのパッケージは5個で、ビルドで使うその間の依存は6本です。", japanese)
+        self.assertIn("ワークスペースのパッケージは5個で、ビルドで使うその間の依存は6本である。", japanese)
 
     def test_a_dependency_every_build_has_is_solid_even_where_a_target_table_names_it_too(self):
         self.edit("crates/core/Cargo.toml", "alias = { package", 'demo-b = { path = "../b" }\nalias = { package')
@@ -493,19 +493,19 @@ class StateMachineDefinitionRepositoryTests(unittest.TestCase):
 DEFINITION = """title = "Lamp"
 title_ja = "ランプ"
 summary = "A lamp."
-summary_ja = "ランプです。"
+summary_ja = "ランプである。"
 code = ["src/lamp.rs"]
 test = "tests/lamp.rs"
 
 [[state]]
 id = "Off"
 description = "Dark."
-description_ja = "暗い状態です。"
+description_ja = "暗い状態である。"
 
 [[state]]
 id = "On"
 description = "Lit."
-description_ja = "明るい状態です。"
+description_ja = "明るい状態である。"
 
 [[transition]]
 id = "made"
@@ -530,7 +530,7 @@ to = "Off"
 event = "off()"
 event_ja = "off()"
 effect = "Darkens."
-effect_ja = "暗くします。"
+effect_ja = "暗くする。"
 """
 
 
@@ -565,7 +565,7 @@ class StateMachineDefinitionFixtureTests(unittest.TestCase):
                          [("made", ["[*]"], "Off"), ("switch_on", ["Off"], "On"), ("switch_off", ["On"], "Off")])
         self.assertEqual(lamp.transitions[1].guard, TOOL.Text("Power.", "電源があるとき。"))
         self.assertIsNone(lamp.transitions[1].effect)
-        self.assertEqual(lamp.transitions[2].effect, TOOL.Text("Darkens.", "暗くします。"))
+        self.assertEqual(lamp.transitions[2].effect, TOOL.Text("Darkens.", "暗くする。"))
 
     def test_problems_in_a_definition_are_reported(self):
         cases = [
@@ -578,7 +578,7 @@ class StateMachineDefinitionFixtureTests(unittest.TestCase):
             ('test = "tests/lamp.rs"', 'test = "tests/lamp.rs"\ngeneration = "Counts."', "give 'generation' and 'generation_ja' together"),
             ('id = "On"', 'id = "end"', "is a Mermaid keyword"),
             ('id = "On"', 'id = "Off"', "the state Off is listed twice"),
-            ('description_ja = "暗い状態です。"\n', "", "state 1: missing 'description_ja'"),
+            ('description_ja = "暗い状態である。"\n', "", "state 1: missing 'description_ja'"),
             ('id = "switch_on"', 'id = "Switch on"', "must be lower case letters"),
             ('id = "switch_on"', 'id = "made"', "the transition made is listed twice"),
             ('from = "Off"', 'from = "Dim"', "Dim is not a state of the machine"),
@@ -599,8 +599,8 @@ class StateMachineDefinitionFixtureTests(unittest.TestCase):
                 self.define(DEFINITION.replace(old, new, 1))
                 errors = self.read()[1]
                 self.assertTrue(any(fragment in error for error in errors), errors)
-        self.define(DEFINITION.replace("[[state]]", "[[extra]]").replace('summary_ja = "ランプです。"\n',
-                                                                          'summary_ja = "ランプです。"\nstate = 3\n'))
+        self.define(DEFINITION.replace("[[state]]", "[[extra]]").replace('summary_ja = "ランプである。"\n',
+                                                                          'summary_ja = "ランプである。"\nstate = 3\n'))
         self.assertIn("tools/state_machines/lamp.toml: write each state as a [[state]] table", self.read()[1])
 
     def test_an_empty_folder_is_a_problem(self):
@@ -642,7 +642,7 @@ class StateMachinePageTests(unittest.TestCase):
             (self.root / path).write_text(text, encoding="utf-8")
         (self.root / TOOL.MACHINES).mkdir(parents=True)
         self.define(DEFINITION.replace('test = "tests/lamp.rs"\n', 'test = "tests/lamp.rs"\n'
-                                       'generation = "Each change counts."\ngeneration_ja = "変わるたびに数えます。"\n'))
+                                       'generation = "Each change counts."\ngeneration_ja = "変わるたびに数える。"\n'))
 
     def tearDown(self):
         self.temp.cleanup()
@@ -668,7 +668,7 @@ class StateMachinePageTests(unittest.TestCase):
                       "checks [`tools/state_machines/lamp.toml`](../../../tools/state_machines/lamp.toml) against it.",
                       english)
         self.assertIn("\nEach change counts.\n", english)
-        self.assertIn("\n変わるたびに数えます。\n", japanese)
+        self.assertIn("\n変わるたびに数える。\n", japanese)
         self.assertIn("| `Off` | Dark. |", english)
         self.assertIn("| (made) | new |  | `Off` |  |\n| `Off` | on() | Power. | `On` |  |\n"
                       "| `On` | off() |  | `Off` | Darkens. |", english)

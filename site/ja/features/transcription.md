@@ -25,6 +25,7 @@ route: transcription
 | ReazonSpeech v2 | 日本語だけ | 0.62 GiB | Apache-2.0 |
 | Parakeet TDT 0.6B v3 | ヨーロッパの25言語。言語を自動で判定（日本語は不可） | 1.17 GiB | CC BY 4.0 |
 | Haas-ja v1.0 | 日本語だけ | 0.61 GiB | Apache-2.0 |
+| Cohere Transcribe 2.0 / 2.0 Nano | 14言語。言語を自動で判定 | 2.14 / 0.46 GiB | Apache-2.0 |
 | Nemotron 3.5 Transcribe 30B-A4B | 40言語（大きなモデル） | 17.69 GiB | OpenMDW-1.1 |
 | Silero VAD v6.2 · F32 | （話している区間を見つける） | 約1.2 MB | MIT |
 

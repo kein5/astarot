@@ -265,9 +265,9 @@ CRATE_WORDS = {
         "manifests give them, with the parts of ASTAROT that are not Cargo packages. The code names of the "
         "components and the repositories kept outside ASTAROT are on the [component map](component-map.md).",
         "Cargoのワークスペース（`Cargo.toml`、[#1353](https://github.com/kein5/astarot/issues/1353)）の"
-        "パッケージと、その間の依存を、マニフェストに書いてあるとおりに示します。"
-        "Cargoのパッケージでない、ASTAROTの部品も載せます。コンポーネントのコードネームと、"
-        "ASTAROTの外に置くリポジトリは、[構成図](component-map.md)にあります。"),
+        "パッケージと、その間の依存を、マニフェストに書いてあるとおりに示す。"
+        "Cargoのパッケージでない、ASTAROTの部品も載せる。コンポーネントのコードネームと、"
+        "ASTAROTの外に置くリポジトリは、[構成図](component-map.md)にある。"),
     "diagram": Text("Diagram", "図"),
     "diagram_title": Text("Crate dependencies of ASTAROT", "ASTAROTのクレートの依存"),
     "description": Text(
@@ -277,8 +277,8 @@ CRATE_WORDS = {
         "A solid line is a dependency of every build, and a dashed line with a label is one that only some "
         "systems or a feature turn on. The diagram leaves out a solid line that a path of other solid lines "
         "already implies; the tables below list every dependency.",
-        "実線は、どのビルドでも使う依存です。ラベルの付いた破線は、一部のOSか機能を選んだときだけ使う依存です。"
-        "ほかの実線をたどって届く実線は図から省きます。下の表には、すべての依存を載せます。"),
+        "実線は、どのビルドでも使う依存である。ラベルの付いた破線は、一部のOSか機能を選んだときだけ使う依存である。"
+        "ほかの実線をたどって届く実線は図から省く。下の表には、すべての依存を載せる。"),
     "layers": Text("Layers", "層"),
     "layer_columns": (Text("Layer", "層"), Text("Packages", "パッケージ"), Text("Rule", "決め方")),
     "packages": Text("Packages", "パッケージ"),
@@ -296,12 +296,12 @@ CRATE_WORDS = {
         "page is out of date, and while a folder in `native/` is neither a member of the workspace nor a part in "
         f"`{CRATES_DATA}` (`tests/devtools/test_spec_diagrams.py`). Where Cargo is installed, the same test "
         "compares the dependencies this page reads with those of `cargo metadata`.",
-        "パッケージとその依存は、Cargoのマニフェスト（ルートの`Cargo.toml`と各メンバーのマニフェスト）から読みます。"
-        f"Cargoの外の部品と、そこへの線は、`{CRATES_DATA}`だけで直します。"
-        f"どちらかを変えたら、`{TASK}`（`{COMMAND}`）でこのページを作り直します。"
+        "パッケージとその依存は、Cargoのマニフェスト（ルートの`Cargo.toml`と各メンバーのマニフェスト）から読む。"
+        f"Cargoの外の部品と、そこへの線は、`{CRATES_DATA}`だけで直す。"
+        f"どちらかを変えたら、`{TASK}`（`{COMMAND}`）でこのページを作り直す。"
         "ページが古いままのときと、`native/`のフォルダーがワークスペースのメンバーでも"
-        f"`{CRATES_DATA}`の部品でもないときは、`check`が失敗します（`tests/devtools/test_spec_diagrams.py`）。"
-        "Cargoが入っている環境では、同じ試験が、このページが読む依存を`cargo metadata`の依存と比べます。"),
+        f"`{CRATES_DATA}`の部品でもないときは、`check`が失敗する（`tests/devtools/test_spec_diagrams.py`）。"
+        "Cargoが入っている環境では、同じ試験が、このページが読む依存を`cargo metadata`の依存と比べる。"),
     "layer_names": {
         "entry": Text("Entrypoints and workers", "入口とワーカー"),
         "hub": Text("Core", "中核"),
@@ -320,7 +320,7 @@ CRATE_WORDS = {
         "The C helper programs in `native/` are built apart from Cargo (`tools/build_voice_gate.py`), and the UI in "
         "`src-ui/` is built by Vite. The packages below start or show them.",
         "`native/`のCの補助プログラムはCargoとは別にビルドし（`tools/build_voice_gate.py`）、`src-ui/`の画面は"
-        "Viteでビルドします。下の図のパッケージが、それらを起動するか表示します。"),
+        "Viteでビルドする。下の図のパッケージが、それらを起動するか表示する。"),
     "outside_diagram_title": Text("Parts of ASTAROT outside Cargo", "Cargoの外のASTAROTの部品"),
     "outside_description": Text(
         "The C helper programs and the UI, and the packages of the workspace that start or show them.",
@@ -685,10 +685,10 @@ def counts(workspace: Workspace, lang: str) -> str:
                 f"optional. The diagram draws {drawn} of them. The manifests also name "
                 f"{number(tests, 'dev-dependency or build-dependency', 'dev-dependencies or build-dependencies')} "
                 "between packages of the workspace, which only the table lists.")
-    return (f"ワークスペースのパッケージは{packages}個で、ビルドで使うその間の依存は{total}本です。"
-            f"そのうち{platform}本は一部のOSだけ、{optional}本は任意です。図には{drawn}本を描きます。"
+    return (f"ワークスペースのパッケージは{packages}個で、ビルドで使うその間の依存は{total}本である。"
+            f"そのうち{platform}本は一部のOSだけ、{optional}本は任意である。図には{drawn}本を描く。"
             f"マニフェストには、ワークスペースのパッケージの間の試験とビルドだけの依存（dev-dependenciesと"
-            f"build-dependencies）も{tests}本あり、表だけに載せます。")
+            f"build-dependencies）も{tests}本あり、表だけに載せる。")
 
 
 def crate_version(workspace: Workspace, report: Report) -> Callable[[str], list[str]]:
@@ -917,19 +917,19 @@ STATE_WORDS = {
         "service and when the tray companion's window may show. Each is drawn from its definition in "
         f"`{MACHINES}/`, which a test next to the code checks against the real state machine: a definition "
         "that drifts from the code fails that test.",
-        "ASTAROTの状態機械のうち、遷移が安全を決めるものを示します。サーバーのアドレスを使ってよいとき、"
+        "ASTAROTの状態機械のうち、遷移が安全を決めるものを示す。サーバーのアドレスを使ってよいとき、"
         "アプリが作る音声を聞こえるようにしてよいとき、会話のサービスに何を送ってよいか、"
-        "トレイのコンパニオンのウィンドウを表示してよいときです。"
-        f"どれも`{MACHINES}/`の定義から描き、コードの隣の試験が定義を本物の状態機械と照らし合わせます。"
-        "コードとずれた定義は、その試験で失敗します。"),
+        "トレイのコンパニオンのウィンドウを表示してよいときである。"
+        f"どれも`{MACHINES}/`の定義から描き、コードの隣の試験が定義を本物の状態機械と照らし合わせる。"
+        "コードとずれた定義は、その試験で失敗する。"),
     "reading": Text(
         "In each diagram, `[*]` is where the machine is made, or where it is done when a line goes to it. A "
         "line's label is what causes the transition; the table below the diagram gives its condition and what "
         "the machine does as it changes.",
-        "各図の`[*]`は、状態機械を作るところで、線が向かう側なら、状態機械が終わるところです。"
-        "線のラベルは遷移のきっかけで、図の下の表に、その条件と、変わるときに状態機械がすることを書きます。"),
+        "各図の`[*]`は、状態機械を作るところで、線が向かう側なら、状態機械が終わるところである。"
+        "線のラベルは遷移のきっかけで、図の下の表に、その条件と、変わるときに状態機械がすることを書く。"),
     "where": Text("The code is in {code}. {test} checks {definition} against it.",
-                  "コードは{code}にあります。{test}が、{definition}をコードと照らし合わせます。"),
+                  "コードは{code}にある。{test}が、{definition}をコードと照らし合わせる。"),
     "states": Text("States", "状態"),
     "state_columns": (Text("State", "状態"), Text("Description", "説明")),
     "transitions": Text("Transitions", "遷移"),
@@ -948,10 +948,10 @@ STATE_WORDS = {
         "(`tests/devtools/test_spec_diagrams.py`), and the test named under each machine fails while its "
         "definition and the code differ.",
         f"状態と遷移は、`{MACHINES}/`の定義（[項目](../../../{MACHINES}/README.md)）だけで直し、"
-        "状態機械とその試験の変更と同じプルリクエストに入れます。"
-        f"定義を変えたら、`{TASK}`（`{COMMAND}`）でこのページを作り直します。"
+        "状態機械とその試験の変更と同じプルリクエストに入れる。"
+        f"定義を変えたら、`{TASK}`（`{COMMAND}`）でこのページを作り直す。"
         "ページが古いままのときと定義に問題があるときは`check`が失敗し（`tests/devtools/test_spec_diagrams.py`）、"
-        "定義とコードが食い違うときは、各状態機械の下に挙げた試験が失敗します。"),
+        "定義とコードが食い違うときは、各状態機械の下に挙げた試験が失敗する。"),
 }
 
 

@@ -1242,3 +1242,62 @@ fn expired_partial_marks_item_terminal_and_drops_following_final() {
     assert_eq!(exp_events[0]["state"], "discarded");
     assert_eq!(*processed.lock().unwrap(), vec!["after_1".to_string()]);
 }
+
+/// A session that is never started and a delivery over it that admits nothing: what a realtime
+/// start places as a source's owner before it starts them. `stopped` is set when the delivery
+/// tells that it stopped.
+fn placed_delivery(stopped: &Arc<AtomicBool>) -> (Session, Delivery) {
+    let session = Session::new(
+        Source::Mic,
+        session_options("http://127.0.0.1:9"),
+        endpoint("alsa.mic", "Audio/Source"),
+        Arc::new(FakeCapture::new()),
+    );
+    let flag = Arc::clone(stopped);
+    let delivery = Delivery::new(
+        session.clone(),
+        Arc::new(|_| Admission {
+            publish: Arc::new(|_| true),
+            process: Arc::new(|_, _, _| Ok(None)),
+            admitted: Arc::new(|| true),
+            quiet: false,
+            held: false,
+        }),
+        Arc::new(|_| {}),
+        Box::new(move || flag.store(true, Ordering::SeqCst)),
+    );
+    (session, delivery)
+}
+
+// RR-05 (#1999): the core places a session and its delivery as the source's owner, lets go of
+// its lock, then starts them. A stop that lands in between stops both first; the session then
+// refuses to start, and the delivery is never started. The next start of the source waits for
+// that owner to end. Its close waited for two threads that never ran, so every later start gave
+// up after the wait, until the app restarted.
+#[test]
+fn a_delivery_stopped_before_it_started_has_nothing_to_wait_for_and_starts_nothing() {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let (session, delivery) = placed_delivery(&stopped);
+    // The stop: what invalidating the source does to its owner.
+    delivery.request_stop();
+    assert_eq!(session.start(), Err(Code::RealtimeSessionSingleUse));
+    // Nothing started, so no time at all is enough for both to end.
+    assert!(delivery.close(Duration::ZERO), "the delivery waits for threads it never started");
+    assert!(session.close(Duration::ZERO));
+    // A start that comes after the stop starts nothing that a close would have to wait for.
+    assert_eq!(delivery.start(), Err(Code::RealtimeSessionSingleUse));
+    assert!(delivery.close(Duration::ZERO), "a start after the stop left threads running");
+    assert!(!stopped.load(Ordering::SeqCst), "a delivery that never ran told that it stopped");
+}
+
+// A delivery is used once, as its session is: a second start would read the session's updates on
+// two threads, and its close would not know how many to wait for.
+#[test]
+fn a_delivery_starts_its_threads_once() {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let (_session, delivery) = placed_delivery(&stopped);
+    delivery.start().unwrap();
+    assert_eq!(delivery.start(), Err(Code::RealtimeSessionSingleUse));
+    assert!(delivery.close(Duration::from_secs(2)));
+    assert!(stopped.load(Ordering::SeqCst), "the delivery's end was not told");
+}

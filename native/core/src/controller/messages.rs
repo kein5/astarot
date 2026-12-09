@@ -409,19 +409,31 @@ struct ChatboxOrder {
     sent: u64,
 }
 
+/// What became of a message at the chatbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Chatbox {
+    /// It went out.
+    Sent,
+    /// It was not sent at the last moment: a stop, VRChat or its route turned off, no OSC link.
+    Withheld,
+    /// Message `newer`, admitted after it, had already gone out, so it was not sent (RR-10, #1999).
+    Superseded { newer: u64 },
+}
+
 impl ChatboxOrder {
     /// Sends message `sequence` unless a later one already reached the chatbox. Only a message
     /// that went out moves the order on: one skipped at the last moment (a stop, VRChat turned
     /// off) leaves room for an earlier one still on its way, as Python did.
-    fn send(&mut self, sequence: u64, send: impl FnOnce() -> std::io::Result<bool>) -> std::io::Result<bool> {
+    fn send(&mut self, sequence: u64, send: impl FnOnce() -> std::io::Result<bool>) -> std::io::Result<Chatbox> {
         if sequence < self.sent {
-            return Ok(false);
+            return Ok(Chatbox::Superseded { newer: self.sent });
         }
-        let sent = send();
-        if let Ok(true) = sent {
+        let sent = send()?;
+        if sent {
             self.sent = sequence;
+            return Ok(Chatbox::Sent);
         }
-        sent
+        Ok(Chatbox::Withheld)
     }
 }
 
@@ -984,21 +996,35 @@ impl Core {
                     // after (`output_progress`, decision 15).
                     let sent = match output {
                         Some(output) => {
-                            let mut sent = Ok(false);
+                            let mut sent = Ok(Chatbox::Withheld);
                             output(&mut || {
                                 sent = send();
-                                matches!(sent, Ok(true))
+                                matches!(sent, Ok(Chatbox::Sent))
                             });
                             sent
                         }
                         None => send(),
                     };
                     if let Ok(sent) = &sent {
-                        Self::io_trace_chatbox(trace.as_ref(), Some(*sent));
+                        Self::io_trace_chatbox(trace.as_ref(), Some(*sent == Chatbox::Sent));
                     }
                     match sent {
-                        Ok(true) => {}
-                        Ok(false) => {
+                        Ok(Chatbox::Sent) => {}
+                        Ok(skipped) => {
+                            // A message the order skips is one the user would not otherwise know
+                            // was not sent (RR-10, #1999): the log says so, without the text, and a
+                            // row of the user's own says why.
+                            if let Chatbox::Superseded { newer } = skipped {
+                                self.step_with(
+                                    "Chatbox: not sent because a later message went out first",
+                                    &json!({ "source": spec.kind, "sequence": sequence, "sent": newer }),
+                                );
+                                if spec.format == "SEND" {
+                                    payload.insert("delivery_reason".into(), json!("superseded"));
+                                }
+                            }
+                            // A realtime final not sent for another reason is told as superseded
+                            // too (RR-12 in docs/spec/realtime-path.md).
                             if spec.realtime && spec.kind == "mic" {
                                 payload.insert("delivery_outcome".into(), json!("not_delivered"));
                                 payload.insert("delivery_reason".into(), json!("superseded"));
@@ -1607,15 +1633,16 @@ mod tests {
             })
         };
         // Message 3 is skipped at the last moment: message 2, admitted earlier, still goes out.
-        assert!(!send(3, false).unwrap());
-        assert!(send(2, true).unwrap());
-        // Message 4 went out: message 3 is late and is not sent after it.
-        assert!(send(4, true).unwrap());
-        assert!(!send(3, true).unwrap());
+        assert_eq!(send(3, false).unwrap(), Chatbox::Withheld);
+        assert_eq!(send(2, true).unwrap(), Chatbox::Sent);
+        // Message 4 went out: message 3 is late and is not sent after it, and the order says
+        // which message went out first (RR-10, #1999).
+        assert_eq!(send(4, true).unwrap(), Chatbox::Sent);
+        assert_eq!(send(3, true).unwrap(), Chatbox::Superseded { newer: 4 });
         // A failed send does not move the order on either.
         assert!(order.send(6, || Err(std::io::Error::other("closed"))).is_err());
         let mut send = |sequence: u64| order.send(sequence, || Ok(true));
-        assert!(send(5).unwrap());
+        assert_eq!(send(5).unwrap(), Chatbox::Sent);
         assert_eq!(*sent.borrow(), [2, 4]);
     }
 
