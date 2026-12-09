@@ -8,12 +8,13 @@ destination) and agrees. The file comes straight from the pinned Hugging Face
 revision to the user's PC and is checked against its size and SHA-256.
 VRCT-VOX does not redistribute, modify or host any of them.
 
-The files, sizes and SHA-256 are speech.cpp 0.11.4's (the same as 0.11.0's)
-(`speech models --json`, copied by `tools/speechcpp_models.py` into
-`native/ops/data/speechcpp_models.json`). The revisions are those of 0.11.0
-and 0.11.2: 0.11.4 moves every name but `parakeet-tdt-0.6b-v3` to a revision
-that changes only the model card, and the tool keeps a pinned revision while
-the name's files stay the same. This ledger records
+The files, sizes and SHA-256 are speech.cpp 0.15.0's (the same as 0.11.0's
+for the names offered before) (`speech models --json`, copied by
+`tools/speechcpp_models.py` into `native/ops/data/speechcpp_models.json`). The
+revisions of those names are those of 0.11.0 and 0.11.2: 0.11.4 moved every
+name but `parakeet-tdt-0.6b-v3` to a revision that changes only the model card,
+0.15.0 names the same revisions as 0.11.4, and the tool keeps a pinned revision
+while the name's files stay the same. This ledger records
 the license review, made on 2026-11-16 against the pinned revisions and the
 upstream model cards. `parakeet-tdt_ctc-0.6b-ja-dialogue`, which speech.cpp
 0.11.4 added, was reviewed on 2026-12-04 at the revision 0.11.4 names.
@@ -66,7 +67,9 @@ None of the eight names was left out for its license. speech.cpp 0.11.4 also
 lists `haas-ja-v1.0-dialogue`, `nemotron-3.5-asr-streaming-0.6b-ja-dialogue`
 and `nemotron-3.5-asr-streaming-0.6b`. They are not offered: the decision of
 2026-12-04 (PR #1800) chose Parakeet ja dialogue alone, from accuracy, not
-from licenses, and this ledger does not review them. Nemotron 3.5 Transcribe
+from licenses, and this ledger does not review them. Nor does it review
+`haru-122b-preview`, the dialogue model that speech.cpp 0.12.0 added, which
+the app does not use (ADR-018). Nemotron 3.5 Transcribe
 is offered although its smallest file is 19.00 GB (18,997,225,856 bytes) and
 it needs memory to match. Its notice says so before consent, and it is never
 chosen by default.
@@ -75,11 +78,11 @@ chosen by default.
 
 The same terms apply: VRCT-VOX does not ship, redistribute, modify or host
 these files. They are pinned by hand in the model download catalog
-(`native/ops/src/downloads/catalog.rs`), to the file speech.cpp
-0.10.0, 0.11.0, 0.11.2 and 0.11.4 fetch for each name (the revisions, sizes and SHA-256
-are the same in all four). The review was made on 2026-11-16 against the pinned revisions;
+(`native/model-catalog/src/entries.rs`), to the file speech.cpp
+0.10.0, 0.11.0, 0.11.2, 0.11.4 and 0.15.0 fetch for each name (the revisions, sizes and SHA-256
+are the same in all five). The review was made on 2026-11-16 against the pinned revisions;
 the details are in `docs/internals/licensing.md`
-("speech.cppの読み上げモデルの追加").
+("Additional speech.cpp TTS models").
 
 | speech.cpp name | GGUF repository @ pinned revision | License | Files offered |
 |---|---|---|---|
