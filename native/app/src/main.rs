@@ -186,7 +186,8 @@ fn main() -> Result<(), cpui::Error> {
     platform.dialogs = Arc::new(QueuedDialogs::new());
     // The update check, for the screen that will show it. The core's own start-up check stays
     // off until a screen shows its answer: a check nobody sees would only reach the network.
-    platform.updater = Arc::new(AppUpdater::for_this_process(version));
+    // A fetched update is kept in a folder of the updater's own, beside the settings.
+    platform.updater = Arc::new(AppUpdater::for_this_process(version).with_folder(folders.state_dir.join("updates")));
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
     let options = open_at(options, opening);
     let mut app = SettingsApp::new(config, platform, font_config)

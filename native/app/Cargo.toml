@@ -27,7 +27,10 @@ astarot-ops = { path = "../ops" }
 astarot-overlay = { path = "../overlay" }
 astarot-platform = { path = "../platform" }
 astarot-ui = { path = "../ui" }
+base64 = { workspace = true }
 cpui = { workspace = true }
+# The same verifier, at the same version, as the shipping updater uses.
+minisign-verify = "=0.3.0"
 segal-cpui = { path = "../segal-cpui" }
 semver = { workspace = true }
 serde_json = { workspace = true }

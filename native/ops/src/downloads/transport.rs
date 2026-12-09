@@ -97,6 +97,15 @@ impl Body for io::Cursor<Vec<u8>> {}
 pub struct PublicResponse {
     body: http::Body,
     cancel: Cancel,
+    /// The length the answer announced, when it announced one.
+    length: Option<u64>,
+}
+
+impl PublicResponse {
+    /// How many bytes the answer said its body has; none when it did not say.
+    pub fn length(&self) -> Option<u64> {
+        self.length
+    }
 }
 
 impl Read for PublicResponse {
@@ -139,6 +148,24 @@ pub fn open_public(url: &str, timeout: Duration, hosts: &[&str]) -> Result<Publi
     open_via(url, hosts, &|host: &str, port: u16| connect(host, port, timeout, Some(astarot_net_transport::client_config())))
 }
 
+/// [`open_public`] through the system's proxy where one is set for the host: the proxy of the
+/// environment variables, or else of the Windows Internet Settings
+/// ([`astarot_net_transport::proxy`]). Each redirect is checked against `hosts` as before, and
+/// asks for its own host's proxy. A proxy that cannot be used fails the request; nothing goes
+/// around it. For requests a user behind a proxy expects to work as their browser does, such as
+/// the update check. The model downloads keep [`open_public`].
+pub fn open_public_through_system_proxy(url: &str, timeout: Duration, hosts: &[&str]) -> Result<PublicResponse, Error> {
+    open_via(url, hosts, &|host: &str, port: u16| {
+        let cancel = Cancel::new();
+        let target = astarot_net_transport::Url { tls: true, host: host.to_owned(), port, target: "/".to_owned() };
+        let proxy = astarot_net_transport::proxy::system_proxy_for(&target);
+        let timeouts = astarot_net_transport::Timeouts { connect: timeout, read: timeout, write: timeout };
+        // The error says which step failed and nothing of the address.
+        let stream = astarot_net_transport::open_url(&target, timeouts, Some(&cancel), proxy.as_ref()).map_err(|error| io::Error::other(format!("{error:?}")))?;
+        Ok((stream, cancel))
+    })
+}
+
 /// A connection to `host:port` with `timeout` for connecting and each read and write, and the
 /// [`Cancel`] that stops its reads from another thread.
 pub(crate) fn connect(host: &str, port: u16, timeout: Duration, tls: Option<Arc<ClientConfig>>) -> io::Result<(Stream, Cancel)> {
@@ -163,7 +190,10 @@ pub(crate) fn open_via(url: &str, hosts: &[&str], connect: Connect) -> Result<Pu
         send_request(&mut stream, "GET", &parts.selector(), &headers, b"").map_err(Error::Io)?;
         let response = read_response(stream, "GET").map_err(Error::Io)?;
         match response.status {
-            200 => return Ok(PublicResponse { body: response.body, cancel }),
+            200 => {
+                let length = response.header("content-length").and_then(|length| length.trim().parse().ok());
+                return Ok(PublicResponse { body: response.body, cancel, length });
+            }
             201..=299 => return Err(Error::Code("download_http_error")),
             301 | 302 | 303 | 307 | 308 => {
                 let location = response.header("location").or_else(|| response.header("uri")).ok_or_else(|| Error::Other("redirect without location".into()))?;
@@ -211,5 +241,5 @@ pub(crate) fn open_loopback(url: &str) -> io::Result<PublicResponse> {
     let (mut stream, cancel) = connect(&host, port, TIMEOUT, None)?;
     let headers = [("Host", parts.hostinfo()), ("User-Agent", USER_AGENT), ("Accept-Encoding", "identity"), ("Connection", "close")];
     send_request(&mut stream, "GET", &parts.selector(), &headers, b"")?;
-    Ok(PublicResponse { body: read_response(stream, "GET")?.body, cancel })
+    Ok(PublicResponse { body: read_response(stream, "GET")?.body, cancel, length: None })
 }

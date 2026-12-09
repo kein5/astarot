@@ -111,7 +111,7 @@ impl UpdateService for NoopUpdater {
 
     fn check_for_update(&self, _channel: UpdateChannel) -> UpdateCheckResult {
         UpdateCheckResult::Unavailable {
-            reason: "updater is not wired in CPUI Phase 1 foundation".to_string(),
+            reason: "no_updater".to_string(),
         }
     }
 }

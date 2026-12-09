@@ -11,20 +11,35 @@
 //!   kind. Both come from the project's update address, which forwards to the release's file on
 //!   GitHub. Nothing else is followed: every redirect is checked against a fixed list of hosts.
 //!
-//! This module only finds out and tells. It downloads no installer and changes nothing on disk:
-//! applying an update is a step of its own. The Microsoft Store package is not handled.
+//! - Both requests go through the system's proxy where one is set (the environment variables,
+//!   or else the Windows Internet Settings), as the user's browser does.
+//!
+//! It finds out, tells, and, when asked, fetches the new version's file and verifies its
+//! signature ([`fetch_and_verify`]):
+//!
+//! - The file comes from the project's own release downloads on GitHub, and from nowhere else.
+//! - It is checked against the project's minisign key: the key's ID, the signature over the
+//!   file, the signature over the trusted comment, and that the comment names the version that
+//!   was announced.
+//! - A file whose signature holds is kept in the updater's folder under its own name. Until
+//!   then it has another name, and after a stop or a failure nothing of it is left.
+//!
+//! It runs nothing and replaces nothing: applying a fetched update is a step of its own. The
+//! Microsoft Store package is not handled.
 //!
 //! Nothing here sees the user's text or voice. A failure is told by the step that failed, never
 //! by a URL or the server's words.
 
-use std::io::Read;
-use std::path::Path;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use astarot_core::controller::updates::{SoftwareUpdates, UpdateOutcome, no_update};
-use astarot_ops::downloads::transport::open_public;
-use astarot_platform::{UpdateChannel, UpdateCheckResult, UpdateService};
+use astarot_ops::downloads::transport::open_public_through_system_proxy;
+use astarot_platform::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode as PlatformUpdateMode, UpdateService};
+use minisign_verify::{PublicKey, Signature};
 use serde_json::{Value, json};
 
 /// The stable channel's `latest.json`: the project's update address, which forwards to the
@@ -203,30 +218,48 @@ impl CheckError {
     }
 }
 
-/// The version a manifest announces for `target`, when it is newer than `current`.
+/// What a manifest offers this copy of the app: a version, its file and the file's signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    pub version: semver::Version,
+    /// Where the file is: checked against the project's own release downloads before it is
+    /// fetched ([`is_release_download`]).
+    pub url: String,
+    /// The file's signature as the manifest carries it: a minisign signature file in base64.
+    pub signature: String,
+}
+
+/// What a manifest offers for `target`, when it is newer than `current`.
 ///
 /// A manifest that announces the running version or an older one means "up to date": a beta
 /// tester on a build newer than the latest stable release is never offered that older release.
-pub fn newer_version(manifest: &[u8], target: &str, current: &semver::Version) -> Result<Option<semver::Version>, CheckError> {
+pub fn newer_offer(manifest: &[u8], target: &str, current: &semver::Version) -> Result<Option<Offer>, CheckError> {
     let manifest: Value = serde_json::from_slice(manifest).map_err(|_| CheckError::Manifest)?;
     let announced = manifest.get("version").and_then(Value::as_str).ok_or(CheckError::Manifest)?;
     let announced = semver::Version::parse(announced.strip_prefix('v').unwrap_or(announced)).map_err(|_| CheckError::Manifest)?;
     let platform = manifest.get("platforms").and_then(|platforms| platforms.get(target)).ok_or(CheckError::NoPlatform)?;
     // An entry the updater could not use (no file, no signature) is no offer.
-    let usable = ["url", "signature"].iter().all(|key| platform.get(key).and_then(Value::as_str).is_some_and(|text| !text.is_empty()));
-    if !usable {
+    let part = |key: &str| platform.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_owned);
+    let (Some(url), Some(signature)) = (part("url"), part("signature")) else {
         return Err(CheckError::NoPlatform);
-    }
-    Ok((announced > *current).then_some(announced))
+    };
+    Ok((announced > *current).then_some(Offer { version: announced, url, signature }))
+}
+
+/// The version a manifest announces for `target`, when it is newer than `current`.
+pub fn newer_version(manifest: &[u8], target: &str, current: &semver::Version) -> Result<Option<semver::Version>, CheckError> {
+    Ok(newer_offer(manifest, target, current)?.map(|offer| offer.version))
 }
 
 /// Fetches the bytes of a `latest.json`.
 pub type FetchManifest = Arc<dyn Fn(&str) -> Result<Vec<u8>, CheckError> + Send + Sync>;
 
-/// Fetches over HTTPS from the fixed hosts, following only redirects to them.
+/// Fetches over HTTPS from the fixed hosts, following only redirects to them, through the
+/// system's proxy where one is set: a user behind a proxy learns of updates as their browser
+/// would. A proxy that cannot be used fails the check; nothing goes around it.
 fn fetch_over_https(url: &str) -> Result<Vec<u8>, CheckError> {
     use astarot_ops::downloads::Error;
-    let body = open_public(url, TIMEOUT, &MANIFEST_HOSTS).map_err(|error| match error {
+    let body = open_public_through_system_proxy(url, TIMEOUT, &MANIFEST_HOSTS).map_err(|error| match error {
         Error::Code("download_url_rejected") => CheckError::Forwarded,
         _ => CheckError::Network,
     })?;
@@ -238,6 +271,177 @@ fn fetch_over_https(url: &str) -> Result<Vec<u8>, CheckError> {
     Ok(bytes)
 }
 
+// ------------------------------------------------------------------------- fetching an update
+
+/// The key the releases are signed with: the updater's public key of `src-tauri/tauri.conf.json`
+/// (`plugins.updater.pubkey`), a minisign public key file in base64. A test keeps the two alike.
+pub const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDExNzg4MzZFNUM5RjUxMEIKUldRTFVaOWNib040RVdueGp0Zyt4WWFEYXoyOUoweDBUL1hRY2YyczNVekoxdnBsc3F1d0o2SVUK";
+/// The hosts an update's file comes from: GitHub's release download, and the host GitHub serves
+/// a release's file from.
+pub const DOWNLOAD_HOSTS: [&str; 2] = ["github.com", "release-assets.githubusercontent.com"];
+/// Where the project's release files are, up to the version's tag.
+const RELEASE_DOWNLOAD: &str = "https://github.com/kein5/astarot/releases/download/v";
+/// An installer or an AppImage is a few hundred megabytes. More than this is not one.
+pub const LARGEST_UPDATE: u64 = 2 * 1024 * 1024 * 1024;
+/// How much is read at a time, and so how often the progress is told and a stop is noticed.
+const CHUNK: usize = 64 * 1024;
+/// The name a file has while it is fetched: one that is whole never has it.
+const PART_SUFFIX: &str = ".part";
+/// Held by the fetch that is under way: fetches run one after another.
+static FETCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Why an update was not fetched, as a fixed name for the log and the screen's words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FetchError {
+    /// The manifest names a file that is not one of the project's release downloads.
+    Rejected,
+    /// The file could not be reached, read whole or written.
+    Download,
+    /// The signature does not hold: another key, a changed file, or another version than the
+    /// one announced.
+    Signature,
+    /// The user stopped it.
+    Cancelled,
+}
+
+impl FetchError {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Rejected | Self::Download => "update_download_failed",
+            Self::Signature => "update_signature_invalid",
+            Self::Cancelled => "update_cancelled",
+        }
+    }
+}
+
+/// The file name of an offer's release download, when its address is one of the project's for
+/// the offered version: `https://github.com/kein5/astarot/releases/download/v<version>/<file>`,
+/// with a file name of plain characters. Anything else is no release download.
+pub fn release_file_name(offer: &Offer) -> Option<&str> {
+    let name = offer.url.strip_prefix(RELEASE_DOWNLOAD)?.strip_prefix(offer.version.to_string().as_str())?.strip_prefix('/')?;
+    let plain = !name.is_empty() && !name.starts_with('.') && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    plain.then_some(name)
+}
+
+/// Opens an update's file for reading: its bytes, and the size the server announced.
+pub type OpenDownload = Arc<dyn Fn(&str) -> Result<(Box<dyn Read + Send>, Option<u64>), FetchError> + Send + Sync>;
+
+/// Opens over HTTPS from [`DOWNLOAD_HOSTS`], following only redirects among them, through the
+/// system's proxy where one is set.
+fn open_over_https(url: &str) -> Result<(Box<dyn Read + Send>, Option<u64>), FetchError> {
+    use astarot_ops::downloads::Error;
+    let body = open_public_through_system_proxy(url, TIMEOUT, &DOWNLOAD_HOSTS).map_err(|error| match error {
+        Error::Code("download_url_rejected") => FetchError::Rejected,
+        _ => FetchError::Download,
+    })?;
+    let length = body.length();
+    Ok((Box::new(body), length))
+}
+
+/// The text a base64 value holds, as the manifest and the app's settings carry a key file and a
+/// signature file.
+fn text_of_base64(value: &str) -> Option<String> {
+    use base64::Engine;
+    String::from_utf8(base64::engine::general_purpose::STANDARD.decode(value.trim()).ok()?).ok()
+}
+
+/// The version a signature was made for: the `version:` field of its trusted comment, which the
+/// signature covers (`tauri signer sign --app-version`).
+fn signed_version(trusted_comment: &str) -> Option<&str> {
+    trusted_comment.split('\t').find_map(|field| field.strip_prefix("version:"))
+}
+
+/// Fetches the file of `offer` into `folder` and verifies it against `public_key`, without
+/// running it.
+///
+/// The file is written under a name of its own while it is fetched, and takes its name only once
+/// its signature holds for the bytes written and for the offered version. After anything else
+/// (a stop, a failure, a signature that does not hold) nothing of it is left. What an earlier
+/// fetch left in `folder` is removed first: the folder holds one verified file at most.
+pub fn fetch_and_verify(
+    offer: &Offer,
+    public_key: &str,
+    open: &OpenDownload,
+    folder: &Path,
+    progress: &(dyn Fn(UpdateFetchProgress) + Sync),
+    cancel: &AtomicBool,
+) -> Result<PathBuf, FetchError> {
+    let name = release_file_name(offer).ok_or(FetchError::Rejected)?;
+    // Both are read before anything is fetched: a key or a signature that cannot be read
+    // would not hold for any file.
+    let key = text_of_base64(public_key).and_then(|text| PublicKey::decode(&text).ok()).ok_or(FetchError::Signature)?;
+    let signature = text_of_base64(&offer.signature).and_then(|text| Signature::decode(&text).ok()).ok_or(FetchError::Signature)?;
+    let mut verifier = key.verify_stream(&signature).map_err(|_| FetchError::Signature)?;
+
+    // One fetch at a time, from clearing the folder to the file taking its name: a second one
+    // into the same folder would remove the first one's file and put its own unverified bytes
+    // under that name. It waits here, and a stop that came meanwhile is noticed before it reads.
+    let _one_at_a_time = FETCHING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    std::fs::create_dir_all(folder).map_err(|_| FetchError::Download)?;
+    clear_folder(folder);
+    let staged = folder.join(format!("{name}{PART_SUFFIX}"));
+    let outcome = (|| {
+        let (mut body, total) = open(&offer.url)?;
+        if total.is_some_and(|total| total > LARGEST_UPDATE) {
+            return Err(FetchError::Download);
+        }
+        let mut file = std::fs::File::create(&staged).map_err(|_| FetchError::Download)?;
+        let mut chunk = vec![0u8; CHUNK];
+        let mut received = 0u64;
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(FetchError::Cancelled);
+            }
+            let read = body.read(&mut chunk).map_err(|_| FetchError::Download)?;
+            if read == 0 {
+                break;
+            }
+            received += read as u64;
+            if received > LARGEST_UPDATE {
+                return Err(FetchError::Download);
+            }
+            verifier.update(&chunk[..read]);
+            file.write_all(&chunk[..read]).map_err(|_| FetchError::Download)?;
+            progress(UpdateFetchProgress { received, total });
+        }
+        // A body shorter than announced is a broken download, not a file to verify.
+        if total.is_some_and(|total| total != received) {
+            return Err(FetchError::Download);
+        }
+        file.sync_all().map_err(|_| FetchError::Download)?;
+        drop(file);
+        // The signature over the bytes written, and over its trusted comment.
+        verifier.finalize().map_err(|_| FetchError::Signature)?;
+        // The comment is trusted now: it must name the version that was announced, so that a
+        // validly signed file of another version cannot be passed off as this one.
+        if signed_version(signature.trusted_comment()) != Some(offer.version.to_string().as_str()) {
+            return Err(FetchError::Signature);
+        }
+        // A stop that came after the last read still leaves nothing.
+        if cancel.load(Ordering::SeqCst) {
+            return Err(FetchError::Cancelled);
+        }
+        let verified = folder.join(name);
+        std::fs::rename(&staged, &verified).map_err(|_| FetchError::Download)?;
+        Ok(verified)
+    })();
+    if outcome.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    outcome
+}
+
+/// Removes the files an earlier fetch left in the folder. Only plain files directly in it:
+/// the folder is the updater's own.
+fn clear_folder(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// The app's update check, for the screen ([`UpdateService`]). It also speaks the core's update
 /// boundary ([`SoftwareUpdates`]), so that the same check can answer the core's start-up check
 /// once a screen shows that answer; until then the host does not hand it to the core.
@@ -245,6 +449,12 @@ pub struct AppUpdater {
     version: String,
     install: InstallKind,
     fetch: FetchManifest,
+    /// How an update's file is opened, and the key its signature is checked against.
+    open: OpenDownload,
+    public_key: String,
+    /// Where a fetched update is kept; none where the host named no folder, and then nothing
+    /// is fetched.
+    folder: Option<PathBuf>,
 }
 
 impl AppUpdater {
@@ -261,41 +471,89 @@ impl AppUpdater {
         Self::new(version, install, Arc::new(fetch_over_https))
     }
 
+    /// An updater that reads its manifests through `fetch`. It fetches an update's file from
+    /// the project's release downloads and checks it against the project's key.
     pub fn new(version: &str, install: InstallKind, fetch: FetchManifest) -> Self {
-        Self { version: version.to_owned(), install, fetch }
+        Self { version: version.to_owned(), install, fetch, open: Arc::new(open_over_https), public_key: PUBLIC_KEY.to_owned(), folder: None }
+    }
+
+    /// Keeps fetched updates in `folder`, which becomes the updater's own: what is in it is
+    /// removed before each fetch. Without a folder nothing is fetched.
+    pub fn with_folder(mut self, folder: PathBuf) -> Self {
+        self.folder = Some(folder);
+        self
+    }
+
+    /// Opens an update's file through `open` and checks it against `public_key`, for a test
+    /// that brings its own file and key.
+    pub fn with_download(mut self, open: OpenDownload, public_key: &str) -> Self {
+        self.open = open;
+        self.public_key = public_key.to_owned();
+        self
     }
 
     pub fn install_kind(&self) -> &InstallKind {
         &self.install
     }
 
-    /// Looks for a version newer than the running one on `channel` ("stable" or "beta"; anything
-    /// else means the running build's channel).
-    pub fn check(&self, channel: Option<&str>) -> UpdateCheckResult {
-        let unavailable = |reason: &str| UpdateCheckResult::Unavailable { reason: reason.to_owned() };
+    /// What the channel's manifest offers that is newer than the running version, or the fixed
+    /// name of why nothing could be found out. `channel` is "stable" or "beta"; anything else
+    /// means the running build's channel.
+    fn offer(&self, channel: Option<&str>) -> Result<Option<Offer>, &'static str> {
         if let Some(reason) = self.install.no_check_reason() {
-            return unavailable(reason);
+            return Err(reason);
         }
-        let Some(target) = self.install.target() else {
-            return unavailable("unsupported_install");
-        };
-        let Ok(current) = semver::Version::parse(&self.version) else {
-            return unavailable("unreadable_version");
-        };
+        let target = self.install.target().ok_or("unsupported_install")?;
+        let current = semver::Version::parse(&self.version).map_err(|_| "unreadable_version")?;
         let channel = update_channel(channel, &current);
         // The beta channel falls back to the stable address when its own cannot be read, as the
         // Tauri shell does: a beta tester still learns of the next stable release.
         let manifest = (self.fetch)(manifest_url(channel)).or_else(|error| {
             if channel == "beta" { (self.fetch)(STABLE_MANIFEST) } else { Err(error) }
         });
-        let found = manifest.and_then(|manifest| newer_version(&manifest, target, &current));
-        match found {
-            Ok(Some(version)) => {
-                UpdateCheckResult::Available { notes_url: Some(format!("{RELEASE_PAGE}{version}")), version: version.to_string() }
+        manifest.and_then(|manifest| newer_offer(&manifest, target, &current)).map_err(CheckError::code)
+    }
+
+    /// Looks for a version newer than the running one on `channel` ("stable" or "beta"; anything
+    /// else means the running build's channel).
+    pub fn check(&self, channel: Option<&str>) -> UpdateCheckResult {
+        match self.offer(channel) {
+            Ok(Some(offer)) => {
+                UpdateCheckResult::Available { notes_url: Some(format!("{RELEASE_PAGE}{}", offer.version)), version: offer.version.to_string() }
             }
             Ok(None) => UpdateCheckResult::UpToDate,
-            Err(error) => unavailable(error.code()),
+            Err(reason) => UpdateCheckResult::Unavailable { reason: reason.to_owned() },
         }
+    }
+
+    /// Fetches the update of `channel` and verifies its signature. The file is kept in the
+    /// updater's folder; nothing is run or replaced. Only a copy that can replace itself
+    /// fetches: for the others the user downloads the new version.
+    pub fn fetch(&self, channel: Option<&str>, progress: &(dyn Fn(UpdateFetchProgress) + Sync), cancel: &AtomicBool) -> UpdateFetchResult {
+        let failed = |reason: &str| UpdateFetchResult::Failed { reason: reason.to_owned() };
+        if self.install.mode() != UpdateMode::Install {
+            return failed("update_unsupported");
+        }
+        let Some(folder) = &self.folder else {
+            return failed("update_unsupported");
+        };
+        let offer = match self.offer(channel) {
+            Ok(Some(offer)) => offer,
+            Ok(None) => return UpdateFetchResult::UpToDate,
+            Err(reason) => return failed(reason),
+        };
+        match fetch_and_verify(&offer, &self.public_key, &self.open, folder, progress, cancel) {
+            Ok(path) => UpdateFetchResult::Verified { version: offer.version.to_string(), path },
+            Err(FetchError::Cancelled) => UpdateFetchResult::Cancelled,
+            Err(error) => failed(error.code()),
+        }
+    }
+}
+
+fn channel_name(channel: UpdateChannel) -> &'static str {
+    match channel {
+        UpdateChannel::Stable => "stable",
+        UpdateChannel::Beta => "beta",
     }
 }
 
@@ -304,16 +562,30 @@ impl UpdateService for AppUpdater {
         &self.version
     }
 
-    /// Applying an update is not part of this app yet: it tells, and the user downloads.
+    /// Replacing the app with a fetched update is not part of this app yet: it fetches and
+    /// verifies, and the step that applies it is its own.
     fn can_self_update(&self) -> bool {
         false
     }
 
     fn check_for_update(&self, channel: UpdateChannel) -> UpdateCheckResult {
-        self.check(Some(match channel {
-            UpdateChannel::Stable => "stable",
-            UpdateChannel::Beta => "beta",
-        }))
+        self.check(Some(channel_name(channel)))
+    }
+
+    fn mode(&self) -> PlatformUpdateMode {
+        match self.install.mode() {
+            UpdateMode::Install => PlatformUpdateMode::Install,
+            UpdateMode::Manual => PlatformUpdateMode::Manual,
+            UpdateMode::PackageManager => PlatformUpdateMode::PackageManager(match &self.install {
+                InstallKind::PackageManager(kind) => kind.clone(),
+                _ => "unknown".to_owned(),
+            }),
+            UpdateMode::Disabled => PlatformUpdateMode::Disabled,
+        }
+    }
+
+    fn fetch_update(&self, channel: UpdateChannel, progress: &(dyn Fn(UpdateFetchProgress) + Sync), cancel: &AtomicBool) -> UpdateFetchResult {
+        self.fetch(Some(channel_name(channel)), progress, cancel)
     }
 }
 
@@ -494,6 +766,307 @@ mod tests {
         assert!(updater.releases("stable").is_empty());
         assert_eq!(updater.install(None, "stable"), UpdateOutcome::DownloadFailed);
         assert!(asked.lock().unwrap().is_empty(), "neither reaches the network");
+    }
+
+    // ------------------------------------------------------------------ fetching and verifying
+
+    /// A payload, a key made for these tests and the signatures it gave
+    /// (`tests/fixtures/update_signature.json`). The payload is not an installer.
+    struct Signed {
+        key: String,
+        payload: Vec<u8>,
+        /// Signatures over the payload that name version 9.9.9, version 9.9.8, and no version.
+        for_9_9_9: String,
+        for_9_9_8: String,
+        without_version: String,
+    }
+
+    fn signed() -> Signed {
+        use base64::Engine;
+        let fixture: Value = serde_json::from_str(include_str!("../tests/fixtures/update_signature.json")).expect("the fixture is JSON");
+        let text = |name: &str| fixture[name].as_str().expect("a text of the fixture").to_owned();
+        Signed {
+            key: text("public_key"),
+            payload: base64::engine::general_purpose::STANDARD.decode(text("payload")).expect("base64"),
+            for_9_9_9: text("signature_9_9_9"),
+            for_9_9_8: text("signature_9_9_8"),
+            without_version: text("signature_without_version"),
+        }
+    }
+
+    fn offer_of(signature: &str) -> Offer {
+        Offer {
+            version: version("9.9.9"),
+            url: "https://github.com/kein5/astarot/releases/download/v9.9.9/ASTAROT_setup.exe".to_owned(),
+            signature: signature.to_owned(),
+        }
+    }
+
+    /// A download that answers with `bytes`, announcing `total`, and the addresses it was asked.
+    fn download(bytes: Vec<u8>, total: Option<u64>) -> (OpenDownload, Arc<Mutex<Vec<String>>>) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&asked);
+        let open: OpenDownload = Arc::new(move |url| {
+            record.lock().unwrap().push(url.to_owned());
+            let body: Box<dyn Read + Send> = Box::new(std::io::Cursor::new(bytes.clone()));
+            Ok((body, total))
+        });
+        (open, asked)
+    }
+
+    fn files_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    fn quiet(_: UpdateFetchProgress) {}
+
+    #[test]
+    fn a_file_whose_signature_holds_is_kept_under_its_name_and_nothing_else_is() {
+        let signed = signed();
+        let folder = tempfile::tempdir().unwrap();
+        // What an earlier fetch left is removed: the folder holds one verified file at most.
+        std::fs::write(folder.path().join("ASTAROT_setup.exe.part"), b"half").unwrap();
+        std::fs::write(folder.path().join("older.exe"), b"older").unwrap();
+        let total = signed.payload.len() as u64;
+        let (open, asked) = download(signed.payload.clone(), Some(total));
+        let told = Mutex::new(Vec::new());
+        let progress = |progress: UpdateFetchProgress| told.lock().unwrap().push(progress);
+
+        let path = fetch_and_verify(&offer_of(&signed.for_9_9_9), &signed.key, &open, folder.path(), &progress, &AtomicBool::new(false)).expect("verified");
+
+        assert_eq!(path, folder.path().join("ASTAROT_setup.exe"));
+        assert_eq!(std::fs::read(&path).unwrap(), signed.payload);
+        assert_eq!(files_in(folder.path()), ["ASTAROT_setup.exe"]);
+        assert_eq!(*asked.lock().unwrap(), ["https://github.com/kein5/astarot/releases/download/v9.9.9/ASTAROT_setup.exe"]);
+        // The progress ends at the whole file, with the size the server announced.
+        assert_eq!(told.lock().unwrap().last(), Some(&UpdateFetchProgress { received: total, total: Some(total) }));
+    }
+
+    #[test]
+    fn a_file_that_was_changed_or_signed_for_another_version_is_not_kept() {
+        let signed = signed();
+        let fails = |offer: &Offer, key: &str, bytes: Vec<u8>| {
+            let folder = tempfile::tempdir().unwrap();
+            let (open, _) = download(bytes, None);
+            let outcome = fetch_and_verify(offer, key, &open, folder.path(), &quiet, &AtomicBool::new(false));
+            assert!(files_in(folder.path()).is_empty(), "nothing is left: {:?}", files_in(folder.path()));
+            outcome
+        };
+        // One byte of the file changed.
+        let mut changed = signed.payload.clone();
+        changed[3] ^= 1;
+        assert_eq!(fails(&offer_of(&signed.for_9_9_9), &signed.key, changed), Err(FetchError::Signature));
+        // A validly signed file of another version, announced as 9.9.9.
+        assert_eq!(fails(&offer_of(&signed.for_9_9_8), &signed.key, signed.payload.clone()), Err(FetchError::Signature));
+        // A signature that names no version.
+        assert_eq!(fails(&offer_of(&signed.without_version), &signed.key, signed.payload.clone()), Err(FetchError::Signature));
+        // Signed with a key that is not the one checked against: the project's own key here.
+        assert_eq!(fails(&offer_of(&signed.for_9_9_9), PUBLIC_KEY, signed.payload.clone()), Err(FetchError::Signature));
+        // A signature or a key that cannot be read.
+        assert_eq!(fails(&offer_of("c2lnbmF0dXJl"), &signed.key, signed.payload.clone()), Err(FetchError::Signature));
+        assert_eq!(fails(&offer_of(&signed.for_9_9_9), "not a key", signed.payload.clone()), Err(FetchError::Signature));
+        assert_eq!(FetchError::Signature.code(), "update_signature_invalid");
+    }
+
+    #[test]
+    fn only_the_projects_own_release_download_of_the_offered_version_is_fetched() {
+        let signed = signed();
+        let folder = tempfile::tempdir().unwrap();
+        let (open, asked) = download(signed.payload.clone(), None);
+        for url in [
+            "https://example.com/kein5/astarot/releases/download/v9.9.9/ASTAROT_setup.exe",
+            "https://github.com/someone/astarot/releases/download/v9.9.9/ASTAROT_setup.exe",
+            "https://github.com/kein5/astarot/releases/download/v9.9.8/ASTAROT_setup.exe",
+            "https://github.com/kein5/astarot/releases/download/v9.9.9/../../evil.exe",
+            "https://github.com/kein5/astarot/releases/download/v9.9.9/",
+            "https://github.com/kein5/astarot/releases/download/v9.9.9/.hidden",
+            "http://github.com/kein5/astarot/releases/download/v9.9.9/ASTAROT_setup.exe",
+        ] {
+            let offer = Offer { url: url.to_owned(), ..offer_of(&signed.for_9_9_9) };
+            assert_eq!(release_file_name(&offer), None, "{url}");
+            assert_eq!(fetch_and_verify(&offer, &signed.key, &open, folder.path(), &quiet, &AtomicBool::new(false)), Err(FetchError::Rejected), "{url}");
+        }
+        assert!(asked.lock().unwrap().is_empty(), "none of them is asked for");
+        assert_eq!(release_file_name(&offer_of(&signed.for_9_9_9)), Some("ASTAROT_setup.exe"));
+        let appimage = Offer { url: "https://github.com/kein5/astarot/releases/download/v9.9.9/ASTAROT-9.9.9-linux-x64-release.AppImage".to_owned(), ..offer_of("") };
+        assert_eq!(release_file_name(&appimage), Some("ASTAROT-9.9.9-linux-x64-release.AppImage"));
+    }
+
+    #[test]
+    fn a_fetch_that_is_stopped_or_breaks_off_leaves_nothing() {
+        let signed = signed();
+        let folder = tempfile::tempdir().unwrap();
+        // Stopped before the first read.
+        let (open, _) = download(signed.payload.clone(), None);
+        assert_eq!(fetch_and_verify(&offer_of(&signed.for_9_9_9), &signed.key, &open, folder.path(), &quiet, &AtomicBool::new(true)), Err(FetchError::Cancelled));
+        assert!(files_in(folder.path()).is_empty());
+        // Shorter than the server announced: a broken download, not a file to verify.
+        let (open, _) = download(signed.payload.clone(), Some(signed.payload.len() as u64 + 1));
+        assert_eq!(fetch_and_verify(&offer_of(&signed.for_9_9_9), &signed.key, &open, folder.path(), &quiet, &AtomicBool::new(false)), Err(FetchError::Download));
+        // Announced larger than any update is: not started.
+        let (open, _) = download(signed.payload.clone(), Some(LARGEST_UPDATE + 1));
+        assert_eq!(fetch_and_verify(&offer_of(&signed.for_9_9_9), &signed.key, &open, folder.path(), &quiet, &AtomicBool::new(false)), Err(FetchError::Download));
+        // The address could not be opened.
+        let refused: OpenDownload = Arc::new(|_| Err(FetchError::Download));
+        assert_eq!(fetch_and_verify(&offer_of(&signed.for_9_9_9), &signed.key, &refused, folder.path(), &quiet, &AtomicBool::new(false)), Err(FetchError::Download));
+        assert!(files_in(folder.path()).is_empty());
+        assert_eq!(FetchError::Download.code(), "update_download_failed");
+        assert_eq!(FetchError::Rejected.code(), "update_download_failed");
+    }
+
+    /// Bytes that set `stop` once they have all been read: a stop that comes after the last read.
+    struct StopsAtTheEnd {
+        bytes: std::io::Cursor<Vec<u8>>,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl Read for StopsAtTheEnd {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.bytes.read(buffer)?;
+            if read == 0 {
+                self.stop.store(true, Ordering::SeqCst);
+            }
+            Ok(read)
+        }
+    }
+
+    #[test]
+    fn a_stop_after_the_last_read_still_leaves_nothing() {
+        let signed = signed();
+        let folder = tempfile::tempdir().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (bytes, at_the_end) = (signed.payload.clone(), Arc::clone(&stop));
+        let open: OpenDownload = Arc::new(move |_| {
+            let body: Box<dyn Read + Send> = Box::new(StopsAtTheEnd { bytes: std::io::Cursor::new(bytes.clone()), stop: Arc::clone(&at_the_end) });
+            Ok((body, None))
+        });
+
+        assert_eq!(fetch_and_verify(&offer_of(&signed.for_9_9_9), &signed.key, &open, folder.path(), &quiet, &stop), Err(FetchError::Cancelled));
+        assert!(files_in(folder.path()).is_empty(), "nothing is left: {:?}", files_in(folder.path()));
+    }
+
+    /// Bytes whose first read waits until `go` is sent.
+    struct WaitsToStart {
+        bytes: std::io::Cursor<Vec<u8>>,
+        go: Option<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl Read for WaitsToStart {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            if let Some(go) = self.go.take() {
+                let _ = go.recv();
+            }
+            self.bytes.read(buffer)
+        }
+    }
+
+    #[test]
+    fn a_second_fetch_into_the_folder_waits_for_the_first() {
+        let signed = signed();
+        let folder = tempfile::tempdir().unwrap();
+        let (go, wait) = std::sync::mpsc::channel();
+        let (opened, first_opened) = std::sync::mpsc::channel();
+        let wait = Arc::new(Mutex::new(Some(wait)));
+        let asked = Arc::new(Mutex::new(0));
+        let (bytes, count) = (signed.payload.clone(), Arc::clone(&asked));
+        // The first download waits to be let go; the ones after it answer at once.
+        let open: OpenDownload = Arc::new(move |_| {
+            *count.lock().unwrap() += 1;
+            let _ = opened.send(());
+            let body: Box<dyn Read + Send> = Box::new(WaitsToStart { bytes: std::io::Cursor::new(bytes.clone()), go: wait.lock().unwrap().take() });
+            Ok((body, None))
+        });
+        let offer = offer_of(&signed.for_9_9_9);
+
+        std::thread::scope(|scope| {
+            let fetch = || fetch_and_verify(&offer, &signed.key, &open, folder.path(), &quiet, &AtomicBool::new(false));
+            let first = scope.spawn(fetch);
+            first_opened.recv_timeout(Duration::from_secs(10)).expect("the first fetch opens its download");
+            let second = scope.spawn(fetch);
+            // The second has not opened its download while the first reads.
+            std::thread::sleep(Duration::from_millis(200));
+            assert_eq!(*asked.lock().unwrap(), 1);
+            go.send(()).unwrap();
+            assert_eq!(first.join().unwrap(), Ok(folder.path().join("ASTAROT_setup.exe")));
+            assert_eq!(second.join().unwrap(), Ok(folder.path().join("ASTAROT_setup.exe")));
+        });
+        assert_eq!(*asked.lock().unwrap(), 2);
+        assert_eq!(files_in(folder.path()), ["ASTAROT_setup.exe"]);
+        assert_eq!(std::fs::read(folder.path().join("ASTAROT_setup.exe")).unwrap(), signed.payload);
+    }
+
+    /// A manifest that offers the fixture's file as version 9.9.9.
+    fn signed_manifest(signature: &str) -> Vec<u8> {
+        json!({
+            "version": "9.9.9",
+            "platforms": {
+                "windows-x86_64": { "signature": signature, "url": "https://github.com/kein5/astarot/releases/download/v9.9.9/ASTAROT_setup.exe" },
+                "linux-x86_64": { "signature": signature, "url": "https://github.com/kein5/astarot/releases/download/v9.9.9/ASTAROT_setup.exe" },
+            },
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    #[test]
+    fn the_updater_fetches_what_its_check_offers_and_only_where_it_can_replace_itself() {
+        let signed = signed();
+        let folder = tempfile::tempdir().unwrap();
+        let kept = folder.path().join("updates");
+        let installer = if cfg!(windows) { InstallKind::WindowsInstaller } else { InstallKind::AppImage };
+        let with = |install: InstallKind, current: &str| {
+            let (updater, _) = updater(current, install, Ok(signed_manifest(&signed.for_9_9_9)));
+            let (open, asked) = download(signed.payload.clone(), None);
+            (updater.with_download(open, &signed.key).with_folder(kept.clone()), asked)
+        };
+
+        let (updater, asked) = with(installer.clone(), "0.8.0");
+        assert_eq!(updater.mode(), PlatformUpdateMode::Install);
+        let fetched = updater.fetch_update(UpdateChannel::Stable, &quiet, &AtomicBool::new(false));
+        assert_eq!(fetched, UpdateFetchResult::Verified { version: "9.9.9".to_owned(), path: kept.join("ASTAROT_setup.exe") });
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        // Fetched and verified is all: the app does not say that it can replace itself.
+        assert!(!updater.can_self_update());
+
+        // Nothing newer: nothing is fetched.
+        let (updater, asked) = with(installer.clone(), "9.9.9");
+        assert_eq!(updater.fetch_update(UpdateChannel::Stable, &quiet, &AtomicBool::new(false)), UpdateFetchResult::UpToDate);
+        assert!(asked.lock().unwrap().is_empty());
+
+        // A stop is told as one, and is no failure.
+        let (updater, _) = with(installer.clone(), "0.8.0");
+        assert_eq!(updater.fetch_update(UpdateChannel::Stable, &quiet, &AtomicBool::new(true)), UpdateFetchResult::Cancelled);
+
+        // A copy the user updates by hand, or a package manager updates, fetches nothing.
+        let by_hand = if cfg!(windows) { InstallKind::WindowsPortable } else { InstallKind::LinuxArchive };
+        for (install, mode) in [
+            (by_hand, PlatformUpdateMode::Manual),
+            (InstallKind::PackageManager("deb".to_owned()), PlatformUpdateMode::PackageManager("deb".to_owned())),
+            (InstallKind::Development, PlatformUpdateMode::Disabled),
+        ] {
+            let (updater, asked) = with(install, "0.8.0");
+            assert_eq!(updater.mode(), mode);
+            assert_eq!(updater.fetch_update(UpdateChannel::Stable, &quiet, &AtomicBool::new(false)), UpdateFetchResult::Failed { reason: "update_unsupported".to_owned() });
+            assert!(asked.lock().unwrap().is_empty());
+        }
+
+        // Without a folder of its own the updater fetches nothing either.
+        let (bare, _) = self::updater("0.8.0", installer, Ok(signed_manifest(&signed.for_9_9_9)));
+        assert_eq!(bare.fetch_update(UpdateChannel::Stable, &quiet, &AtomicBool::new(false)), UpdateFetchResult::Failed { reason: "update_unsupported".to_owned() });
+    }
+
+    #[test]
+    fn the_key_is_the_shipping_updaters_and_reads_as_a_minisign_key() {
+        let config: Value = serde_json::from_str(include_str!("../../../src-tauri/tauri.conf.json")).expect("tauri.conf.json is JSON");
+        assert_eq!(config["plugins"]["updater"]["pubkey"].as_str(), Some(PUBLIC_KEY), "the two apps check updates against the same key");
+        let text = text_of_base64(PUBLIC_KEY).expect("base64 of a text");
+        assert!(PublicKey::decode(&text).is_ok());
+        // The file's hosts are among the ones a check may be forwarded through.
+        for host in DOWNLOAD_HOSTS {
+            assert!(MANIFEST_HOSTS.contains(&host));
+        }
     }
 
     #[test]
