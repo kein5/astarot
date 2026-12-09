@@ -580,6 +580,12 @@ impl DevicePage {
         }
     }
 
+    /// Whether a change of the page still waits for the core's answer: the app waits for it
+    /// before the core stops.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
+    }
     /// The page is no longer shown: a threshold that was typed and not saved yet is saved now,
     /// and a volume check that runs is stopped, so that no device stays open for a meter nobody
     /// sees. Its host calls this for every frame that draws another page; it sends at most once.

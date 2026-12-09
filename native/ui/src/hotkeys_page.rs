@@ -1,0 +1,511 @@
+//! The Hotkeys page of the settings: the keys that work while another program, such as VRChat,
+//! has the keyboard.
+//!
+//! The rules are the shipping app's (`Hotkeys.tsx`, `HotkeysEntry.tsx`, `useHotkeys.ts`), for
+//! the actions this app carries out ([`SERVED`]):
+//!
+//! - Every action has one row: the keys it has, a button that waits for new keys, and a button
+//!   that clears them. The keys are saved in `HOTKEYS` through the core, one action at a time.
+//! - The keys are taken as a chord: the modifiers held (Ctrl, Shift, Alt) and one other key. A
+//!   single key is taken too. Esc and Tab are never taken: Esc stops waiting, and Tab moves on.
+//! - Keys another action has already are refused, and so are keys the system or another program
+//!   holds: the keys are tried once before they are saved, where the session has global keys.
+//! - The hotkeys are paused while the page is shown, so that a key pressed here only sets a key.
+//!   They are bound again, as saved, when another page is shown or the window closes.
+//!
+//! The page changes no key by being shown.
+
+use astarot_core::config::Config;
+use astarot_i18n::keys::config_page::hotkeys as text;
+use astarot_i18n::keys::cpui::settings::hotkeys as own_text;
+use astarot_i18n::keys::{main_page, quick_chat};
+use astarot_i18n::tr;
+use astarot_platform::{Chord, HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
+use cpui::{Key, KeyCode, Shortcut, Ui};
+use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use serde_json::{Value, json};
+
+use crate::core_link::{CoreLink, endpoint};
+use crate::setting_rows::{Writes, land, said_under};
+use crate::settings_frame::{PageUi, sections};
+
+/// The hotkey actions (the names in `HOTKEYS`) this app carries out. Only these are bound and
+/// shown: a key bound for nothing would be taken from every other program for no effect.
+pub const SERVED: [&str; 8] = [
+    "stop_voice",
+    "toggle_voice_mute",
+    "toggle_vrct_visibility",
+    "toggle_translation",
+    "toggle_transcription_send",
+    "toggle_transcription_receive",
+    "toggle_tts",
+    "toggle_rvc",
+];
+
+/// The actions of the "Stop and mute" part, first on the page.
+const STOP: [&str; 2] = ["stop_voice", "toggle_voice_mute"];
+/// The actions of the "Window and feature toggles" part, in the page's "More settings" fold.
+const TOGGLES: [&str; 6] = ["toggle_vrct_visibility", "toggle_translation", "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc"];
+
+/// How long after the key that started a wait the same key still counts as held: longer than
+/// a keyboard's delay before it repeats.
+const REPEAT_GAP: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// Whether `key` presses a button: the key that may have started a wait for keys.
+fn is_starter_key(key: KeyCode) -> bool {
+    matches!(key, KeyCode::Named(Key::Enter | Key::Space) | KeyCode::Char(' '))
+}
+
+/// The id the keys are tried under before they are saved: none of the actions'.
+const TRIAL: &str = "hotkeys_page.trial";
+
+/// The row of an action, by its id among the settings the search finds.
+pub fn row_id(action: &str) -> &'static str {
+    match action {
+        "stop_voice" => "hotkeys.stop_voice",
+        "toggle_voice_mute" => "hotkeys.toggle_voice_mute",
+        "toggle_vrct_visibility" => "hotkeys.toggle_vrct_visibility",
+        "toggle_translation" => "hotkeys.toggle_translation",
+        "toggle_transcription_send" => "hotkeys.toggle_transcription_send",
+        "toggle_transcription_receive" => "hotkeys.toggle_transcription_receive",
+        "toggle_tts" => "hotkeys.toggle_tts",
+        "toggle_rvc" => "hotkeys.toggle_rvc",
+        _ => "hotkeys.other",
+    }
+}
+
+/// The name of an action, as its row says it.
+pub fn action_label(action: &str) -> String {
+    match action {
+        "stop_voice" => text::stop_voice::LABEL.to_string(),
+        "toggle_voice_mute" => text::toggle_voice_mute::LABEL.to_string(),
+        "toggle_vrct_visibility" => text::toggle_vrct_visibility::LABEL.to_string(),
+        "toggle_translation" => tr!(text::toggle_translation::LABEL, translation = main_page::TRANSLATION.to_string()).to_string(),
+        "toggle_transcription_send" => {
+            tr!(text::toggle_transcription_send::LABEL, transcription_send = main_page::TRANSCRIPTION_SEND.to_string()).to_string()
+        }
+        "toggle_transcription_receive" => {
+            tr!(text::toggle_transcription_receive::LABEL, transcription_receive = main_page::TRANSCRIPTION_RECEIVE.to_string()).to_string()
+        }
+        "toggle_tts" => tr!(text::toggle_voice_switch::LABEL, name = main_page::TTS.to_string()).to_string(),
+        "toggle_rvc" => tr!(text::toggle_voice_switch::LABEL, name = main_page::RVC.to_string()).to_string(),
+        other => other.to_owned(),
+    }
+}
+
+/// The key names saved for `action`, when every part is a name.
+pub fn saved_keys(saved: &Value, action: &str) -> Option<Vec<String>> {
+    saved.get(action)?.as_array()?.iter().map(|name| name.as_str().map(str::to_owned)).collect()
+}
+
+/// Key names as the page shows them: joined with " + ".
+pub fn shown_keys(names: &[String]) -> String {
+    names.join(" + ")
+}
+
+/// The key names a key press gives, as the shipping screen records them: the modifiers in the
+/// order Ctrl, Shift, Alt, then the key. None for Esc and Tab, which are never taken, and for a
+/// key no hotkey can use.
+pub fn names_of(shortcut: &Shortcut) -> Option<Vec<String>> {
+    let key = match shortcut.key {
+        KeyCode::Char(' ') => "Space".to_owned(),
+        KeyCode::Char(character) if character.is_ascii_alphabetic() => character.to_ascii_uppercase().to_string(),
+        KeyCode::Char(character) if character.is_ascii_graphic() => character.to_string(),
+        KeyCode::Char(_) => return None,
+        KeyCode::Named(named) => match named {
+            Key::Space => "Space",
+            Key::Enter => "Enter",
+            Key::Backspace => "Backspace",
+            Key::Delete => "Delete",
+            Key::Insert => "Insert",
+            Key::Home => "Home",
+            Key::End => "End",
+            Key::PageUp => "PageUp",
+            Key::PageDown => "PageDown",
+            Key::Up => "ArrowUp",
+            Key::Down => "ArrowDown",
+            Key::Left => "ArrowLeft",
+            Key::Right => "ArrowRight",
+            Key::F1 => "F1",
+            Key::F2 => "F2",
+            Key::F3 => "F3",
+            Key::F4 => "F4",
+            Key::F5 => "F5",
+            Key::F6 => "F6",
+            Key::F7 => "F7",
+            Key::F8 => "F8",
+            Key::F9 => "F9",
+            Key::F10 => "F10",
+            Key::F11 => "F11",
+            Key::F12 => "F12",
+            _ => return None,
+        }
+        .to_owned(),
+    };
+    let mut names = Vec::new();
+    for (held, name) in [(shortcut.mods.ctrl, "Ctrl"), (shortcut.mods.shift, "Shift"), (shortcut.mods.alt, "Alt")] {
+        if held {
+            names.push(name.to_owned());
+        }
+    }
+    names.push(key);
+    Some(names)
+}
+
+/// The action other than `action` whose saved keys are the same chord as `chord`.
+pub fn taken_by(saved: &Value, action: &str, chord: &Chord) -> Option<String> {
+    let actions = saved.as_object()?;
+    actions.iter().filter(|(name, _)| name.as_str() != action).find_map(|(name, _)| {
+        let names = saved_keys(saved, name)?;
+        (Chord::from_keys(&names).ok()? == *chord).then(|| name.clone())
+    })
+}
+
+/// Binds the saved keys of the actions in `served`, after dropping every key bound before.
+/// `saved` is the `HOTKEYS` setting. Answers the actions whose key could not be bound, with why:
+/// the caller tells the user or the log, and the other keys stay bound.
+pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[&str]) -> Vec<(String, HotkeyError)> {
+    service.unregister_all();
+    let mut failed = Vec::new();
+    for action in served {
+        // `null`, or an action this version of the settings does not have: no key.
+        let Some(names) = saved.get(action).and_then(Value::as_array) else { continue };
+        // Every part has to be a key name. Leaving out one that is not would bind what is left
+        // (`["Ctrl", "T", 7]` as Ctrl+T): a key taken from other programs that nobody chose.
+        let Some(names) = names.iter().map(Value::as_str).collect::<Option<Vec<&str>>>() else {
+            failed.push(((*action).to_owned(), HotkeyError::InvalidAccelerator("not key names".to_owned())));
+            continue;
+        };
+        // Read as key names first, so that the forms older settings stored (a space for Space,
+        // what Shift typed for a symbol) become the chord they meant; joining them with `+`
+        // would not read back.
+        let bound = Chord::from_keys(&names).and_then(|chord| {
+            service.register(HotkeyBinding { id: HotkeyId((*action).to_owned()), accelerator: chord.accelerator() })
+        });
+        if let Err(error) = bound {
+            failed.push(((*action).to_owned(), error));
+        }
+    }
+    failed
+}
+
+/// What the page says under a row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Said {
+    /// The keys were refused before anything was sent.
+    Refused(String),
+}
+
+/// The page over a [`CoreLink`] and the app's hotkeys.
+#[derive(Default)]
+pub struct HotkeysPage {
+    writes: Writes,
+    /// The action whose row waits for keys.
+    recording: Option<&'static str>,
+    /// The key that started the wait (Enter or Space, pressed on the row's button), and when it
+    /// came last: it repeats while it is held, and is not taken as the keys to use. None when
+    /// the pointer started the wait.
+    starter: Option<(KeyCode, std::time::Instant)>,
+    /// What was said under a row, by its action.
+    said: Option<(&'static str, Said)>,
+    /// Whether the hotkeys were dropped for the page.
+    paused: bool,
+    /// The actions whose saved keys could not be bound the last time, with the keys.
+    unbound: Vec<(String, String)>,
+}
+
+impl HotkeysPage {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The action whose row waits for keys.
+    pub fn recording(&self) -> Option<&'static str> {
+        self.recording
+    }
+
+    /// Whether the hotkeys are dropped for the page.
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Once a frame while the page is shown: takes the core's answers.
+    pub fn poll(&mut self, link: &CoreLink) {
+        self.writes.poll(link);
+    }
+
+    /// Whether a change of the keys still waits for the core's answer: the app waits for it
+    /// before it stops the core, so that a change made just before quitting is saved.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
+    }
+
+    /// The page is no longer shown, or the window closes: the hotkeys are bound again as saved,
+    /// and a row that waited for keys stops waiting. Its host calls this for every frame that
+    /// draws another page, and while the window is hidden; it binds once after the page was
+    /// shown. A change still on its way to the core is waited for: the keys are bound as the
+    /// core saved them, or as they were when it refused.
+    pub fn left(&mut self, config: &Config, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
+        self.recording = None;
+        if !self.paused {
+            return;
+        }
+        if let Some(link) = link {
+            self.writes.poll(link);
+            if self.writes.has_pending() {
+                return;
+            }
+        }
+        self.paused = false;
+        let saved = config.hotkeys().hotkeys;
+        self.unbound = bind_saved_hotkeys(hotkeys, &saved, &SERVED)
+            .into_iter()
+            .map(|(action, _)| {
+                let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
+                (action, keys)
+            })
+            .collect();
+    }
+
+    /// Takes the keys `names` for `action`: checks them, tries them, and sends them.
+    fn take(&mut self, action: &'static str, names: Vec<String>, saved: &Value, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
+        let label = action_label(action);
+        let in_use = |keys: &str| tr!(text::ERROR_IN_USE, action_name = &label, hotkey = keys).to_string();
+        let keys = shown_keys(&names);
+        let Ok(chord) = Chord::from_keys(&names) else {
+            self.said = Some((action, Said::Refused(own_text::KEY_UNUSABLE.to_string())));
+            return;
+        };
+        if taken_by(saved, action, &chord).is_some() {
+            self.said = Some((action, Said::Refused(in_use(&keys))));
+            return;
+        }
+        // Where the session has global keys, the keys are tried first: the system or another
+        // program may hold them. The page's own keys are dropped while it is shown.
+        if hotkeys.is_supported() {
+            let trial = HotkeyId(TRIAL.to_owned());
+            match hotkeys.register(HotkeyBinding { id: trial.clone(), accelerator: chord.accelerator() }) {
+                Ok(()) => {
+                    let _ = hotkeys.unregister(&trial);
+                }
+                Err(_) => {
+                    self.said = Some((action, Said::Refused(in_use(&keys))));
+                    return;
+                }
+            }
+        }
+        self.send(action, json!(names), link);
+    }
+
+    fn send(&mut self, action: &'static str, keys: Value, link: Option<&CoreLink>) {
+        let Some(link) = link.filter(|link| link.is_ready()) else { return };
+        let mut change = serde_json::Map::new();
+        change.insert(action.to_owned(), keys);
+        if self.writes.send(link, row_id(action), &endpoint::set_data("hotkeys"), Some(&Value::Object(change))) {
+            self.said = None;
+            self.unbound.retain(|(unbound, _)| unbound != action);
+        }
+    }
+
+    /// Draws the page. `hotkeys` is dropped while it is shown.
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
+        if !self.paused {
+            hotkeys.unregister_all();
+            self.paused = true;
+        }
+        let saved = config.hotkeys().hotkeys;
+        let ready = link.is_some_and(CoreLink::is_ready);
+        // One change at a time: every row waits while one is on its way.
+        let busy = SERVED.iter().any(|action| self.writes.is_pending(row_id(action)));
+
+        page.section(ui, sections::HOTKEYS_STOP, |ui, page| {
+            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                status_readout(ui, theme, ReadoutTone::Info, &text::DISABLED_NOTICE.to_string());
+                if !hotkeys.is_supported() {
+                    status_readout(ui, theme, ReadoutTone::Warning, &own_text::UNSUPPORTED.to_string());
+                }
+                setting_group(ui, theme, &text::SECTION_LABEL_STOP.to_string(), |ui| {
+                    for action in STOP {
+                        self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+                    }
+                });
+            });
+        });
+        page.advanced(ui, |ui, page| {
+            page.section(ui, sections::HOTKEYS_TOGGLES, |ui, page| {
+                setting_group(ui, theme, &text::SECTION_LABEL_TOGGLES.to_string(), |ui| {
+                    for action in TOGGLES {
+                        self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+                    }
+                });
+            });
+        });
+    }
+
+    /// The row of one action: its keys, the button that waits for new ones, and the one that
+    /// clears them.
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        action: &'static str,
+        saved: &Value,
+        link: Option<&CoreLink>,
+        hotkeys: &dyn HotkeyService,
+        ready: bool,
+        busy: bool,
+    ) {
+        let label = action_label(action);
+        let keys = saved_keys(saved, action);
+        let id = row_id(action);
+        let recording = self.recording == Some(action);
+        let disabled = !ready || busy;
+        setting_row_with_focus(ui, theme, &label, None, |ui| {
+            let mut focused = false;
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                    let words = if recording {
+                        text::INPUT_PLACEHOLDER.to_string()
+                    } else {
+                        keys.as_deref().map(shown_keys).unwrap_or_else(|| text::UNASSIGNED_PLACEHOLDER.to_string())
+                    };
+                    let said = [label.as_str(), words.as_str()].join(": ");
+                    let field = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).response();
+                    land(ui, page, id, &field, disabled);
+                    focused |= field.focused();
+                    if recording {
+                        self.listen(ui, action, &field, saved, link, hotkeys);
+                    } else if field.clicked() && !disabled {
+                        // The button waits for keys; it keeps the keyboard, so that the keys
+                        // pressed next come to it.
+                        self.recording = Some(action);
+                        // Started by the keyboard: the key that pressed the button is noted.
+                        let started_by = ui
+                            .input()
+                            .shortcuts
+                            .iter()
+                            .find(|shortcut| shortcut.mods == cpui::Mods::default() && is_starter_key(shortcut.key))
+                            .map(|shortcut| shortcut.key);
+                        self.starter = started_by.map(|key| (key, std::time::Instant::now()));
+                        self.said = None;
+                        ui.focus(&field);
+                    }
+                    let clear_words = tr!(quick_chat::CLEAR_SHORTCUT, action = &label).to_string();
+                    // A saved value this screen cannot read is still keys to clear: only an
+                    // action with none saved has nothing to clear.
+                    let cannot_clear = disabled || saved.get(action).is_none_or(Value::is_null);
+                    let clear = ui.button(own_text::CLEAR.to_string()).small().outline().disabled(cannot_clear).aria_label(&clear_words).response();
+                    if !cannot_clear {
+                        page.tab_stop(&clear);
+                    }
+                    focused |= clear.focused();
+                    if clear.clicked() && !cannot_clear {
+                        self.recording = None;
+                        self.send(action, Value::Null, link);
+                    }
+                });
+                if self.recording == Some(action) {
+                    status_readout(ui, theme, ReadoutTone::Info, &own_text::RECORDING_HINT.to_string());
+                }
+                let refused = match &self.said {
+                    Some((said_for, Said::Refused(words))) if *said_for == action => Some(words.as_str()),
+                    _ => None,
+                };
+                said_under(ui, theme, refused, self.writes.refusal(id));
+                if let Some((_, keys)) = self.unbound.iter().find(|(unbound, _)| unbound == action) {
+                    let words = tr!(text::ERROR_FAILED_TO_REGISTER_AT_LAUNCH, action_name = &label, hotkey = keys).to_string();
+                    status_readout(ui, theme, ReadoutTone::Warning, &words);
+                }
+            });
+            focused
+        });
+    }
+
+    /// While the row of `action` waits for keys: takes the first key pressed with the modifiers
+    /// held, or stops waiting on Esc, on Tab, on a press of the pointer elsewhere, or on a press
+    /// of the button itself.
+    fn listen(&mut self, ui: &mut Ui<'_>, action: &'static str, field: &cpui::Response, saved: &Value, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
+        // Only the first key of the frame counts: waiting ends with it. The key that started the
+        // wait, alone, within REPEAT_GAP of its last coming, is that key repeating while it is
+        // held: it is passed over. Pressed again after a pause, or any other key, is taken.
+        let first: Option<Shortcut> = ui.input().shortcuts.first().cloned();
+        if let Some(shortcut) = &first
+            && shortcut.mods == cpui::Mods::default()
+            && let Some((key, seen)) = self.starter
+            && shortcut.key == key
+        {
+            let now = std::time::Instant::now();
+            if now.duration_since(seen) < REPEAT_GAP {
+                self.starter = Some((key, now));
+                return;
+            }
+        }
+        if let Some(shortcut) = first {
+            self.recording = None;
+            if !matches!(shortcut.key, KeyCode::Named(Key::Escape | Key::Tab)) {
+                match names_of(&shortcut) {
+                    Some(names) => self.take(action, names, saved, link, hotkeys),
+                    None => self.said = Some((action, Said::Refused(own_text::KEY_UNUSABLE.to_string()))),
+                }
+            }
+            return;
+        }
+        let pointer_elsewhere = ui.input().pressed && !field.hovered();
+        if pointer_elsewhere || field.clicked() {
+            self.recording = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cpui::Mods;
+
+    use super::*;
+
+    fn press(key: impl Into<KeyCode>, ctrl: bool, shift: bool, alt: bool) -> Shortcut {
+        Shortcut { mods: Mods { cmd: false, ctrl, alt, shift }, key: key.into() }
+    }
+
+    #[test]
+    fn a_press_is_named_as_the_shipping_screen_records_it() {
+        assert_eq!(names_of(&press('q', true, true, false)), Some(vec!["Ctrl".into(), "Shift".into(), "Q".into()]));
+        assert_eq!(names_of(&press('/', false, true, true)), Some(vec!["Shift".into(), "Alt".into(), "/".into()]));
+        assert_eq!(names_of(&press(Key::F5, false, false, false)), Some(vec!["F5".into()]));
+        assert_eq!(names_of(&press(Key::Up, true, false, false)), Some(vec!["Ctrl".into(), "ArrowUp".into()]));
+        assert_eq!(names_of(&press(' ', true, false, false)), Some(vec!["Ctrl".into(), "Space".into()]));
+        assert_eq!(names_of(&press(Key::Escape, false, false, false)), None);
+        assert_eq!(names_of(&press(Key::Tab, false, false, false)), None);
+        assert_eq!(names_of(&press(Key::Copy, true, false, false)), None);
+        // Every name it gives is one the hotkeys read.
+        for shortcut in [press('q', true, true, false), press(Key::PageDown, false, false, true), press('1', true, false, false)] {
+            assert!(Chord::from_keys(&names_of(&shortcut).unwrap()).is_ok(), "{shortcut:?}");
+        }
+    }
+
+    #[test]
+    fn the_same_chord_saved_for_another_action_is_found_in_any_form() {
+        let saved = json!({ "toggle_tts": ["Shift", "Ctrl", "T"], "stop_voice": null, "toggle_rvc": ["Ctrl", "R", 3] });
+        let chord = Chord::from_keys(&["Ctrl", "Shift", "T"]).unwrap();
+        assert_eq!(taken_by(&saved, "toggle_translation", &chord).as_deref(), Some("toggle_tts"));
+        // Its own keys are not another action's.
+        assert_eq!(taken_by(&saved, "toggle_tts", &chord), None);
+        assert_eq!(taken_by(&saved, "toggle_translation", &Chord::from_keys(&["Ctrl", "R"]).unwrap()), None);
+    }
+
+    #[test]
+    fn every_served_action_has_a_row_and_a_name() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let mut ids: Vec<&str> = SERVED.iter().map(|action| row_id(action)).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), SERVED.len());
+        assert!(!ids.contains(&"hotkeys.other"));
+        assert_eq!(STOP.len() + TOGGLES.len(), SERVED.len());
+        assert_eq!(action_label("toggle_translation"), "Toggle Translation");
+        assert_eq!(action_label("toggle_rvc"), "Toggle Voice changer (RVC)");
+    }
+}

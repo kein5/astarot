@@ -325,6 +325,11 @@ impl GpuReport {
             self.state_read.send(link, &endpoint::get_data("gpu_check_state"), None);
         }
         if busy {
+            // While a read waits in the core's queue, its answer wakes the screen: the next look
+            // is not asked for sooner than the read after it would be.
+            if self.state_read.is_pending() && due {
+                return Some(POLL_EVERY);
+            }
             Some(self.asked.map_or(Duration::ZERO, |asked| (asked + POLL_EVERY).saturating_duration_since(now)))
         } else {
             // A read that is still owed (one was on its way) is asked at the next look.

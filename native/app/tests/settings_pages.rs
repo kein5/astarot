@@ -15,6 +15,7 @@ use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
+use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
 use astarot_ui::core_link::{CoreLink, endpoint};
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
@@ -41,10 +42,38 @@ struct Host {
     caption_families: Vec<(String, String)>,
     /// The pickers the pages ask for: a test answers them in the user's place.
     dialogs: Arc<QueuedDialogs>,
+    hotkeys: HotkeysPage,
+    /// The app's global keys: a stand-in that records what it is asked.
+    keys: Arc<KeysOnRecord>,
 }
 
 /// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
 struct ByHand;
+
+/// [`ByHand`] that records the channels it is asked to look at.
+#[derive(Default)]
+struct ByHandOnRecord {
+    channels: std::sync::Mutex<Vec<UpdateChannel>>,
+}
+
+impl UpdateService for ByHandOnRecord {
+    fn current_version(&self) -> &str {
+        ByHand.current_version()
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, channel: UpdateChannel) -> UpdateCheckResult {
+        self.channels.lock().unwrap().push(channel);
+        ByHand.check_for_update(channel)
+    }
+    fn mode(&self) -> UpdateMode {
+        ByHand.mode()
+    }
+    fn install_kind(&self) -> &str {
+        "windows_portable"
+    }
+}
 
 impl UpdateService for ByHand {
     fn current_version(&self) -> &str {
@@ -80,7 +109,26 @@ impl App for Host {
         self.updater_page.poll(Some(&link), config);
         let mut frame = std::mem::take(&mut self.frame);
         ui.column().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
-            frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
+            frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
+                // As the settings window does: every page that is not shown is told so, also
+                // when another page with content is shown.
+                let shown = page.id();
+                if shown != PageId::Hotkeys {
+                    self.hotkeys.left(config, Some(&link), self.keys.as_ref());
+                }
+                if shown != PageId::Appearance {
+                    self.appearance.left(config, Some(&link));
+                }
+                if shown != PageId::Device {
+                    self.device.left(config, Some(&link));
+                }
+                if shown != PageId::AdvancedSettings {
+                    self.advanced.left(config, Some(&link));
+                }
+                if shown != PageId::Vrchat {
+                    self.vrchat.left(config, Some(&link));
+                }
+                match shown {
                 PageId::Vrchat => {
                     self.vrchat.poll(&link, config, Instant::now());
                     if let Some(open) = self.vrchat.show(ui, &theme, page, config, Some(&link)) {
@@ -117,13 +165,11 @@ impl App for Host {
                     let _ = self.appearance.show_look(ui, &theme, page, config, Some(&link));
                     self.appearance.show_more(ui, &theme, page, config, Some(&link));
                 }
-                _ => {
-                    // As the settings window does for a page that is no longer shown.
-                    self.appearance.left(config, Some(&link));
-                    self.device.left(config, Some(&link));
-                    self.advanced.left(config, Some(&link));
-                    self.vrchat.left(config, Some(&link));
-                    page.pending(ui);
+                PageId::Hotkeys => {
+                    self.hotkeys.poll(&link);
+                    self.hotkeys.show(ui, &theme, page, config, Some(&link), self.keys.as_ref());
+                }
+                _ => page.pending(ui),
                 }
             });
         });
@@ -141,7 +187,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()) };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()) };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -415,11 +461,17 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
     let start = "Check how it looks: Send sample text to the caption overlay";
     assert!(stage.node(Role::Button, start).is_disabled());
 
-    // Both overlays go back to their defaults.
+    // Both overlays go back to their defaults: the other one is moved away from them first, so
+    // that the reset is seen to reach it too.
+    let mut large = stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS);
+    large["opacity"] = serde_json::json!(0.5);
+    stage.app.config().write(keys::OVERLAY_LARGE_LOG_SETTINGS, large).expect("saved");
+    assert_ne!(stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
     stage.frames_until("the rows are free again", |stage| !stage.node(Role::Button, "Reset to default settings: Reset to default").is_disabled());
     stage.click(Role::Button, "Reset to default settings: Reset to default");
-    stage.frames_until("the core saves the defaults", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small));
-    assert_eq!(stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
+    stage.frames_until("the core saves both defaults", |stage| {
+        stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small) && stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS) == default_look(Log::Large)
+    });
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -683,6 +735,9 @@ fn the_update_channel_and_the_check_at_start_are_set_on_the_updater_page() {
     let run = Run::start();
     run.ready();
     let mut stage = stage_on(&run, PageId::Updater);
+    // An updater by hand that records the channels it is asked for.
+    let asked = Arc::new(ByHandOnRecord::default());
+    stage.app.updater = Arc::clone(&asked) as Arc<dyn UpdateService>;
     assert!(stage.says("The ZIP version cannot update itself."));
 
     // The check at start: off in these tests' settings, turned on with the keyboard.
@@ -705,6 +760,8 @@ fn the_update_channel_and_the_check_at_start_are_set_on_the_updater_page() {
     // Once it is saved, the channel chosen is looked at, as in the shipping app: what the
     // other channel said is no answer for this one.
     stage.frames_until("the page looks at the beta channel", |stage| *stage.app.updater_page.status() == UpdateStatus::UpToDate);
+    // It asked the updater for the beta channel.
+    assert_eq!(asked.channels.lock().unwrap().last(), Some(&UpdateChannel::Beta));
     assert!(run.link.shutdown(TIMEOUT));
 }
 // ------------------------------------------------------------------------- the advanced page
@@ -1251,5 +1308,142 @@ fn the_font_of_the_captions_is_chosen_on_the_captions_page() {
             assert_eq!(stage.app.config().read(keys::OVERLAY_FONT_FAMILY), "");
         }
     }
+    assert!(run.link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the Hotkeys page
+
+/// The app's global keys as a stand-in: it records what it is asked, and refuses Ctrl+Alt+Q as
+/// a key another program holds.
+#[derive(Default)]
+struct KeysOnRecord {
+    calls: std::sync::Mutex<Vec<String>>,
+}
+
+impl KeysOnRecord {
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+    fn forget(&self) {
+        self.calls.lock().unwrap().clear();
+    }
+}
+
+impl astarot_platform::HotkeyService for KeysOnRecord {
+    fn is_supported(&self) -> bool {
+        true
+    }
+    fn register(&self, binding: astarot_platform::HotkeyBinding) -> Result<(), astarot_platform::HotkeyError> {
+        self.calls.lock().unwrap().push(format!("register {} {}", binding.id.0, binding.accelerator));
+        if binding.accelerator == "Ctrl+Alt+Q" {
+            return Err(astarot_platform::HotkeyError::AlreadyRegistered(binding.accelerator));
+        }
+        Ok(())
+    }
+    fn unregister(&self, id: &astarot_platform::HotkeyId) -> Result<(), astarot_platform::HotkeyError> {
+        self.calls.lock().unwrap().push(format!("unregister {}", id.0));
+        Ok(())
+    }
+    fn unregister_all(&self) {
+        self.calls.lock().unwrap().push("unregister_all".to_owned());
+    }
+}
+
+/// Presses `key` with the modifiers, as the keyboard does while a row waits for keys.
+fn press_keys(stage: &mut Stage<Host>, key: impl Into<cpui::KeyCode>, ctrl: bool, shift: bool, alt: bool) {
+    stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods { cmd: false, ctrl, alt, shift }, key: key.into() });
+    stage.frames(3);
+}
+
+fn saved_hotkey(stage: &Stage<Host>, action: &str) -> serde_json::Value {
+    stage.app.config().hotkeys().hotkeys[action].clone()
+}
+
+#[test]
+fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page_is_shown() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Hotkeys);
+    // Shown, the page drops the hotkeys and changes no key.
+    assert_eq!(stage.app.keys.calls(), ["unregister_all"]);
+    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert_eq!(saved_hotkey(&stage, "stop_voice"), serde_json::Value::Null);
+
+    // The button waits for keys; the first key pressed with the modifiers held is taken.
+    stage.click(Role::Button, "Stop speech: Not set");
+    assert!(stage.says("Press the keys to use. Esc cancels."));
+    assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Press a key combination".to_owned())));
+    press_keys(&mut stage, 's', true, true, false);
+    stage.frames_until("the core saves the keys", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));
+    // The core saves the keys before it answers: the rows take the next press once it has.
+    let mute_row = "Mute or unmute ASTAROT's audio output: Not set";
+    stage.frames_until("the rows are free again", |stage| stage.find(Role::Button, mute_row).is_some_and(|row| !row.is_disabled()));
+    assert!(stage.find(Role::Button, "Stop speech: Ctrl + Shift + S").is_some());
+    // They were tried before they were saved, under an id of no action.
+    assert!(stage.app.keys.calls().contains(&"register hotkeys_page.trial Ctrl+Shift+S".to_owned()), "{:?}", stage.app.keys.calls());
+
+    // The same keys for another action are refused, in words, and nothing is sent.
+    stage.click(Role::Button, "Mute or unmute ASTAROT's audio output: Not set");
+    press_keys(&mut stage, 's', true, true, false);
+    assert!(stage.says("The hotkey (Ctrl + Shift + S) for \"Mute or unmute ASTAROT's audio output\" cannot be registered because it is already in use elsewhere."));
+    stage.frames(5);
+    assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
+
+    // Keys another program holds are refused the same way.
+    stage.click(Role::Button, "Mute or unmute ASTAROT's audio output: Not set");
+    press_keys(&mut stage, 'q', true, false, true);
+    assert!(stage.says("The hotkey (Ctrl + Alt + Q) for \"Mute or unmute ASTAROT's audio output\""));
+    stage.frames(5);
+    assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
+
+    // Esc stops waiting: nothing is taken, and the row says its keys again.
+    stage.click(Role::Button, "Mute or unmute ASTAROT's audio output: Not set");
+    press_keys(&mut stage, cpui::Key::Escape, false, false, false);
+    assert!(!stage.says("Press the keys to use."));
+    press_keys(&mut stage, 'm', true, false, false);
+    stage.frames(5);
+    assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
+
+    // A single key is taken too, and the keys of the switches are behind "More settings".
+    stage.click(Role::Button, "More settings");
+    stage.click(Role::Button, "Toggle Translation: Not set");
+    press_keys(&mut stage, cpui::Key::F7, false, false, false);
+    stage.frames_until("the core saves the key", |stage| saved_hotkey(stage, "toggle_translation") == serde_json::json!(["F7"]));
+    stage.frames_until("the rows are free again", |stage| stage.find(Role::Button, "Clear shortcut: Stop speech").is_some_and(|button| !button.is_disabled()));
+
+    // Clear removes the keys.
+    stage.click(Role::Button, "Clear shortcut: Stop speech");
+    stage.frames_until("the core clears the keys", |stage| saved_hotkey(stage, "stop_voice") == serde_json::Value::Null);
+    assert!(stage.find(Role::Button, "Stop speech: Not set").is_some());
+
+    // Another page shown: the saved keys are bound again, the cleared one not.
+    stage.app.keys.forget();
+    stage.app.frame.open_page(PageId::Translation);
+    // The keys are bound again once the core has answered the change: that takes real time.
+    stage.frames_until("the saved keys are bound again", |stage| stage.app.keys.calls() == ["unregister_all", "register toggle_translation F7"]);
+    // Shown again, the page drops them again, once.
+    stage.app.keys.forget();
+    stage.app.frame.open_page(PageId::Hotkeys);
+    stage.frames_until("the page drops the keys", |stage| stage.app.keys.calls() == ["unregister_all"]);
+    stage.frames(3);
+    assert_eq!(stage.app.keys.calls(), ["unregister_all"]);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn keys_saved_where_they_cannot_be_bound_are_said_under_their_row() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Hotkeys);
+    // Saved before, and held by another program: binding them on leaving fails.
+    let config = run.link.backend().core().config();
+    run.link.request(&endpoint::set_data("hotkeys"), Some(&serde_json::json!({ "stop_voice": ["Ctrl", "Alt", "Q"] })));
+    eventually("the core saves the keys", || config.hotkeys().hotkeys["stop_voice"] == serde_json::json!(["Ctrl", "Alt", "Q"]));
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames(3);
+    stage.app.frame.open_page(PageId::Hotkeys);
+    stage.frames(3);
+    assert!(stage.says("The hotkey (Ctrl + Alt + Q) for \"Stop speech\" is unavailable because it is in use by another application."));
     assert!(run.link.shutdown(TIMEOUT));
 }

@@ -449,7 +449,10 @@ impl StreamServers {
 
         page.section(ui, sections::ADVANCED_WEBSOCKET, |ui, page| {
             setting_group(ui, theme, WEBSOCKET_TITLE, |ui| {
-                let locked = obs_on.then(|| text::enable_websocket::LOCKED_BY_OBS_BROWSER_SOURCE.to_string());
+                // While the OBS Browser Source is on, or is being turned on or off, the server it
+                // needs takes no change: a stop sent meanwhile would stop the OBS source too.
+                let obs_changes = self.writes.is_pending(rows::OBS);
+                let locked = if obs_on || obs_changes { Some(text::enable_websocket::LOCKED_BY_OBS_BROWSER_SOURCE.to_string()) } else { None };
                 switch_row(
                     ui,
                     theme,

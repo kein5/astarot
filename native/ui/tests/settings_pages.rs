@@ -19,6 +19,7 @@ use astarot_ui::about_page::AboutPage;
 use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::device_page::{DevicePage, Source};
+use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::gpu_report::{CheckView, Phase};
 use astarot_ui::captions_page::{CaptionsPage, SteamVr};
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
@@ -53,6 +54,7 @@ struct Host {
     advanced: AdvancedPage,
     device: DevicePage,
     appearance: AppearancePage,
+    hotkeys: HotkeysPage,
     /// Whether a row asked for a restart.
     restart: bool,
     dialogs: QueuedDialogs,
@@ -95,6 +97,8 @@ impl App for Host {
                         self.opened.push(open);
                     }
                 }
+                // A session with no global keys, as a Wayland session is for now.
+                PageId::Hotkeys => self.hotkeys.show(ui, &theme, page, &config, None, &astarot_platform::NoopHotkeys),
                 _ => page.pending(ui),
             });
         });
@@ -108,6 +112,8 @@ struct FakeUpdater {
     kind: &'static str,
     check: UpdateCheckResult,
     fetch: UpdateFetchResult,
+    /// The versions a fetch was asked for, in order.
+    fetched: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl FakeUpdater {
@@ -118,6 +124,7 @@ impl FakeUpdater {
             kind: "windows_installer",
             check: UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: Some("https://github.com/kein5/astarot/releases/tag/v9.9.9".into()) },
             fetch: UpdateFetchResult::Verified { version: "9.9.9".into(), path: "ASTAROT_setup.exe".into() },
+            fetched: Arc::default(),
         }
     }
 }
@@ -138,7 +145,8 @@ impl UpdateService for FakeUpdater {
     fn install_kind(&self) -> &str {
         self.kind
     }
-    fn fetch_update(&self, _: UpdateChannel, _: &str, progress: &(dyn Fn(UpdateFetchProgress) + Sync), _: &std::sync::atomic::AtomicBool) -> UpdateFetchResult {
+    fn fetch_update(&self, _: UpdateChannel, version: &str, progress: &(dyn Fn(UpdateFetchProgress) + Sync), _: &std::sync::atomic::AtomicBool) -> UpdateFetchResult {
+        self.fetched.lock().unwrap().push(version.to_owned());
         progress(UpdateFetchProgress { received: 50, total: Some(100) });
         self.fetch.clone()
     }
@@ -164,7 +172,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -594,6 +602,8 @@ impl Stage {
 fn a_check_offers_the_newer_version_and_a_fetch_says_that_its_signature_holds() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Updater);
+    let fetched = Arc::new(std::sync::Mutex::new(Vec::new()));
+    stage.app.updater = Arc::new(FakeUpdater { fetched: Arc::clone(&fetched), ..FakeUpdater::installer() });
     // The version that runs, and what an update does for this copy. Nothing was asked yet.
     assert!(stage.says("ASTAROT 0.8.0"));
     assert!(stage.says("This screen downloads one and checks its signature. Installing it from here is not available yet."));
@@ -612,6 +622,8 @@ fn a_check_offers_the_newer_version_and_a_fetch_says_that_its_signature_holds() 
     stage.until_idle();
     assert!(stage.says("Version 9.9.9 was downloaded and its signature was verified. Installing it from this screen is not available yet."));
     assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Verified);
+    // The version on the button is the one asked for.
+    assert_eq!(*fetched.lock().unwrap(), ["9.9.9"]);
     assert!(stage.find(Role::Button, "Download 9.9.9 and check its signature").is_none(), "nothing more to fetch");
     // Where the file was kept, to find it.
     assert!(stage.says("Downloaded file:"));
@@ -620,12 +632,15 @@ fn a_check_offers_the_newer_version_and_a_fetch_says_that_its_signature_holds() 
     // A fetch reads what is out again. When another version is out than the one on the
     // button, nothing is fetched: that version is offered, to be chosen again.
     let mut stage = Stage::on(PageId::Updater);
-    stage.app.updater = Arc::new(FakeUpdater { fetch: UpdateFetchResult::Changed { version: "9.9.10".into() }, ..FakeUpdater::installer() });
+    let fetched = Arc::new(std::sync::Mutex::new(Vec::new()));
+    stage.app.updater = Arc::new(FakeUpdater { fetch: UpdateFetchResult::Changed { version: "9.9.10".into() }, fetched: Arc::clone(&fetched), ..FakeUpdater::installer() });
     stage.click(Role::Button, "Check for updates");
     stage.until_idle();
     stage.click(Role::Button, "Download 9.9.9 and check its signature");
     stage.until_idle();
     assert!(stage.says("Version 9.9.10 is out now"), "it says that the version changed");
+    // It was asked for the version on the button, and answered that another one is out.
+    assert_eq!(*fetched.lock().unwrap(), ["9.9.9"]);
     assert!(!stage.says("signature was verified"));
     assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Available);
     assert!(stage.find(Role::Button, "Download 9.9.10 and check its signature").is_some());
@@ -1091,4 +1106,33 @@ fn the_captions_page_shows_the_font_of_the_captions_and_the_languages_no_font_ca
     assert_eq!(stage.node(Role::ComboBox, "Caption font").value(), Some("Noto Sans CJK JP"));
     assert!(stage.says("No installed font can show Korean, Thai."));
     assert_eq!(SETTINGS.iter().find(|entry| entry.id == "vr.overlay_font_family").map(|entry| entry.page), Some(PageId::Vr));
+}
+#[test]
+fn the_hotkeys_page_says_the_saved_keys_and_where_they_do_not_work() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Hotkeys);
+    let mut saved = stage.app.config.hotkeys().hotkeys;
+    saved["toggle_voice_mute"] = serde_json::json!(["Ctrl", "Shift", "M"]);
+    stage.app.config.write(keys::HOTKEYS, saved).expect("hotkeys");
+    stage.frames(3);
+    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert!(stage.says("Hotkeys do not work in this session yet. The keys you set here are saved."));
+    // The two keys that stop and mute, each with its keys or "Not set", and a Clear button.
+    let stop = stage.node(Role::Button, "Stop speech: Not set");
+    assert!(stop.is_disabled(), "no core: nothing can be changed");
+    assert!(stage.find(Role::Button, "Mute or unmute ASTAROT's audio output: Ctrl + Shift + M").is_some());
+    assert!(stage.find(Role::Button, "Clear shortcut: Stop speech").is_some_and(|clear| clear.is_disabled()));
+    // The keys of the window and the switches are behind "More settings".
+    assert!(stage.find(Role::Button, "Toggle Translation: Not set").is_none());
+    stage.click(Role::Button, "More settings");
+    for name in [
+        "Toggle ASTAROT visibility: Not set",
+        "Toggle Translation: Not set",
+        "Toggle Mic input: Not set",
+        "Toggle Listening: Not set",
+        "Toggle Text to speech (TTS): Not set",
+        "Toggle Voice changer (RVC): Not set",
+    ] {
+        assert!(stage.find(Role::Button, name).is_some(), "{name}: {:?}", stage.labels(Role::Button));
+    }
 }

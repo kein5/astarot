@@ -49,6 +49,7 @@ use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
 use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
+use crate::hotkeys_page::HotkeysPage;
 use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
@@ -167,6 +168,8 @@ pub struct SettingsApp {
     main_window_options: Option<cpui::Options>,
     /// Whether the main window closed and the app stays in the tray.
     closed_to_tray: bool,
+    /// The window was hidden in the tray by its host, and not shown again yet.
+    hidden_in_tray: bool,
     close_config_on_exit: bool,
     place_saver: Mutex<PlaceSaver>,
     bench: BenchHooks,
@@ -273,6 +276,8 @@ pub struct SettingsApp {
     advanced: AdvancedPage,
     /// The Device page: the microphone, the speaker, their sensitivity and the voice's route.
     device: DevicePage,
+    /// The Hotkeys page: it pauses the hotkeys while it is shown.
+    hotkeys_page: HotkeysPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -447,6 +452,7 @@ impl SettingsApp {
             tts_hotkey: Default::default(),
             main_window_options: None,
             closed_to_tray: false,
+            hidden_in_tray: false,
             close_config_on_exit: true,
             place_saver: Mutex::new(PlaceSaver::default()),
             bench: BenchHooks::from_env(),
@@ -524,6 +530,7 @@ impl SettingsApp {
             about: AboutPage::new(),
             advanced: AdvancedPage::new(),
             device: DevicePage::new(),
+            hotkeys_page: HotkeysPage::new(),
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme,
@@ -787,7 +794,18 @@ impl SettingsApp {
     /// waited for.
     fn save_typed_before_exit(&mut self) {
         if self.close_config_on_exit {
-            self.advanced.left_at_exit(&self.config, self.core_link.as_deref(), EXIT_SAVE_WAIT);
+            // What was typed on the pages and not saved yet is sent as on leaving them, and the
+            // core's answers are waited for before it stops.
+            let link = self.core_link.clone();
+            self.device.left(&self.config, link.as_deref());
+            self.appearance.left(&self.config, link.as_deref());
+            self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
+            if let Some(link) = &link {
+                let until = Instant::now() + EXIT_SAVE_WAIT;
+                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link)) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
         }
     }
 
@@ -1871,8 +1889,13 @@ impl App for SettingsApp {
         // What is typed on the Device and Appearance pages is sent as on leaving them.
         self.device.left(&self.config, self.core_link.as_deref());
         self.appearance.left(&self.config, self.core_link.as_deref());
+        // The hotkeys paused for their page work again, also while the window is hidden.
+        self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
         if self.close_hides_to_tray() {
             if self.platform.chrome.hide_window() {
+                // Hidden in the tray, the window may still draw: its Hotkeys page does not
+                // pause the hotkeys again until it is shown.
+                self.hidden_in_tray = true;
                 return false;
             }
             if self.main_window_options.is_some() {
@@ -1899,9 +1922,12 @@ impl App for SettingsApp {
             let waker = app.waker();
             self.platform.commands.set_waker(Arc::new(move || waker.wake()));
         }
-        // With the window closed and the app in the tray, no page is drawn: a volume check that
-        // was being started as the window closed is stopped from here once it is answered.
-        if self.closed_to_tray {
+        // While the window is hidden in the tray, or closed with the app in the tray, no page is
+        // seen: a change of a hotkey that was on its way is waited for here, and the hotkeys are
+        // bound again once it is answered; a volume check that was being started as the window
+        // went is stopped from here once it is answered.
+        if self.hidden_in_tray || self.closed_to_tray {
+            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
             self.device.left(&self.config, self.core_link.as_deref());
         }
         if app.windows().contains(&Window::MAIN) {
@@ -1974,16 +2000,8 @@ pub enum CommandEffect {
 impl SettingsApp {
     /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
     /// bound: a key bound for nothing would be taken from every other program for no effect.
-    pub const SERVED_HOTKEYS: [&'static str; 8] = [
-        "toggle_vrct_visibility",
-        "toggle_translation",
-        "toggle_tts",
-        "stop_voice",
-        "toggle_voice_mute",
-        "toggle_transcription_send",
-        "toggle_transcription_receive",
-        "toggle_rvc",
-    ];
+    pub const SERVED_HOTKEYS: [&'static str; 8] = crate::hotkeys_page::SERVED;
+
 
     /// Carries out the hotkey action `action`, as pressing the control on the screen does.
     fn press_hotkey(&mut self, action: &str) -> CommandEffect {
@@ -2390,6 +2408,7 @@ impl SettingsApp {
             AppCommand::ShowMainWindow | AppCommand::OpenSettings => {
                 // Shown on purpose: a minimize that still waits for its frame is taken back.
                 self.visibility_hotkey.shown();
+                self.hidden_in_tray = false;
                 if self.closed_to_tray {
                     // Still closed until the window is seen open ([`Self::main_window_is_open`]).
                     return CommandEffect::ReopenMainWindow;
@@ -2404,6 +2423,7 @@ impl SettingsApp {
             AppCommand::MainWindowShown => {
                 // Shown by the OS side already: only the minimize that waits is taken back.
                 self.visibility_hotkey.shown();
+                self.hidden_in_tray = false;
                 CommandEffect::None
             }
             AppCommand::Quit => {
@@ -2923,6 +2943,18 @@ impl SettingsApp {
             // Another page is shown: a threshold that was typed is saved, and a volume check
             // that runs is stopped.
             self.device.left(&self.config, self.core_link.as_deref());
+        }
+
+        // The Hotkeys page: the hotkeys are paused while it is shown, and bound again as saved
+        // when another page is shown.
+        if page.id() == PageId::Hotkeys && !self.hidden_in_tray {
+            let link = self.core_link.clone();
+            if let Some(link) = &link {
+                self.hotkeys_page.poll(link);
+            }
+            self.hotkeys_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.hotkeys.as_ref());
+        } else {
+            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
         }
 
         // The VRChat page: whether messages can arrive, and how the app works with VRChat.

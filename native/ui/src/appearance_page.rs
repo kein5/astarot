@@ -169,6 +169,12 @@ impl AppearancePage {
         self.asked = false;
     }
 
+    /// Whether a change of the page still waits for the core's answer: the app waits for it
+    /// before the core stops.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
+    }
     /// The Appearance page is no longer shown: a color that was typed and not saved yet is
     /// saved now, as when the keyboard leaves its field.
     pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {

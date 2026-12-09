@@ -4276,6 +4276,16 @@ cpui:
         # The Appearance page's rows the core keeps (native/ui/src/appearance_page.rs).
         appearance:
             color_invalid: "Enter a color as # and six hex digits, such as #a47af5."
+        # The Hotkeys page (native/ui/src/hotkeys_page.rs).
+        hotkeys:
+            # Where the session gives the app no global keys (a Wayland session, for now).
+            unsupported: "Hotkeys do not work in this session yet. The keys you set here are saved."
+            # The button of a row while it waits for keys.
+            recording_hint: "Press the keys to use. Esc cancels."
+            # A key the app cannot listen for, such as a media key.
+            key_unusable: "This key cannot be used as a hotkey. Choose another one."
+            # The button that removes the keys of an action.
+            clear: "Clear"
         # The status line under the settings.
         status:
             loaded_motion_reduced: "Settings loaded | Font: {{font}} | Reduce motion: on"
