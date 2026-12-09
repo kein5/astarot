@@ -1732,6 +1732,8 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     stage.key(Key::Enter);
     stage.frames_until("the core saves the words", |stage| stage.app.config().transcription().mic_word_filter == ["spam", "ham"]);
     stage.frames_until("the field empties", |stage| stage.node(Role::TextInput, filter).value().unwrap_or_default().is_empty());
+    // The buttons take a press again once the core has answered the change before.
+    stage.frames_until("the word's button can be pressed", |stage| !stage.node(Role::Button, "Remove spam").is_disabled());
     stage.click(Role::Button, "Remove spam");
     stage.frames_until("the core removes the word", |stage| stage.app.config().transcription().mic_word_filter == ["ham"]);
 
