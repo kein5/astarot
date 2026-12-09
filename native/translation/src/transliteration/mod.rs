@@ -350,4 +350,100 @@ mod tests {
     fn hiragana_comes_from_katakana_only() {
         assert_eq!(kata_to_hira("ァアンヴー漢a"), "ぁあんヴー漢a");
     }
+
+    // Properties of the readings, for any input where the tests above check examples. The
+    // readings are laid over the text part by part, so the parts must give the text and its
+    // whole reading back, in order.
+    mod properties {
+        use super::super::*;
+        use proptest::prelude::*;
+        use proptest::sample::select;
+
+        /// Words of kanji, kana and other characters. 々 is not kanji to the split.
+        fn words() -> impl Strategy<Value = String> {
+            "[東京何美取敢日本語々あいうえおしアイウエオーa！]{0,8}"
+        }
+
+        /// Readings in katakana, and now and then any text at all.
+        fn readings() -> impl Strategy<Value = String> {
+            prop_oneof![3 => "[ァ-ヶー]{0,16}", 1 => "\\PC{0,16}"]
+        }
+
+        fn morpheme() -> impl Strategy<Value = Morpheme> {
+            let parts = vec!["名詞", "助詞", "代名詞", "記号", "補助記号", "空白"];
+            (words(), readings(), select(parts)).prop_map(|(surface, reading, part)| Morpheme {
+                surface,
+                reading,
+                part_of_speech: part.into(),
+            })
+        }
+
+        /// The morphemes as given, for analyzing without a dictionary.
+        struct Given(Vec<Morpheme>);
+
+        impl Tokenizer for Given {
+            fn tokenize(&self, _text: &str) -> Result<Vec<Morpheme>, Unavailable> {
+                Ok(self.0.clone())
+            }
+        }
+
+        proptest! {
+            /// Hiragana is katakana moved down one character at a time: the length stays, only
+            /// ァ to ン change, and a second pass changes nothing.
+            #[test]
+            fn hiragana_changes_only_katakana_one_for_one(text in prop_oneof!["\\PC{0,40}", "[ぁ-ヿ]{0,20}"]) {
+                let hira = kata_to_hira(&text);
+                prop_assert_eq!(hira.chars().count(), text.chars().count());
+                for (before, after) in text.chars().zip(hira.chars()) {
+                    prop_assert_eq!(before != after, ('ァ'..='ン').contains(&before), "{}", before);
+                }
+                prop_assert_eq!(kata_to_hira(&hira), hira);
+            }
+
+            /// The parts of a word give back the word and, when it has any character, its whole
+            /// reading in order. Kanji and other characters take turns, and when the reading has
+            /// a kana for every part, no part is left without one.
+            #[test]
+            fn the_parts_give_back_the_word_and_its_reading(surface in words(), reading in readings()) {
+                let parts = split_kanji_okurigana(&surface, &reading, false);
+                prop_assert_eq!(parts.iter().map(|p| p.orig.as_str()).collect::<String>(), surface.clone());
+                if !surface.is_empty() {
+                    prop_assert_eq!(parts.iter().map(|p| p.kana.as_str()).collect::<String>(), reading.clone());
+                }
+                let kinds: Vec<bool> = parts.iter().map(|p| p.orig.chars().any(is_kanji)).collect();
+                for (part, kanji) in parts.iter().zip(&kinds) {
+                    prop_assert!(!part.orig.is_empty() && part.orig.chars().all(|c| is_kanji(c) == *kanji), "{parts:?}");
+                }
+                prop_assert!(kinds.windows(2).all(|pair| pair[0] != pair[1]), "{parts:?}");
+                if reading.chars().count() >= parts.len() {
+                    prop_assert!(parts.iter().all(|p| !p.kana.is_empty()), "{parts:?}");
+                }
+            }
+
+            /// Whatever the analyzer gives, the original parts the pipeline sends give back the
+            /// text in order, and each object has `orig` and only the readings asked for.
+            #[test]
+            fn the_readings_give_back_the_text(
+                morphemes in proptest::collection::vec(morpheme(), 0..8),
+                hiragana in any::<bool>(),
+                romaji in any::<bool>(),
+            ) {
+                let text: String = morphemes.iter().map(|m| m.surface.as_str()).collect();
+                let sent = convert(&Given(morphemes), &text, hiragana, romaji).unwrap();
+                if hiragana || romaji {
+                    let keys: Vec<&str> =
+                        [(true, "orig"), (hiragana, "hira"), (romaji, "hepburn")].iter().filter(|k| k.0).map(|k| k.1).collect();
+                    let mut orig = String::new();
+                    for object in &sent {
+                        let object = object.as_object().unwrap();
+                        prop_assert_eq!(object.keys().map(String::as_str).collect::<Vec<_>>(), keys.clone());
+                        orig.push_str(object["orig"].as_str().unwrap());
+                    }
+                    prop_assert_eq!(orig, text);
+                } else {
+                    prop_assert!(sent.is_empty());
+                }
+            }
+        }
+    }
 }
