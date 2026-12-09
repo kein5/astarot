@@ -531,7 +531,9 @@ impl SettingsApp {
             core_link: None,
             frame: {
                 let mut frame = SettingsFrame::new();
-                frame.set_absent_sections(&[sections::VOICE_ROUTE, sections::VIRTUAL_MIC]);
+                // Without the realtime controller there are no desktop captions either: the
+                // search leaves their rows out before the first frame too.
+                frame.set_absent_sections(&[sections::VOICE_ROUTE, sections::VIRTUAL_MIC, sections::VR_DESKTOP, sections::VR_DESKTOP_LOOK]);
                 frame
             },
             virtual_mic: {
@@ -728,7 +730,12 @@ impl SettingsApp {
         self.sync_realtime_fields(&snap);
         self.core_link = Some(Arc::clone(realtime.link()));
         self.realtime = Some(realtime);
-        self.frame.set_absent_sections(&[]);
+        // As each frame tells it: the desktop captions' rows only where this PC can show them.
+        if snap.caption_overlay_available {
+            self.frame.set_absent_sections(&[]);
+        } else {
+            self.frame.set_absent_sections(&[sections::VR_DESKTOP, sections::VR_DESKTOP_LOOK]);
+        }
         self
     }
 
