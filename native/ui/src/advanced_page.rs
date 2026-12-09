@@ -1,5 +1,7 @@
 //! The advanced page of the settings: the message logs and where they go, where the settings
-//! are kept, the GPU report, where OSC is sent, and the block length of the voice changer.
+//! are kept, the GPU report, where OSC is sent, and the block length of the voice changer. The
+//! WebSocket server and the OBS Browser Source stand between the last two
+//! ([`stream_servers`](crate::stream_servers)).
 //!
 //! The rules are the shipping app's (`AdvancedSettings.tsx`, `logDestination.ts`,
 //! `fieldChecks.ts`, `rvcBlockChoices.ts`):
@@ -37,6 +39,7 @@ use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::gpu_report::GpuReport;
 use crate::setting_rows::{SwitchRow, TextRow, TextSpec, Texts, Writes, land, said_under, switch_row, text_field, text_row};
 use crate::settings_frame::{PageUi, sections};
+use crate::stream_servers::StreamServers;
 
 /// The rows of the page, by their ids among the settings the search finds.
 pub mod rows {
@@ -126,6 +129,8 @@ pub struct AdvancedPage {
     /// The row whose folder the file manager was opened with.
     opened: Option<&'static str>,
     gpu: GpuReport,
+    /// The WebSocket server and the OBS Browser Source.
+    servers: StreamServers,
     was_ready: bool,
 }
 
@@ -138,6 +143,12 @@ impl AdvancedPage {
     #[doc(hidden)]
     pub fn writes_mut(&mut self) -> &mut Writes {
         &mut self.writes
+    }
+
+    /// The WebSocket server and the OBS Browser Source, for a test.
+    #[doc(hidden)]
+    pub fn servers_mut(&mut self) -> &mut StreamServers {
+        &mut self.servers
     }
 
     /// The GPU report, for a test that gives it a state.
@@ -160,6 +171,7 @@ impl AdvancedPage {
             *self = Self { was_ready: ready, gpu: std::mem::take(&mut self.gpu), ..Self::default() };
         }
         let wait = self.gpu.poll(link, now);
+        self.servers.poll(link, dialogs);
         if !ready {
             return None;
         }
@@ -192,10 +204,11 @@ impl AdvancedPage {
     /// The page is no longer shown: a text that was typed and not saved yet is saved now, as
     /// when the keyboard leaves its field. Its host calls this for every frame that draws
     /// another page; it sends at most once for each field that was left.
-    pub fn left(&mut self, link: Option<&CoreLink>) {
+    pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
         for (id, typed) in self.texts.take_left() {
             self.commit(id, typed, link);
         }
+        self.servers.left(config, link);
         self.opened = None;
     }
 
@@ -352,9 +365,10 @@ impl AdvancedPage {
         }
     }
 
-    /// Draws the rest of the page: the GPU report, where OSC is sent, and the voice changer's
-    /// block length.
-    pub fn show_rest(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, urls: &dyn UrlOpener) {
+    /// Draws the rest of the page: the GPU report, where OSC is sent, the WebSocket server, the
+    /// OBS Browser Source, and the voice changer's block length.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_rest(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, urls: &dyn UrlOpener, dialogs: &dyn DialogService) {
         let ready = link.is_some_and(CoreLink::is_ready);
         page.section(ui, sections::ADVANCED_GPU_CHECK, |ui, page| {
             setting_group(ui, theme, &tr!(text::SECTION_LABEL_GPU_CHECK).to_string(), |ui| {
@@ -409,6 +423,8 @@ impl AdvancedPage {
                 );
             });
         });
+
+        self.servers.show(ui, theme, page, config, link, dialogs);
 
         let saved_block = rvc_block_choice(config.read(keys::RVC_BLOCK_MS));
         let mut block_chosen = None;

@@ -85,10 +85,10 @@ impl App for Host {
                     self.vrchat.left(config, Some(&link));
                     self.advanced.poll(&link, self.dialogs.as_ref(), Instant::now());
                     self.advanced.show_head(ui, &theme, page, config, Some(&link), self.dialogs.as_ref());
-                    self.advanced.show_rest(ui, &theme, page, config, Some(&link), &self.urls);
+                    self.advanced.show_rest(ui, &theme, page, config, Some(&link), &self.urls, self.dialogs.as_ref());
                 }
                 PageId::Updater => {
-                    self.advanced.left(Some(&link));
+                    self.advanced.left(config, Some(&link));
                     self.vrchat.left(config, Some(&link));
                     self.updater_page.show(ui, &theme, page, config, Some(&link), &self.updater, &self.urls);
                 }
@@ -100,7 +100,7 @@ impl App for Host {
                 }
                 _ => {
                     // As the settings window does for a page that is no longer shown.
-                    self.advanced.left(Some(&link));
+                    self.advanced.left(config, Some(&link));
                     self.vrchat.left(config, Some(&link));
                     page.pending(ui);
                 }
@@ -699,5 +699,102 @@ fn the_block_length_is_chosen_from_its_list_and_the_gpu_check_starts_on_a_press(
     let view = stage.app.advanced.gpu_mut().view().clone();
     assert!(view.outcome.is_some(), "{view:?}");
     assert!(stage.find(Role::Button, "Stop").is_none(), "Stop is shown only while a check runs");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+#[test]
+fn the_websocket_server_and_the_obs_page_are_set_up_without_being_started() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::AdvancedSettings);
+    let free = |stage: &mut Stage<Host>, label: &str| {
+        let label = label.to_owned();
+        stage.frames_until("the field takes typing", |stage| !stage.node(Role::TextInput, &label).is_disabled());
+    };
+    // Types a text into a field in place of what it holds, and presses Enter.
+    let enter = |stage: &mut Stage<Host>, label: &str, typed: &str| {
+        free(stage, label);
+        stage.click(Role::TextInput, label);
+        clear_field(stage, label);
+        stage.type_text(typed);
+        stage.key(Key::Enter);
+    };
+
+    // The host: 0.0.0.0 would listen on every interface, and is not sent.
+    let host = "WebSocket host (IPv4)";
+    enter(&mut stage, host, "0.0.0.0");
+    assert!(stage.says("0.0.0.0 cannot be used."));
+    assert_eq!(stage.app.config().read(keys::WEBSOCKET_HOST), "127.0.0.1");
+    stage.key(Key::Escape);
+    assert_eq!(stage.node(Role::TextInput, host).value(), Some("127.0.0.1"));
+
+    // The port is saved as a number. No server runs, so nothing is bound.
+    enter(&mut stage, "WebSocket port", "2299");
+    stage.frames_until("the core saves the port", |stage| stage.app.config().read(keys::WEBSOCKET_PORT) == 2299);
+
+    // The URL is shown with dots in place of the key; the button copies it with the key.
+    let token: String = stage.app.config().read(keys::WEBSOCKET_AUTH_TOKEN);
+    assert!(!token.is_empty());
+    stage.frames(3);
+    assert!(stage.says("ws://127.0.0.1:2299/?token=••••••••"));
+    assert!(!stage.says(&token), "the key is not on the screen");
+    stage.click(Role::Button, "Copy the WebSocket URL");
+    let copied = stage.clipboard.clone().expect("copied");
+    assert!(copied.starts_with("ws://127.0.0.1:2299/?token=") && !copied.contains('•'), "{copied}");
+    assert_eq!(copied, format!("ws://127.0.0.1:2299/?token={}", astarot_ui::gpu_report::encode_component(&token)));
+    assert!(stage.says("Copied"));
+
+    // A new key is made only after the question; Cancel leaves the key as it is.
+    stage.click(Role::Button, "Make a new connection key");
+    assert!(stage.says("Make a new connection key?"));
+    assert_eq!(stage.focused(), Some((Role::Button, "Cancel".to_owned())), "Enter would make nothing");
+    stage.click(Role::Button, "Cancel");
+    stage.frames(5);
+    assert_eq!(stage.app.config().read(keys::WEBSOCKET_AUTH_TOKEN), token);
+    stage.click(Role::Button, "Make a new connection key");
+    stage.click(Role::Button, "Make a new key");
+    stage.frames_until("the core makes a new key", |stage| stage.app.config().read(keys::WEBSOCKET_AUTH_TOKEN) != token);
+    stage.frames_until("the page says so", |stage| stage.says("A new connection key was made."));
+    assert!(!stage.says("Copied"), "the URL that was copied no longer works");
+    let new_token: String = stage.app.config().read(keys::WEBSOCKET_AUTH_TOKEN);
+    stage.click(Role::Button, "Copy the OBS URL");
+    assert_eq!(stage.clipboard.as_deref(), Some(format!("http://127.0.0.1:2232/obs?token={}", astarot_ui::gpu_report::encode_component(&new_token)).as_str()));
+
+    // The certificate without its key is not sent when the keyboard leaves the two fields.
+    let (cert, key) = ("Certificate file", "Private key file");
+    free(&mut stage, cert);
+    stage.click(Role::TextInput, cert);
+    stage.type_text("C:\\nowhere\\cert.pem");
+    stage.click(Role::TextInput, key);
+    stage.frames(3);
+    assert!(!stage.says("Enter both the certificate and the private key"), "moving between the two fields saves nothing yet");
+    stage.click(Role::TextInput, "WebSocket port");
+    assert!(stage.says("Enter both the certificate and the private key"));
+    assert_eq!(stage.app.config().read(keys::WEBSOCKET_TLS_CERT_FILE), "");
+    // Both are sent together; files that are not there are refused by the core, in words.
+    stage.click(Role::TextInput, key);
+    stage.type_text("C:\\nowhere\\key.pem");
+    stage.key(Key::Enter);
+    stage.frames_until("the core refuses the pair", |stage| stage.says("This certificate and key cannot be used."));
+    assert_eq!(stage.app.config().read(keys::WEBSOCKET_TLS_CERT_FILE), "");
+    assert_eq!(stage.app.config().read(keys::WEBSOCKET_TLS_KEY_FILE), "");
+    stage.frames_until("the fields show what is saved", |stage| stage.node(Role::TextInput, cert).value().unwrap_or_default().is_empty());
+
+    // A number of the OBS page has its range; a color is # and six hexadecimal digits.
+    let max = "Max messages";
+    enter(&mut stage, max, "99");
+    assert!(stage.says("Enter a whole number from 1 to 50."));
+    assert_eq!(stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES), 14);
+    enter(&mut stage, max, "20");
+    stage.frames_until("the core saves the number", |stage| stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES) == 20);
+    let color = "Font color (#RRGGBB)";
+    enter(&mut stage, color, "red");
+    assert!(stage.says("Enter the font color as # and six characters"));
+    enter(&mut stage, color, "#12ab34");
+    stage.frames_until("the core saves the color", |stage| stage.app.config().read(keys::OBS_BROWSER_SOURCE_FONT_COLOR) == "#12AB34");
+
+    // Nothing here started a server.
+    assert!(!stage.app.config().read(keys::WEBSOCKET_SERVER));
+    assert!(!stage.app.config().read(keys::OBS_BROWSER_SOURCE));
     assert!(run.link.shutdown(TIMEOUT));
 }

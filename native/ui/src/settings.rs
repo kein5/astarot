@@ -2907,7 +2907,7 @@ impl SettingsApp {
         } else {
             // Another page is shown: what was typed into a field is saved, as when the keyboard
             // leaves it.
-            self.advanced.left(self.core_link.as_deref());
+            self.advanced.left(&self.config, self.core_link.as_deref());
         }
 
         // Usage data, on the advanced page: the switch, and what gets sent.
@@ -2934,7 +2934,7 @@ impl SettingsApp {
         // The GPU report, where OSC is sent, and the voice changer's block length.
         if page.id() == PageId::AdvancedSettings {
             let link = self.core_link.clone();
-            self.advanced.show_rest(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref());
+            self.advanced.show_rest(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), self.platform.dialogs.as_ref());
         }
 
         // The models offered for download, on the advanced page. The list only reads the catalog

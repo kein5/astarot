@@ -37,6 +37,10 @@ pub mod sections {
     pub const ADVANCED_GPU_CHECK: &str = "advanced_gpu_check";
     /// Where OSC is sent, and OSCQuery.
     pub const ADVANCED_OSC: &str = "advanced_osc";
+    /// The WebSocket server: whether it runs, where it listens, its certificate and its key.
+    pub const ADVANCED_WEBSOCKET: &str = "advanced_websocket";
+    /// The OBS Browser Source: whether it is served, and how it shows the messages.
+    pub const ADVANCED_OBS: &str = "advanced_obs";
     /// The block length of the voice changer.
     pub const ADVANCED_RVC: &str = "advanced_rvc";
     /// The models offered for download, each with its review and consent.
@@ -507,6 +511,122 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(config_page::advanced_settings::osc_query::DESC),
         &[],
     ),
+    entry("advanced.enable_websocket", PageId::AdvancedSettings, sections::ADVANCED_WEBSOCKET, config_page::advanced_settings::enable_websocket::LABEL, None, &[]),
+    entry(
+        "advanced.websocket_host",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_WEBSOCKET,
+        config_page::advanced_settings::websocket_host::LABEL,
+        Some(config_page::advanced_settings::websocket_host::DESC),
+        &[],
+    ),
+    entry("advanced.websocket_port", PageId::AdvancedSettings, sections::ADVANCED_WEBSOCKET, config_page::advanced_settings::websocket_port::LABEL, None, &[]),
+    entry(
+        "advanced.websocket_tls_cert_file",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_WEBSOCKET,
+        config_page::advanced_settings::websocket_tls_cert_file::LABEL,
+        Some(config_page::advanced_settings::websocket_tls_cert_file::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.websocket_tls_key_file",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_WEBSOCKET,
+        config_page::advanced_settings::websocket_tls_key_file::LABEL,
+        Some(config_page::advanced_settings::websocket_tls_key_file::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.websocket_url",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_WEBSOCKET,
+        config_page::advanced_settings::websocket_url::LABEL,
+        None,
+        &[config_page::advanced_settings::websocket_url::COPY],
+    ),
+    entry(
+        "advanced.websocket_token",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_WEBSOCKET,
+        config_page::advanced_settings::websocket_token::LABEL,
+        Some(config_page::advanced_settings::websocket_token::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.websocket_speaker_names",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_WEBSOCKET,
+        config_page::advanced_settings::websocket_speaker_names::LABEL,
+        Some(config_page::advanced_settings::websocket_speaker_names::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.enable_obs_browser_source",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::enable_obs_browser_source::LABEL,
+        Some(config_page::advanced_settings::enable_obs_browser_source::DESC),
+        &[config_page::advanced_settings::obs_browser_source::SECTION_LABEL],
+    ),
+    entry(
+        "advanced.obs_browser_source_url",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_url::LABEL,
+        None,
+        &[config_page::advanced_settings::obs_browser_source_url::COPY],
+    ),
+    entry("advanced.obs_browser_source_port", PageId::AdvancedSettings, sections::ADVANCED_OBS, config_page::advanced_settings::obs_browser_source_port::LABEL, None, &[]),
+    entry(
+        "advanced.obs_browser_source_max_messages",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_max_messages::LABEL,
+        Some(config_page::advanced_settings::obs_browser_source_max_messages::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.obs_browser_source_display_duration",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_display_duration::LABEL,
+        Some(config_page::advanced_settings::obs_browser_source_display_duration::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.obs_browser_source_fadeout_duration",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_fadeout_duration::LABEL,
+        Some(config_page::advanced_settings::obs_browser_source_fadeout_duration::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.obs_browser_source_font_size",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_font_size::LABEL,
+        Some(config_page::advanced_settings::obs_browser_source_font_size::DESC),
+        &[],
+    ),
+    entry("advanced.obs_browser_source_font_color", PageId::AdvancedSettings, sections::ADVANCED_OBS, config_page::advanced_settings::obs_browser_source_font_color::LABEL, None, &[]),
+    entry(
+        "advanced.obs_browser_source_font_outline_thickness",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_font_outline_thickness::LABEL,
+        Some(config_page::advanced_settings::obs_browser_source_font_outline_thickness::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.obs_browser_source_font_outline_color",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_font_outline_color::LABEL,
+        None,
+        &[],
+    ),
     entry(
         "advanced.rvc_block_ms",
         PageId::AdvancedSettings,
@@ -690,7 +810,7 @@ mod tests {
     #[test]
     fn a_setting_is_found_by_its_texts_in_the_language_shown() {
         let _language = astarot_i18n::testing::use_language("ja");
-        assert_eq!(found("フォント", "ja"), ["display.font"]);
+        assert_eq!(found("フォント", "ja"), ["display.font", "advanced.obs_browser_source_font_size", "advanced.obs_browser_source_font_color"]);
         // By its description, and by the words of its choices.
         assert_eq!(found("文字と余白", "ja"), ["display.scaling"]);
         assert_eq!(found("Chatbox 送信", "ja"), ["voice_route.outputs"]);

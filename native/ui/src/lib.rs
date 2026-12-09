@@ -28,6 +28,7 @@ pub mod runtime_setup;
 pub mod setting_rows;
 pub mod settings;
 pub mod settings_frame;
+pub mod stream_servers;
 pub mod tab_stops;
 pub mod telemetry;
 pub mod updater_page;

@@ -74,7 +74,7 @@ impl App for Host {
                 PageId::AboutVrct => self.about.show(ui, &theme, page, self.updater.current_version(), &self.urls),
                 PageId::AdvancedSettings => {
                     self.advanced.show_head(ui, &theme, page, &config, None, &self.dialogs);
-                    self.advanced.show_rest(ui, &theme, page, &config, None, &self.urls);
+                    self.advanced.show_rest(ui, &theme, page, &config, None, &self.urls, &self.dialogs);
                 }
                 _ => page.pending(ui),
             });
@@ -812,4 +812,43 @@ fn a_finished_gpu_check_shows_its_report_and_sends_nothing_by_itself() {
     stage.frames(3);
     assert!(stage.says("Trying speech recognition…"));
     assert!(stage.find(Role::Button, "Stop").is_some());
+}
+#[test]
+fn the_websocket_and_obs_rows_show_what_is_saved_and_hide_the_connection_key() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::AdvancedSettings);
+    assert_eq!(stage.node(Role::Switch, "Enable WebSocket server").toggled(), Some(Toggled::False));
+    assert_eq!(stage.node(Role::TextInput, "WebSocket host (IPv4)").value(), Some("127.0.0.1"));
+    assert_eq!(stage.node(Role::TextInput, "WebSocket port").value(), Some("2231"));
+    assert_eq!(stage.node(Role::TextInput, "Certificate file").value().unwrap_or_default(), "");
+    assert_eq!(stage.node(Role::Switch, "Enable OBS Browser Source").toggled(), Some(Toggled::False));
+    for (name, value) in [("OBS port", "2232"), ("Max messages", "14"), ("Display duration (sec)", "60"), ("Fade-out duration (sec)", "12"), ("Font size (px)", "40"), ("Font color (#RRGGBB)", "#FFFFFF"), ("Outline thickness (px)", "3"), ("Outline color (#RRGGBB)", "#000000")] {
+        let field = stage.node(Role::TextInput, name);
+        assert_eq!(field.value(), Some(value), "{name}");
+        assert!(field.is_disabled(), "{name}: nothing is typed without a core");
+    }
+    for name in ["Make a new connection key", "Choose file for \"Certificate file\"", "Choose file for \"Private key file\""] {
+        assert!(stage.node(Role::Button, name).is_disabled(), "{name}");
+    }
+
+    // The URLs carry the connection key; the screen shows dots in its place.
+    assert!(stage.says("ws://127.0.0.1:2231/?token=••••••••"));
+    assert!(stage.says("http://127.0.0.1:2232/obs?token=••••••••"));
+    assert!(!stage.says("test-token"));
+    assert!(!stage.says("The OBS URL now includes a key."), "said only while the page is served");
+    stage.click(Role::Button, "Copy the OBS URL");
+    assert_eq!(stage.clipboard.as_deref(), Some("http://127.0.0.1:2232/obs?token=test-token"));
+    assert!(stage.says("Copied"));
+
+    // While the OBS page is served the WebSocket server cannot be turned off, and its row says so.
+    assert!(!stage.says("Disable OBS Browser Source to change this"));
+    stage.app.config.write(keys::OBS_BROWSER_SOURCE, true).expect("saved");
+    stage.app.config.write(keys::WEBSOCKET_SERVER, true).expect("saved");
+    stage.app.config.write(keys::WEBSOCKET_HOST, "192.168.1.20".to_string()).expect("saved");
+    stage.frames(3);
+    assert!(stage.says("Disable OBS Browser Source to change this"));
+    assert!(stage.says("The OBS URL now includes a key."));
+    // Beyond this PC the URLs are the encrypted ones.
+    assert!(stage.says("wss://192.168.1.20:2231/?token=••••••••"));
+    assert!(stage.says("https://192.168.1.20:2232/obs?token=••••••••"));
 }
