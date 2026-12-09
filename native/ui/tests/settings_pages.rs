@@ -19,6 +19,7 @@ use astarot_ui::about_page::AboutPage;
 use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::device_page::{DevicePage, Source};
+use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::gpu_report::{CheckView, Phase};
 use astarot_ui::captions_page::{CaptionsPage, SteamVr};
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
@@ -53,6 +54,7 @@ struct Host {
     advanced: AdvancedPage,
     device: DevicePage,
     appearance: AppearancePage,
+    hotkeys: HotkeysPage,
     /// Whether a row asked for a restart.
     restart: bool,
     dialogs: QueuedDialogs,
@@ -95,6 +97,8 @@ impl App for Host {
                         self.opened.push(open);
                     }
                 }
+                // A session with no global keys, as a Wayland session is for now.
+                PageId::Hotkeys => self.hotkeys.show(ui, &theme, page, &config, None, &astarot_platform::NoopHotkeys),
                 _ => page.pending(ui),
             });
         });
@@ -164,7 +168,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -1074,4 +1078,33 @@ fn the_captions_page_shows_the_font_of_the_captions_and_the_languages_no_font_ca
     assert_eq!(stage.node(Role::ComboBox, "Caption font").value(), Some("Noto Sans CJK JP"));
     assert!(stage.says("No installed font can show Korean, Thai."));
     assert_eq!(SETTINGS.iter().find(|entry| entry.id == "vr.overlay_font_family").map(|entry| entry.page), Some(PageId::Vr));
+}
+#[test]
+fn the_hotkeys_page_says_the_saved_keys_and_where_they_do_not_work() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Hotkeys);
+    let mut saved = stage.app.config.hotkeys().hotkeys;
+    saved["toggle_voice_mute"] = serde_json::json!(["Ctrl", "Shift", "M"]);
+    stage.app.config.write(keys::HOTKEYS, saved).expect("hotkeys");
+    stage.frames(3);
+    assert!(stage.says("Hotkeys are paused while this page is open."));
+    assert!(stage.says("Hotkeys do not work in this session yet. The keys you set here are saved."));
+    // The two keys that stop and mute, each with its keys or "Not set", and a Clear button.
+    let stop = stage.node(Role::Button, "Stop speech: Not set");
+    assert!(stop.is_disabled(), "no core: nothing can be changed");
+    assert!(stage.find(Role::Button, "Mute or unmute ASTAROT's audio output: Ctrl + Shift + M").is_some());
+    assert!(stage.find(Role::Button, "Clear shortcut: Stop speech").is_some_and(|clear| clear.is_disabled()));
+    // The keys of the window and the switches are behind "More settings".
+    assert!(stage.find(Role::Button, "Toggle Translation: Not set").is_none());
+    stage.click(Role::Button, "More settings");
+    for name in [
+        "Toggle ASTAROT visibility: Not set",
+        "Toggle Translation: Not set",
+        "Toggle Mic input: Not set",
+        "Toggle Listening: Not set",
+        "Toggle Text to speech (TTS): Not set",
+        "Toggle Voice changer (RVC): Not set",
+    ] {
+        assert!(stage.find(Role::Button, name).is_some(), "{name}: {:?}", stage.labels(Role::Button));
+    }
 }

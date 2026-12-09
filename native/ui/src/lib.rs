@@ -17,6 +17,7 @@ pub mod feature_switches;
 pub mod fetch_flow;
 pub mod gpu_report;
 pub mod hotkey_state;
+pub mod hotkeys_page;
 pub mod io_flow;
 pub mod language_settings;
 pub mod message_box;

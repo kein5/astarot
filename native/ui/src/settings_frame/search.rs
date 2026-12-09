@@ -85,6 +85,10 @@ pub mod sections {
     pub const APPEARANCE_MORE: &str = "appearance_more";
     /// The font of the headset's captions.
     pub const VR_FONT: &str = "vr_font";
+    /// The keys that stop and mute the app's voice, with the note that the hotkeys are paused.
+    pub const HOTKEYS_STOP: &str = "hotkeys_stop";
+    /// The keys of the window and of the feature switches.
+    pub const HOTKEYS_TOGGLES: &str = "hotkeys_toggles";
 }
 
 /// One setting the search finds.
@@ -501,6 +505,35 @@ pub const SETTINGS: &[SettingEntry] = &[
     SettingEntry {
         advanced: true,
         ..entry("device.voice_mute", PageId::Device, sections::DEVICE_ROUTE, voice_ui::MUTE_ROW, None, &[voice::MUTE, voice::RESUME])
+    },
+    entry(
+        "hotkeys.stop_voice",
+        PageId::Hotkeys,
+        sections::HOTKEYS_STOP,
+        config_page::hotkeys::stop_voice::LABEL,
+        None,
+        &[config_page::hotkeys::SECTION_LABEL_STOP],
+    ),
+    entry(
+        "hotkeys.toggle_voice_mute",
+        PageId::Hotkeys,
+        sections::HOTKEYS_STOP,
+        config_page::hotkeys::toggle_voice_mute::LABEL,
+        None,
+        &[config_page::hotkeys::SECTION_LABEL_STOP],
+    ),
+    // The switches' keys are found by the part they stand in: their names carry the names of
+    // the features, which the features' own pages are found by.
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "hotkeys.toggle_vrct_visibility",
+            PageId::Hotkeys,
+            sections::HOTKEYS_TOGGLES,
+            config_page::hotkeys::toggle_vrct_visibility::LABEL,
+            None,
+            &[config_page::hotkeys::SECTION_LABEL_TOGGLES],
+        )
     },
     entry("appearance.ui_language", PageId::Appearance, sections::APPEARANCE_LOOK, config_page::appearance::ui_language::LABEL, None, &[]),
     entry(

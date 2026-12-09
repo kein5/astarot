@@ -49,6 +49,7 @@ use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
 use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
+use crate::hotkeys_page::HotkeysPage;
 use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
@@ -270,6 +271,8 @@ pub struct SettingsApp {
     advanced: AdvancedPage,
     /// The Device page: the microphone, the speaker, their sensitivity and the voice's route.
     device: DevicePage,
+    /// The Hotkeys page: it pauses the hotkeys while it is shown.
+    hotkeys_page: HotkeysPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -519,6 +522,7 @@ impl SettingsApp {
             about: AboutPage::new(),
             advanced: AdvancedPage::new(),
             device: DevicePage::new(),
+            hotkeys_page: HotkeysPage::new(),
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme: Value::Null,
@@ -1850,6 +1854,8 @@ impl App for SettingsApp {
         }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
         self.save_llm_instructions_on_leaving();
+        // The hotkeys paused for their page work again, also while the window is hidden.
+        self.hotkeys_page.left(&self.config, self.platform.hotkeys.as_ref());
         if self.close_hides_to_tray() {
             if self.platform.chrome.hide_window() {
                 return false;
@@ -1942,16 +1948,8 @@ pub enum CommandEffect {
 impl SettingsApp {
     /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
     /// bound: a key bound for nothing would be taken from every other program for no effect.
-    pub const SERVED_HOTKEYS: [&'static str; 8] = [
-        "toggle_vrct_visibility",
-        "toggle_translation",
-        "toggle_tts",
-        "stop_voice",
-        "toggle_voice_mute",
-        "toggle_transcription_send",
-        "toggle_transcription_receive",
-        "toggle_rvc",
-    ];
+    pub const SERVED_HOTKEYS: [&'static str; 8] = crate::hotkeys_page::SERVED;
+
 
     /// Carries out the hotkey action `action`, as pressing the control on the screen does.
     fn press_hotkey(&mut self, action: &str) -> CommandEffect {
@@ -2887,6 +2885,18 @@ impl SettingsApp {
             // Another page is shown: a threshold that was typed is saved, and a volume check
             // that runs is stopped.
             self.device.left(&self.config, self.core_link.as_deref());
+        }
+
+        // The Hotkeys page: the hotkeys are paused while it is shown, and bound again as saved
+        // when another page is shown.
+        if page.id() == PageId::Hotkeys {
+            let link = self.core_link.clone();
+            if let Some(link) = &link {
+                self.hotkeys_page.poll(link);
+            }
+            self.hotkeys_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.hotkeys.as_ref());
+        } else {
+            self.hotkeys_page.left(&self.config, self.platform.hotkeys.as_ref());
         }
 
         // The VRChat page: whether messages can arrive, and how the app works with VRChat.

@@ -10,10 +10,7 @@
 
 use std::sync::Arc;
 
-use astarot_platform::{
-    Chord, HotkeyBinding, HotkeyError, HotkeyHandler, HotkeyId, HotkeyService, NoopHotkeys,
-};
-use serde_json::Value;
+use astarot_platform::{HotkeyHandler, HotkeyService, NoopHotkeys};
 
 /// Starts the hotkey backend of this OS. `handler` is called on the backend's own thread with
 /// the id of each hotkey pressed. Where there is no backend, or it could not start, the service
@@ -42,33 +39,9 @@ pub fn install_hotkeys(handler: HotkeyHandler) -> Arc<dyn HotkeyService> {
     }
 }
 
-/// Binds the saved keys of the actions in `served`, after dropping every key bound before.
-/// `saved` is the `HOTKEYS` setting. Answers the actions whose key could not be bound, with why:
-/// the caller tells the user or the log, and the other keys stay bound.
-pub fn bind_saved_hotkeys(service: &dyn HotkeyService, saved: &Value, served: &[&str]) -> Vec<(String, HotkeyError)> {
-    service.unregister_all();
-    let mut failed = Vec::new();
-    for action in served {
-        // `null`, or an action this version of the settings does not have: no key.
-        let Some(names) = saved.get(action).and_then(Value::as_array) else { continue };
-        // Every part has to be a key name. Leaving out one that is not would bind what is left
-        // (`["Ctrl", "T", 7]` as Ctrl+T): a key taken from other programs that nobody chose.
-        let Some(names) = names.iter().map(Value::as_str).collect::<Option<Vec<&str>>>() else {
-            failed.push(((*action).to_owned(), HotkeyError::InvalidAccelerator("not key names".to_owned())));
-            continue;
-        };
-        // Read as key names first, so that the forms older settings stored (a space for Space,
-        // what Shift typed for a symbol) become the chord they meant; joining them with `+`
-        // would not read back.
-        let bound = Chord::from_keys(&names).and_then(|chord| {
-            service.register(HotkeyBinding { id: HotkeyId((*action).to_owned()), accelerator: chord.accelerator() })
-        });
-        if let Err(error) = bound {
-            failed.push(((*action).to_owned(), error));
-        }
-    }
-    failed
-}
+/// Binds the saved keys of the actions in `served`, after dropping every key bound before. The
+/// Hotkeys page binds them again with it when it is left.
+pub use astarot_ui::hotkeys_page::bind_saved_hotkeys;
 
 #[cfg(windows)]
 pub mod win32 {
@@ -330,6 +303,7 @@ pub mod win32 {
 mod tests {
     use std::sync::Mutex;
 
+    use astarot_platform::{HotkeyBinding, HotkeyError, HotkeyId};
     use serde_json::json;
 
     use super::*;

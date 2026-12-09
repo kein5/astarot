@@ -4245,6 +4245,16 @@ cpui:
         # デザインのページのうち、中核が持つ行（native/ui/src/appearance_page.rs）。
         appearance:
             color_invalid: "色は # と16進数6桁で入力してください（例: #a47af5）。"
+        # ホットキーのページ（native/ui/src/hotkeys_page.rs）。
+        hotkeys:
+            # アプリがキーを受け取れないセッション（いまは Wayland のセッション）。
+            unsupported: "このセッションでは、まだホットキーが使えません。ここで決めたキーは保存されます。"
+            # キーを待っている間のボタン。
+            recording_hint: "使うキーを押してください。Esc で取りやめます。"
+            # メディアキーなど、アプリが受け取れないキー。
+            key_unusable: "このキーはホットキーに使えません。ほかのキーを選んでください。"
+            # 操作のキーを外すボタン。
+            clear: "解除"
         # 設定の下の、状態の行。
         status:
             loaded_motion_reduced: "設定を読み込みました | フォント: {{font}} | 視差効果を減らす: 有効"
