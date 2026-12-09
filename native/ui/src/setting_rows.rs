@@ -39,6 +39,9 @@ pub struct Writes {
     pending: Vec<(&'static str, RequestSlot)>,
     /// What the core refused of a row's last change, in words.
     refusals: HashMap<&'static str, String>,
+    /// The rows whose change was answered and whose page has not looked yet
+    /// ([`Self::take_ended`]).
+    ended: Vec<&'static str>,
 }
 
 impl Writes {
@@ -50,11 +53,14 @@ impl Writes {
     /// (the link was replaced under it) is free again. Answers whether a row's wait ended.
     pub fn poll(&mut self, link: &CoreLink) -> bool {
         let before = self.pending.len();
-        let refusals = &mut self.refusals;
+        let (refusals, ended) = (&mut self.refusals, &mut self.ended);
         self.pending.retain_mut(|(id, slot)| match slot.poll(link) {
             Some(reply) => {
                 if let Err(error) = &reply.outcome {
                     refusals.insert(*id, refusal_words(error, &reply.endpoint));
+                }
+                if !ended.contains(id) {
+                    ended.push(*id);
                 }
                 false
             }
@@ -74,6 +80,16 @@ impl Writes {
         slot.send(link, endpoint, data);
         self.pending.push((id, slot));
         true
+    }
+
+    /// Whether the core has answered a change of the row since this was last asked, saved or
+    /// refused: once for each answer. For a row whose value is not in the settings and is read
+    /// again after a change. It tells of an answer however short the wait was, also one that
+    /// came and was taken between two frames.
+    pub fn take_ended(&mut self, id: &str) -> bool {
+        let before = self.ended.len();
+        self.ended.retain(|row| *row != id);
+        self.ended.len() != before
     }
 
     /// Whether the row's change still waits for the core's answer.
@@ -147,12 +163,50 @@ pub fn land(ui: &mut Ui<'_>, page: &mut PageUi<'_>, id: &str, control: &Response
 /// Under a row's control: why it cannot be changed now, and what the core refused of its last
 /// change.
 pub fn said_under(ui: &mut Ui<'_>, theme: &SegalTheme, blocked: Option<&str>, refusal: Option<&str>) {
-    if let Some(why) = blocked {
+    // A reason without words still blocks the row; nothing is said for it.
+    if let Some(why) = blocked.filter(|why| !why.is_empty()) {
         status_readout(ui, theme, ReadoutTone::Warning, why);
     }
     if let Some(refusal) = refusal {
         status_readout(ui, theme, ReadoutTone::Failed, refusal);
     }
+}
+
+/// A row with one button that asks the core to do something once, such as putting a thing back
+/// where it was.
+pub struct ButtonRow<'a> {
+    /// The row's id among the settings the search finds.
+    pub id: &'static str,
+    pub label: Key,
+    pub description: Option<Key>,
+    /// What the button says.
+    pub button: Key,
+    /// Why it cannot be pressed now, in words.
+    pub blocked: Option<&'a str>,
+}
+
+/// Draws a row with a button. Answers whether it was pressed: its host sends what it does, with
+/// [`Writes::send`] under the row's id, so that the row waits for the answer and says a refusal.
+pub fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &Writes, ready: bool, row: ButtonRow<'_>) -> bool {
+    let label = row.label.to_string();
+    let description = row.description.map(|key| key.to_string());
+    let disabled = !ready || writes.is_pending(row.id) || row.blocked.is_some();
+    let mut pressed = false;
+    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+        let mut focused = false;
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            // The button's own words say what it does; its name adds what it does it to.
+            let words = row.button.to_string();
+            let said = [label.as_str(), words.as_str()].join(": ");
+            let response = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).response();
+            land(ui, page, row.id, &response, disabled);
+            pressed = response.clicked() && !disabled;
+            focused = response.focused();
+            said_under(ui, theme, row.blocked, writes.refusal(row.id));
+        });
+        focused
+    });
+    pressed
 }
 
 /// A row that leads to another page of the settings: what is set there, and the button that

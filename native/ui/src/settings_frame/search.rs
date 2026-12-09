@@ -39,6 +39,14 @@ pub mod sections {
     pub const VRCHAT_MORE: &str = "vrchat_more";
     /// The formats of the messages sent to VRChat, each with its preview.
     pub const VRCHAT_FORMATS: &str = "vrchat_formats";
+    /// The caption overlays of the VR headset.
+    pub const VR_CAPTIONS: &str = "vr_captions";
+    /// Whether SteamVR starts the app.
+    pub const VR_STEAMVR: &str = "vr_steamvr";
+    /// The VR UI and its launcher.
+    pub const VR_PANEL: &str = "vr_panel";
+    /// What the captions show, and voice typing.
+    pub const VR_COMMON: &str = "vr_common";
 }
 
 /// One setting the search finds.
@@ -242,6 +250,66 @@ pub const SETTINGS: &[SettingEntry] = &[
             config_page::others::received_message_format::LABEL,
             Some(config_page::others::received_message_format::DESC),
             FORMAT_TEXTS,
+        )
+    },
+    // What is used in the headset is kept behind "More settings" while the app is used on the
+    // desktop alone, so a result opens that fold; in VR the same rows are at the head of the page.
+    SettingEntry { advanced: true, ..entry("vr.overlay_small_log", PageId::Vr, sections::VR_CAPTIONS, config_page::vr::OVERLAY_ENABLE_SINGLE, None, &[config_page::vr::SECTION_LABEL_OVERLAY]) },
+    SettingEntry { advanced: true, ..entry("vr.overlay_large_log", PageId::Vr, sections::VR_CAPTIONS, config_page::vr::OVERLAY_ENABLE_MULTI, None, &[config_page::vr::SECTION_LABEL_OVERLAY]) },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vr.steamvr_auto_launch",
+            PageId::Vr,
+            sections::VR_STEAMVR,
+            config_page::vr::steamvr_auto_launch::LABEL,
+            Some(config_page::vr::steamvr_auto_launch::DESC),
+            &[config_page::vr::SECTION_LABEL_STEAMVR],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vr.overlay_vr_panel",
+            PageId::Vr,
+            sections::VR_PANEL,
+            config_page::vr::vr_panel::LABEL,
+            Some(config_page::vr::vr_panel::DESC),
+            &[config_page::vr::SECTION_LABEL_VR_PANEL],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        under: Some("vr.overlay_vr_panel"),
+        ..entry(
+            "vr.reset_launcher",
+            PageId::Vr,
+            sections::VR_PANEL,
+            config_page::vr::vr_panel::reset_launcher::LABEL,
+            Some(config_page::vr::vr_panel::reset_launcher::DESC),
+            &[],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vr.overlay_show_only_translated_messages",
+            PageId::Vr,
+            sections::VR_COMMON,
+            config_page::vr::overlay_show_only_translated_messages::LABEL,
+            None,
+            &[config_page::vr::COMMON_SETTINGS],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vr.voice_typing_mode",
+            PageId::Vr,
+            sections::VR_COMMON,
+            config_page::vr::voice_typing_mode::LABEL,
+            Some(config_page::vr::voice_typing_mode::DESC),
+            &[],
         )
     },
     entry(

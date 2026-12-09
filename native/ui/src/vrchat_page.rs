@@ -207,13 +207,20 @@ impl VrchatPage {
             self.presence = answer.as_str().map(str::to_owned).or(self.presence.take());
         }
         if !self.presence(config).is_asked() {
-            // What was answered before says nothing once the check is on again.
+            // What was answered before says nothing once the check is on again, and neither
+            // does an answer still on its way: it is given up.
             self.presence = None;
             self.asked = None;
+            self.presence_read.cancel();
             return None;
         }
         let due = self.asked.is_none_or(|asked| now.saturating_duration_since(asked) >= PRESENCE_EVERY);
-        if due && !self.presence_read.is_pending() {
+        if due && self.presence_read.is_pending() {
+            // The last look is not answered yet: its answer wakes the screen, and no frame is
+            // asked for meanwhile.
+            return None;
+        }
+        if due {
             self.asked = Some(now);
             self.presence_read.send(link, &endpoint::get_data("vrchat_osc_presence"), None);
         }

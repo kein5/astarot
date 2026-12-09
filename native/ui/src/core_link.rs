@@ -124,9 +124,10 @@ const METER_ENDPOINTS: [&str; 2] = ["/run/check_mic_volume", "/run/check_speaker
 const PUSHES_KEPT: usize = 256;
 
 /// The lines by which the core says a state that holds until it says another, and that no read
-/// answers: whether OSC reception is ready. The newest of each is kept for
+/// answers when it changes: whether OSC reception is ready, and what SteamVR holds of starting
+/// the app. The newest of each is kept for
 /// [`CoreLink::latest_push`], whatever the lines kept in order have room for.
-const STATE_LINES: [&str; 1] = ["/run/enable_osc_query"];
+const STATE_LINES: [&str; 2] = ["/run/enable_osc_query", "/run/steamvr_auto_launch"];
 
 /// A line the core sent by itself: a notification, or a refusal no request asked for by id.
 /// The screens read them in order with [`CoreLink::pushes_since`].
