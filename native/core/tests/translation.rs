@@ -231,6 +231,60 @@ fn lm_studio_and_ollama_are_connected_and_lost_with_their_models() {
     ui.stop();
 }
 
+/// A new address of LM Studio or Ollama is asked apart from the live connection: where nothing
+/// answers, or where a server lists no model, the request is refused and the saved address, the
+/// connection, its models and the selection stay, with no notice that empties them. Only an
+/// address where a server lists a model replaces the connection.
+#[test]
+fn a_new_server_address_replaces_the_connection_only_when_a_server_there_lists_a_model() {
+    let fake = FakeProviders::start();
+    fake.models("/lmstudio/v1", &["qwen", "llama"]).models("/ollama", &["gemma3"]);
+    // Servers at other ports: one that answers with no model, and one to move to.
+    let empty = FakeProviders::start();
+    empty.models("/lmstudio/v1", &[]).models("/ollama", &[]);
+    let other = FakeProviders::start();
+    other.models("/ollama", &["phi4"]);
+    let (ui, _) = start(&fake, json!({}));
+    let closed = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+
+    for (name, prefix, models, model) in
+        [("lmstudio", "/lmstudio/v1", json!(["llama", "qwen"]), "llama"), ("ollama", "/ollama", json!(["gemma3"]), "gemma3")]
+    {
+        let url = fake.url_of(prefix);
+        let set = format!("/set/data/{name}_url");
+        let (list, selected) = (format!("/run/selectable_{name}_model_list"), format!("/run/selected_{name}_model"));
+        let mark = ui.send(&set, Some(json!(url)));
+        assert_eq!(ui.wait_endpoint(mark, &set)["result"], json!(url));
+        assert_eq!(ui.wait_endpoint(mark, &selected)["result"], model);
+
+        let code = format!("CONNECTION_{}_URL_INVALID", name.to_uppercase());
+        for candidate in [format!("http://127.0.0.1:{closed}{prefix}"), empty.url_of(prefix)] {
+            let mark = ui.send(&set, Some(json!(candidate)));
+            let answer = ui.wait_endpoint(mark, &set);
+            assert_eq!((error_code(&answer), &answer["result"]["data"]), (code.as_str(), &json!(url)), "{candidate}");
+            assert_eq!(ui.on(mark, &list), Vec::<Value>::new(), "{candidate}: the models are not emptied");
+            assert_eq!(ui.on(mark, &selected), Vec::<Value>::new(), "{candidate}: the selection is not emptied");
+            assert_eq!(ui.ok(&format!("/get/data/connected_{name}"), None), true, "{candidate}");
+            assert_eq!(ui.ok(&format!("/get/data/selectable_{name}_model_list"), None), models, "{candidate}");
+            assert_eq!(ui.ok(&format!("/get/data/selected_{name}_model"), None), model, "{candidate}");
+        }
+    }
+
+    // An address where a server lists a model replaces the connection.
+    let other = other.url_of("/ollama");
+    let mark = ui.send("/set/data/ollama_url", Some(json!(other)));
+    assert_eq!(ui.wait_endpoint(mark, "/set/data/ollama_url")["result"], json!(other));
+    assert_eq!(ui.wait_endpoint(mark, "/run/selectable_ollama_model_list")["result"], json!(["phi4"]));
+    assert_eq!(ui.wait_endpoint(mark, "/run/selected_ollama_model")["result"], "phi4");
+    assert_eq!(ui.ok("/get/data/selectable_ollama_model_list", None), json!(["phi4"]));
+
+    ui.ok("/run/shutdown", None);
+    let saved = ui.saved();
+    assert_eq!(saved["LMSTUDIO_URL"], json!(fake.url_of("/lmstudio/v1")));
+    assert_eq!(saved["OLLAMA_URL"], json!(other));
+    ui.stop();
+}
+
 #[test]
 fn a_saved_ollama_url_is_checked_at_start_up_and_a_public_one_is_dropped() {
     let fake = FakeProviders::start();
