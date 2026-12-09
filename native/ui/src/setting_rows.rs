@@ -447,10 +447,7 @@ pub struct TextSpec<'a> {
     pub saved: &'a str,
     /// The field's width; none fills the row.
     pub width: Option<f32>,
-    /// Whether only digits can be typed, as in the shipping app's port fields: a change that
-    /// would bring in any other character is not taken. A number whose text is checked whole
-    /// (a count, a size) is not such a field: there "1.5" is typed and then refused.
-    pub digits: bool,
+
     /// Whether the field takes no typing now: the core is not ready.
     pub disabled: bool,
     /// Whether a change of the field waits for the core's answer: it keeps what was sent and
@@ -476,12 +473,7 @@ pub fn text_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spe
         Some(width) => input.w(width).response(),
         None => input.w_fill().response(),
     };
-    if spec.digits && field.text.chars().any(|c| !c.is_ascii_digit()) {
-        // The change is not taken at all, as in the shipping app's port fields: "1.5" pasted
-        // over a port must not become 15.
-        field.text = before.clone();
-        ui.request_repaint();
-    }
+
     if field.text != before {
         // Typed over: what was said of the text before no longer holds.
         field.problem = None;
@@ -507,7 +499,6 @@ pub struct TextRow<'a> {
     /// The saved value, as the field shows it.
     pub saved: &'a str,
     pub width: f32,
-    pub digits: bool,
     /// Whether the row takes no change now: the core is not ready.
     pub disabled: bool,
     /// Whether the row's last change waits for the core's answer.
@@ -525,7 +516,7 @@ pub fn text_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, text
     let (mut focused, mut submitted) = (false, false);
     setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let spec = TextSpec { id: row.id, name: &label, saved: row.saved, width: Some(row.width), digits: row.digits, disabled: row.disabled, pending: row.pending };
+            let spec = TextSpec { id: row.id, name: &label, saved: row.saved, width: Some(row.width), disabled: row.disabled, pending: row.pending };
             (focused, submitted) = text_field(ui, page, texts, spec);
             said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
         });

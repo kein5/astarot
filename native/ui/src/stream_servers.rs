@@ -344,7 +344,9 @@ impl StreamServers {
                 self.commit(id, typed, link);
             }
         }
-        if tls {
+        // A picker's choice that waits for the other one is not sent by leaving the page: it
+        // stays in its field for when the page is shown again.
+        if tls && !self.tls_held {
             let saved = (config.read(keys::WEBSOCKET_TLS_CERT_FILE), config.read(keys::WEBSOCKET_TLS_KEY_FILE));
             if self.tls_typed() != saved {
                 self.save_tls(link);
@@ -463,7 +465,6 @@ impl StreamServers {
                     description: Some(text::websocket_host::DESC),
                     saved: &host,
                     width: 200.0,
-                    digits: false,
                     disabled: !ready,
                     pending: self.writes.is_pending(rows::HOST),
                     refusal: self.writes.refusal(rows::HOST),
@@ -486,7 +487,7 @@ impl StreamServers {
                     setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
                         let mut focused = false;
                         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            let spec = TextSpec { id, name: &label, saved, width: None, digits: false, disabled: !ready, pending };
+                            let spec = TextSpec { id, name: &label, saved, width: None, disabled: !ready, pending };
                             let (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
                             submitted |= entered;
                             let disabled = !ready || pending || !dialogs.is_available();
@@ -647,7 +648,6 @@ fn color_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: 
         description: None,
         saved: &saved,
         width: 140.0,
-        digits: false,
         disabled: !ready,
         pending: writes.is_pending(color.id),
         refusal: writes.refusal(color.id),
@@ -655,8 +655,8 @@ fn color_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: 
     typed.extend(text_row(ui, theme, page, texts, row).map(|text| (color.id, text)));
 }
 
-/// A row with a whole number. A port takes only digits as it is typed; the numbers of the OBS
-/// page take any text and say why one is not a number of their range, as the shipping app does.
+/// A row with a whole number. What is typed is checked whole before it is sent, and why a text
+/// is not a number of the range is said under it: "1.5" is refused, not saved as another number.
 #[allow(clippy::too_many_arguments)]
 fn number_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: &mut Texts, writes: &Writes, config: &Config, ready: bool, number: &Number, typed: &mut Vec<(&'static str, String)>) {
     let saved = config.read(number.key).to_string();
@@ -666,7 +666,6 @@ fn number_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts:
         description: number.description,
         saved: &saved,
         width: 140.0,
-        digits: number.max == PORT.max,
         disabled: !ready,
         pending: writes.is_pending(number.id),
         refusal: writes.refusal(number.id),

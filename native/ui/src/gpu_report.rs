@@ -256,6 +256,12 @@ impl GpuReport {
         self.view = view;
     }
 
+    /// Whether a start or a stop waits for the core: then the check is looked after also while
+    /// another page is shown, so that a stop pressed before the check ran is still sent.
+    pub fn waits_for_core(&self) -> bool {
+        self.start.is_pending() || self.stop_wanted || self.stop.is_pending()
+    }
+
     /// Once a frame while the page is shown: takes the answers, and asks for the state while a
     /// check is under way. Returns how long until the next look, while one is due.
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
@@ -294,11 +300,9 @@ impl GpuReport {
             self.view.fail(UNAVAILABLE);
             self.stop_wanted = false;
         }
-        if let Some(reply) = self.stop.poll(link)
-            && let Ok(answer) = reply.outcome
-        {
-            self.view.after_answer(&answer);
-        }
+        // The answer of a stop says only that the stop was taken: the core may still call the
+        // check running while it winds down. Its end comes with the next reads of the state.
+        let _ = self.stop.poll(link);
         if let Some(reply) = self.state_read.poll(link)
             && let Ok(state) = reply.outcome
         {

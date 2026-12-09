@@ -2923,8 +2923,13 @@ impl SettingsApp {
             self.advanced.show_head(ui, theme, page, &self.config, link.as_deref(), self.platform.dialogs.as_ref());
         } else {
             // Another page is shown: what was typed into a field is saved, as when the keyboard
-            // leaves it.
+            // leaves it. A GPU check whose start or stop waits for the core is still looked after.
             self.advanced.left(&self.config, self.core_link.as_deref());
+            if let Some(link) = self.core_link.clone()
+                && let Some(wait) = self.advanced.poll_away(&link, Instant::now())
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
         }
 
         // Usage data, on the advanced page: the switch, and what gets sent.

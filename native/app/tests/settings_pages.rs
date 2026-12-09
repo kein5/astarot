@@ -704,17 +704,20 @@ fn where_osc_is_sent_is_typed_checked_and_saved_on_the_advanced_page() {
     run.ready();
     let mut stage = stage_on(&run, PageId::AdvancedSettings);
 
-    // The port: only digits can be typed, and it is saved as a number on Enter.
+    // The port is checked whole: "1.5" is refused with the reason, not saved as 15.
     let port = "OSC port";
     stage.frames_until("the fields take typing", |stage| !stage.node(Role::TextInput, port).is_disabled());
     assert_eq!(stage.node(Role::TextInput, port).value(), Some("9000"));
     stage.click(Role::TextInput, port);
     clear_field(&mut stage, port);
-    stage.type_text("9001");
-    // A text with anything but digits is not taken at all: "1.5" does not become 15.
     stage.type_text("1.5");
-    stage.type_text("x");
-    assert_eq!(stage.node(Role::TextInput, port).value(), Some("9001"), "what is not a digit is not typed");
+    stage.key(Key::Enter);
+    assert!(stage.says("Enter a whole number from 1 to 65535 for the OSC port."));
+    stage.frames(3);
+    assert_eq!(stage.app.config().read(keys::OSC_PORT), 9000);
+    // A port is saved as a number on Enter.
+    clear_field(&mut stage, port);
+    stage.type_text("9001");
     assert_eq!(stage.app.config().read(keys::OSC_PORT), 9000, "not saved while it is typed");
     stage.key(Key::Enter);
     stage.frames_until("the core saves the port", |stage| stage.app.config().read(keys::OSC_PORT) == 9001);
@@ -816,26 +819,29 @@ fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
     stage.frames(5);
     assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()));
 
-    // A folder that is not there: the core refuses it, says why, and keeps the logs in the
-    // default folder.
+    // A folder that is not there is not sent: the core would put the logs back into the
+    // default folder. Why is said, and the folder chosen stays; Escape puts it back in the
+    // field and ends what was said.
     let missing = chosen.path().join("not-here").to_string_lossy().into_owned();
     stage.click(Role::TextInput, folder);
     clear_field(&mut stage, folder);
     stage.type_text(&missing);
     stage.key(Key::Enter);
-    stage.frames_until("the core answers", |stage| !stage.app.advanced.log_folder_is_pending() && saved(stage).is_none());
-    stage.frames(3);
-    assert!(stage.says("does not exist"), "the refusal is said in words");
-    assert_eq!(stage.node(Role::TextInput, folder).value(), Some(default.as_str()), "the field shows where the logs go now");
+    assert!(stage.says("does not exist"), "the reason is said in words");
+    stage.frames(5);
+    assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()), "the folder chosen stays");
+    stage.key(Key::Escape);
+    assert_eq!(stage.node(Role::TextInput, folder).value(), Some(chosen_path.as_str()));
+    assert!(!stage.says("does not exist"), "what was typed is given up, and so is its reason");
 
-    // "Reset to default" puts the default folder back.
+    // "Reset to default" puts the default folder back. ("Open", which saves a changed folder
+    // first, is not pressed here: it would open the file manager of this PC.)
     stage.click(Role::TextInput, folder);
     clear_field(&mut stage, folder);
     stage.type_text(&typed_path);
     stage.key(Key::Enter);
     stage.frames_until("the core keeps the folder", |stage| saved(stage).as_deref() == Some(typed_path.as_str()));
     stage.frames_until("the buttons take a press again", |stage| !stage.node(Role::Button, "Conversation log destination: Reset to default").is_disabled());
-    assert!(!stage.says("does not exist"), "a folder that was taken ends what was said of the one before");
     stage.click(Role::Button, "Conversation log destination: Reset to default");
     stage.frames_until("the default folder is in use again", |stage| saved(stage).is_none());
     assert!(run.link.shutdown(TIMEOUT));
