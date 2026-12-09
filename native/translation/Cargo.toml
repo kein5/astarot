@@ -33,3 +33,5 @@ sudachi = ["dep:sudachi", "dep:memmap2"]
 
 [dev-dependencies]
 astarot-translation = { path = ".", features = ["fake-server", "sudachi"] }
+# Property-based tests of the readings' pure parts (src/transliteration/): what holds for any text.
+proptest = { workspace = true, features = ["std"] }

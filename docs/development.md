@@ -425,7 +425,7 @@ cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-plac
 - When you run in parallel with `-j`, do not set `CARGO_TARGET_DIR`. cargo-mutants copies the crate for each parallel job and builds in the copy's target. With `CARGO_TARGET_DIR` set, the parallel jobs share one target and may run the tests on the build of a different mutant (on 2026-11-23, one run recorded the failure of a different mutant as "caught"). For `native/core`, which runs one mutant at a time with `--in-place`, you can leave it set. `mise run mutation:changed` removes `CARGO_TARGET_DIR` from what it passes on for parallel runs.
 - Target pure logic, and leave out modules whose tests depend on time or waiting (their results vary from mutant to mutant). With `-- --lib`, only the unit tests run. Mutations that only the integration tests check go undetected, so when you report results, also state which tests ran.
 - Results are in `mutants.out/`: `caught.txt` (detected), `missed.txt` (undetected), `timeout.txt` and `unviable.txt` (mutations that do not build; not in the denominator). Read the code for each undetected mutant and decide whether a test is missing or the mutant is equivalent, that is, no input changes the result.
-- The boundaries of pure functions can be checked with property-based tests ([proptest](https://proptest-rs.github.io/proptest/), a test dependency of `native/core`). Write properties that hold for any input, such as normalizing a normalized result again changes nothing, or saving and reading back gives the same value.
+- The boundaries of pure functions can be checked with property-based tests ([proptest](https://proptest-rs.github.io/proptest/)). Its version is pinned once in the root `Cargo.toml`, and a crate adds it to its test dependencies with `proptest = { workspace = true, features = ["std"] }`. Write properties that hold for any input, such as normalizing a normalized result again changes nothing, or saving and reading back gives the same value. Give each property a comment that says why it holds for any input. Keep proptest's default number of cases, so that the tests stay quick in CI; to try more inputs locally, set `PROPTEST_CASES`.
 
 ### Mutation testing for changed code
 
@@ -459,7 +459,7 @@ Phase 3 of [Issue #550](https://github.com/kein5/astarot/issues/550) decided the
     | `native/core` | `src/voice_settings.rs`, `src/languages.rs` | Unit only | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked --output . -f native/core/src/voice_settings.rs -f native/core/src/languages.rs -- --lib` |
     | `native/tts` | `src/onset.rs` | Unit only | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/tts/src/onset.rs -- --lib` |
     | `native/transcription` | `src/diagnostics.rs` | Unit only | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/transcription/src/diagnostics.rs -- --lib` |
-    | `native/translation` | `hepburn.rs` and `mod.rs` in `src/transliteration/` (`.cargo/mutants.toml`) | All | `cargo mutants -j 3 --cargo-arg=--locked --output . --config .cargo/mutants.toml` |
+    | `native/translation` | `hepburn.rs` and `mod.rs` in `src/transliteration/` (`.cargo/mutants.toml`) | All | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 3 --cargo-arg=--locked --output . --config .cargo/mutants.toml` |
 - Keep the results of full runs in issues. For now, comment on #550; after #550 is closed, open a record issue for each milestone. Do not put the results in the repository's documents. The figures depend on the measurement conditions (version, parallelism, hardware), and a document makes them easy to read as a guarantee. A report gives the target range and the conditions, and does not present the score as a guarantee of quality.
 
 ## Checking UI text and translations
@@ -1126,7 +1126,7 @@ cd native/core && PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-plac
 - `-j` で並列に回すときは、`CARGO_TARGET_DIR` を設定しません。cargo-mutants は並列の作業ごとにクレートを写し、写した先の target でビルドします。`CARGO_TARGET_DIR` があると、並列の作業が 1 つの target を共有し、別の変異のビルドで試験を流すことがあります（2026-11-23 に、別の変異の失敗を「検出」と記録した回がありました）。`--in-place` で 1 件ずつ回す `native/core` は、設定したままでかまいません。`mise run mutation:changed` は、並列の回では `CARGO_TARGET_DIR` を外して渡します。
 - 対象は純粋なロジックにし、時刻や待ちに頼る試験のあるモジュールは外します（ミュータントごとに結果がぶれるため）。`-- --lib` を付けると単体の試験だけを流します。統合試験だけが確かめている変異は検出されないので、結果を報告するときは流した試験の範囲も書きます。
 - 結果は `mutants.out/` の `caught.txt`（検出）、`missed.txt`（未検出）、`timeout.txt`、`unviable.txt`（ビルドできない変異。分母に入れない）にあります。未検出は1件ずつコードを読み、試験の不足か、どの入力でも結果が変わらない等価なミュータントかを判断します。
-- 純粋な関数の境界は、プロパティベーステスト（[proptest](https://proptest-rs.github.io/proptest/)。`native/core` の試験用の依存）で確かめられます。正規化の結果をもう一度正規化しても変わらないこと、保存して読み戻すと同じになることなど、入力を選ばない性質を書きます。
+- 純粋な関数の境界は、プロパティベーステスト（[proptest](https://proptest-rs.github.io/proptest/)）で確かめられます。版はルートの `Cargo.toml` で 1 か所に固定してあり、クレートは `proptest = { workspace = true, features = ["std"] }` で試験用の依存に加えます。正規化の結果をもう一度正規化しても変わらないこと、保存して読み戻すと同じになることなど、入力を選ばない性質を書きます。性質ごとに、どんな入力でも成り立つ理由をコメントに書きます。CI で試験が長くならないように、ケースの数は proptest の既定のままにします。手元でもっと多くの入力を試すときは `PROPTEST_CASES` を指定します。
 
 ### 変えた所のミューテーションテスト
 
@@ -1160,7 +1160,7 @@ mise run mutation:changed -- --ui-only                    # 画面だけ（--rus
     | `native/core` | `src/voice_settings.rs`、`src/languages.rs` | 単体だけ | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants --in-place --cargo-arg=--locked --output . -f native/core/src/voice_settings.rs -f native/core/src/languages.rs -- --lib` |
     | `native/tts` | `src/onset.rs` | 単体だけ | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/tts/src/onset.rs -- --lib` |
     | `native/transcription` | `src/diagnostics.rs` | 単体だけ | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/transcription/src/diagnostics.rs -- --lib` |
-    | `native/translation` | `src/transliteration/` の `hepburn.rs`、`mod.rs`（`.cargo/mutants.toml`） | 全部 | `cargo mutants -j 3 --cargo-arg=--locked --output . --config .cargo/mutants.toml` |
+    | `native/translation` | `src/transliteration/` の `hepburn.rs`、`mod.rs`（`.cargo/mutants.toml`） | 全部 | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 3 --cargo-arg=--locked --output . --config .cargo/mutants.toml` |
 - **結果の置き場**: 全体を回した結果は Issue に残します。いまは #550 にコメントし、#550 を閉じたあとは、節目ごとに記録の Issue を立てます。リポジトリの文書には置きません。数字は計測した条件（版、並列数、機材）に左右され、文書に置くと保証のように読まれやすいためです。報告には対象の範囲と条件を添え、スコアを品質の保証として書きません。
 
 ## UIの文言と翻訳の検査

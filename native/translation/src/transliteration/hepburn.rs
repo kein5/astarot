@@ -380,4 +380,66 @@ mod tests {
         assert_eq!(h("input", false), "imput");
         assert_eq!(h("  カ  ", false), "ka");
     }
+
+    // Properties of the reading, for any input where the tests above check examples. The reading
+    // is shown over the text, so no kana and no long mark may be left in it, and a word must
+    // read the same on its own as inside a longer text.
+    mod properties {
+        use super::super::*;
+        use katakana_to_hepburn as h;
+        use proptest::prelude::*;
+        use proptest::sample::select;
+
+        /// The katakana the rules know: the tables' keys, the long mark and every small kana.
+        fn known() -> Vec<char> {
+            ('\u{30a0}'..='\u{30ff}').filter(|c| base(*c).is_some() || SMALL_KANA.contains(c)).collect()
+        }
+
+        /// The kana that read as a syllable of their own: not small, not the long mark.
+        fn full_size() -> Vec<char> {
+            known().into_iter().filter(|c| !SMALL_KANA.contains(c) && *c != 'ー').collect()
+        }
+
+        fn kana(from: Vec<char>, most: usize) -> impl Strategy<Value = String> {
+            proptest::collection::vec(select(from), 0..=most).prop_map(String::from_iter)
+        }
+
+        proptest! {
+            /// Any text reads without a panic, and no `-` is left in it: each one is a long mark
+            /// that repeats the vowel before it or goes.
+            #[test]
+            fn any_text_reads_without_a_long_mark(
+                text in prop_oneof!["\\PC{0,40}", "[a-zA-Z アカンッー-]{0,20}"],
+                macron in any::<bool>(),
+            ) {
+                prop_assert!(!h(&text, macron).contains('-'), "{text:?}");
+            }
+
+            /// Text of the known katakana reads as lower-case romaji only, with or without
+            /// macrons. A kana left in the reading would be a rule the tables lack.
+            #[test]
+            fn known_katakana_reads_as_romaji(text in kana(known(), 24)) {
+                let plain = h(&text, false);
+                prop_assert!(plain.chars().all(|c| c.is_ascii_lowercase()), "{text} reads {plain}");
+                let long = h(&text, true);
+                prop_assert!(long.chars().all(|c| c.is_ascii_lowercase() || "āīūēō".contains(c)), "{text} reads {long}");
+            }
+
+            /// Two words read the same apart as together where the joint is plain: the first ends
+            /// with a full-size kana other than ン and the second starts with a full-size kana.
+            /// ン, ッ, a small kana and the long mark read differently by what is next to them,
+            /// and so do the macrons, which may join a vowel on each side.
+            #[test]
+            fn a_reading_splits_at_a_plain_joint(
+                head in kana(known(), 10),
+                last in select(full_size().into_iter().filter(|c| *c != 'ン').collect::<Vec<_>>()),
+                first in select(full_size()),
+                tail in kana(known(), 10),
+            ) {
+                let left = format!("{head}{last}");
+                let right = format!("{first}{tail}");
+                prop_assert_eq!(h(&format!("{left}{right}"), false), h(&left, false) + &h(&right, false));
+            }
+        }
+    }
 }
