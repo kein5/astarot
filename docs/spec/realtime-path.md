@@ -214,7 +214,7 @@ stateDiagram-v2
 4. It sends `/set/disable/transcription_send` `false`.
 5. Under the session lock again, it checks that the session is the same one (`Arc::ptr_eq`) and that the run is not ending, and under the state's lock that the phase is still `ready`. Then it places the audio and the lease.
 6. It starts the `talk-ai-audio` thread and answers with the status. `sending_audio` in that answer is normally false.
-7. On the new thread, `sending` turns true when the first microphone block arrives (step `AudioPlaced` to `Sending` above).
+7. Meanwhile, on the new thread, `sending` turns true when the first microphone block arrives (`AudioPlaced` to `Sending` above). Nothing orders this against the answer of step 6: it usually comes after the answer, but can come before it (RO-23).
 
 ### A message
 
@@ -614,7 +614,7 @@ stateDiagram-v2
 4. `/set/disable/transcription_send`の`false`を送る。
 5. もう一度セッションのロックを取り、同じセッションであること（`Arc::ptr_eq`）と実行が終わっていないことを確かめ、状態のロックの下でphaseがまだ`ready`であることを確かめる。それから音声とリースを置く。
 6. `talk-ai-audio`スレッドを始め、状態で答える。その答えの`sending_audio`は、ふつうfalseである。
-7. 新しいスレッドで、マイクの最初のブロックが届いたときに`sending`がtrueになる（上の`AudioPlaced`から`Sending`への遷移）。
+7. その間に新しいスレッドで、マイクの最初のブロックが届いたときに`sending`がtrueになる（上の`AudioPlaced`から`Sending`への遷移）。これと手順6の答えの間の順序を決めるものはない。ふつうは答えのあとだが、前になることもある（RO-23）。
 
 ### メッセージ
 
