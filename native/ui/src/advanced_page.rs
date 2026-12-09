@@ -74,17 +74,12 @@ fn rvc_block_words(ms: i64) -> String {
     if ms == RVC_BLOCK_AUTO { text::rvc_block_ms::AUTOMATIC.to_string() } else { tr!(text::rvc_block_ms::LENGTH, ms = ms).to_string() }
 }
 
-/// Whether a text is a whole path: a Unix path, a Windows drive path, or a UNC path.
+/// Whether a text is a whole path on this system, as the core asks it (`Path::is_absolute`): a
+/// path of another system is none here. `C:\logs` typed on Linux would be refused by the core,
+/// which then puts the logs back into the default folder.
 pub fn is_absolute_path(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    let drive = bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'\\' | b'/');
-    let unc = path.strip_prefix("\\\\").is_some_and(|rest| {
-        let mut parts = rest.split('\\');
-        parts.next().is_some_and(|host| !host.is_empty()) && parts.next().is_some_and(|share| !share.is_empty())
-    });
-    path.starts_with('/') || drive || unc
+    std::path::Path::new(path).is_absolute()
 }
-
 /// The folder a typed text names, or the code of why it names none. Checked before anything is
 /// sent: the core puts the logs back into the default folder when it refuses one.
 pub fn log_folder_of(typed: &str) -> Result<String, &'static str> {
@@ -210,6 +205,24 @@ impl AdvancedPage {
         }
         self.servers.left(config, link);
         self.opened = None;
+    }
+
+    /// The app ends: what was typed and not saved yet is saved as when the page is left, and
+    /// the core's answers are waited for, up to `wait`, so that the core is not stopped under a
+    /// change that is on its way.
+    pub fn left_at_exit(&mut self, config: &Config, link: Option<&CoreLink>, wait: Duration) {
+        self.left(config, link);
+        let Some(link) = link else { return };
+        let until = Instant::now() + wait;
+        loop {
+            self.writes.poll(link);
+            self.log_write.poll(link);
+            let waits = self.writes.has_pending() || self.log_write.is_pending() || self.servers.waits(link);
+            if !waits || Instant::now() >= until {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Checks a text that was typed into the field `id`, and sends it or says why it is not sent.
@@ -478,13 +491,19 @@ mod tests {
 
     #[test]
     fn a_folder_is_a_whole_path_before_it_is_sent() {
-        for path in ["/home/a/logs", "C:\\logs", "c:/logs", "\\\\host\\share", "\\\\host\\share\\logs"] {
+        // A whole path of this system, and what is none here: a path of the other system too.
+        let (whole, not_whole): (&[&str], &[&str]) = if cfg!(windows) {
+            (&["C:\\logs", "c:/logs", "\\\\host\\share\\logs"], &["logs", ".\\logs", "C:logs", "C:", "/home/a/logs", ""])
+        } else {
+            (&["/home/a/logs", "/"], &["logs", "./logs", "C:\\logs", "c:/logs", "\\\\host\\share", ""])
+        };
+        for path in whole {
             assert!(is_absolute_path(path), "{path}");
+            assert_eq!(log_folder_of(&format!("  {path}  ")), Ok((*path).to_owned()), "the spaces around it are left out");
         }
-        for path in ["logs", ".\\logs", "C:logs", "C:", "\\\\host", "\\\\\\share", ""] {
+        for path in not_whole {
             assert!(!is_absolute_path(path), "{path}");
         }
-        assert_eq!(log_folder_of("  C:\\logs  "), Ok("C:\\logs".to_owned()), "the spaces around it are left out");
         assert_eq!(log_folder_of("   "), Err("log_directory_invalid"));
         assert_eq!(log_folder_of("logs"), Err("log_directory_not_absolute"));
     }

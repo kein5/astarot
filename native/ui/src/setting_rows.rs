@@ -92,6 +92,11 @@ impl Writes {
         self.ended.len() != before
     }
 
+    /// Whether any row's change still waits for the core's answer.
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     /// Whether the row's change still waits for the core's answer.
     pub fn is_pending(&self, id: &str) -> bool {
         self.pending.iter().any(|(row, _)| *row == id)
@@ -410,13 +415,20 @@ impl Texts {
         self.fields.get(id).map(|field| field.text.as_str())
     }
 
-    /// The page is no longer shown: the fields that had the keyboard, with what they hold. The
-    /// page saves them as when the keyboard leaves a field, since a field that is not drawn
-    /// cannot notice that it left.
+    /// Whether the field holds another text than the saved one it was last given: it was typed
+    /// into, or a picker's choice was put into it.
+    pub fn is_changed(&self, id: &str) -> bool {
+        self.fields.get(id).is_some_and(|field| field.taken.as_deref() != Some(field.text.as_str()))
+    }
+
+    /// The page is no longer shown: the fields that had the keyboard and were changed, with what
+    /// they hold. The page saves them as when the keyboard leaves a field, since a field that
+    /// is not drawn cannot notice that it left. A field that only had the keyboard sends
+    /// nothing, as on leaving it.
     pub fn take_left(&mut self) -> Vec<(&'static str, String)> {
         let mut left = Vec::new();
         for (id, field) in &mut self.fields {
-            if std::mem::take(&mut field.focused) {
+            if std::mem::take(&mut field.focused) && field.taken.as_deref() != Some(field.text.as_str()) {
                 left.push((*id, field.text.clone()));
             }
         }
@@ -435,7 +447,9 @@ pub struct TextSpec<'a> {
     pub saved: &'a str,
     /// The field's width; none fills the row.
     pub width: Option<f32>,
-    /// Whether only digits can be typed: a port, a count.
+    /// Whether only digits can be typed, as in the shipping app's port fields: a change that
+    /// would bring in any other character is not taken. A number whose text is checked whole
+    /// (a count, a size) is not such a field: there "1.5" is typed and then refused.
     pub digits: bool,
     /// Whether the field takes no typing now: the core is not ready.
     pub disabled: bool,
@@ -463,7 +477,9 @@ pub fn text_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spe
         None => input.w_fill().response(),
     };
     if spec.digits && field.text.chars().any(|c| !c.is_ascii_digit()) {
-        field.text.retain(|c| c.is_ascii_digit());
+        // The change is not taken at all, as in the shipping app's port fields: "1.5" pasted
+        // over a port must not become 15.
+        field.text = before.clone();
         ui.request_repaint();
     }
     if field.text != before {
@@ -562,8 +578,17 @@ mod tests {
         texts.put("address", "127.0.0.2");
         texts.settle("port", "9000", true, false);
         texts.settle("address", "127.0.0.1", false, false);
+        assert!(texts.is_changed("port"));
         assert_eq!(texts.take_left(), [("port", "9001".to_owned())]);
         assert!(texts.take_left().is_empty());
         assert_eq!(texts.text("address"), Some("127.0.0.2"));
+
+        // A field that had the keyboard and still holds the saved text it was given sends
+        // nothing: the path of the default folder is not written as a folder of the user's.
+        let field = texts.fields.entry("folder").or_default();
+        (field.text, field.taken) = ("C:\\logs".to_owned(), Some("C:\\logs".to_owned()));
+        texts.settle("folder", "C:\\logs", true, false);
+        assert!(!texts.is_changed("folder"));
+        assert!(texts.take_left().is_empty());
     }
 }

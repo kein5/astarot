@@ -710,7 +710,10 @@ fn where_osc_is_sent_is_typed_checked_and_saved_on_the_advanced_page() {
     assert_eq!(stage.node(Role::TextInput, port).value(), Some("9000"));
     stage.click(Role::TextInput, port);
     clear_field(&mut stage, port);
-    stage.type_text("90x0 1");
+    stage.type_text("9001");
+    // A text with anything but digits is not taken at all: "1.5" does not become 15.
+    stage.type_text("1.5");
+    stage.type_text("x");
     assert_eq!(stage.node(Role::TextInput, port).value(), Some("9001"), "what is not a digit is not typed");
     assert_eq!(stage.app.config().read(keys::OSC_PORT), 9000, "not saved while it is typed");
     stage.key(Key::Enter);
@@ -951,6 +954,23 @@ fn the_websocket_server_and_the_obs_page_are_set_up_without_being_started() {
     assert_eq!(stage.app.config().read(keys::WEBSOCKET_TLS_KEY_FILE), "");
     stage.frames_until("the fields show what is saved", |stage| stage.node(Role::TextInput, cert).value().unwrap_or_default().is_empty());
 
+    // A picker gives one of the two: it waits in its field, and nothing is sent for it alone.
+    let pick = |stage: &mut Stage<Host>, field: &str, path: &str| {
+        stage.click(Role::Button, &format!("Choose file for \"{field}\""));
+        let (picker, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+        stage.app.dialogs.finish(&picker, DialogOutcome::Picked(vec![path.into()]));
+    };
+    pick(&mut stage, cert, "C:\\nowhere\\new-cert.pem");
+    stage.frames(5);
+    assert_eq!(stage.node(Role::TextInput, cert).value(), Some("C:\\nowhere\\new-cert.pem"), "the choice stays in its field");
+    assert!(!stage.node(Role::TextInput, cert).is_disabled(), "nothing was sent for one of the two");
+    assert!(!stage.says("Enter both the certificate and the private key"));
+    // The other one is chosen too: the two are sent as one pair, and the core answers.
+    pick(&mut stage, key, "C:\\nowhere\\new-key.pem");
+    stage.frames_until("the core refuses the pair, and the fields show what is saved", |stage| {
+        stage.node(Role::TextInput, cert).value().unwrap_or_default().is_empty() && stage.node(Role::TextInput, key).value().unwrap_or_default().is_empty()
+    });
+
     // A number of the OBS page has its range; a color is # and six hexadecimal digits.
     let max = "Max messages";
     enter(&mut stage, max, "99");
@@ -958,6 +978,12 @@ fn the_websocket_server_and_the_obs_page_are_set_up_without_being_started() {
     assert_eq!(stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES), 14);
     enter(&mut stage, max, "20");
     stage.frames_until("the core saves the number", |stage| stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES) == 20);
+    // A number with a point is not a whole number: it is refused, not saved as 15.
+    enter(&mut stage, max, "1.5");
+    assert!(stage.says("Enter a whole number from 1 to 50."));
+    stage.frames(5);
+    assert_eq!(stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES), 20);
+    stage.key(Key::Escape);
     let color = "Font color (#RRGGBB)";
     enter(&mut stage, color, "red");
     assert!(stage.says("Enter the font color as # and six characters"));

@@ -57,6 +57,9 @@ use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::voice_controls::{POLL_EVERY, VoiceControls};
 
+/// How long the end of the app waits for the core to answer what was typed last.
+const EXIT_SAVE_WAIT: Duration = Duration::from_secs(2);
+
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
 const EXTRA_SENSITIVE_KEYS: &[&str] = &[
     "WEBSOCKET_AUTH_TOKEN",
@@ -766,6 +769,15 @@ impl SettingsApp {
         self.realtime_caption_overlay = snap.caption_overlay_enabled;
     }
 
+    /// Before the core is stopped for the end of the app: what was typed into a field of the
+    /// advanced page and not saved yet is saved, as when the page is left, and its answers are
+    /// waited for.
+    fn save_typed_before_exit(&mut self) {
+        if self.close_config_on_exit {
+            self.advanced.left_at_exit(&self.config, self.core_link.as_deref(), EXIT_SAVE_WAIT);
+        }
+    }
+
     fn shutdown_on_exit(&self) {
         if let Some(clock) = &self.voice_clock {
             clock.stop();
@@ -1435,8 +1447,10 @@ impl App for SettingsApp {
         if let Some(wait) = self.updater.poll(self.core_link.as_deref(), &self.config) {
             ui.request_repaint_after(wait);
         }
-        // The update channel and the check at start exist only for copies that look for updates.
+        // The check, the update channel and the check at start exist only for copies that look
+        // for updates.
         if !matches!(self.platform.updater.mode(), astarot_platform::UpdateMode::Install | astarot_platform::UpdateMode::Manual) {
+            absent_sections.push(sections::UPDATER_CHECK);
             absent_sections.push(sections::UPDATER_SETTINGS);
         }
         let frame_cx = FrameContext {
@@ -1843,6 +1857,7 @@ impl App for SettingsApp {
         // Closing for good: nothing stays in the tray, and no other window keeps the app.
         self.closed_to_tray = false;
         self.ended = true;
+        self.save_typed_before_exit();
         self.shutdown_on_exit();
         true
     }
@@ -2355,6 +2370,7 @@ impl SettingsApp {
             AppCommand::Quit => {
                 // As closing the window: what is typed in the instructions' field is saved first.
                 self.save_llm_instructions_on_leaving();
+                self.save_typed_before_exit();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
@@ -2363,6 +2379,7 @@ impl SettingsApp {
                 // loop reads the mark once the loop has returned and starts the app again.
                 self.platform.commands.mark_restart();
                 self.save_llm_instructions_on_leaving();
+                self.save_typed_before_exit();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
