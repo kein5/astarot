@@ -4227,6 +4227,16 @@ cpui:
         heading: "設定"
         # 保存してあるが、選択肢にはない値。
         current_value: "{{value}}（現在の設定）"
+        # The Updater page (native/ui/src/updater_page.rs). It downloads an update and checks its
+        # signature; installing it is not part of this screen yet.
+        updater:
+            policy_fetch: "新しいバージョンはGitHub Releasesから取得します。この画面では、ダウンロードと署名の確認までを行います。この画面からのインストールには、まだ対応していません。"
+            fetch: "{{version}}をダウンロードして署名を確認する"
+            stop: "ダウンロードを中止"
+            stopped: "ダウンロードを中止しました。ファイルは残っていません。"
+            verified: "バージョン{{version}}をダウンロードし、署名を確認しました。この画面からのインストールには、まだ対応していません。"
+            # A notice, when the check at start finds a newer version.
+            update_ready: "バージョン{{version}}が公開されています。設定の「アップデート」で確認できます。"
         # 設定の下の、状態の行。
         status:
             loaded_motion_reduced: "設定を読み込みました | フォント: {{font}} | 視差効果を減らす: 有効"
@@ -4254,8 +4264,6 @@ cpui:
             auto_clear_off: "送信後にメッセージ入力欄を空にする設定をオフにしました"
             resend_button_on: "再送信ボタンの表示をオンにしました"
             resend_button_off: "再送信ボタンの表示をオフにしました"
-            update_check_on: "起動時の更新確認をオンにしました"
-            update_check_off: "起動時の更新確認をオフにしました"
         # 音声認識を始めたり止めたりし、出力を切り替えるまとまり。
         voice_route:
             title: "リアルタイム音声"
@@ -4301,7 +4309,6 @@ cpui:
             scaling_reset: "100%に戻す"
             foreground: "常に手前に表示"
             resend_button_description: "送信したメッセージにポインターを重ねると、再送信ボタンが出ます"
-            update_check_description: "起動のたびに新しい版を問い合わせます"
         # UIのフォントの選択肢と、使っているフォントの出どころ。
         fonts:
             default: "既定（OS の日本語フォント）"

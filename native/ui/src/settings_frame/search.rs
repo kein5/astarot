@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, main_page, model_downloads, telemetry_contents, vc_runtime, virtual_mic};
+use astarot_i18n::keys::{app_update, config_page, fork_distribution, main_page, model_downloads, telemetry_contents, vc_runtime, virtual_mic};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -49,6 +49,12 @@ pub mod sections {
     pub const VR_COMMON: &str = "vr_common";
     /// Where each caption overlay of the headset stands and how it looks.
     pub const VR_LOOK: &str = "vr_look";
+    /// The version that runs, whether a newer one is out, and fetching it.
+    pub const UPDATER: &str = "updater";
+    /// The update channel and the check at start, for the copies that look for updates.
+    pub const UPDATER_SETTINGS: &str = "updater_settings";
+    /// What the app is, where it comes from, and the notices it owes.
+    pub const ABOUT: &str = "about";
 }
 
 /// One setting the search finds.
@@ -400,12 +406,28 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[],
     ),
     entry(
-        "display.update_check",
-        PageId::Appearance,
-        sections::DISPLAY,
+        "updater.check",
+        PageId::Updater,
+        sections::UPDATER,
+        app_update::CHECK,
+        None,
+        &[config_page::side_menu_labels::UPDATER, fork_distribution::RELEASES, app_update::status::UP_TO_DATE],
+    ),
+    entry(
+        "updater.release_channel",
+        PageId::Updater,
+        sections::UPDATER_SETTINGS,
+        config_page::updater::release_channel::LABEL,
+        Some(config_page::updater::release_channel::DESC),
+        &[config_page::updater::release_channel::STABLE, config_page::updater::release_channel::BETA],
+    ),
+    entry(
+        "updater.check_at_start",
+        PageId::Updater,
+        sections::UPDATER_SETTINGS,
         app_update::CHECK_AT_START,
-        Some(text::display::UPDATE_CHECK_DESCRIPTION),
-        &[],
+        Some(app_update::CHECK_AT_START_LEAD),
+        &[app_update::CHECK_AT_START_DESC],
     ),
     entry(
         "usage_data.send",
@@ -436,6 +458,23 @@ pub const SETTINGS: &[SettingEntry] = &[
             &[vc_runtime::REVIEW, vc_runtime::RESUME, vc_runtime::INSTALLED],
         )
     },
+    // The last page of the menu: found by its name and by what it links to.
+    entry(
+        "about.astarot",
+        PageId::AboutVrct,
+        sections::ABOUT,
+        config_page::side_menu_labels::ABOUT_VRCT,
+        Some(config_page::about_vrct::SUMMARY),
+        &[
+            config_page::about_vrct::links::REPOSITORY,
+            config_page::about_vrct::links::RELEASES,
+            config_page::about_vrct::links::ISSUES,
+            config_page::about_vrct::links::DISCORD,
+            config_page::about_vrct::links::LICENSES,
+            config_page::about_vrct::ORIGINAL_HEADING,
+            config_page::about_vrct::VOICEVOX_HEADING,
+        ],
+    ),
 ];
 
 impl SettingEntry {

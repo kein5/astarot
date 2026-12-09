@@ -18,6 +18,8 @@ use astarot_app::single_instance::{
 };
 use astarot_app::tray::{TrayError, command_for, default_labels, install_tray};
 use astarot_app::update::AppUpdater;
+use astarot_core::controller::Services;
+use astarot_core::controller::updates::SoftwareUpdates;
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
@@ -115,10 +117,15 @@ fn main() -> Result<(), cpui::Error> {
     // Before the core opens the settings: it may save them again as soon as it starts.
     let opening = startup_opening(&folders.state_dir);
     let font_strategy = resolve_font_strategy(&folders);
+    // One updater for the screen and for the core: the core's check at start, which it runs
+    // only while "Check for updates at start" is on, asks it, and the Updater page shows what
+    // it found. A fetched update is kept in a folder of the updater's own, beside the settings.
+    let updater = Arc::new(AppUpdater::for_this_process(version).with_folder(folders.state_dir.join("updates")));
+    let services = Services { software_updates: Arc::clone(&updater) as Arc<dyn SoftwareUpdates>, ..Services::default() };
     let realtime = start_realtime_controller(
         build_environment(&folders, version),
         use_memory_secrets,
-        None,
+        Some(services),
         default_overlay_backend(),
     );
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
@@ -184,10 +191,8 @@ fn main() -> Result<(), cpui::Error> {
 
     // The settings window shows the pickers queued here with CPUI's file dialogs.
     platform.dialogs = Arc::new(QueuedDialogs::new());
-    // The update check, for the screen that will show it. The core's own start-up check stays
-    // off until a screen shows its answer: a check nobody sees would only reach the network.
-    // A fetched update is kept in a folder of the updater's own, beside the settings.
-    platform.updater = Arc::new(AppUpdater::for_this_process(version).with_folder(folders.state_dir.join("updates")));
+    // The update check and the fetch, for the Updater page.
+    platform.updater = updater;
     let (options, _theme, font_config) = build_window_options(&config, &platform, font_strategy);
     let options = open_at(options, opening);
     let mut app = SettingsApp::new(config, platform, font_config)

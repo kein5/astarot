@@ -4,6 +4,7 @@
 //! requests across a WebView IPC boundary. The core's numbered state and its endpoints reach the
 //! screens through [`core_link`].
 
+pub mod about_page;
 pub mod bench;
 pub mod caption_look;
 pub mod captions_page;
@@ -27,6 +28,7 @@ pub mod settings;
 pub mod settings_frame;
 pub mod tab_stops;
 pub mod telemetry;
+pub mod updater_page;
 pub mod virtual_mic;
 pub mod vrchat_page;
 pub mod voice_controls;

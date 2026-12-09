@@ -110,6 +110,20 @@ impl InstallKind {
         matches!(self.mode(), UpdateMode::Install | UpdateMode::Manual)
     }
 
+    /// The kind as a fixed name, the same names as the Tauri shell's `app_update_info` gives.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Development => "development",
+            Self::WindowsInstaller => "windows_installer",
+            Self::WindowsPortable => "windows_portable",
+            Self::AppImage => "appimage",
+            Self::AppImageReadOnly => "appimage_read_only",
+            Self::LinuxArchive => "linux_archive",
+            Self::PackageManager(_) => "package_manager",
+            Self::Unsupported => "unsupported",
+        }
+    }
+
     /// The `platforms` key of `latest.json` this copy reads, when it checks at all.
     pub fn target(&self) -> Option<&'static str> {
         if !self.checks() {
@@ -572,6 +586,10 @@ impl UpdateService for AppUpdater {
             }),
             UpdateMode::Disabled => PlatformUpdateMode::Disabled,
         }
+    }
+
+    fn install_kind(&self) -> &str {
+        self.install.name()
     }
 
     fn fetch_update(&self, channel: UpdateChannel, progress: &(dyn Fn(UpdateFetchProgress) + Sync), cancel: &AtomicBool) -> UpdateFetchResult {

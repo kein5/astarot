@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use astarot_core::config::{Config, keys};
+use astarot_platform::{RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateMode, UpdateService};
 use astarot_ui::captions_page::CaptionsPage;
+use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
 use astarot_ui::core_link::{CoreLink, endpoint};
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
 use astarot_ui::vrchat_page::{Presence, VrchatPage};
@@ -26,6 +28,30 @@ struct Host {
     theme: SegalTheme,
     vrchat: VrchatPage,
     captions: CaptionsPage,
+    updater_page: UpdaterPage,
+    updater: Arc<dyn UpdateService>,
+    urls: RecordingUrlOpener,
+}
+
+/// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
+struct ByHand;
+
+impl UpdateService for ByHand {
+    fn current_version(&self) -> &str {
+        "0.8.0"
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, _: UpdateChannel) -> UpdateCheckResult {
+        UpdateCheckResult::UpToDate
+    }
+    fn mode(&self) -> UpdateMode {
+        UpdateMode::Manual
+    }
+    fn install_kind(&self) -> &str {
+        "windows_portable"
+    }
 }
 
 impl Host {
@@ -41,6 +67,7 @@ impl App for Host {
         let link = Arc::clone(&self.link);
         let config = link.backend().core().config();
         let cx = FrameContext { theme: &theme, config, core: Some(&link), width, in_scroll: false, absent_sections: &[], kept_pages: &[] };
+        self.updater_page.poll(Some(&link), config);
         let mut frame = std::mem::take(&mut self.frame);
         ui.column().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
             frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
@@ -49,6 +76,10 @@ impl App for Host {
                     if let Some(open) = self.vrchat.show(ui, &theme, page, config, Some(&link)) {
                         page_opened(open);
                     }
+                }
+                PageId::Updater => {
+                    self.vrchat.left(config, Some(&link));
+                    self.updater_page.show(ui, &theme, page, config, Some(&link), &self.updater, &self.urls);
                 }
                 PageId::Vr => {
                     self.vrchat.left(config, Some(&link));
@@ -77,7 +108,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -346,5 +377,115 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
     stage.click(Role::Button, "Reset to default settings: Reset to default");
     stage.frames_until("the core saves the defaults", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small));
     assert_eq!(stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS), default_look(Log::Large));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the Updater page
+
+/// The app's updater as the core asks it: version 9.9.9 is out, on whichever channel.
+struct NewerIsOut;
+
+impl astarot_core::controller::updates::SoftwareUpdates for NewerIsOut {
+    fn check(&self, _channel: &str) -> serde_json::Value {
+        serde_json::json!({ "is_update_available": true, "new_version": "9.9.9" })
+    }
+    fn releases(&self, _channel: &str) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+    fn install(&self, _target_version: Option<&str>, _channel: &str) -> astarot_core::controller::updates::UpdateOutcome {
+        astarot_core::controller::updates::UpdateOutcome::DownloadFailed
+    }
+}
+
+#[test]
+fn what_the_check_at_start_found_reaches_the_updater_page_and_is_said_once() {
+    use astarot_ui::notices::Notices;
+    use astarot_ui::updater_page::UPDATE_INFO_LINE;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    // "Check for updates at start" is on, and the app's updater says that 9.9.9 is out.
+    let run = Run::start_with(|settings, services| {
+        settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
+        services.software_updates = Arc::new(NewerIsOut);
+    });
+    run.ready();
+    let link = &run.link;
+    let config = link.backend().core().config();
+    // The core checks on a thread of its own, and says what it found by its own line.
+    eventually("the core says what its check found", || link.latest_push(UPDATE_INFO_LINE).is_some());
+
+    let mut page = UpdaterPage::new();
+    assert_eq!(*page.status(), UpdateStatus::Idle);
+    page.poll(Some(link), config);
+    assert_eq!(*page.status(), UpdateStatus::Available);
+    let offered = page.offered().expect("an offer");
+    assert_eq!(offered.version, "9.9.9");
+    assert_eq!(offered.notes_url, "https://github.com/kein5/astarot/releases/tag/v9.9.9");
+
+    // The same line is a notice for whichever window is open, told once.
+    let mut notices = Notices::new();
+    notices.poll(link);
+    let told = notices.take();
+    assert!(told.iter().any(|notice| notice.text == "Version 9.9.9 is available. See Settings > Updater."), "{told:?}");
+    notices.poll(link);
+    assert!(notices.take().is_empty());
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn with_the_check_at_start_off_nothing_is_asked_and_nothing_is_offered() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    struct Counting(Arc<std::sync::atomic::AtomicUsize>);
+    impl astarot_core::controller::updates::SoftwareUpdates for Counting {
+        fn check(&self, _channel: &str) -> serde_json::Value {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            serde_json::json!({ "is_update_available": true, "new_version": "9.9.9" })
+        }
+        fn releases(&self, _channel: &str) -> Vec<serde_json::Value> {
+            Vec::new()
+        }
+        fn install(&self, _target_version: Option<&str>, _channel: &str) -> astarot_core::controller::updates::UpdateOutcome {
+            astarot_core::controller::updates::UpdateOutcome::DownloadFailed
+        }
+    }
+    // The settings of these tests have the check at start off.
+    let counted = Arc::clone(&asked);
+    let run = Run::start_with(move |_, services| services.software_updates = Arc::new(Counting(counted)));
+    run.ready();
+    let link = &run.link;
+    eventually("the core says that it did not look", || link.latest_push(astarot_ui::updater_page::UPDATE_INFO_LINE).is_some());
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 0, "the updater is not asked");
+    let mut page = UpdaterPage::new();
+    page.poll(Some(link), link.backend().core().config());
+    assert_eq!(*page.status(), UpdateStatus::Idle);
+    assert!(page.offered().is_none());
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn the_update_channel_and_the_check_at_start_are_set_on_the_updater_page() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Updater);
+    assert!(stage.says("The ZIP version cannot update itself."));
+
+    // The check at start: off in these tests' settings, turned on with the keyboard.
+    let at_start = "Check for updates at start";
+    assert_eq!(stage.node(Role::Switch, at_start).toggled(), Some(Toggled::False));
+    stage.tab_to(Role::Switch, at_start);
+    stage.key(Key::Space);
+    stage.frames_until("the core saves it", |stage| stage.app.config().read(keys::CHECK_SOFTWARE_UPDATES));
+    // Turning it on does not look by itself: that is the next start's.
+    assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Idle);
+
+    // The channel: chosen once, it is kept as the user's choice.
+    assert!(!stage.app.config().read(keys::RELEASE_CHANNEL_CHOSEN));
+    stage.frames_until("the rows are free again", |stage| !stage.node(Role::Switch, at_start).is_disabled());
+    let channel = stage.labels(Role::ComboBox).into_iter().find(|name| name == "Update channel").expect("the channel's select");
+    stage.tab_to(Role::ComboBox, &channel);
+    stage.key(Key::Down);
+    stage.frames_until("the core saves the channel", |stage| stage.app.config().read(keys::SELECTED_RELEASE_CHANNEL) == "beta");
+    assert!(stage.app.config().read(keys::RELEASE_CHANNEL_CHOSEN));
     assert!(run.link.shutdown(TIMEOUT));
 }
