@@ -122,7 +122,7 @@ stateDiagram-v2
 | `Recognizing` | Realtime recognition takes the source | `Off` | The recorder stops before realtime recognition places its session, under the source's lock. The epoch stays. |
 | `Recognizing` | A read failure on the capture thread, or an engine failure | `Failed` | The recorder sets its stop flag and reports `Failed` once. |
 | `Failed` | `recorder_failed` on its own thread | `Off` | When the revision is still the failed recorder's: writes the switches off, revokes the epoch and sends `/set/disable/transcription_*` and the error. |
-| `Failed` | A read failure, when the failed device is no longer listed after the device list is read again | `Recognizing` or `Off` | `recorder_failed` calls `reconcile_locked` instead: the recorder restarts on the source's target, as it does when the device moves, and turns off only when there is no other device. No recognition error is sent. |
+| `Failed` | A read failure, when the failed device is no longer listed after the device list is read again | `Recognizing` or `Off` | `recorder_failed` calls `reconcile_locked` instead: the recorder restarts on the source's target, as it does when the device moves. With no other device it turns off. When the other device does not open, `reconfigure` turns it off and sends `transcription_recognition_error`. |
 
 ### A realtime recognition source
 
@@ -171,6 +171,7 @@ stateDiagram-v2
   accDescr: The core's side of a Talk AI conversation, from the start to the audio being sent, and what ends it.
   [*] --> Idle
   Idle --> Connecting: /set/enable/talk_ai
+  Failed --> Connecting: /set/enable/talk_ai
   Connecting --> Ready: the service is ready
   Ready --> AudioPlaced: talk_ai_audio places the audio
   AudioPlaced --> Sending: first microphone block
@@ -195,7 +196,7 @@ stateDiagram-v2
 
 | From | Event | To | Effect |
 |---|---|---|---|
-| `Idle` | `/set/enable/talk_ai` with the consent | `Connecting` | Starts the `talk-ai` thread under the session lock. |
+| `Idle` or `Failed` | `/set/enable/talk_ai` with the consent | `Connecting` | Starts the `talk-ai` thread under the session lock. A failed session is not open (`Session::open` counts only `connecting` and `ready`), so the start stops it and makes a new session. |
 | `Connecting` | `Event::Ready` on the `talk-ai` thread | `Ready` | Sets the phase and sends `/run/talk_ai_status`. |
 | `Ready` | `/set/enable/talk_ai_audio` | `AudioPlaced` | See [the order of the audio start](#the-order-of-the-audio-start). |
 | `AudioPlaced` | The first microphone block that VRChat does not hold back, with a rate and channels | `Sending` | `sending` is stored true in the capture callback, before the block is sent. Nothing sets it back to false. Only `stopped` clears `sending_audio`. |
@@ -291,7 +292,7 @@ Each row is an order that the code relies on. "Enforced by" says what keeps it; 
 | RO-14 | A bundled ASR server is not stopped while a switch start or restart is in flight, or while a recorder's VAD uses it. A server's end acts only on the sessions bound to that run. | `release_asr_server`, `asr_server_ended` | `starting` and `vad_users` under the toggle lock; the run number | `native/core/tests/transcription_vad.rs`; the launch takeover test in `realtime_servers.rs` |
 | RO-15 | For each realtime item, the final row comes before `translated`, which comes before `outcome`, and each item is settled once. | `delivery.rs` | The reader thread's order and the `pending` set | `native/transcription/tests/realtime_delivery.rs` |
 | RO-16 | A realtime final takes its settings, its chatbox number and its voice generation when it arrives, on the reader thread, before it waits for translation. The word filter decides on arrival only while each microphone line is checked before it is sent (`MIC_CONFIRM_BEFORE_SEND`, #1622, in `mic_line_check`); otherwise the filter is read when `realtime-finals` processes the final, so a filter changed while it waits applies to it. | `realtime_delivery` | The arrival order on one thread | `a_final_keeps_the_languages_it_arrived_with_while_it_waits_to_be_translated`, `a_chat_typed_while_a_final_waits_is_not_replaced_by_that_final_in_the_chatbox` |
-| RO-17 | A message's settings are fixed when it is admitted. Its output switches and routes are read again right before each output, except the overlay's speaker and OCR caption routes, which come from the snapshot, and a queued realtime small-log picture (RR-14). | `Snapshot::capture`, `process_message_stamped` | The language lock and a copy; a read at each output | The realtime and message tests above |
+| RO-17 | A message's settings are fixed when it is admitted. Its output switches and routes are read again right before each output, except the overlay's speaker and OCR caption routes, which come from the snapshot, and a queued realtime small-log picture (RR-14). The chatbox goes out only when its route was on at admission (`snapshot.route_on`) and is still on at the send: a route turned on during translation does not send that message. | `Snapshot::capture`, `process_message_stamped` | The language lock and a copy; a read at each output | The realtime and message tests above |
 | RO-18 | An older message never reaches the chatbox after a newer one went out. The comparison and the send happen under one mutex, and only a send that went out moves the order on. | `ChatboxOrder` | The numbers | `only_a_message_that_went_out_moves_the_chatbox_order_on` (unit test in `messages.rs`) |
 | RO-19 | The outputs run in the order of [A message](#a-message), and the translated speech is asked for before the VR overlay is drawn (#556). | `process_message_stamped` | Only the code's order | `the_translated_speech_is_asked_for_before_the_vr_overlay_is_drawn` |
 | RO-20 | Translations keep the order of their slots. | The translation step of the pipeline | The join order | `several_destinations_translate_at_the_same_time_and_keep_their_slots` |
@@ -372,7 +373,7 @@ Statements found while writing this page that differ from the code on 2026-12-09
 | RD-05 | [Stop and mute](cross-cutting.md#stop-and-mute) says classic transcription keeps the delivery generation from the start of inference for the whole batch of results. | The guard is made for each result when it is emitted, after inference (`on_recorder_event`). See RR-02. |
 | RD-06 | [Accepting and outputting messages](cross-cutting.md#accepting-and-outputting-messages) says a skip by the chatbox order is recorded in `process.log`. | The skip goes only to `/run/io_trace`, which is never written to the log (`UNLOGGED_ENDPOINTS`). |
 | RD-07 | The same section says the conventional speaker gets a chatbox number when its send setting is on. | It gets one whatever that setting is. A number that is never sent does not move the order, so the effect is the same. |
-| RD-08 | The same section says the output switches are read again before each output. | The overlay reads the speaker and OCR caption routes from the snapshot, and a queued realtime small-log picture checks only the end of the run (RR-14). |
+| RD-08 | The same section says the output switches are read again before each output. | The overlay reads the speaker and OCR caption routes from the snapshot, and a queued realtime small-log picture checks only the end of the run (RR-14). The chatbox needs its route on at admission as well as at the send (RO-17). |
 | RD-09 | [Concurrency and locks](ipc-protocol.md#concurrency-and-locks) lists eight endpoints that skip the queue. | `IMMEDIATE_ENDPOINTS` has nine: `/run/stop_saved_phrases_recording` is the ninth. The generated endpoint list already says it is immediate. |
 | RD-10 | [Talk AI](ipc-protocol.md#talk-ai) gives `sending_audio` as the state of sending the voice. | It usually rises after the audio start's answer (RO-23) and stays true while VRChat holds the microphone back (RR-18). |
 | RD-11 | [Proxy conversation](ipc-protocol.md#proxy-conversation) says `/set/disable/talk_ai_proxy` ends the session and answers its status. | The answer comes before the worker ends the session (RR-20). |
@@ -521,7 +522,7 @@ stateDiagram-v2
 | `Recognizing` | リアルタイムの音声認識が入力元を取る | `Off` | 入力元のロックの下で、リアルタイムの音声認識がセッションを置く前に従来の録音を止める。配送世代は変えない。 |
 | `Recognizing` | 取り込みのスレッドでの読み取りの失敗、またはエンジンの失敗 | `Failed` | 従来の録音が停止フラグを立て、`Failed`を1回だけ知らせる。 |
 | `Failed` | 専用のスレッドでの`recorder_failed` | `Off` | リビジョンがまだ失敗した従来の録音のものなら、スイッチをオフに書き、配送世代を取り消し、`/set/disable/transcription_*`とエラーを送る。 |
-| `Failed` | 読み取りの失敗で、デバイスの一覧を読み直すと失敗したデバイスがもう載っていないとき | `Recognizing`か`Off` | `recorder_failed`は代わりに`reconcile_locked`を呼ぶ。デバイスが移ったときと同じく、入力元の対象のデバイスで従来の録音を起動し直し、ほかのデバイスがないときだけオフにする。認識のエラーは送らない。 |
+| `Failed` | 読み取りの失敗で、デバイスの一覧を読み直すと失敗したデバイスがもう載っていないとき | `Recognizing`か`Off` | `recorder_failed`は代わりに`reconcile_locked`を呼ぶ。デバイスが移ったときと同じく、入力元の対象のデバイスで従来の録音を起動し直す。ほかのデバイスがないときはオフにする。ほかのデバイスを開けないときは、`reconfigure`がオフにして`transcription_recognition_error`を送る。 |
 
 ### リアルタイムの音声認識の入力元
 
@@ -570,6 +571,7 @@ stateDiagram-v2
   accDescr: おしゃべりAIの会話の中核の側。開始から音声を送るまでと、それを終えるもの。
   [*] --> Idle
   Idle --> Connecting: /set/enable/talk_ai
+  Failed --> Connecting: /set/enable/talk_ai
   Connecting --> Ready: サービスの準備ができた
   Ready --> AudioPlaced: talk_ai_audioが音声を置いた
   AudioPlaced --> Sending: マイクの最初のブロック
@@ -594,7 +596,7 @@ stateDiagram-v2
 
 | 元 | 出来事 | 先 | 効果 |
 |---|---|---|---|
-| `Idle` | 同意つきの`/set/enable/talk_ai` | `Connecting` | セッションのロックの下で`talk-ai`スレッドを始める。 |
+| `Idle`か`Failed` | 同意つきの`/set/enable/talk_ai` | `Connecting` | セッションのロックの下で`talk-ai`スレッドを始める。失敗したセッションは開いているものに数えない（`Session::open`が数えるのは`connecting`と`ready`だけ）ので、開始はそれを止めて新しいセッションを作る。 |
 | `Connecting` | `talk-ai`スレッドでの`Event::Ready` | `Ready` | phaseを設定し、`/run/talk_ai_status`を送る。 |
 | `Ready` | `/set/enable/talk_ai_audio` | `AudioPlaced` | [音声の開始の順序](#音声の開始の順序)を参照。 |
 | `AudioPlaced` | VRChatが止めていない、レートとチャンネル数のあるマイクの最初のブロック | `Sending` | 取り込みのコールバックで、ブロックを送る前に`sending`をtrueにする。falseに戻すものはない。`sending_audio`を消すのは`stopped`だけである。 |
@@ -690,7 +692,7 @@ stateDiagram-v2
 | RO-14 | 同梱のASRサーバーは、スイッチの開始や起動し直しの途中と、従来の録音のVADが使っている間は止めない。サーバーの終わりは、その実行に結びついたセッションにだけ効く。 | `release_asr_server`、`asr_server_ended` | スイッチのロックの下の`starting`と`vad_users`、実行の番号 | `native/core/tests/transcription_vad.rs`、`realtime_servers.rs`の起動の引き継ぎの試験 |
 | RO-15 | リアルタイムの項目ごとに、確定の行が`translated`より先、`translated`が`outcome`より先に来て、各項目は1回だけ確定する。 | `delivery.rs` | 読むスレッドの並びと`pending`の集合 | `native/transcription/tests/realtime_delivery.rs` |
 | RO-16 | リアルタイムの確定結果は、翻訳を待つ前に、届いたときに読むスレッドの上で、設定、チャットボックスの番号、声の世代を取る。言葉のフィルターが届いたときに判断するのは、マイクの行を送る前に1行ずつ確かめる間（`MIC_CONFIRM_BEFORE_SEND`、#1622、`mic_line_check`）だけである。それ以外では、`realtime-finals`が確定結果を処理するときにフィルターを読むので、待つ間に変えたフィルターがその確定結果に効く。 | `realtime_delivery` | 1つのスレッドの上の届いた順 | `a_final_keeps_the_languages_it_arrived_with_while_it_waits_to_be_translated`、`a_chat_typed_while_a_final_waits_is_not_replaced_by_that_final_in_the_chatbox` |
-| RO-17 | メッセージの設定は受け付けたときに固定する。出力のスイッチと経路は、各出力の直前に読み直す。例外は、スナップショットから読むオーバーレイの聞き取りとOCRの字幕の経路と、待ち行列にあるリアルタイムの小さいログの絵である（RR-14）。 | `Snapshot::capture`、`process_message_stamped` | 言語のロックと写し、各出力での読み直し | 上のリアルタイムとメッセージの試験 |
+| RO-17 | メッセージの設定は受け付けたときに固定する。出力のスイッチと経路は、各出力の直前に読み直す。例外は、スナップショットから読むオーバーレイの聞き取りとOCRの字幕の経路と、待ち行列にあるリアルタイムの小さいログの絵である（RR-14）。チャットボックスへ送るのは、経路が受け付けたときにオンで（`snapshot.route_on`）、送るときにもオンのときだけである。翻訳の間にオンにした経路では、そのメッセージは送らない。 | `Snapshot::capture`、`process_message_stamped` | 言語のロックと写し、各出力での読み直し | 上のリアルタイムとメッセージの試験 |
 | RO-18 | 新しいメッセージが出たあとで、古いメッセージがチャットボックスに届くことはない。比較と送信は1つのミューテックスの下で行い、出た送信だけが順番を進める。 | `ChatboxOrder` | 番号 | `only_a_message_that_went_out_moves_the_chatbox_order_on`（`messages.rs`の単体試験） |
 | RO-19 | 出力は[メッセージ](#メッセージ)の順に動き、訳文の読み上げはVRのオーバーレイを描く前に頼む（#556）。 | `process_message_stamped` | コードの並びだけ | `the_translated_speech_is_asked_for_before_the_vr_overlay_is_drawn` |
 | RO-20 | 翻訳は枠の順を保つ。 | メッセージの処理の翻訳の段階 | joinの順 | `several_destinations_translate_at_the_same_time_and_keep_their_slots` |
@@ -771,7 +773,7 @@ stateDiagram-v2
 | RD-05 | [停止とミュート](cross-cutting.md#停止とミュート)は、従来の文字起こしも、推論の開始のときの配送世代を結果のまとまり全体に使うと言う。 | ガードは、推論のあとで結果を出すときに結果ごとに作る（`on_recorder_event`）。RR-02を参照。 |
 | RD-06 | [メッセージの受付と出力](cross-cutting.md#メッセージの受付と出力)は、チャットボックスの順番による省略を`process.log`に記録すると言う。 | 省略は`/run/io_trace`にしか行かず、これはログに書かない（`UNLOGGED_ENDPOINTS`）。 |
 | RD-07 | 同じ節は、従来のスピーカーは送信の設定がオンのときチャットボックスの番号を取ると言う。 | 設定にかかわらず番号を取る。送らない番号は順番を進めないので、効果は同じである。 |
-| RD-08 | 同じ節は、出力のスイッチを各出力の前に読み直すと言う。 | オーバーレイは聞き取りとOCRの字幕の経路をスナップショットから読み、待ち行列にあるリアルタイムの小さいログの絵は実行の終わりだけを確かめる（RR-14）。 |
+| RD-08 | 同じ節は、出力のスイッチを各出力の前に読み直すと言う。 | オーバーレイは聞き取りとOCRの字幕の経路をスナップショットから読み、待ち行列にあるリアルタイムの小さいログの絵は実行の終わりだけを確かめる（RR-14）。チャットボックスは、送るときだけでなく受け付けたときにも経路がオンである必要がある（RO-17）。 |
 | RD-09 | [並行性とロック](ipc-protocol.md#並行性とロック)は、待ち行列を通らないエンドポイントを8つ挙げる。 | `IMMEDIATE_ENDPOINTS`は9つある。9つ目は`/run/stop_saved_phrases_recording`である。生成するエンドポイントの一覧は、すでにこれを待たないものと示している。 |
 | RD-10 | [おしゃべりAI](ipc-protocol.md#おしゃべりai)は、`sending_audio`を声を送っている状態として示す。 | ふつうは音声の開始の答えのあとで立ち（RO-23）、VRChatがマイクを止めている間もtrueのままである（RR-18）。 |
 | RD-11 | [代理会話](ipc-protocol.md#代理会話)は、`/set/disable/talk_ai_proxy`がセッションを終えて状態を答えると言う。 | 答えは、ワーカーがセッションを終える前に出る（RR-20）。 |
