@@ -1903,4 +1903,82 @@ mod tests {
         // An external server is the user's to start.
         assert_eq!(launch_servers(false, true, [true, true], apart), []);
     }
+
+    struct Silent;
+
+    impl crate::dispatch::Output for Silent {
+        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
+        fn received(&self, _: &str, _: &Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    /// A core that is made and never started, with its settings in `dir`.
+    fn core(dir: &std::path::Path) -> Arc<Core> {
+        use crate::config::{Config, Environment, Platform};
+        let env = Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.to_path_buf(),
+            app_dir: dir.join("app"),
+            data_dir: dir.join("data"),
+            platform: Platform::current(),
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("test-token".into()),
+        };
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        Core::new(config, Arc::new(crate::log::Log::disabled()), Arc::new(Silent), super::super::Services::default())
+    }
+
+    // RR-05 (#1999): a start places its session and delivery as the source's owner under the
+    // state's lock, lets the lock go, then starts them. A stop that lands in between stops the
+    // owner first: the session refuses to start, and the start gives up before it starts the
+    // delivery. Nothing outside can pause a start there, so the test plays that order with the
+    // core's own owner, stop and drain. Every later start of the source (the switch, the settings
+    // page, the recorder, Talk AI) drains it first. The drain waited for the delivery's threads,
+    // which never ran, and failed after its 3 s, until the app restarted.
+    #[test]
+    fn a_stop_between_placing_a_session_and_starting_it_leaves_the_source_free_to_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let source = Source::Mic;
+        let i = index(source);
+        // What the start does under the state's lock, before it lets the lock go.
+        let session = {
+            let mut state = core.realtime().state();
+            let generation = advance(&mut state, i);
+            state.requested[i] = true;
+            let options = Options {
+                base_url: "http://127.0.0.1:9".into(),
+                model: speechcpp::Model {
+                    id: "model".into(),
+                    languages: vec!["ja".into()],
+                    accepts_language: true,
+                    detects_language: false,
+                    options: Vec::new(),
+                },
+                language: "ja".into(),
+                vocabulary: Vec::new(),
+                silence_duration_ms: None,
+                vad_threshold_percent: None,
+                diarizes: false,
+                limits: Default::default(),
+                diagnostics: None,
+            };
+            let endpoint = Endpoint { cookie: 1, serial: 1, name: "mic".into(), media_class: "Audio/Source".into() };
+            let platform = Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new());
+            let session = Session::new(source, options, endpoint, platform);
+            let delivery = core.realtime_delivery(source, generation, &session, false, None, String::new());
+            let owner = Owner { id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint: "mic".into() };
+            state.owners[i] = Some(owner);
+            session
+        };
+        // The stop: the main window's `/run/stop_realtime_asr` for the source.
+        core.stop_realtime(Some(RealtimeSource(source)));
+        // The start goes on: its session refuses to start, so it does not start the delivery.
+        assert_eq!(session.start(), Err(Code::RealtimeSessionSingleUse));
+        // The next start drains the source first: nothing of that owner runs to wait for.
+        assert!(core.drain_realtime(source), "the source's next start finds its previous owner busy");
+        assert!(core.realtime().state().owners[i].is_none(), "the owner that never started is kept");
+        assert_eq!(core.realtime_state()[source.as_str()]["state"], "idle");
+    }
 }
