@@ -139,6 +139,19 @@ pub struct Warning {
     pub on_cpu: bool,
 }
 
+/// A separate GPU the engine may take for `auto` and `gpu`, as the server runner picks one
+/// (`native/server-runner/src/devices.rs`, `preferred_gpu`): a Vulkan device of this PC that
+/// computes, not a software rasterizer or Vulkan mapped onto Direct3D 12.
+fn computes(device: &Device) -> bool {
+    let named = device
+        .name
+        .strip_prefix("Vulkan")
+        .is_some_and(|digits| (1..=2).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit()));
+    let description = device.description.to_ascii_lowercase();
+    let not_computing = ["llvmpipe", "lavapipe", "swiftshader", "direct3d 12", "direct3d12", "microsoft basic"].iter().any(|name| description.contains(name));
+    device.kind == "gpu" && named && !not_computing
+}
+
 fn is_gpu(device: &Device) -> bool {
     device.kind == "gpu" || device.kind == "igpu"
 }
@@ -157,7 +170,7 @@ pub fn engine_gpu<'a>(hardware: &'a Hardware, device_mode: &str) -> Option<&'a D
     }
     let memory = |device: &Device| device.memory_total.filter(|total| positive(*total)).unwrap_or(0);
     let mut best: Option<&Device> = None;
-    for device in hardware.devices.iter().filter(|device| device.kind == "gpu") {
+    for device in hardware.devices.iter().filter(|device| computes(device)) {
         if best.is_none_or(|best| memory(device) > memory(best)) {
             best = Some(device);
         }
@@ -307,6 +320,17 @@ mod tests {
         assert_eq!(translation_device_mode(&json!({ "device": "directml", "device_index": 1 }), &pc).as_deref(), Some("Vulkan1"));
         assert_eq!(translation_device_mode(&json!({ "device": "directml", "device_index": 5 }), &pc), None, "not among the devices");
         assert_eq!(translation_device_mode(&json!({ "device": "openvino" }), &pc), None);
+    }
+
+    #[test]
+    fn auto_does_not_take_a_gpu_the_engine_would_not_compute_on() {
+        // Vulkan mapped onto Direct3D 12: the engine runs "auto" on the CPU there.
+        let layered = hardware(json!([{ "name": "Vulkan1", "description": "Microsoft Direct3D12 (NVIDIA GeForce RTX 3060 Ti)", "kind": "gpu", "memory_total": 8 * GIB }]));
+        assert_eq!(engine_gpu(&layered, "auto"), None);
+        assert_eq!(engine_gpu(&layered, "gpu"), None);
+        // An ordinary separate GPU is still taken.
+        let separate = hardware(json!([{ "name": "Vulkan0", "description": "NVIDIA GeForce RTX 3060 Ti", "kind": "gpu", "memory_total": 8 * GIB }]));
+        assert_eq!(engine_gpu(&separate, "auto").map(|device| device.name.as_str()), Some("Vulkan0"));
     }
 
     #[test]
