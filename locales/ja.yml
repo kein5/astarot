@@ -4385,6 +4385,12 @@ cpui:
             check_on_request: "「再確認」を押すと、エンジンにつながるか確かめて、声の一覧を読みます。"
             # A voice of an installed engine in the list: its speaker and its style.
             engine_voice: "{{speaker}}（{{style}}）"
+            # The check reached the engine, but its list of voices could not be read.
+            voices_failed: "エンジンには届きましたが、声の一覧を読めませんでした。「再確認」を押して、もう一度試します。"
+            # A saved monitor output that is the same device as the speech output: it stays
+            # chosen, and another one is to be chosen.
+            monitor_same_as_output: "{{device}}（読み上げの出力先と同じ）"
+            monitor_choose_other: "モニターは、読み上げの出力先と同じ装置では鳴らせません。別の装置を選びます。"
             # A voice name the core would refuse is not sent.
             voice_invalid: "声の名前は128文字までで、改行やタブなどの制御文字は使えません。それを取り除いて入れ直します。"
         # The desktop captions' rows on the "Captions and VR" page. The CPUI caption window shows

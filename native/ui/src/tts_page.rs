@@ -175,6 +175,9 @@ pub struct TtsPage {
     engine_result: Option<Value>,
     /// The engine and the address the last check asked: its answer belongs to them only.
     engine_checked: Option<(String, String)>,
+    /// An engine whose check waits for a change of its address being saved: "Check again" was
+    /// pressed as the address was changed.
+    check_after_save: Option<&'static str>,
     checks_sent: u64,
     /// Whether the page's reads were sent since it was shown.
     asked: bool,
@@ -228,6 +231,8 @@ impl TtsPage {
             self.asked = true;
             self.read_devices(link);
             self.read_servers(link);
+            // Shown again: a model may have been downloaded from another page meanwhile.
+            self.downloads.read_state_again();
         }
         self.writes.poll(link);
         if let Some(reply) = self.voice_write.poll(link) {
@@ -636,10 +641,22 @@ impl TtsPage {
             };
             status_readout(ui, theme, tone, &said);
         });
-        if recheck && let Some(link) = link {
-            let url = voice.get(engine.url_field).and_then(Value::as_str).unwrap_or(engine.example).to_owned();
-            self.check_engine(link, engine.id, &url);
+        // "Check again" pressed as the address was changed checks the new address once it is
+        // saved; a refused address is said, and nothing is checked.
+        if recheck && (change.is_some() || self.voice_write.is_pending()) {
+            self.check_after_save = Some(engine.id);
+        } else if recheck && let Some(link) = link {
+            self.check_engine(link, engine.id, &saved_url);
             ui.request_repaint();
+        }
+        if self.check_after_save == Some(engine.id) && change.is_none() && !self.voice_write.is_pending() {
+            self.check_after_save = None;
+            if self.voice_refusal.is_none()
+                && let Some(link) = link
+            {
+                self.check_engine(link, engine.id, &saved_url);
+                ui.request_repaint();
+            }
         }
 
         // The voice, among the ones the check listed. The saved one stays while the engine is
@@ -662,7 +679,13 @@ impl TtsPage {
             change = Some(json!({ "engine_voice_id": chosen, "engine_voice_speaker": part("speaker"), "engine_voice_style": part("style") }));
         }
         if result.as_ref().is_some_and(|result| result.get("connected").and_then(Value::as_bool) == Some(true)) && voices.is_empty() {
-            describe(ui, theme, &voice_ui::engine::NO_VOICES.to_string());
+            // Reached, but the list could not be read: that is said, not that it has no voice.
+            let list_failed = result.as_ref().and_then(|result| result.get("error_code")).is_some_and(|code| code.as_str().is_some_and(|code| !code.is_empty()));
+            if list_failed {
+                status_readout(ui, theme, ReadoutTone::Warning, &own_text::VOICES_FAILED.to_string());
+            } else {
+                describe(ui, theme, &voice_ui::engine::NO_VOICES.to_string());
+            }
         }
         (change, open)
     }
@@ -742,10 +765,22 @@ impl TtsPage {
         let output = of("output_device");
         let playable: Vec<(String, String)> = monitor_devices(&devices, &output, &of("routing")).into_iter().cloned().collect();
         let saved = of("monitor_device");
-        let options = device_options(&playable, &saved, voice::MONITOR_DEFAULT);
+        let mut options = device_options(&playable, &saved, voice::MONITOR_DEFAULT);
+        // A saved output that is connected but is the speech output now: said as such, not as
+        // disconnected, with the way out.
+        let same_as_output = devices.iter().find(|(id, _)| *id == saved && !playable.iter().any(|(playable, _)| playable == id));
+        if let Some((id, label)) = same_as_output {
+            let device = if label.is_empty() { id.clone() } else { label.clone() };
+            if let Some(option) = options.iter_mut().find(|(option, _)| option == id) {
+                option.1 = tr!(own_text::MONITOR_SAME_AS_OUTPUT, device = device).to_string();
+            }
+        }
         let row = ChoiceRow { id: rows::MONITOR_DEVICE, label: voice::MONITOR_DEVICE, description: None, value: &saved, options: &options, disabled: off || self.device_list.is_none(), refusal: None };
         if let Some(chosen) = choice_row(ui, theme, page, row) {
             change = Some(json!({ "monitor_device": chosen }));
+        }
+        if same_as_output.is_some() {
+            status_readout(ui, theme, ReadoutTone::Warning, &own_text::MONITOR_CHOOSE_OTHER.to_string());
         }
         let volume = of("monitor_volume").parse::<i64>().unwrap_or(100);
         let said = |value: i64| {
