@@ -11,6 +11,11 @@
 //! Phrases are cut by the energy listener, or by a VAD engine when the settings carry one
 //! ([`crate::vad`]); the transcriber then joins them the way that path needs.
 //!
+//! What is heard belongs to the owner's delivery epoch it was heard in ([`Hold::epoch`]). When
+//! the epoch moves, as when VRChat holds the microphone back, what was heard before is dropped
+//! wherever it waits: it is not asked about, and a transcript of a request that began before
+//! carries the older epoch, which the owner no longer delivers (#1999, RR-02).
+//!
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
 use astarot_error_codes::{DiagnosticCause, UiErrorCode};
@@ -23,7 +28,7 @@ use crate::phrases::{Clip, Merge, Note, Phrases};
 use crate::providers::{ApiError, AsrFailed};
 use crate::vad::{Noted, Segmenter, Vad};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -77,12 +82,29 @@ impl Failure {
     }
 }
 
+/// What the owner holds a recorder to. The owner moves both; the recorder only reads them.
+#[derive(Clone, Debug, Default)]
+pub struct Hold {
+    /// While set (mic mute sync), nothing is heard; when it clears, what was heard before is
+    /// forgotten.
+    pub paused: Arc<AtomicBool>,
+    /// The owner's delivery epoch of the source (#1999, RR-02). What is heard belongs to the epoch
+    /// it was heard in: once the epoch moves, it is not asked about, and the transcript of a
+    /// request that began before carries the older epoch. An owner that pauses and revokes at once
+    /// sets `paused` first, so that the listener, which reads the epoch before `paused`, never
+    /// hears in the new epoch what the pause holds back.
+    pub epoch: Arc<AtomicU64>,
+}
+
 /// What the recorder tells its owner. Called on the recorder's threads.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
     /// The rms of a buffer, for the volume meter.
     Energy(u32),
-    Transcript(Transcript),
+    /// A transcript, with the delivery epoch ([`Hold::epoch`]) its audio was heard and asked
+    /// about in; 0 for a recorder started without a hold. The owner delivers it only while that
+    /// epoch holds.
+    Transcript(Transcript, u64),
     /// The pipeline stopped; reported once.
     Failed(Failure),
 }
@@ -94,8 +116,8 @@ struct Shared {
     source: Source,
     diagnostics: Option<Diagnostics>,
     stop: AtomicBool,
-    /// Mute sync holds the source back while set (shared with the owner, which sets it).
-    paused: Arc<AtomicBool>,
+    /// Shared with the owner, which sets it.
+    hold: Hold,
     failed: AtomicBool,
     clips: Mutex<ClipQueue>,
     ready: Condvar,
@@ -112,11 +134,31 @@ struct Shared {
 struct ClipQueue {
     clips: VecDeque<Clip>,
     format: Option<(u32, usize)>,
-    /// A resume asks the transcriber to forget what it was building.
+    /// A resume or a revocation asks the transcriber to forget what it was building.
     reset: bool,
+    /// The delivery epoch the queued clips were heard in. Only the listener moves it, when it
+    /// finds the epoch moved and empties the queue.
+    epoch: u64,
 }
 
 impl Shared {
+    fn new(source: Source, diagnostics: Option<Diagnostics>, hold: Hold, on_event: Arc<dyn Fn(Event) + Send + Sync>) -> Shared {
+        let heard_in = hold.epoch.load(Ordering::SeqCst);
+        Shared {
+            source,
+            diagnostics,
+            stop: AtomicBool::new(false),
+            hold,
+            failed: AtomicBool::new(false),
+            clips: Mutex::new(ClipQueue { epoch: heard_in, ..ClipQueue::default() }),
+            ready: Condvar::new(),
+            asking: Mutex::new(false),
+            answered: Condvar::new(),
+            on_event,
+            recent: Mutex::new(VecDeque::new()),
+        }
+    }
+
     fn fail(&self, failure: Failure) -> bool {
         if self.stop.load(Ordering::SeqCst) || self.failed.swap(true, Ordering::SeqCst) {
             return false;
@@ -129,6 +171,11 @@ impl Shared {
 
     fn running(&self) -> bool {
         !self.stop.load(Ordering::SeqCst)
+    }
+
+    /// The owner's delivery epoch now ([`Hold::epoch`]).
+    fn epoch(&self) -> u64 {
+        self.hold.epoch.load(Ordering::SeqCst)
     }
 
     fn heard(&self, level: u32) {
@@ -219,8 +266,10 @@ type Chunk = (Vec<i16>, u32, u16);
 impl Recorder {
     /// Opens the first of `candidates` that opens (the chosen device, then the default, then
     /// the others, as `_start` tried them) and starts. `recognize` is `None` for the volume
-    /// meter alone. While `paused` is set (mic mute sync) nothing is heard; when it clears,
-    /// what was heard before is forgotten (`pauseMicTranscript`, `resumeMicTranscript`).
+    /// meter alone. While the `hold` is paused (mic mute sync) nothing is heard; when it clears,
+    /// what was heard before is forgotten (`pauseMicTranscript`, `resumeMicTranscript`). When its
+    /// epoch moves, what was heard before is forgotten as well ([`Hold::epoch`]). Without a hold,
+    /// nothing is held back.
     /// `Err(StartFailure)` with `failure == Failure::OPEN` when none opened; call
     /// [`StartFailure::report_causes`] after notifying the UI and releasing locks.
     #[allow(clippy::too_many_arguments)]
@@ -231,22 +280,10 @@ impl Recorder {
         settings: Settings,
         recognize: Option<Recognize>,
         energy: bool,
-        paused: Option<Arc<AtomicBool>>,
+        hold: Option<Hold>,
         on_event: Arc<dyn Fn(Event) + Send + Sync>,
     ) -> Result<Recorder, StartFailure> {
-        let shared = Arc::new(Shared {
-            source,
-            diagnostics: settings.diagnostics.clone(),
-            stop: AtomicBool::new(false),
-            paused: paused.unwrap_or_default(),
-            failed: AtomicBool::new(false),
-            clips: Mutex::new(ClipQueue::default()),
-            ready: Condvar::new(),
-            asking: Mutex::new(false),
-            answered: Condvar::new(),
-            on_event,
-            recent: Mutex::new(VecDeque::new()),
-        });
+        let shared = Arc::new(Shared::new(source, settings.diagnostics.clone(), hold.unwrap_or_default(), on_event));
         let mut opened = None;
         let mut open_errors = Vec::new();
         for candidate in candidates {
@@ -354,10 +391,12 @@ struct Asking<'a>(&'a Shared);
 
 impl<'a> Asking<'a> {
     /// `None` once the recorder is stopping: no request starts then. Checked under the lock a
-    /// stop waits with, so a stop either sees this request or this sees the stop.
-    fn begin(shared: &'a Shared) -> Option<Asking<'a>> {
+    /// stop waits with, so a stop either sees this request or this sees the stop. `None` as well
+    /// once the delivery epoch moved from `heard_in`, the epoch of the audio to ask about: what
+    /// was heard before is not sent (RR-02).
+    fn begin(shared: &'a Shared, heard_in: u64) -> Option<Asking<'a>> {
         let mut asking = shared.asking.lock().unwrap_or_else(|e| e.into_inner());
-        if !shared.running() {
+        if !shared.running() || shared.epoch() != heard_in {
             return None;
         }
         *asking = true;
@@ -385,6 +424,8 @@ impl Drop for Recorder {
 fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, energy: bool, transcribing: bool) {
     let mut listener: Option<(Box<dyn Segmenter>, u32, usize)> = None;
     let mut was_paused = false;
+    // The delivery epoch of what the segmenter holds and the queue keeps.
+    let mut heard_in = shared.clips.lock().unwrap_or_else(|e| e.into_inner()).epoch;
     while shared.running() {
         let (samples, rate, channels) = match receiver.recv_timeout(Duration::from_millis(100)) {
             Ok(chunk) => chunk,
@@ -392,7 +433,21 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
             Err(RecvTimeoutError::Disconnected) => break,
         };
         shared.heard(pcm::rms(&samples));
-        if shared.paused.load(Ordering::SeqCst) {
+        // RR-02: once delivery was revoked, what was heard before it is dropped, also when the
+        // revocation came with a mute too short for any audio to arrive during it. Read before
+        // the pause ([`Hold::epoch`]).
+        let epoch = shared.epoch();
+        if epoch != heard_in {
+            heard_in = epoch;
+            if let Some((listener, _, _)) = listener.as_mut() {
+                listener.reset();
+            }
+            let mut queue = shared.clips.lock().unwrap_or_else(|e| e.into_inner());
+            queue.clips.clear();
+            queue.reset = true;
+            queue.epoch = epoch;
+        }
+        if shared.hold.paused.load(Ordering::SeqCst) {
             if let Some((listener, _, _)) = listener.as_mut() {
                 listener.reset();
             }
@@ -453,11 +508,8 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
 fn transcribe(shared: Arc<Shared>, settings: Settings, mut recognize: Recognize) {
     let mut phrases: Option<(Phrases, u32, usize)> = None;
     while shared.running() {
-        let mut pending = {
+        let (mut pending, heard_in) = {
             let mut queue = shared.clips.lock().unwrap_or_else(|e| e.into_inner());
-            if std::mem::take(&mut queue.reset) {
-                phrases = None;
-            }
             let timeout = phrases.as_ref().and_then(|(p, _, _)| p.wait_timeout());
             if queue.clips.is_empty() && shared.running() {
                 queue = match timeout {
@@ -468,29 +520,46 @@ fn transcribe(shared: Arc<Shared>, settings: Settings, mut recognize: Recognize)
             if !shared.running() {
                 return;
             }
+            // Read after the wait: a resume or a revocation during it is followed by what is
+            // heard after it, which must not be joined to what was being built.
+            if std::mem::take(&mut queue.reset) {
+                phrases = None;
+            }
             let Some((rate, channels)) = queue.format else { continue };
+            // RR-02: what was heard before delivery was last revoked is not asked about, neither
+            // what waits nor the utterance being built. The listener drops both too (`reset`),
+            // but only at its next piece of audio, which may come long after the revocation.
+            let epoch = shared.epoch();
+            if queue.epoch != epoch {
+                queue.clips.clear();
+                phrases = None;
+            }
             if phrases.as_ref().is_none_or(|(_, r, c)| (*r, *c) != (rate, channels)) {
                 let built = Phrases::new(rate, channels, settings.phrase_timeout, settings.max_phrases);
                 phrases = Some((if settings.vad.is_some() { built.segmented() } else { built }, rate, channels));
             }
-            std::mem::take(&mut queue.clips)
+            (std::mem::take(&mut queue.clips), epoch)
         };
         let (builder, rate, channels) = phrases.as_mut().expect("made above");
         let (rate, channels) = (*rate, *channels);
-        let mut asr = |samples: &[i16]| match Asking::begin(&shared) {
+        let mut asr = |samples: &[i16]| match Asking::begin(&shared, heard_in) {
             Some(_asking) => recognize(&pcm::to_mono(samples, channels), rate),
-            // Stopping: what is left is not asked about, and nothing is delivered.
+            // Stopping, or delivery revoked since this was heard: what is left is not asked
+            // about, and nothing is delivered.
             None => Ok(None),
         };
         let drained = builder.drain(&mut pending, &mut asr);
         if let Some(diagnostics) = &shared.diagnostics {
             noted(diagnostics, shared.source, settings.vad.is_some(), builder.take_notes());
         }
-        // What was not drained goes back in front of anything newer.
+        // What was not drained goes back in front of anything newer, unless the listener has
+        // dropped what was heard in its epoch meanwhile.
         if !pending.is_empty() {
             let mut queue = shared.clips.lock().unwrap_or_else(|e| e.into_inner());
-            while let Some(clip) = pending.pop_back() {
-                queue.clips.push_front(clip);
+            if queue.epoch == heard_in {
+                while let Some(clip) = pending.pop_back() {
+                    queue.clips.push_front(clip);
+                }
             }
         }
         if let Err(failed) = drained {
@@ -501,7 +570,10 @@ fn transcribe(shared: Arc<Shared>, settings: Settings, mut recognize: Recognize)
             if !shared.running() {
                 return;
             }
-            (shared.on_event)(Event::Transcript(result));
+            // The owner keeps this epoch for the whole batch ("Stop and mute" in
+            // `docs/spec/cross-cutting.md`): a revocation since the audio was heard drops this
+            // transcript and the ones after it.
+            (shared.on_event)(Event::Transcript(result, heard_in));
         }
     }
 }
@@ -565,5 +637,111 @@ fn noted(diagnostics: &Diagnostics, source: Source, vad: bool, notes: Vec<Note>)
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vad::Cut;
+
+    #[test]
+    fn no_request_starts_once_delivery_was_revoked_since_the_audio_was_heard() {
+        let hold = Hold::default();
+        let shared = Shared::new(Source::Mic, None, hold.clone(), Arc::new(|_| {}));
+        let heard_in = shared.epoch();
+        drop(Asking::begin(&shared, heard_in).expect("asks about audio heard in the current epoch"));
+
+        hold.epoch.fetch_add(1, Ordering::SeqCst);
+        assert!(Asking::begin(&shared, heard_in).is_none(), "asked about audio heard before the revocation");
+        drop(Asking::begin(&shared, heard_in + 1).expect("asks about audio heard after the revocation"));
+
+        shared.stop.store(true, Ordering::SeqCst);
+        assert!(Asking::begin(&shared, heard_in + 1).is_none(), "asked while stopping");
+    }
+
+    fn until(what: &str, condition: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !condition() {
+            assert!(Instant::now() < deadline, "timed out waiting until {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// No listener runs here, as when the capture delivers nothing after a revocation: only the
+    /// transcriber can tell that the epoch moved.
+    #[test]
+    fn what_was_heard_before_a_revocation_is_not_asked_about_while_nothing_new_is_heard() {
+        let hold = Hold::default();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let shared = Arc::new(Shared::new(
+            Source::Mic,
+            None,
+            hold.clone(),
+            Arc::new(move |event| sink.lock().unwrap().push(event)),
+        ));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let recognize: Recognize = {
+            let (asked, hold) = (Arc::clone(&asked), hold.clone());
+            Box::new(move |samples, _| {
+                let mut asked = asked.lock().unwrap();
+                asked.push(samples.len());
+                if asked.len() == 1 {
+                    // VRChat holds the microphone back while the first request runs.
+                    hold.epoch.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(Some(crate::Transcript { text: samples.len().to_string(), language: None, asr_ms: 1 }))
+            })
+        };
+        let settings = Settings {
+            threshold: 300.0,
+            automatic_threshold: false,
+            record_timeout: 0.25,
+            phrase_timeout: 0.25,
+            max_phrases: 3,
+            vad: None,
+            diagnostics: None,
+        };
+        // 16 kHz mono. The first two clips make one phrase. The third starts after the phrase
+        // timeout, so the first two are asked about, the third starts a phrase that waits, and
+        // the fourth waits in the queue.
+        let heard = Instant::now().checked_sub(Duration::from_secs(5)).expect("the clock has run 5 s");
+        let clip = |samples: usize, ended_ms: u64| Clip {
+            samples: vec![1; samples],
+            ended: heard + Duration::from_millis(ended_ms),
+            cut: Cut::Silence,
+        };
+        {
+            let mut queue = shared.clips.lock().unwrap();
+            queue.format = Some((16000, 1));
+            queue.clips.extend([clip(1600, 0), clip(800, 150), clip(1000, 1000), clip(900, 1050)]);
+        }
+        let worker = {
+            let shared = Arc::clone(&shared);
+            std::thread::spawn(move || transcribe(shared, settings, recognize))
+        };
+        until("the first phrase's transcript came", || !events.lock().unwrap().is_empty());
+        until("the transcriber went back to the queue", || shared.clips.lock().unwrap().clips.is_empty());
+
+        // Something is heard again, as the listener queues it after the revocation.
+        {
+            let mut queue = shared.clips.lock().unwrap();
+            queue.clips.clear();
+            queue.reset = true;
+            queue.epoch = 1;
+            queue.clips.push_back(Clip { samples: vec![1; 2000], ended: Instant::now(), cut: Cut::Silence });
+        }
+        shared.ready.notify_all();
+        until("what was heard after the revocation was asked about", || asked.lock().unwrap().contains(&2000));
+        shared.stop.store(true, Ordering::SeqCst);
+        shared.ready.notify_all();
+        worker.join().unwrap();
+
+        assert_eq!(*asked.lock().unwrap(), [2400, 2000], "audio heard before the revocation was asked about");
+        let transcript = |text: &str, heard_in: u64| {
+            Event::Transcript(crate::Transcript { text: text.into(), language: None, asr_ms: 1 }, heard_in)
+        };
+        assert_eq!(*events.lock().unwrap(), [transcript("2400", 0), transcript("2000", 1)]);
     }
 }
