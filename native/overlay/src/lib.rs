@@ -77,6 +77,11 @@ pub struct OverlayWindowSpec {
     pub font_path: Option<PathBuf>,
     /// The look of the caption: its size, plate and text. The renderer's default when None.
     pub caption_style: Option<caption::CaptionStyle>,
+    /// For a backend that cannot tell the size of the screen it shows on
+    /// ([`OverlayBackend::work_area`] is None): a window kept this far above the screen's bottom
+    /// edge, centred across it, instead of at [`Self::bounds`]' place. None for a window placed
+    /// by its bounds.
+    pub bottom_margin: Option<i32>,
 }
 
 impl OverlayWindowSpec {
@@ -95,6 +100,7 @@ impl OverlayWindowSpec {
             caption_text: None,
             font_path: None,
             caption_style: None,
+            bottom_margin: None,
         }
     }
 
@@ -113,6 +119,7 @@ impl OverlayWindowSpec {
             caption_text: None,
             font_path: None,
             caption_style: None,
+            bottom_margin: None,
         }
     }
 
@@ -131,6 +138,7 @@ impl OverlayWindowSpec {
             caption_text: None,
             font_path: None,
             caption_style: None,
+            bottom_margin: None,
         }
     }
 
