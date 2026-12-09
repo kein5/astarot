@@ -329,6 +329,8 @@ pub(crate) struct Review {
 
 /// What the list asks its host to do this frame; nothing is done by the list itself.
 const REVIEW_DIALOG: &str = "model-download-review";
+/// A gap between two looks this long means the list was not shown in between.
+const SHOWN_AGAIN: Duration = Duration::from_secs(1);
 
 /// The model downloads over a [`CoreLink`]: the catalog, the state, the review and its start.
 #[derive(Default)]
@@ -352,6 +354,8 @@ pub struct ModelDownloads {
     hardware_started: bool,
     /// Whether the read under way was sent before the probe was asked to measure again.
     hardware_read_stale: bool,
+    /// When the list last looked: a gap means it is shown anew.
+    hardware_polled_at: Option<Instant>,
     /// Where each target's engine runs (`auto`, `cpu`, `gpu` or a device's name), and the local
     /// translation's own device setting ([`Self::use_devices`]).
     device_modes: HashMap<String, String>,
@@ -412,6 +416,12 @@ impl ModelDownloads {
     /// never ran is asked for once, as the shipping list does when it is shown: it starts
     /// speech.cpp to list the devices, without a model and without the network.
     fn poll_hardware(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
+        // A list shown anew reads what was measured again: another page may have asked the
+        // probe to measure again meanwhile. The read starts no probe.
+        if self.hardware_polled_at.is_some_and(|polled| now.saturating_duration_since(polled) >= SHOWN_AGAIN) {
+            self.hardware_asked = None;
+        }
+        self.hardware_polled_at = Some(now);
         // A read sent before the probe was asked to measure again tells the state from before
         // it: taken, it would turn "probing" back into "unknown".
         if let Some(reply) = self.hardware_read.poll(link)
