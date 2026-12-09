@@ -4,29 +4,29 @@
 title = "Talk AI conversation"
 title_ja = "おしゃべりAIの会話"
 summary = "`Conversation` tracks what a Talk AI conversation is doing, whichever service it is with (OpenAI Realtime or Gemini Live). It is pure: `step(Input)` returns what to send to the service and what to tell the app, and the session's thread carries them out. Nothing goes to the service before it is there, only the settings go before it took them, and nothing at all goes once the app stopped the conversation (ADR-018)."
-summary_ja = "`Conversation`は、おしゃべりAIの会話がいま何をしているかを、相手のサービス（OpenAI RealtimeかGemini Live）にかかわらず追います。入出力を持たない純粋な処理で、`step(Input)`がサービスに送るものとアプリに伝えるものを返し、セッションのスレッドがそれを実行します。サービスにつながる前には何も送らず、設定を受け付けられる前には設定だけを送り、アプリが会話を止めたあとは何も送りません（ADR-018）。"
+summary_ja = "`Conversation`は、おしゃべりAIの会話がいま何をしているかを、相手のサービス（OpenAI RealtimeかGemini Live）にかかわらず追う。入出力を持たない純粋な処理で、`step(Input)`がサービスに送るものとアプリに伝えるものを返し、セッションのスレッドがそれを実行する。サービスにつながる前には何も送らず、設定を受け付けられる前には設定だけを送り、アプリが会話を止めたあとは何も送らない（ADR-018）。"
 code = ["native/talk-ai/src/conversation.rs"]
 test = "native/talk-ai/tests/state_machine.rs"
 
 [[state]]
 id = "Opening"
 description = "Waiting for the service, then for it to take the settings. Audio and pictures are dropped."
-description_ja = "サービスを待ち、次に設定を受け付けられるのを待っている状態です。音声と画像は捨てます。"
+description_ja = "サービスを待ち、次に設定を受け付けられるのを待っている状態である。音声と画像は捨てる。"
 
 [[state]]
 id = "Listening"
 description = "The settings were taken and no answer is being made or played. Audio and pictures go to the service."
-description_ja = "設定を受け付けられ、作っている回答も再生している回答もない状態です。音声と画像をサービスに送ります。"
+description_ja = "設定を受け付けられ、作っている回答も再生している回答もない状態である。音声と画像をサービスに送る。"
 
 [[state]]
 id = "Answering"
 description = "An answer is being made or played. Its audio is counted, to know where the user stopped hearing it."
-description_ja = "回答を作っているか、再生している状態です。どこまで聞こえたかが分かるように、その音声を数えます。"
+description_ja = "回答を作っているか、再生している状態である。どこまで聞こえたかが分かるように、その音声を数える。"
 
 [[state]]
 id = "Stopped"
 description = "The app stopped the conversation. Nothing goes to the service any more."
-description_ja = "アプリが会話を止めた状態です。サービスにはもう何も送りません。"
+description_ja = "アプリが会話を止めた状態である。サービスにはもう何も送らない。"
 
 [[transition]]
 id = "created"
@@ -44,7 +44,7 @@ event_ja = "SessionOpened（サービスがつながった）"
 guard = "The settings have not gone yet."
 guard_ja = "設定をまだ送っていないとき。"
 effect = "Sends the session's settings (`UpdateSession`)."
-effect_ja = "セッションの設定を送ります（`UpdateSession`）。"
+effect_ja = "セッションの設定を送る（`UpdateSession`）。"
 
 [[transition]]
 id = "ready"
@@ -53,7 +53,7 @@ to = "Listening"
 event = "SessionReady"
 event_ja = "SessionReady（設定を受け付けられた）"
 effect = "Tells the app it is ready."
-effect_ja = "準備ができたことをアプリに伝えます。"
+effect_ja = "準備ができたことをアプリに伝える。"
 
 [[transition]]
 id = "answer"
@@ -62,7 +62,7 @@ to = "Answering"
 event = "ResponseStarted or its audio"
 event_ja = "ResponseStartedかその音声"
 effect = "Starts counting a new answer. A ResponseStarted also tells the app the answer started (`AnswerStarted`, #977)."
-effect_ja = "新しい回答を数え始めます。ResponseStartedのときは、回答が始まったこともアプリに伝えます（`AnswerStarted`、#977）。"
+effect_ja = "新しい回答を数え始める。ResponseStartedのときは、回答が始まったこともアプリに伝える（`AnswerStarted`、#977）。"
 
 [[transition]]
 id = "replace"
@@ -73,7 +73,7 @@ event_ja = "別の回答が始まった"
 guard = "A response with another ID starts, or its audio comes."
 guard_ja = "別のIDの応答が始まったか、その音声が届いたとき。"
 effect = "Stops the old answer where it was heard (`StopPlayback`, `Truncate`) when some of its audio is unheard, and counts the new one."
-effect_ja = "古い回答にまだ聞こえていない音声があれば、聞こえたところで止め（`StopPlayback`、`Truncate`）、新しい回答を数えます。"
+effect_ja = "古い回答にまだ聞こえていない音声があれば、聞こえたところで止め（`StopPlayback`、`Truncate`）、新しい回答を数える。"
 
 [[transition]]
 id = "done"
@@ -84,7 +84,7 @@ event_ja = "ResponseDoneと再生の終わり"
 guard = "The service finished the answer and the app played all of its audio."
 guard_ja = "サービスが回答を送り終え、アプリがその音声をすべて再生したとき。"
 effect = "Tells the app the answer is done (`AnswerDone`) when ResponseDone comes, which can be before all of its audio has played; the change when the last audio has played tells nothing more."
-effect_ja = "ResponseDoneが届いた時点で、回答が終わったこと（`AnswerDone`）をアプリに伝えます。音声をまだすべて再生していないこともあり、そのあと再生し終えて変わるときには、何も伝えません。"
+effect_ja = "ResponseDoneが届いた時点で、回答が終わったこと（`AnswerDone`）をアプリに伝える。音声をまだすべて再生していないこともあり、そのあと再生し終えて変わるときには、何も伝えない。"
 
 [[transition]]
 id = "interrupt"
@@ -95,7 +95,7 @@ event_ja = "InterruptかInterrupted"
 guard = "The app stops the answer (the user cut in or pressed stop), or the service stopped it itself."
 guard_ja = "アプリが回答を止めたか（利用者が話し始めたか、止めるボタンを押した）、サービスが自分で止めたとき。"
 effect = "When some of the answer's audio is unheard, stops what plays and cuts the answer where it was heard (`StopPlayback`, `Truncate`); asks the service to stop an answer it still makes (`CancelResponse`) when the app stopped it."
-effect_ja = "回答にまだ聞こえていない音声があれば、再生を止め、聞こえたところで回答を切ります（`StopPlayback`、`Truncate`）。アプリが止めたときは、サービスがまだ作っている回答の中止も求めます（`CancelResponse`）。"
+effect_ja = "回答にまだ聞こえていない音声があれば、再生を止め、聞こえたところで回答を切る（`StopPlayback`、`Truncate`）。アプリが止めたときは、サービスがまだ作っている回答の中止も求める（`CancelResponse`）。"
 
 [[transition]]
 id = "stop"
@@ -104,7 +104,7 @@ to = "Stopped"
 event = "Stop"
 event_ja = "Stop（アプリが止めた）"
 effect = "Sends nothing more."
-effect_ja = "それ以降は何も送りません。"
+effect_ja = "それ以降は何も送らない。"
 
 [[transition]]
 id = "finished"
@@ -113,4 +113,4 @@ to = "[*]"
 event = "any later input"
 event_ja = "そのあとの入力"
 effect = "Ignores it: nothing is sent or told."
-effect_ja = "入力を無視し、何も送らず、何も伝えません。"
+effect_ja = "入力を無視し、何も送らず、何も伝えない。"
