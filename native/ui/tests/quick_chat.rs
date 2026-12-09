@@ -278,3 +278,17 @@ fn a_narrow_low_window_at_a_large_ui_size_keeps_the_field_and_the_button() {
     assert!(stage.named(&field_name()).is_some(), "{:?}", stage.names());
     assert!(stage.named(&text::SEND.to_string()).is_some(), "{:?}", stage.names());
 }
+
+#[test]
+fn a_message_sent_with_enter_keeps_its_caret_where_it_was() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("ab");
+    stage.key(Key::Left);
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
+    assert_eq!(stage.app.draft, "ab", "no line break is typed");
+    // Kept (the message was refused, or the box is not emptied): typing goes on at the caret.
+    stage.type_text("x");
+    assert_eq!(stage.app.draft, "axb");
+}
