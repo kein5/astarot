@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use astarot_net_transport::http::{self, read_response, send_request};
-use astarot_net_transport::{Cancel, ClientConfig, Stream};
+pub use astarot_net_transport::Cancel;
+use astarot_net_transport::{ClientConfig, Stream};
 
 use super::Error;
 use crate::url;
@@ -155,8 +156,14 @@ pub fn open_public(url: &str, timeout: Duration, hosts: &[&str]) -> Result<Publi
 /// around it. For requests a user behind a proxy expects to work as their browser does, such as
 /// the update check. The model downloads keep [`open_public`].
 pub fn open_public_through_system_proxy(url: &str, timeout: Duration, hosts: &[&str]) -> Result<PublicResponse, Error> {
+    open_public_through_system_proxy_until(url, timeout, hosts, &Cancel::new())
+}
+
+/// [`open_public_through_system_proxy`] that `stop` ends from another thread: the connection
+/// being made, each redirect's, and every read of the body after it.
+pub fn open_public_through_system_proxy_until(url: &str, timeout: Duration, hosts: &[&str], stop: &Cancel) -> Result<PublicResponse, Error> {
     open_via(url, hosts, &|host: &str, port: u16| {
-        let cancel = Cancel::new();
+        let cancel = stop.clone();
         let target = astarot_net_transport::Url { tls: true, host: host.to_owned(), port, target: "/".to_owned() };
         let proxy = astarot_net_transport::proxy::system_proxy_for(&target);
         let timeouts = astarot_net_transport::Timeouts { connect: timeout, read: timeout, write: timeout };

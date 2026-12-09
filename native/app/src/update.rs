@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use astarot_core::controller::updates::{SoftwareUpdates, UpdateOutcome, no_update};
-use astarot_ops::downloads::transport::open_public_through_system_proxy;
+use astarot_ops::downloads::transport::{Cancel, open_public_through_system_proxy, open_public_through_system_proxy_until};
 use astarot_platform::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode as PlatformUpdateMode, UpdateService};
 use minisign_verify::{PublicKey, Signature};
 use serde_json::{Value, json};
@@ -289,6 +289,8 @@ const CHUNK: usize = 64 * 1024;
 const PART_SUFFIX: &str = ".part";
 /// Held by the fetch that is under way: fetches run one after another.
 static FETCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// How often a fetch looks whether it was asked to stop, to tell its connection.
+const STOP_LOOK: Duration = Duration::from_millis(50);
 
 /// Why an update was not fetched, as a fixed name for the log and the screen's words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,14 +325,15 @@ pub fn release_file_name(offer: &Offer) -> Option<&str> {
     plain.then_some(name)
 }
 
-/// Opens an update's file for reading: its bytes, and the size the server announced.
-pub type OpenDownload = Arc<dyn Fn(&str) -> Result<(Box<dyn Read + Send>, Option<u64>), FetchError> + Send + Sync>;
+/// Opens an update's file for reading: its bytes, and the size the server announced. The
+/// [`Cancel`] it is given ends the opening and every read of those bytes from another thread.
+pub type OpenDownload = Arc<dyn Fn(&str, &Cancel) -> Result<(Box<dyn Read + Send>, Option<u64>), FetchError> + Send + Sync>;
 
 /// Opens over HTTPS from [`DOWNLOAD_HOSTS`], following only redirects among them, through the
 /// system's proxy where one is set.
-fn open_over_https(url: &str) -> Result<(Box<dyn Read + Send>, Option<u64>), FetchError> {
+fn open_over_https(url: &str, stop: &Cancel) -> Result<(Box<dyn Read + Send>, Option<u64>), FetchError> {
     use astarot_ops::downloads::Error;
-    let body = open_public_through_system_proxy(url, TIMEOUT, &DOWNLOAD_HOSTS).map_err(|error| match error {
+    let body = open_public_through_system_proxy_until(url, TIMEOUT, &DOWNLOAD_HOSTS, stop).map_err(|error| match error {
         Error::Code("download_url_rejected") => FetchError::Rejected,
         _ => FetchError::Download,
     })?;
@@ -371,7 +374,6 @@ pub fn fetch_and_verify(
     // would not hold for any file.
     let key = text_of_base64(public_key).and_then(|text| PublicKey::decode(&text).ok()).ok_or(FetchError::Signature)?;
     let signature = text_of_base64(&offer.signature).and_then(|text| Signature::decode(&text).ok()).ok_or(FetchError::Signature)?;
-    let mut verifier = key.verify_stream(&signature).map_err(|_| FetchError::Signature)?;
 
     // One fetch at a time, from clearing the folder to the file taking its name: a second one
     // into the same folder would remove the first one's file and put its own unverified bytes
@@ -380,12 +382,56 @@ pub fn fetch_and_verify(
     std::fs::create_dir_all(folder).map_err(|_| FetchError::Download)?;
     clear_folder(folder);
     let staged = folder.join(format!("{name}{PART_SUFFIX}"));
-    let outcome = (|| {
-        let (mut body, total) = open(&offer.url)?;
+    // The stop reaches the connection too: a connection being made and a read that waits end
+    // within the transport's own look at it, not at their timeouts.
+    let stop = Cancel::new();
+    let ended = AtomicBool::new(false);
+    let outcome = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !ended.load(Ordering::SeqCst) {
+                if cancel.load(Ordering::SeqCst) {
+                    stop.cancel();
+                    break;
+                }
+                std::thread::sleep(STOP_LOOK);
+            }
+        });
+        let outcome = fetch_into(offer, name, &key, &signature, open, folder, &staged, progress, cancel, &stop);
+        ended.store(true, Ordering::SeqCst);
+        outcome
+    });
+    // What a stop broke off is a stop, whichever step it reached.
+    let outcome = match outcome {
+        Err(FetchError::Download) if cancel.load(Ordering::SeqCst) => Err(FetchError::Cancelled),
+        outcome => outcome,
+    };
+    if outcome.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    outcome
+}
+
+/// The fetch itself: the bytes into `staged`, and `staged` to its name once the signature holds.
+#[allow(clippy::too_many_arguments)]
+fn fetch_into(
+    offer: &Offer,
+    name: &str,
+    key: &PublicKey,
+    signature: &Signature,
+    open: &OpenDownload,
+    folder: &Path,
+    staged: &Path,
+    progress: &(dyn Fn(UpdateFetchProgress) + Sync),
+    cancel: &AtomicBool,
+    stop: &Cancel,
+) -> Result<PathBuf, FetchError> {
+    {
+        let mut verifier = key.verify_stream(signature).map_err(|_| FetchError::Signature)?;
+        let (mut body, total) = open(&offer.url, stop)?;
         if total.is_some_and(|total| total > LARGEST_UPDATE) {
             return Err(FetchError::Download);
         }
-        let mut file = std::fs::File::create(&staged).map_err(|_| FetchError::Download)?;
+        let mut file = std::fs::File::create(staged).map_err(|_| FetchError::Download)?;
         let mut chunk = vec![0u8; CHUNK];
         let mut received = 0u64;
         loop {
@@ -422,13 +468,9 @@ pub fn fetch_and_verify(
             return Err(FetchError::Cancelled);
         }
         let verified = folder.join(name);
-        std::fs::rename(&staged, &verified).map_err(|_| FetchError::Download)?;
+        std::fs::rename(staged, &verified).map_err(|_| FetchError::Download)?;
         Ok(verified)
-    })();
-    if outcome.is_err() {
-        let _ = std::fs::remove_file(&staged);
     }
-    outcome
 }
 
 /// Removes the files an earlier fetch left in the folder. Only plain files directly in it:
@@ -592,7 +634,12 @@ impl UpdateService for AppUpdater {
 impl SoftwareUpdates for AppUpdater {
     fn check(&self, channel: &str) -> Value {
         match AppUpdater::check(self, Some(channel)) {
-            UpdateCheckResult::Available { version, .. } => json!({ "is_update_available": true, "new_version": version }),
+            // The channel that was asked goes with it: a screen takes an offer only for the
+            // channel it shows now.
+            UpdateCheckResult::Available { version, .. } => {
+                let asked = semver::Version::parse(&self.version).map(|current| update_channel(Some(channel), &current)).unwrap_or("stable");
+                json!({ "is_update_available": true, "new_version": version, "channel": asked })
+            }
             UpdateCheckResult::UpToDate | UpdateCheckResult::Unavailable { .. } => no_update(),
         }
     }
@@ -656,7 +703,7 @@ mod tests {
         assert_eq!(*asked.lock().unwrap(), [STABLE_MANIFEST]);
         assert_eq!(
             SoftwareUpdates::check(&updater, "stable"),
-            json!({ "is_update_available": true, "new_version": "0.9.0" })
+            json!({ "is_update_available": true, "new_version": "0.9.0", "channel": "stable" })
         );
     }
 
@@ -806,7 +853,7 @@ mod tests {
     fn download(bytes: Vec<u8>, total: Option<u64>) -> (OpenDownload, Arc<Mutex<Vec<String>>>) {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let record = Arc::clone(&asked);
-        let open: OpenDownload = Arc::new(move |url| {
+        let open: OpenDownload = Arc::new(move |url, _| {
             record.lock().unwrap().push(url.to_owned());
             let body: Box<dyn Read + Send> = Box::new(std::io::Cursor::new(bytes.clone()));
             Ok((body, total))
@@ -909,7 +956,7 @@ mod tests {
         let (open, _) = download(signed.payload.clone(), Some(LARGEST_UPDATE + 1));
         assert_eq!(fetch_and_verify(&offer_of(&signed.for_9_9_9), &signed.key, &open, folder.path(), &quiet, &AtomicBool::new(false)), Err(FetchError::Download));
         // The address could not be opened.
-        let refused: OpenDownload = Arc::new(|_| Err(FetchError::Download));
+        let refused: OpenDownload = Arc::new(|_, _| Err(FetchError::Download));
         assert_eq!(fetch_and_verify(&offer_of(&signed.for_9_9_9), &signed.key, &refused, folder.path(), &quiet, &AtomicBool::new(false)), Err(FetchError::Download));
         assert!(files_in(folder.path()).is_empty());
         assert_eq!(FetchError::Download.code(), "update_download_failed");
@@ -938,13 +985,54 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let (bytes, at_the_end) = (signed.payload.clone(), Arc::clone(&stop));
-        let open: OpenDownload = Arc::new(move |_| {
+        let open: OpenDownload = Arc::new(move |_, _| {
             let body: Box<dyn Read + Send> = Box::new(StopsAtTheEnd { bytes: std::io::Cursor::new(bytes.clone()), stop: Arc::clone(&at_the_end) });
             Ok((body, None))
         });
 
         assert_eq!(fetch_and_verify(&offer_of(&signed.for_9_9_9), &signed.key, &open, folder.path(), &quiet, &stop), Err(FetchError::Cancelled));
         assert!(files_in(folder.path()).is_empty(), "nothing is left: {:?}", files_in(folder.path()));
+    }
+
+    /// Bytes that never come: each read waits until the connection is told to stop, and then
+    /// fails as the transport's reads do.
+    struct WaitsForTheStop(Cancel);
+
+    impl Read for WaitsForTheStop {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            while !self.0.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(std::io::ErrorKind::ConnectionAborted.into())
+        }
+    }
+
+    #[test]
+    fn a_stop_ends_a_read_that_waits_and_is_told_as_a_stop() {
+        let signed = signed();
+        let folder = tempfile::tempdir().unwrap();
+        let (reading, is_reading) = std::sync::mpsc::channel();
+        let open: OpenDownload = Arc::new(move |_, stop| {
+            let _ = reading.send(());
+            let body: Box<dyn Read + Send> = Box::new(WaitsForTheStop(stop.clone()));
+            Ok((body, None))
+        });
+        let offer = offer_of(&signed.for_9_9_9);
+        let stop = AtomicBool::new(false);
+
+        let outcome = std::thread::scope(|scope| {
+            let fetch = scope.spawn(|| fetch_and_verify(&offer, &signed.key, &open, folder.path(), &quiet, &stop));
+            is_reading.recv_timeout(Duration::from_secs(10)).expect("the fetch opens its download");
+            stop.store(true, Ordering::SeqCst);
+            fetch.join().unwrap()
+        });
+
+        // The read failed, and it is a stop that is told: not a download that broke.
+        assert_eq!(outcome, Err(FetchError::Cancelled));
+        assert!(files_in(folder.path()).is_empty(), "nothing is left: {:?}", files_in(folder.path()));
+        // An opening that the stop broke off is a stop too.
+        let refused: OpenDownload = Arc::new(|_, _| Err(FetchError::Download));
+        assert_eq!(fetch_and_verify(&offer, &signed.key, &refused, folder.path(), &quiet, &AtomicBool::new(true)), Err(FetchError::Cancelled));
     }
 
     /// Bytes whose first read waits until `go` is sent.
@@ -972,7 +1060,7 @@ mod tests {
         let asked = Arc::new(Mutex::new(0));
         let (bytes, count) = (signed.payload.clone(), Arc::clone(&asked));
         // The first download waits to be let go; the ones after it answer at once.
-        let open: OpenDownload = Arc::new(move |_| {
+        let open: OpenDownload = Arc::new(move |_, _| {
             *count.lock().unwrap() += 1;
             let _ = opened.send(());
             let body: Box<dyn Read + Send> = Box::new(WaitsToStart { bytes: std::io::Cursor::new(bytes.clone()), go: wait.lock().unwrap().take() });
