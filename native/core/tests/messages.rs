@@ -462,6 +462,13 @@ fn a_typed_message_that_loses_its_chatbox_turn_says_so_in_its_answer_and_in_the_
     assert_eq!(answer["result"]["id"], "c-1", "{answer}");
     assert_eq!(answer["result"]["delivery_reason"], "superseded", "{answer}");
     assert!(run.chatbox_text(Duration::from_millis(300)).is_none(), "the older message went out after the newer one");
+    // The flow panel's traces (`/run/io_trace`) say which of the two reached the chatbox.
+    let chatbox = |input: &str| {
+        run.ui.wait_from(asked, "a trace", |l| l["endpoint"] == "/run/io_trace" && l["result"]["input"] == input)["result"]
+            ["outputs"]["chatbox"]["state"]
+            .clone()
+    };
+    assert_eq!((chatbox("voice"), chatbox("chat")), (json!("sent"), json!("superseded")));
     let log = run.process_log();
     let skipped: Vec<&str> = log.lines().filter(|line| line.contains(SKIPPED_FOR_ORDER)).collect();
     assert_eq!(skipped.len(), 1, "{log}");
