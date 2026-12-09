@@ -62,6 +62,7 @@ use crate::realtime::{DesktopCaptionLook, RealtimeController, RealtimePhase, Rea
 use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, sections};
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
+use crate::first_run::{self, FirstRun};
 use crate::voice_controls::{POLL_EVERY, VoiceControls};
 
 /// How long the end of the app waits for the core to answer what was typed last.
@@ -263,6 +264,8 @@ pub struct SettingsApp {
     virtual_mic: VirtualMic,
     /// The one-time notice about usage data, and the setting that changes the choice.
     telemetry: Telemetry,
+    /// The first-run setup, over the settings while it is open.
+    first_run: FirstRun,
     /// The models offered for download, their review and consent, and the downloads that run.
     downloads: ModelDownloads,
     /// The models of one's own, under the model list.
@@ -528,7 +531,9 @@ impl SettingsApp {
             core_link: None,
             frame: {
                 let mut frame = SettingsFrame::new();
-                frame.set_absent_sections(&[sections::VOICE_ROUTE, sections::VIRTUAL_MIC]);
+                // Without the realtime controller there are no desktop captions either: the
+                // search leaves their rows out before the first frame too.
+                frame.set_absent_sections(&[sections::VOICE_ROUTE, sections::VIRTUAL_MIC, sections::VR_DESKTOP, sections::VR_DESKTOP_LOOK]);
                 frame
             },
             virtual_mic: {
@@ -538,6 +543,7 @@ impl SettingsApp {
                 virtual_mic
             },
             telemetry: Telemetry::new(),
+            first_run: FirstRun::new(),
             downloads: ModelDownloads::new(),
             user_models: crate::user_models::UserModels::new(),
             runtimes: RuntimeSetup::new(),
@@ -724,7 +730,12 @@ impl SettingsApp {
         self.sync_realtime_fields(&snap);
         self.core_link = Some(Arc::clone(realtime.link()));
         self.realtime = Some(realtime);
-        self.frame.set_absent_sections(&[]);
+        // As each frame tells it: the desktop captions' rows only where this PC can show them.
+        if snap.caption_overlay_available {
+            self.frame.set_absent_sections(&[]);
+        } else {
+            self.frame.set_absent_sections(&[sections::VR_DESKTOP, sections::VR_DESKTOP_LOOK]);
+        }
         self
     }
 
@@ -1359,6 +1370,42 @@ impl SettingsApp {
             .is_some_and(|device| device.restart_required)
     }
 
+    /// Draws the first-run setup and does what it leaves to this window: a page to open, the
+    /// virtual microphone's guide, and the display settings "Next" turned on here (the desktop
+    /// captions through the realtime controller, the window's size).
+    fn show_first_run(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme) {
+        let mic: String = self.config.read(keys::SELECTED_MIC_DEVICE);
+        let desktop_captions = self
+            .realtime
+            .as_ref()
+            .map(|realtime| realtime.snapshot())
+            .filter(|snap| snap.caption_overlay_available)
+            .map(|snap| snap.caption_overlay_enabled);
+        let found = first_run::Found {
+            mic: (!mic.trim().is_empty() && mic != "NoDevice").then_some(mic),
+            virtual_mic: (self.virtual_mic.is_supported() && self.virtual_mic.status().is_some()).then(|| self.virtual_mic.cable().is_some()),
+            desktop_captions,
+        };
+        let link = self.core_link.clone();
+        let outcome = self.first_run.show(ui, theme, &self.config, link.as_deref(), &found);
+        if let Some(page) = outcome.open_page {
+            self.frame.open_page(page);
+        }
+        if outcome.open_virtual_mic_guide {
+            self.virtual_mic.open_guide(ui);
+        }
+        if outcome.display.contains(&first_run::DisplayDefault::DesktopCaptions)
+            && let Some(realtime) = &self.realtime
+        {
+            realtime.set_caption_overlay_enabled(true);
+            self.realtime_caption_overlay = true;
+        }
+        if outcome.display.contains(&first_run::DisplayDefault::LargerText) && i64::from(self.ui_scaling) < first_run::LARGER_TEXT_UI_SCALING {
+            self.ui_scaling = first_run::LARGER_TEXT_UI_SCALING as u32;
+            self.commit_ui_scaling(ui);
+        }
+    }
+
     fn commit_ui_scaling(&mut self, ui: &mut Ui<'_>) {
         if self.ui_scaling == self.persisted_ui_scaling {
             return;
@@ -1911,6 +1958,11 @@ impl App for SettingsApp {
         if let Some(link) = self.core_link.clone() {
             self.telemetry.poll(&link);
             self.telemetry.show_notice(ui, &theme, Some(&link));
+            // The first-run setup opens by itself once, after the notice is settled.
+            self.first_run.poll(&link, self.telemetry.is_settled());
+        }
+        if self.first_run.is_open() {
+            self.show_first_run(ui, &theme);
         }
 
         // What the core says by itself: its notices show here unless the control panel is open
@@ -2566,6 +2618,25 @@ impl SettingsApp {
         if let Some(ref backup_path) = self.unreadable_backup {
             let notice = format_unreadable_backup_message(backup_path);
             status_readout(ui, theme, ReadoutTone::Warning, &notice);
+        }
+
+        // The way back into the first-run setup, while speech recognition is not set up: the
+        // shipping app's line on its first screen. It is the primary button while the setup is
+        // still suggested.
+        if page.id() == PageId::Transcription
+            && self.core_link.as_ref().is_some_and(|link| link.is_ready())
+            && matches!(first_run::recognition_of(&self.config), first_run::Recognition::NeedsSetup { .. })
+        {
+            let suggested = self.first_run.is_suggested();
+            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                ui.text(tr!(studio::SETUP_FIRST_RUN)).text_size(theme.typography.description);
+                let words = tr!(studio::SETUP_FIRST_RUN_OPEN).to_string();
+                let button = if suggested { ui.button(&words).primary().response() } else { ui.button(&words).outline().response() };
+                page.tab_stop(&button);
+                if button.clicked() {
+                    self.first_run.open();
+                }
+            });
         }
 
         // Realtime audio pipeline controls & status (only when attached in-process), on the speech
