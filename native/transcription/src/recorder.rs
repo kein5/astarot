@@ -13,8 +13,9 @@
 //!
 //! What is heard belongs to the owner's delivery epoch it was heard in ([`Hold::epoch`]). When
 //! the epoch moves, as when VRChat holds the microphone back, what was heard before is dropped
-//! wherever it waits: it is not asked about, and a transcript of a request that began before
-//! carries the older epoch, which the owner no longer delivers (#1999, RR-02).
+//! wherever it waits: a request admitted after that (`Asking::begin`) does not ask about it, and
+//! a request admitted before may still send it, but its transcript carries the older epoch,
+//! which the owner no longer delivers (#1999, RR-02).
 //!
 //! [`model.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/model.py
 
@@ -89,13 +90,13 @@ pub struct Hold {
     /// forgotten.
     pub paused: Arc<AtomicBool>,
     /// The owner's delivery epoch of the source (#1999, RR-02). What is heard belongs to the epoch
-    /// it was heard in: once the epoch moves, it is not asked about, and the transcript of a
-    /// request that began before carries the older epoch. An owner that pauses and revokes at once
-    /// sets `paused` first, and revokes again before it clears `paused`. The epoch is read before
-    /// `paused` when the capture hands the audio over, and again by the listener, so audio marked
-    /// with the epoch of the pause is marked paused too, or carries an epoch that is no longer
-    /// current when the owner let go after the epoch was read. The marks say when the capture
-    /// handed the audio over, not when the microphone captured it.
+    /// it was heard in: once the epoch moves, a request admitted after that does not ask about it,
+    /// and the transcript of a request admitted before carries the older epoch. An owner that
+    /// pauses and revokes at once sets `paused` first, and revokes again before it clears
+    /// `paused`. The epoch is read before `paused` when the capture hands the audio over, and
+    /// again by the listener, so audio marked with the epoch of the pause is marked paused too, or
+    /// carries an epoch that is no longer current when the owner let go after the epoch was read.
+    /// The marks say when the capture handed the audio over, not when the microphone captured it.
     pub epoch: Arc<AtomicU64>,
 }
 
