@@ -421,13 +421,24 @@ mod tests {
             }
 
             /// Whatever the analyzer gives, the original parts the pipeline sends give back the
-            /// text in order, and each object has `orig` and only the readings asked for.
+            /// text in order, and each object has `orig` and only the readings asked for. A word
+            /// whose reading is not its own surface is read in parts of kanji only or of other
+            /// characters only, so that its kana can stand over its kanji.
             #[test]
             fn the_readings_give_back_the_text(
                 morphemes in proptest::collection::vec(morpheme(), 0..8),
                 hiragana in any::<bool>(),
                 romaji in any::<bool>(),
             ) {
+                for word in &morphemes {
+                    let symbol = ["記号", "補助記号", "空白"].contains(&word.part_of_speech.as_str());
+                    if !symbol && word.surface != word.reading {
+                        for part in analyze(&Given(vec![word.clone()]), "", false).unwrap() {
+                            let kanji = part.orig.chars().filter(|c| is_kanji(*c)).count();
+                            prop_assert!(kanji == 0 || kanji == part.orig.chars().count(), "{word:?} gave {part:?}");
+                        }
+                    }
+                }
                 let text: String = morphemes.iter().map(|m| m.surface.as_str()).collect();
                 let sent = convert(&Given(morphemes), &text, hiragana, romaji).unwrap();
                 if hiragana || romaji {
