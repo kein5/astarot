@@ -83,8 +83,8 @@ event = "ResponseDone and played"
 event_ja = "ResponseDoneと再生の終わり"
 guard = "The service finished the answer and the app played all of its audio."
 guard_ja = "サービスが回答を送り終え、アプリがその音声をすべて再生したとき。"
-effect = "Tells the app the answer is done."
-effect_ja = "回答が終わったことをアプリに伝えます。"
+effect = "Tells the app the answer is done (`AnswerDone`) when ResponseDone comes, which can be before all of its audio has played; the change when the last audio has played tells nothing more."
+effect_ja = "ResponseDoneが届いた時点で、回答が終わったこと（`AnswerDone`）をアプリに伝えます。音声をまだすべて再生していないこともあり、そのあと再生し終えて変わるときには、何も伝えません。"
 
 [[transition]]
 id = "interrupt"
