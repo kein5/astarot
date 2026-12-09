@@ -363,6 +363,16 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
     stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Opacity").is_disabled());
     assert!(stage.says("95%"));
 
+    // A part that something else changed since the editor read the look is not put back: the
+    // change names its own part, and the core keeps the others as they are saved now.
+    stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Opacity").is_disabled());
+    let mut moved = stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS);
+    moved["x_pos"] = serde_json::json!(0.25);
+    stage.app.config().write(keys::OVERLAY_SMALL_LOG_SETTINGS, moved).expect("saved");
+    stage.key(Key::Left);
+    stage.frames_until("the core saves the look", |stage| stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["opacity"] == serde_json::json!(0.9));
+    assert_eq!(stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS)["x_pos"], serde_json::json!(0.25));
+
     // A whole number of seconds is saved as one.
     stage.tab_to(Role::Slider, "Display duration");
     stage.key(Key::Right);

@@ -32,6 +32,8 @@ use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::setting_rows::{ButtonRow, SwitchRow, Writes, button_row, switch_row};
 use crate::settings_frame::{Environment, PageUi, sections};
 
+/// How long after SteamVR did not answer it is asked again, while the page is shown.
+pub const STEAMVR_RETRY: Duration = Duration::from_secs(3);
 /// The line the core sends when what SteamVR holds changed, or SteamVR came or went.
 const STEAMVR_LINE: &str = "/run/steamvr_auto_launch";
 
@@ -96,6 +98,9 @@ pub struct CaptionsPage {
     read_due: bool,
     /// The number of the core's last line about SteamVR that was heard.
     steamvr_seq: u64,
+    /// When what SteamVR holds is read again because SteamVR did not answer the last time:
+    /// only while the page is shown, and until a read is answered.
+    retry_at: Option<Instant>,
     was_ready: bool,
 }
 
@@ -111,6 +116,7 @@ impl Default for CaptionsPage {
             // Read the first time the page is shown.
             read_due: true,
             steamvr_seq: 0,
+            retry_at: None,
             was_ready: false,
         }
     }
@@ -150,6 +156,7 @@ impl CaptionsPage {
     /// it may have been changed in SteamVR meanwhile, which the core does not say.
     pub fn left(&mut self) {
         self.look.left();
+        self.retry_at = None;
         self.read_due = true;
     }
 
@@ -184,12 +191,25 @@ impl CaptionsPage {
         if self.writes.take_ended(STEAMVR_ROW) {
             self.read_due = true;
         }
+        // SteamVR runs and did not answer: nothing tells when it answers again, so it is asked
+        // again after a while, for as long as the page is shown and until it has answered.
+        let unreachable = matches!(&self.steamvr, Some(SteamVr::Unavailable { reason }) if reason == "steamvr_unreachable");
+        if !unreachable || self.steamvr_read.is_pending() {
+            self.retry_at = None;
+        } else {
+            let due = *self.retry_at.get_or_insert(now + STEAMVR_RETRY);
+            if now >= due {
+                self.retry_at = None;
+                self.read_due = true;
+            }
+        }
         if self.steamvr_supported == Some(true) && self.read_due {
             // A read on its way was sent before the sign: it is given up for a new one.
             self.read_due = false;
             self.steamvr_read.send(link, &endpoint::get_data("steamvr_auto_launch"), None);
         }
-        sample_wait
+        let retry_wait = self.retry_at.map(|due| due.saturating_duration_since(now));
+        [sample_wait, retry_wait].into_iter().flatten().min()
     }
 
     /// Takes the core's answers as given, for a screen drawn without a core.
