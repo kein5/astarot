@@ -562,6 +562,8 @@ fn the_search_leaves_out_start_with_steamvr_where_steamvr_cannot_start_the_app()
     let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
         .with_close_config_on_exit(false)
         .with_bench_disabled();
+    // Before the first frame too, the search leads to no desktop caption row.
+    assert!(!app.settings_frame_mut().open_setting("vr.desktop_overlay"));
     let mut target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
     let mut ctx = Context::new(app.theme().to_cpui_theme());
     for _ in 0..3 {
