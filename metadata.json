@@ -1,24 +1,24 @@
 {
-  "updated_at": "2026-12-09T08:35:38Z",
-  "commit": "80f623e6f1a4744555e369f769bb9623d8285d1b",
-  "workflow_run_id": 48259851129,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/48259851129",
+  "updated_at": "2026-12-09T08:59:37Z",
+  "commit": "d8f6b3b93ab8e3be48c60a64f68470436f6b4937",
+  "workflow_run_id": 48263616737,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/48263616737",
   "ui": {
     "lines": {
-      "covered": 19582,
-      "total": 19895,
+      "covered": 19584,
+      "total": 19897,
       "pct": 98.42
     },
     "unit": {
       "passed": true,
       "files": 220,
-      "tests": 2338,
+      "tests": 2339,
       "failed": 0
     },
     "integration": {
       "passed": true,
       "files": 249,
-      "tests": 2119,
+      "tests": 2120,
       "failed": 0
     },
     "other": {
@@ -29,29 +29,26 @@
     }
   },
   "rust_coverage": {
-    "covered": 93246,
-    "count": 107710,
+    "covered": 93253,
+    "count": 107720,
     "pct": 86.57,
     "measured_crates": 30
   },
   "status": {
-    "unit_passed": false,
-    "integration_passed": false,
+    "unit_passed": true,
+    "integration_passed": true,
     "jobs": {
       "headless (windows-latest)": "success",
-      "crates (ubuntu-latest)": "success",
-      "crates (windows-latest)": "success",
-      "core-integration (windows-latest)": "failure",
-      "integration (windows-latest)": "success",
-      "headless (ubuntu-latest)": "success",
-      "rust-coverage": "success",
       "integration (ubuntu-latest)": "success",
-      "core-integration (ubuntu-latest)": "success"
+      "crates (windows-latest)": "success",
+      "headless (ubuntu-latest)": "success",
+      "integration (windows-latest)": "success",
+      "crates (ubuntu-latest)": "success",
+      "rust-coverage": "success",
+      "core-integration (ubuntu-latest)": "success",
+      "core-integration (windows-latest)": "success"
     },
     "src_tauri_passed": true,
-    "reasons": [
-      "native/core integration tests failed",
-      "core-integration (windows-latest): failure"
-    ]
+    "reasons": []
   }
 }
