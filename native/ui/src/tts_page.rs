@@ -445,7 +445,7 @@ impl TtsPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: role.voice_row(), name: &label, saved: &shown, width: None, digits: false, disabled: off, pending: self.voice_write.is_pending() };
+                let spec = TextSpec { id: role.voice_row(), name: &label, saved: &shown, width: None, disabled: off, pending: self.voice_write.is_pending() };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(role.voice_row()));
             });
@@ -654,7 +654,7 @@ impl TtsPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, Some(&description), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: row, name: &name, saved: &saved, width: None, digits: false, disabled: off, pending: self.voice_write.is_pending() };
+                let spec = TextSpec { id: row, name: &name, saved: &saved, width: None, disabled: off, pending: self.voice_write.is_pending() };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(row));
             });

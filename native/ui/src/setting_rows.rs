@@ -624,7 +624,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let state = if row.has_key { key_text::KEY_SAVED } else { key_text::KEY_NONE };
             ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-            let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, digits: false, disabled: !ready, pending };
+            let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, disabled: !ready, pending };
             (focused, submitted) = text_field_with(ui, page, texts, spec, true);
             // One under the other: they keep their whole words in a narrow window.
             ui.column().gap(theme.spacing.xsmall).children(|ui| {

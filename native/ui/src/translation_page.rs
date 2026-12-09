@@ -581,7 +581,7 @@ impl TranslationPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, description.as_deref(), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id, name: &name, saved, width: None, digits: false, disabled: !ready, pending };
+                let spec = TextSpec { id, name: &name, saved, width: None, disabled: !ready, pending };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(id).or(refusal.as_deref()));
             });
