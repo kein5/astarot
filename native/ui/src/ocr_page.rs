@@ -141,7 +141,14 @@ pub fn region_with(region: Region, edge: Edge, percent: i64) -> Region {
         Edge::Width => out.width = value.clamp(MIN_SIDE, (1.0 - out.x).max(MIN_SIDE)),
         Edge::Height => out.height = value.clamp(MIN_SIDE, (1.0 - out.y).max(MIN_SIDE)),
     }
-    Region { x: round4(out.x), y: round4(out.y), width: round4(out.width), height: round4(out.height) }
+    // Rounded, each side keeps within the whole from its rounded start: a saved area whose sum
+    // was 1 must not reach past it by a rounding of a side that did not move.
+    let (x, y) = (round4(out.x), round4(out.y));
+    let within = |start: f64, side: f64| {
+        let side = round4(side);
+        if start + side > 1.0 { ((1.0 - start) * 10_000.0).floor() / 10_000.0 } else { side }
+    };
+    Region { x, y, width: within(x, out.width), height: within(y, out.height) }
 }
 
 /// A slider's value of an area, in whole percent.
@@ -707,6 +714,17 @@ mod tests {
 
     fn readiness(missing: &[&str], capture: &str) -> Value {
         json!({ "engine": true, "language_supported": true, "missing_models": missing, "capture": capture, "window_title": "VRChat" })
+    }
+
+    #[test]
+    fn a_rounding_of_a_side_that_did_not_move_keeps_the_area_within_the_whole() {
+        // A valid saved area whose sum is 1 at five places: rounding it must not pass 1.
+        let saved = Region { x: 0.12345, y: 0.2, width: 0.87655, height: 0.5 };
+        let out = region_with(saved, Edge::Top, 30);
+        assert!(out.x + out.width <= 1.0 + 1e-9, "{out:?}");
+        assert_eq!(out.y, 0.3);
+        let out = region_with(Region { x: 0.2, y: 0.12345, width: 0.5, height: 0.87655 }, Edge::Left, 25);
+        assert!(out.y + out.height <= 1.0 + 1e-9, "{out:?}");
     }
 
     #[test]
