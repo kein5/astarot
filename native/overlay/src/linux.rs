@@ -557,15 +557,33 @@ impl Drop for X11OverlayBackend {
     }
 }
 
+/// The first desktop's work area of `_NET_WORKAREA` on `root`, when the window manager sets one.
+fn announced_work_area<C: RequestConnection>(conn: &C, root: Window) -> Option<OverlayRect> {
+    let atom = conn.intern_atom(true, b"_NET_WORKAREA").ok()?.reply().ok()?.atom;
+    if atom == x11rb::NONE {
+        return None;
+    }
+    let reply = conn.get_property(false, root, atom, AtomEnum::CARDINAL, 0, 4).ok()?.reply().ok()?;
+    let mut values = reply.value32()?;
+    let (x, y, width, height) = (values.next()?, values.next()?, values.next()?, values.next()?);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some(OverlayRect { x: i32::try_from(x).ok()?, y: i32::try_from(y).ok()?, width, height })
+}
+
 impl OverlayBackend for X11OverlayBackend {
     fn capabilities(&self) -> OverlayCapabilities {
         self.capabilities
     }
 
-    /// The whole screen: X11 tells no work area of its own without asking the window manager.
+    /// The work area the window manager announces (`_NET_WORKAREA`): the screen without its
+    /// panels. Where it announces none, the whole screen. With more than one monitor it spans
+    /// them all: X11 says which monitor is which only through RandR, which this does not ask.
     fn work_area(&self) -> Option<OverlayRect> {
         let screen = &self.conn.setup().roots[self.screen_num];
-        Some(OverlayRect { x: 0, y: 0, width: u32::from(screen.width_in_pixels), height: u32::from(screen.height_in_pixels) })
+        let whole = OverlayRect { x: 0, y: 0, width: u32::from(screen.width_in_pixels), height: u32::from(screen.height_in_pixels) };
+        Some(announced_work_area(&self.conn, screen.root).unwrap_or(whole))
     }
 
     fn open(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
