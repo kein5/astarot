@@ -101,6 +101,8 @@ pub struct AppearancePage {
     missing_read: RequestSlot,
     /// Whether the captions' page asked for them since it was shown.
     asked: bool,
+    /// The font was changed since the last read was sent: the languages are read again.
+    read_again: bool,
     was_ready: bool,
 }
 
@@ -133,9 +135,14 @@ impl AppearancePage {
             return;
         }
         self.writes.poll(link);
-        let changed = self.writes.take_ended(rows::CAPTION_FONT);
-        if captions && (!self.asked || changed) && !self.missing_read.is_pending() {
+        // A change of the font asks again, also when a read from before it is still on its way:
+        // that read is taken, and the new one is sent after it.
+        if self.writes.take_ended(rows::CAPTION_FONT) {
+            self.read_again = true;
+        }
+        if captions && (!self.asked || self.read_again) && !self.missing_read.is_pending() {
             self.asked = true;
+            self.read_again = false;
             self.missing_read.send(link, &endpoint::get_data("overlay_font_missing_languages"), None);
         }
         if let Some(Ok(answer)) = self.missing_read.poll(link).map(|reply| reply.outcome) {
@@ -148,6 +155,12 @@ impl AppearancePage {
         self.asked = false;
     }
 
+    /// Whether a change of the page still waits for the core's answer: the app waits for it
+    /// before the core stops.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
+    }
     /// The Appearance page is no longer shown: a color that was typed and not saved yet is
     /// saved now, as when the keyboard leaves its field.
     pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
@@ -251,7 +264,7 @@ impl AppearancePage {
                         theme,
                         page,
                         &mut self.texts,
-                        TextRow { id, label, description: Some(description), saved: &color, width: COLOR_WIDTH, digits: false, disabled: !ready, pending, refusal: refusal.as_deref() },
+                        TextRow { id, label, description: Some(description), saved: &color, width: COLOR_WIDTH, disabled: !ready, pending, refusal: refusal.as_deref() },
                     );
                     if let Some(typed) = typed {
                         self.save_color(id, &typed, config, link);

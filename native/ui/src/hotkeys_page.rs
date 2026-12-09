@@ -223,11 +223,19 @@ impl HotkeysPage {
 
     /// The page is no longer shown, or the window closes: the hotkeys are bound again as saved,
     /// and a row that waited for keys stops waiting. Its host calls this for every frame that
-    /// draws another page; it binds once after the page was shown.
-    pub fn left(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {
+    /// draws another page, and while the window is hidden; it binds once after the page was
+    /// shown. A change still on its way to the core is waited for: the keys are bound as the
+    /// core saved them, or as they were when it refused.
+    pub fn left(&mut self, config: &Config, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
         self.recording = None;
         if !self.paused {
             return;
+        }
+        if let Some(link) = link {
+            self.writes.poll(link);
+            if self.writes.has_pending() {
+                return;
+            }
         }
         self.paused = false;
         let saved = config.hotkeys().hotkeys;
@@ -390,19 +398,15 @@ impl HotkeysPage {
     /// held, or stops waiting on Esc, on Tab, on a press of the pointer elsewhere, or on a press
     /// of the button itself.
     fn listen(&mut self, ui: &mut Ui<'_>, action: &'static str, field: &cpui::Response, saved: &Value, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
-        let pressed: Vec<Shortcut> = ui.input().shortcuts.clone();
-        for shortcut in pressed {
-            match shortcut.key {
-                KeyCode::Named(Key::Escape | Key::Tab) => {
-                    self.recording = None;
-                    return;
-                }
-                _ => {}
-            }
+        // Only the first key of the frame counts: waiting ends with it.
+        let first: Option<Shortcut> = ui.input().shortcuts.first().cloned();
+        if let Some(shortcut) = first {
             self.recording = None;
-            match names_of(&shortcut) {
-                Some(names) => self.take(action, names, saved, link, hotkeys),
-                None => self.said = Some((action, Said::Refused(own_text::KEY_UNUSABLE.to_string()))),
+            if !matches!(shortcut.key, KeyCode::Named(Key::Escape | Key::Tab)) {
+                match names_of(&shortcut) {
+                    Some(names) => self.take(action, names, saved, link, hotkeys),
+                    None => self.said = Some((action, Said::Refused(own_text::KEY_UNUSABLE.to_string()))),
+                }
             }
             return;
         }

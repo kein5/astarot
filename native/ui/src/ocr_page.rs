@@ -465,7 +465,6 @@ impl OcrPage {
                             description: Some(text::window_title::DESC),
                             saved: &saved,
                             width: 240.0,
-                            digits: false,
                             disabled: !ready,
                             pending,
                             refusal: refusal.as_deref(),
