@@ -392,7 +392,7 @@ pub const SETTINGS: &[SettingEntry] = &[
             PageId::Transcription,
             sections::TRANSCRIPTION_LOCAL,
             config_page::transcription::speechcpp_section::LABEL,
-            Some(config_page::transcription::speechcpp_section::DESC),
+            Some(text::transcription::LOCAL_DESC),
             &[model_downloads::HELP],
         )
     },

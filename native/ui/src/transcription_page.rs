@@ -39,7 +39,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, endpoint};
 use crate::model_downloads::ModelDownloads;
 use crate::setting_rows::{
-    ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, key_row, key_write, said_under, slider_row, switch_row, text_field,
+    CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, key_row, key_write, said_under, slider_row, switch_row, text_field,
 };
 use crate::settings_frame::{PageUi, sections};
 
@@ -286,6 +286,9 @@ pub struct TranscriptionPage {
     /// because a key is saved: a key typed after it goes with it.
     custom_sent: Option<String>,
     custom_unsaved: Option<String>,
+    /// The address the last key of one's own server was sent with: its success ends only that
+    /// address's wait, not one refused after it.
+    custom_key_pair: Option<String>,
     /// Whether the page was shown since it was last left: shown again, it reads its downloads
     /// again, as one may have been downloaded from another page meanwhile.
     shown: bool,
@@ -339,10 +342,21 @@ impl TranscriptionPage {
         // An address the core refused alone is kept for the key typed next; a key saved with
         // it, or an address saved, ends that.
         if self.writes.take_ended(rows::CUSTOM_URL) {
-            self.custom_unsaved = if self.writes.refusal(rows::CUSTOM_URL).is_some() { self.custom_sent.take() } else { None };
+            let sent = self.custom_sent.take();
+            match self.writes.refusal_code(rows::CUSTOM_URL) {
+                // Refused because a key is saved: the address waits for the key typed next.
+                Some(code) if code == CREDENTIAL_REENTRY_REQUIRED => self.custom_unsaved = sent,
+                // Refused for itself: the row says why, and the user corrects the address.
+                Some(_) => {}
+                None if self.writes.refusal(rows::CUSTOM_URL).is_some() => {}
+                None => self.custom_unsaved = None,
+            }
         }
-        if self.writes.take_ended(rows::CUSTOM_KEY) && self.writes.refusal(rows::CUSTOM_KEY).is_none() {
-            self.custom_unsaved = None;
+        if self.writes.take_ended(rows::CUSTOM_KEY) {
+            let pair = self.custom_key_pair.take();
+            if self.writes.refusal(rows::CUSTOM_KEY).is_none() && self.custom_unsaved == pair {
+                self.custom_unsaved = None;
+            }
         }
         // The core answers a choice with the engine it kept: one that cannot be used now is not
         // chosen, and the engine from before stays.
@@ -413,6 +427,9 @@ impl TranscriptionPage {
         let pair = if id == rows::CUSTOM_KEY { self.custom_unsaved.clone() } else { None };
         let (endpoint, data) = key_write(service.key_name, pair.as_deref(), typed);
         if self.writes.send(link, id, &endpoint, Some(&data)) {
+            if id == rows::CUSTOM_KEY {
+                self.custom_key_pair = pair;
+            }
             self.texts.sent(id);
         }
     }
@@ -432,7 +449,7 @@ impl TranscriptionPage {
 
         page.section(ui, sections::TRANSCRIPTION_LOCAL, |ui, page| {
             setting_group(ui, theme, &tr!(text::speechcpp_section::LABEL).to_string(), |ui| {
-                describe(ui, theme, &text::speechcpp_section::DESC.to_string());
+                describe(ui, theme, &own_text::LOCAL_DESC.to_string());
                 if engine.as_deref().is_some_and(|engine| engine != LOCAL_ENGINE) {
                     note(ui, theme, &text::ENGINE_NOT_IN_USE.to_string(), false);
                 }
@@ -460,8 +477,13 @@ impl TranscriptionPage {
                     let row = KeyRow { id: service.key_row, name: service.key_name, label: service.key_label, description: description.as_deref(), has_key, page_url: service.page, pair_url: pair.as_deref() };
                     // The key of one's own server waits for a change of its address on its way.
                     let url_saving = service.key_row == rows::CUSTOM_KEY && self.writes.is_pending(rows::CUSTOM_URL);
+                    let key_waited = self.writes.is_pending(service.key_row);
                     if key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready && !url_saving, row) {
                         open = service.page;
+                    }
+                    // A key of one's own server sent now: the address it went with is noted.
+                    if service.key_row == rows::CUSTOM_KEY && !key_waited && self.writes.is_pending(service.key_row) {
+                        self.custom_key_pair = pair.clone();
                     }
                     let blocked = (!has_key).then(|| common_text::CORRECT_AUTH_KEY_REQUIRED.to_string());
                     self.show_model(ui, theme, page, config, link, ready, &service, blocked);
@@ -585,6 +607,11 @@ impl TranscriptionPage {
             });
             focused
         });
+        // Enter on the saved address gives up an address that waits for a key, also when
+        // nothing was typed (the field shows the saved one).
+        if submitted && self.texts.text(rows::CUSTOM_URL).unwrap_or(&saved).trim() == saved.trim() {
+            self.custom_unsaved = None;
+        }
         if let Some(typed) = self.texts.settle(rows::CUSTOM_URL, &saved, focused, submitted) {
             self.save_text(rows::CUSTOM_URL, &typed, config, link);
         }

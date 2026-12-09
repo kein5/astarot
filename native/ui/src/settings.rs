@@ -2770,7 +2770,11 @@ impl SettingsApp {
         if page.id() == PageId::Transcription {
             let link = self.core_link.clone();
             let now = Instant::now();
-            if let Some(link) = &link
+            // A window hidden in the tray or minimized may still draw: its page is not seen. It
+            // reads nothing then, and reads again once it is seen.
+            if self.hidden_in_tray || self.window_minimized() {
+                self.transcription_page.left(&self.config, link.as_deref());
+            } else if let Some(link) = &link
                 && let Some(wait) = self.transcription_page.poll(link, &self.config, now)
             {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
@@ -2790,7 +2794,11 @@ impl SettingsApp {
         // servers. Showing the page reads what the core keeps and asks no service.
         let translation_link = self.core_link.clone();
         let translation_now = Instant::now();
-        if let Some(link) = &translation_link
+        // A window hidden in the tray or minimized may still draw: its page is not seen. It
+        // reads nothing then, and reads again once it is seen.
+        if self.hidden_in_tray || self.window_minimized() {
+            self.translation_page.left(&self.config, translation_link.as_deref());
+        } else if let Some(link) = &translation_link
             && let Some(wait) = self.translation_page.poll(link, translation_now)
         {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));

@@ -32,6 +32,10 @@ pub fn refusal_words(error: &CoreError, endpoint: &str) -> String {
     }
 }
 
+/// The code of the core's refusal of an address of a server while a key is saved for it: the key
+/// is to be entered again with the new address.
+pub const CREDENTIAL_REENTRY_REQUIRED: &str = "CREDENTIAL_REENTRY_REQUIRED";
+
 /// The changes of a page's rows on their way to the core, and what the core refused.
 #[derive(Default)]
 pub struct Writes {
@@ -39,6 +43,8 @@ pub struct Writes {
     pending: Vec<(&'static str, RequestSlot)>,
     /// What the core refused of a row's last change, in words.
     refusals: HashMap<&'static str, String>,
+    /// The code of what the core refused of a row's last change, where it gave one.
+    codes: HashMap<&'static str, String>,
     /// The rows whose change was answered and whose page has not looked yet
     /// ([`Self::take_ended`]).
     ended: Vec<&'static str>,
@@ -53,11 +59,14 @@ impl Writes {
     /// (the link was replaced under it) is free again. Answers whether a row's wait ended.
     pub fn poll(&mut self, link: &CoreLink) -> bool {
         let before = self.pending.len();
-        let (refusals, ended) = (&mut self.refusals, &mut self.ended);
+        let (refusals, codes, ended) = (&mut self.refusals, &mut self.codes, &mut self.ended);
         self.pending.retain_mut(|(id, slot)| match slot.poll(link) {
             Some(reply) => {
                 if let Err(error) = &reply.outcome {
                     refusals.insert(*id, refusal_words(error, &reply.endpoint));
+                    if let Some(code) = error.error_code() {
+                        codes.insert(*id, code.to_owned());
+                    }
                 }
                 if !ended.contains(id) {
                     ended.push(*id);
@@ -76,6 +85,7 @@ impl Writes {
             return false;
         }
         self.refusals.remove(id);
+        self.codes.remove(id);
         let mut slot = RequestSlot::new();
         slot.send(link, endpoint, data);
         self.pending.push((id, slot));
@@ -105,6 +115,11 @@ impl Writes {
     /// Why the row's last change was refused, until its next change.
     pub fn refusal(&self, id: &str) -> Option<&str> {
         self.refusals.get(id).map(String::as_str)
+    }
+
+    /// The code of the row's last refusal, where the core gave one, until its next change.
+    pub fn refusal_code(&self, id: &str) -> Option<&str> {
+        self.codes.get(id).map(String::as_str)
     }
 
     /// Takes a refusal as given, for a screen drawn without a core.

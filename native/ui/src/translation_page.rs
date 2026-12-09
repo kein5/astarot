@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::fetch_flow::review_buttons;
 use crate::model_downloads::ModelDownloads;
-use crate::setting_rows::{ChoiceRow, KeyRow, TextSpec, Texts, Writes, choice_row, key_row, land, said_under, text_field};
+use crate::setting_rows::{CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyRow, TextSpec, Texts, Writes, choice_row, key_row, land, said_under, text_field};
 use crate::settings_frame::{PageUi, sections};
 
 /// The rows of the page, by their ids among the settings the search finds.
@@ -239,6 +239,9 @@ pub struct TranslationPage {
     /// alone because a key is saved: a key typed after it goes with it.
     compatible_sent: Option<String>,
     compatible_unsaved: Option<String>,
+    /// The address the last key of the OpenAI-compatible server was sent with: its success ends
+    /// only that address's wait, not one refused after it.
+    compatible_key_pair: Option<String>,
     writes: Writes,
     texts: Texts,
     downloads: ModelDownloads,
@@ -318,10 +321,21 @@ impl TranslationPage {
         // An address the core refused alone is kept for the key typed next; a key saved with
         // it, or an address saved, ends that.
         if self.writes.take_ended(rows::COMPATIBLE_URL) {
-            self.compatible_unsaved = if self.writes.refusal(rows::COMPATIBLE_URL).is_some() { self.compatible_sent.take() } else { None };
+            let sent = self.compatible_sent.take();
+            match self.writes.refusal_code(rows::COMPATIBLE_URL) {
+                // Refused because a key is saved: the address waits for the key typed next.
+                Some(code) if code == CREDENTIAL_REENTRY_REQUIRED => self.compatible_unsaved = sent,
+                // Refused for itself: the row says why, and the user corrects the address.
+                Some(_) => {}
+                None if self.writes.refusal(rows::COMPATIBLE_URL).is_some() => {}
+                None => self.compatible_unsaved = None,
+            }
         }
-        if self.writes.take_ended(rows::COMPATIBLE_KEY) && self.writes.refusal(rows::COMPATIBLE_KEY).is_none() {
-            self.compatible_unsaved = None;
+        if self.writes.take_ended(rows::COMPATIBLE_KEY) {
+            let pair = self.compatible_key_pair.take();
+            if self.writes.refusal(rows::COMPATIBLE_KEY).is_none() && self.compatible_unsaved == pair {
+                self.compatible_unsaved = None;
+            }
         }
         let due = self.asked_at.is_some_and(|at| now.saturating_duration_since(at) >= READ_AGAIN);
         if !self.asked || (due && self.catalog.is_none() && !self.catalog_read.is_pending()) {
@@ -420,6 +434,11 @@ impl TranslationPage {
             }
             rows::PAPAGO_ID => {
                 let typed = typed.trim();
+                // An empty field keeps the saved ID: it is not a change to send.
+                if typed.is_empty() {
+                    self.texts.sent(id);
+                    return;
+                }
                 ("papago_client_id".into(), json!(typed), (!client_id_holds(typed)).then(|| text::papago_client_id::errors::INVALID.to_string()))
             }
             // A key: an empty field keeps the saved key, and nothing is sent.
@@ -434,6 +453,9 @@ impl TranslationPage {
                     return;
                 }
                 let pair = if key == rows::COMPATIBLE_KEY { self.compatible_unsaved.clone() } else { None };
+                if key == rows::COMPATIBLE_KEY {
+                    self.compatible_key_pair = pair.clone();
+                }
                 match pair {
                     Some(url) => (format!("{name}_and_url"), json!({ "url": url, "auth_key": typed }), None),
                     None => (name.to_owned(), json!(typed), None),
@@ -597,7 +619,12 @@ impl TranslationPage {
                 // The key waits for a change of the address on its way: the core would check it
                 // with the address saved before.
                 let url_saving = self.writes.is_pending(rows::COMPATIBLE_URL);
+                let key_waited = self.writes.is_pending(rows::COMPATIBLE_KEY);
                 self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None, pair_url: pair.as_deref() });
+                // A key sent now: the address it went with is noted for its answer.
+                if !key_waited && self.writes.is_pending(rows::COMPATIBLE_KEY) {
+                    self.compatible_key_pair = pair;
+                }
                 let model = ModelChoice {
                     row: rows::COMPATIBLE_MODEL,
                     name: "selected_openai_compatible_model",
@@ -650,6 +677,11 @@ impl TranslationPage {
             });
             focused
         });
+        // Enter on the saved address of the OpenAI-compatible server gives up an address that
+        // waits for a key, also when nothing was typed (the field shows the saved one).
+        if submitted && id == rows::COMPATIBLE_URL && self.texts.text(id).unwrap_or(saved).trim() == saved.trim() {
+            self.compatible_unsaved = None;
+        }
         if let Some(typed) = self.texts.settle(id, saved, focused, submitted) {
             self.save_text(id, &typed, config, link);
         }
