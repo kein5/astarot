@@ -143,6 +143,15 @@ impl App for Host {
                 if shown != PageId::Vrchat {
                     self.vrchat.left(config, Some(&link));
                 }
+                if shown != PageId::Translation {
+                    self.translation.left(config, Some(&link));
+                }
+                if shown != PageId::Transcription {
+                    self.transcription.left(config, Some(&link));
+                }
+                if shown != PageId::Tts {
+                    self.tts.left(config, Some(&link));
+                }
                 match shown {
                 PageId::Vrchat => {
                     self.vrchat.poll(&link, config, Instant::now());
@@ -194,21 +203,12 @@ impl App for Host {
                     self.ocr.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
                 PageId::Translation => {
-                    // As the settings window does for the pages that are no longer shown.
-                    self.hotkeys.left(config, self.keys.as_ref());
-                    self.ocr.left(config, Some(&link));
-                    self.appearance.left(config, Some(&link));
-                    self.device.left(config, Some(&link));
-                    self.advanced.left(config, Some(&link));
-                    self.vrchat.left(config, Some(&link));
-                    self.transcription.left(config, Some(&link));
                     let now = Instant::now();
                     self.translation.poll(&link, now);
                     self.translation.show_local(ui, &theme, page, config, Some(&link));
                     self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
                 PageId::Tts => {
-                    self.transcription.left(config, Some(&link));
                     let now = Instant::now();
                     self.tts.poll(&link, now);
                     self.tts.show_main(ui, &theme, page, config, Some(&link));
@@ -218,24 +218,11 @@ impl App for Host {
                     }
                 }
                 PageId::Transcription => {
-                    self.tts.left(config, Some(&link));
-                    self.translation.left(config, Some(&link));
                     let now = Instant::now();
                     self.transcription.poll(&link, config, now);
                     self.transcription.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
-                _ => {
-                    // As the settings window does for a page that is no longer shown.
-                    self.hotkeys.left(config, self.keys.as_ref());
-                    self.ocr.left(config, Some(&link));
-                    self.translation.left(config, Some(&link));
-                    self.transcription.left(config, Some(&link));
-                    self.tts.left(config, Some(&link));
-                    self.appearance.left(config, Some(&link));
-                    self.device.left(config, Some(&link));
-                    self.advanced.left(config, Some(&link));
-                    self.vrchat.left(config, Some(&link));
-                    page.pending(ui);
+                _ => page.pending(ui),
                 }
             });
         });
