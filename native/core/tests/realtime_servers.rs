@@ -483,7 +483,9 @@ fn talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server() {
     // The switch goes back and says why, as when it is turned on during the conversation.
     let switch = run.ui.wait_from(mark, "the switch's answer", |line| line["endpoint"] == MIC);
     assert_eq!((switch["status"].clone(), error_code(&switch)), (json!(409), "talk_microphone_in_use"), "{switch}");
-    assert_eq!(run.ui.ok("/get/data/talk_ai_status", None)["sending_audio"], true);
+    // `sending_audio` turns true when the conversation's audio thread, which starts after
+    // `/set/enable/talk_ai_audio` has answered, gets its first audio from the microphone (#1073).
+    common::net::eventually("the conversation sends the microphone's audio", || run.ui.ok("/get/data/talk_ai_status", None)["sending_audio"] == true);
 
     let refused = run.ui.request(MIC, None);
     assert_eq!((refused["status"].clone(), error_code(&refused)), (json!(409), "talk_microphone_in_use"), "{refused}");
