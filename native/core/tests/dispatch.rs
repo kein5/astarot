@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use astarot_core::dispatch::{Dispatcher, Output, Routes};
+use astarot_core::dispatch::{Dispatcher, Output, Routes, canonical_lock_key};
 use astarot_core::protocol::{Incoming, Reply, ReplyTo, encode_data, parse_line, request_line, response_line_for};
 
 #[derive(Default)]
@@ -115,6 +115,47 @@ fn requests_under_one_lock_run_in_order_and_others_run_beside_them() {
     let lines = lines.wait(5);
     assert_eq!(*order.lock().unwrap(), vec![json!(0), json!(1), json!(2), json!(3)], "enable and disable share one lock");
     assert_eq!(lines[0].1.as_deref(), Some("/get/data/other"), "another lock does not wait behind them");
+    dispatcher.stop(Duration::from_secs(1));
+}
+
+/// LM Studio and Ollama have no key, but saving the address, checking the saved one and choosing
+/// a model each replace or read the server's one connection: they take turns under the server's
+/// own lock, as a provider's key requests do (#2020). The other server does not wait for them.
+#[test]
+fn a_local_server_s_address_its_check_and_its_model_choice_take_turns() {
+    for name in ["lmstudio", "ollama"] {
+        let lock = format!("/lock/credential/{name}");
+        for endpoint in [format!("/set/data/{name}_url"), format!("/run/{name}_connection"), format!("/set/data/selected_{name}_model")] {
+            assert_eq!(canonical_lock_key(&endpoint), lock, "{endpoint}");
+        }
+        let read = format!("/get/data/connected_{name}");
+        assert_eq!(canonical_lock_key(&read), read, "what only reads keeps its own lock");
+    }
+
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let mut routes = Routes::new();
+    let ollama = ["/run/ollama_connection", "/set/data/ollama_url", "/set/data/selected_ollama_model"];
+    for endpoint in ollama.into_iter().chain(["/run/lmstudio_connection"]) {
+        let order = Arc::clone(&order);
+        routes.add(endpoint, false, move |_| {
+            order.lock().unwrap().push((endpoint, "starts"));
+            if endpoint == "/run/ollama_connection" {
+                // A check that takes its time: the save and the choice on other workers wait.
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            order.lock().unwrap().push((endpoint, "ends"));
+            Reply::ok(json!(true))
+        });
+    }
+    let (dispatcher, lines) = dispatcher(routes);
+    for endpoint in ollama.into_iter().chain(["/run/lmstudio_connection"]) {
+        dispatcher.receive_line(&request_line(endpoint, None));
+    }
+    let lines = lines.wait(4);
+    let ran: Vec<_> = order.lock().unwrap().iter().copied().filter(|(endpoint, _)| endpoint.contains("ollama")).collect();
+    let in_turn: Vec<_> = ollama.into_iter().flat_map(|endpoint| [(endpoint, "starts"), (endpoint, "ends")]).collect();
+    assert_eq!(ran, in_turn, "one at a time, in the order they came");
+    assert_eq!(lines[0].1.as_deref(), Some("/run/lmstudio_connection"), "the other server does not wait");
     dispatcher.stop(Duration::from_secs(1));
 }
 
