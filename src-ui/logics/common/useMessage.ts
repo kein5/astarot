@@ -110,10 +110,11 @@ const messages = {
         updateStore_MessageLogs(updateItemById(payload.id, payload));
     },
 
-    // The recorder's line that waits in the message box (#1622) is a row not sent, which says so.
+    // The recorder's line that waits in the message box (#1622), or that the chatbox skipped because
+    // a newer message went out first (#1999), is a row not sent, which says so.
     addSentMessageLog: (payload: NewBackendMessage) => {
         const held = payload.delivery_reason === "held";
-        const message_object = generateMessageObject(payload, "sent", held ? "not_sent" : "ok");
+        const message_object = generateMessageObject(payload, "sent", sentStatus(payload));
         addMessageLog(message_object);
         if (held) holdInMessageBox(payload.original.message);
     },
@@ -228,9 +229,17 @@ const generateTimeData = () => {
 };
 
 // Why a message of the user's own stayed out of the chatbox although nothing failed
-// ("vrchat_off": sending to VRChat is switched off). Absent on every other row.
+// ("vrchat_off": sending to VRChat is switched off; "held": put in the message box (#1622);
+// "superseded": a newer message went out first (#1999)). Absent on every other row.
 const deliveryReason = (data: { delivery_reason?: unknown } | null | undefined) =>
     typeof data?.delivery_reason === "string" ? { delivery_reason: data.delivery_reason } : {};
+
+// The state of a row of the user's own that the core settled: not sent when the message did not
+// leave for the chatbox, held for the user or skipped because a newer message went out first, as a
+// realtime row skipped that way is. A message kept back by "vrchat_off" stays "ok": the row says so
+// in its own words.
+const sentStatus = (data: { delivery_reason?: unknown }) =>
+    data.delivery_reason === "held" || data.delivery_reason === "superseded" ? "not_sent" : "ok";
 
 const generateMessageObject = (data: NewBackendMessage, category: "sent" | "received", status = "ok"): MessageLogRow => {
     return {
@@ -255,7 +264,7 @@ const updateItemById = (id: string, updated_data: BackendMessage) => (current_it
             }
             return {
                 ...item,
-                status: "ok",
+                status: sentStatus(updated_data),
                 ...deliveryReason(updated_data),
                 messages: {
                     ...item.messages,
