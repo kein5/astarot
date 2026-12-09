@@ -1841,7 +1841,9 @@ impl App for SettingsApp {
             return true;
         }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
+        // So is what is typed on the advanced page, also when the app stays in the tray.
         self.save_llm_instructions_on_leaving();
+        self.advanced.left(&self.config, self.core_link.as_deref());
         if self.close_hides_to_tray() {
             if self.platform.chrome.hide_window() {
                 return false;
@@ -1880,6 +1882,11 @@ impl App for SettingsApp {
             self.voice_clock = VoiceClock::start(move || waker.wake());
         }
         self.sync_voice();
+        // Also while no window draws: a stop of the GPU check pressed before the check ran is
+        // sent, and a folder of the logs saved with "Open" is opened once it is taken.
+        if let Some(link) = self.core_link.clone() {
+            let _ = self.advanced.poll_away(&link, Instant::now());
+        }
         for command in self.platform.commands.drain() {
             match self.apply_command(command) {
                 CommandEffect::None => {}

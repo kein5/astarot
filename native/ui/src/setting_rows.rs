@@ -463,6 +463,10 @@ pub fn text_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spe
     // what was sent is answered, the field shows what the core kept.
     let answered = !spec.pending && std::mem::take(&mut field.sent);
     if answered || (!spec.pending && !field.focused && field.taken.as_deref() != Some(spec.saved)) {
+        // What was typed is given up for the saved value, and so is what was said of it.
+        if field.text != spec.saved {
+            field.problem = None;
+        }
         field.text = spec.saved.to_owned();
         field.taken = Some(spec.saved.to_owned());
     }

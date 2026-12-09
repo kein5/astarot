@@ -347,7 +347,9 @@ impl GpuReport {
                 ui.text(words.to_string()).text_size(small).text_color(quiet);
             }
             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                let disabled = !ready || running;
+                // Not while a stop waits for its answer either: the core's stop names no check,
+                // and one of the check before could stop the next.
+                let disabled = !ready || running || self.stop.is_pending() || self.stop_wanted;
                 let button = ui.button(tr!(text::START)).small().outline().disabled(disabled).response();
                 if !disabled {
                     page.reveal_target(ui, ROW, &button);

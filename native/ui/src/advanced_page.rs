@@ -93,6 +93,17 @@ pub fn log_folder_of(typed: &str) -> Result<String, &'static str> {
     }
 }
 
+/// What became of a folder that was typed or chosen for the message logs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FolderCommit {
+    /// It was sent to the core.
+    Sent,
+    /// It is the folder in use: nothing was sent.
+    Same,
+    /// It was not sent: why is said under the field, or another change waits.
+    NotSent,
+}
+
 /// The folder the message logs go into now: the one chosen, or else the default one.
 pub fn log_folder_in_use(config: &Config) -> String {
     config.read(keys::CONVERSATION_LOG_DIRECTORY).unwrap_or_else(|| config.read(keys::PATH_LOGS))
@@ -131,6 +142,9 @@ pub struct AdvancedPage {
     /// Whether the folder of the message logs is opened once the folder that was typed is
     /// saved: "Open" was pressed with a change in the field.
     open_when_saved: bool,
+    /// The folder the logs go into, as the page last drew it: a picker's choice is checked
+    /// against it.
+    folder_in_use: String,
     gpu: GpuReport,
     /// The WebSocket server and the OBS Browser Source.
     servers: StreamServers,
@@ -158,6 +172,12 @@ impl AdvancedPage {
     /// stop that waits to be sent or answered, is still taken care of. Nothing is asked when no
     /// check was started here. Returns how long until the next look, while one is due.
     pub fn poll_away(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
+        // "Open" pressed with a change of the log folder opens it once the change is taken,
+        // whichever page is shown then.
+        if self.open_when_saved {
+            self.take_log_answer(link);
+            self.writes.poll(link);
+        }
         self.gpu.waits_for_core().then(|| self.gpu.poll(link, now)).flatten()
     }
 
@@ -191,30 +211,37 @@ impl AdvancedPage {
                 self.opened = Some(row);
             }
         }
-        if let Some(reply) = self.log_write.poll(link) {
-            // "Open" was pressed with a change in the field: the folder opens once it is taken.
-            let taken = reply.outcome.as_ref().is_ok_and(|answer| answer.get("error_code").and_then(Value::as_str).is_none());
-            if std::mem::take(&mut self.open_when_saved) && taken {
-                self.opened = None;
-                self.writes.send(link, OPEN_LOG_FOLDER, &endpoint::run("open_filepath_logs"), None);
-            }
-            self.log_problem = match &reply.outcome {
-                // The folder was taken; the answer still names what went wrong with one before.
-                Ok(answer) => answer.get("error_code").and_then(Value::as_str).map(log_folder_words),
-                Err(error) => Some(log_folder_words(error.error_code().unwrap_or_default())),
-            };
-        }
+        self.take_log_answer(link);
         match dialogs.take_outcome(&DialogKey::new(LOG_FOLDER_PICKER)) {
             Some(DialogOutcome::Picked(paths)) => {
                 if let Some(path) = paths.first().map(|path| path.to_string_lossy().into_owned()) {
                     self.texts.put(rows::LOG_FOLDER, &path);
-                    self.save_log_folder(Some(link), Some(path));
+                    // Checked as a typed folder is: one removed since it was chosen is not sent.
+                    let in_use = self.folder_in_use.clone();
+                    self.commit_log_folder(&path, &in_use, Some(link));
                 }
             }
             Some(DialogOutcome::Unavailable) => self.log_problem = Some(log_folder_words("folder_picker_unavailable")),
             Some(DialogOutcome::Cancelled) | None => {}
         }
         wait
+    }
+
+    /// Takes the answer to a change of the folder of the message logs. "Open" that was pressed
+    /// with a change in the field opens the folder once the core has taken it, and not when it
+    /// refused it.
+    fn take_log_answer(&mut self, link: &CoreLink) {
+        let Some(reply) = self.log_write.poll(link) else { return };
+        let taken = reply.outcome.as_ref().is_ok_and(|answer| answer.get("error_code").and_then(Value::as_str).is_none());
+        if std::mem::take(&mut self.open_when_saved) && taken {
+            self.opened = None;
+            self.writes.send(link, OPEN_LOG_FOLDER, &endpoint::run("open_filepath_logs"), None);
+        }
+        self.log_problem = match &reply.outcome {
+            // The folder was taken; the answer still names what went wrong with one before.
+            Ok(answer) => answer.get("error_code").and_then(Value::as_str).map(log_folder_words),
+            Err(error) => Some(log_folder_words(error.error_code().unwrap_or_default())),
+        };
     }
 
     /// The page is no longer shown: a text that was typed and not saved yet is saved now, as
@@ -269,32 +296,32 @@ impl AdvancedPage {
         }
     }
 
-    /// Checks a folder that was typed for the message logs, and sends it when it is another one
-    /// than `in_use` and is there; or says why it is not sent. Whether it was sent. The core
-    /// puts the logs back into the default folder when it refuses one, so a folder that is not
-    /// there is not sent at all.
-    fn commit_log_folder(&mut self, typed: &str, in_use: &str, link: Option<&CoreLink>) -> bool {
+    /// Checks a folder that was typed or chosen for the message logs, and sends it when it is
+    /// another one than `in_use` and is there; or says why it is not sent. The core puts the
+    /// logs back into the default folder when it refuses one, so a folder that is not there is
+    /// not sent at all.
+    fn commit_log_folder(&mut self, typed: &str, in_use: &str, link: Option<&CoreLink>) -> FolderCommit {
         let problem = match log_folder_of(typed) {
-            Err(code) => Some(code),
+            Err(code) => code,
             // The same folder with spaces around it: nothing changes, and the default stays
             // the default rather than becoming a folder of the user's.
             Ok(path) if path == in_use => {
                 self.texts.set_problem(rows::LOG_FOLDER, None);
-                return false;
+                return FolderCommit::Same;
             }
             Ok(path) => match std::fs::metadata(&path) {
                 Ok(found) if found.is_dir() => {
                     self.texts.set_problem(rows::LOG_FOLDER, None);
                     self.save_log_folder(link, Some(path));
-                    return self.log_write.is_pending();
+                    return if self.log_write.is_pending() { FolderCommit::Sent } else { FolderCommit::NotSent };
                 }
-                Ok(_) => Some("log_directory_not_directory"),
-                Err(_) => Some("log_directory_missing"),
+                Ok(_) => "log_directory_not_directory",
+                Err(_) => "log_directory_missing",
             },
         };
         // Said under the field until it is typed over or Escape puts the saved folder back.
-        self.texts.set_problem(rows::LOG_FOLDER, problem.map(log_folder_words));
-        false
+        self.texts.set_problem(rows::LOG_FOLDER, Some(log_folder_words(problem)));
+        FolderCommit::NotSent
     }
 
     /// Asks the core to keep the message logs in `folder`, or in the default folder for none.
@@ -313,6 +340,7 @@ impl AdvancedPage {
     pub fn show_head(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, dialogs: &dyn DialogService) {
         let ready = link.is_some_and(CoreLink::is_ready);
         let saved_folder = log_folder_in_use(config);
+        self.folder_in_use = saved_folder.clone();
         let log_pending = self.log_write.is_pending();
         let (mut choose, mut reset, mut open_logs, mut open_config) = (false, false, false, false);
         let mut folder_to_save = None;
@@ -360,7 +388,9 @@ impl AdvancedPage {
                             };
                             choose = button(ui, log_text::CHOOSE_FOLDER.to_string(), disabled || !dialogs.is_available());
                             reset = button(ui, log_text::RESET_FOLDER.to_string(), disabled);
-                            open_logs = button(ui, log_text::OPEN_FOLDER.to_string(), !ready || self.writes.is_pending(OPEN_LOG_FOLDER));
+                            // Not while a change of the folder waits: the core would open the
+                            // folder from before it.
+                            open_logs = button(ui, log_text::OPEN_FOLDER.to_string(), !ready || log_pending || self.writes.is_pending(OPEN_LOG_FOLDER));
                         });
                         // What was typed and not sent, before what the core said.
                         let problem = self.texts.problem(rows::LOG_FOLDER).or(self.log_problem.as_deref()).or(self.writes.refusal(OPEN_LOG_FOLDER));
@@ -414,9 +444,13 @@ impl AdvancedPage {
         if open_logs && self.texts.is_changed(rows::LOG_FOLDER) {
             // "Open" with another folder in the field: that one is saved first, and opened once
             // the core has taken it. A folder that cannot be sent opens nothing.
+            // The same folder with spaces around it opens at once, as an unchanged one does.
             let typed = self.texts.text(rows::LOG_FOLDER).unwrap_or_default().to_owned();
-            self.open_when_saved = self.commit_log_folder(&typed, &saved_folder, link);
-            open_logs = false;
+            match self.commit_log_folder(&typed, &saved_folder, link) {
+                FolderCommit::Sent => (self.open_when_saved, open_logs) = (true, false),
+                FolderCommit::Same => {}
+                FolderCommit::NotSent => open_logs = false,
+            }
             ui.request_repaint();
         }
         if let Some(link) = link {
