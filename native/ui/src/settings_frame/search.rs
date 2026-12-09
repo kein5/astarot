@@ -27,8 +27,18 @@ pub mod sections {
     pub const DISPLAY: &str = "display";
     /// The virtual microphone guide, where a virtual cable is needed.
     pub const VIRTUAL_MIC: &str = "virtual_mic";
+    /// Whether the messages are saved as text files, and where.
+    pub const ADVANCED_LOGS: &str = "advanced_logs";
+    /// Where the settings are kept.
+    pub const ADVANCED_CONFIG_FILE: &str = "advanced_config_file";
     /// Whether usage data is sent, and what is sent.
     pub const TELEMETRY: &str = "telemetry";
+    /// The check of the GPUs, and its report.
+    pub const ADVANCED_GPU_CHECK: &str = "advanced_gpu_check";
+    /// Where OSC is sent, and OSCQuery.
+    pub const ADVANCED_OSC: &str = "advanced_osc";
+    /// The block length of the voice changer.
+    pub const ADVANCED_RVC: &str = "advanced_rvc";
     /// The models offered for download, each with its review and consent.
     pub const MODEL_DOWNLOADS: &str = "model_downloads";
     /// The runtimes the features run on, each with its review and consent.
@@ -430,12 +440,80 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[app_update::CHECK_AT_START_DESC],
     ),
     entry(
+        "advanced.auto_export_message_logs",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LOGS,
+        config_page::others::auto_export_message_logs::LABEL,
+        Some(config_page::others::auto_export_message_logs::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LOGS],
+    ),
+    entry(
+        "advanced.message_logs_destination",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LOGS,
+        config_page::others::auto_export_message_logs::DESTINATION_LABEL,
+        None,
+        &[
+            config_page::others::auto_export_message_logs::CHOOSE_FOLDER,
+            config_page::others::auto_export_message_logs::RESET_FOLDER,
+            config_page::others::auto_export_message_logs::OPEN_FOLDER,
+        ],
+    ),
+    entry(
+        "advanced.open_config_filepath",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_CONFIG_FILE,
+        config_page::advanced_settings::open_config_filepath::LABEL,
+        None,
+        &[config_page::advanced_settings::SECTION_LABEL_CONFIG_FILE, config_page::advanced_settings::open_config_filepath::OPEN_FOLDER],
+    ),
+    entry(
         "usage_data.send",
         PageId::AdvancedSettings,
         sections::TELEMETRY,
         config_page::advanced_settings::telemetry::LABEL,
         Some(config_page::advanced_settings::telemetry::LEAD),
         &[config_page::advanced_settings::SECTION_LABEL_TELEMETRY, telemetry_contents::SHOW],
+    ),
+    entry(
+        "advanced.gpu_check",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_GPU_CHECK,
+        config_page::advanced_settings::SECTION_LABEL_GPU_CHECK,
+        Some(config_page::advanced_settings::gpu_check::DESC),
+        &[config_page::advanced_settings::gpu_check::START, config_page::advanced_settings::gpu_check::OPEN_ISSUE],
+    ),
+    entry(
+        "advanced.osc_ip_address",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OSC,
+        config_page::advanced_settings::osc_ip_address::LABEL,
+        Some(config_page::vrchat::osc_pointer::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_OSC],
+    ),
+    entry(
+        "advanced.osc_port",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OSC,
+        config_page::advanced_settings::osc_port::LABEL,
+        None,
+        &[config_page::advanced_settings::SECTION_LABEL_OSC],
+    ),
+    entry(
+        "advanced.osc_query",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OSC,
+        config_page::advanced_settings::osc_query::LABEL,
+        Some(config_page::advanced_settings::osc_query::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.rvc_block_ms",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_RVC,
+        config_page::advanced_settings::rvc_block_ms::LABEL,
+        Some(config_page::advanced_settings::rvc_block_ms::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_RVC, config_page::advanced_settings::rvc_block_ms::AUTOMATIC],
     ),
     entry(
         "models.catalog",
@@ -664,10 +742,10 @@ mod tests {
     fn a_section_the_screen_does_not_draw_is_left_out() {
         let _language = astarot_i18n::testing::use_language("en");
         let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
-        // What is left is found on the pages that are drawn: the mute sync speaks of the
-        // microphone too.
+        // What is left is found on the pages that are drawn: the mute sync and the voice
+        // changer's block length speak of the microphone too.
         let without_voice: Vec<&str> = search("microphone", "en", drawn).iter().map(|entry| entry.id).collect();
-        assert_eq!(without_voice, ["vrchat.vrc_mic_mute_sync"]);
+        assert_eq!(without_voice, ["vrchat.vrc_mic_mute_sync", "advanced.rvc_block_ms"]);
         assert!(found("microphone", "en").len() > without_voice.len());
         assert_eq!(found("microphone device", "en"), ["voice_route.microphone"]);
     }

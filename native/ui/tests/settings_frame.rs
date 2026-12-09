@@ -46,7 +46,9 @@ fn absent_sections() -> Vec<&'static str> {
     const KNOWN_PAGES: [PageId; 5] = [PageId::Translation, PageId::Transcription, PageId::Tts, PageId::Appearance, PageId::AdvancedSettings];
     let mut absent = vec![sections::VOICE_ROUTE, sections::VIRTUAL_MIC];
     for entry in astarot_ui::settings_frame::SETTINGS {
-        if !KNOWN_PAGES.contains(&entry.page) && !absent.contains(&entry.section) {
+        // The advanced page's own rows came later too: their sections are all named dvanced_….
+        let later = !KNOWN_PAGES.contains(&entry.page) || entry.section.starts_with("advanced_");
+        if later && !absent.contains(&entry.section) {
             absent.push(entry.section);
         }
     }

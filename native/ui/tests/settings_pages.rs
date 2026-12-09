@@ -14,8 +14,10 @@ use astarot_i18n::keys::config_page::others as vrchat_text;
 use astarot_platform::Platform;
 use astarot_ui::SettingsApp;
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SETTINGS, SettingsFrame};
-use astarot_platform::{RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode, UpdateService};
+use astarot_platform::{QueuedDialogs, RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode, UpdateService};
 use astarot_ui::about_page::AboutPage;
+use astarot_ui::advanced_page::AdvancedPage;
+use astarot_ui::gpu_report::{CheckView, Phase};
 use astarot_ui::captions_page::{CaptionsPage, SteamVr};
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
 use astarot_ui::vrchat_page::{OscReception, VrchatPage};
@@ -46,6 +48,8 @@ struct Host {
     captions: CaptionsPage,
     updater_page: UpdaterPage,
     about: AboutPage,
+    advanced: AdvancedPage,
+    dialogs: QueuedDialogs,
     /// The app's updater: a stand-in that answers as it was told to.
     updater: Arc<dyn UpdateService>,
     urls: RecordingUrlOpener,
@@ -68,6 +72,10 @@ impl App for Host {
                 PageId::Vr => self.captions.show(ui, &theme, page, &config, None, Instant::now()),
                 PageId::Updater => self.updater_page.show(ui, &theme, page, &config, None, &self.updater, &self.urls),
                 PageId::AboutVrct => self.about.show(ui, &theme, page, self.updater.current_version(), &self.urls),
+                PageId::AdvancedSettings => {
+                    self.advanced.show_head(ui, &theme, page, &config, None, &self.dialogs);
+                    self.advanced.show_rest(ui, &theme, page, &config, None, &self.urls);
+                }
                 _ => page.pending(ui),
             });
         });
@@ -123,6 +131,8 @@ struct Stage {
     app: Host,
     start: Instant,
     ms: u64,
+    /// What the last press put on the clipboard.
+    clipboard: Option<String>,
     _dir: tempfile::TempDir,
 }
 
@@ -135,11 +145,11 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
-        let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0, _dir: dir };
+        let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0, clipboard: None, _dir: dir };
         stage.frames(3);
         stage
     }
@@ -148,7 +158,10 @@ impl Stage {
         for _ in 0..count {
             self.ms += 16;
             self.ctx.input.time = Some(self.start + Duration::from_millis(self.ms));
-            let _ = self.ctx.frame(&mut self.target, &mut self.app);
+            let output = self.ctx.frame(&mut self.target, &mut self.app);
+            if output.clipboard.is_some() {
+                self.clipboard = output.clipboard;
+            }
         }
     }
 
@@ -668,4 +681,135 @@ fn in_another_language_the_disclaimer_keeps_its_english_original_under_a_fold() 
     let documents = astarot_i18n::keys::config_page::about_vrct::image_links::PROJECT_LINK_DOCUMENTS.to_string();
     stage.click(Role::Button, &documents);
     assert_eq!(stage.app.urls.opened(), ["https://misyaguziya.github.io/VRCT-Docs/ja"]);
+}
+// ------------------------------------------------------------------------- the advanced page
+
+/// A check of two devices that ran to its end, as the core reports it.
+fn finished_check(report_text: &str) -> CheckView {
+    let report = serde_json::json!({
+        "devices": [{ "device": "cpu", "kind": "cpu", "name": "A CPU" }, { "device": "Vulkan0", "kind": "gpu", "name": "Radeon RX 7800 XT" }],
+        "tts": { "runs": [{ "device": "cpu", "ok": true, "rtfx": 3.2 }, { "device": "Vulkan0", "ok": false, "error": "load_failed" }] },
+        "asr": { "runs": [{ "device": "cpu", "ok": true, "rtfx": 8.0, "cer_to_cpu": 0.0 }, { "device": "Vulkan0", "ok": true, "rtfx": 20.5, "cer_to_cpu": 0.125 }] },
+    });
+    CheckView { phase: Phase::Idle, run: 1, step: None, outcome: Some("done".into()), error: None, report: Some(report), text: Some(report_text.to_owned()) }
+}
+
+#[test]
+fn the_advanced_page_shows_what_is_saved_and_takes_no_change_without_a_core() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::AdvancedSettings);
+    // The message logs and where they go: the default folder while none was chosen.
+    assert_eq!(stage.node(Role::Switch, "Auto save message logs").toggled(), Some(Toggled::False));
+    let logs: String = stage.app.config.read(keys::PATH_LOGS);
+    assert_eq!(stage.node(Role::TextInput, "Conversation log destination").value(), Some(logs.as_str()));
+    // Where the settings are kept, as a path to read.
+    let settings: String = stage.app.config.read(keys::PATH_CONFIG);
+    assert!(stage.says(&settings));
+    // Where OSC is sent, and the block length.
+    assert_eq!(stage.node(Role::TextInput, "OSC IP address").value(), Some("127.0.0.1"));
+    assert_eq!(stage.node(Role::TextInput, "OSC port").value(), Some("9000"));
+    assert_eq!(stage.node(Role::Switch, "Use OSCQuery").toggled(), Some(Toggled::True));
+    assert!(stage.says("They match VRChat's defaults"), "what the destination is for is said on the page");
+    assert!(stage.find(Role::Button, "Conversion block length: Automatic").is_some());
+
+    // Without a core nothing takes a change: the saved values are shown, and nothing is sent.
+    for (role, name) in [
+        (Role::Switch, "Auto save message logs"),
+        (Role::TextInput, "Conversation log destination"),
+        (Role::Button, "Conversation log destination: Choose folder"),
+        (Role::Button, "Conversation log destination: Reset to default"),
+        (Role::Button, "Conversation log destination: Open conversation logs folder"),
+        (Role::Button, "Open config file folder"),
+        (Role::Button, "Run the check"),
+        (Role::TextInput, "OSC IP address"),
+        (Role::TextInput, "OSC port"),
+        (Role::Switch, "Use OSCQuery"),
+        (Role::Button, "Conversion block length: Automatic"),
+    ] {
+        assert!(stage.node(role, name).is_disabled(), "{name}");
+    }
+    // What the check is, and that nothing is sent by itself, is said before the press.
+    assert!(stage.says("Nothing is sent automatically"));
+    assert!(stage.find(Role::Button, "Stop").is_none());
+    assert!(stage.find(Role::Button, "Report on GitHub").is_none(), "no result before a check ran");
+
+    // A saved folder and a saved length are shown as they are; a length the core would not
+    // keep shows as Automatic.
+    stage.app.config.write(keys::CONVERSATION_LOG_DIRECTORY, Some("D:\\logs".to_string())).expect("saved");
+    stage.app.config.write(keys::RVC_BLOCK_MS, 60).expect("saved");
+    stage.frames(3);
+    assert_eq!(stage.node(Role::TextInput, "Conversation log destination").value(), Some("D:\\logs"));
+    assert!(stage.find(Role::Button, "Conversion block length: 60 ms").is_some());
+
+    // The search finds the rows, each on this page.
+    for id in ["advanced.auto_export_message_logs", "advanced.message_logs_destination", "advanced.open_config_filepath", "advanced.gpu_check", "advanced.osc_ip_address", "advanced.osc_port", "advanced.osc_query", "advanced.rvc_block_ms"] {
+        let entry = SETTINGS.iter().find(|entry| entry.id == id).unwrap_or_else(|| panic!("{id} is not listed"));
+        assert_eq!(entry.page, PageId::AdvancedSettings);
+    }
+}
+
+#[test]
+fn a_finished_gpu_check_shows_its_report_and_sends_nothing_by_itself() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::AdvancedSettings);
+    let report = "{\n  \"app_version\": \"0.8.0\"\n}";
+    stage.app.advanced.gpu_mut().set_for_test(finished_check(report));
+    stage.frames(3);
+    // One line for each device, then all that would be sent.
+    assert!(stage.says("CPU — Speech: Ran, 3.2× real time, Speech recognition: Ran, 8× real time, 0% different from the CPU"));
+    assert!(stage.says("Radeon RX 7800 XT — Speech: Did not run (load_failed), Speech recognition: Ran, 20.5× real time, 13% different from the CPU"));
+    assert!(stage.says("What gets sent (all of it)"));
+    assert!(stage.says("\"app_version\": \"0.8.0\""));
+    assert!(stage.says("with this text filled in"));
+    assert!(stage.app.urls.opened().is_empty() && stage.clipboard.is_none(), "showing the result opens and copies nothing");
+
+    // Copy puts the report on the clipboard, and says so.
+    stage.click(Role::Button, "Copy");
+    assert_eq!(stage.clipboard.as_deref(), Some(report));
+    assert!(stage.find(Role::Button, "Copied").is_some());
+    assert!(stage.app.urls.opened().is_empty());
+
+    // Report on GitHub copies it too and opens the form with the report filled in.
+    stage.clipboard = None;
+    stage.click(Role::Button, "Report on GitHub");
+    assert_eq!(stage.clipboard.as_deref(), Some(report));
+    let opened = stage.app.urls.opened();
+    assert_eq!(opened.len(), 1);
+    assert!(opened[0].starts_with("https://github.com/kein5/astarot/issues/new?template=gpu_report.yml&title=GPU%20report%3A%20Radeon%20RX%207800%20XT&report=%7B%0A"), "{}", opened[0]);
+
+    // A report too long for an address: the form alone is opened, and the page says to paste.
+    let long = "x".repeat(8000);
+    stage.app.advanced.gpu_mut().set_for_test(finished_check(&long));
+    stage.frames(3);
+    assert!(stage.says("paste it from the clipboard"));
+    stage.click(Role::Button, "Report on GitHub");
+    let opened = stage.app.urls.opened();
+    assert_eq!(opened.last().map(String::as_str), Some("https://github.com/kein5/astarot/issues/new?template=gpu_report.yml&title=GPU%20report%3A%20Radeon%20RX%207800%20XT"));
+    assert_eq!(stage.clipboard.as_deref(), Some(long.as_str()));
+
+    // A report with a character the app's list of links rules out of an address (a backslash):
+    // the form alone is opened, and the page says to paste.
+    let with_backslash = "{ \"driver\": \"a\\\\b\" }";
+    stage.app.advanced.gpu_mut().set_for_test(finished_check(with_backslash));
+    stage.frames(3);
+    assert!(stage.says("with this text filled in"));
+    stage.click(Role::Button, "Report on GitHub");
+    assert_eq!(stage.app.urls.opened().len(), 3);
+    assert!(!stage.app.urls.opened()[2].contains("report="));
+    assert!(stage.says("paste it from the clipboard"));
+    assert!(!stage.says("The browser could not be opened"));
+
+    // A check that was stopped or failed has no report: the page says how it ended.
+    stage.app.advanced.gpu_mut().set_for_test(CheckView { outcome: Some("cancelled".into()), ..CheckView::default() });
+    stage.frames(3);
+    assert!(stage.says("Stopped before the end."));
+    assert!(stage.find(Role::Button, "Report on GitHub").is_none());
+    stage.app.advanced.gpu_mut().set_for_test(CheckView { outcome: Some("failed".into()), error: Some("gpu_check_no_speech_build".into()), ..CheckView::default() });
+    stage.frames(3);
+    assert!(stage.says("The bundled speech.cpp was not found. Reinstall the app."));
+    // While one runs, its step is said and Stop is offered.
+    stage.app.advanced.gpu_mut().set_for_test(CheckView { phase: Phase::Running, run: 2, step: Some("asr".into()), ..CheckView::default() });
+    stage.frames(3);
+    assert!(stage.says("Trying speech recognition…"));
+    assert!(stage.find(Role::Button, "Stop").is_some());
 }

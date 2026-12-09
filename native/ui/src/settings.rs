@@ -46,6 +46,7 @@ use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
 use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::quick_settings::QuickSettings;
 use crate::about_page::AboutPage;
+use crate::advanced_page::AdvancedPage;
 use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
@@ -264,6 +265,7 @@ pub struct SettingsApp {
     updater: UpdaterPage,
     /// The "About ASTAROT" page of the settings.
     about: AboutPage,
+    advanced: AdvancedPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -498,10 +500,16 @@ impl SettingsApp {
             message: MessageBox::new(),
             notices: Notices::new(),
             quick: QuickSettings::new(),
-            vrchat: VrchatPage::new(),
+            vrchat: {
+                // The advanced page sets where OSC is sent: the VRChat page shows the way there.
+                let mut vrchat = VrchatPage::new();
+                vrchat.offer_way_to(PageId::AdvancedSettings, true);
+                vrchat
+            },
             captions: CaptionsPage::new(),
             updater: UpdaterPage::new(),
             about: AboutPage::new(),
+            advanced: AdvancedPage::new(),
             page_to_open: None,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
@@ -2887,6 +2895,21 @@ impl SettingsApp {
             }
         }
 
+        // The advanced page starts with the message logs and where the settings are kept.
+        if page.id() == PageId::AdvancedSettings {
+            let link = self.core_link.clone();
+            if let Some(link) = &link
+                && let Some(wait) = self.advanced.poll(link, self.platform.dialogs.as_ref(), Instant::now())
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            self.advanced.show_head(ui, theme, page, &self.config, link.as_deref(), self.platform.dialogs.as_ref());
+        } else {
+            // Another page is shown: what was typed into a field is saved, as when the keyboard
+            // leaves it.
+            self.advanced.left(self.core_link.as_deref());
+        }
+
         // Usage data, on the advanced page: the switch, and what gets sent.
         if page.id() == PageId::AdvancedSettings {
             page.section(ui, sections::TELEMETRY, |ui, page| {
@@ -2906,6 +2929,12 @@ impl SettingsApp {
                     });
                 });
             });
+        }
+
+        // The GPU report, where OSC is sent, and the voice changer's block length.
+        if page.id() == PageId::AdvancedSettings {
+            let link = self.core_link.clone();
+            self.advanced.show_rest(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref());
         }
 
         // The models offered for download, on the advanced page. The list only reads the catalog

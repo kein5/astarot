@@ -339,6 +339,185 @@ pub fn choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, ro
     });
     (chosen != row.value && !row.disabled).then_some(chosen)
 }
+
+/// What the text fields of a page hold while they are typed into.
+///
+/// The rules are the shipping app's for a text or a number entry (`useSettingsLogics.ts`): what
+/// is typed is saved on Enter and when the keyboard leaves the field, a text that is the saved
+/// one sends nothing, and Escape puts the saved text back. A text its page's check refuses is
+/// not sent, and the reason is said under the field until it is typed over or given up.
+#[derive(Debug, Default)]
+pub struct Texts {
+    fields: HashMap<&'static str, TextField>,
+}
+
+#[derive(Debug, Default)]
+struct TextField {
+    text: String,
+    /// The saved value the text was last taken from.
+    taken: Option<String>,
+    /// Whether the field, or a control that stands with it, had the keyboard in the last frame.
+    focused: bool,
+    /// Why what is typed was not sent, in words.
+    problem: Option<String>,
+    /// Whether the text was sent and its answer was not taken into the field yet.
+    sent: bool,
+}
+
+impl Texts {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// After a field was drawn: the text to save, when Enter was pressed in it or the keyboard
+    /// left it (`focused` is whether the field or a control that stands with it has the
+    /// keyboard now) and the text is not the saved one.
+    pub fn settle(&mut self, id: &'static str, saved: &str, focused: bool, submitted: bool) -> Option<String> {
+        let field = self.fields.entry(id).or_default();
+        let left = std::mem::replace(&mut field.focused, focused) && !focused;
+        if !(submitted || left) {
+            return None;
+        }
+        field.problem = None;
+        (field.text != saved).then(|| field.text.clone())
+    }
+
+    /// The text was sent: once the core has answered, the field takes the saved value again,
+    /// also while it has the keyboard. After a refusal that is the value from before.
+    pub fn sent(&mut self, id: &'static str) {
+        self.fields.entry(id).or_default().sent = true;
+    }
+
+    /// Says under the field why its text was not sent, or stops saying it.
+    pub fn set_problem(&mut self, id: &'static str, words: Option<String>) {
+        self.fields.entry(id).or_default().problem = words;
+    }
+
+    /// Why the field's text was not sent.
+    pub fn problem(&self, id: &str) -> Option<&str> {
+        self.fields.get(id).and_then(|field| field.problem.as_deref())
+    }
+
+    /// Puts a text into the field, as if it was typed: a path a picker chose.
+    pub fn put(&mut self, id: &'static str, text: &str) {
+        let field = self.fields.entry(id).or_default();
+        field.text = text.to_owned();
+        field.problem = None;
+    }
+
+    /// What the field holds now.
+    pub fn text(&self, id: &str) -> Option<&str> {
+        self.fields.get(id).map(|field| field.text.as_str())
+    }
+
+    /// The page is no longer shown: the fields that had the keyboard, with what they hold. The
+    /// page saves them as when the keyboard leaves a field, since a field that is not drawn
+    /// cannot notice that it left.
+    pub fn take_left(&mut self) -> Vec<(&'static str, String)> {
+        let mut left = Vec::new();
+        for (id, field) in &mut self.fields {
+            if std::mem::take(&mut field.focused) {
+                left.push((*id, field.text.clone()));
+            }
+        }
+        left.sort_by_key(|(id, _)| *id);
+        left
+    }
+}
+
+/// One text field of a page's [`Texts`].
+pub struct TextSpec<'a> {
+    /// The field's id among its page's texts: the row's id for a row with one field.
+    pub id: &'static str,
+    /// The field's name for assistive technology.
+    pub name: &'a str,
+    /// The saved value.
+    pub saved: &'a str,
+    /// The field's width; none fills the row.
+    pub width: Option<f32>,
+    /// Whether only digits can be typed: a port, a count.
+    pub digits: bool,
+    /// Whether the field takes no typing now: the core is not ready.
+    pub disabled: bool,
+    /// Whether a change of the field waits for the core's answer: it keeps what was sent and
+    /// takes no typing meanwhile.
+    pub pending: bool,
+}
+
+/// Draws a text field. Answers whether it has the keyboard and whether Enter was pressed in it;
+/// its host then asks [`Texts::settle`] for the text to save.
+pub fn text_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spec: TextSpec<'_>) -> (bool, bool) {
+    let field = texts.fields.entry(spec.id).or_default();
+    // What is typed is not replaced under the keyboard, nor what was sent while it waits. Once
+    // what was sent is answered, the field shows what the core kept.
+    let answered = !spec.pending && std::mem::take(&mut field.sent);
+    if answered || (!spec.pending && !field.focused && field.taken.as_deref() != Some(spec.saved)) {
+        field.text = spec.saved.to_owned();
+        field.taken = Some(spec.saved.to_owned());
+    }
+    let disabled = spec.disabled || spec.pending;
+    let before = field.text.clone();
+    let input = ui.text_input(&mut field.text).disabled(disabled).aria_label(spec.name);
+    let response = match spec.width {
+        Some(width) => input.w(width).response(),
+        None => input.w_fill().response(),
+    };
+    if spec.digits && field.text.chars().any(|c| !c.is_ascii_digit()) {
+        field.text.retain(|c| c.is_ascii_digit());
+        ui.request_repaint();
+    }
+    if field.text != before {
+        // Typed over: what was said of the text before no longer holds.
+        field.problem = None;
+    }
+    land(ui, page, spec.id, &response, disabled);
+    let focused = response.focused();
+    if focused && ui.key_pressed(cpui::Key::Escape) {
+        // The saved text again, and nothing is sent.
+        field.text = spec.saved.to_owned();
+        field.problem = None;
+        ui.request_repaint();
+        return (focused, false);
+    }
+    (focused, response.submitted())
+}
+
+/// A row with one text field: a setting that is a text or a number.
+pub struct TextRow<'a> {
+    /// The row's id: among the settings the search finds, and among its page's texts.
+    pub id: &'static str,
+    pub label: Key,
+    pub description: Option<Key>,
+    /// The saved value, as the field shows it.
+    pub saved: &'a str,
+    pub width: f32,
+    pub digits: bool,
+    /// Whether the row takes no change now: the core is not ready.
+    pub disabled: bool,
+    /// Whether the row's last change waits for the core's answer.
+    pub pending: bool,
+    /// What the core refused of the last change, in words.
+    pub refusal: Option<&'a str>,
+}
+
+/// Draws a row with a text field. Answers the text to save, once: on Enter or when the keyboard
+/// leaves the field, when it is not the saved one. Its host checks the text, and sends it
+/// ([`Texts::sent`]) or says why it is not sent ([`Texts::set_problem`]).
+pub fn text_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: &mut Texts, row: TextRow<'_>) -> Option<String> {
+    let label = row.label.to_string();
+    let description = row.description.map(|key| key.to_string());
+    let (mut focused, mut submitted) = (false, false);
+    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            let spec = TextSpec { id: row.id, name: &label, saved: row.saved, width: Some(row.width), digits: row.digits, disabled: row.disabled, pending: row.pending };
+            (focused, submitted) = text_field(ui, page, texts, spec);
+            said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
+        });
+        focused
+    });
+    texts.settle(row.id, row.saved, focused, submitted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,5 +530,40 @@ mod tests {
         writes.refuse_for_test("a", "No.");
         assert_eq!(writes.refusal("a"), Some("No."));
         assert_eq!(writes.refusal("b"), None, "a refusal is its row's alone");
+    }
+
+    #[test]
+    fn a_text_is_saved_on_enter_or_when_the_keyboard_leaves_and_only_when_it_changed() {
+        let mut texts = Texts::new();
+        texts.put("port", "9001");
+        // Typing, with the keyboard in the field: nothing to save yet.
+        assert_eq!(texts.settle("port", "9000", true, false), None);
+        // Enter.
+        assert_eq!(texts.settle("port", "9000", true, true), Some("9001".to_owned()));
+        // The keyboard leaves: once, and not again while it stays away.
+        assert_eq!(texts.settle("port", "9000", false, false), Some("9001".to_owned()));
+        assert_eq!(texts.settle("port", "9000", false, false), None);
+        // The saved text sends nothing, on Enter or on leaving.
+        assert_eq!(texts.settle("port", "9001", true, true), None);
+        assert_eq!(texts.settle("port", "9001", false, false), None);
+
+        // Why a text was not sent is said until the next try or until it is put right.
+        texts.set_problem("port", Some("No.".to_owned()));
+        assert_eq!(texts.problem("port"), Some("No."));
+        assert_eq!(texts.problem("address"), None, "a problem is its field's alone");
+        assert_eq!(texts.settle("port", "9000", true, true), Some("9001".to_owned()));
+        assert_eq!(texts.problem("port"), None);
+    }
+
+    #[test]
+    fn the_fields_that_had_the_keyboard_are_given_once_when_their_page_goes() {
+        let mut texts = Texts::new();
+        texts.put("port", "9001");
+        texts.put("address", "127.0.0.2");
+        texts.settle("port", "9000", true, false);
+        texts.settle("address", "127.0.0.1", false, false);
+        assert_eq!(texts.take_left(), [("port", "9001".to_owned())]);
+        assert!(texts.take_left().is_empty());
+        assert_eq!(texts.text("address"), Some("127.0.0.2"));
     }
 }
