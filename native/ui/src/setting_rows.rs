@@ -246,6 +246,11 @@ impl Sliders {
         self.held.contains_key(id)
     }
 
+    /// The value the slider holds while it is held, before it is let go.
+    pub fn held(&self, id: &str) -> Option<i64> {
+        self.held.get(id).copied()
+    }
+
     /// Forgets what was held: the page is no longer shown.
     pub fn clear(&mut self) {
         self.held.clear();
