@@ -102,7 +102,9 @@ sequenceDiagram
     alt The engine fails
       S->>S: Translate again with CTranslate2
       opt CTranslate2 cannot translate it either
-        S-->>UI: /run/selected_translation_engines, /run/translation_engines
+        opt The tab, its engine and its languages are still those at acceptance
+          S-->>UI: /run/selected_translation_engines, /run/translation_engines
+        end
         S-->>UI: 400 /run/error_translation_engine
       end
     end
@@ -338,7 +340,9 @@ sequenceDiagram
     alt エンジンが失敗
       S->>S: CTranslate2 で訳し直す
       opt CTranslate2 でも訳せない
-        S-->>UI: /run/selected_translation_engines、/run/translation_engines
+        opt タブとそのエンジンと言語が受け付けたときのまま
+          S-->>UI: /run/selected_translation_engines、/run/translation_engines
+        end
         S-->>UI: 400 /run/error_translation_engine
       end
     end
