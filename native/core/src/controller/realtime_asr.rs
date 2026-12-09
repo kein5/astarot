@@ -1379,6 +1379,12 @@ impl Core {
         state.owners[i] = Some(Owner { id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });
         drop(state);
         if session.start().is_err() || delivery.start().is_err() {
+            // A stop that came once the lock was let go stopped both first, and they refuse to
+            // start (RR-05, #1999): the start went stale, and the owner, which runs nothing,
+            // ends at once at the next drain.
+            if !self.realtime_start_current(source, generation) {
+                return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
+            }
             return Err(fail_start(Code::RealtimeStartFailed.as_str()));
         }
         Ok(())
