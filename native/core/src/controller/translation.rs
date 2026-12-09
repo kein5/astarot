@@ -980,13 +980,22 @@ impl Core {
         if models.is_empty() {
             return invalid(self);
         }
-        // The address, the session and its models change together, as a key's do.
+        // The address, the session and its models change together, as a key's do. The session
+        // comes in before the address is saved: saving it starts a new translation history
+        // (`TRANSLATION_HISTORY_SETTINGS`), and a message admitted from then on is to read the
+        // new session, not send its text to the old server.
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().write_json(key, json!(url)).is_err() {
-            return invalid(self);
-        }
         self.translation.commit(provider, &Connected { session, models: models.clone() });
         self.translation.connected(provider).store(true, Ordering::SeqCst);
+        if self.config().write_json(key, json!(url)).is_err() {
+            // Not reached: the setting's check (`valid_saved_api_url`) takes every address the
+            // check above took. Were it reached, the server would be left unconnected rather
+            // than live under an address that was not saved.
+            self.translation.forget(provider);
+            self.translation.connected(provider).store(false, Ordering::SeqCst);
+            self.local_server_failed(provider);
+            return invalid(self);
+        }
         self.local_server_ready(provider, &models);
         ok(self.config().read_json(key))
     }
