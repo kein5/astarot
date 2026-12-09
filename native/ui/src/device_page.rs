@@ -316,6 +316,9 @@ pub struct DevicePage {
     /// The number of the last line of the core's own that was taken.
     push_seq: u64,
     vad_seq: u64,
+    /// Whether the core said whether VAD can be used after the page asked: its answer is then
+    /// older than what was said, and is not taken.
+    vad_said_since_read: bool,
     checks: [Check; 2],
     /// The route's report and the direct voice's state, read while the route is in view.
     route: Option<Value>,
@@ -399,6 +402,7 @@ impl DevicePage {
             self.devices_read[Source::Mic.at()].send(link, &endpoint::get_data("selectable_mic_device_options"), None);
             self.devices_read[Source::Speaker.at()].send(link, &endpoint::get_data("selectable_speaker_device_options"), None);
             self.vad_read.send(link, &endpoint::get_data("vad_available"), None);
+            self.vad_said_since_read = false;
         }
         self.take_reads(link);
         self.take_lines(link);
@@ -437,7 +441,9 @@ impl DevicePage {
                 self.devices[source.at()] = device_options(&answer);
             }
         }
-        if let Some(Ok(answer)) = self.vad_read.poll(link).map(|reply| reply.outcome) {
+        if let Some(Ok(answer)) = self.vad_read.poll(link).map(|reply| reply.outcome)
+            && !self.vad_said_since_read
+        {
             self.vad_available = answer.as_bool() == Some(true);
         }
         if let Some(Ok(answer)) = self.route_read.poll(link).map(|reply| reply.outcome) {
@@ -483,6 +489,7 @@ impl DevicePage {
         if let Some(said) = link.latest_push("/get/data/vad_available").filter(|said| said.seq > self.vad_seq) {
             self.vad_seq = said.seq;
             self.vad_available = said.result.as_bool() == Some(true);
+            self.vad_said_since_read = self.vad_read.is_pending();
         }
     }
 
@@ -519,6 +526,12 @@ impl DevicePage {
         }
     }
 
+    /// Whether a change of the page still waits for the core's answer: the app waits for it
+    /// before the core stops.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
+    }
     /// The page is no longer shown: a threshold that was typed and not saved yet is saved now,
     /// and a volume check that runs is stopped, so that no device stays open for a meter nobody
     /// sees. Its host calls this for every frame that draws another page; it sends at most once.
@@ -690,7 +703,10 @@ impl DevicePage {
                     }
                 }
 
-                let disabled = !ready || chosen_by_core || self.writes.is_pending(source.device_id()) || self.devices[source.at()].is_empty();
+                // While the microphone's host changes, and until its list is read again, the list
+                // shown is the old host's: none of it is chosen.
+                let host_changes = source == Source::Mic && (self.writes.is_pending("device.mic_host") || self.devices_read[Source::Mic.at()].is_pending());
+                let disabled = !ready || chosen_by_core || host_changes || self.writes.is_pending(source.device_id()) || self.devices[source.at()].is_empty();
                 let mut chosen = device_id.clone();
                 let response = ui.select(&mut chosen, devices.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_DEVICE)).response();
                 if !disabled {
@@ -855,7 +871,7 @@ impl DevicePage {
                     let slider = slider_field(ui, page, &mut self.sliders, spec);
                     focused |= slider.focused;
                     slid = slider.save;
-                    let spec = TextSpec { id: entry, name: &label, saved: &saved_text, width: Some(THRESHOLD_WIDTH), digits: true, disabled: !ready, pending };
+                    let spec = TextSpec { id: entry, name: &label, saved: &saved_text, width: Some(THRESHOLD_WIDTH), disabled: !ready, pending };
                     (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
                 });
                 focused |= field_focused;

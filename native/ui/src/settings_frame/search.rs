@@ -65,6 +65,8 @@ pub mod sections {
     pub const VR_LOOK: &str = "vr_look";
     /// The version that runs, whether a newer one is out, and fetching it.
     pub const UPDATER: &str = "updater";
+    /// The buttons that check for an update and fetch one, for the copies that look for updates.
+    pub const UPDATER_CHECK: &str = "updater_check";
     /// The update channel and the check at start, for the copies that look for updates.
     pub const UPDATER_SETTINGS: &str = "updater_settings";
     /// What the app is, where it comes from, and the notices it owes.
@@ -648,11 +650,13 @@ pub const SETTINGS: &[SettingEntry] = &[
     entry(
         "updater.check",
         PageId::Updater,
-        sections::UPDATER,
+        sections::UPDATER_CHECK,
         app_update::CHECK,
         None,
-        &[config_page::side_menu_labels::UPDATER, fork_distribution::RELEASES, app_update::status::UP_TO_DATE],
+        &[config_page::side_menu_labels::UPDATER, app_update::status::UP_TO_DATE],
     ),
+    // Every copy of the app has the way to the releases, also one that does not check.
+    entry("updater.releases", PageId::Updater, sections::UPDATER, fork_distribution::RELEASES, None, &[config_page::side_menu_labels::UPDATER]),
     entry(
         "updater.release_channel",
         PageId::Updater,
