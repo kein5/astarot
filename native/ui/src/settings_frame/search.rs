@@ -126,10 +126,22 @@ pub struct SettingEntry {
     pub under: Option<&'static str>,
     /// Whether the page keeps it in its "More settings" fold, which a result opens.
     pub advanced: bool,
+    /// A name the label takes in its placeholder, as its row fills it: (placeholder, value).
+    pub label_arg: Option<(&'static str, Key)>,
+}
+
+impl SettingEntry {
+    /// The setting's name as its row says it, with the placeholder of its label filled.
+    pub fn label_text(&self) -> String {
+        match self.label_arg {
+            Some((name, value)) => self.label.message().arg(name, value.to_string().as_str()).to_string(),
+            None => self.label.to_string(),
+        }
+    }
 }
 
 const fn entry(id: &'static str, page: PageId, section: &'static str, label: Key, description: Option<Key>, texts: &'static [Key]) -> SettingEntry {
-    SettingEntry { id, page, section, label, description, texts, names: &[], under: None, advanced: false }
+    SettingEntry { id, page, section, label, description, texts, names: &[], under: None, advanced: false, label_arg: None }
 }
 
 /// The names of the runtimes in the core's catalog (`native/voice-conversion/src/runtime.rs`), as
@@ -551,6 +563,7 @@ pub const SETTINGS: &[SettingEntry] = &[
     // placeholder).
     SettingEntry {
         advanced: true,
+        label_arg: Some(("translation", main_page::TRANSLATION)),
         ..entry(
             "hotkeys.toggle_translation",
             PageId::Hotkeys,
@@ -562,6 +575,7 @@ pub const SETTINGS: &[SettingEntry] = &[
     },
     SettingEntry {
         advanced: true,
+        label_arg: Some(("transcription_send", main_page::TRANSCRIPTION_SEND)),
         ..entry(
             "hotkeys.toggle_transcription_send",
             PageId::Hotkeys,
@@ -573,6 +587,7 @@ pub const SETTINGS: &[SettingEntry] = &[
     },
     SettingEntry {
         advanced: true,
+        label_arg: Some(("transcription_receive", main_page::TRANSCRIPTION_RECEIVE)),
         ..entry(
             "hotkeys.toggle_transcription_receive",
             PageId::Hotkeys,
@@ -584,6 +599,7 @@ pub const SETTINGS: &[SettingEntry] = &[
     },
     SettingEntry {
         advanced: true,
+        label_arg: Some(("name", main_page::TTS)),
         ..entry(
             "hotkeys.toggle_tts",
             PageId::Hotkeys,
@@ -595,6 +611,7 @@ pub const SETTINGS: &[SettingEntry] = &[
     },
     SettingEntry {
         advanced: true,
+        label_arg: Some(("name", main_page::RVC)),
         ..entry(
             "hotkeys.toggle_rvc",
             PageId::Hotkeys,
@@ -1181,6 +1198,15 @@ pub fn highlight_parts<'a>(text: &'a str, query: &str) -> Vec<(&'a str, bool)> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_keys_of_the_tts_and_the_rvc_switch_are_named_apart() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let named = |id: &str| SETTINGS.iter().find(|entry| entry.id == id).expect("listed").label_text();
+        let (tts, rvc) = (named("hotkeys.toggle_tts"), named("hotkeys.toggle_rvc"));
+        assert_ne!(tts, rvc);
+        assert!(tts.contains("TTS") && rvc.contains("RVC"), "{tts} / {rvc}");
+        assert!(!tts.contains("{{"), "the placeholder is filled: {tts}");
+    }
     fn found(query: &str, language: &str) -> Vec<&'static str> {
         search(query, language, |_| true).into_iter().map(|entry| entry.id).collect()
     }
