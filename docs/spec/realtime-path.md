@@ -174,7 +174,7 @@ stateDiagram-v2
   Failed --> Connecting: /set/enable/talk_ai
   Connecting --> Ready: the service is ready
   Ready --> AudioPlaced: talk_ai_audio places the audio
-  AudioPlaced --> Sending: first microphone block
+  AudioPlaced --> Sending: first block not held back by VRChat
   Connecting --> Idle: stopped by the app
   Ready --> Idle: stopped by the app
   AudioPlaced --> Idle: stopped by the app
@@ -323,8 +323,8 @@ These interleavings were found by reading the code on 2026-12-09. None was repro
 | RR-13 | A send holds the chatbox mutex while it waits for the OSC gate, and a change of the OSC destination holds the gate while it restarts receiving. | `process_message_stamped`, `admit_message`, the OSC adapter | Every chatbox send waits, and so does the admission of realtime microphone finals on `realtime-captions`, which needs the same mutex. Caption reading stalls meanwhile. | Medium-high |
 | RR-14 | The overlay reads the speaker and OCR caption routes from the snapshot, and a queued realtime small-log picture checks only the end of the run. | `process_message_stamped` | A route turned off while a line translates still draws that line, and turning Listening off does not stop a picture already queued. The code says so in a comment for the second case. | Medium for the first, high for the second |
 | RR-15 | The clipboard, WebSocket and the UI push each read `current()` and then act without a lock. | `process_message_stamped` | A stop that lands in between still lets that one output through. | Low |
-| RR-16 | `sending_audio` is read right after the answer of `/set/enable/talk_ai_audio` (RO-23). | `talk_ai/audio.rs` | It is false until the capture callback gets its first block. This is the flaky test fixed by #1987; the core is unchanged and still sends no notification when it rises. | High |
-| RR-17 | The service sends an answer's audio before the first microphone block arrived. | `Audio::push` | The audio is dropped. `the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted` (`native/core/tests/talk_ai.rs`) sends its first answer without waiting for `sending_audio`, so that answer may be dropped by `push` instead of muted by the voice. Whether the test's later waits hold in that case was not checked. | Medium for the drop, low for the test |
+| RR-16 | `sending_audio` is read right after the answer of `/set/enable/talk_ai_audio` (RO-23). | `talk_ai/audio.rs` | It is false until the capture callback gets a block that raises it (RO-23). This is the flaky test fixed by #1987; the core is unchanged and still sends no notification when it rises. | High |
+| RR-17 | The service sends an answer's audio before `sending` rose (RO-23). | `Audio::push` | The audio is dropped. `the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted` (`native/core/tests/talk_ai.rs`) sends its first answer without waiting for `sending_audio`, so that answer may be dropped by `push` instead of muted by the voice. Whether the test's later waits hold in that case was not checked. | Medium for the drop, low for the test |
 | RR-18 | VRChat holds the microphone back from the start of the audio. | The capture callback in `talk_ai/audio.rs` | `sending` never rises: interrupt and end turn answer `talk_not_ready`, and answers are dropped. Once it has risen, `sending_audio` stays true while the microphone is held back. | Medium |
 | RR-19 | `stop_media` drops the microphone's lease at once; the `talk-ai-audio` thread closes the capture later. | `stop_media`, `run` in `talk_ai/audio.rs` | A recognition start can open the microphone while Talk AI's capture still runs. The effect on each platform was not checked. | Medium for the order, unknown effect |
 | RR-20 | `/set/disable/talk_ai_proxy` answers before the worker handles `End`. | `talk_ai/proxy.rs` | The answer still shows the session open, and `/set/enable/talk_ai` right after it can answer `talk_already_running`. The worker can sit in a 5 s capture open before it sees `End`. | Medium |
@@ -574,7 +574,7 @@ stateDiagram-v2
   Failed --> Connecting: /set/enable/talk_ai
   Connecting --> Ready: サービスの準備ができた
   Ready --> AudioPlaced: talk_ai_audioが音声を置いた
-  AudioPlaced --> Sending: マイクの最初のブロック
+  AudioPlaced --> Sending: VRChatが止めていない最初のブロック
   Connecting --> Idle: アプリが止めた
   Ready --> Idle: アプリが止めた
   AudioPlaced --> Idle: アプリが止めた
@@ -723,8 +723,8 @@ stateDiagram-v2
 | RR-13 | 送信はOSCのゲートを待つ間チャットボックスのミューテックスを持ち、OSCの送り先の変更は受信を起動し直す間ゲートを持つ。 | `process_message_stamped`、`admit_message`、OSCのアダプター | チャットボックスへの送信はすべて待つ。同じミューテックスが要る`realtime-captions`でのリアルタイムのマイクの確定結果の受け付けも待つ。その間、字幕の読み取りが止まる。 | 中から高 |
 | RR-14 | オーバーレイは聞き取りとOCRの字幕の経路をスナップショットから読み、待ち行列にあるリアルタイムの小さいログの絵は実行の終わりだけを確かめる。 | `process_message_stamped` | 行の翻訳の間に経路をオフにしても、その行は描く。聞き取りをオフにしても、すでに待ち行列にある絵は止まらない。2つ目の場合は、コードのコメントにそう書いてある。 | 1つ目は中、2つ目は高 |
 | RR-15 | クリップボード、WebSocket、UIへの送信は、それぞれ`current()`を読んでから、ロックなしに動く。 | `process_message_stamped` | その間に停止が来ても、その1つの出力は通る。 | 低 |
-| RR-16 | `/set/enable/talk_ai_audio`の答えの直後に`sending_audio`を読む（RO-23）。 | `talk_ai/audio.rs` | 取り込みのコールバックが最初のブロックを受け取るまではfalseである。#1987で直したフレーキーな試験がこれである。中核は変わっておらず、立ったときの通知もまだない。 | 高 |
-| RR-17 | マイクの最初のブロックが届く前に、サービスが答えの音声を送る。 | `Audio::push` | その音声は捨てる。`the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted`（`native/core/tests/talk_ai.rs`）は、`sending_audio`を待たずに最初の答えを送るので、その答えは声のミュートではなく`push`で捨てられることがある。その場合に試験のあとの待ちが成り立つかは確かめていない。 | 捨てることは中、試験は低 |
+| RR-16 | `/set/enable/talk_ai_audio`の答えの直後に`sending_audio`を読む（RO-23）。 | `talk_ai/audio.rs` | 取り込みのコールバックが、それを立てるブロックを受け取るまではfalseである（RO-23）。#1987で直したフレーキーな試験がこれである。中核は変わっておらず、立ったときの通知もまだない。 | 高 |
+| RR-17 | `sending`が立つ前に（RO-23）、サービスが答えの音声を送る。 | `Audio::push` | その音声は捨てる。`the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted`（`native/core/tests/talk_ai.rs`）は、`sending_audio`を待たずに最初の答えを送るので、その答えは声のミュートではなく`push`で捨てられることがある。その場合に試験のあとの待ちが成り立つかは確かめていない。 | 捨てることは中、試験は低 |
 | RR-18 | 音声の始めから、VRChatがマイクを止めている。 | `talk_ai/audio.rs`の取り込みのコールバック | `sending`が立たない。割り込みとターンの終わりは`talk_not_ready`で答え、答えは捨てる。一度立つと、VRChatがマイクを止めても`sending_audio`はtrueのままである。 | 中 |
 | RR-19 | `stop_media`はすぐにマイクのリースを捨て、`talk-ai-audio`スレッドはあとで取り込みを閉じる。 | `stop_media`、`talk_ai/audio.rs`の`run` | おしゃべりAIの取り込みがまだ動いている間に、認識の開始がマイクを開きうる。プラットフォームごとの影響は確かめていない。 | 順序は中、影響は不明 |
 | RR-20 | `/set/disable/talk_ai_proxy`は、ワーカーが`End`を処理する前に答える。 | `talk_ai/proxy.rs` | 答えはまだセッションが開いていると示し、その直後の`/set/enable/talk_ai`は`talk_already_running`で答えることがある。ワーカーは`End`を見る前に、取り込みを開く処理で最大5秒待つことがある。 | 中 |
