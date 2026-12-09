@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::fetch_flow::review_buttons;
 use crate::model_downloads::ModelDownloads;
-use crate::setting_rows::{ChoiceRow, TextSpec, Texts, Writes, choice_row, land, said_under, text_field};
+use crate::setting_rows::{ChoiceRow, KeyRow, TextSpec, Texts, Writes, choice_row, key_row, land, said_under, text_field};
 use crate::settings_frame::{PageUi, sections};
 
 /// The rows of the page, by their ids among the settings the search finds.
@@ -603,58 +603,10 @@ impl TranslationPage {
         }
     }
 
-    /// A row with an API key: whether one is saved, a field that hides what is typed, and the
-    /// way to delete the saved key. Answers whether the page that gives keys was asked for.
+    /// A row with an API key ([`key_row`]). Answers whether the page that gives keys was asked
+    /// for.
     fn key_row(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>) -> bool {
-        let label = row.label.to_string();
-        let pending = self.writes.is_pending(row.id);
-        let refusal = self.writes.refusal(row.id).map(str::to_owned);
-        let (mut focused, mut submitted, mut delete, mut get_key) = (false, false, false, false);
-        setting_row_with_focus(ui, theme, &label, row.description, |ui| {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let state = if row.has_key { own_text::KEY_SAVED } else { own_text::KEY_NONE };
-                ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, digits: false, disabled: !ready, pending };
-                (focused, submitted) = secret_field(ui, page, &mut self.texts, spec);
-                // One under the other: they keep their whole words in a narrow window.
-                ui.column().gap(theme.spacing.xsmall).children(|ui| {
-                    if row.has_key {
-                        let words = own_text::DELETE_KEY.to_string();
-                        let said = [label.as_str(), words.as_str()].join(": ");
-                        let off = !ready || pending;
-                        let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
-                        if !off {
-                            page.tab_stop(&button);
-                        }
-                        delete = button.clicked() && !off;
-                        focused |= button.focused();
-                    }
-                    if row.page_url.is_some() {
-                        // Short on the button, so that it fits a narrow window; whole for
-                        // assistive technology.
-                        let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
-                        let button = ui.button(own_text::GET_KEY.to_string()).small().outline().aria_label(&said).response();
-                        page.tab_stop(&button);
-                        get_key = button.clicked();
-                        focused |= button.focused();
-                    }
-                });
-                said_under(ui, theme, None, self.texts.problem(row.id).or(refusal.as_deref()));
-            });
-            focused
-        });
-        if let Some(typed) = self.texts.settle(row.id, "", focused, submitted)
-            && !typed.trim().is_empty()
-            && let Some(link) = link
-            && self.writes.send(link, row.id, &endpoint::set_data(row.name), Some(&json!(typed)))
-        {
-            self.texts.sent(row.id);
-        }
-        if delete && let Some(link) = link {
-            self.writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
-            ui.request_repaint();
-        }
-        get_key
+        key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready, row)
     }
 
     /// The model of a service, among the ones it lists.
@@ -803,22 +755,6 @@ fn key_name(row: &str) -> Option<&'static str> {
         return Some("papago_auth_key");
     }
     key_services().into_iter().find(|service| service.row == row).map(|service| service.name)
-}
-
-/// One row with an API key.
-struct KeyRow<'a> {
-    id: &'static str,
-    name: &'static str,
-    label: Key,
-    description: Option<&'a str>,
-    has_key: bool,
-    page_url: Option<&'static str>,
-}
-
-/// A text field that hides what is typed: a key. It never shows a saved key, which the page
-/// does not read.
-fn secret_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spec: TextSpec<'_>) -> (bool, bool) {
-    crate::setting_rows::text_field_with(ui, page, texts, spec, true)
 }
 
 #[cfg(test)]

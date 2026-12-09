@@ -559,6 +559,80 @@ pub fn text_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, text
     texts.settle(row.id, row.saved, focused, submitted)
 }
 
+/// A row with an API key.
+pub struct KeyRow<'a> {
+    /// The row's id: among the settings the search finds, and among its page's texts.
+    pub id: &'static str,
+    /// The key's name in its endpoints (`/set/data/<name>`, `/delete/data/<name>`).
+    pub name: &'static str,
+    pub label: Key,
+    pub description: Option<&'a str>,
+    /// Whether a key is saved. The key itself is never read.
+    pub has_key: bool,
+    /// Where the user gets a key, when the service has such a page.
+    pub page_url: Option<&'static str>,
+}
+
+/// Draws a row with an API key: whether one is saved, a field that hides what is typed, and the
+/// way to delete the saved key. What is typed is sent on Enter and when the keyboard leaves the
+/// field; an empty field keeps the saved key. Answers whether the page that gives keys was
+/// asked for: its host opens it.
+#[allow(clippy::too_many_arguments)]
+pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts: &mut Texts, writes: &mut Writes, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>) -> bool {
+    use astarot_i18n::keys::config_page::common as common_text;
+    use astarot_i18n::keys::cpui::settings::translation as key_text;
+
+    let label = row.label.to_string();
+    let pending = writes.is_pending(row.id);
+    let refusal = writes.refusal(row.id).map(str::to_owned);
+    let (mut focused, mut submitted, mut delete, mut get_key) = (false, false, false, false);
+    setting_row_with_focus(ui, theme, &label, row.description, |ui| {
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            let state = if row.has_key { key_text::KEY_SAVED } else { key_text::KEY_NONE };
+            ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, digits: false, disabled: !ready, pending };
+            (focused, submitted) = text_field_with(ui, page, texts, spec, true);
+            // One under the other: they keep their whole words in a narrow window.
+            ui.column().gap(theme.spacing.xsmall).children(|ui| {
+                if row.has_key {
+                    let words = key_text::DELETE_KEY.to_string();
+                    let said = [label.as_str(), words.as_str()].join(": ");
+                    let off = !ready || pending;
+                    let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
+                    if !off {
+                        page.tab_stop(&button);
+                    }
+                    delete = button.clicked() && !off;
+                    focused |= button.focused();
+                }
+                if row.page_url.is_some() {
+                    // Short on the button, so that it fits a narrow window; whole for
+                    // assistive technology.
+                    let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
+                    let button = ui.button(key_text::GET_KEY.to_string()).small().outline().aria_label(&said).response();
+                    page.tab_stop(&button);
+                    get_key = button.clicked();
+                    focused |= button.focused();
+                }
+            });
+            said_under(ui, theme, None, texts.problem(row.id).or(refusal.as_deref()));
+        });
+        focused
+    });
+    if let Some(typed) = texts.settle(row.id, "", focused, submitted)
+        && !typed.trim().is_empty()
+        && let Some(link) = link
+        && writes.send(link, row.id, &endpoint::set_data(row.name), Some(&serde_json::json!(typed)))
+    {
+        texts.sent(row.id);
+    }
+    if delete && let Some(link) = link {
+        writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
+        ui.request_repaint();
+    }
+    get_key
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

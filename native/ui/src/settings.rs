@@ -51,6 +51,7 @@ use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
 use crate::hotkeys_page::HotkeysPage;
 use crate::ocr_page::OcrPage;
+use crate::transcription_page::TranscriptionPage;
 use crate::translation_page::TranslationPage;
 use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
@@ -278,6 +279,7 @@ pub struct SettingsApp {
     /// The Chat reading (OCR) page: its status, its models and where it reads.
     ocr: OcrPage,
     translation_page: TranslationPage,
+    transcription_page: TranscriptionPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -532,6 +534,7 @@ impl SettingsApp {
             hotkeys_page: HotkeysPage::new(),
             ocr: OcrPage::new(),
             translation_page: TranslationPage::new(),
+            transcription_page: TranscriptionPage::new(),
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme: Value::Null,
@@ -1865,6 +1868,7 @@ impl App for SettingsApp {
         self.save_llm_instructions_on_leaving();
         self.ocr.left(&self.config, self.core_link.as_deref());
         self.translation_page.left(&self.config, self.core_link.as_deref());
+        self.transcription_page.left(&self.config, self.core_link.as_deref());
         // The hotkeys paused for their page work again, also while the window is hidden.
         self.hotkeys_page.left(&self.config, self.platform.hotkeys.as_ref());
         if self.close_hides_to_tray() {
@@ -2661,6 +2665,22 @@ impl SettingsApp {
                 },
             );
             });
+        }
+
+        // The rest of the speech recognition page: the engine, the models, the APIs, and how
+        // speech becomes messages. Showing it asks no service and turns no microphone on.
+        if page.id() == PageId::Transcription {
+            let link = self.core_link.clone();
+            let now = Instant::now();
+            if let Some(link) = &link
+                && let Some(wait) = self.transcription_page.poll(link, &self.config, now)
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            self.transcription_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), now);
+        } else {
+            // Another page is shown: a key or an address that was typed is saved.
+            self.transcription_page.left(&self.config, self.core_link.as_deref());
         }
 
         // Set by the "restart now" button of a row whose change waits for a restart.

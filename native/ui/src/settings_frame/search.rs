@@ -21,6 +21,18 @@ use super::pages::PageId;
 pub mod sections {
     /// Starting and stopping speech recognition, its microphone and its outputs.
     pub const VOICE_ROUTE: &str = "voice_route";
+    /// The engine that recognizes speech.
+    pub const TRANSCRIPTION_ENGINE: &str = "transcription_engine";
+    /// The models of speech.cpp, which recognizes on this PC, and their downloads.
+    pub const TRANSCRIPTION_LOCAL: &str = "transcription_local";
+    /// The API keys of the recognition services, one's own Whisper server, and their models.
+    pub const TRANSCRIPTION_API: &str = "transcription_api";
+    /// The thresholds of the Whisper engines' results.
+    pub const TRANSCRIPTION_FILTER: &str = "transcription_filter";
+    /// How the microphone's speech becomes messages: checking, the word filter, the timeouts.
+    pub const TRANSCRIPTION_MIC: &str = "transcription_mic";
+    /// How the speaker's speech becomes messages: the timeouts.
+    pub const TRANSCRIPTION_SPEAKER: &str = "transcription_speaker";
     /// The translation's instructions and its processing device.
     pub const TRANSLATION: &str = "translation";
     /// The model that translates on this PC, and the downloads of the models.
@@ -350,6 +362,136 @@ pub const SETTINGS: &[SettingEntry] = &[
             main_page::TTS,
         ],
     ),
+    entry(
+        "transcription.engine",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_ENGINE,
+        config_page::transcription::select_transcription_engine::LABEL,
+        Some(config_page::transcription::select_transcription_engine::DESC),
+        &[config_page::transcription::SECTION_LABEL_TRANSCRIPTION_ENGINES, config_page::transcription::select_transcription_engine::engines::SPEECHCPP],
+    ),
+    SettingEntry {
+        names: &["speech.cpp"],
+        ..entry(
+            "transcription.downloads",
+            PageId::Transcription,
+            sections::TRANSCRIPTION_LOCAL,
+            config_page::transcription::speechcpp_section::LABEL,
+            Some(config_page::transcription::speechcpp_section::DESC),
+            &[model_downloads::HELP],
+        )
+    },
+    entry("transcription.groq_whisper_auth_key", PageId::Transcription, sections::TRANSCRIPTION_API, config_page::transcription::groq_whisper_auth_key::LABEL, None, &[config_page::transcription::cloud_section::LABEL]),
+    entry("transcription.select_groq_whisper_model", PageId::Transcription, sections::TRANSCRIPTION_API, config_page::transcription::select_groq_whisper_model::LABEL, None, &[config_page::transcription::cloud_section::LABEL]),
+    entry("transcription.openai_whisper_auth_key", PageId::Transcription, sections::TRANSCRIPTION_API, config_page::transcription::openai_whisper_auth_key::LABEL, None, &[config_page::transcription::cloud_section::LABEL]),
+    entry("transcription.select_openai_whisper_model", PageId::Transcription, sections::TRANSCRIPTION_API, config_page::transcription::select_openai_whisper_model::LABEL, None, &[config_page::transcription::cloud_section::LABEL]),
+    entry("transcription.deepgram_auth_key", PageId::Transcription, sections::TRANSCRIPTION_API, config_page::transcription::deepgram_auth_key::LABEL, None, &[config_page::transcription::cloud_section::LABEL]),
+    entry("transcription.select_deepgram_model", PageId::Transcription, sections::TRANSCRIPTION_API, config_page::transcription::select_deepgram_model::LABEL, None, &[config_page::transcription::cloud_section::LABEL]),
+    entry(
+        "transcription.custom_whisper_url",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_API,
+        config_page::transcription::custom_whisper_url::LABEL,
+        Some(config_page::transcription::custom_whisper_url::DESC),
+        &[config_page::transcription::cloud_section::LABEL],
+    ),
+    entry(
+        "transcription.custom_whisper_auth_key",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_API,
+        config_page::transcription::custom_whisper_auth_key::LABEL,
+        Some(config_page::transcription::custom_whisper_auth_key::DESC),
+        &[config_page::transcription::cloud_section::LABEL],
+    ),
+    entry("transcription.select_custom_whisper_model", PageId::Transcription, sections::TRANSCRIPTION_API, config_page::transcription::select_custom_whisper_model::LABEL, None, &[config_page::transcription::cloud_section::LABEL]),
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "transcription.mic_confirm_before_send",
+            PageId::Transcription,
+            sections::TRANSCRIPTION_MIC,
+            config_page::transcription::mic_confirm_before_send::LABEL,
+            Some(config_page::transcription::mic_confirm_before_send::DESC),
+            &[config_page::transcription::SECTION_LABEL_MIC],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "transcription.mic_word_filter",
+            PageId::Transcription,
+            sections::TRANSCRIPTION_MIC,
+            config_page::transcription::mic_word_filter::LABEL,
+            Some(config_page::transcription::mic_word_filter::DESC),
+            &[config_page::transcription::SECTION_LABEL_MIC],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "transcription.mic_record_timeout",
+            PageId::Transcription,
+            sections::TRANSCRIPTION_MIC,
+            config_page::transcription::mic_record_timeout::LABEL,
+            Some(config_page::transcription::mic_record_timeout::DESC),
+            &[config_page::transcription::SECTION_LABEL_MIC, config_page::transcription::TIMING_TITLE],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "transcription.mic_phrase_timeout",
+            PageId::Transcription,
+            sections::TRANSCRIPTION_MIC,
+            config_page::transcription::mic_phrase_timeout::LABEL,
+            Some(config_page::transcription::mic_phrase_timeout::DESC),
+            &[config_page::transcription::SECTION_LABEL_MIC, config_page::transcription::TIMING_TITLE],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "transcription.mic_max_phrases",
+            PageId::Transcription,
+            sections::TRANSCRIPTION_MIC,
+            config_page::transcription::mic_max_phrase::LABEL,
+            Some(config_page::transcription::mic_max_phrase::DESC),
+            &[config_page::transcription::SECTION_LABEL_MIC, config_page::transcription::TIMING_TITLE],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "transcription.speaker_record_timeout",
+            PageId::Transcription,
+            sections::TRANSCRIPTION_SPEAKER,
+            config_page::transcription::speaker_record_timeout::LABEL,
+            Some(config_page::transcription::speaker_record_timeout::DESC),
+            &[config_page::transcription::SECTION_LABEL_SPEAKER, config_page::transcription::TIMING_TITLE],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "transcription.speaker_phrase_timeout",
+            PageId::Transcription,
+            sections::TRANSCRIPTION_SPEAKER,
+            config_page::transcription::speaker_phrase_timeout::LABEL,
+            Some(config_page::transcription::speaker_phrase_timeout::DESC),
+            &[config_page::transcription::SECTION_LABEL_SPEAKER, config_page::transcription::TIMING_TITLE],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "transcription.speaker_max_phrases",
+            PageId::Transcription,
+            sections::TRANSCRIPTION_SPEAKER,
+            config_page::transcription::speaker_max_phrase::LABEL,
+            Some(config_page::transcription::speaker_max_phrase::DESC),
+            &[config_page::transcription::SECTION_LABEL_SPEAKER, config_page::transcription::TIMING_TITLE],
+        )
+    },
     entry(
         "vrchat.send_message_to_vrc",
         PageId::Vrchat,

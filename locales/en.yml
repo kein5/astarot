@@ -4344,6 +4344,15 @@ cpui:
             compatible_url: "Server URL"
             compatible_key: "Server API key"
             compatible_model: "Server model"
+        transcription:
+            # An engine the user cannot choose yet, and why. The shipping screen greys the option
+            # out with its hint; this screen lists it under the choice.
+            engine_unavailable: "{{engine}}: {{reason}}"
+            # The core answered the choice with the engine from before: the new one could not be
+            # used now.
+            engine_not_chosen: "This engine cannot be used now, so the engine from before is still chosen."
+            # A record timeout longer than the phrase timeout is refused, so it is not sent.
+            record_after_phrase: "The record timeout cannot be longer than the phrase timeout. Shorten the record timeout, or lengthen the phrase timeout first."
         display:
             title: "Display"
             font_description: "Font for the text on the screen"

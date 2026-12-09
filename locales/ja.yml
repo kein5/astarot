@@ -4331,6 +4331,15 @@ cpui:
             compatible_url: "サーバーの URL"
             compatible_key: "サーバーの API キー"
             compatible_model: "サーバーのモデル"
+        transcription:
+            # An engine the user cannot choose yet, and why. The shipping screen greys the option
+            # out with its hint; this screen lists it under the choice.
+            engine_unavailable: "{{engine}}：{{reason}}"
+            # The core answered the choice with the engine from before: the new one could not be
+            # used now.
+            engine_not_chosen: "このエンジンはいま使えないので、前のエンジンを選んだままです。"
+            # A record timeout longer than the phrase timeout is refused, so it is not sent.
+            record_after_phrase: "1回の録音の長さの上限は、発話を区切るまでの待ち時間より長くできません。先に上限を短くするか、待ち時間を長くしてください。"
         display:
             title: "表示"
             font_description: "画面の文字に使うフォント"
