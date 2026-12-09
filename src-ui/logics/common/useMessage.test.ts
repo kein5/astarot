@@ -524,3 +524,17 @@ test("a message kept out of the chatbox by the setting keeps that reason on its 
     const mirrored = decodeLogUpdate(null, encodeLogUpdate(null, { state: "ok", data: subject.rows() }).message);
     assert.deepEqual(mirrored?.rows, subject.rows(), "the VR panel shows the same reason");
 });
+
+test("#1999: a message the chatbox skipped because a newer one went out first is a row not sent, typed or spoken", async () => {
+    const subject = await setup();
+    const box = () => subject.runtime.store.get(subject.stores.Atom_MessageInputValue).data;
+    await subject.message.sendMessage("Typed", "typed");
+    subject.receive(200, { id: "typed", original: { message: "Typed", transliteration: [] }, translations: [], delivery_reason: "superseded" });
+    subject.receiveRoutes({ endpoint: "/run/transcription_send_mic_message", status: 200,
+        result: { original: { message: "Spoken", transliteration: [] }, translations: [], delivery_reason: "superseded" } });
+    assert.deepEqual(subject.rows().map(row => [row.messages.original.message, row.status, row.delivery_reason]), [
+        ["Typed", "not_sent", "superseded"], ["Spoken", "not_sent", "superseded"]]);
+    assert.equal(box(), "", "a skipped line is not put in the message box");
+    const mirrored = decodeLogUpdate(null, encodeLogUpdate(null, { state: "ok", data: subject.rows() }).message);
+    assert.deepEqual(mirrored?.rows, subject.rows(), "the VR panel shows the same rows");
+});

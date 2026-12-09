@@ -207,13 +207,13 @@ The packages and their dependencies come from the Cargo manifests: `Cargo.toml` 
 
 # クレートの依存（日本語版）
 
-Cargoのワークスペース（`Cargo.toml`、[#1353](https://github.com/kein5/astarot/issues/1353)）のパッケージと、その間の依存を、マニフェストに書いてあるとおりに示します。Cargoのパッケージでない、ASTAROTの部品も載せます。コンポーネントのコードネームと、ASTAROTの外に置くリポジトリは、[構成図](component-map.md)にあります。
+Cargoのワークスペース（`Cargo.toml`、[#1353](https://github.com/kein5/astarot/issues/1353)）のパッケージと、その間の依存を、マニフェストに書いてあるとおりに示す。Cargoのパッケージでない、ASTAROTの部品も載せる。コンポーネントのコードネームと、ASTAROTの外に置くリポジトリは、[構成図](component-map.md)にある。
 
-ワークスペースのパッケージは33個で、ビルドで使うその間の依存は95本です。そのうち1本は一部のOSだけ、2本は任意です。図には59本を描きます。マニフェストには、ワークスペースのパッケージの間の試験とビルドだけの依存（dev-dependenciesとbuild-dependencies）も12本あり、表だけに載せます。
+ワークスペースのパッケージは33個で、ビルドで使うその間の依存は95本である。そのうち1本は一部のOSだけ、2本は任意である。図には59本を描く。マニフェストには、ワークスペースのパッケージの間の試験とビルドだけの依存（dev-dependenciesとbuild-dependencies）も12本あり、表だけに載せる。
 
 ## 図
 
-実線は、どのビルドでも使う依存です。ラベルの付いた破線は、一部のOSか機能を選んだときだけ使う依存です。ほかの実線をたどって届く実線は図から省きます。下の表には、すべての依存を載せます。
+実線は、どのビルドでも使う依存である。ラベルの付いた破線は、一部のOSか機能を選んだときだけ使う依存である。ほかの実線をたどって届く実線は図から省く。下の表には、すべての依存を載せる。
 
 ```mermaid
 ---
@@ -375,7 +375,7 @@ flowchart TB
 
 ## Cargoの外
 
-`native/`のCの補助プログラムはCargoとは別にビルドし（`tools/build_voice_gate.py`）、`src-ui/`の画面はViteでビルドします。下の図のパッケージが、それらを起動するか表示します。
+`native/`のCの補助プログラムはCargoとは別にビルドし（`tools/build_voice_gate.py`）、`src-ui/`の画面はViteでビルドする。下の図のパッケージが、それらを起動するか表示する。
 
 ```mermaid
 flowchart LR
@@ -404,4 +404,4 @@ flowchart LR
 
 ## このページの更新
 
-パッケージとその依存は、Cargoのマニフェスト（ルートの`Cargo.toml`と各メンバーのマニフェスト）から読みます。Cargoの外の部品と、そこへの線は、`tools/crate_dependencies.toml`だけで直します。どちらかを変えたら、`mise run diagrams`（`python tools/spec_diagrams.py --write`）でこのページを作り直します。ページが古いままのときと、`native/`のフォルダーがワークスペースのメンバーでも`tools/crate_dependencies.toml`の部品でもないときは、`check`が失敗します（`tests/devtools/test_spec_diagrams.py`）。Cargoが入っている環境では、同じ試験が、このページが読む依存を`cargo metadata`の依存と比べます。
+パッケージとその依存は、Cargoのマニフェスト（ルートの`Cargo.toml`と各メンバーのマニフェスト）から読む。Cargoの外の部品と、そこへの線は、`tools/crate_dependencies.toml`だけで直す。どちらかを変えたら、`mise run diagrams`（`python tools/spec_diagrams.py --write`）でこのページを作り直す。ページが古いままのときと、`native/`のフォルダーがワークスペースのメンバーでも`tools/crate_dependencies.toml`の部品でもないときは、`check`が失敗する（`tests/devtools/test_spec_diagrams.py`）。Cargoが入っている環境では、同じ試験が、このページが読む依存を`cargo metadata`の依存と比べる。

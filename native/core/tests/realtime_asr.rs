@@ -435,6 +435,14 @@ fn a_chat_typed_while_a_final_waits_is_not_replaced_by_that_final_in_the_chatbox
 
     let outcome = run.caption_of(mark, &item, "outcome");
     assert_eq!((outcome["outcome"].clone(), outcome["reason"].clone()), (json!("not_delivered"), json!("superseded")), "{outcome}");
+    // The skip is in process.log too, without the text (RR-10, #1999). Every final that waited
+    // behind the held one is skipped as well, so there can be more than one line.
+    let log = run.process_log();
+    let skipped: Vec<&str> =
+        log.lines().filter(|line| line.contains("Chatbox: not sent because a later message went out first")).collect();
+    assert!(!skipped.is_empty(), "{log}");
+    assert!(skipped.iter().all(|line| line.contains(r#""source":"mic""#)), "{skipped:#?}");
+    assert!(!log.contains("こんにちは"), "the text reached process.log");
     run.ui.stop();
 }
 

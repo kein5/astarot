@@ -74,8 +74,16 @@ struct Inner {
     queued: Condvar,
     pending: Mutex<HashMap<String, Pending>>,
     terminal: Mutex<VecDeque<String>>,
-    done: Mutex<usize>,
+    threads: Mutex<Threads>,
     finished: Condvar,
+}
+
+/// The threads [`Delivery::start`] started, and how many of them have finished: a close waits
+/// for those only. A delivery stopped before it started has none (RR-05, #1999).
+#[derive(Default)]
+struct Threads {
+    started: usize,
+    done: usize,
 }
 
 #[derive(Clone)]
@@ -116,23 +124,34 @@ impl Delivery {
                 queued: Condvar::new(),
                 pending: Mutex::new(HashMap::new()),
                 terminal: Mutex::new(VecDeque::new()),
-                done: Mutex::new(0),
+                threads: Mutex::new(Threads::default()),
                 finished: Condvar::new(),
             }),
         }
     }
 
+    /// Starts the thread that reads the session's updates and the one that processes its
+    /// finals. A delivery is used once, as its session is: it does not start again, nor once it
+    /// was stopped, so that a stop that came first leaves nothing running (RR-05, #1999).
     pub fn start(&self) -> Result<(), Code> {
+        // Counted under the lock a close reads them under: a close either sees the threads, or
+        // its stop came first and nothing starts.
+        let mut threads = self.inner.threads.lock().unwrap_or_else(|e| e.into_inner());
+        if threads.started > 0 || self.stopping() {
+            return Err(Code::RealtimeSessionSingleUse);
+        }
         let reader = self.clone();
         std::thread::Builder::new()
             .name("realtime-captions".into())
             .spawn(move || reader.read())
             .map_err(|_| Code::RealtimeStartFailed)?;
+        threads.started += 1;
         let translator = self.clone();
         std::thread::Builder::new()
             .name("realtime-finals".into())
             .spawn(move || translator.translate())
             .map_err(|_| Code::RealtimeStartFailed)?;
+        threads.started += 1;
         Ok(())
     }
 
@@ -142,17 +161,18 @@ impl Delivery {
         self.inner.session.request_stop();
     }
 
-    /// Stops and waits up to `timeout` for both threads.
+    /// Stops and waits up to `timeout` for the threads it started; true at once when it started
+    /// none.
     pub fn close(&self, timeout: Duration) -> bool {
         self.request_stop();
         let deadline = Instant::now() + timeout;
-        let mut done = self.inner.done.lock().unwrap_or_else(|e| e.into_inner());
-        while *done < 2 {
+        let mut threads = self.inner.threads.lock().unwrap_or_else(|e| e.into_inner());
+        while threads.done < threads.started {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return false;
             }
-            done = self.inner.finished.wait_timeout(done, left).unwrap_or_else(|e| e.into_inner()).0;
+            threads = self.inner.finished.wait_timeout(threads, left).unwrap_or_else(|e| e.into_inner()).0;
         }
         true
     }
@@ -284,7 +304,7 @@ impl Delivery {
     }
 
     fn finish(&self) {
-        *self.inner.done.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.inner.threads.lock().unwrap_or_else(|e| e.into_inner()).done += 1;
         self.inner.finished.notify_all();
     }
 
