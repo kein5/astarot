@@ -95,15 +95,15 @@ WORDS = {
     "ja": {
         "title": "ASTAROTの構成図（日本語版）",
         "intro": (
-            "ASTAROTの中のコンポーネントと、ASTAROTの外に置くリポジトリを、コードネームで示します。"
-            "コードネームは命名の記録（[#689](https://github.com/kein5/astarot/issues/689)）によります。"
-            "コードネームは補助の名前で、画面、文書、公開するAPIでは、機能を説明する名前を使います"
+            "ASTAROTの中のコンポーネントと、ASTAROTの外に置くリポジトリを、コードネームで示す。"
+            "コードネームは命名の記録（[#689](https://github.com/kein5/astarot/issues/689)）による。"
+            "コードネームは補助の名前で、画面、文書、公開するAPIでは、機能を説明する名前を使う"
             "（[内部のコードネーム](../../internals/project-rename.md#内部のコードネーム)）。"
         ),
         "diagram": "図",
         "diagram_title": "ASTAROTの構成図",
         "description": "ASTAROTの中のコンポーネント、ASTAROTの外に置くリポジトリ、その間の線。",
-        "text_version": "下の表に、図と同じ内容を文字で示します。",
+        "text_version": "下の表に、図と同じ内容を文字で示す。",
         "inside": "ASTAROTの中",
         "inside_columns": ("コードネーム", "役割", "フォルダー"),
         "external": "外部のリポジトリ",
@@ -114,11 +114,11 @@ WORDS = {
         "lines": {"solid": "実線", "dashed": "破線"},
         "updating": "このページの更新",
         "updating_text": (
-            "このページの名前と役割は、`tools/component_map.toml`だけで直します。"
-            "直したら、`mise run component-map`（`python tools/component_map.py --write`）でこのページを作り直します。"
-            "ページが古いままだと`check`が失敗します（`tests/devtools/test_component_map.py`）。"
-            "リポジトリの中のCargoのパッケージのうち、どの項目にもないものは、新しいクレートが構成図から漏れないように警告として表示します。"
-            "コードネームの有無にかかわらず、Cargoのワークスペースのパッケージはすべて[クレートの依存](crate-dependencies.md)のページにあります。"
+            "このページの名前と役割は、`tools/component_map.toml`だけで直す。"
+            "直したら、`mise run component-map`（`python tools/component_map.py --write`）でこのページを作り直す。"
+            "ページが古いままだと`check`が失敗する（`tests/devtools/test_component_map.py`）。"
+            "リポジトリの中のCargoのパッケージのうち、どの項目にもないものは、新しいクレートが構成図から漏れないように警告として表示する。"
+            "コードネームの有無にかかわらず、Cargoのワークスペースのパッケージはすべて[クレートの依存](crate-dependencies.md)のページにある。"
         ),
     },
 }

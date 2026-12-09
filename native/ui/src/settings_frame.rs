@@ -521,7 +521,7 @@ impl SettingsFrame {
                 // Announce the active result to assistive technology while keyboard focus stays
                 // in the search field (CPUI's public API does not expose aria-selected).
                 if let Some(entry) = selected.and_then(|id| results.iter().find(|entry| entry.id == id)) {
-                    let active = entry.label.to_string();
+                    let active = entry.label_text();
                     ui.canvas(Sizing::FILL, 0.0).aria_role(Role::Status).aria_label(&active).paint(|_| {});
                 }
             });
@@ -972,7 +972,7 @@ impl<'f> PageUi<'f> {
         // Where the keyboard lands: a place of its own before the part, declared only while a
         // result leads here, which reads the setting's name.
         let landing = self.reveal.as_ref().filter(|reveal| led_here(reveal) && reveal.landing).map(|reveal| {
-            let label = reveal.entry.label.to_string();
+            let label = reveal.entry.label_text();
             ui.key(("settings-landing", name), |ui| {
                 ui.canvas(Sizing::FILL, 1.0).focusable().aria_role(Role::Group).aria_label(&label).paint(|_| {})
             })
@@ -1126,7 +1126,7 @@ fn list_title(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str) {
 /// One result of the search: its page, the setting's name with the words found marked, what it
 /// needs, and its description.
 fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SettingEntry, query: &str, selected: bool) -> Response {
-    let label = entry.label.to_string();
+    let label = entry.label_text();
     let style = Style::column()
         .w_fill()
         .px(theme.spacing.small)
@@ -1143,7 +1143,7 @@ fn result_row(ui: &mut Ui<'_>, theme: &SegalTheme, entry: &SettingEntry, query: 
             });
             marked_text(ui, theme, &label, query, theme.typography.body, theme.palette.text);
             if let Some(parent) = entry.parent() {
-                ui.text(tr!(search_text::REQUIRES, name = parent.label.to_string()))
+                ui.text(tr!(search_text::REQUIRES, name = parent.label_text()))
                     .text_size(theme.typography.description)
                     .text_color(theme.palette.state_warning);
             }
@@ -1188,6 +1188,7 @@ mod tests {
         names: &[],
         under: None,
         advanced: true,
+        label_arg: None,
     };
 
     #[test]

@@ -33,6 +33,7 @@ Downloaded files are checked by size and SHA-256 before use. They come only from
 | Japanese speech (lighter) | Irodori-TTS v4.1 Small MF · Q8_0 | 1.12 GiB | MIT + Apache-2.0 |
 | Japanese speech (without MF) | Irodori-TTS v4.1 Small · F16 | 1.78 GiB | MIT + Apache-2.0 |
 | Japanese speech (large) | Irodori-TTS v4 Large · Q8_0 | 3.61 GiB | Gemma Terms of Use + MIT + Apache-2.0 |
+| Japanese speech (v5) | Irodori-TTS v5 Small · Q8_0 | 1.54 GiB | MIT + Apache-2.0 |
 | Other languages' speech | Qwen3-TTS 12Hz 0.6B CustomVoice · Q8_0 | 1.13 GiB | Apache-2.0 |
 | Other languages' speech (lighter) | Qwen3-TTS 12Hz 0.6B CustomVoice · Q5_K | 0.81 GiB | Apache-2.0 |
 | Other languages' speech (large) | Qwen3-TTS 12Hz 1.7B CustomVoice · Q8_0 | 2.13 GiB | Apache-2.0 |
@@ -44,6 +45,8 @@ Downloaded files are checked by size and SHA-256 before use. They come only from
 | Speech recognition (Japanese) | ReazonSpeech v2 · Q8_0 | 0.62 GiB | Apache-2.0 |
 | Speech recognition (25 European languages) | Parakeet TDT 0.6B v3 · F16 | 1.17 GiB | CC BY 4.0 |
 | Speech recognition (Japanese) | Haas-ja v1.0 · Q8_0 | 0.61 GiB | Apache-2.0 |
+| Speech recognition (14 languages) | Cohere Transcribe 2.0 · Q8_0 | 2.14 GiB | Apache-2.0 |
+| Speech recognition (14 languages, lighter) | Cohere Transcribe 2.0 Nano · Q8_0 | 0.46 GiB | Apache-2.0 |
 | Speech recognition (40 languages, a large model) | Nemotron 3.5 Transcribe 30B-A4B · IQ4_NL | 17.69 GiB | OpenMDW-1.1 |
 | Finding where someone speaks | Silero VAD v6.2 · F32 | 1.2 MB | MIT |
 | Telling speakers apart (optional) | Nemotron 3 Diarization · Q8_0 | about 106 MB | OpenMDW-1.1 |
@@ -55,7 +58,7 @@ Downloaded files are checked by size and SHA-256 before use. They come only from
 | Text recognition | PP-OCRv6 small (Japanese, English, Chinese, Latin) | about 30 MB | Apache-2.0 |
 | Text recognition | PP-OCRv5 mobile (Korean, Cyrillic, Thai, Arabic, Devanagari) | 8–14 MB each | Apache-2.0 |
 
-For Japanese speech, Small MF is the standard choice: its first audio comes soonest. Small without MF and Large take longer to their first audio. Large's text encoder comes from Google's Gemma, so the [Gemma Terms of Use](https://ai.google.dev/gemma/terms) and its Prohibited Use Policy apply.
+For Japanese speech, Small MF is the standard choice: its first audio comes soonest. Small without MF and Large take longer to their first audio. Large's text encoder comes from Google's Gemma, so the [Gemma Terms of Use](https://ai.google.dev/gemma/terms) and its Prohibited Use Policy apply. v5 Small misreads less than Small MF, but its voice starts later and it uses close to 4 GiB of GPU memory while reading.
 
 For speech recognition you can choose every model the bundled speech.cpp handles. The table gives the size of the file speech.cpp fetches by default. "File type (quantization)" offers the other types (Q4_K and so on). Smaller types take less space and memory but may make a few more mistakes.
 
@@ -77,12 +80,15 @@ How far each speech model and the voice changer's model have been checked. The s
 | Irodori-TTS v4.1 Small MF · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
 | Irodori-TTS v4.1 Small · F16 | Execution check pending |
 | Irodori-TTS v4 Large · Q8_0 | Execution check pending |
+| Irodori-TTS v5 Small · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
 | Qwen3-TTS 12Hz 0.6B CustomVoice · Q8_0 | NVIDIA GeForce RTX 4080 SUPER |
 | Qwen3-TTS 12Hz 0.6B CustomVoice · Q5_K | NVIDIA GeForce RTX 4080 SUPER |
 | Qwen3-TTS 12Hz 1.7B CustomVoice · Q8_0 | Execution check pending |
 
 ::: info What was checked (speech models)
 Checked on Linux (speech.cpp 0.9.0, Vulkan): it reads a short sentence aloud. Other GPUs, long text and sound quality are not checked yet.
+
+Irodori-TTS v5 Small: checked on Linux (speech.cpp 0.15.0, Vulkan): it reads 20 Japanese sentences aloud through the bundled server. Other GPUs, Windows and sound quality are not checked yet.
 :::
 
 When your GPU differs from the one in the table, the card says so, and its suggestion is based on memory only.

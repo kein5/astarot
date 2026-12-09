@@ -2701,6 +2701,7 @@ model_downloads:
     blocked_edited: "A path that this download replaces has unsaved edits. Save or discard them before applying."
     notice_irodori: "Japanese TTS for speech.cpp 0.9.0. MIT model and codec, with Apache-2.0 codec base. The provider prohibits impersonation without consent and misleading synthetic speech. Text-only voices can coincidentally resemble a person; review all model-card restrictions."
     notice_irodori_large: "Large Japanese TTS for speech.cpp 0.10.0 or later. Its text encoder comes from Google's Gemma, so the Gemma Terms of Use and the Gemma Prohibited Use Policy apply. The codec is MIT, with an Apache-2.0 base. The provider prohibits impersonation without consent and misleading synthetic speech. It uses about 4 GiB of GPU memory and takes a few seconds to its first audio. Review the model card and the terms."
+    notice_irodori_v5: "Japanese TTS for speech.cpp 0.15.0 or later. MIT model and codec, with an Apache-2.0 codec base. It misreads less than v4.1 MF (CER 2.2% against 6.1% in speech.cpp's measurement), but its voice starts later and it uses close to 4 GiB of GPU memory while reading. The provider prohibits impersonation without consent and misleading synthetic speech. Text-only voices can coincidentally resemble a person; review all model-card restrictions."
     notice_qwen: "Multilingual TTS with nine preset speakers for speech.cpp 0.9.0. Apache-2.0. Use the model and generated speech responsibly and respect the rights of others."
     notice_rvc: "RVC v2 voice conversion, trained on the author's own voice according to the model card. CC BY 4.0 requires attribution: Voice model created by Saisho Utane — https://huggingface.co/Saisho-Utane — Used under the CC BY 4.0 license. Include credit in public content and project documentation, link the license, and indicate changes. Voice quality in this runtime has not yet been verified."
     notice_ppocr: "Text detection and recognition for Chat reading from PaddleOCR (PaddlePaddle), Apache-2.0. Runs on your PC's CPU; screen contents are never uploaded."
@@ -2719,6 +2720,7 @@ model_downloads:
     notice_parakeet_ja_dialogue: "Japanese-only speech recognition that writes punctuation, tuned for conversation: it rarely writes anything for noise alone, and also writes backchannels and short replies. CC BY 4.0, made by DeNA from NVIDIA's Parakeet TDT-CTC 0.6B ja and converted by sakasegawa. If you share the model itself, credit DeNA and NVIDIA and link the license. Review the model card before use."
     notice_parakeet_v3: "Speech recognition in 25 European languages that detects the spoken language itself. It does not recognize Japanese. CC BY 4.0, by NVIDIA, converted by sakasegawa. If you share the model itself, credit NVIDIA and link the license. Review the model card before use."
     notice_nemotron_asr: "A large multilingual recognizer (30B parameters, 4B active). Even its smallest file is about 19 GB (17.7 GiB), and the whole file must fit in GPU and system memory together. Next to VRChat it needs a PC with a lot of spare memory. OpenMDW-1.1, by NVIDIA, converted by sakasegawa. Review the model card and the license before use."
+    notice_cohere_asr: "Speech recognition in 14 languages, Japanese, English, Chinese and Korean among them, that detects the spoken language itself. Apache-2.0, by Cohere Labs, converted by sakasegawa. 2.0 makes fewer mistakes than Nano (CER 5.73% against 8.02% on asr-ja-bench in speech.cpp's measurement) but needs more space and memory. Review the model card before use."
     notice_silero: "Voice activity detection that finds where someone speaks, in any language, for speech.cpp 0.8.0 or later. MIT, by the Silero Team, converted by sakasegawa."
     asr_requirements: "The bundled ASR server needs a VAD model too. While none is set, one is downloaded together with a speech recognition model. A finished download does not start recognition."
     # A recognition model's review that takes the VAD with it (#1266).
@@ -2736,11 +2738,14 @@ model_downloads:
         parakeet_v3: "For 25 European languages, such as English and German, and tells which one is spoken. It does not recognize Japanese."
         haas: "Japanese only. Writes Japanese speech with punctuation, and can be given words to recognize, such as VRChat terms."
         nemotron_asr: "A large model for 40 languages. It uses more than 18 GiB of memory, so it is for PCs with a large GPU."
+        cohere_asr_2: "Writes speech in 14 languages, Japanese included, and tells which language is spoken. Few mistakes in Japanese, for more memory than the light models."
+        cohere_asr_2_nano: "The small Cohere Transcribe. The same 14 languages in less memory, with more mistakes than 2.0."
         silero_vad: "A small model that finds where someone speaks. Every recognition model needs it; it runs on the CPU."
         nemotron_diarization: "Tells voices apart, up to 8. Needed only to label the speakers in Listening captions."
         irodori_mf: "Reads Japanese. Its first audio comes soonest, so it suits conversation. Needs a GPU."
         irodori_small: "Reads Japanese. It takes longer to generate than MF, so the voice starts a little later. Needs a GPU."
         irodori_large: "A large model that reads Japanese. It uses more GPU memory and takes a few seconds before the voice starts. The Gemma Terms of Use apply."
+        irodori_v5: "The newer Irodori. It reads Japanese with fewer mistakes, but the voice starts later than MF and it uses more GPU memory. Needs a GPU."
         qwen3_tts_06b: "Reads 10 languages, such as English and Chinese, in nine preset voices. The app uses it for text other than Japanese and for translations. Needs a GPU."
         qwen3_tts_17b: "A bigger model with the same languages and voices as 0.6B. It uses more GPU memory."
     asr_model: "Recognition model"
@@ -2830,6 +2835,7 @@ model_downloads:
     validation_pending: "Execution check pending."
     scope_tts_native_vulkan: "Checked on Linux (speech.cpp 0.9.0, Vulkan): it reads a short sentence aloud. Other GPUs, long text and sound quality are not checked yet."
     scope_tts_http_vulkan: "Checked on Linux (speech.cpp 0.9.0, Vulkan): reading a short sentence, stopping midway and restarting the server. The path to your audio output and other GPUs are not checked yet."
+    scope_tts_speechcpp_0150_vulkan: "Checked on Linux (speech.cpp 0.15.0, Vulkan): it reads 20 Japanese sentences aloud through the bundled server. Other GPUs, Windows and sound quality are not checked yet."
     scope_rvc_runtime: "Checked on Linux (AppImage): converting a voice and passing it on, and staying silent while muted. Sound quality, Windows and other GPUs are not checked yet."
     gpu_unverified: "This GPU differs from the tested GPU. The recommendation describes memory only."
     tier_translation: "Local translation: runs on the CPU unless you choose a GPU"
@@ -4250,8 +4256,24 @@ cpui:
             stop: "Stop the download"
             stopped: "The download was stopped. Nothing was kept."
             verified: "Version {{version}} was downloaded and its signature was verified. Installing it from this screen is not available yet."
+            saved_at: "Downloaded file:"
+            changed: "Version {{version}} is out now, not the version on the button. Nothing was downloaded. Download it again to get {{version}}."
             # A notice, when the check at start finds a newer version.
             update_ready: "Version {{version}} is available. See Settings > Updater."
+        # The About page (native/ui/src/about_page.rs).
+        about:
+            copy_link: "Copy the address"
+            copied: "Copied."
+        # The Chat reading (OCR) page (native/ui/src/ocr_page.rs): this screen cannot share a window.
+        ocr:
+            capture_unavailable: "Window capture is not available in this session. On Linux, run VRChat as an X11/XWayland window (the Proton default)."
+            shared_window_ended: "The shared window is gone: it was closed, or sharing was stopped. This screen cannot share a window yet. On Linux, run VRChat as an X11/XWayland window (the Proton default)."
+        # The languages the core checks the caption fonts for, by the names it gives them.
+        caption_languages:
+            japanese: "Japanese"
+            korean: "Korean"
+            chinese_simplified: "Chinese (Simplified)"
+            chinese_traditional: "Chinese (Traditional)"
         # The Device page (native/ui/src/device_page.rs).
         device:
             mic_level: "Microphone level"

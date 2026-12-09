@@ -92,6 +92,11 @@ impl Writes {
         self.ended.len() != before
     }
 
+    /// Whether any row's change still waits for the core's answer.
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     /// Whether the row's change still waits for the core's answer.
     pub fn is_pending(&self, id: &str) -> bool {
         self.pending.iter().any(|(row, _)| *row == id)
@@ -241,9 +246,20 @@ impl Sliders {
         self.held.contains_key(id)
     }
 
+    /// The value the slider holds while it is held, before it is let go.
+    pub fn held(&self, id: &str) -> Option<i64> {
+        self.held.get(id).copied()
+    }
+
     /// Forgets what was held: the page is no longer shown.
     pub fn clear(&mut self) {
         self.held.clear();
+    }
+
+    /// Forgets what one slider holds: it is no longer drawn, and a value it held is not saved
+    /// when it is drawn again.
+    pub fn forget(&mut self, id: &str) {
+        self.held.remove(id);
     }
 }
 
@@ -412,7 +428,11 @@ impl Texts {
             return None;
         }
         field.problem = None;
-        (field.text != saved).then(|| field.text.clone())
+        // Leaving a field sends only what was typed into it: a field that kept the value it
+        // took sends nothing, also when the core saved another value meanwhile. Enter sends
+        // what the field holds when it differs from the saved value.
+        let edited = field.taken.as_deref() != Some(field.text.as_str());
+        ((submitted || edited) && field.text != saved).then(|| field.text.clone())
     }
 
     /// The text was sent: once the core has answered, the field takes the saved value again,
@@ -443,13 +463,26 @@ impl Texts {
         self.fields.get(id).map(|field| field.text.as_str())
     }
 
-    /// The page is no longer shown: the fields that had the keyboard, with what they hold. The
-    /// page saves them as when the keyboard leaves a field, since a field that is not drawn
-    /// cannot notice that it left.
+    /// Whether the field holds another text than the saved one it was last given: it was typed
+    /// into, or a picker's choice was put into it.
+    pub fn is_changed(&self, id: &str) -> bool {
+        self.fields.get(id).is_some_and(|field| field.taken.as_deref() != Some(field.text.as_str()))
+    }
+
+    /// One field is no longer drawn while its page is: it gives up the keyboard, and what was
+    /// typed into it is dropped for the saved value.
+    pub fn forget(&mut self, id: &str) {
+        self.fields.remove(id);
+    }
+
+    /// The page is no longer shown: the fields that had the keyboard and were changed, with what
+    /// they hold. The page saves them as when the keyboard leaves a field, since a field that
+    /// is not drawn cannot notice that it left. A field that only had the keyboard sends
+    /// nothing, as on leaving it.
     pub fn take_left(&mut self) -> Vec<(&'static str, String)> {
         let mut left = Vec::new();
         for (id, field) in &mut self.fields {
-            if std::mem::take(&mut field.focused) {
+            if std::mem::take(&mut field.focused) && field.taken.as_deref() != Some(field.text.as_str()) {
                 left.push((*id, field.text.clone()));
             }
         }
@@ -468,8 +501,7 @@ pub struct TextSpec<'a> {
     pub saved: &'a str,
     /// The field's width; none fills the row.
     pub width: Option<f32>,
-    /// Whether only digits can be typed: a port, a count.
-    pub digits: bool,
+
     /// Whether the field takes no typing now: the core is not ready.
     pub disabled: bool,
     /// Whether a change of the field waits for the core's answer: it keeps what was sent and
@@ -490,6 +522,10 @@ pub fn text_field_with(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts
     // what was sent is answered, the field shows what the core kept.
     let answered = !spec.pending && std::mem::take(&mut field.sent);
     if answered || (!spec.pending && !field.focused && field.taken.as_deref() != Some(spec.saved)) {
+        // What was typed is given up for the saved value, and so is what was said of it.
+        if field.text != spec.saved {
+            field.problem = None;
+        }
         field.text = spec.saved.to_owned();
         field.taken = Some(spec.saved.to_owned());
     }
@@ -503,10 +539,7 @@ pub fn text_field_with(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts
         Some(width) => input.w(width).response(),
         None => input.w_fill().response(),
     };
-    if spec.digits && field.text.chars().any(|c| !c.is_ascii_digit()) {
-        field.text.retain(|c| c.is_ascii_digit());
-        ui.request_repaint();
-    }
+
     if field.text != before {
         // Typed over: what was said of the text before no longer holds.
         field.problem = None;
@@ -514,8 +547,10 @@ pub fn text_field_with(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts
     land(ui, page, spec.id, &response, disabled);
     let focused = response.focused();
     if focused && ui.key_pressed(cpui::Key::Escape) {
-        // The saved text again, and nothing is sent.
+        // The saved text again, and nothing is sent. It is what an edit is told from from now
+        // on: a text typed after it that differs is an edit, even when it is the one before.
         field.text = spec.saved.to_owned();
+        field.taken = Some(spec.saved.to_owned());
         field.problem = None;
         ui.request_repaint();
         return (focused, false);
@@ -532,7 +567,6 @@ pub struct TextRow<'a> {
     /// The saved value, as the field shows it.
     pub saved: &'a str,
     pub width: f32,
-    pub digits: bool,
     /// Whether the row takes no change now: the core is not ready.
     pub disabled: bool,
     /// Whether the row's last change waits for the core's answer.
@@ -550,7 +584,7 @@ pub fn text_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, text
     let (mut focused, mut submitted) = (false, false);
     setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let spec = TextSpec { id: row.id, name: &label, saved: row.saved, width: Some(row.width), digits: row.digits, disabled: row.disabled, pending: row.pending };
+            let spec = TextSpec { id: row.id, name: &label, saved: row.saved, width: Some(row.width), disabled: row.disabled, pending: row.pending };
             (focused, submitted) = text_field(ui, page, texts, spec);
             said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
         });
@@ -590,7 +624,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let state = if row.has_key { key_text::KEY_SAVED } else { key_text::KEY_NONE };
             ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-            let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, digits: false, disabled: !ready, pending };
+            let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, disabled: !ready, pending };
             (focused, submitted) = text_field_with(ui, page, texts, spec, true);
             // One under the other: they keep their whole words in a narrow window.
             ui.column().gap(theme.spacing.xsmall).children(|ui| {
@@ -677,8 +711,17 @@ mod tests {
         texts.put("address", "127.0.0.2");
         texts.settle("port", "9000", true, false);
         texts.settle("address", "127.0.0.1", false, false);
+        assert!(texts.is_changed("port"));
         assert_eq!(texts.take_left(), [("port", "9001".to_owned())]);
         assert!(texts.take_left().is_empty());
         assert_eq!(texts.text("address"), Some("127.0.0.2"));
+
+        // A field that had the keyboard and still holds the saved text it was given sends
+        // nothing: the path of the default folder is not written as a folder of the user's.
+        let field = texts.fields.entry("folder").or_default();
+        (field.text, field.taken) = ("C:\\logs".to_owned(), Some("C:\\logs".to_owned()));
+        texts.settle("folder", "C:\\logs", true, false);
+        assert!(!texts.is_changed("folder"));
+        assert!(texts.take_left().is_empty());
     }
 }
