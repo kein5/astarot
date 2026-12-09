@@ -86,7 +86,29 @@ impl App for Host {
         self.updater_page.poll(Some(&link), config);
         let mut frame = std::mem::take(&mut self.frame);
         ui.column().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
-            frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
+            frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
+                // As the settings window does: every page that is not shown is told so, also
+                // when another page with content is shown.
+                let shown = page.id();
+                if shown != PageId::Hotkeys {
+                    self.hotkeys.left(config, Some(&link), self.keys.as_ref());
+                }
+                if shown != PageId::Ocr {
+                    self.ocr.left(config, Some(&link));
+                }
+                if shown != PageId::Appearance {
+                    self.appearance.left(config, Some(&link));
+                }
+                if shown != PageId::Device {
+                    self.device.left(config, Some(&link));
+                }
+                if shown != PageId::AdvancedSettings {
+                    self.advanced.left(config, Some(&link));
+                }
+                if shown != PageId::Vrchat {
+                    self.vrchat.left(config, Some(&link));
+                }
+                match shown {
                 PageId::Vrchat => {
                     self.vrchat.poll(&link, config, Instant::now());
                     if let Some(open) = self.vrchat.show(ui, &theme, page, config, Some(&link)) {
@@ -132,15 +154,7 @@ impl App for Host {
                     self.ocr.poll(&link, now);
                     self.ocr.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
-                _ => {
-                    // As the settings window does for a page that is no longer shown.
-                    self.hotkeys.left(config, Some(&link), self.keys.as_ref());
-                    self.ocr.left(config, Some(&link));
-                    self.appearance.left(config, Some(&link));
-                    self.device.left(config, Some(&link));
-                    self.advanced.left(config, Some(&link));
-                    self.vrchat.left(config, Some(&link));
-                    page.pending(ui);
+                _ => page.pending(ui),
                 }
             });
         });
@@ -1108,6 +1122,7 @@ fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_
     stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, mode).is_disabled());
     // Showing the page started no check, and asked the core for none.
     assert!(!stage.app.config().read(keys::ENABLE_CHECK_ENERGY_SEND) && !stage.app.config().read(keys::ENABLE_CHECK_ENERGY_RECEIVE));
+    assert_eq!((stage.app.device.checks_sent(Source::Mic), stage.app.device.checks_sent(Source::Speaker)), (0, 0), "no start was sent");
     assert_eq!(stage.node(Role::Switch, check).toggled(), Some(Toggled::False));
 
     // The threshold: typed, kept within its range, and saved as a number on Enter.
@@ -1160,12 +1175,22 @@ fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_
 
     // The volume check: a press asks the core to start it. This PC has no microphone, so the
     // core answers that it does not run, and the page says so.
+    assert_eq!(stage.app.device.checks_sent(Source::Mic), 0, "still none before the press");
     stage.tab_to(Role::Switch, check);
     stage.key(Key::Space);
+    assert_eq!(stage.app.device.checks_sent(Source::Mic), 1, "the press sends one start");
     stage.frames_until("the core has answered", |stage| stage.says("Could not start the volume check."));
     assert_eq!(stage.node(Role::Switch, check).toggled(), Some(Toggled::False));
     assert!(!stage.app.device.is_checking(Source::Mic));
     assert!(!stage.says("Mute control failed"), "the route's report is its own");
+
+    // A threshold typed and not saved is saved when another page with content is shown.
+    stage.frames_until("the field takes typing", |stage| stage.find(Role::TextInput, "Speaker sensitivity").is_some_and(|field| !field.is_disabled()));
+    stage.click(Role::TextInput, "Speaker sensitivity");
+    clear_field(&mut stage, "Speaker sensitivity");
+    stage.type_text("777");
+    stage.app.frame.open_page(PageId::Appearance);
+    stage.frames_until("the core saves the typed threshold", |stage| stage.app.config().read(keys::SPEAKER_THRESHOLD) == 777);
     assert!(run.link.shutdown(TIMEOUT));
 }
 // ------------------------------------------------------------------------- the Appearance page

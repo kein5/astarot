@@ -288,6 +288,11 @@ struct Check {
     write: RequestSlot,
     /// What the request on its way asks for.
     wanted: bool,
+    /// The core stopped the check by itself while a start was on its way: the start's answer
+    /// is older than that stop.
+    stopped_while_asked: bool,
+    /// How many starts and stops the page sent (tests).
+    sent: u32,
     /// The newest level, while the check runs.
     level: u32,
     /// The number of the level line taken last, and of the core's own stop.
@@ -502,7 +507,7 @@ impl DevicePage {
                     // The core answers whether the check runs now: a start it could not make
                     // (the input is held, or there is no device) is "false", with no code.
                     Ok(answer) => {
-                        check.on = answer.as_bool() == Some(true);
+                        check.on = answer.as_bool() == Some(true) && !check.stopped_while_asked;
                         check.problem = (check.wanted && !check.on).then(|| own_text::CHECK_NOT_STARTED.to_string());
                     }
                     Err(error) => {
@@ -511,11 +516,13 @@ impl DevicePage {
                     }
                 }
                 check.level = 0;
+                check.stopped_while_asked = false;
             }
             if let Some(stopped) = link.latest_push(source.stopped_line()).filter(|stopped| stopped.seq > check.stopped_seq) {
                 check.stopped_seq = stopped.seq;
                 check.on = false;
                 check.level = 0;
+                check.stopped_while_asked = check.write.is_pending();
             }
             if let Some(level) = link.latest_push(source.level_line()).filter(|level| level.seq > check.level_seq) {
                 check.level_seq = level.seq;
@@ -551,6 +558,7 @@ impl DevicePage {
             let running = check.on || (check.write.is_pending() && check.wanted);
             if running && let Some(link) = link.filter(|link| link.is_ready()) {
                 check.wanted = false;
+                check.sent += 1;
                 check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
             }
             check.on = false;
@@ -641,8 +649,34 @@ impl DevicePage {
         });
         if shown.is_none() {
             self.route_in_view = false;
+            // "More settings" is closed: the meters and their stops are out of sight, and so a
+            // volume check that runs is stopped, as when the page is left.
+            if let Some(link) = link {
+                self.stop_checks(link);
+            }
         }
         open
+    }
+
+    /// Stops the volume checks that run or are being started.
+    fn stop_checks(&mut self, link: &CoreLink) {
+        for source in Source::BOTH {
+            let check = &mut self.checks[source.at()];
+            let running = check.on || (check.write.is_pending() && check.wanted);
+            if running && link.is_ready() && !check.write.is_pending() {
+                check.wanted = false;
+                check.sent += 1;
+                check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
+                check.on = false;
+                check.level = 0;
+            }
+        }
+    }
+
+    /// How many starts and stops of the volume check of `source` the page sent.
+    #[doc(hidden)]
+    pub fn checks_sent(&self, source: Source) -> u32 {
+        self.checks[source.at()].sent
     }
 
     /// The device of a source: whether the core chooses it, and the choice.
@@ -835,6 +869,8 @@ impl DevicePage {
             check.level = 0;
             // The levels of a check before this one are not this one's.
             check.level_seq = link.latest_push(source.level_line()).map_or(check.level_seq, |push| push.seq);
+            check.stopped_while_asked = false;
+            check.sent += 1;
             check.write.send(link, &endpoint::set_enabled(check_name(source), !on), None);
             ui.request_repaint();
         }

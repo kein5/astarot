@@ -4243,6 +4243,10 @@ cpui:
         about:
             copy_link: "アドレスをコピー"
             copied: "コピーしました。"
+        # The Chat reading (OCR) page (native/ui/src/ocr_page.rs): this screen cannot share a window.
+        ocr:
+            capture_unavailable: "このセッションではウィンドウを取り込めません。LinuxではVRChatをX11/XWaylandのウィンドウとして動かしてください（Protonの既定）。"
+            shared_window_ended: "共有していたウィンドウがなくなりました。ウィンドウが閉じたか、共有が止められています。この画面からはまだウィンドウを共有できません。LinuxではVRChatをX11/XWaylandのウィンドウとして動かしてください（Protonの既定）。"
         # デバイスのページ（native/ui/src/device_page.rs）。
         device:
             mic_level: "マイクの音量"

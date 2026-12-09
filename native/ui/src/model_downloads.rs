@@ -379,6 +379,12 @@ impl ModelDownloads {
         fetch_flow::poll(self, link, now)
     }
 
+    /// The list is shown again: what is on this PC is read again at the next look, as another
+    /// screen may have downloaded a model meanwhile.
+    pub fn read_state_again(&mut self) {
+        self.fetch.read_state_again();
+    }
+
     /// The start or the cancel was refused, or is unconfirmed.
     fn refused(&mut self, code: String) {
         self.refusal = Some(code);
@@ -520,6 +526,13 @@ impl ModelDownloads {
         let busy = self.is_busy();
         let mut review = None;
         let mut cancel = None;
+        // The core downloads one model at a time: a download of a model not listed here keeps
+        // these waiting, and that is said, as its own row is not shown.
+        if let Some(ids) = only
+            && self.jobs.iter().any(|(id, job)| job.is_active() && !ids.contains(id))
+        {
+            status_readout(ui, theme, ReadoutTone::Info, &tr!(text::errors::DOWNLOAD_BUSY).to_string());
+        }
         for model in self.models.iter().filter(|model| only.is_none_or(|ids| ids.contains(&model.id))) {
             let job = self.jobs.get(&model.id);
             let style = cpui::Style::column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.small);

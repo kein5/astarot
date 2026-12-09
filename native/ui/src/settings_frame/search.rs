@@ -547,6 +547,63 @@ pub const SETTINGS: &[SettingEntry] = &[
             &[config_page::hotkeys::SECTION_LABEL_TOGGLES],
         )
     },
+    // Each feature's key, found by the feature's own name too (its label names it through a
+    // placeholder).
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "hotkeys.toggle_translation",
+            PageId::Hotkeys,
+            sections::HOTKEYS_TOGGLES,
+            config_page::hotkeys::toggle_translation::LABEL,
+            None,
+            &[config_page::hotkeys::SECTION_LABEL_TOGGLES, main_page::TRANSLATION],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "hotkeys.toggle_transcription_send",
+            PageId::Hotkeys,
+            sections::HOTKEYS_TOGGLES,
+            config_page::hotkeys::toggle_transcription_send::LABEL,
+            None,
+            &[config_page::hotkeys::SECTION_LABEL_TOGGLES, main_page::TRANSCRIPTION_SEND],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "hotkeys.toggle_transcription_receive",
+            PageId::Hotkeys,
+            sections::HOTKEYS_TOGGLES,
+            config_page::hotkeys::toggle_transcription_receive::LABEL,
+            None,
+            &[config_page::hotkeys::SECTION_LABEL_TOGGLES, main_page::TRANSCRIPTION_RECEIVE],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "hotkeys.toggle_tts",
+            PageId::Hotkeys,
+            sections::HOTKEYS_TOGGLES,
+            config_page::hotkeys::toggle_voice_switch::LABEL,
+            None,
+            &[config_page::hotkeys::SECTION_LABEL_TOGGLES, main_page::TTS],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "hotkeys.toggle_rvc",
+            PageId::Hotkeys,
+            sections::HOTKEYS_TOGGLES,
+            config_page::hotkeys::toggle_voice_switch::LABEL,
+            None,
+            &[config_page::hotkeys::SECTION_LABEL_TOGGLES, main_page::RVC],
+        )
+    },
     entry("appearance.ui_language", PageId::Appearance, sections::APPEARANCE_LOOK, config_page::appearance::ui_language::LABEL, None, &[]),
     entry(
         "appearance.theme",

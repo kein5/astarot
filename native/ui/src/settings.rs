@@ -803,10 +803,11 @@ impl SettingsApp {
             let link = self.core_link.clone();
             self.device.left(&self.config, link.as_deref());
             self.appearance.left(&self.config, link.as_deref());
+            self.ocr.left(&self.config, link.as_deref());
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
                 let until = Instant::now() + EXIT_SAVE_WAIT;
-                while (self.device.waits(link) || self.appearance.waits(link)) && Instant::now() < until {
+                while (self.device.waits(link) || self.appearance.waits(link) || self.ocr.waits(link)) && Instant::now() < until {
                     std::thread::sleep(Duration::from_millis(5));
                 }
             }
