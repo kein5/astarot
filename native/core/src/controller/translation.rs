@@ -924,15 +924,21 @@ impl Core {
     /// After a server answered: its models, a selection, the engine list. `false` when it has
     /// no model.
     fn local_server_connected(&self, provider: Provider) -> bool {
+        let models = self.local_server_models(provider);
+        self.local_server_ready(provider, &models)
+    }
+
+    /// The models a server listed, a selection and the engine list, for the live session.
+    /// `false` when it listed no model.
+    fn local_server_ready(&self, provider: Provider, models: &[String]) -> bool {
         let (list, selected, _) = model_keys(provider).expect("a provider with models");
         self.set_engine_status(provider.engine(), true);
-        let models = self.local_server_models(provider);
         self.config().store_json(list, json!(models));
         self.notify(&list.name().to_lowercase(), self.config().read_json(list));
         if models.is_empty() {
             return false;
         }
-        let choice = self.choose_server_model(provider, &models);
+        let choice = self.choose_server_model(provider, models);
         self.config().store_json(selected, json!(choice));
         self.notify(&selected.name().to_lowercase(), self.config().read_json(selected));
         self.update_translation_engine_and_list();
@@ -952,7 +958,10 @@ impl Core {
     }
 
     /// `setTranslatorLMStudioURL`, and the same for Ollama (core only): the address is saved only
-    /// when a server answers there with a model. Plain HTTP only to this PC and the LAN.
+    /// when a server answers there with a model. Plain HTTP only to this PC and the LAN. The new
+    /// address is asked apart from the live session, which it replaces only once a server there
+    /// lists a model: a refused address leaves the saved one, the session, its models and the
+    /// selection as they were, so that a mistyped address does not stop a server that works.
     fn set_server_url(&self, provider: Provider, data: &Value) -> Reply {
         let key = url_key(provider).expect("a server the user runs");
         let code =
@@ -965,14 +974,20 @@ impl Core {
         if validate_api_url(&url, false).is_err() {
             return invalid(self);
         }
-        if !self.connect_local_server(provider, &url) {
-            self.local_server_failed(provider);
+        let session = Session { base: url.clone(), key: None, client_id: None, model: None };
+        let answered = self.translation.server_answers(provider, &url);
+        let models = if answered { self.translation.models(provider, &session) } else { Vec::new() };
+        if models.is_empty() {
             return invalid(self);
         }
-        if self.config().write_json(key, json!(url)).is_err() || !self.local_server_connected(provider) {
-            self.local_server_failed(provider);
+        // The address, the session and its models change together, as a key's do.
+        let _guard = self.credential_lock.lock().unwrap();
+        if self.config().write_json(key, json!(url)).is_err() {
             return invalid(self);
         }
+        self.translation.commit(provider, &Connected { session, models: models.clone() });
+        self.translation.connected(provider).store(true, Ordering::SeqCst);
+        self.local_server_ready(provider, &models);
         ok(self.config().read_json(key))
     }
 
