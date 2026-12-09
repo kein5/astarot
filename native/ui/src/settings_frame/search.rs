@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, fork_distribution, main_page, model_downloads, telemetry_contents, vc_runtime, virtual_mic};
+use astarot_i18n::keys::{app_update, config_page, fork_distribution, main_page, model_downloads, telemetry_contents, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -69,6 +69,16 @@ pub mod sections {
     pub const UPDATER_SETTINGS: &str = "updater_settings";
     /// What the app is, where it comes from, and the notices it owes.
     pub const ABOUT: &str = "about";
+    /// The microphone: its audio system and its device.
+    pub const DEVICE_MIC: &str = "device_mic";
+    /// The speaker's device.
+    pub const DEVICE_SPEAKER: &str = "device_speaker";
+    /// How the microphone tells speech from silence, and its volume check.
+    pub const DEVICE_MIC_SENSITIVITY: &str = "device_mic_sensitivity";
+    /// The same for the speaker.
+    pub const DEVICE_SPEAKER_SENSITIVITY: &str = "device_speaker_sensitivity";
+    /// The route of the app's voice, and its mute.
+    pub const DEVICE_ROUTE: &str = "device_route";
 }
 
 /// One setting the search finds.
@@ -386,6 +396,99 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(virtual_mic::entry::FOUND),
         &[virtual_mic::entry::OPEN, virtual_mic::entry::MISSING],
     ),
+    entry(
+        "device.mic_host_device",
+        PageId::Device,
+        sections::DEVICE_MIC,
+        config_page::device::mic_host_device::LABEL,
+        Some(config_page::device::mic_host_device::DESC),
+        &[config_page::device::SECTION_LABEL_MIC, config_page::device::LABEL_AUTO_SELECT, config_page::device::LABEL_HOST, config_page::device::LABEL_DEVICE],
+    ),
+    entry(
+        "device.speaker_device",
+        PageId::Device,
+        sections::DEVICE_SPEAKER,
+        config_page::device::speaker_device::LABEL,
+        None,
+        &[config_page::device::SECTION_LABEL_SPEAKER, config_page::device::LABEL_AUTO_SELECT, config_page::device::LABEL_DEVICE],
+    ),
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "device.mic_sensitivity_mode",
+            PageId::Device,
+            sections::DEVICE_MIC_SENSITIVITY,
+            config_page::device::mic_dynamic_energy_threshold::LABEL,
+            Some(config_page::device::mic_dynamic_energy_threshold::DESC_FOR_VAD),
+            &[
+                config_page::device::SECTION_LABEL_MIC_SENSITIVITY,
+                config_page::device::mic_dynamic_energy_threshold::OPTION_VAD,
+                config_page::device::mic_dynamic_energy_threshold::OPTION_AUTO,
+                config_page::device::mic_dynamic_energy_threshold::OPTION_MANUAL,
+            ],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "device.mic_check_volume",
+            PageId::Device,
+            sections::DEVICE_MIC_SENSITIVITY,
+            config_page::device::CHECK_VOLUME,
+            None,
+            &[config_page::device::SECTION_LABEL_MIC_SENSITIVITY, text::device::MIC_LEVEL],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry("device.mic_threshold", PageId::Device, sections::DEVICE_MIC_SENSITIVITY, vr_panel::MIC_THRESHOLD, None, &[])
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "device.speaker_sensitivity_mode",
+            PageId::Device,
+            sections::DEVICE_SPEAKER_SENSITIVITY,
+            config_page::device::speaker_dynamic_energy_threshold::LABEL,
+            Some(config_page::device::speaker_dynamic_energy_threshold::DESC_FOR_VAD),
+            &[
+                config_page::device::SECTION_LABEL_SPEAKER_SENSITIVITY,
+                config_page::device::speaker_dynamic_energy_threshold::OPTION_VAD,
+                config_page::device::speaker_dynamic_energy_threshold::OPTION_AUTO,
+                config_page::device::speaker_dynamic_energy_threshold::OPTION_MANUAL,
+            ],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "device.speaker_check_volume",
+            PageId::Device,
+            sections::DEVICE_SPEAKER_SENSITIVITY,
+            config_page::device::CHECK_VOLUME,
+            None,
+            &[config_page::device::SECTION_LABEL_SPEAKER_SENSITIVITY, text::device::SPEAKER_LEVEL],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry("device.speaker_threshold", PageId::Device, sections::DEVICE_SPEAKER_SENSITIVITY, vr_panel::SPEAKER_THRESHOLD, None, &[])
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "device.voice_route",
+            PageId::Device,
+            sections::DEVICE_ROUTE,
+            voice::ROUTING,
+            Some(voice_ui::ROUTE_HINT),
+            &[voice::ROUTING_EXTERNAL, voice::ROUTING_MANAGED],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry("device.voice_mute", PageId::Device, sections::DEVICE_ROUTE, voice_ui::MUTE_ROW, None, &[voice::MUTE, voice::RESUME])
+    },
     entry(
         "display.font",
         PageId::Appearance,
@@ -862,12 +965,23 @@ mod tests {
     fn a_section_the_screen_does_not_draw_is_left_out() {
         let _language = astarot_i18n::testing::use_language("en");
         let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
-        // What is left is found on the pages that are drawn: the mute sync and the voice
-        // changer's block length speak of the microphone too.
+        // What is left is found on the pages that are drawn: the mute sync, the Device page's
+        // microphone and the voice changer's block length speak of the microphone too.
         let without_voice: Vec<&str> = search("microphone", "en", drawn).iter().map(|entry| entry.id).collect();
-        assert_eq!(without_voice, ["vrchat.vrc_mic_mute_sync", "advanced.rvc_block_ms"]);
+        assert_eq!(
+            without_voice,
+            [
+                "vrchat.vrc_mic_mute_sync",
+                "device.mic_host_device",
+                "device.mic_sensitivity_mode",
+                "device.mic_check_volume",
+                "device.mic_threshold",
+                "device.voice_route",
+                "advanced.rvc_block_ms"
+            ]
+        );
         assert!(found("microphone", "en").len() > without_voice.len());
-        assert_eq!(found("microphone device", "en"), ["voice_route.microphone"]);
+        assert_eq!(found("microphone device", "en"), ["voice_route.microphone", "device.mic_host_device"]);
     }
 
     #[test]

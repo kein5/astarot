@@ -13,6 +13,7 @@ use astarot_core::config::{Config, keys};
 use astarot_platform::{DialogOutcome, DialogService, MAIN_WINDOW_SCOPE, QueuedDialogs, RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateMode, UpdateService};
 use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::captions_page::CaptionsPage;
+use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
 use astarot_ui::core_link::{CoreLink, endpoint};
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
@@ -33,6 +34,7 @@ struct Host {
     updater: Arc<dyn UpdateService>,
     urls: RecordingUrlOpener,
     advanced: AdvancedPage,
+    device: DevicePage,
     /// The pickers the pages ask for: a test answers them in the user's place.
     dialogs: Arc<QueuedDialogs>,
 }
@@ -87,6 +89,12 @@ impl App for Host {
                     self.advanced.show_head(ui, &theme, page, config, Some(&link), self.dialogs.as_ref());
                     self.advanced.show_rest(ui, &theme, page, config, Some(&link), &self.urls, self.dialogs.as_ref());
                 }
+                PageId::Device => {
+                    self.device.poll(&link, Instant::now());
+                    if let Some(open) = self.device.show(ui, &theme, page, config, Some(&link)) {
+                        page_opened(open);
+                    }
+                }
                 PageId::Updater => {
                     self.advanced.left(config, Some(&link));
                     self.vrchat.left(config, Some(&link));
@@ -100,6 +108,7 @@ impl App for Host {
                 }
                 _ => {
                     // As the settings window does for a page that is no longer shown.
+                    self.device.left(config, Some(&link));
                     self.advanced.left(config, Some(&link));
                     self.vrchat.left(config, Some(&link));
                     page.pending(ui);
@@ -120,7 +129,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), dialogs: Arc::new(QueuedDialogs::new()) };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), dialogs: Arc::new(QueuedDialogs::new()) };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -883,5 +892,104 @@ fn the_websocket_server_and_the_obs_page_are_set_up_without_being_started() {
     // Nothing here started a server.
     assert!(!stage.app.config().read(keys::WEBSOCKET_SERVER));
     assert!(!stage.app.config().read(keys::OBS_BROWSER_SOURCE));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the Device page
+
+#[test]
+fn a_device_is_chosen_once_the_core_no_longer_chooses_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    // A PC with two microphones and two speakers; the core follows the system's default.
+    let run = Run::start_with(|_, services| services.audio = Arc::new(support::TwoOfEach));
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Device);
+    let (auto, device) = ("Speaker device: Auto select", "Speaker device: Device");
+    stage.frames_until("the page has read the speakers", |stage| stage.app.device.devices(Source::Speaker).len() == 2);
+    assert_eq!(stage.app.device.devices(Source::Mic).len(), 2);
+    assert_eq!(stage.node(Role::ComboBox, "Microphone device: Host/driver").value(), Some(support::AUDIO_SYSTEM));
+    assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Speaker A"), "the system's default");
+    // While the core chooses, the choice takes no change.
+    assert_eq!(stage.node(Role::Switch, auto).toggled(), Some(Toggled::True));
+    assert!(stage.node(Role::ComboBox, device).is_disabled());
+    assert!(stage.node(Role::ComboBox, "Microphone device: Device").is_disabled());
+
+    // Auto select off, with the keyboard: the speaker can be chosen, the microphone still not.
+    stage.tab_to(Role::Switch, auto);
+    stage.key(Key::Space);
+    stage.frames_until("the core saves it", |stage| !stage.app.config().read(keys::AUTO_SPEAKER_SELECT));
+    stage.frames_until("the choice takes a change", |stage| !stage.node(Role::ComboBox, device).is_disabled());
+    assert!(stage.node(Role::ComboBox, "Microphone device: Device").is_disabled());
+    stage.tab_to(Role::ComboBox, device);
+    stage.key(Key::Down);
+    stage.frames_until("the core saves the speaker", |stage| stage.app.config().read(keys::SELECTED_SPEAKER_DEVICE) == "Speaker B");
+    stage.frames_until("the row is free again", |stage| !stage.node(Role::ComboBox, device).is_disabled());
+    assert_eq!(stage.node(Role::ComboBox, device).value(), Some("Speaker B"));
+    assert!(stage.app.config().read(keys::AUTO_MIC_SELECT), "the microphone's own switch is untouched");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_press() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Device);
+    stage.click(Role::Button, "More settings");
+    let (mode, threshold, check) = ("Microphone sensitivity mode", "Microphone sensitivity", "Microphone sensitivity: Check volume");
+    stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, mode).is_disabled());
+    // Showing the page started no check, and asked the core for none.
+    assert!(!stage.app.config().read(keys::ENABLE_CHECK_ENERGY_SEND) && !stage.app.config().read(keys::ENABLE_CHECK_ENERGY_RECEIVE));
+    assert_eq!(stage.node(Role::Switch, check).toggled(), Some(Toggled::False));
+
+    // The threshold: typed, kept within its range, and saved as a number on Enter.
+    assert_eq!(stage.node(Role::TextInput, threshold).value(), Some("300"));
+    stage.click(Role::TextInput, threshold);
+    clear_field(&mut stage, threshold);
+    stage.type_text("4x50");
+    assert_eq!(stage.node(Role::TextInput, threshold).value(), Some("450"), "what is not a digit is not typed");
+    assert_eq!(stage.app.config().read(keys::MIC_THRESHOLD), 300, "not saved while it is typed");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the threshold", |stage| stage.app.config().read(keys::MIC_THRESHOLD) == 450);
+    stage.frames_until("the field takes typing again", |stage| !stage.node(Role::TextInput, threshold).is_disabled());
+    clear_field(&mut stage, threshold);
+    stage.type_text("99999");
+    stage.key(Key::Enter);
+    stage.frames_until("the largest threshold is saved", |stage| stage.app.config().read(keys::MIC_THRESHOLD) == 2000);
+    stage.frames_until("the field shows what was saved", |stage| stage.node(Role::TextInput, threshold).value() == Some("2000"));
+    // The slider holds the same value: one step by the keyboard is saved at once.
+    stage.tab_to(Role::Slider, threshold);
+    stage.key(Key::Left);
+    stage.frames_until("the step is saved", |stage| stage.app.config().read(keys::MIC_THRESHOLD) == 1999);
+    assert_eq!(stage.app.config().read(keys::SPEAKER_THRESHOLD), 300, "the speaker's is its own");
+
+    // A threshold typed and not saved when another page is chosen: saved as the page goes.
+    stage.frames_until("the field takes typing again", |stage| !stage.node(Role::TextInput, threshold).is_disabled());
+    stage.click(Role::TextInput, threshold);
+    clear_field(&mut stage, threshold);
+    stage.type_text("120");
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames_until("the core saves what was typed", |stage| stage.app.config().read(keys::MIC_THRESHOLD) == 120);
+    stage.app.frame.open_page(PageId::Device);
+    stage.frames(3);
+
+    // The mode: to automatic with the keyboard. The core then sets the threshold, and the
+    // slider is gone.
+    stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, mode).is_disabled());
+    assert_eq!(stage.node(Role::ComboBox, mode).value(), Some("Manual"));
+    stage.tab_to(Role::ComboBox, mode);
+    stage.key(Key::Up);
+    stage.frames_until("the core saves the mode", |stage| stage.app.config().read(keys::MIC_AUTOMATIC_THRESHOLD));
+    assert!(!stage.app.config().read(keys::MIC_ENABLE_VAD));
+    stage.frames_until("the slider is gone", |stage| stage.find(Role::Slider, threshold).is_none());
+    assert!(stage.find(Role::Slider, "Speaker sensitivity").is_some());
+
+    // The volume check: a press asks the core to start it. This PC has no microphone, so the
+    // core answers that it does not run, and the page says so.
+    stage.tab_to(Role::Switch, check);
+    stage.key(Key::Space);
+    stage.frames_until("the core has answered", |stage| stage.says("Could not start the volume check."));
+    assert_eq!(stage.node(Role::Switch, check).toggled(), Some(Toggled::False));
+    assert!(!stage.app.device.is_checking(Source::Mic));
+    assert!(!stage.says("Mute control failed"), "the route's report is its own");
     assert!(run.link.shutdown(TIMEOUT));
 }

@@ -47,6 +47,7 @@ use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::quick_settings::QuickSettings;
 use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
+use crate::device_page::DevicePage;
 use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
@@ -266,6 +267,8 @@ pub struct SettingsApp {
     /// The "About ASTAROT" page of the settings.
     about: AboutPage,
     advanced: AdvancedPage,
+    /// The Device page: the microphone, the speaker, their sensitivity and the voice's route.
+    device: DevicePage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -510,6 +513,7 @@ impl SettingsApp {
             updater: UpdaterPage::new(),
             about: AboutPage::new(),
             advanced: AdvancedPage::new(),
+            device: DevicePage::new(),
             page_to_open: None,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
@@ -2830,6 +2834,24 @@ impl SettingsApp {
         } else if self.ui_scaling_held {
             self.ui_scaling_held = false;
             ui.request_repaint();
+        }
+
+        // The Device page: what the app listens to, and the route of its own voice. It reads
+        // the lists of devices; a device is opened only by the page's volume check, on a press.
+        if page.id() == PageId::Device {
+            let link = self.core_link.clone();
+            if let Some(link) = &link
+                && let Some(wait) = self.device.poll(link, Instant::now())
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            if let Some(open) = self.device.show(ui, theme, page, &self.config, link.as_deref()) {
+                self.page_to_open = Some(open);
+            }
+        } else {
+            // Another page is shown: a threshold that was typed is saved, and a volume check
+            // that runs is stopped.
+            self.device.left(&self.config, self.core_link.as_deref());
         }
 
         // The VRChat page: whether messages can arrive, and how the app works with VRChat.

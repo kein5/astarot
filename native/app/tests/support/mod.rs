@@ -74,6 +74,54 @@ impl AudioPlatform for NoAudio {
     }
 }
 
+/// A PC with two microphones under one audio system and two speakers. None can be opened: the
+/// lists are all there is.
+#[derive(Clone)]
+pub struct TwoOfEach;
+
+/// The audio system the microphones of [`TwoOfEach`] are listed under.
+pub const AUDIO_SYSTEM: &str = "Windows WASAPI";
+
+impl TwoOfEach {
+    fn device(index: i64, name: &str) -> Device {
+        Device { index, name: name.to_owned(), host_api: Some("0".to_owned()), endpoint_id: Some(format!("endpoint-{name}")), ..Device::default() }
+    }
+}
+
+impl DeviceBackend for TwoOfEach {
+    fn enumerate(&self) -> RawLists {
+        let mics = vec![Self::device(0, "Mic A"), Self::device(1, "Mic B")];
+        let speakers = vec![Self::device(2, "Speaker A"), Self::device(3, "Speaker B")];
+        RawLists {
+            default_mic_device: DefaultMic { host: astarot_audio_routing::snapshot::Host { index: 0, name: AUDIO_SYSTEM.to_owned() }, device: mics[0].clone() },
+            default_speaker_device: speakers[0].clone(),
+            mic_devices: vec![(AUDIO_SYSTEM.to_owned(), mics)],
+            speaker_devices: speakers,
+        }
+    }
+    fn endpoint_ids(&self) -> std::collections::HashMap<String, Vec<String>> {
+        std::collections::HashMap::new()
+    }
+    fn watch(&self, _: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn DeviceWatch>> {
+        Some(Box::new(NoWatch))
+    }
+    fn meters(&self) -> Arc<dyn MeterFactory> {
+        Arc::new(NoMeters)
+    }
+}
+
+impl AudioPlatform for TwoOfEach {
+    fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
+        Arc::new(self.clone())
+    }
+    fn outputs(&self, _: &[String]) -> astarot_audio_routing::Result<Vec<OutputOption>> {
+        Ok(Vec::new())
+    }
+    fn cables(&self) -> Option<Arc<dyn CableDevices>> {
+        None
+    }
+}
+
 fn services() -> Services {
     let mut services = Services {
         secret_store: Arc::new(|_| MemoryStore::new()),

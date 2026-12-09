@@ -17,6 +17,7 @@ use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SETTINGS, Setting
 use astarot_platform::{QueuedDialogs, RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode, UpdateService};
 use astarot_ui::about_page::AboutPage;
 use astarot_ui::advanced_page::AdvancedPage;
+use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::gpu_report::{CheckView, Phase};
 use astarot_ui::captions_page::{CaptionsPage, SteamVr};
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
@@ -49,6 +50,7 @@ struct Host {
     updater_page: UpdaterPage,
     about: AboutPage,
     advanced: AdvancedPage,
+    device: DevicePage,
     dialogs: QueuedDialogs,
     /// The app's updater: a stand-in that answers as it was told to.
     updater: Arc<dyn UpdateService>,
@@ -75,6 +77,11 @@ impl App for Host {
                 PageId::AdvancedSettings => {
                     self.advanced.show_head(ui, &theme, page, &config, None, &self.dialogs);
                     self.advanced.show_rest(ui, &theme, page, &config, None, &self.urls, &self.dialogs);
+                }
+                PageId::Device => {
+                    if let Some(open) = self.device.show(ui, &theme, page, &config, None) {
+                        self.opened.push(open);
+                    }
                 }
                 _ => page.pending(ui),
             });
@@ -145,7 +152,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -863,4 +870,133 @@ fn the_websocket_and_obs_rows_show_what_is_saved_and_hide_the_connection_key() {
     // Beyond this PC the URLs are the encrypted ones.
     assert!(stage.says("wss://192.168.1.20:2231/?token=••••••••"));
     assert!(stage.says("https://192.168.1.20:2232/obs?token=••••••••"));
+}
+// ------------------------------------------------------------------------- the Device page
+
+#[test]
+fn the_device_page_shows_what_is_saved_and_opens_no_device_by_being_shown() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Device);
+    // The microphone and the speaker: the core chooses them until that is turned off, and
+    // nothing was found on a PC whose lists were not read.
+    assert_eq!(stage.node(Role::Switch, "Microphone device: Auto select").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Switch, "Speaker device: Auto select").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::ComboBox, "Microphone device: Device").value(), Some("None found"));
+    assert_eq!(stage.node(Role::ComboBox, "Speaker device: Device").value(), Some("None found"));
+    assert!(stage.find(Role::Button, "Realtime captions microphone: Change the microphone").is_none(), "recognition listens to this page's choice");
+
+    // The lists as the core gives them, and a choice that is saved.
+    stage.app.device.set_for_test(&["Windows WASAPI"], &[("mic-a", "Mic A"), ("mic-b", "Mic B")], &[("out-a", "Speaker A")], false, None);
+    stage.app.config.write(keys::SELECTED_MIC_DEVICE_ID, "mic-b".to_string()).expect("saved");
+    stage.frames(3);
+    // The saved audio system is none of the list's here: it is shown as it is saved.
+    assert_eq!(stage.node(Role::ComboBox, "Microphone device: Host/driver").value(), Some("None found"));
+    assert_eq!(stage.node(Role::ComboBox, "Microphone device: Device").value(), Some("Mic B"));
+
+    // Behind "More settings": the sensitivity, the volume check and the route.
+    assert!(stage.find(Role::Switch, "Microphone sensitivity: Check volume").is_none(), "closed until asked for");
+    stage.open_more();
+    // By hand, by default: a slider and a field hold the threshold. VAD is no choice while it
+    // cannot be used, and the page says what makes it one.
+    assert_eq!(stage.node(Role::ComboBox, "Microphone sensitivity mode").value(), Some("Manual"));
+    assert!(stage.says("VAD (auto): Needs a speech recognition server (speech.cpp)"));
+    assert_eq!(stage.node(Role::TextInput, "Microphone sensitivity").value(), Some("300"));
+    assert_eq!(stage.node(Role::Slider, "Speaker sensitivity").numeric_value(), Some(300.0));
+    // No check runs: the meters are at nothing, and their switches are off.
+    for (switch, meter) in [("Microphone sensitivity: Check volume", "Microphone level"), ("Speaker sensitivity: Check volume", "Speaker level")] {
+        assert_eq!(stage.node(Role::Switch, switch).toggled(), Some(Toggled::False));
+        assert_eq!(stage.node(Role::Meter, meter).numeric_value(), Some(0.0));
+    }
+    assert!(!stage.app.device.is_checking(Source::Mic) && !stage.app.device.is_checking(Source::Speaker));
+
+    // Without a core nothing takes a change.
+    for (role, name) in [
+        (Role::Switch, "Microphone device: Auto select"),
+        (Role::ComboBox, "Microphone device: Host/driver"),
+        (Role::ComboBox, "Microphone device: Device"),
+        (Role::Switch, "Speaker device: Auto select"),
+        (Role::ComboBox, "Speaker device: Device"),
+        (Role::ComboBox, "Microphone sensitivity mode"),
+        (Role::Switch, "Microphone sensitivity: Check volume"),
+        (Role::Slider, "Microphone sensitivity"),
+        (Role::TextInput, "Microphone sensitivity"),
+        (Role::ComboBox, "Speaker sensitivity mode"),
+        (Role::Switch, "Speaker sensitivity: Check volume"),
+        (Role::ComboBox, "Audio route"),
+        (Role::Button, "Mute now"),
+        (Role::Button, "Unmute"),
+    ] {
+        assert!(stage.node(role, name).is_disabled(), "{name}");
+    }
+
+    // A check that runs shows its level against the threshold's range.
+    stage.app.device.set_check_for_test(Source::Mic, true, 640);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::Switch, "Microphone sensitivity: Check volume").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::Meter, "Microphone level").numeric_value(), Some(640.0));
+    assert_eq!(stage.node(Role::Meter, "Speaker level").numeric_value(), Some(0.0));
+
+    // While the core sets the threshold, there is nothing to set here: the word says so.
+    stage.app.config.write(keys::MIC_AUTOMATIC_THRESHOLD, true).expect("saved");
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, "Microphone sensitivity mode").value(), Some("Auto"));
+    assert!(stage.find(Role::Slider, "Microphone sensitivity").is_none());
+    assert!(stage.find(Role::Slider, "Speaker sensitivity").is_some(), "the speaker's is its own");
+    // VAD is a choice once it can be used, and a saved VAD switch then counts.
+    stage.app.config.write(keys::SPEAKER_ENABLE_VAD, true).expect("saved");
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, "Speaker sensitivity mode").value(), Some("Manual"), "saved, and not usable");
+    stage.app.device.set_for_test(&["Windows WASAPI"], &[("mic-a", "Mic A"), ("mic-b", "Mic B")], &[("out-a", "Speaker A")], true, None);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, "Speaker sensitivity mode").value(), Some("VAD (auto)"));
+    assert!(!stage.says("VAD (auto): Needs a speech recognition server"));
+
+    // The search finds the rows, each on this page.
+    for id in ["device.mic_host_device", "device.speaker_device", "device.mic_sensitivity_mode", "device.mic_check_volume", "device.mic_threshold", "device.speaker_sensitivity_mode", "device.speaker_check_volume", "device.speaker_threshold", "device.voice_route", "device.voice_mute"] {
+        let entry = SETTINGS.iter().find(|entry| entry.id == id).unwrap_or_else(|| panic!("{id} is not listed"));
+        assert_eq!(entry.page, PageId::Device);
+    }
+}
+
+#[test]
+fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_the_rest() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Device);
+    stage.open_more();
+    // The route that is saved, and nothing of its mute before the core has reported it.
+    assert_eq!(stage.node(Role::ComboBox, "Audio route").value(), Some("Existing external cable"));
+    assert!(stage.says("This route is shared by TTS and direct voice."));
+    assert!(!stage.says("Mute state not confirmed") && !stage.says("Muted"));
+
+    // What the route reports: muted and confirmed, on a route that covers the output device.
+    let route = serde_json::json!({ "phase": "muted", "observed_muted": true, "covers_direct": true, "managed": false });
+    stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
+    stage.frames(3);
+    assert!(stage.says("Muted"));
+    assert!(stage.says("Mutes TTS, Talk AI's answer played into the virtual microphone and the voice sent to the selected output device."));
+    // A failure of the route is said in the words of its code.
+    let route = serde_json::json!({ "phase": "faulted", "error": "managed_setup_failed" });
+    stage.app.device.set_for_test(&[], &[], &[], false, Some(route));
+    stage.frames(3);
+    assert!(stage.says("Mute control failed — silence is not confirmed"));
+
+    // The mute sync is set on the VRChat page: the row leads there.
+    stage.click(Role::Button, "VRC mic mute sync: Set up mute sync");
+    assert_eq!(stage.app.opened, [PageId::Vrchat]);
+
+    // The realtime captions listen to an input of their own: the page says which, and leads
+    // to where it is chosen.
+    let mut realtime = stage.app.config.read(keys::REALTIME_ASR_SETTINGS);
+    realtime.mic.follow_devices = false;
+    realtime.mic.follow_default = true;
+    stage.app.config.write(keys::REALTIME_ASR_SETTINGS, realtime).expect("saved");
+    stage.frames(3);
+    assert!(stage.says("Speech recognition listens to: the system default input"));
+    stage.click(Role::Button, "Realtime captions microphone: Change the microphone");
+    assert_eq!(stage.app.opened, [PageId::Vrchat, PageId::Transcription]);
+    assert!(stage.find(Role::Button, "Realtime captions listening: Change the output").is_none(), "the speaker's follows this page");
+    // A speech recognition that runs elsewhere records this page's choice: no such row.
+    stage.app.config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("Deepgram".to_string())).expect("saved");
+    stage.frames(3);
+    assert!(stage.find(Role::Button, "Realtime captions microphone: Change the microphone").is_none());
 }
