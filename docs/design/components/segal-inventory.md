@@ -110,6 +110,8 @@ CPUI also has a number input, a color picker, a segmented control, a tree and a 
 
 All three closed on 2026-12-08, and CPUI 0.2.0 was published after that. ASTAROT pins `cpui = "=0.1.4"`, so the workarounds stay until `cpui` is moved to a version with the fixes.
 
+---
+
 # Segal の部品の棚卸し（日本語版）
 
 この文書は、CPUI 版 Segal（`native/segal-cpui`）の部品の状態を、shadcn/ui の定番の部品と並べて記録する。Segal を CPUI 版の shadcn/ui として育てる計画の、段1にあたる。Segal は ASTAROT の画面が必要とする部品に限って育てる。shadcn/ui の部品を網羅することは目指さない。
