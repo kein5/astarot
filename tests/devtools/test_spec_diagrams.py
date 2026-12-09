@@ -369,7 +369,7 @@ class CrateDependencyFixtureTests(unittest.TestCase):
         self.assertIn("The workspace has 5 packages, with 6 dependencies between them in the builds: 1 applies only on "
                       "some systems and 1 is optional. The diagram draws 5 of them. The manifests also name 2 "
                       "dev-dependencies or build-dependencies", english)
-        self.assertIn("ワークスペースのパッケージは5個で、ビルドで使うその間の依存は6本です。", japanese)
+        self.assertIn("ワークスペースのパッケージは5個で、ビルドで使うその間の依存は6本である。", japanese)
 
     def test_a_dependency_every_build_has_is_solid_even_where_a_target_table_names_it_too(self):
         self.edit("crates/core/Cargo.toml", "alias = { package", 'demo-b = { path = "../b" }\nalias = { package')
