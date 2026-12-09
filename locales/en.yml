@@ -3087,6 +3087,8 @@ user_models:
         model_missing: "Enter the path of the model file."
         model_kind: "Choose a {{kind}} file for the model."
         index_kind: "Choose a {{kind}} file for the index."
+        path_long: "Paths can be up to 4096 bytes."
+        path_unreadable: "This file name cannot be used. Rename the file or its folder, then choose it again."
         target: "Models cannot be registered for this use."
     errors:
         user_model_invalid: "The registration is not valid. Check what you entered."
@@ -4398,6 +4400,10 @@ cpui:
             switch_desc: "Shows what the microphone heard, with its translation, as a caption above other windows. It also shows over VRChat played without a headset. Clicks go through the caption to the window under it."
             position_desc: "The edge of the main screen where the caption appears."
             display_desc: "A caption goes away this long after it last changed."
+        user_models:
+            title: "Models of your own"
+            none: "No models of your own are registered."
+            target: "Use for"
         display:
             title: "Display"
             font_description: "Font for the text on the screen"

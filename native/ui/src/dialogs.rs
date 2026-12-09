@@ -42,6 +42,8 @@ impl DialogPump {
         {
             dialogs.finish(key, outcome_from_cpui(outcome));
             self.open = None;
+            // The page that asked takes the answer in a frame of its own: one comes at once.
+            ui.request_repaint();
         }
         if self.open.is_none()
             && let Some((key, request)) = dialogs.next_request(&self.window)

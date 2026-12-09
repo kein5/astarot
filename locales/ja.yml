@@ -3076,6 +3076,8 @@ user_models:
         model_missing: "モデルのファイルのパスを入れてください。"
         model_kind: "モデルのファイルは{{kind}}を選んでください。"
         index_kind: "indexのファイルは{{kind}}を選んでください。"
+        path_long: "パスは4096バイトまでです。"
+        path_unreadable: "このファイル名は使えません。ファイルかフォルダーの名前を変えてから、選び直してください。"
         target: "この用途には登録できません。"
     errors:
         user_model_invalid: "登録の内容が正しくありません。入力を確かめてください。"
@@ -4385,6 +4387,10 @@ cpui:
             switch_desc: "マイクで聞き取った言葉と翻訳を、ほかのウィンドウの上に字幕で出します。ヘッドセットなしで遊ぶVRChatの上にも出ます。字幕をクリックすると、下のウィンドウに届きます。"
             position_desc: "メインの画面のどちらの端に字幕を出すかを選びます。"
             display_desc: "字幕は、最後に変わってからこの時間がたつと消えます。"
+        user_models:
+            title: "自分のモデル"
+            none: "登録した自分のモデルはありません。"
+            target: "使う機能"
         display:
             title: "表示"
             font_description: "画面の文字に使うフォント"

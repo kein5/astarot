@@ -52,7 +52,7 @@ fn catalog() -> Value {
                 "provider": "Example Lab", "license": "CC-BY-NC-4.0", "source": "https://huggingface.co/example/nc",
                 "licenses": ["https://huggingface.co/example/nc"], "destination": "downloaded_models/nc/1",
                 "notice": "none", "artifacts": [{ "filename": "model.bin", "size": 650000000u64 }],
-                "restrictions": ["non_commercial"],
+                "restrictions": ["non_commercial"], "profile": { "memory_bytes": 8u64 * 1024 * 1024 * 1024 },
             },
             {
                 "id": "odd", "name": "Odd Terms", "target": "tts", "total_bytes": 1024, "license": "Odd-1.0",
@@ -254,4 +254,35 @@ fn a_failed_download_says_why_and_is_started_again_through_a_new_review() {
     assert!(stage.says(&text::PHASE_FAILED.to_string()), "{:?}", stage.names());
     assert!(stage.says(&text::errors::HASH_MISMATCH.to_string()));
     assert_eq!(stage.named(Role::Button, &text::REVIEW.to_string()).len(), 3, "the review is offered again");
+}
+#[test]
+fn a_model_too_heavy_for_the_pc_measured_is_warned_of_on_its_row_and_in_its_review() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(json!({}));
+    // Nothing measured, nothing said.
+    assert!(!stage.says("May be too heavy"), "{:?}", stage.names());
+    // A PC with 16 GiB of RAM and no GPU: the translation runs on the CPU, and 8 GiB × 1.25 with
+    // the 13 GiB kept for the OS and VRChat does not fit.
+    let gib = 1024u64 * 1024 * 1024;
+    stage.app.downloads.set_hardware_for_test(&json!({
+        "phase": "ready", "devices": [{ "name": "CPU", "description": "CPU", "kind": "cpu", "memory_total": 16 * gib, "memory_free": 8 * gib }],
+    }));
+    stage.frames(3);
+    assert!(stage.says("May be too heavy"), "{:?}", stage.names());
+    let note = "Your PC may not be powerful enough for this model. It uses about 8.00 GiB of memory. With about 13.00 GiB kept for the OS and VRChat, the 16.00 GiB found in total leaves little room. This is only a guide. You can still choose and try it.";
+    assert!(stage.says(note), "{:?}", stage.names());
+    // Only a guide: the review says it too, and the download can still be agreed to.
+    stage.review(1);
+    assert!(stage.says(note));
+    stage.click(Role::CheckBox, &text::CONSENT.to_string());
+    stage.click(Role::CheckBox, "I will use this model only for non-commercial purposes, as CC-BY-NC-4.0 requires.");
+    assert!(!stage.node(Role::Button, &text::START.to_string()).is_disabled());
+}
+
+#[test]
+fn the_probe_is_measured_again_only_on_its_button() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let stage = Stage::new(json!({}));
+    // Without a core the button cannot be pressed, and nothing else measures.
+    assert!(stage.node(Role::Button, &text::HARDWARE_REFRESH.to_string()).is_disabled());
 }

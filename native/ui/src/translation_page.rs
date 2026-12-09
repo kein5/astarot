@@ -502,6 +502,7 @@ impl TranslationPage {
                 if let Some(refusal) = self.downloads.refusal() {
                     status_readout(ui, theme, ReadoutTone::Failed, &refusal);
                 }
+                self.downloads.use_devices(config);
                 let pressed = self.downloads.show_rows(ui, theme, link, &mut |control| page.tab_stop(control), Some(&ids));
                 self.pressed = pressed;
             });
