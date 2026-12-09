@@ -118,7 +118,7 @@ pub fn policy_key(mode: &UpdateMode, kind: &str) -> Key {
 /// A check or a fetch that runs on a thread of its own.
 enum Job {
     Check { result: Receiver<UpdateCheckResult>, asked_by_user: bool, channel: UpdateChannel },
-    Fetch { result: Receiver<UpdateFetchResult>, received: Arc<AtomicU64>, total: Arc<AtomicU64>, cancel: Arc<AtomicBool> },
+    Fetch { result: Receiver<UpdateFetchResult>, received: Arc<AtomicU64>, total: Arc<AtomicU64>, cancel: Arc<AtomicBool>, channel: UpdateChannel },
 }
 
 /// The page over the app's updater.
@@ -222,7 +222,7 @@ impl UpdaterPage {
                 let _ = send.send(updater.fetch_update(channel, &progress, &asked_to_stop));
             })
             .ok();
-        self.job = Some(Job::Fetch { result, received, total, cancel });
+        self.job = Some(Job::Fetch { result, received, total, cancel, channel });
         self.status = UpdateStatus::Fetching;
         self.failure = None;
         self.stopped = false;
@@ -252,37 +252,46 @@ impl UpdaterPage {
     pub fn poll(&mut self, link: Option<&CoreLink>, config: &Config) -> Option<Duration> {
         if let Some(link) = link {
             self.writes.poll(link);
-            self.take_core_check(link, config);
+        }
+        let channel = channel_of(config);
+        // What the page's own check or fetch ended with, and the channel it was started on.
+        let ended = match self.job.take() {
+            Some(Job::Check { result, asked_by_user, channel: asked_on }) => match result.try_recv() {
+                Ok(found) => Some((self.take_check(found, asked_by_user, asked_on, channel), asked_on)),
+                Err(TryRecvError::Empty) => {
+                    self.job = Some(Job::Check { result, asked_by_user, channel: asked_on });
+                    None
+                }
+                Err(TryRecvError::Disconnected) => {
+                    Some((self.take_check(UpdateCheckResult::Unavailable { reason: "update_check_failed".to_owned() }, asked_by_user, asked_on, channel), asked_on))
+                }
+            },
+            Some(Job::Fetch { result, received, total, cancel, channel: asked_on }) => match result.try_recv() {
+                Ok(fetched) => Some((self.take_fetch(fetched), asked_on)),
+                Err(TryRecvError::Empty) => {
+                    self.job = Some(Job::Fetch { result, received, total, cancel, channel: asked_on });
+                    None
+                }
+                Err(TryRecvError::Disconnected) => Some((self.take_fetch(UpdateFetchResult::Failed { reason: "update_download_failed".to_owned() }), asked_on)),
+            },
+            None => None,
+        };
+        // The page's own check or fetch found out how things are on the channel chosen now: what
+        // the core's check said while it ran is older, and is not taken after it. One that found
+        // out nothing, or one of the channel before, leaves the core's line to be taken below.
+        if let Some((true, asked_on)) = ended
+            && asked_on == channel
+            && let Some(said) = link.and_then(|link| link.latest_push(UPDATE_INFO_LINE))
+        {
+            self.info_seq = said.seq;
         }
         // An offer of another channel than the one chosen now is no offer any more.
-        let channel = channel_of(config);
         if self.offered_on.is_some_and(|on| on != channel) && !self.is_busy() {
             self.forget_offer();
         }
-        let answered = match self.job.take() {
-            Some(Job::Check { result, asked_by_user, channel: asked_on }) => match result.try_recv() {
-                Ok(found) => self.take_check(found, asked_by_user, asked_on, channel),
-                Err(TryRecvError::Empty) => {
-                    self.job = Some(Job::Check { result, asked_by_user, channel: asked_on });
-                    false
-                }
-                Err(TryRecvError::Disconnected) => self.take_check(UpdateCheckResult::Unavailable { reason: "update_check_failed".to_owned() }, asked_by_user, asked_on, channel),
-            },
-            Some(Job::Fetch { result, received, total, cancel }) => match result.try_recv() {
-                Ok(fetched) => self.take_fetch(fetched),
-                Err(TryRecvError::Empty) => {
-                    self.job = Some(Job::Fetch { result, received, total, cancel });
-                    false
-                }
-                Err(TryRecvError::Disconnected) => self.take_fetch(UpdateFetchResult::Failed { reason: "update_download_failed".to_owned() }),
-            },
-            None => false,
-        };
-        // The page's own check or fetch found out how things are: what the core's check said
-        // while it ran is older, and is not taken after it. One that found out nothing leaves
-        // the core's line to be taken at the next look.
-        if answered && let Some(said) = link.and_then(|link| link.latest_push(UPDATE_INFO_LINE)) {
-            self.info_seq = said.seq;
+        // After the page's own: a line that waited for it is taken in the look it ended in.
+        if let Some(link) = link {
+            self.take_core_check(link, config);
         }
         self.is_busy().then_some(BUSY_POLL)
     }

@@ -514,7 +514,7 @@ fn what_the_check_at_start_found_is_taken_for_its_channel_and_not_over_the_pages
     let fails: Arc<dyn UpdateService> = Arc::new(Answers(UpdateCheckResult::Unavailable { reason: "update_check_network".into() }));
     assert!(page.check(&fails, UpdateChannel::Stable, true));
     until_free(&mut page, &run.link, config);
-    page.poll(Some(&run.link), config);
+    // In the look the check ended in: nothing draws again for it afterwards.
     assert_eq!(*page.status(), UpdateStatus::Available);
     assert_eq!(page.offered().expect("the offer of the check at start").version, "9.9.9");
 
@@ -527,6 +527,90 @@ fn what_the_check_at_start_found_is_taken_for_its_channel_and_not_over_the_pages
     assert_eq!(*page.status(), UpdateStatus::UpToDate);
     assert!(page.offered().is_none());
     assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// The app's updater as the core asks it: version 9.9.9 is out on the channel that is asked.
+struct NewerIsOutAsAsked;
+
+impl astarot_core::controller::updates::SoftwareUpdates for NewerIsOutAsAsked {
+    fn check(&self, channel: &str) -> serde_json::Value {
+        serde_json::json!({ "is_update_available": true, "new_version": "9.9.9", "channel": channel })
+    }
+    fn releases(&self, _channel: &str) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+    fn install(&self, _target_version: Option<&str>, _channel: &str) -> astarot_core::controller::updates::UpdateOutcome {
+        astarot_core::controller::updates::UpdateOutcome::DownloadFailed
+    }
+}
+
+/// A copy that fetches its updates: 9.9.9 is out, and its fetch ends, verified, once it is let go.
+struct FetchesWhenLetGo(std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>);
+
+impl UpdateService for FetchesWhenLetGo {
+    fn current_version(&self) -> &str {
+        "0.8.0"
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, _: UpdateChannel) -> UpdateCheckResult {
+        UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: None }
+    }
+    fn mode(&self) -> UpdateMode {
+        UpdateMode::Install
+    }
+    fn fetch_update(
+        &self,
+        _: UpdateChannel,
+        _: &(dyn Fn(astarot_platform::UpdateFetchProgress) + Sync),
+        _: &std::sync::atomic::AtomicBool,
+    ) -> astarot_platform::UpdateFetchResult {
+        if let Some(go) = self.0.lock().unwrap().take() {
+            let _ = go.recv();
+        }
+        astarot_platform::UpdateFetchResult::Verified { version: "9.9.9".into(), path: "ASTAROT_setup.exe".into() }
+    }
+}
+
+#[test]
+fn a_fetch_of_the_channel_before_does_not_use_up_what_the_check_of_the_new_channel_said() {
+    use astarot_ui::updater_page::UPDATE_INFO_LINE;
+
+    let run = Run::start_with(|settings, services| {
+        settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
+        services.software_updates = Arc::new(NewerIsOutAsAsked);
+    });
+    run.ready();
+    let link = &run.link;
+    let config = link.backend().core().config();
+    let said_on = |channel: &str| link.latest_push(UPDATE_INFO_LINE).is_some_and(|said| said.result["channel"] == channel);
+    eventually("the core says what its check of the stable channel found", || said_on("stable"));
+
+    // The offer of the stable channel is being fetched.
+    let (go, wait) = std::sync::mpsc::channel();
+    let updater: Arc<dyn UpdateService> = Arc::new(FetchesWhenLetGo(std::sync::Mutex::new(Some(wait))));
+    let mut page = UpdaterPage::new();
+    page.poll(Some(link), config);
+    assert_eq!(*page.status(), UpdateStatus::Available);
+    assert!(page.fetch(&updater, UpdateChannel::Stable));
+
+    // Meanwhile the beta channel is chosen, and the core says what its check of that one found.
+    link.send(&endpoint::set_data("release_channel"), Some(&serde_json::json!("beta")));
+    eventually("the beta channel is saved and checked", || config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" && said_on("beta"));
+    page.poll(Some(link), config);
+    assert!(page.is_busy());
+
+    // The fetch of the stable channel ends: its file is not the beta channel's, and the offer of
+    // the beta channel is shown, in the look the fetch ended in.
+    go.send(()).unwrap();
+    eventually("the fetch ends", || {
+        page.poll(Some(link), config);
+        !page.is_busy()
+    });
+    assert_eq!(*page.status(), UpdateStatus::Available);
+    assert_eq!(page.offered().expect("the offer of the beta channel").version, "9.9.9");
+    assert!(link.shutdown(TIMEOUT));
 }
 
 #[test]
