@@ -10,6 +10,7 @@ publish = false
 name = "astarot_ui"
 
 [dependencies]
+astarot-app-identity = { path = "../app-identity" }
 astarot-core = { path = "../core", default-features = false }
 astarot-i18n = { path = "../i18n" }
 astarot-overlay = { path = "../overlay" }

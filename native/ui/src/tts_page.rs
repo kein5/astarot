@@ -134,10 +134,16 @@ pub fn voice_shown(saved: &str) -> &str {
     if saved == "none" { "" } else { saved }
 }
 
-/// The output devices the monitor may play on: not one of the app's own virtual devices, and not
-/// the output itself (`VoiceSettings.tsx`).
-pub fn monitor_devices<'a>(devices: &'a [(String, String)], output: &str) -> Vec<&'a (String, String)> {
-    devices.iter().filter(|(id, _)| !id.starts_with("vrct.") && id != output).collect()
+/// The output devices the monitor may play on, as the core checks them: not one of the app's
+/// own virtual devices under any of its names, and not the output speech plays on. On the
+/// managed route speech plays on the route itself, so the external output saved before stays a
+/// place for the monitor.
+pub fn monitor_devices<'a>(devices: &'a [(String, String)], output: &str, routing: &str) -> Vec<&'a (String, String)> {
+    devices
+        .iter()
+        .filter(|(id, _)| !id.starts_with("vrct.") && !astarot_app_identity::audio_route::is_route_name(id))
+        .filter(|(id, _)| routing == "managed" || id != output)
+        .collect()
 }
 
 /// Whether speech has to have an output device: something is read aloud, and the route is not
@@ -167,6 +173,8 @@ pub struct TtsPage {
     /// The last check of an installed engine, and its answer.
     engine_check: RequestSlot,
     engine_result: Option<Value>,
+    /// The engine and the address the last check asked: its answer belongs to them only.
+    engine_checked: Option<(String, String)>,
     checks_sent: u64,
     /// Whether the page's reads were sent since it was shown.
     asked: bool,
@@ -189,6 +197,13 @@ impl TtsPage {
 
     /// Whether a change of the settings waits for the core's answer.
     pub fn is_saving(&self) -> bool {
+        self.voice_write.is_pending()
+    }
+
+    /// At the end of the app: whether a change sent from the page still waits for the core's
+    /// answer. The app waits for it before it stops the core.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        let _ = self.voice_write.poll(link);
         self.voice_write.is_pending()
     }
 
@@ -282,6 +297,7 @@ impl TtsPage {
         let request = json!({ "engine": engine, "url": url, "request_id": format!("cpui-tts-{}", self.checks_sent) });
         self.engine_check.send(link, &endpoint::get_data("tts_engine_voices"), Some(&request));
         self.engine_result = None;
+        self.engine_checked = Some((engine.to_owned(), url.to_owned()));
     }
 
     /// Sends a change of the settings: only the fields it changes. Not while another one waits.
@@ -591,7 +607,11 @@ impl TtsPage {
 
         // The check: at the saved address, only when it is asked for.
         let checking = self.engine_check.is_pending();
-        let result = self.engine_result.clone().filter(|result| result.get("engine").is_none_or(|id| id.as_str() == Some(engine.id)));
+        // The answer of a check of this engine at the address saved now: after a change of the
+        // address, the voices of the address before are not offered.
+        let saved_url = voice.get(engine.url_field).and_then(Value::as_str).unwrap_or(engine.example).to_owned();
+        let asked_here = self.engine_checked.as_ref().is_some_and(|(id, url)| id == engine.id && *url == saved_url);
+        let result = self.engine_result.clone().filter(|result| asked_here && result.get("engine").is_none_or(|id| id.as_str() == Some(engine.id)));
         let ready = link.is_some_and(CoreLink::is_ready);
         let words = voice_ui::engine::RECHECK.to_string();
         let disabled = !ready || checking;
@@ -718,7 +738,7 @@ impl TtsPage {
         let on = monitor == "on";
         let devices = self.device_list.clone().unwrap_or_default();
         let output = of("output_device");
-        let playable: Vec<(String, String)> = monitor_devices(&devices, &output).into_iter().cloned().collect();
+        let playable: Vec<(String, String)> = monitor_devices(&devices, &output, &of("routing")).into_iter().cloned().collect();
         let saved = of("monitor_device");
         let options = device_options(&playable, &saved, voice::MONITOR_DEFAULT);
         let row = ChoiceRow { id: rows::MONITOR_DEVICE, label: voice::MONITOR_DEVICE, description: None, value: &saved, options: &options, disabled: off || !on || self.device_list.is_none(), refusal: None };
@@ -755,7 +775,7 @@ impl TtsPage {
         if conversion != "on" || policy == "mix" {
             policies.push(("mix".to_owned(), voice::DIRECT_MIX.to_string()));
         }
-        let row = ChoiceRow { id: rows::DIRECT_POLICY, label: voice::DIRECT_POLICY, description: None, value: &policy, options: &policies, disabled: off || mic_mode == "off", refusal: None };
+        let row = ChoiceRow { id: rows::DIRECT_POLICY, label: voice::DIRECT_POLICY, description: None, value: &policy, options: &policies, disabled: off, refusal: None };
         if let Some(chosen) = choice_row(ui, theme, page, row) {
             change = Some(json!({ "direct_policy": chosen }));
         }
@@ -944,8 +964,17 @@ mod tests {
     #[test]
     fn the_monitor_does_not_play_on_the_output_or_the_apps_own_devices() {
         let devices = vec![("speakers".to_owned(), "Speakers".to_owned()), ("vrct.virtual".to_owned(), "Virtual".to_owned()), ("cable".to_owned(), "Cable".to_owned())];
-        let ids: Vec<&str> = monitor_devices(&devices, "cable").iter().map(|(id, _)| id.as_str()).collect();
+        let ids: Vec<&str> = monitor_devices(&devices, "cable", "external").iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, ["speakers"]);
+        // The app's devices under their current names are left out too.
+        let managed = format!("{}tts", astarot_app_identity::audio_route::NODE_PREFIX.current());
+        let devices = vec![("speakers".to_owned(), "Speakers".to_owned()), (managed.clone(), "Route".to_owned()), ("cable".to_owned(), "Cable".to_owned())];
+        let ids: Vec<&str> = monitor_devices(&devices, "cable", "external").iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["speakers"]);
+        // On the managed route speech plays on the route: the external output saved before is
+        // a place for the monitor.
+        let ids: Vec<&str> = monitor_devices(&devices, "cable", "managed").iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(ids, ["speakers", "cable"]);
     }
 
     #[test]

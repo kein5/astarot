@@ -4272,6 +4272,14 @@ cpui:
             korean: "Korean"
             chinese_simplified: "Chinese (Simplified)"
             chinese_traditional: "Chinese (Traditional)"
+        # The languages chat reading reads, by the names the core gives them.
+        ocr_languages:
+            arabic: "Arabic"
+            hindi: "Hindi"
+            korean: "Korean"
+            russian: "Russian"
+            thai: "Thai"
+            ukrainian: "Ukrainian"
         # The Device page (native/ui/src/device_page.rs).
         device:
             mic_level: "Microphone level"
@@ -4391,7 +4399,7 @@ cpui:
             # A voice of an installed engine in the list: its speaker and its style.
             engine_voice: "{{speaker}} ({{style}})"
             # A voice name the core would refuse is not sent.
-            voice_invalid: "A voice name is one line of up to 128 characters."
+            voice_invalid: "A voice name is up to 128 characters, without line breaks, tabs or other control characters. Remove them and try again."
         display:
             title: "Display"
             font_description: "Font for the text on the screen"

@@ -4259,6 +4259,14 @@ cpui:
             korean: "韓国語"
             chinese_simplified: "中国語（簡体字）"
             chinese_traditional: "中国語（繁体字）"
+        # The languages chat reading reads, by the names the core gives them.
+        ocr_languages:
+            arabic: "アラビア語"
+            hindi: "ヒンディー語"
+            korean: "韓国語"
+            russian: "ロシア語"
+            thai: "タイ語"
+            ukrainian: "ウクライナ語"
         # デバイスのページ（native/ui/src/device_page.rs）。
         device:
             mic_level: "マイクの音量"
@@ -4378,7 +4386,7 @@ cpui:
             # A voice of an installed engine in the list: its speaker and its style.
             engine_voice: "{{speaker}}（{{style}}）"
             # A voice name the core would refuse is not sent.
-            voice_invalid: "声の名前は、改行のない128文字までです。"
+            voice_invalid: "声の名前は128文字までで、改行やタブなどの制御文字は使えません。それを取り除いて入れ直します。"
         display:
             title: "表示"
             font_description: "画面の文字に使うフォント"

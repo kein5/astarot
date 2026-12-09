@@ -840,10 +840,11 @@ impl SettingsApp {
             self.ocr.left(&self.config, link.as_deref());
             self.translation_page.left(&self.config, link.as_deref());
             self.transcription_page.left(&self.config, link.as_deref());
+            self.tts_page.left(&self.config, link.as_deref());
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
                 let until = Instant::now() + EXIT_QUEUED_SAVE_WAIT;
-                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link))
+                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link))
                     && Instant::now() < until
                 {
                     std::thread::sleep(Duration::from_millis(5));
