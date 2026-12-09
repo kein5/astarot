@@ -84,7 +84,26 @@ impl App for Host {
         self.updater_page.poll(Some(&link), config);
         let mut frame = std::mem::take(&mut self.frame);
         ui.column().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
-            frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
+            frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| {
+                // As the settings window does: every page that is not shown is told so, also
+                // when another page with content is shown.
+                let shown = page.id();
+                if shown != PageId::Hotkeys {
+                    self.hotkeys.left(config, Some(&link), self.keys.as_ref());
+                }
+                if shown != PageId::Appearance {
+                    self.appearance.left(config, Some(&link));
+                }
+                if shown != PageId::Device {
+                    self.device.left(config, Some(&link));
+                }
+                if shown != PageId::AdvancedSettings {
+                    self.advanced.left(config, Some(&link));
+                }
+                if shown != PageId::Vrchat {
+                    self.vrchat.left(config, Some(&link));
+                }
+                match shown {
                 PageId::Vrchat => {
                     self.vrchat.poll(&link, config, Instant::now());
                     if let Some(open) = self.vrchat.show(ui, &theme, page, config, Some(&link)) {
@@ -125,14 +144,7 @@ impl App for Host {
                     self.hotkeys.poll(&link);
                     self.hotkeys.show(ui, &theme, page, config, Some(&link), self.keys.as_ref());
                 }
-                _ => {
-                    // As the settings window does for a page that is no longer shown.
-                    self.hotkeys.left(config, Some(&link), self.keys.as_ref());
-                    self.appearance.left(config, Some(&link));
-                    self.device.left(config, Some(&link));
-                    self.advanced.left(config, Some(&link));
-                    self.vrchat.left(config, Some(&link));
-                    page.pending(ui);
+                _ => page.pending(ui),
                 }
             });
         });
@@ -1333,6 +1345,9 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     assert_eq!(stage.focused(), Some((Role::Button, "Stop speech: Press a key combination".to_owned())));
     press_keys(&mut stage, 's', true, true, false);
     stage.frames_until("the core saves the keys", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));
+    // The core saves the keys before it answers: the rows take the next press once it has.
+    let mute_row = "Mute or unmute ASTAROT's audio output: Not set";
+    stage.frames_until("the rows are free again", |stage| stage.find(Role::Button, mute_row).is_some_and(|row| !row.is_disabled()));
     assert!(stage.find(Role::Button, "Stop speech: Ctrl + Shift + S").is_some());
     // They were tried before they were saved, under an id of no action.
     assert!(stage.app.keys.calls().contains(&"register hotkeys_page.trial Ctrl+Shift+S".to_owned()), "{:?}", stage.app.keys.calls());
@@ -1364,6 +1379,7 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     stage.click(Role::Button, "Toggle Translation: Not set");
     press_keys(&mut stage, cpui::Key::F7, false, false, false);
     stage.frames_until("the core saves the key", |stage| saved_hotkey(stage, "toggle_translation") == serde_json::json!(["F7"]));
+    stage.frames_until("the rows are free again", |stage| stage.find(Role::Button, "Clear shortcut: Stop speech").is_some_and(|button| !button.is_disabled()));
 
     // Clear removes the keys.
     stage.click(Role::Button, "Clear shortcut: Stop speech");

@@ -1921,9 +1921,10 @@ impl App for SettingsApp {
             let waker = app.waker();
             self.platform.commands.set_waker(Arc::new(move || waker.wake()));
         }
-        // While the window is hidden in the tray, a change of a hotkey that was on its way is
+        // While the window is hidden in the tray, or closed with the app in the tray, a change
+        // of a hotkey that was on its way is
         // waited for here, and the hotkeys are bound again once it is answered.
-        if self.hidden_in_tray {
+        if self.hidden_in_tray || self.closed_to_tray {
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
         }
         if app.windows().contains(&Window::MAIN) {
