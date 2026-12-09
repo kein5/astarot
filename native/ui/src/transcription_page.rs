@@ -39,7 +39,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, endpoint};
 use crate::model_downloads::ModelDownloads;
 use crate::setting_rows::{
-    ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, key_row, said_under, slider_row, switch_row, text_field,
+    ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, key_row, key_write, said_under, slider_row, switch_row, text_field,
 };
 use crate::settings_frame::{PageUi, sections};
 
@@ -280,6 +280,10 @@ pub fn timeouts_hold(record: i64, phrase: i64) -> bool {
 /// The page over a [`CoreLink`].
 #[derive(Default)]
 pub struct TranscriptionPage {
+    /// The address of one's own Whisper server last sent, and one the core did not save alone
+    /// because a key is saved: a key typed after it goes with it.
+    custom_sent: Option<String>,
+    custom_unsaved: Option<String>,
     writes: Writes,
     texts: Texts,
     sliders: Sliders,
@@ -323,6 +327,14 @@ impl TranscriptionPage {
             return None;
         }
         self.writes.poll(link);
+        // An address the core refused alone is kept for the key typed next; a key saved with
+        // it, or an address saved, ends that.
+        if self.writes.take_ended(rows::CUSTOM_URL) {
+            self.custom_unsaved = if self.writes.refusal(rows::CUSTOM_URL).is_some() { self.custom_sent.take() } else { None };
+        }
+        if self.writes.take_ended(rows::CUSTOM_KEY) && self.writes.refusal(rows::CUSTOM_KEY).is_none() {
+            self.custom_unsaved = None;
+        }
         // The core answers a choice with the engine it kept: one that cannot be used now is not
         // chosen, and the engine from before stays.
         if self.writes.take_ended(rows::ENGINE)
@@ -351,6 +363,13 @@ impl TranscriptionPage {
         self.sliders.clear();
     }
 
+    /// Whether a change sent from the page still waits for the core's answer: the app waits
+    /// for it before it stops the core.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
+    }
+
     /// Sends what was typed into a key's field or into the address of one's own server.
     fn save_text(&mut self, id: &'static str, typed: &str, config: &Config, link: Option<&CoreLink>) {
         let Some(link) = link else { return };
@@ -360,6 +379,7 @@ impl TranscriptionPage {
                 self.texts.sent(id);
                 return;
             }
+            self.custom_sent = Some(typed.to_owned());
             if self.writes.send(link, id, &endpoint::set_data("custom_whisper_url"), Some(&json!(typed))) {
                 self.texts.sent(id);
             }
@@ -367,7 +387,14 @@ impl TranscriptionPage {
         }
         // A key: an empty field keeps the saved key, and nothing is sent.
         let Some(service) = services().into_iter().find(|service| service.key_row == id) else { return };
-        if !typed.trim().is_empty() && self.writes.send(link, id, &endpoint::set_data(service.key_name), Some(&json!(typed))) {
+        if typed.trim().is_empty() {
+            return;
+        }
+        // The key of one's own server goes with the address the core did not save alone, never
+        // to the address saved before.
+        let pair = if id == rows::CUSTOM_KEY { self.custom_unsaved.clone() } else { None };
+        let (endpoint, data) = key_write(service.key_name, pair.as_deref(), typed);
+        if self.writes.send(link, id, &endpoint, Some(&data)) {
             self.texts.sent(id);
         }
     }
@@ -411,7 +438,8 @@ impl TranscriptionPage {
                         self.show_custom_url(ui, theme, page, config, link, ready);
                     }
                     let description = service.key_description.map(|key| key.to_string());
-                    let row = KeyRow { id: service.key_row, name: service.key_name, label: service.key_label, description: description.as_deref(), has_key, page_url: service.page };
+                    let pair = if service.key_row == rows::CUSTOM_KEY { self.custom_unsaved.clone() } else { None };
+                    let row = KeyRow { id: service.key_row, name: service.key_name, label: service.key_label, description: description.as_deref(), has_key, page_url: service.page, pair_url: pair.as_deref() };
                     if key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready, row) {
                         open = service.page;
                     }
@@ -490,7 +518,8 @@ impl TranscriptionPage {
         let row = ChoiceRow {
             id: rows::ENGINE,
             label: text::select_transcription_engine::LABEL,
-            description: Some(text::select_transcription_engine::DESC),
+            // Only what this screen offers: its server and each input's model are not here.
+            description: Some(own_text::ENGINE_DESC),
             value: &saved,
             options: &options,
             disabled: !ready || pending,
@@ -530,7 +559,7 @@ impl TranscriptionPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, Some(&description), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: rows::CUSTOM_URL, name: &name, saved: &saved, width: None, digits: false, disabled: !ready, pending };
+                let spec = TextSpec { id: rows::CUSTOM_URL, name: &name, saved: &saved, width: None, disabled: !ready, pending };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(rows::CUSTOM_URL).or(refusal.as_deref()));
             });
@@ -620,7 +649,7 @@ impl TranscriptionPage {
                     focused |= button.focused();
                 }
                 ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let spec = TextSpec { id: rows::MIC_WORD_FILTER, name: &label, saved: "", width: None, digits: false, disabled: !ready, pending };
+                    let spec = TextSpec { id: rows::MIC_WORD_FILTER, name: &label, saved: "", width: None, disabled: !ready, pending };
                     let (field_focused, field_submitted) = text_field(ui, page, &mut self.texts, spec);
                     focused |= field_focused;
                     submitted = field_submitted;

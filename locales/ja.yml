@@ -4360,6 +4360,8 @@ cpui:
             # The core answered the choice with the engine from before: the new one could not be
             # used now.
             engine_not_chosen: "このエンジンはいま使えないので、前のエンジンを選んだままです。"
+            # What the engine row says on this screen: only what can be done on it.
+            engine_desc: "APIのエンジンは、下でAPIキーを登録すると選べます。「ローカル（speech.cpp）」は、下で取得したモデルを使い、お使いのPCで音声を認識します。"
             # A record timeout longer than the phrase timeout is refused, so it is not sent.
             record_after_phrase: "1回の録音の長さの上限は、発話を区切るまでの待ち時間より長くできません。先に上限を短くするか、待ち時間を長くしてください。"
         display:

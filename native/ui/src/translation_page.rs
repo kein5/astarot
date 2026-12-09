@@ -235,6 +235,10 @@ impl Server {
 /// The page over a [`CoreLink`].
 #[derive(Default)]
 pub struct TranslationPage {
+    /// The address of the OpenAI-compatible server last sent, and one the core did not save
+    /// alone because a key is saved: a key typed after it goes with it.
+    compatible_sent: Option<String>,
+    compatible_unsaved: Option<String>,
     writes: Writes,
     texts: Texts,
     downloads: ModelDownloads,
@@ -304,6 +308,14 @@ impl TranslationPage {
             return None;
         }
         self.writes.poll(link);
+        // An address the core refused alone is kept for the key typed next; a key saved with
+        // it, or an address saved, ends that.
+        if self.writes.take_ended(rows::COMPATIBLE_URL) {
+            self.compatible_unsaved = if self.writes.refusal(rows::COMPATIBLE_URL).is_some() { self.compatible_sent.take() } else { None };
+        }
+        if self.writes.take_ended(rows::COMPATIBLE_KEY) && self.writes.refusal(rows::COMPATIBLE_KEY).is_none() {
+            self.compatible_unsaved = None;
+        }
         let due = self.asked_at.is_some_and(|at| now.saturating_duration_since(at) >= READ_AGAIN);
         if !self.asked || (due && self.catalog.is_none() && !self.catalog_read.is_pending()) {
             self.asked = true;
@@ -329,12 +341,16 @@ impl TranslationPage {
         self.connected.extend(answered);
         // A check, or a new address, says anew whether the server is reached.
         for (server, rows) in [(Server::LmStudio, [rows::LMSTUDIO_CONNECTION, rows::LMSTUDIO_URL]), (Server::Ollama, [rows::OLLAMA_CONNECTION, rows::OLLAMA_URL])] {
-            let mut ended = false;
-            for row in rows {
-                ended |= self.writes.take_ended(row);
-            }
-            if ended {
-                self.read_connected(link, server);
+            let checked = self.writes.take_ended(rows[0]);
+            let moved = self.writes.take_ended(rows[1]);
+            if checked || moved {
+                // A check the core refused (the server answered with no model) is no
+                // connection, also where the server was reached: it is not read back as one.
+                if checked && !moved && self.writes.refusal(rows[0]).is_some() {
+                    self.connected.insert(server, false);
+                } else {
+                    self.read_connected(link, server);
+                }
             }
         }
         // A model added to the catalog may have been downloaded: its name is read again.
@@ -380,7 +396,10 @@ impl TranslationPage {
                 let (name, invalid) = if id == rows::LMSTUDIO_URL { ("lmstudio_url", text::lmstudio_url::errors::INVALID) } else { ("ollama_url", text::ollama_url::errors::INVALID) };
                 (name.into(), json!(typed), (!server_url_holds(typed)).then(|| invalid.to_string()))
             }
-            rows::COMPATIBLE_URL => ("openai_compatible_url".into(), json!(typed.trim()), None),
+            rows::COMPATIBLE_URL => {
+                self.compatible_sent = Some(typed.trim().to_owned());
+                ("openai_compatible_url".into(), json!(typed.trim()), None)
+            }
             rows::PAPAGO_ID => {
                 let typed = typed.trim();
                 ("papago_client_id".into(), json!(typed), (!client_id_holds(typed)).then(|| text::papago_client_id::errors::INVALID.to_string()))
@@ -391,7 +410,13 @@ impl TranslationPage {
                     return;
                 }
                 let Some(name) = key_name(key) else { return };
-                (name.to_owned(), json!(typed), None)
+                // A key of the OpenAI-compatible server goes with the address the core did not
+                // save alone, never to the address saved before.
+                let pair = if key == rows::COMPATIBLE_KEY { self.compatible_unsaved.clone() } else { None };
+                match pair {
+                    Some(url) => (format!("{name}_and_url"), json!({ "url": url, "auth_key": typed }), None),
+                    None => (name.to_owned(), json!(typed), None),
+                }
             }
         };
         if let Some(problem) = problem {
@@ -515,7 +540,7 @@ impl TranslationPage {
                     let has_key = saved_keys.has(service.engine);
                     let description = (service.row == rows::DEEPL_KEY).then(|| tr!(text::deepl_auth_key::DESC, translator = main_page::TRANSLATOR.to_string()).to_string());
                     let description = description.or_else(|| (service.row == rows::GOOGLE_KEY).then(|| text::google_cloud_auth_key::DESC.to_string()));
-                    if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page) }) {
+                    if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page), pair_url: None }) {
                         open = Some(service.page);
                     }
                     if service.row == rows::GOOGLE_KEY {
@@ -541,7 +566,8 @@ impl TranslationPage {
                 let translation = config.translation();
                 self.show_text(ui, theme, page, config, link, ready, rows::COMPATIBLE_URL, own_text::COMPATIBLE_URL, Some(text::openai_compatible_url::DESC), &translation.openai_compatible_url);
                 let has_key = config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
-                self.key_row(ui, theme, page, link, ready, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None });
+                let pair = self.compatible_unsaved.clone();
+            self.key_row(ui, theme, page, link, ready, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None, pair_url: pair.as_deref() });
                 let model = ModelChoice {
                     row: rows::COMPATIBLE_MODEL,
                     name: "selected_openai_compatible_model",
@@ -605,7 +631,7 @@ impl TranslationPage {
         let saved = config.translation().papago_client_id;
         self.show_text(ui, theme, page, config, link, ready, rows::PAPAGO_ID, text::papago_client_id::LABEL, Some(text::papago_client_id::DESC), &saved);
         let page_url = "https://www.ncloud.com/product/aiService/papagoTranslation";
-        if self.key_row(ui, theme, page, link, ready, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url) }) {
+        if self.key_row(ui, theme, page, link, ready, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None }) {
             *open = Some(page_url);
         }
     }

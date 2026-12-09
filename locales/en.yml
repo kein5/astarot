@@ -4373,6 +4373,8 @@ cpui:
             # The core answered the choice with the engine from before: the new one could not be
             # used now.
             engine_not_chosen: "This engine cannot be used now, so the engine from before is still chosen."
+            # What the engine row says on this screen: only what can be done on it.
+            engine_desc: "An API engine can be chosen after you register its API key below. \"Local (speech.cpp)\" recognizes speech on your PC with a model downloaded below."
             # A record timeout longer than the phrase timeout is refused, so it is not sent.
             record_after_phrase: "The record timeout cannot be longer than the phrase timeout. Shorten the record timeout, or lengthen the phrase timeout first."
         display:

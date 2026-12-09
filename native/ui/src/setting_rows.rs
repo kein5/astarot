@@ -605,6 +605,18 @@ pub struct KeyRow<'a> {
     pub has_key: bool,
     /// Where the user gets a key, when the service has such a page.
     pub page_url: Option<&'static str>,
+    /// An address of the service that the core did not save alone because a key is saved: a
+    /// key typed now goes with it (`/set/data/<name>_and_url`), so that it never reaches the
+    /// address saved before.
+    pub pair_url: Option<&'a str>,
+}
+
+/// Where a typed key is sent, and with what: alone, or with the address it belongs to.
+pub fn key_write(name: &str, pair_url: Option<&str>, typed: &str) -> (String, Value) {
+    match pair_url {
+        Some(url) => (endpoint::set_data(&format!("{name}_and_url")), serde_json::json!({ "url": url, "auth_key": typed })),
+        None => (endpoint::set_data(name), serde_json::json!(typed)),
+    }
 }
 
 /// Draws a row with an API key: whether one is saved, a field that hides what is typed, and the
@@ -624,7 +636,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let state = if row.has_key { key_text::KEY_SAVED } else { key_text::KEY_NONE };
             ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-            let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, digits: false, disabled: !ready, pending };
+            let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, disabled: !ready, pending };
             (focused, submitted) = text_field_with(ui, page, texts, spec, true);
             // One under the other: they keep their whole words in a narrow window.
             ui.column().gap(theme.spacing.xsmall).children(|ui| {
@@ -656,11 +668,16 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
     if let Some(typed) = texts.settle(row.id, "", focused, submitted)
         && !typed.trim().is_empty()
         && let Some(link) = link
-        && writes.send(link, row.id, &endpoint::set_data(row.name), Some(&serde_json::json!(typed)))
     {
-        texts.sent(row.id);
+        let (endpoint, data) = key_write(row.name, row.pair_url, &typed);
+        if writes.send(link, row.id, &endpoint, Some(&data)) {
+            texts.sent(row.id);
+        }
     }
     if delete && let Some(link) = link {
+        // What was typed over the saved key is given up with it: it is not sent later when the
+        // keyboard leaves the row.
+        texts.forget(row.id);
         writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
         ui.request_repaint();
     }
