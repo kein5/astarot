@@ -91,9 +91,10 @@ pub struct Hold {
     /// The owner's delivery epoch of the source (#1999, RR-02). What is heard belongs to the epoch
     /// it was heard in: once the epoch moves, it is not asked about, and the transcript of a
     /// request that began before carries the older epoch. An owner that pauses and revokes at once
-    /// sets `paused` first, so that audio marked with the new epoch, which is read before `paused`
-    /// when the capture hands the audio over and again by the listener, is marked paused too,
-    /// unless the owner lets go between the two reads. The marks say when the capture handed the
+    /// sets `paused` first, and revokes again before it clears `paused`. The epoch is read before
+    /// `paused` when the capture hands the audio over, and again by the listener, so audio marked
+    /// while the pause held is marked paused too, or carries an epoch that is no longer current
+    /// when the owner let go between the two reads. The marks say when the capture handed the
     /// audio over, not when the microphone captured it.
     pub epoch: Arc<AtomicU64>,
 }

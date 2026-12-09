@@ -188,12 +188,17 @@ impl Transcription {
                 // Decision 55 (`_applyMuteStatusLocked`): when VRChat starts holding the
                 // microphone back, what it had admitted is not delivered, even once the mute is
                 // lifted. Called on each change only, under the mute lock. The recorder is paused
-                // before the epoch moves, so a recorder that finds the new epoch also finds the
-                // pause and hears nothing in it, unless VRChat lets go between the recorder's two
-                // reads (RR-02, `Hold::epoch`).
-                area.mic_paused.store(held, Ordering::SeqCst);
+                // before the epoch moves, and when VRChat lets go the epoch moves again before the
+                // pause is lifted (RR-02, `Hold::epoch`). Audio the recorder marked while the
+                // pause held, even with the pause read after VRChat let go, then carries an epoch
+                // that is no longer current. A microphone message is refused while VRChat holds
+                // the microphone back, so the second move drops nothing admitted in the mute.
                 if held {
+                    area.mic_paused.store(true, Ordering::SeqCst);
                     area.revoke(Source::Mic);
+                } else {
+                    area.revoke(Source::Mic);
+                    area.mic_paused.store(false, Ordering::SeqCst);
                 }
             }
         });
@@ -1423,5 +1428,38 @@ mod tests {
             true
         });
         assert_eq!(revisions.load(Ordering::SeqCst), before + 3);
+    }
+
+    // RR-02 (#1999): the recorder marks each piece of audio with the delivery epoch, then the
+    // pause, when the capture hands it over. When VRChat let go between those two reads, a piece
+    // handed over while VRChat held the microphone back was marked with the mute's epoch and no
+    // pause, so the recorder heard it and its transcript reached the outputs. Nothing outside can
+    // stop the capture between its reads, so the test reads the epoch and the pause as the capture
+    // does, with VRChat letting go between them, and hands the transcript in as the recorder's
+    // transcription thread does.
+    #[test]
+    fn audio_marked_as_vrchat_lets_the_microphone_go_reaches_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let told = Arc::new(Told::default());
+        let core = core(dir.path(), Arc::clone(&told));
+        let source = Source::Mic;
+        let i = index(source);
+        core.config().write(keys::ENABLE_TRANSCRIPTION_SEND, true).unwrap();
+        let revision = core.transcription.revisions[i].load(Ordering::SeqCst);
+        let hooks = core.transcription.mic_mute_hooks();
+
+        (hooks.held_back)(true);
+        // The capture reads the epoch while VRChat holds the microphone back.
+        let heard_in = core.transcription.epochs[i].load(Ordering::SeqCst);
+        (hooks.held_back)(false);
+        // It reads the pause after VRChat let go, and finds none.
+        assert!(!core.transcription.mic_paused.load(Ordering::SeqCst));
+
+        let heard = Transcript { text: "こんにちは".into(), language: None, asr_ms: 300 };
+        core.on_recorder_event(source, revision, Event::Transcript(heard, heard_in));
+
+        let message = super::super::run_endpoint("transcription_mic");
+        let told = told.0.lock().unwrap();
+        assert!(!told.iter().any(|endpoint| endpoint == message), "audio from the mute reached the UI: {told:?}");
     }
 }
