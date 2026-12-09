@@ -4256,6 +4256,12 @@ cpui:
         about:
             copy_link: "Copy the address"
             copied: "Copied."
+        # The languages the core checks the caption fonts for, by the names it gives them.
+        caption_languages:
+            japanese: "Japanese"
+            korean: "Korean"
+            chinese_simplified: "Chinese (Simplified)"
+            chinese_traditional: "Chinese (Traditional)"
         # The Device page (native/ui/src/device_page.rs).
         device:
             mic_level: "Microphone level"
