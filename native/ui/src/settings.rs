@@ -47,6 +47,7 @@ use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::quick_settings::QuickSettings;
 use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
+use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
 use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
@@ -272,6 +273,10 @@ pub struct SettingsApp {
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
+    /// The rows of the Appearance page the core keeps, and the font of the headset's captions.
+    appearance: AppearancePage,
+    /// The saved theme the screen is drawn with: another one saved is taken at the next frame.
+    applied_theme: Value,
     /// The control panel's language settings.
     languages: LanguageSettings,
     io_flow: IoFlow,
@@ -515,6 +520,8 @@ impl SettingsApp {
             advanced: AdvancedPage::new(),
             device: DevicePage::new(),
             page_to_open: None,
+            appearance: AppearancePage::new(),
+            applied_theme: Value::Null,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
             startup_failure_shown: false,
@@ -1628,6 +1635,17 @@ impl App for SettingsApp {
         if self.frame.take_config_written() {
             self.refresh_config_rows();
         }
+        // A theme the core saved since the last frame is the one to draw with.
+        let saved_theme = self.config.read(keys::THEME);
+        if saved_theme != self.applied_theme {
+            let first = self.applied_theme.is_null();
+            self.applied_theme = saved_theme;
+            if !first {
+                self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
+                ui.set_theme(self.theme.to_cpui_theme());
+                ui.request_repaint();
+            }
+        }
 
         if let Some(prev_unified) = self.prev_unified_scroll
             && prev_unified == use_unified_scroll
@@ -2722,6 +2740,17 @@ impl SettingsApp {
             ui.request_repaint();
         }
 
+        // The Appearance page starts with the language of the screen and the theme.
+        if page.id() == PageId::Appearance {
+            let link = self.core_link.clone();
+            if let Some(link) = &link {
+                self.appearance.poll(link, false);
+            }
+            restart_clicked |= self.appearance.show_look(ui, theme, page, &self.config, link.as_deref());
+        } else if page.id() != PageId::Vr {
+            self.appearance.left(&self.config, self.core_link.as_deref());
+        }
+
         // Group 2: Display, font strategy & behavior, on the appearance page
         if page.id() == PageId::Appearance {
         page.section(ui, sections::DISPLAY, |ui, page| {
@@ -2836,6 +2865,12 @@ impl SettingsApp {
             ui.request_repaint();
         }
 
+        // How the message box sends and the reading aids, behind the page's "More settings".
+        if page.id() == PageId::Appearance {
+            let link = self.core_link.clone();
+            self.appearance.show_more(ui, theme, page, &self.config, link.as_deref());
+        }
+
         // The Device page: what the app listens to, and the route of its own voice. It reads
         // the lists of devices; a device is opened only by the page's volume check, on a press.
         if page.id() == PageId::Device {
@@ -2893,7 +2928,14 @@ impl SettingsApp {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
             self.captions.show(ui, theme, page, &self.config, link.as_deref(), now);
+            // The font of the headset's captions, among the fonts the app offers.
+            if let Some(link) = &link {
+                self.appearance.poll(link, true);
+            }
+            let families = self.font_options.clone();
+            self.appearance.show_caption_font(ui, theme, page, &self.config, link.as_deref(), &families);
         } else {
+            self.appearance.left_captions();
             // Shown anew, the page reads again what SteamVR holds.
             self.captions.left();
         }

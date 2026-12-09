@@ -821,7 +821,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     assert_eq!(named(&translation, Role::TextInput), ["設定を検索", "追加の指示"]);
     open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
     let nodes = ctx.accessibility().nodes;
-    assert_eq!(named(&nodes, Role::ComboBox), ["使用フォント"]);
+    assert_eq!(named(&nodes, Role::ComboBox), ["UIの言語", "テーマ", "使用フォント"]);
 
     let (_, slider) = nodes.iter().find(|(_, n)| n.role() == Role::Slider).expect("the UI size slider");
     assert_eq!(slider.label(), Some("UIサイズ"));

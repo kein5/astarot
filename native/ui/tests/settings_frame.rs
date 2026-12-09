@@ -47,7 +47,7 @@ fn absent_sections() -> Vec<&'static str> {
     let mut absent = vec![sections::VOICE_ROUTE, sections::VIRTUAL_MIC];
     for entry in astarot_ui::settings_frame::SETTINGS {
         // The advanced page's own rows came later too: their sections are all named dvanced_….
-        let later = !KNOWN_PAGES.contains(&entry.page) || entry.section.starts_with("advanced_");
+        let later = !KNOWN_PAGES.contains(&entry.page) || entry.section.starts_with("advanced_") || entry.section.starts_with("appearance_");
         if later && !absent.contains(&entry.section) {
             absent.push(entry.section);
         }
@@ -1365,7 +1365,11 @@ fn a_search_result_puts_the_keyboard_on_the_settings_own_control() {
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut landed = 0;
-        for entry in SETTINGS.iter().filter(|entry| matches!(entry.page, PageId::Translation | PageId::Appearance)) {
+        // The rows the core keeps (the language, the theme and the like) take no keyboard
+        // without a core: this window has none, so they are left out here. Their own tests
+        // reach them over a running core.
+        let kept_by_core = |entry: &&astarot_ui::settings_frame::SettingEntry| entry.section.starts_with("appearance_");
+        for entry in SETTINGS.iter().filter(|entry| matches!(entry.page, PageId::Translation | PageId::Appearance)).filter(|entry| !kept_by_core(entry)) {
             assert!(app.settings_frame_mut().open_setting(entry.id), "{language}: {}", entry.id);
             for _ in 0..4 {
                 let _ = ctx.frame(&mut target, &mut app);
@@ -1423,7 +1427,8 @@ fn tab_goes_through_every_control_of_a_page_that_scrolls() {
     // Every row of the page, in its order: none is passed over for being out of view.
     let rows: Vec<String> = astarot_ui::settings_frame::SETTINGS
         .iter()
-        .filter(|entry| entry.page == PageId::Appearance)
+        // The rows the core keeps take no keyboard without a core, which this window has not.
+        .filter(|entry| entry.page == PageId::Appearance && entry.section == sections::DISPLAY)
         .map(|entry| entry.label.to_string())
         .collect();
     let mut at = 0;

@@ -4242,6 +4242,9 @@ cpui:
             mic_level: "マイクの音量"
             speaker_level: "スピーカーの音量"
             check_not_started: "音量チェックを開始できませんでした。"
+        # デザインのページのうち、中核が持つ行（native/ui/src/appearance_page.rs）。
+        appearance:
+            color_invalid: "色は # と16進数6桁で入力してください（例: #a47af5）。"
         # 設定の下の、状態の行。
         status:
             loaded_motion_reduced: "設定を読み込みました | フォント: {{font}} | 視差効果を減らす: 有効"

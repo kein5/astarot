@@ -1,0 +1,385 @@
+//! The rows of the Appearance page the core keeps: the language of the screen, the theme, how
+//! the message box sends, and the reading aids. Also the font of the headset's captions, which
+//! is drawn on the "Captions and VR" page.
+//!
+//! The rules are the shipping app's (`Appearance.tsx`, `ThemePicker.tsx`, `themes.ts`,
+//! `OverlayFontFamily.tsx`):
+//!
+//! - The language is one of the two the app is written in. This app takes its language when it
+//!   starts, so a change is offered with a restart.
+//! - The theme is one of the presets or the user's own two colors. Choosing a preset keeps the
+//!   user's colors for later. A color is sent only as `#` and six hex digits, in lower case; a
+//!   preset this version does not know shows as the default one.
+//! - The font of the captions is "Automatic" or a family by its name. The core refuses a
+//!   family it cannot find while the headset's captions run, and says which languages no
+//!   installed font can show.
+//!
+//! Showing the rows writes nothing. The languages no font can show are read when the captions'
+//! page is shown.
+
+use astarot_core::config::{Config, keys};
+use astarot_i18n::keys::companion::LIST_SEPARATOR;
+use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
+use astarot_i18n::keys::config_page::vr::overlay_font_family as font_text;
+use astarot_i18n::keys::config_page::{appearance as text, others};
+use astarot_i18n::keys::cpui::settings::appearance as own_text;
+use astarot_i18n::{Key, tr};
+use cpui::Ui;
+use segal_cpui::themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS};
+use segal_cpui::{ReadoutTone, SegalTheme, restart_offer, setting_group, status_readout};
+use serde_json::{Value, json};
+
+use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::setting_rows::{ChoiceRow, SwitchRow, TextRow, Texts, Writes, choice_row, switch_row, text_row};
+use crate::settings_frame::{PageUi, sections};
+
+/// The rows, by their ids among the settings the search finds.
+pub mod rows {
+    pub const LANGUAGE: &str = "appearance.ui_language";
+    pub const THEME: &str = "appearance.theme";
+    pub const THEME_BASE: &str = "appearance.theme_base";
+    pub const THEME_ACCENT: &str = "appearance.theme_accent";
+    pub const SEND_BUTTON: &str = "appearance.send_message_button_type";
+    pub const HIRAGANA: &str = "appearance.convert_message_to_hiragana";
+    pub const ROMAJI: &str = "appearance.convert_message_to_romaji";
+    pub const CAPTION_FONT: &str = "vr.overlay_font_family";
+}
+
+/// The languages the app is written in, with their own names.
+// i18n-exempt: each language's name in that language
+pub const LANGUAGES: [(&str, &str); 2] = [("en", "English"), ("ja", "日本語")];
+/// How the message box sends, in the order the choices are shown.
+const SEND_BUTTON_TYPES: [&str; 3] = ["hide", "show", "show_and_disable_enter_key"];
+/// The width of a color's field.
+const COLOR_WIDTH: f32 = 112.0;
+
+/// The color a typed text names: `#` and six hex digits, in lower case.
+pub fn color_of(typed: &str) -> Option<String> {
+    let typed = typed.trim();
+    let digits = typed.strip_prefix('#')?;
+    (digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit())).then(|| typed.to_ascii_lowercase())
+}
+
+/// The preset a saved theme names, as one of the choices: one this version does not know shows
+/// as the default.
+pub fn preset_choice(saved: &str) -> &str {
+    if saved == CUSTOM_PRESET || PRESETS.iter().any(|preset| preset.id == saved) { saved } else { DEFAULT_PRESET }
+}
+
+/// The theme to save for a choice of `preset`: the user's own two colors go with it, whichever
+/// preset is in use.
+pub fn theme_with_preset(saved: &Value, preset: &str) -> Value {
+    json!({ "preset": preset, "custom": saved.get("custom").cloned().unwrap_or(Value::Null) })
+}
+
+/// The theme to save for one of the user's own colors: the custom theme with that color.
+pub fn theme_with_color(saved: &Value, part: &str, color: &str) -> Value {
+    let mut custom = saved.get("custom").cloned().unwrap_or_else(|| json!({}));
+    custom[part] = json!(color);
+    json!({ "preset": CUSTOM_PRESET, "custom": custom })
+}
+
+/// The fonts the captions can be given, as (saved name, shown name): "Automatic" first, then
+/// the saved family when it is none of `families`, then the families.
+pub fn caption_font_options(saved: &str, families: &[(String, String)]) -> Vec<(String, String)> {
+    let mut options = vec![(String::new(), font_text::AUTO.to_string())];
+    let families: Vec<&(String, String)> = families.iter().filter(|(name, _)| !name.is_empty()).collect();
+    if !saved.is_empty() && !families.iter().any(|(name, _)| name == saved) {
+        options.push((saved.to_owned(), saved.to_owned()));
+    }
+    options.extend(families.into_iter().cloned());
+    options
+}
+
+/// The rows over a [`CoreLink`].
+#[derive(Default)]
+pub struct AppearancePage {
+    writes: Writes,
+    texts: Texts,
+    /// The languages no installed font can show in the captions, as the core names them.
+    missing: Vec<String>,
+    missing_read: RequestSlot,
+    /// Whether the captions' page asked for them since it was shown.
+    asked: bool,
+    was_ready: bool,
+}
+
+impl AppearancePage {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The changes of the rows on their way, for a test that refuses one.
+    #[doc(hidden)]
+    pub fn writes_mut(&mut self) -> &mut Writes {
+        &mut self.writes
+    }
+
+    /// Takes the languages no font can show as given, for a screen drawn without a core.
+    #[doc(hidden)]
+    pub fn set_missing_for_test(&mut self, languages: &[&str]) {
+        self.missing = languages.iter().map(|language| (*language).to_owned()).collect();
+    }
+
+    /// Once a frame while one of its pages is shown: takes the answers. On the captions' page
+    /// (`captions`) it also reads once which languages no font can show, and again after the
+    /// font was changed.
+    pub fn poll(&mut self, link: &CoreLink, captions: bool) {
+        let ready = link.is_ready();
+        if ready != self.was_ready {
+            *self = Self { was_ready: ready, ..Self::default() };
+        }
+        if !ready {
+            return;
+        }
+        self.writes.poll(link);
+        let changed = self.writes.take_ended(rows::CAPTION_FONT);
+        if captions && (!self.asked || changed) && !self.missing_read.is_pending() {
+            self.asked = true;
+            self.missing_read.send(link, &endpoint::get_data("overlay_font_missing_languages"), None);
+        }
+        if let Some(Ok(answer)) = self.missing_read.poll(link).map(|reply| reply.outcome) {
+            self.missing = answer.as_array().map_or_else(Vec::new, |languages| languages.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+        }
+    }
+
+    /// The captions' page is no longer shown: shown anew, it reads again.
+    pub fn left_captions(&mut self) {
+        self.asked = false;
+    }
+
+    /// The Appearance page is no longer shown: a color that was typed and not saved yet is
+    /// saved now, as when the keyboard leaves its field.
+    pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
+        for (id, typed) in self.texts.take_left() {
+            self.save_color(id, &typed, config, link);
+        }
+    }
+
+    /// Checks a color that was typed, and sends the theme with it or says why it is not sent.
+    fn save_color(&mut self, id: &'static str, typed: &str, config: &Config, link: Option<&CoreLink>) {
+        let part = if id == rows::THEME_BASE { "base" } else { "accent" };
+        let Some(color) = color_of(typed) else {
+            self.texts.set_problem(id, Some(own_text::COLOR_INVALID.to_string()));
+            return;
+        };
+        let theme = theme_with_color(&config.read(keys::THEME), part, &color);
+        if let Some(link) = link
+            && self.writes.send(link, id, &endpoint::set_data("theme"), Some(&theme))
+        {
+            self.texts.sent(id);
+        }
+    }
+
+    /// Draws the language and the theme. Answers whether "Restart now" was pressed.
+    pub fn show_look(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) -> bool {
+        let ready = link.is_some_and(CoreLink::is_ready);
+        let mut restart = false;
+        page.section(ui, sections::APPEARANCE_LOOK, |ui, page| {
+            setting_group(ui, theme, &tr!(text::SECTION_LABEL_DISPLAY).to_string(), |ui| {
+                // The language of the screen.
+                let saved: String = config.read(keys::UI_LANGUAGE);
+                let options: Vec<(String, String)> = LANGUAGES.iter().map(|(id, name)| ((*id).to_owned(), (*name).to_owned())).collect();
+                let refusal = self.writes.refusal(rows::LANGUAGE).map(str::to_owned);
+                let chosen = choice_row(
+                    ui,
+                    theme,
+                    page,
+                    ChoiceRow {
+                        id: rows::LANGUAGE,
+                        label: text::ui_language::LABEL,
+                        description: None,
+                        value: &saved,
+                        options: &options,
+                        disabled: !ready || self.writes.is_pending(rows::LANGUAGE),
+                        refusal: refusal.as_deref(),
+                    },
+                );
+                if let (Some(language), Some(link)) = (chosen, link) {
+                    self.writes.send(link, rows::LANGUAGE, &endpoint::set_data("ui_language"), Some(&json!(language)));
+                    ui.request_repaint();
+                }
+                // The screen keeps the language it started in: the saved one shows after a restart.
+                if saved != astarot_i18n::language() {
+                    let response = restart_offer(ui, theme, &tr!(restart_text::BADGE).to_string(), &tr!(restart_text::RESTART_NOW).to_string());
+                    page.tab_stop(&response);
+                    restart = response.clicked();
+                }
+
+                // The theme: a preset, or the user's own two colors.
+                let saved = config.read(keys::THEME);
+                let preset = preset_choice(saved.get("preset").and_then(Value::as_str).unwrap_or_default()).to_owned();
+                let mut options: Vec<(String, String)> = PRESETS
+                    .iter()
+                    .map(|preset| {
+                        let name = Key::find(&format!("config_page.appearance.theme.presets.{}", preset.id)).map_or_else(|| preset.id.to_owned(), |key| key.to_string());
+                        (preset.id.to_owned(), name)
+                    })
+                    .collect();
+                options.push((CUSTOM_PRESET.to_owned(), text::theme::CUSTOM.to_string()));
+                let colors_pending = self.writes.is_pending(rows::THEME_BASE) || self.writes.is_pending(rows::THEME_ACCENT);
+                let refusal = self.writes.refusal(rows::THEME).map(str::to_owned);
+                let chosen = choice_row(
+                    ui,
+                    theme,
+                    page,
+                    ChoiceRow {
+                        id: rows::THEME,
+                        label: text::theme::LABEL,
+                        description: Some(text::theme::DESC),
+                        value: &preset,
+                        options: &options,
+                        disabled: !ready || self.writes.is_pending(rows::THEME) || colors_pending,
+                        refusal: refusal.as_deref(),
+                    },
+                );
+                if let (Some(preset), Some(link)) = (chosen, link) {
+                    self.writes.send(link, rows::THEME, &endpoint::set_data("theme"), Some(&theme_with_preset(&saved, &preset)));
+                    ui.request_repaint();
+                }
+                if preset != CUSTOM_PRESET {
+                    return;
+                }
+                let pending = colors_pending || self.writes.is_pending(rows::THEME);
+                for (id, part, label, description) in
+                    [(rows::THEME_BASE, "base", text::theme::base::LABEL, text::theme::base::DESC), (rows::THEME_ACCENT, "accent", text::theme::accent::LABEL, text::theme::accent::DESC)]
+                {
+                    let color = saved.get("custom").and_then(|custom| custom.get(part)).and_then(Value::as_str).unwrap_or_default().to_owned();
+                    let refusal = self.writes.refusal(id).map(str::to_owned);
+                    let typed = text_row(
+                        ui,
+                        theme,
+                        page,
+                        &mut self.texts,
+                        TextRow { id, label, description: Some(description), saved: &color, width: COLOR_WIDTH, digits: false, disabled: !ready, pending, refusal: refusal.as_deref() },
+                    );
+                    if let Some(typed) = typed {
+                        self.save_color(id, &typed, config, link);
+                        ui.request_repaint();
+                    }
+                }
+            });
+        });
+        restart
+    }
+
+    /// Draws what the page keeps behind "More settings": how the message box sends, and the
+    /// reading aids.
+    pub fn show_more(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) {
+        let ready = link.is_some_and(CoreLink::is_ready);
+        page.advanced(ui, |ui, page| {
+            page.section(ui, sections::APPEARANCE_MORE, |ui, page| {
+                setting_group(ui, theme, &tr!(text::SECTION_LABEL_SEND_BUTTONS).to_string(), |ui| {
+                    let saved: String = config.read(keys::SEND_MESSAGE_BUTTON_TYPE);
+                    let options: Vec<(String, String)> = SEND_BUTTON_TYPES
+                        .iter()
+                        .map(|kind| {
+                            let name = Key::find(&format!("config_page.appearance.send_message_button_type.{kind}")).map_or_else(|| (*kind).to_owned(), |key| key.to_string());
+                            ((*kind).to_owned(), name)
+                        })
+                        .collect();
+                    let refusal = self.writes.refusal(rows::SEND_BUTTON).map(str::to_owned);
+                    let chosen = choice_row(
+                        ui,
+                        theme,
+                        page,
+                        ChoiceRow {
+                            id: rows::SEND_BUTTON,
+                            label: text::send_message_button_type::LABEL,
+                            description: None,
+                            value: &saved,
+                            options: &options,
+                            disabled: !ready || self.writes.is_pending(rows::SEND_BUTTON),
+                            refusal: refusal.as_deref(),
+                        },
+                    );
+                    if let (Some(kind), Some(link)) = (chosen, link) {
+                        self.writes.send(link, rows::SEND_BUTTON, &endpoint::set_data("send_message_button_type"), Some(&json!(kind)));
+                        ui.request_repaint();
+                    }
+                });
+                setting_group(ui, theme, &tr!(others::SECTION_LABEL_READING_AIDS).to_string(), |ui| {
+                    let rows = [
+                        (rows::HIRAGANA, others::convert_message_to_hiragana::LABEL, config.read(keys::CONVERT_MESSAGE_TO_HIRAGANA), "convert_message_to_hiragana"),
+                        (rows::ROMAJI, others::convert_message_to_romaji::LABEL, config.read(keys::CONVERT_MESSAGE_TO_ROMAJI), "convert_message_to_romaji"),
+                    ];
+                    for (id, label, on, name) in rows {
+                        let description = Some(others::common_convert_message_hiragana_romaji::DESC_1);
+                        switch_row(ui, theme, page, &mut self.writes, link, SwitchRow { id, label, description, on, name, blocked: None });
+                    }
+                });
+            });
+        });
+    }
+
+    /// Draws the font of the headset's captions, on the captions' page. `families` are the
+    /// fonts the app offers, as (saved name, shown name).
+    pub fn show_caption_font(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, families: &[(String, String)]) {
+        let ready = link.is_some_and(CoreLink::is_ready);
+        page.section(ui, sections::VR_FONT, |ui, page| {
+            setting_group(ui, theme, &tr!(font_text::LABEL).to_string(), |ui| {
+                let saved: String = config.read(keys::OVERLAY_FONT_FAMILY);
+                let options = caption_font_options(&saved, families);
+                let refusal = self.writes.refusal(rows::CAPTION_FONT).map(str::to_owned);
+                let chosen = choice_row(
+                    ui,
+                    theme,
+                    page,
+                    ChoiceRow {
+                        id: rows::CAPTION_FONT,
+                        label: font_text::LABEL,
+                        description: Some(font_text::DESC),
+                        value: &saved,
+                        options: &options,
+                        disabled: !ready || self.writes.is_pending(rows::CAPTION_FONT),
+                        refusal: refusal.as_deref(),
+                    },
+                );
+                if let (Some(family), Some(link)) = (chosen, link) {
+                    self.writes.send(link, rows::CAPTION_FONT, &endpoint::set_data("overlay_font_family"), Some(&json!(family)));
+                    ui.request_repaint();
+                }
+                if !self.missing.is_empty() {
+                    let languages = self.missing.join(&LIST_SEPARATOR.to_string());
+                    status_readout(ui, theme, ReadoutTone::Warning, &tr!(font_text::MISSING, languages = languages).to_string());
+                }
+            });
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_color_is_a_hash_and_six_hex_digits_saved_in_lower_case() {
+        assert_eq!(color_of("#A47AF5"), Some("#a47af5".to_owned()));
+        assert_eq!(color_of(" #261633 "), Some("#261633".to_owned()));
+        for typed in ["", "#fff", "261633", "#26163g", "#2616333", "red"] {
+            assert_eq!(color_of(typed), None, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_preset_keeps_the_users_colors_and_a_color_makes_the_theme_custom() {
+        let saved = json!({ "preset": "dark_plum", "custom": { "base": "#111111", "accent": "#222222" } });
+        assert_eq!(theme_with_preset(&saved, "lagoon"), json!({ "preset": "lagoon", "custom": { "base": "#111111", "accent": "#222222" } }));
+        assert_eq!(theme_with_color(&saved, "accent", "#333333"), json!({ "preset": "custom", "custom": { "base": "#111111", "accent": "#333333" } }));
+        // A preset this version does not know shows as the default one; the user's own stays.
+        assert_eq!(preset_choice("neon"), DEFAULT_PRESET);
+        assert_eq!(preset_choice("rose"), "rose");
+        assert_eq!(preset_choice(CUSTOM_PRESET), CUSTOM_PRESET);
+    }
+
+    #[test]
+    fn the_caption_fonts_start_with_automatic_and_keep_a_saved_family_that_is_not_listed() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let families = [(String::new(), "Packaged".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
+        let names = |saved: &str| caption_font_options(saved, &families).into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        assert_eq!(names(""), ["", "Meiryo"]);
+        assert_eq!(names("Meiryo"), ["", "Meiryo"]);
+        assert_eq!(names("Noto Sans CJK JP"), ["", "Noto Sans CJK JP", "Meiryo"]);
+        assert_eq!(caption_font_options("", &families)[0].1, "Automatic (the system's usual fonts)");
+    }
+}

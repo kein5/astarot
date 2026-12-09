@@ -4255,6 +4255,9 @@ cpui:
             mic_level: "Microphone level"
             speaker_level: "Speaker level"
             check_not_started: "Could not start the volume check."
+        # The Appearance page's rows the core keeps (native/ui/src/appearance_page.rs).
+        appearance:
+            color_invalid: "Enter a color as # and six hex digits, such as #a47af5."
         # The status line under the settings.
         status:
             loaded_motion_reduced: "Settings loaded | Font: {{font}} | Reduce motion: on"
