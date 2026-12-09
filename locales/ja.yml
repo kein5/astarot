@@ -4399,6 +4399,12 @@ cpui:
         frame:
             # 設定がまだこの画面にないページに出す。
             page_pending: "このページの設定は、まだ用意できていません。"
+    # この画面の初回の準備（native/ui/src/first_run.rs）。ここでは何も取得しない。同意は各機能のページで求める。
+    first_run:
+        prepare_heading: "準備するもの"
+        prepare_lead: "モデルは、各機能のページでライセンスとサイズを確かめてから取得します。そのページでボタンを押すまで、何も始まりません。"
+        language_later: "画面は、ASTAROT を再起動すると、この言語に変わります。"
+        done_hint: "音声認識の準備ができていない間は、音声認識のページから初回の準備をもう一度開けます。"
     # リアルタイム音声経路の状態と失敗（native/ui/src/realtime.rs）。
     realtime:
         phase_initializing: "初期化中"
