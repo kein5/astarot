@@ -126,9 +126,13 @@ impl QuickChat {
         let composing = !ui.input().preedit.is_empty();
         let escape = ui.input().keys.contains(&Key::Escape) && !composing;
         let enter = ui.input().keys.contains(&Key::Enter) && !ui.input().shift && !composing;
-        // Enter in the field starts a new line. Where Enter sends, the field takes no edit in the
-        // frame of the press, so that it keeps its text and its caret as they were.
-        let enter_sends_now = enter && cx.enter_sends && self.field_focused;
+        // Enter in the field starts a new line. Where Enter sends and nothing else was typed in the
+        // frame, the field takes no edit in it, so that it keeps its text and its caret as they
+        // were. Otherwise the field takes what was typed, and the line break the Enter put in is
+        // taken out again below.
+        let enter_sends = enter && cx.enter_sends;
+        let held = enter_sends && self.field_focused && ui.input().text.is_empty();
+        let before = draft.clone();
         ui.scroll().fill().p(theme.spacing.small).gap(theme.spacing.small).bg(theme.palette.canvas).children(|ui| {
             // In a scope of its own: the field keeps its identity, and with it the keyboard,
             // when the notice comes or goes above it.
@@ -148,7 +152,7 @@ impl QuickChat {
                 .aria_label(text::MESSAGE.to_string());
             // While a message waits for its answer, what is typed is that message: it cannot
             // be edited until the core has taken it or not.
-            if cx.sending() || enter_sends_now {
+            if cx.sending() || held {
                 field = field.read_only();
             }
             let field = field.response();
@@ -156,7 +160,12 @@ impl QuickChat {
                 ui.focus(&field);
             }
             self.field_focused = field.focused();
-            let mut send = enter_sends_now;
+            // The field had the keyboard only from this frame (Tab moved it there), or text came
+            // with the Enter: the line break is taken out, and what was typed stays.
+            if enter_sends && !held && field.focused() {
+                drop_typed_line_breaks(&before, draft);
+            }
+            let mut send = held || (enter_sends && field.focused());
             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                 let (tone, line) = match cx.state {
                     QuickChatState::Idle => (None, if cx.enter_sends { text::HINT.to_string() } else { text::HINT_ENTER_NEWLINE.to_string() }),
@@ -196,5 +205,53 @@ impl QuickChat {
         let (width, height) = ui.window_size();
         ui.set_window_size(width, (height + delta).max(MIN_SIZE.1));
         self.grown = wanted;
+    }
+}
+
+/// Takes out of `after` the line breaks that came into it since `before`: the text typed in the
+/// same frame stays, where it was typed.
+pub fn drop_typed_line_breaks(before: &str, after: &mut String) {
+    let prefix = before.chars().zip(after.chars()).take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf8()).sum::<usize>();
+    let room = before.len().min(after.len()) - prefix;
+    let suffix = before[prefix..]
+        .chars()
+        .rev()
+        .zip(after[prefix..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .scan(0usize, |taken, len| {
+            *taken += len;
+            (*taken <= room).then_some(len)
+        })
+        .sum::<usize>();
+    let typed: String = after[prefix..after.len() - suffix].chars().filter(|c| *c != '\n').collect();
+    after.replace_range(prefix..after.len() - suffix, &typed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dropped(before: &str, after: &str) -> String {
+        let mut after = after.to_owned();
+        drop_typed_line_breaks(before, &mut after);
+        after
+    }
+
+    #[test]
+    fn only_the_line_breaks_typed_in_the_frame_are_taken_out() {
+        assert_eq!(dropped("こんにちは", "こんにちは\n"), "こんにちは");
+        assert_eq!(dropped("", "\n"), "");
+        // In the middle, where the caret was.
+        assert_eq!(dropped("ab", "a\nb"), "ab");
+        // Typed with the Enter in the same frame: the text stays.
+        assert_eq!(dropped("ab", "axy\nb"), "axyb");
+        // A line break typed before, with Shift+Enter, stays.
+        assert_eq!(dropped("一行目\n二行目", "一行目\n二行目\n"), "一行目\n二行目");
+        // A repeated character at the joint is not counted twice.
+        assert_eq!(dropped("aa", "a\na"), "aa");
+        assert_eq!(dropped("aaa", "aa\na"), "aaa");
+        // Nothing typed: nothing changes.
+        assert_eq!(dropped("😀x", "😀x"), "😀x");
     }
 }
