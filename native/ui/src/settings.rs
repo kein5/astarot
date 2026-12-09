@@ -2966,8 +2966,9 @@ impl SettingsApp {
         }
 
         // The Chat reading (OCR) page: what chat reading does and what keeps it from running,
-        // read only while the page is shown. A model is downloaded only from its review.
-        if page.id() == PageId::Ocr {
+        // read only while the page is seen. A model is downloaded only from its review. A
+        // window hidden in the tray may still draw: its page is not seen, and is not read.
+        if page.id() == PageId::Ocr && !self.hidden_in_tray {
             let link = self.core_link.clone();
             let now = Instant::now();
             if let Some(link) = &link
