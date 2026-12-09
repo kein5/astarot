@@ -454,6 +454,93 @@ fn what_the_check_at_start_found_reaches_the_updater_page_and_is_said_once() {
     assert!(link.shutdown(TIMEOUT));
 }
 
+/// The app's updater as the core asks it: version 9.9.9 is out, and the line names `on` as the
+/// channel that was asked.
+struct NewerIsOutOn(&'static str);
+
+impl astarot_core::controller::updates::SoftwareUpdates for NewerIsOutOn {
+    fn check(&self, _channel: &str) -> serde_json::Value {
+        serde_json::json!({ "is_update_available": true, "new_version": "9.9.9", "channel": self.0 })
+    }
+    fn releases(&self, _channel: &str) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+    fn install(&self, _target_version: Option<&str>, _channel: &str) -> astarot_core::controller::updates::UpdateOutcome {
+        astarot_core::controller::updates::UpdateOutcome::DownloadFailed
+    }
+}
+
+/// A copy that is updated by hand, whose own check ends as given.
+struct Answers(UpdateCheckResult);
+
+impl UpdateService for Answers {
+    fn current_version(&self) -> &str {
+        "0.8.0"
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, _: UpdateChannel) -> UpdateCheckResult {
+        self.0.clone()
+    }
+    fn mode(&self) -> UpdateMode {
+        UpdateMode::Manual
+    }
+}
+
+#[test]
+fn what_the_check_at_start_found_is_taken_for_its_channel_and_not_over_the_pages_own_answer() {
+    use astarot_ui::updater_page::UPDATE_INFO_LINE;
+
+    let start = |on: &'static str| {
+        let run = Run::start_with(move |settings, services| {
+            settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
+            services.software_updates = Arc::new(NewerIsOutOn(on));
+        });
+        run.ready();
+        eventually("the core says what its check found", || run.link.latest_push(UPDATE_INFO_LINE).is_some());
+        run
+    };
+    let until_free = |page: &mut UpdaterPage, link: &CoreLink, config: &Config| {
+        eventually("the page's own check ends", || {
+            page.poll(Some(link), config);
+            !page.is_busy()
+        });
+    };
+
+    // The line is of the beta channel, and the settings name the stable one: no offer.
+    let run = start("beta");
+    let config = run.link.backend().core().config();
+    assert_eq!(config.read(keys::SELECTED_RELEASE_CHANNEL), "stable");
+    let mut page = UpdaterPage::new();
+    page.poll(Some(&run.link), config);
+    assert_eq!(*page.status(), UpdateStatus::Idle);
+    assert!(page.offered().is_none());
+    assert!(run.link.shutdown(TIMEOUT));
+
+    let run = start("stable");
+    let config = run.link.backend().core().config();
+    // The page's own check runs when the line is there, and fails: the line is kept for after
+    // it, and its offer is shown.
+    let mut page = UpdaterPage::new();
+    let fails: Arc<dyn UpdateService> = Arc::new(Answers(UpdateCheckResult::Unavailable { reason: "update_check_network".into() }));
+    assert!(page.check(&fails, UpdateChannel::Stable, true));
+    until_free(&mut page, &run.link, config);
+    page.poll(Some(&run.link), config);
+    assert_eq!(*page.status(), UpdateStatus::Available);
+    assert_eq!(page.offered().expect("the offer of the check at start").version, "9.9.9");
+
+    // The page's own check found that nothing is newer: the older line is not taken after it.
+    let mut page = UpdaterPage::new();
+    let up_to_date: Arc<dyn UpdateService> = Arc::new(Answers(UpdateCheckResult::UpToDate));
+    assert!(page.check(&up_to_date, UpdateChannel::Stable, true));
+    until_free(&mut page, &run.link, config);
+    page.poll(Some(&run.link), config);
+    assert_eq!(*page.status(), UpdateStatus::UpToDate);
+    assert!(page.offered().is_none());
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
 #[test]
 fn with_the_check_at_start_off_nothing_is_asked_and_nothing_is_offered() {
     let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
