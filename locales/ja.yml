@@ -4340,6 +4340,16 @@ cpui:
             engine_not_chosen: "このエンジンはいま使えないので、前のエンジンを選んだままです。"
             # A record timeout longer than the phrase timeout is refused, so it is not sent.
             record_after_phrase: "1回の録音の長さの上限は、発話を区切るまでの待ち時間より長くできません。先に上限を短くするか、待ち時間を長くしてください。"
+        tts:
+            # The state of a bundled speech.cpp server, after the server's name.
+            server_state: "{{server}}：{{state}}"
+            # An installed engine is checked only when the user asks: opening the page reaches no
+            # engine.
+            check_on_request: "「再確認」を押すと、エンジンにつながるか確かめて、声の一覧を読みます。"
+            # A voice of an installed engine in the list: its speaker and its style.
+            engine_voice: "{{speaker}}（{{style}}）"
+            # A voice name the core would refuse is not sent.
+            voice_invalid: "声の名前は、改行のない128文字までです。"
         display:
             title: "表示"
             font_description: "画面の文字に使うフォント"

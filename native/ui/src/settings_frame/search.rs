@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, fork_distribution, main_page, model_downloads, telemetry_contents, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
+use astarot_i18n::keys::{app_update, config_page, fork_distribution, main_page, model_downloads, speech_servers, telemetry_contents, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -47,6 +47,20 @@ pub mod sections {
     pub const DISPLAY: &str = "display";
     /// The virtual microphone guide, where a virtual cable is needed.
     pub const VIRTUAL_MIC: &str = "virtual_mic";
+    /// What is read aloud, the translation slot it reads, and the output device.
+    pub const TTS_MAIN: &str = "tts_main";
+    /// The engine that reads Japanese, and the servers of speech.cpp with their voices.
+    pub const TTS_ENGINE: &str = "tts_engine";
+    /// The engine one installs, and the servers of speech.cpp one starts oneself.
+    pub const TTS_EXTERNAL: &str = "tts_external";
+    /// The bundled servers of speech.cpp: their state, starting them at launch, their models.
+    pub const TTS_LOCAL: &str = "tts_local";
+    /// The way to the voice route on the Device page.
+    pub const TTS_ROUTE: &str = "tts_route";
+    /// Hearing speech on one's own speakers too.
+    pub const TTS_MONITOR: &str = "tts_monitor";
+    /// Reading the microphone's speech aloud, and the direct input meanwhile.
+    pub const TTS_MIC: &str = "tts_mic";
     /// Whether the messages are saved as text files, and where.
     pub const ADVANCED_LOGS: &str = "advanced_logs";
     /// Where the settings are kept.
@@ -693,6 +707,20 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(virtual_mic::entry::FOUND),
         &[virtual_mic::entry::OPEN, virtual_mic::entry::MISSING],
     ),
+    entry("tts.mode", PageId::Tts, sections::TTS_MAIN, voice::MODE, None, &[config_page::tts::tts_settings::LABEL, voice::ORIGINAL, voice::TRANSLATED]),
+    entry("tts.target_slot", PageId::Tts, sections::TTS_MAIN, voice::TARGET_SLOT, None, &[config_page::tts::tts_settings::LABEL]),
+    entry("tts.output_device", PageId::Tts, sections::TTS_MAIN, voice::OUTPUT_DEVICE, Some(voice_ui::OUTPUT_HINT), &[voice::REFRESH]),
+    entry("tts.engine", PageId::Tts, sections::TTS_ENGINE, voice_ui::engine::LABEL, Some(voice_ui::engine::DESCRIPTION_SPEECHCPP), &[voice_ui::engine::SPEECHCPP, speech_servers::JAPANESE]),
+    entry("tts.multilingual_server", PageId::Tts, sections::TTS_ENGINE, speech_servers::MULTILINGUAL_SELECTION, None, &[speech_servers::MULTILINGUAL, speech_servers::BUNDLED, speech_servers::EXTERNAL]),
+    entry("tts.multilingual_voice", PageId::Tts, sections::TTS_ENGINE, voice::MULTILINGUAL_VOICE, Some(voice_ui::VOICE_LIST_HINT), &[speech_servers::MULTILINGUAL]),
+    entry("tts.start_at_launch", PageId::Tts, sections::TTS_LOCAL, speech_servers::START_AT_LAUNCH, Some(speech_servers::START_AT_LAUNCH_HELP), &[config_page::tts::local_section::LABEL]),
+    entry("tts.downloads", PageId::Tts, sections::TTS_LOCAL, config_page::tts::local_section::LABEL, Some(config_page::tts::local_section::DESC), &[speech_servers::SETUP_TITLE]),
+    SettingEntry { advanced: true, ..entry("tts.monitor", PageId::Tts, sections::TTS_MONITOR, voice::MONITOR, Some(voice::MONITOR_HINT), &[voice_ui::MONITOR_HEADING]) },
+    SettingEntry { advanced: true, ..entry("tts.monitor_device", PageId::Tts, sections::TTS_MONITOR, voice::MONITOR_DEVICE, None, &[voice_ui::MONITOR_HEADING, voice::MONITOR_DEFAULT]) },
+    SettingEntry { advanced: true, ..entry("tts.monitor_volume", PageId::Tts, sections::TTS_MONITOR, voice::MONITOR_VOLUME, None, &[voice_ui::MONITOR_HEADING]) },
+    SettingEntry { advanced: true, ..entry("tts.mic_mode", PageId::Tts, sections::TTS_MIC, voice::MIC_MODE, Some(voice::MIC_HINT), &[]) },
+    SettingEntry { advanced: true, ..entry("tts.direct_policy", PageId::Tts, sections::TTS_MIC, voice::DIRECT_POLICY, None, &[voice::DIRECT_SUPPRESS, voice::DIRECT_MIX]) },
+    SettingEntry { advanced: true, ..entry("tts.conversion", PageId::Tts, sections::TTS_MIC, voice::CONVERSION, Some(voice::CONVERSION_HINT), &[]) },
     entry(
         "device.mic_host_device",
         PageId::Device,
@@ -1457,14 +1485,18 @@ mod tests {
     fn a_section_the_screen_does_not_draw_is_left_out() {
         let _language = astarot_i18n::testing::use_language("en");
         let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
-        // What is left is found on the pages that are drawn: the mute sync, the Device page's
-        // microphone, the voice changer's block length and chat reading (which translates as
-        // the microphone does) speak of the microphone too.
+        // What is left is found on the pages that are drawn: the mute sync, the speech of the
+        // microphone and the monitor of the TTS page, the Device page's microphone, the voice
+        // changer's block length and chat reading (which translates as the microphone does)
+        // speak of the microphone too.
         let without_voice: Vec<&str> = search("microphone", "en", drawn).iter().map(|entry| entry.id).collect();
         assert_eq!(
             without_voice,
             [
                 "vrchat.vrc_mic_mute_sync",
+                "tts.monitor",
+                "tts.mic_mode",
+                "tts.conversion",
                 "device.mic_host_device",
                 "device.mic_sensitivity_mode",
                 "device.mic_check_volume",

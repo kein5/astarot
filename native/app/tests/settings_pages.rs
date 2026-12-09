@@ -19,6 +19,7 @@ use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::ocr_page::OcrPage;
 use astarot_ui::transcription_page::TranscriptionPage;
 use astarot_ui::translation_page::{Server, TranslationPage};
+use astarot_ui::tts_page::TtsPage;
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
 use astarot_ui::core_link::{CoreLink, endpoint};
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
@@ -49,6 +50,7 @@ struct Host {
     ocr: OcrPage,
     translation: TranslationPage,
     transcription: TranscriptionPage,
+    tts: TtsPage,
 }
 
 /// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
@@ -149,7 +151,18 @@ impl App for Host {
                     self.translation.show_local(ui, &theme, page, config, Some(&link));
                     self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
+                PageId::Tts => {
+                    self.transcription.left(config, Some(&link));
+                    let now = Instant::now();
+                    self.tts.poll(&link, now);
+                    self.tts.show_main(ui, &theme, page, config, Some(&link));
+                    self.tts.show_engines(ui, &theme, page, config, Some(&link));
+                    if let Some(open) = self.tts.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now) {
+                        page_opened(open);
+                    }
+                }
                 PageId::Transcription => {
+                    self.tts.left(config, Some(&link));
                     self.translation.left(config, Some(&link));
                     let now = Instant::now();
                     self.transcription.poll(&link, config, now);
@@ -161,6 +174,7 @@ impl App for Host {
                     self.ocr.left(config, Some(&link));
                     self.translation.left(config, Some(&link));
                     self.transcription.left(config, Some(&link));
+                    self.tts.left(config, Some(&link));
                     self.appearance.left(config, Some(&link));
                     self.device.left(config, Some(&link));
                     self.advanced.left(config, Some(&link));
@@ -183,7 +197,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -1480,5 +1494,70 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     stage.frames_until("the core saves the engine", |stage| stage.app.config().transcription().engine.as_deref() == Some("Deepgram"));
     assert!(!stage.app.transcription.engine_not_chosen());
     assert!(!stage.says("Deepgram: Register its API key"), "a usable engine is not listed as one that needs something");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the TTS page
+
+#[test]
+fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Tts);
+    let voice = |stage: &Stage<Host>, field: &str| stage.app.config().get("VOICE_SETTINGS")[field].as_str().unwrap_or_default().to_owned();
+
+    // Shown, the page reaches no engine and downloads nothing.
+    let mode = "Chat voice";
+    stage.frames_until("what is read can be chosen", |stage| !stage.node(Role::ComboBox, mode).is_disabled());
+    assert!(stage.app.tts.engine_result().is_none(), "no engine was checked");
+    let jobs = run.read("model_download_state");
+    assert!(jobs["jobs"].as_object().is_none_or(serde_json::Map::is_empty), "no download was started: {jobs}");
+
+    // What is read: chosen with the keyboard. With no output device on the external route the
+    // core refuses it, and the refusal is said in its words.
+    assert!(stage.app.frame.open_setting("tts.mode"));
+    stage.frames_until("the keyboard is on what is read", |stage| stage.focused() == Some((Role::ComboBox, mode.to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("the core refuses what is read", |stage| stage.says("The speech settings could not be saved. Choose an output and the server to use."));
+    assert_eq!(voice(&stage, "mode"), "off", "nothing was saved");
+    assert_eq!(stage.node(Role::ComboBox, mode).value(), Some("Off / silent send"), "the saved choice again");
+
+    // A voice name is saved on Enter; an empty field is no reference recording.
+    let name = "Multilingual voice name";
+    assert!(stage.app.frame.open_setting("tts.multilingual_voice"));
+    stage.frames_until("the keyboard is on the voice", |stage| stage.focused() == Some((Role::TextInput, name.to_owned())));
+    clear_field(&mut stage, name);
+    stage.type_text("aiden");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the voice", |stage| voice(stage, "multilingual_voice") == "aiden");
+    stage.frames_until("the rows are free again", |stage| !stage.app.tts.is_saving());
+    assert!(stage.app.frame.open_setting("tts.multilingual_voice"));
+    stage.frames_until("the keyboard is on the voice again", |stage| stage.focused() == Some((Role::TextInput, name.to_owned())));
+    clear_field(&mut stage, name);
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves no reference recording", |stage| voice(stage, "multilingual_voice") == "none");
+    stage.frames_until("the rows are free again", |stage| !stage.app.tts.is_saving());
+
+    // Another engine: the voice of the one before is forgotten, and the chosen one is checked.
+    let engine = "Engine that reads Japanese";
+    assert!(stage.app.frame.open_setting("tts.engine"));
+    stage.frames_until("the keyboard is on the engine", |stage| stage.focused() == Some((Role::ComboBox, engine.to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("the core saves the engine", |stage| voice(stage, "japanese_engine") == "voicevox");
+    assert_eq!(voice(&stage, "engine_voice_id"), "");
+    stage.frames_until("the engine was checked", |stage| stage.app.tts.engine_result().is_some());
+    assert_eq!(stage.app.tts.engine_result().expect("an answer")["engine"], "voicevox");
+    stage.frames_until("the rows are free again", |stage| !stage.app.tts.is_saving());
+
+    // The monitor, under "More settings": on, then a step of its volume by the keyboard.
+    assert!(stage.app.frame.open_setting("tts.monitor"));
+    stage.frames_until("the keyboard is on the monitor", |stage| stage.focused() == Some((Role::ComboBox, "Hear it on my speakers".to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("the core saves the monitor", |stage| voice(stage, "monitor") == "on");
+    stage.frames_until("the rows are free again", |stage| !stage.app.tts.is_saving());
+    assert!(stage.app.frame.open_setting("tts.monitor_volume"));
+    stage.frames_until("the keyboard is on the volume", |stage| stage.focused() == Some((Role::Slider, "Monitor volume".to_owned())));
+    stage.key(Key::Left);
+    stage.frames_until("the core saves the volume", |stage| voice(stage, "monitor_volume") == "95");
     assert!(run.link.shutdown(TIMEOUT));
 }

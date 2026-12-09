@@ -47,7 +47,7 @@ fn absent_sections() -> Vec<&'static str> {
     let mut absent = vec![sections::VOICE_ROUTE, sections::VIRTUAL_MIC];
     for entry in astarot_ui::settings_frame::SETTINGS {
         // The advanced page's own rows came later too: their sections are all named dvanced_….
-        let later = !KNOWN_PAGES.contains(&entry.page) || entry.section.starts_with("advanced_") || entry.section.starts_with("appearance_") || entry.section.starts_with("translation_") || entry.section.starts_with("transcription_");
+        let later = !KNOWN_PAGES.contains(&entry.page) || entry.section.starts_with("advanced_") || entry.section.starts_with("appearance_") || entry.section.starts_with("translation_") || entry.section.starts_with("transcription_") || entry.section.starts_with("tts_");
         if later && !absent.contains(&entry.section) {
             absent.push(entry.section);
         }
@@ -1068,7 +1068,7 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         assert_eq!(has("既定モデルのダウンロード"), page == PageId::AdvancedSettings, "{}: {texts:?}", page.id());
         // The VRChat page has its switches whether or not a core runs.
         assert_eq!(has("VRChatにメッセージを送信する"), page == PageId::Vrchat, "{}: {texts:?}", page.id());
-        let drawn = matches!(page, PageId::Translation | PageId::Transcription | PageId::Vrchat | PageId::Vr | PageId::Device | PageId::Hotkeys | PageId::Ocr | PageId::Appearance | PageId::Updater | PageId::AdvancedSettings | PageId::AboutVrct);
+        let drawn = matches!(page, PageId::Translation | PageId::Transcription | PageId::Tts | PageId::Vrchat | PageId::Vr | PageId::Device | PageId::Hotkeys | PageId::Ocr | PageId::Appearance | PageId::Updater | PageId::AdvancedSettings | PageId::AboutVrct);
         assert_eq!(has(pending), !drawn, "{}", page.id());
         // The status line under the settings stays on every page.
         assert!(texts.iter().any(|text| text.starts_with("設定を読み込みました")), "{}: {texts:?}", page.id());
@@ -1368,7 +1368,7 @@ fn a_search_result_puts_the_keyboard_on_the_settings_own_control() {
         // The rows the core keeps (the language, the theme and the like) take no keyboard
         // without a core: this window has none, so they are left out here. Their own tests
         // reach them over a running core.
-        let kept_by_core = |entry: &&astarot_ui::settings_frame::SettingEntry| entry.section.starts_with("appearance_") || entry.section.starts_with("translation_") || entry.section.starts_with("transcription_");
+        let kept_by_core = |entry: &&astarot_ui::settings_frame::SettingEntry| entry.section.starts_with("appearance_") || entry.section.starts_with("translation_") || entry.section.starts_with("transcription_") || entry.section.starts_with("tts_");
         for entry in SETTINGS.iter().filter(|entry| matches!(entry.page, PageId::Translation | PageId::Appearance)).filter(|entry| !kept_by_core(entry)) {
             assert!(app.settings_frame_mut().open_setting(entry.id), "{language}: {}", entry.id);
             for _ in 0..4 {

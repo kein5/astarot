@@ -37,6 +37,7 @@ pub mod tab_stops;
 pub mod telemetry;
 pub mod transcription_page;
 pub mod translation_page;
+pub mod tts_page;
 pub mod updater_page;
 pub mod virtual_mic;
 pub mod vrchat_page;

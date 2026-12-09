@@ -4353,6 +4353,16 @@ cpui:
             engine_not_chosen: "This engine cannot be used now, so the engine from before is still chosen."
             # A record timeout longer than the phrase timeout is refused, so it is not sent.
             record_after_phrase: "The record timeout cannot be longer than the phrase timeout. Shorten the record timeout, or lengthen the phrase timeout first."
+        tts:
+            # The state of a bundled speech.cpp server, after the server's name.
+            server_state: "{{server}}: {{state}}"
+            # An installed engine is checked only when the user asks: opening the page reaches no
+            # engine.
+            check_on_request: "Press \"Check again\" to check the engine and list its voices."
+            # A voice of an installed engine in the list: its speaker and its style.
+            engine_voice: "{{speaker}} ({{style}})"
+            # A voice name the core would refuse is not sent.
+            voice_invalid: "A voice name is one line of up to 128 characters."
         display:
             title: "Display"
             font_description: "Font for the text on the screen"

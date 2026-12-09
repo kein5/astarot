@@ -23,6 +23,7 @@ use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::ocr_page::OcrPage;
 use astarot_ui::transcription_page::TranscriptionPage;
 use astarot_ui::translation_page::{Server, TranslationPage};
+use astarot_ui::tts_page::TtsPage;
 use astarot_ui::gpu_report::{CheckView, Phase};
 use astarot_ui::captions_page::{CaptionsPage, SteamVr};
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
@@ -61,6 +62,7 @@ struct Host {
     ocr: OcrPage,
     translation: TranslationPage,
     transcription: TranscriptionPage,
+    tts: TtsPage,
     /// Whether a row asked for a restart.
     restart: bool,
     dialogs: QueuedDialogs,
@@ -111,6 +113,11 @@ impl App for Host {
                     self.translation.show_rest(ui, &theme, page, &config, None, &self.urls, Instant::now());
                 }
                 PageId::Transcription => self.transcription.show(ui, &theme, page, &config, None, &self.urls, Instant::now()),
+                PageId::Tts => {
+                    self.tts.show_main(ui, &theme, page, &config, None);
+                    self.tts.show_engines(ui, &theme, page, &config, None);
+                    self.opened.extend(self.tts.show_rest(ui, &theme, page, &config, None, &self.urls, Instant::now()));
+                }
                 _ => page.pending(ui),
             });
         });
@@ -180,7 +187,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -1306,4 +1313,80 @@ fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
     assert_eq!(stage.node(Role::ComboBox, "Listening max queued messages").value(), Some("10"));
     assert!(stage.says("No words are registered."));
     assert!(stage.node(Role::Switch, "Check recognized lines before sending").is_disabled());
+}
+// ------------------------------------------------------------------------- the TTS page
+
+#[test]
+fn the_tts_page_shows_what_is_saved_and_reaches_no_engine_by_being_shown() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Tts);
+    // What is read aloud and where it plays: the saved values, and nothing changes without a
+    // core.
+    assert_eq!(stage.node(Role::ComboBox, "Chat voice").value(), Some("Off / silent send"));
+    assert!(stage.node(Role::ComboBox, "Chat voice").is_disabled(), "no core: nothing can be changed");
+    assert!(stage.node(Role::ComboBox, "Translation slot").is_disabled());
+    assert!(stage.node(Role::ComboBox, "Output device").is_disabled(), "no device was listed");
+    assert!(!stage.says("Choose an output device to read aloud."), "nothing is read aloud");
+
+    // speech.cpp reads Japanese: its server and voice, and the multilingual ones.
+    assert_eq!(stage.node(Role::ComboBox, "Engine that reads Japanese").value(), Some("AI voice (speech.cpp)"));
+    assert_eq!(stage.node(Role::ComboBox, "Japanese server").value(), Some("Bundled server"));
+    assert_eq!(stage.node(Role::TextInput, "Japanese voice name").value().unwrap_or_default(), "", "no reference recording is an empty field");
+    assert_eq!(stage.node(Role::TextInput, "Multilingual voice name").value(), Some("ryan"));
+    assert!(stage.says("Japanese TTS: State not confirmed"));
+    assert!(stage.says("Multilingual TTS: State not confirmed"));
+    assert!(stage.find(Role::TextInput, "Engine URL").is_none(), "nothing is run apart");
+    assert!(stage.find(Role::TextInput, "Multilingual server URL (Qwen3-TTS)").is_none());
+
+    // Something read aloud on the external route needs an output device.
+    stage.app.config.update("VOICE_SETTINGS", |voice| {
+        let mut voice = voice.clone();
+        voice["mode"] = serde_json::json!("original");
+        voice
+    });
+    stage.frames(2);
+    assert!(stage.says("Choose an output device to read aloud."));
+
+    // An installed engine: its address and its check, which waits for the user.
+    stage.app.config.update("VOICE_SETTINGS", |voice| {
+        let mut voice = voice.clone();
+        voice["japanese_engine"] = serde_json::json!("voicevox");
+        voice
+    });
+    stage.frames(2);
+    assert_eq!(stage.node(Role::TextInput, "Engine URL").value(), Some("http://127.0.0.1:50021"));
+    assert!(stage.says("Press \"Check again\" to check the engine and list its voices."));
+    assert!(stage.find(Role::ComboBox, "Japanese server").is_none(), "the engine reads Japanese, not speech.cpp");
+    assert!(stage.node(Role::Button, "VOICEVOX: Check again").is_disabled());
+    stage.click(Role::Button, "VOICEVOX website");
+    assert_eq!(stage.app.urls.opened(), ["https://voicevox.hiroshiba.jp/"]);
+
+    // The models listed are the ones that read aloud.
+    stage.app.tts.downloads_mut().set_for_test(
+        &serde_json::json!({
+            "catalog_version": "v1",
+            "models": [
+                { "id": "irodori", "name": "Irodori-TTS", "target": "japanese", "total_bytes": 300_000_000u64, "license": "MIT" },
+                { "id": "qwen3", "name": "Qwen3-TTS", "target": "multilingual", "total_bytes": 900_000_000u64, "license": "Apache-2.0" },
+                { "id": "whisper-small-q8", "name": "Whisper small", "target": "asr", "total_bytes": 260_000_000u64, "license": "MIT" },
+            ],
+        }),
+        &serde_json::json!({}),
+    );
+    stage.frames(2);
+    assert!(stage.says("Irodori-TTS"));
+    assert!(stage.says("Qwen3-TTS"));
+    assert!(!stage.says("Whisper small"));
+
+    // The voice route is set on the Device page.
+    stage.click(Role::Button, "Audio route: Change the audio route");
+    assert_eq!(stage.app.opened, [PageId::Device]);
+
+    // The monitor and the microphone's speech are under "More settings".
+    assert!(stage.find(Role::ComboBox, "Hear it on my speakers").is_none());
+    stage.open_more();
+    assert_eq!(stage.node(Role::ComboBox, "Hear it on my speakers").value(), Some("Off"));
+    assert!(stage.node(Role::Slider, "Monitor volume").is_disabled(), "the monitor is off");
+    assert_eq!(stage.node(Role::Slider, "Monitor volume").value(), Some("100%"));
+    assert!(stage.node(Role::ComboBox, "Direct input while speaking").is_disabled(), "the microphone's speech is off");
 }
