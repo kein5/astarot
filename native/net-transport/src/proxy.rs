@@ -11,7 +11,7 @@
 //!
 //! The settings are read again for each request, as requests read them.
 
-use crate::url::{host_and_port, is_local_host, Url};
+use crate::url::{host_and_port, is_local_host, is_refused_character, Url};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::IpAddr;
@@ -210,15 +210,21 @@ fn wildcard(pattern: &[u8], text: &[u8]) -> bool {
 /// Reads a proxy URL: `http://[user:password@]host[:port][/]`, or the same without `http://`.
 /// The host and the port are read as [`Url::parse`] reads them (port 80 when none is given), so
 /// that a port with a sign, a bare IPv6 address or a host in brackets that is not IPv6 is not
-/// read as some other address.
+/// read as some other address. Whitespace around the URL is not part of it. Whitespace or a
+/// control character inside it, a backslash or a fragment is refused, as [`Url::parse`] refuses
+/// them: `a\@proxy` named the host `proxy` here and `a` to browsers, and `user#1@proxy` named the
+/// host `user`.
 pub fn parse(text: &str) -> Proxy {
     let text = text.trim();
+    if text.chars().any(is_refused_character) {
+        return Proxy::Unsupported;
+    }
     let rest = match text.split_once("://") {
         Some((scheme, rest)) if scheme.eq_ignore_ascii_case("http") => rest,
         Some(_) => return Proxy::Unsupported,
         None => text,
     };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = &rest[..rest.find(['/', '?']).unwrap_or(rest.len())];
     let (user_info, address) = match authority.rsplit_once('@') {
         Some((user_info, address)) => (Some(user_info), address),
         None => (None, authority),

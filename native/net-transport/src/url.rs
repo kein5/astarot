@@ -79,6 +79,14 @@ pub fn is_local_host(host: &str) -> bool {
     }
 }
 
+/// Whether a character may stand nowhere in a URL: whitespace or a control character, which
+/// would end a request line or a header early, a backslash, where URL readers disagree (browsers
+/// and urllib3 end the host at it), or `#`, which starts a fragment. [`Url::parse`] and the
+/// proxy's URL (`proxy::parse`) refuse a URL that holds one.
+pub(crate) fn is_refused_character(c: char) -> bool {
+    c.is_whitespace() || c.is_control() || c == '\\' || c == '#'
+}
+
 /// The host and the port of an authority without user info, read as written (RFC 3986), with
 /// `default` as the port when none is given. Brackets hold an IPv6 address and nothing else, and
 /// only `:` and the port may follow them. Outside them the first colon starts the port, so that a
@@ -111,10 +119,11 @@ pub(crate) fn host_and_port(authority: &str, default: u16) -> Result<(&str, u16)
 
 impl Url {
     /// Parses `http(s)://host[:port][/path][?query]`. User info and fragments are refused, and
-    /// plain HTTP only goes to a local host. Whitespace and control characters are refused
-    /// anywhere, so that the host and the target go into a request line and a header as they are.
+    /// plain HTTP only goes to a local host. Whitespace, control characters and backslashes are
+    /// refused anywhere ([`is_refused_character`]), so that the host and the target go into a
+    /// request line and a header as they are.
     pub fn parse(text: &str) -> Result<Url, InvalidUrl> {
-        if text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        if text.chars().any(is_refused_character) {
             return Err(InvalidUrl);
         }
         let (scheme, rest) = text.split_once("://").ok_or(InvalidUrl)?;
@@ -123,9 +132,6 @@ impl Url {
             "http" => false,
             _ => return Err(InvalidUrl),
         };
-        if rest.contains('#') || rest.contains('\\') {
-            return Err(InvalidUrl);
-        }
         let end = rest.find(['/', '?']).unwrap_or(rest.len());
         let (authority, target) = rest.split_at(end);
         if authority.contains('@') {
