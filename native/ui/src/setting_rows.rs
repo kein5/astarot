@@ -246,6 +246,11 @@ impl Sliders {
         self.held.contains_key(id)
     }
 
+    /// The value the slider holds while it is held, before it is let go.
+    pub fn held(&self, id: &str) -> Option<i64> {
+        self.held.get(id).copied()
+    }
+
     /// Forgets what was held: the page is no longer shown.
     pub fn clear(&mut self) {
         self.held.clear();
@@ -278,36 +283,69 @@ pub struct SliderRow<'a> {
 pub fn slider_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, sliders: &mut Sliders, row: SliderRow<'_>) -> Option<i64> {
     let label = row.label.to_string();
     let description = row.description.map(|key| key.to_string());
-    let saved = row.value.clamp(row.min, row.max);
-    let mut shown = sliders.held.get(row.id).copied().unwrap_or(saved);
-    let mut pressed = false;
+    let mut save = None;
     setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
         let mut focused = false;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                let said = (row.said)(shown);
-                let response =
-                    ui.slider(&mut shown, row.min..=row.max).step(row.step).disabled(row.disabled).aria_label(&label).aria_value(&said).response();
-                land(ui, page, row.id, &response, row.disabled);
-                if response.changed() {
-                    sliders.held.insert(row.id, shown);
-                    // The words for the value were made before the slider took the change.
-                    ui.request_repaint();
-                }
-                pressed = response.pressed();
-                focused = response.focused();
-                ui.text((row.said)(shown)).text_color(theme.palette.secondary_text);
+                let spec = SliderSpec { id: row.id, name: &label, value: row.value, min: row.min, max: row.max, step: row.step, said: row.said, disabled: row.disabled };
+                let slid = slider_field(ui, page, sliders, spec);
+                focused = slid.focused;
+                save = slid.save;
+                ui.text((row.said)(slid.shown)).text_color(theme.palette.secondary_text);
             });
             said_under(ui, theme, None, row.refusal);
         });
         focused
     });
-    if pressed {
-        return None;
+    save
+}
+
+/// One slider of a page's [`Sliders`].
+pub struct SliderSpec<'a> {
+    /// The slider's id among its page's sliders: the row's id for a row with one slider.
+    pub id: &'static str,
+    /// The slider's name for assistive technology.
+    pub name: &'a str,
+    /// The value to show while the slider is not held.
+    pub value: i64,
+    pub min: i64,
+    pub max: i64,
+    pub step: i64,
+    /// The value in words, as assistive technology reads it.
+    pub said: &'a dyn Fn(i64) -> String,
+    pub disabled: bool,
+}
+
+/// What a slider did in a frame.
+pub struct Slid {
+    pub focused: bool,
+    /// The value it shows now: the held one while it is held.
+    pub shown: i64,
+    /// The value to save, once: when it is let go on another value than the one shown before,
+    /// or at once for a step that holds nothing.
+    pub save: Option<i64>,
+}
+
+/// Draws a slider, for a row that holds more than the slider. Its host sends the change.
+pub fn slider_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, sliders: &mut Sliders, spec: SliderSpec<'_>) -> Slid {
+    let saved = spec.value.clamp(spec.min, spec.max);
+    let mut shown = sliders.held.get(spec.id).copied().unwrap_or(saved);
+    let said = (spec.said)(shown);
+    let response = ui.slider(&mut shown, spec.min..=spec.max).step(spec.step).disabled(spec.disabled).aria_label(spec.name).aria_value(&said).response();
+    land(ui, page, spec.id, &response, spec.disabled);
+    if response.changed() {
+        sliders.held.insert(spec.id, shown);
+        // The words for the value were made before the slider took the change.
+        ui.request_repaint();
+    }
+    let focused = response.focused();
+    if response.pressed() {
+        return Slid { focused, shown, save: None };
     }
     // Let go, or stepped without being held: saved when it is another value.
-    let value = sliders.held.remove(row.id)?;
-    (value != saved && !row.disabled).then_some(value)
+    let save = sliders.held.remove(spec.id).filter(|value| *value != saved && !spec.disabled);
+    Slid { focused, shown, save }
 }
 
 /// A row with one choice among a few.

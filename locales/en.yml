@@ -4254,8 +4254,15 @@ cpui:
             stop: "Stop the download"
             stopped: "The download was stopped. Nothing was kept."
             verified: "Version {{version}} was downloaded and its signature was verified. Installing it from this screen is not available yet."
+            saved_at: "Downloaded file:"
+            changed: "Version {{version}} is out now, not the version on the button. Nothing was downloaded. Download it again to get {{version}}."
             # A notice, when the check at start finds a newer version.
             update_ready: "Version {{version}} is available. See Settings > Updater."
+        # The Device page (native/ui/src/device_page.rs).
+        device:
+            mic_level: "Microphone level"
+            speaker_level: "Speaker level"
+            check_not_started: "Could not start the volume check."
         # The status line under the settings.
         status:
             loaded_motion_reduced: "Settings loaded | Font: {{font}} | Reduce motion: on"

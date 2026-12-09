@@ -120,6 +120,18 @@ const REPLY_MARKER: &str = "\"request_id\":\"cpui-req-";
 /// The lines of the level meters, sent for every block of sound while a meter runs.
 const METER_ENDPOINTS: [&str; 2] = ["/run/check_mic_volume", "/run/check_speaker_volume"];
 
+/// The lines of which only the newest matters, and which are not kept in order: the level of a
+/// meter, that the core stopped a volume check by itself, and whether VAD can be used. The last
+/// two are no `/run/…` lines, so they would not be kept at all; the first come too often to
+/// keep. A screen reads the newest of each with [`CoreLink::latest_push`].
+const NEWEST_ONLY: [&str; 5] = [
+    "/run/check_mic_volume",
+    "/run/check_speaker_volume",
+    "/set/disable/check_mic_threshold",
+    "/set/disable/check_speaker_threshold",
+    "/get/data/vad_available",
+];
+
 /// How many of the lines the core sent by itself are kept for the screens to read.
 const PUSHES_KEPT: usize = 256;
 
@@ -329,8 +341,12 @@ struct State {
     /// The number of the last line kept.
     push_seq: u64,
     /// The newest line of each of [`STATE_LINES`], kept apart from the lines above: a screen
-    /// reads what holds now from it however many other lines came since.
+    /// reads what holds now from it however many other lines came since. Also the newest of
+    /// each of [`NEWEST_ONLY`], numbered by `newest_seq`.
     latest: HashMap<&'static str, Push>,
+    /// The number of the last line of [`NEWEST_ONLY`] kept: a count of their own, since they are
+    /// not among the lines kept in order.
+    newest_seq: u64,
     /// Whether the core's start-up has ended at some time in this run.
     was_ready: bool,
 }
@@ -340,6 +356,9 @@ impl State {
     /// which no request of this app's own asked for by id. Answers whether it did.
     fn push(&mut self, line: &UiLine) -> bool {
         let Some(endpoint) = line.endpoint.as_deref() else { return false };
+        if let Some(name) = NEWEST_ONLY.iter().find(|name| **name == endpoint).filter(|_| line.status == 200) {
+            return self.keep_newest(name, line);
+        }
         let told = endpoint.starts_with("/run/") || line.status != 200;
         // The level meters send a line for every block of sound: kept, they would push the
         // notices out before a screen reads them, and no screen reads them here.
@@ -362,6 +381,19 @@ impl State {
             self.latest.insert(name, push.clone());
         }
         self.pushes.push_back(push);
+        true
+    }
+
+    /// Keeps `line` as the newest of its kind ([`NEWEST_ONLY`]), unless it answers a request.
+    /// Answers whether it did.
+    fn keep_newest(&mut self, name: &'static str, line: &UiLine) -> bool {
+        let result = match serde_json::from_str::<Value>(&line.text) {
+            Ok(Value::Object(object)) if object.get("request_id").is_some_and(|id| !id.is_null()) => return false,
+            Ok(Value::Object(mut object)) => object.remove("result").unwrap_or(Value::Null),
+            _ => return false,
+        };
+        self.newest_seq += 1;
+        self.latest.insert(name, Push { seq: self.newest_seq, endpoint: name.to_owned(), status: line.status, result });
         true
     }
 
@@ -432,6 +464,7 @@ impl Shared {
                 pushes: VecDeque::new(),
                 push_seq: 0,
                 latest: HashMap::new(),
+                newest_seq: 0,
                 was_ready: false,
             }),
         }
@@ -852,7 +885,9 @@ impl CoreLink {
     /// The newest line the core sent of a state it says by itself (`/run/enable_osc_query`), or
     /// none while it has not said it in this run. Unlike [`Self::pushes_since`] it does not
     /// depend on how many other lines came since: a screen that was not shown meanwhile still
-    /// reads what holds now. None for an endpoint that is not such a state.
+    /// reads what holds now. None for an endpoint that is not such a state. The level of a
+    /// volume check, that the core stopped one, and whether VAD can be used are read this way
+    /// too; their lines are numbered among themselves, apart from the lines kept in order.
     pub fn latest_push(&self, endpoint: &str) -> Option<Push> {
         self.shared.lock().latest.get(endpoint).cloned()
     }
@@ -1117,9 +1152,10 @@ mod tests {
         hear(44, line(200, "/get/data/voice_status", json!({}), None));
         hear(45, line(400, "/run/stop_voice", json!({}), Some("cpui-stop-3".into())));
         hear(46, line(200, "/run/send_message_box", json!({}), Some("cpui-req-9".into())));
-        // Nor is an answer to an id its caller chose, or a line of a level meter.
+        // Nor is an answer to an id its caller chose.
         hear(47, line(200, "/run/stop_voice", json!({}), Some("stop-1".into())));
-        hear(48, line(200, "/run/check_mic_volume", json!(0.5), None));
+        // A line of a level meter is not kept in order: only the newest one is, apart.
+        hear(48, line(200, "/run/check_mic_volume", json!(310), None));
         // The level of the virtual microphone's test is kept: its lines are few, the test is
         // short, and the guide reads them while it runs.
         hear(49, line(200, "/run/virtual_mic_level", json!({ "playback": "CABLE Input", "level": 0.4 }), None));
@@ -1128,8 +1164,30 @@ mod tests {
         assert_eq!(kept, [(1, "/run/initialization_progress", 200), (2, "/set/enable/transcription_send", 400), (3, "/run/virtual_mic_level", 200)]);
         assert_eq!(state.pushes[0].result, json!(2));
         assert_eq!(state.pushes[1].result["error_code"], "DEVICE_NO_MIC");
+        assert_eq!(state.latest.get("/run/check_mic_volume").map(|push| push.result.clone()), Some(json!(310)));
         drop(state);
-        assert_eq!(wakes.load(Ordering::SeqCst), 3, "each line kept wakes the screens, and no other does");
+        assert_eq!(wakes.load(Ordering::SeqCst), 4, "each line kept wakes the screens, and no other does");
+    }
+
+    #[test]
+    fn the_newest_level_and_what_the_core_stopped_are_kept_apart_from_the_lines_in_order() {
+        let (shared, _) = counted(1);
+        let slices = Slices::default();
+        let hear = |generation: u64, line: UiLine| shared.observe(&change(generation, Changed::NOTHING, &slices, Some(line)));
+        hear(2, line(200, "/run/check_speaker_volume", json!(120), None));
+        hear(3, line(200, "/run/check_speaker_volume", json!(480), None));
+        // The core stopped a check by itself, and VAD became usable: neither is a `/run/` line.
+        hear(4, line(200, "/set/disable/check_speaker_threshold", json!(false), None));
+        hear(5, line(200, "/get/data/vad_available", json!(true), None));
+        // The answer to this app's own request of the same name is not such a line.
+        hear(6, line(200, "/set/disable/check_mic_threshold", json!(false), Some("cpui-req-4".into())));
+        let state = shared.lock();
+        assert!(state.pushes.is_empty(), "none of them is among the lines kept in order");
+        let newest = |name: &str| state.latest.get(name).map(|push| (push.seq, push.result.clone()));
+        assert_eq!(newest("/run/check_speaker_volume"), Some((2, json!(480))));
+        assert_eq!(newest("/set/disable/check_speaker_threshold"), Some((3, json!(false))));
+        assert_eq!(newest("/get/data/vad_available"), Some((4, json!(true))));
+        assert_eq!(newest("/set/disable/check_mic_threshold"), None);
     }
 
     #[test]
