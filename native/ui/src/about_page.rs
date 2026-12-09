@@ -13,6 +13,7 @@
 //!   under a fold where the two differ: the English text is the one VRChat asks for.
 
 use astarot_i18n::keys::config_page::{about_vrct as text, common as common_text};
+use astarot_i18n::keys::cpui::settings::about as own_text;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::{FontWeight, Ui};
@@ -50,8 +51,16 @@ pub fn upstream_documents_url(language: &str) -> &'static str {
 #[derive(Debug, Default)]
 pub struct AboutPage {
     original_open: bool,
-    /// The address of the link that could not be opened last.
-    link_failed: Option<String>,
+    /// The link pressed last, whether it could not be opened, and whether its address was
+    /// copied: its address is shown under it, to copy, as the browser may not open.
+    last_link: Option<LastLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LastLink {
+    url: &'static str,
+    failed: bool,
+    copied: bool,
 }
 
 impl AboutPage {
@@ -64,12 +73,33 @@ impl AboutPage {
         let small = theme.typography.description;
         let quiet = theme.palette.description_text;
         let language = astarot_i18n::language();
-        let mut opened: Option<&str> = None;
+        let mut opened: Option<&'static str> = None;
+        let mut copy: Option<&'static str> = None;
+        let last = self.last_link.clone();
+        // A link, and under the one pressed last its address with a button that copies it: the
+        // browser may not open, and a failure is said there, where the keyboard is.
         let mut link = |ui: &mut Ui<'_>, page: &mut PageUi<'_>, name: String, url: &'static str| {
             let button = ui.button(&name).small().outline().response();
             page.tab_stop(&button);
             if button.clicked() {
                 opened = Some(url);
+            }
+            if let Some(last) = last.as_ref().filter(|last| last.url == url) {
+                if last.failed {
+                    status_readout(ui, theme, ReadoutTone::Failed, &tr!(astarot_i18n::keys::model_downloads::LINK_ERROR).to_string());
+                }
+                ui.row().gap(theme.spacing.small).items_center().children(|ui| {
+                    // i18n-exempt: a URL to copy
+                    ui.text(url).mono().text_size(small).selectable();
+                    let button = ui.button(tr!(own_text::COPY_LINK)).small().outline().response();
+                    page.tab_stop(&button);
+                    if button.clicked() {
+                        copy = Some(url);
+                    }
+                });
+                if last.copied {
+                    status_readout(ui, theme, ReadoutTone::Info, &tr!(own_text::COPIED).to_string());
+                }
             }
         };
 
@@ -119,16 +149,17 @@ impl AboutPage {
                     });
                 }
             });
-
-            if let Some(url) = &self.link_failed {
-                status_readout(ui, theme, ReadoutTone::Failed, &tr!(astarot_i18n::keys::model_downloads::LINK_ERROR).to_string());
-                // i18n-exempt: a URL to copy
-                ui.text(url).mono().text_size(small).selectable();
-            }
         });
 
         if let Some(url) = opened {
-            self.link_failed = urls.open(url).is_err().then(|| url.to_owned());
+            self.last_link = Some(LastLink { url, failed: urls.open(url).is_err(), copied: false });
+            ui.request_repaint();
+        }
+        if let Some(url) = copy {
+            ui.copy_text(url);
+            if let Some(last) = self.last_link.as_mut() {
+                last.copied = true;
+            }
             ui.request_repaint();
         }
     }

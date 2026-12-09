@@ -62,6 +62,9 @@ use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::voice_controls::{POLL_EVERY, VoiceControls};
 
+/// How long the end of the app waits for the core to answer what was typed last.
+const EXIT_SAVE_WAIT: Duration = Duration::from_secs(2);
+
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
 const EXTRA_SENSITIVE_KEYS: &[&str] = &[
     "WEBSOCKET_AUTH_TOKEN",
@@ -167,6 +170,8 @@ pub struct SettingsApp {
     main_window_options: Option<cpui::Options>,
     /// Whether the main window closed and the app stays in the tray.
     closed_to_tray: bool,
+    /// The window was hidden in the tray by its host, and not shown again yet.
+    hidden_in_tray: bool,
     close_config_on_exit: bool,
     place_saver: Mutex<PlaceSaver>,
     bench: BenchHooks,
@@ -399,7 +404,9 @@ impl SettingsApp {
     /// Creates the Settings screen wired directly to `config` and `platform`.
     pub fn new(config: Arc<Config>, platform: Platform, font_config: FontConfig) -> Self {
         let reduced_motion = platform.accessibility.prefers_reduced_motion();
-        let theme = theme_from_config(&config, reduced_motion);
+        // The theme drawn with, and the saved value it was made from: a later change is
+        // compared with this one, also before the first frame.
+        let (theme, applied_theme) = theme_and_saved(&config, reduced_motion);
 
         let save_state = Arc::new(Mutex::new(SaveCallbackState::default()));
         {
@@ -450,6 +457,7 @@ impl SettingsApp {
             tts_hotkey: Default::default(),
             main_window_options: None,
             closed_to_tray: false,
+            hidden_in_tray: false,
             close_config_on_exit: true,
             place_saver: Mutex::new(PlaceSaver::default()),
             bench: BenchHooks::from_env(),
@@ -534,7 +542,7 @@ impl SettingsApp {
             translation_page: TranslationPage::new(),
             page_to_open: None,
             appearance: AppearancePage::new(),
-            applied_theme: Value::Null,
+            applied_theme,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
             startup_failure_shown: false,
@@ -788,6 +796,27 @@ impl SettingsApp {
         self.translation_hotkey.reported(snap.translation_enabled);
         self.tts_hotkey.reported(snap.tts_enabled);
         self.realtime_caption_overlay = snap.caption_overlay_enabled;
+    }
+
+    /// Before the core is stopped for the end of the app: what was typed into a field of the
+    /// advanced page and not saved yet is saved, as when the page is left, and its answers are
+    /// waited for.
+    fn save_typed_before_exit(&mut self) {
+        if self.close_config_on_exit {
+            // What was typed on the pages and not saved yet is sent as on leaving them, and the
+            // core's answers are waited for before it stops.
+            let link = self.core_link.clone();
+            self.device.left(&self.config, link.as_deref());
+            self.appearance.left(&self.config, link.as_deref());
+            self.ocr.left(&self.config, link.as_deref());
+            self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
+            if let Some(link) = &link {
+                let until = Instant::now() + EXIT_SAVE_WAIT;
+                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link)) && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
     }
 
     fn shutdown_on_exit(&self) {
@@ -1459,8 +1488,10 @@ impl App for SettingsApp {
         if let Some(wait) = self.updater.poll(self.core_link.as_deref(), &self.config) {
             ui.request_repaint_after(wait);
         }
-        // The update channel and the check at start exist only for copies that look for updates.
+        // The check, the update channel and the check at start exist only for copies that look
+        // for updates.
         if !matches!(self.platform.updater.mode(), astarot_platform::UpdateMode::Install | astarot_platform::UpdateMode::Manual) {
+            absent_sections.push(sections::UPDATER_CHECK);
             absent_sections.push(sections::UPDATER_SETTINGS);
         }
         let frame_cx = FrameContext {
@@ -1649,15 +1680,14 @@ impl App for SettingsApp {
             self.refresh_config_rows();
         }
         // A theme the core saved since the last frame is the one to draw with.
-        let saved_theme = self.config.read(keys::THEME);
-        if saved_theme != self.applied_theme {
-            let first = self.applied_theme.is_null();
-            self.applied_theme = saved_theme;
-            if !first {
-                self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
-                ui.set_theme(self.theme.to_cpui_theme());
-                ui.request_repaint();
-            }
+        // The theme and the value it is compared with come from one read: a theme saved
+        // between two reads would otherwise be marked as drawn while another is drawn.
+        let appearance = self.config.appearance();
+        if appearance.theme != self.applied_theme {
+            self.theme = theme_of(&appearance, self.platform.accessibility.prefers_reduced_motion());
+            self.applied_theme = appearance.theme;
+            ui.set_theme(self.theme.to_cpui_theme());
+            ui.request_repaint();
         }
 
         if let Some(prev_unified) = self.prev_unified_scroll
@@ -1862,13 +1892,22 @@ impl App for SettingsApp {
             return true;
         }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
+        // So is what is typed on the advanced page, also when the app stays in the tray.
         self.save_llm_instructions_on_leaving();
+        self.advanced.left(&self.config, self.core_link.as_deref());
         self.ocr.left(&self.config, self.core_link.as_deref());
         self.translation_page.left(&self.config, self.core_link.as_deref());
+        // A volume check stops with the window: no device stays open for a meter nobody sees.
+        // What is typed on the Device and Appearance pages is sent as on leaving them.
+        self.device.left(&self.config, self.core_link.as_deref());
+        self.appearance.left(&self.config, self.core_link.as_deref());
         // The hotkeys paused for their page work again, also while the window is hidden.
-        self.hotkeys_page.left(&self.config, self.platform.hotkeys.as_ref());
+        self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
         if self.close_hides_to_tray() {
             if self.platform.chrome.hide_window() {
+                // Hidden in the tray, the window may still draw: its Hotkeys page does not
+                // pause the hotkeys again until it is shown.
+                self.hidden_in_tray = true;
                 return false;
             }
             if self.main_window_options.is_some() {
@@ -1882,6 +1921,7 @@ impl App for SettingsApp {
         // Closing for good: nothing stays in the tray, and no other window keeps the app.
         self.closed_to_tray = false;
         self.ended = true;
+        self.save_typed_before_exit();
         self.shutdown_on_exit();
         true
     }
@@ -1894,6 +1934,14 @@ impl App for SettingsApp {
             let waker = app.waker();
             self.platform.commands.set_waker(Arc::new(move || waker.wake()));
         }
+        // While the window is hidden in the tray, or closed with the app in the tray, no page is
+        // seen: a change of a hotkey that was on its way is waited for here, and the hotkeys are
+        // bound again once it is answered; a volume check that was being started as the window
+        // went is stopped from here once it is answered.
+        if self.hidden_in_tray || self.closed_to_tray {
+            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
+            self.device.left(&self.config, self.core_link.as_deref());
+        }
         if app.windows().contains(&Window::MAIN) {
             self.main_window_is_open();
         }
@@ -1904,6 +1952,11 @@ impl App for SettingsApp {
             self.voice_clock = VoiceClock::start(move || waker.wake());
         }
         self.sync_voice();
+        // Also while no window draws: a stop of the GPU check pressed before the check ran is
+        // sent, and a folder of the logs saved with "Open" is opened once it is taken.
+        if let Some(link) = self.core_link.clone() {
+            let _ = self.advanced.poll_away(&link, Instant::now());
+        }
         for command in self.platform.commands.drain() {
             match self.apply_command(command) {
                 CommandEffect::None => {}
@@ -2367,6 +2420,7 @@ impl SettingsApp {
             AppCommand::ShowMainWindow | AppCommand::OpenSettings => {
                 // Shown on purpose: a minimize that still waits for its frame is taken back.
                 self.visibility_hotkey.shown();
+                self.hidden_in_tray = false;
                 if self.closed_to_tray {
                     // Still closed until the window is seen open ([`Self::main_window_is_open`]).
                     return CommandEffect::ReopenMainWindow;
@@ -2381,11 +2435,13 @@ impl SettingsApp {
             AppCommand::MainWindowShown => {
                 // Shown by the OS side already: only the minimize that waits is taken back.
                 self.visibility_hotkey.shown();
+                self.hidden_in_tray = false;
                 CommandEffect::None
             }
             AppCommand::Quit => {
                 // As closing the window: what is typed in the instructions' field is saved first.
                 self.save_llm_instructions_on_leaving();
+                self.save_typed_before_exit();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
@@ -2394,6 +2450,7 @@ impl SettingsApp {
                 // loop reads the mark once the loop has returned and starts the app again.
                 self.platform.commands.mark_restart();
                 self.save_llm_instructions_on_leaving();
+                self.save_typed_before_exit();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
@@ -2773,7 +2830,9 @@ impl SettingsApp {
                 self.appearance.poll(link, false);
             }
             restart_clicked |= self.appearance.show_look(ui, theme, page, &self.config, link.as_deref());
-        } else if page.id() != PageId::Vr {
+        } else {
+            // Also on the captions' page, which shows the caption font: a color typed on the
+            // Appearance page is saved as on any other page.
             self.appearance.left(&self.config, self.core_link.as_deref());
         }
 
@@ -2917,19 +2976,20 @@ impl SettingsApp {
 
         // The Hotkeys page: the hotkeys are paused while it is shown, and bound again as saved
         // when another page is shown.
-        if page.id() == PageId::Hotkeys {
+        if page.id() == PageId::Hotkeys && !self.hidden_in_tray {
             let link = self.core_link.clone();
             if let Some(link) = &link {
                 self.hotkeys_page.poll(link);
             }
             self.hotkeys_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.hotkeys.as_ref());
         } else {
-            self.hotkeys_page.left(&self.config, self.platform.hotkeys.as_ref());
+            self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
         }
 
         // The Chat reading (OCR) page: what chat reading does and what keeps it from running,
-        // read only while the page is shown. A model is downloaded only from its review.
-        if page.id() == PageId::Ocr {
+        // read only while the page is seen. A model is downloaded only from its review. A
+        // window hidden in the tray may still draw: its page is not seen, and is not read.
+        if page.id() == PageId::Ocr && !self.hidden_in_tray {
             let link = self.core_link.clone();
             let now = Instant::now();
             if let Some(link) = &link
@@ -2987,7 +3047,9 @@ impl SettingsApp {
             if let Some(link) = &link {
                 self.appearance.poll(link, true);
             }
-            let families = self.font_options.clone();
+            // The app's fonts, with the caption font that is saved: not the app's own font,
+            // which may be one no caption was set to.
+            let families = build_font_options(&self.config.read(keys::OVERLAY_FONT_FAMILY), &self.font_config.strategy);
             self.appearance.show_caption_font(ui, theme, page, &self.config, link.as_deref(), &families);
         } else {
             self.appearance.left_captions();
@@ -3025,8 +3087,13 @@ impl SettingsApp {
             self.advanced.show_head(ui, theme, page, &self.config, link.as_deref(), self.platform.dialogs.as_ref());
         } else {
             // Another page is shown: what was typed into a field is saved, as when the keyboard
-            // leaves it.
+            // leaves it. A GPU check whose start or stop waits for the core is still looked after.
             self.advanced.left(&self.config, self.core_link.as_deref());
+            if let Some(link) = self.core_link.clone()
+                && let Some(wait) = self.advanced.poll_away(&link, Instant::now())
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
         }
 
         // Usage data, on the advanced page: the switch, and what gets sent.
@@ -3206,7 +3273,18 @@ fn render_footer_bar(
 /// the sizes of `UI_SCALING` and the reduced-motion preference. A `THEME` that names no theme
 /// this version knows gives the default one.
 pub fn theme_from_config(config: &Config, reduced_motion: bool) -> SegalTheme {
+    theme_and_saved(config, reduced_motion).0
+}
+
+/// [`theme_from_config`], and the `THEME` it was built from: both from one read, so that what is
+/// drawn and what it is compared with are the same.
+fn theme_and_saved(config: &Config, reduced_motion: bool) -> (SegalTheme, Value) {
     let appearance = config.appearance();
+    (theme_of(&appearance, reduced_motion), appearance.theme)
+}
+
+/// The theme of the appearance settings that were read.
+fn theme_of(appearance: &astarot_core::config::AppearanceConfig, reduced_motion: bool) -> SegalTheme {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let custom = &appearance.theme["custom"];
     SegalTheme::for_setting(&text(&appearance.theme["preset"]), &text(&custom["base"]), &text(&custom["accent"]))
