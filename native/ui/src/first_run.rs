@@ -178,6 +178,16 @@ pub fn larger_desktop_look(saved: &Value) -> Value {
     look
 }
 
+/// The change the larger look sends: its size and opacity alone. The other parts go as null,
+/// which the core keeps as they are when it applies it, so that a change of the captions page
+/// answered meanwhile is not written back ([`crate::desktop_captions::change_of`]).
+pub fn larger_desktop_change(saved: &Value) -> Value {
+    let look = larger_desktop_look(saved);
+    let mut change = crate::desktop_captions::change_of("font_size", look["font_size"].clone());
+    change["opacity"] = look["opacity"].clone();
+    change
+}
+
 /// What the found rows of the second step are told by the host, which holds what they come from.
 #[derive(Debug, Clone, Default)]
 pub struct Found {
@@ -466,8 +476,8 @@ impl FirstRun {
         }
         let desktop = Environment::from_saved(&config.read(keys::USAGE_ENVIRONMENT)) != Environment::Vr;
         if offers.contains(&DisplayDefault::LargerText) && desktop {
-            let look = larger_desktop_look(&config.read_json(keys::OVERLAY_DESKTOP_SETTINGS));
-            self.desktop_look.send(link, &endpoint::set_data("overlay_desktop_settings"), Some(&look));
+            let change = larger_desktop_change(&config.read_json(keys::OVERLAY_DESKTOP_SETTINGS));
+            self.desktop_look.send(link, &endpoint::set_data("overlay_desktop_settings"), Some(&change));
         }
     }
 
@@ -600,5 +610,8 @@ mod tests {
         assert_eq!(look, json!({ "font_size": 36, "opacity": 0.9, "position": "top" }));
         let look = larger_desktop_look(&json!({ "font_size": 48, "opacity": 0.5 }));
         assert_eq!(look, json!({ "font_size": 48, "opacity": 0.8 }));
+        // What is sent: the two parts it raises, and nothing of the place or the time.
+        let change = larger_desktop_change(&json!({ "font_size": 24, "opacity": 0.9, "position": "top", "display_duration": 6 }));
+        assert_eq!(change, json!({ "font_size": 36, "opacity": 0.9, "position": null, "display_duration": null }));
     }
 }
