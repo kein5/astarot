@@ -1475,6 +1475,11 @@ fn keys_that_come_with_the_starting_keys_repeat_in_one_frame_are_taken() {
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.key(cpui::Key::Space);
     assert!(stage.says("Press the keys to use. Esc cancels."));
+    // A frame of the repeat alone, as a shortcut and as a key that presses the button: the wait
+    // goes on.
+    stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
+    stage.key(cpui::Key::Space);
+    assert!(stage.says("Press the keys to use. Esc cancels."), "a repeat does not end the wait");
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods { cmd: false, ctrl: true, alt: false, shift: true }, key: 's'.into() });
     stage.frames_until("the core saves the keys after the repeat", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));
