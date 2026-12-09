@@ -1319,6 +1319,8 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
     assert!(stage.says("A key is saved. To change it, paste the new key and press Enter."));
     assert!(stage.find(Role::Button, "Gemini API key: Delete the key").is_some());
     assert!(!stage.says("gemini-secret"), "the saved key is never on the screen");
+    // Also not in its field, where it would be hidden from sight but still read back.
+    assert!(stage.node(Role::PasswordInput, "Gemini API key").value().is_none_or(str::is_empty), "the field is empty");
 
     // A server's model waits for its connection; a check that reached it says so.
     assert!(stage.says("LM Studio connection required"));
@@ -1370,6 +1372,8 @@ fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
     stage.frames(2);
     assert!(stage.find(Role::Button, "Deepgram API key: Delete the key").is_some());
     assert!(!stage.says("deepgram-secret"), "the saved key is never on the screen");
+    // Also not in its field, where it would be hidden from sight but still read back.
+    assert!(stage.node(Role::PasswordInput, "Deepgram API key").value().is_none_or(str::is_empty), "the field is empty");
 
     // The downloads list the models of speech recognition only.
     stage.app.transcription.downloads_mut().set_for_test(

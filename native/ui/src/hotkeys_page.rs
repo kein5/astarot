@@ -428,20 +428,27 @@ impl HotkeysPage {
     /// held, or stops waiting on Esc, on Tab, on a press of the pointer elsewhere, or on a press
     /// of the button itself.
     fn listen(&mut self, ui: &mut Ui<'_>, action: &'static str, field: &cpui::Response, saved: &Value, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
-        // Only the first key of the frame counts: waiting ends with it. The key that started the
-        // wait, alone, within REPEAT_GAP of its last coming, is that key repeating while it is
-        // held: it is passed over. Pressed again after a pause, or any other key, is taken.
-        let first: Option<Shortcut> = ui.input().shortcuts.first().cloned();
-        if let Some(shortcut) = &first
-            && shortcut.mods == cpui::Mods::default()
-            && let Some((key, seen)) = self.starter
-            && shortcut.key == key
-        {
-            let now = std::time::Instant::now();
-            if now.duration_since(seen) < REPEAT_GAP {
-                self.starter = Some((key, now));
-                return;
+        // The first key of the frame that counts ends the wait. The key that started the wait,
+        // alone, within REPEAT_GAP of its last coming, is that key repeating while it is held:
+        // it is passed over, and the keys after it in the same frame are looked at. Pressed
+        // again after a pause, or any other key, is taken.
+        let shortcuts: Vec<Shortcut> = ui.input().shortcuts.clone();
+        let mut first: Option<Shortcut> = None;
+        let mut repeated = false;
+        for shortcut in shortcuts {
+            if shortcut.mods == cpui::Mods::default()
+                && let Some((key, seen)) = self.starter
+                && shortcut.key == key
+            {
+                let now = std::time::Instant::now();
+                if now.duration_since(seen) < REPEAT_GAP {
+                    self.starter = Some((key, now));
+                    repeated = true;
+                    continue;
+                }
             }
+            first = Some(shortcut);
+            break;
         }
         if let Some(shortcut) = first {
             self.recording = None;
@@ -454,7 +461,10 @@ impl HotkeysPage {
             return;
         }
         let pointer_elsewhere = ui.input().pressed && !field.hovered();
-        if pointer_elsewhere || field.clicked() {
+        // A repeat of the starting key also presses the button it rests on: that press is the
+        // repeat passed over, and the wait goes on. The pointer still ends it.
+        let pressed_by_repeat = repeated && !ui.input().pressed;
+        if pointer_elsewhere || (field.clicked() && !pressed_by_repeat) {
             self.recording = None;
         }
     }
