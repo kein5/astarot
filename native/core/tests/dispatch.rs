@@ -30,6 +30,18 @@ impl Lines {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
+
+    /// The lines so far, once `endpoint` has been answered (or after 40 s).
+    fn wait_for(&self, endpoint: &str) -> Vec<(u16, Option<String>, Value, Instant)> {
+        let deadline = Instant::now() + Duration::from_secs(40);
+        loop {
+            let lines = self.0.lock().unwrap().clone();
+            if lines.iter().any(|line| line.1.as_deref() == Some(endpoint)) || Instant::now() > deadline {
+                return lines;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 fn dispatcher(routes: Routes) -> (Arc<Dispatcher>, Arc<Lines>) {
@@ -133,15 +145,18 @@ fn a_local_server_s_address_its_check_and_its_model_choice_take_turns() {
     }
 
     let order = Arc::new(Mutex::new(Vec::new()));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Arc::new(Mutex::new(held));
     let mut routes = Routes::new();
     let ollama = ["/run/ollama_connection", "/set/data/ollama_url", "/set/data/selected_ollama_model"];
     for endpoint in ollama.into_iter().chain(["/run/lmstudio_connection"]) {
-        let order = Arc::clone(&order);
+        let (order, held) = (Arc::clone(&order), Arc::clone(&held));
         routes.add(endpoint, false, move |_| {
             order.lock().unwrap().push((endpoint, "starts"));
             if endpoint == "/run/ollama_connection" {
-                // A check that takes its time: the save and the choice on other workers wait.
-                std::thread::sleep(Duration::from_millis(150));
+                // A check that takes its time: it ends only when the test lets it, after the other
+                // server has answered. The save and the choice on other workers wait for it.
+                let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(10));
             }
             order.lock().unwrap().push((endpoint, "ends"));
             Reply::ok(json!(true))
@@ -151,11 +166,13 @@ fn a_local_server_s_address_its_check_and_its_model_choice_take_turns() {
     for endpoint in ollama.into_iter().chain(["/run/lmstudio_connection"]) {
         dispatcher.receive_line(&request_line(endpoint, None));
     }
-    let lines = lines.wait(4);
+    let answered: Vec<_> = lines.wait_for("/run/lmstudio_connection").into_iter().map(|line| line.1).collect();
+    assert_eq!(answered, [Some("/run/lmstudio_connection".to_string())], "the other server does not wait, and the save and the choice wait for the check");
+    release.send(()).unwrap();
+    lines.wait(4);
     let ran: Vec<_> = order.lock().unwrap().iter().copied().filter(|(endpoint, _)| endpoint.contains("ollama")).collect();
     let in_turn: Vec<_> = ollama.into_iter().flat_map(|endpoint| [(endpoint, "starts"), (endpoint, "ends")]).collect();
     assert_eq!(ran, in_turn, "one at a time, in the order they came");
-    assert_eq!(lines[0].1.as_deref(), Some("/run/lmstudio_connection"), "the other server does not wait");
     dispatcher.stop(Duration::from_secs(1));
 }
 
