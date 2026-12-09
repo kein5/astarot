@@ -51,6 +51,7 @@ use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
 use crate::hotkeys_page::HotkeysPage;
 use crate::ocr_page::OcrPage;
+use crate::translation_page::TranslationPage;
 use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
@@ -276,6 +277,7 @@ pub struct SettingsApp {
     hotkeys_page: HotkeysPage,
     /// The Chat reading (OCR) page: its status, its models and where it reads.
     ocr: OcrPage,
+    translation_page: TranslationPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -529,6 +531,7 @@ impl SettingsApp {
             device: DevicePage::new(),
             hotkeys_page: HotkeysPage::new(),
             ocr: OcrPage::new(),
+            translation_page: TranslationPage::new(),
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme: Value::Null,
@@ -1861,6 +1864,7 @@ impl App for SettingsApp {
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
         self.save_llm_instructions_on_leaving();
         self.ocr.left(&self.config, self.core_link.as_deref());
+        self.translation_page.left(&self.config, self.core_link.as_deref());
         // The hotkeys paused for their page work again, also while the window is hidden.
         self.hotkeys_page.left(&self.config, self.platform.hotkeys.as_ref());
         if self.close_hides_to_tray() {
@@ -2664,6 +2668,16 @@ impl SettingsApp {
 
         // Group 1: IME text input, translation prompt & enumerated compute devices, on the translation page
         if page.id() == PageId::Translation {
+        // The model that translates on this PC comes first, then its device, then the APIs and
+        // servers. Showing the page reads what the core keeps and asks no service.
+        let translation_link = self.core_link.clone();
+        let translation_now = Instant::now();
+        if let Some(link) = &translation_link
+            && let Some(wait) = self.translation_page.poll(link, translation_now)
+        {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        }
+        self.translation_page.show_local(ui, theme, page, &self.config, translation_link.as_deref());
         page.section(ui, sections::TRANSLATION, |ui, page| {
         setting_group(ui, theme, &tr!(text::translation::TITLE).to_string(), |ui| {
             let desc: &str = &tr!(text::translation::INSTRUCTIONS_DESCRIPTION).to_string();
@@ -2739,10 +2753,17 @@ impl SettingsApp {
             });
         });
         });
+        self.translation_page.show_rest(ui, theme, page, &self.config, translation_link.as_deref(), self.platform.urls.as_ref(), translation_now);
         } else if self.llm_instructions_focused {
             self.llm_instructions_focused = false;
             self.llm_instructions_request = Some(FieldRequest::Leave);
             ui.request_repaint();
+        }
+
+        if page.id() != PageId::Translation {
+            // Another page is shown: what was typed on the Translation page is saved, and
+            // nothing more is read.
+            self.translation_page.left(&self.config, self.core_link.as_deref());
         }
 
         // The Appearance page starts with the language of the screen and the theme.

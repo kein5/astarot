@@ -480,6 +480,11 @@ pub struct TextSpec<'a> {
 /// Draws a text field. Answers whether it has the keyboard and whether Enter was pressed in it;
 /// its host then asks [`Texts::settle`] for the text to save.
 pub fn text_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spec: TextSpec<'_>) -> (bool, bool) {
+    text_field_with(ui, page, texts, spec, false)
+}
+
+/// [`text_field`], that hides what is typed when `secret`: a key or a password.
+pub fn text_field_with(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spec: TextSpec<'_>, secret: bool) -> (bool, bool) {
     let field = texts.fields.entry(spec.id).or_default();
     // What is typed is not replaced under the keyboard, nor what was sent while it waits. Once
     // what was sent is answered, the field shows what the core kept.
@@ -490,7 +495,10 @@ pub fn text_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spe
     }
     let disabled = spec.disabled || spec.pending;
     let before = field.text.clone();
-    let input = ui.text_input(&mut field.text).disabled(disabled).aria_label(spec.name);
+    let mut input = ui.text_input(&mut field.text).disabled(disabled).aria_label(spec.name);
+    if secret {
+        input = input.password();
+    }
     let response = match spec.width {
         Some(width) => input.w(width).response(),
         None => input.w_fill().response(),

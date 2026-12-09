@@ -47,7 +47,7 @@ fn absent_sections() -> Vec<&'static str> {
     let mut absent = vec![sections::VOICE_ROUTE, sections::VIRTUAL_MIC];
     for entry in astarot_ui::settings_frame::SETTINGS {
         // The advanced page's own rows came later too: their sections are all named dvanced_….
-        let later = !KNOWN_PAGES.contains(&entry.page) || entry.section.starts_with("advanced_") || entry.section.starts_with("appearance_");
+        let later = !KNOWN_PAGES.contains(&entry.page) || entry.section.starts_with("advanced_") || entry.section.starts_with("appearance_") || entry.section.starts_with("translation_");
         if later && !absent.contains(&entry.section) {
             absent.push(entry.section);
         }
@@ -1368,7 +1368,7 @@ fn a_search_result_puts_the_keyboard_on_the_settings_own_control() {
         // The rows the core keeps (the language, the theme and the like) take no keyboard
         // without a core: this window has none, so they are left out here. Their own tests
         // reach them over a running core.
-        let kept_by_core = |entry: &&astarot_ui::settings_frame::SettingEntry| entry.section.starts_with("appearance_");
+        let kept_by_core = |entry: &&astarot_ui::settings_frame::SettingEntry| entry.section.starts_with("appearance_") || entry.section.starts_with("translation_");
         for entry in SETTINGS.iter().filter(|entry| matches!(entry.page, PageId::Translation | PageId::Appearance)).filter(|entry| !kept_by_core(entry)) {
             assert!(app.settings_frame_mut().open_setting(entry.id), "{language}: {}", entry.id);
             for _ in 0..4 {

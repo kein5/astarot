@@ -817,8 +817,17 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     };
     // The translation page, then the appearance page, which the rest of the test reads.
     let translation = ctx.accessibility().nodes;
-    assert_eq!(named(&translation, Role::ComboBox), ["AI翻訳の処理デバイス", "処理タイプ"]);
-    assert_eq!(named(&translation, Role::TextInput), ["設定を検索", "追加の指示"]);
+    assert_eq!(
+        named(&translation, Role::ComboBox),
+        ["翻訳モデル", "AI翻訳の処理デバイス", "処理タイプ", "Plamoモデルを選択", "Geminiモデルを選択", "OpenAIモデルを選択", "Groqモデルを選択", "OpenRouterモデルを選択", "LM Studioモデルを選択", "Ollamaモデルを選択", "サーバーのモデル"]
+    );
+    let fields = named(&translation, Role::TextInput);
+    assert_eq!(fields.first().map(String::as_str), Some("設定を検索"));
+    for field in ["追加の指示", "LM Studio の URL", "サーバーの URL"] {
+        assert!(fields.iter().any(|name| name == field), "{field}: {fields:?}");
+    }
+    // A key is typed into a field that hides it.
+    assert!(named(&translation, Role::PasswordInput).iter().any(|name| name == "DeepL APIキー" || name.starts_with("DeepL")), "{:?}", named(&translation, Role::PasswordInput));
     open_page(&mut ctx, &mut target, &mut app, PageId::Appearance);
     let nodes = ctx.accessibility().nodes;
     assert_eq!(named(&nodes, Role::ComboBox), ["UIの言語", "テーマ", "使用フォント"]);

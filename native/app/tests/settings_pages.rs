@@ -17,6 +17,7 @@ use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::ocr_page::OcrPage;
+use astarot_ui::translation_page::{Server, TranslationPage};
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
 use astarot_ui::core_link::{CoreLink, endpoint};
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
@@ -45,6 +46,7 @@ struct Host {
     /// The app's global keys: a stand-in that records what it is asked.
     keys: Arc<KeysOnRecord>,
     ocr: OcrPage,
+    translation: TranslationPage,
 }
 
 /// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
@@ -131,10 +133,24 @@ impl App for Host {
                     self.ocr.poll(&link, now);
                     self.ocr.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
+                PageId::Translation => {
+                    // As the settings window does for the pages that are no longer shown.
+                    self.hotkeys.left(config, self.keys.as_ref());
+                    self.ocr.left(config, Some(&link));
+                    self.appearance.left(config, Some(&link));
+                    self.device.left(config, Some(&link));
+                    self.advanced.left(config, Some(&link));
+                    self.vrchat.left(config, Some(&link));
+                    let now = Instant::now();
+                    self.translation.poll(&link, now);
+                    self.translation.show_local(ui, &theme, page, config, Some(&link));
+                    self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now);
+                }
                 _ => {
                     // As the settings window does for a page that is no longer shown.
                     self.hotkeys.left(config, self.keys.as_ref());
                     self.ocr.left(config, Some(&link));
+                    self.translation.left(config, Some(&link));
                     self.appearance.left(config, Some(&link));
                     self.device.left(config, Some(&link));
                     self.advanced.left(config, Some(&link));
@@ -157,7 +173,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -1290,5 +1306,93 @@ fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
     stage.type_text("VRChat");
     stage.app.frame.open_page(PageId::Translation);
     stage.frames_until("the core saves what was typed", |stage| stage.app.config().read(keys::OCR_WINDOW_TITLE) == "VRChat");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the Translation page
+
+#[test]
+fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_commercial_license() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Translation);
+
+    // Shown, the page reads what the core keeps; no server is checked and nothing is downloaded.
+    stage.frames_until("the page has read the core", |stage| {
+        stage.app.translation.connected(Server::LmStudio).is_some() && stage.app.translation.connected(Server::Ollama).is_some()
+    });
+    assert_eq!(stage.app.translation.connected(Server::LmStudio), Some(false));
+    assert!(stage.says("LM Studio connection required"));
+    let jobs = run.read("model_download_state");
+    assert!(jobs["jobs"].as_object().is_none_or(serde_json::Map::is_empty), "no download was started: {jobs}");
+
+    // A key the core refuses by its form: the reason is said, nothing is saved, and the field
+    // does not keep what was typed.
+    let key = "Gemini API key";
+    stage.frames_until("the field takes typing", |stage| !stage.node(Role::PasswordInput, key).is_disabled());
+    stage.click(Role::PasswordInput, key);
+    stage.type_text("too-short");
+    stage.key(Key::Enter);
+    stage.frames_until("the core refuses the key", |stage| stage.says("The Gemini API key is too short."));
+    assert!(!stage.app.config().read(keys::AUTH_KEYS).has("Gemini_API"));
+    assert!(!stage.says("too-short"), "what was typed is not kept");
+    assert!(stage.says("No key is saved. Paste the key and press Enter."));
+
+    // An address without http:// is not sent, and Escape puts the saved one back.
+    let url = "LM Studio URL";
+    let saved_url = stage.app.config().translation().lmstudio_url;
+    stage.click(Role::TextInput, url);
+    clear_field(&mut stage, url);
+    stage.type_text("localhost:1234");
+    stage.key(Key::Enter);
+    assert!(stage.says("Enter the address of the LM Studio server, starting with http:// or https://"));
+    assert_eq!(stage.app.config().translation().lmstudio_url, saved_url);
+    stage.key(Key::Escape);
+    stage.frames(2);
+    assert_eq!(stage.node(Role::TextInput, url).value(), Some(saved_url.as_str()));
+
+    // The temperature, under "More settings": one out of range is not sent; one in range is
+    // saved on Enter.
+    // The page is long: the setting is reached as a search result reaches it, which opens the
+    // fold and puts the keyboard on the field.
+    let temperature = "Temperature";
+    assert!(stage.app.frame.open_setting("translation.temperature"));
+    stage.frames_until("the fold opens on the field", |stage| stage.focused() == Some((Role::TextInput, temperature.to_owned())));
+    stage.type_text("3");
+    stage.key(Key::Enter);
+    assert!(stage.says("Enter a temperature from 0 to 2 with at most two decimal places"));
+    assert_eq!(stage.app.config().translation().llm_temperature, "");
+    clear_field(&mut stage, temperature);
+    stage.type_text("0.3");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the temperature", |stage| stage.app.config().translation().llm_temperature == "0.3");
+
+    // A model with a non-commercial license is used only after its license was agreed to.
+    let config = run.link.backend().core().config();
+    config
+        .write(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT, serde_json::json!({ "m2m100_418M-ct2-int8": true, "nllb-200-distilled-600M-ct2-int8": true }))
+        .expect("the models on this PC are set");
+    let model = "Translation model";
+    stage.frames_until("the model can be chosen", |stage| !stage.node(Role::ComboBox, model).is_disabled());
+    // The page is long: the row is reached as a search result reaches it.
+    assert!(stage.app.frame.open_setting("translation.model"));
+    stage.frames_until("the keyboard is on the model", |stage| stage.focused() == Some((Role::ComboBox, model.to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("the license is asked for", |stage| stage.find(Role::Button, "Use this model").is_some());
+    assert!(stage.node(Role::Button, "Use this model").is_disabled(), "not before the license is agreed to");
+    stage.click(Role::Button, "Cancel");
+    stage.frames(3);
+    assert_eq!(stage.app.config().translation().weight_type, "m2m100_418M-ct2-int8", "nothing was sent");
+
+    // The page is long: the row is reached as a search result reaches it.
+    assert!(stage.app.frame.open_setting("translation.model"));
+    stage.frames_until("the keyboard is on the model", |stage| stage.focused() == Some((Role::ComboBox, model.to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("the license is asked for again", |stage| stage.find(Role::Button, "Use this model").is_some());
+    stage.click(Role::CheckBox, "I have read the license and will use this model only for non-commercial purposes.");
+    stage.click(Role::Button, "Use this model");
+    stage.frames_until("the core saves the model", |stage| stage.app.config().translation().weight_type == "nllb-200-distilled-600M-ct2-int8");
+    assert!(stage.says("Non-commercial license (CC-BY-NC-4.0)"));
     assert!(run.link.shutdown(TIMEOUT));
 }
