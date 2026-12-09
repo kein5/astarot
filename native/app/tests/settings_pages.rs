@@ -1760,7 +1760,20 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     stage.frames_until("the field empties", |stage| stage.node(Role::TextInput, filter).value().unwrap_or_default().is_empty());
     // The buttons take a press again once the core has answered the change before.
     stage.frames_until("the word's button can be pressed", |stage| !stage.node(Role::Button, "Remove spam").is_disabled());
-    stage.click(Role::Button, "Remove spam");
+    // By the keyboard, back from the field to the word's button: a press by the pointer can
+    // miss a button that the list moved meanwhile.
+    for _ in 0..6 {
+        if stage.focused() == Some((Role::Button, "Remove spam".to_owned())) {
+            break;
+        }
+        stage.ctx.input.shift = true;
+        stage.ctx.input.keys.push(Key::Tab);
+        stage.frames(1);
+        stage.ctx.input.shift = false;
+        stage.frames(2);
+    }
+    assert_eq!(stage.focused(), Some((Role::Button, "Remove spam".to_owned())));
+    stage.key(Key::Space);
     stage.frames_until("the core removes the word", |stage| stage.app.config().transcription().mic_word_filter == ["ham"]);
 
     // A record timeout longer than the phrase timeout is not sent; once the phrase timeout is
