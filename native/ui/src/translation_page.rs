@@ -130,7 +130,9 @@ pub fn temperature_holds(typed: &str) -> bool {
 /// Whether an address of LM Studio or Ollama can be sent: `http://` or `https://` and no spaces
 /// (`fieldChecks.ts`).
 pub fn server_url_holds(typed: &str) -> bool {
-    let rest = typed.strip_prefix("http://").or_else(|| typed.strip_prefix("https://"));
+    // The scheme in any case, as the core takes it (`HTTP://` too).
+    let scheme = |prefix: &str| typed.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix)).then(|| &typed[prefix.len()..]);
+    let rest = scheme("http://").or_else(|| scheme("https://"));
     rest.is_some_and(|rest| !rest.is_empty() && !rest.chars().any(char::is_whitespace))
 }
 
@@ -895,6 +897,9 @@ mod tests {
         assert!(!server_url_holds("http://"));
         assert!(!server_url_holds("http://a b"));
         assert!(!server_url_holds("ftp://host"));
+        // The scheme in any case, as the core takes it.
+        assert!(server_url_holds("HTTP://127.0.0.1:1234/v1"));
+        assert!(!server_url_holds("HTTP:// a"));
     }
 
     #[test]

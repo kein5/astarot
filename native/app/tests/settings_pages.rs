@@ -1816,7 +1816,19 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
 #[test]
 fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     let _language = astarot_i18n::testing::use_language("en");
-    let run = Run::start();
+    // VOICEVOX is looked for on a server of the test's own, not at its usual port of this PC:
+    // it counts the connections and closes each at once.
+    let engine_server = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let engine_url = format!("http://{}", engine_server.local_addr().expect("its address"));
+    let reached = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&reached);
+    std::thread::spawn(move || {
+        for stream in engine_server.incoming().flatten() {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(stream);
+        }
+    });
+    let run = Run::start_with(move |settings, _| settings["VOICE_SETTINGS"]["voicevox_url"] = serde_json::json!(engine_url));
     run.ready();
     let mut stage = stage_on(&run, PageId::Tts);
     let voice = |stage: &Stage<Host>, field: &str| stage.app.config().get("VOICE_SETTINGS")[field].as_str().unwrap_or_default().to_owned();
@@ -1862,6 +1874,7 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     assert_eq!(voice(&stage, "engine_voice_id"), "");
     stage.frames_until("the engine was checked", |stage| stage.app.tts.engine_result().is_some());
     assert_eq!(stage.app.tts.engine_result().expect("an answer")["engine"], "voicevox");
+    assert!(reached.load(std::sync::atomic::Ordering::SeqCst) > 0, "the check went to the test's server");
     stage.frames_until("the rows are free again", |stage| !stage.app.tts.is_saving());
 
     // The monitor, under "More settings": on, then a step of its volume by the keyboard.
