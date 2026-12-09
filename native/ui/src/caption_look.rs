@@ -7,7 +7,9 @@
 //! - There are two overlays, one line and several lines, and one editor: a choice says which
 //!   of the two it edits, the one-line overlay first.
 //! - The look of an overlay is one value of the settings (`OVERLAY_SMALL_LOG_SETTINGS`,
-//!   `OVERLAY_LARGE_LOG_SETTINGS`), written whole with the one part that changed.
+//!   `OVERLAY_LARGE_LOG_SETTINGS`). A change names the one part that changed and leaves the
+//!   others to the core, which keeps what is saved for them: a part another screen or the
+//!   headset changed meanwhile is not put back.
 //! - A slider is saved when it is let go, and a step by the keyboard at once. The shipping app
 //!   also sends while a slider is dragged; here the overlay moves when the slider is let go.
 //! - "Check how it looks" sends sample text to the overlays every second while it is on, so
@@ -70,6 +72,14 @@ impl Log {
         match self {
             Log::Small => "vr.look.small",
             Log::Large => "vr.look.large",
+        }
+    }
+
+    /// Its place among the two.
+    const fn index(self) -> usize {
+        match self {
+            Log::Small => 0,
+            Log::Large => 1,
         }
     }
 
@@ -182,13 +192,22 @@ pub const PARTS: [Part; 10] = [
 /// The trackers an overlay can follow, as they are saved.
 const TRACKERS: [(&str, Key); 3] = [("HMD", text::HMD), ("LeftHand", text::LEFT_HAND), ("RightHand", text::RIGHT_HAND)];
 
-/// The look with one of its parts changed.
+/// The look with one of its parts changed: what the editor shows while the change is on its way.
 pub fn with_part(look: &Value, field: &str, value: Value) -> Value {
     let mut changed = look.clone();
     if let Some(parts) = changed.as_object_mut() {
         parts.insert(field.to_owned(), value);
     }
     changed
+}
+
+/// The request that changes one part of a look and nothing else: every part is named, as the
+/// core asks, and each of the others is left empty, which the core reads as "keep what is saved".
+pub fn change_of(field: &str, value: Value) -> Value {
+    let mut request: serde_json::Map<String, Value> = PARTS.iter().map(|part| (part.field.to_owned(), Value::Null)).collect();
+    request.insert("tracker".to_owned(), Value::Null);
+    request.insert(field.to_owned(), value);
+    Value::Object(request)
 }
 
 /// The sample text of a turn: once, twice, up to [`SAMPLE_REPEATS`] times, joined by spaces.
@@ -212,16 +231,17 @@ pub struct CaptionLook {
     /// Which overlay is edited.
     editing: Log,
     sliders: Sliders,
-    /// The look that was sent while the core has not answered: shown meanwhile, so that the
-    /// sliders do not go back to the saved look and forth again.
-    sent: Option<(Log, Value)>,
+    /// The look of each overlay as it was sent, while the core has not answered: shown
+    /// meanwhile, so that the sliders do not go back to the saved look and forth again. Each
+    /// overlay keeps its own until its own change was answered, whichever one is edited.
+    sent: [Option<Value>; 2],
     sample: Option<Sample>,
     sample_request: RequestSlot,
 }
 
 impl Default for CaptionLook {
     fn default() -> Self {
-        Self { editing: Log::Small, sliders: Sliders::new(), sent: None, sample: None, sample_request: RequestSlot::new() }
+        Self { editing: Log::Small, sliders: Sliders::new(), sent: [None, None], sample: None, sample_request: RequestSlot::new() }
     }
 }
 
@@ -268,19 +288,23 @@ impl CaptionLook {
     pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, writes: &mut Writes, now: Instant) {
         let ready = link.is_some_and(CoreLink::is_ready);
         let log = self.editing;
-        let pending = writes.is_pending(log.write_id());
-        if !pending {
-            self.sent = None;
+        // What was sent is kept for each overlay until its own change was answered.
+        for other in Log::ALL {
+            if !writes.is_pending(other.write_id()) {
+                self.sent[other.index()] = None;
+            }
         }
+        let pending = writes.is_pending(log.write_id());
+        // A reset writes both overlays: not while a change of either still waits, or the reset
+        // of that one would not be sent.
+        let any_pending = Log::ALL.iter().any(|log| writes.is_pending(log.write_id()));
         // The look shown: what was sent while the core has not answered, else what is saved.
-        let look = match &self.sent {
-            Some((sent_for, sent)) if *sent_for == log => sent.clone(),
-            _ => config.read(log.setting()),
-        };
+        let look = self.sent[log.index()].clone().unwrap_or_else(|| config.read(log.setting()));
         let disabled = !ready || pending;
         let any_on = config.read(keys::OVERLAY_SMALL_LOG) || config.read(keys::OVERLAY_LARGE_LOG);
         let sampling = self.is_sampling();
-        let mut changed: Option<Value> = None;
+        // The part that was changed, by its name in the saved value, with its new value.
+        let mut changed: Option<(&str, Value)> = None;
         let mut edit_other: Option<Log> = None;
         let (mut toggle_sample, mut restore) = (false, false);
         let sliders = &mut self.sliders;
@@ -315,7 +339,7 @@ impl CaptionLook {
                         SliderRow { id: part.id, label: part.label, description: None, value, min: part.min, max: part.max, step: part.step, said: &said, disabled, refusal: None },
                     );
                     if let Some(shown) = let_go {
-                        changed = Some(with_part(&look, part.field, part.unit.to_saved(shown)));
+                        changed = Some((part.field, part.unit.to_saved(shown)));
                     }
                 }
 
@@ -328,7 +352,7 @@ impl CaptionLook {
                     ChoiceRow { id: "vr.look.tracker", label: text::TRACKER, description: None, value: tracker, options: &trackers, disabled, refusal: None },
                 );
                 if let Some(tracker) = chosen {
-                    changed = Some(with_part(&look, "tracker", json!(tracker)));
+                    changed = Some(("tracker", json!(tracker)));
                 }
 
                 // Sample text in the headset while the look is adjusted: only with an overlay on.
@@ -352,7 +376,7 @@ impl CaptionLook {
                     theme,
                     page,
                     writes,
-                    ready && !pending,
+                    ready && !any_pending,
                     ButtonRow {
                         id: "vr.restore_default_settings",
                         label: text::RESTORE_DEFAULT_SETTINGS,
@@ -376,16 +400,18 @@ impl CaptionLook {
         }
         let Some(link) = link else { return };
         if restore {
+            // The defaults name every part: a reset is the whole look.
             for log in Log::ALL {
-                writes.send(link, log.write_id(), &endpoint::set_data(log.name()), Some(&default_look(log)));
+                if writes.send(link, log.write_id(), &endpoint::set_data(log.name()), Some(&default_look(log))) {
+                    self.sent[log.index()] = Some(default_look(log));
+                }
             }
-            self.sent = Some((log, default_look(log)));
             self.sliders.clear();
             ui.request_repaint();
-        } else if let Some(look) = changed
-            && writes.send(link, log.write_id(), &endpoint::set_data(log.name()), Some(&look))
+        } else if let Some((field, value)) = changed
+            && writes.send(link, log.write_id(), &endpoint::set_data(log.name()), Some(&change_of(field, value.clone())))
         {
-            self.sent = Some((log, look));
+            self.sent[log.index()] = Some(with_part(&look, field, value));
             ui.request_repaint();
         }
     }
@@ -438,6 +464,24 @@ mod tests {
             let shown = part.unit.of_saved(&look[part.field]);
             assert!((part.min..=part.max).contains(&shown), "{}: {shown}", part.field);
         }
+    }
+
+    #[test]
+    fn a_change_names_every_part_and_leaves_all_but_one_to_the_core() {
+        let request = change_of("opacity", json!(0.5));
+        let parts = request.as_object().expect("an object");
+        // The eleven parts the core asks for, and no other.
+        assert_eq!(parts.len(), 11);
+        assert_eq!(parts["opacity"], json!(0.5));
+        assert!(parts.iter().filter(|(name, _)| name.as_str() != "opacity").all(|(_, value)| value.is_null()), "{request}");
+        // The same names as a whole look has.
+        let whole = default_look(Log::Small);
+        let mut names: Vec<&String> = parts.keys().collect();
+        let mut expected: Vec<&String> = whole.as_object().expect("an object").keys().collect();
+        names.sort();
+        expected.sort();
+        assert_eq!(names, expected);
+        assert_eq!(change_of("tracker", json!("RightHand"))["tracker"], json!("RightHand"));
     }
 
     #[test]
