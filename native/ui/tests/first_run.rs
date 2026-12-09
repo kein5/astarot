@@ -63,6 +63,11 @@ struct Stage {
 
 impl Stage {
     fn new(found: Found) -> Self {
+        Self::with_height(found, 1400.0)
+    }
+
+    /// In a window `height` high.
+    fn with_height(found: Found, height: f32) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let config = open_config(dir.path());
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
@@ -72,7 +77,7 @@ impl Stage {
         let app = Host { first_run, config, theme, found, outcomes: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
-        let target = Offscreen::new(900.0, 1400.0, 1.0).expect("offscreen");
+        let target = Offscreen::new(900.0, height, 1.0).expect("offscreen");
         let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0, _dir: dir };
         stage.frames(4);
         stage
@@ -148,6 +153,26 @@ fn the_first_step_asks_the_language_and_the_uses_in_both_languages() {
         // "Next" has the keyboard when it opens.
         assert_eq!(stage.focused(), Some((Role::Button, text::uses::NEXT.to_string())), "{language}");
     }
+}
+
+#[test]
+fn in_a_low_window_tab_goes_round_every_control_of_the_step() {
+    let _language = astarot_i18n::testing::use_language("en");
+    // The dialog is higher than the window: its first controls are scrolled out of view.
+    let mut stage = Stage::with_height(Found::default(), 360.0);
+    assert_eq!(stage.focused(), Some((Role::Button, text::uses::NEXT.to_string())));
+    // From "Next", the last control, Tab goes round to the first one the keyboard can use:
+    // the first place the app is used (the language waits for a core here).
+    stage.key(Key::Tab);
+    let first = astarot_ui::settings_frame::usage::Environment::ALL[0].label().to_string();
+    assert_eq!(stage.focused(), Some((Role::RadioButton, first)));
+    // And back with Shift+Tab, to "Next".
+    stage.ctx.input.shift = true;
+    stage.ctx.input.keys.push(Key::Tab);
+    stage.frames(1);
+    stage.ctx.input.shift = false;
+    stage.frames(2);
+    assert_eq!(stage.focused(), Some((Role::Button, text::uses::NEXT.to_string())));
 }
 
 #[test]

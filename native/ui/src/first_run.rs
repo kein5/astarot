@@ -30,6 +30,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, status_reado
 use serde_json::{Value, json};
 
 use crate::appearance_page::LANGUAGES;
+use crate::tab_stops::TabStops;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::settings_frame::usage::{Environment, Purpose, picked_purposes, toggle_purpose};
 use crate::settings_frame::PageId;
@@ -235,6 +236,10 @@ pub struct FirstRun {
     step: Step,
     display_ticked: bool,
     was_ready: bool,
+    /// The dialog's controls in Tab order, so that Tab reaches those scrolled out of view in a
+    /// low window too; made a closed round once it is first drawn.
+    stops: TabStops,
+    stops_closed: bool,
 }
 
 impl FirstRun {
@@ -348,12 +353,19 @@ impl FirstRun {
         }
         let title = tr!(text::TITLE).to_string();
         let mut close = false;
+        if !self.stops_closed {
+            self.stops = TabStops::new().closed();
+            self.stops_closed = true;
+        }
+        self.stops.begin();
         dialog(ui, theme, SETUP_DIALOG, &title, |ui| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| match self.step {
                 Step::Uses => self.show_uses(ui, theme, config, link, found, &mut outcome, &mut close),
                 Step::Prepare => self.show_prepare(ui, theme, config, link, found, &mut outcome, &mut close),
             });
         });
+        // Tab goes round every control of the step, also the ones scrolled out of view.
+        self.stops.end(ui);
         if close || outcome.open_page.is_some() || outcome.open_virtual_mic_guide {
             self.close();
             ui.close_dialog(SETUP_DIALOG);
@@ -378,7 +390,11 @@ impl FirstRun {
         ui.row().gap(theme.spacing.medium).children(|ui| {
             for (id, name) in LANGUAGES {
                 let words = (*name).to_owned();
-                ui.radio(&mut language, (*id).to_owned(), &words).disabled(!ready || self.language.is_pending());
+                let off = !ready || self.language.is_pending();
+                let choice = ui.radio(&mut language, (*id).to_owned(), &words).disabled(off).response();
+                if !off {
+                    self.stops.add(&choice);
+                }
             }
         });
         if language != saved
@@ -398,7 +414,8 @@ impl FirstRun {
         ui.column().gap(theme.spacing.xsmall).children(|ui| {
             for choice in Environment::ALL {
                 let words = choice.label().to_string();
-                ui.radio(&mut environment, choice, &words).tooltip(choice.description());
+                let response = ui.radio(&mut environment, choice, &words).tooltip(choice.description()).response();
+                self.stops.add(&response);
             }
         });
         if environment != saved {
@@ -417,12 +434,18 @@ impl FirstRun {
                 // The last use picked stays: something is always picked.
                 let last = checked && picked.as_deref().is_some_and(|picked| picked.len() == 1);
                 let words = format!("{} — {}", purpose.label(), purpose.description());
-                if ui.checkbox(&mut checked, &words).disabled(last).changed() {
+                let response = ui.checkbox(&mut checked, &words).disabled(last).response();
+                if !last {
+                    self.stops.add(&response);
+                }
+                if response.changed() {
                     toggled = Some(purpose);
                 }
             }
             let mut all = everything;
-            if ui.checkbox(&mut all, tr!(text::uses::EVERYTHING)).changed() {
+            let response = ui.checkbox(&mut all, tr!(text::uses::EVERYTHING)).response();
+            self.stops.add(&response);
+            if response.changed() {
                 toggled = Some(Purpose::All);
             }
         });
@@ -453,14 +476,18 @@ impl FirstRun {
                 })
                 .collect();
             let words = tr!(text::uses::DISPLAY_DEFAULTS, items = items.join(&separator)).to_string();
-            ui.checkbox(&mut self.display_ticked, &words);
+            let response = ui.checkbox(&mut self.display_ticked, &words).response();
+            self.stops.add(&response);
         }
 
         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-            if ui.button(tr!(text::LATER)).outline().clicked() {
+            let later = ui.button(tr!(text::LATER)).outline().response();
+            self.stops.add(&later);
+            if later.clicked() {
                 *close = true;
             }
             let next = ui.button(tr!(text::uses::NEXT)).primary().response();
+            self.stops.add(&next);
             focus_when_shown(ui, &next);
             if next.clicked() {
                 if self.display_ticked {
@@ -512,8 +539,12 @@ impl FirstRun {
                 (ReadoutTone::Failed, tr!(text::found::VIRTUAL_MIC_MISSING).to_string())
             };
             status_readout(ui, theme, tone, &format!("{}: {words}", tr!(text::found::VIRTUAL_MIC)));
-            if !cable && ui.button(tr!(text::found::VIRTUAL_MIC_OPEN)).outline().clicked() {
-                outcome.open_virtual_mic_guide = true;
+            if !cable {
+                let guide = ui.button(tr!(text::found::VIRTUAL_MIC_OPEN)).outline().response();
+                self.stops.add(&guide);
+                if guide.clicked() {
+                    outcome.open_virtual_mic_guide = true;
+                }
             }
         }
         if focus.recognition {
@@ -532,6 +563,7 @@ impl FirstRun {
         // Where each feature the uses need is prepared: its page, which asks for the consent.
         ui.text(tr!(own_text::PREPARE_HEADING)).text_size(theme.typography.subheading);
         ui.text(tr!(own_text::PREPARE_LEAD)).text_size(small);
+        let stops = &mut self.stops;
         let mut lead_to = |ui: &mut Ui<'_>, heading: String, what: Option<String>, page: PageId, action: Option<String>| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 ui.text(heading).font_weight(cpui::FontWeight::SEMIBOLD);
@@ -543,7 +575,9 @@ impl FirstRun {
                     Some(action) => tr!(page_link::DO, action = action, page = name).to_string(),
                     None => tr!(page_link::OPEN, page = name).to_string(),
                 };
-                if ui.button(&words).outline().clicked() {
+                let button = ui.button(&words).outline().response();
+                stops.add(&button);
+                if button.clicked() {
                     outcome.open_page = Some(page);
                 }
             });
@@ -567,10 +601,13 @@ impl FirstRun {
 
         ui.text(tr!(own_text::DONE_HINT)).text_size(small).text_color(theme.palette.description_text);
         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
-            if ui.button(tr!(text::LATER)).outline().clicked() {
+            let later = ui.button(tr!(text::LATER)).outline().response();
+            self.stops.add(&later);
+            if later.clicked() {
                 *close = true;
             }
             let done = ui.button(tr!(text::DONE)).primary().response();
+            self.stops.add(&done);
             focus_when_shown(ui, &done);
             if done.clicked() {
                 // Ends the suggestion; nothing is turned on.
