@@ -396,8 +396,7 @@ impl SettingsApp {
         let reduced_motion = platform.accessibility.prefers_reduced_motion();
         // The theme drawn with, and the saved value it was made from: a later change is
         // compared with this one, also before the first frame.
-        let applied_theme = config.read(keys::THEME);
-        let theme = theme_from_config(&config, reduced_motion);
+        let (theme, applied_theme) = theme_and_saved(&config, reduced_motion);
 
         let save_state = Arc::new(Mutex::new(SaveCallbackState::default()));
         {
@@ -1653,10 +1652,12 @@ impl App for SettingsApp {
             self.refresh_config_rows();
         }
         // A theme the core saved since the last frame is the one to draw with.
-        let saved_theme = self.config.read(keys::THEME);
-        if saved_theme != self.applied_theme {
-            self.applied_theme = saved_theme;
-            self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
+        // The theme and the value it is compared with come from one read: a theme saved
+        // between two reads would otherwise be marked as drawn while another is drawn.
+        let appearance = self.config.appearance();
+        if appearance.theme != self.applied_theme {
+            self.theme = theme_of(&appearance, self.platform.accessibility.prefers_reduced_motion());
+            self.applied_theme = appearance.theme;
             ui.set_theme(self.theme.to_cpui_theme());
             ui.request_repaint();
         }
@@ -3193,7 +3194,18 @@ fn render_footer_bar(
 /// the sizes of `UI_SCALING` and the reduced-motion preference. A `THEME` that names no theme
 /// this version knows gives the default one.
 pub fn theme_from_config(config: &Config, reduced_motion: bool) -> SegalTheme {
+    theme_and_saved(config, reduced_motion).0
+}
+
+/// [`theme_from_config`], and the `THEME` it was built from: both from one read, so that what is
+/// drawn and what it is compared with are the same.
+fn theme_and_saved(config: &Config, reduced_motion: bool) -> (SegalTheme, Value) {
     let appearance = config.appearance();
+    (theme_of(&appearance, reduced_motion), appearance.theme)
+}
+
+/// The theme of the appearance settings that were read.
+fn theme_of(appearance: &astarot_core::config::AppearanceConfig, reduced_motion: bool) -> SegalTheme {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let custom = &appearance.theme["custom"];
     SegalTheme::for_setting(&text(&appearance.theme["preset"]), &text(&custom["base"]), &text(&custom["accent"]))

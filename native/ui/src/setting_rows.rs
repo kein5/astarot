@@ -527,8 +527,10 @@ pub fn text_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spe
     land(ui, page, spec.id, &response, disabled);
     let focused = response.focused();
     if focused && ui.key_pressed(cpui::Key::Escape) {
-        // The saved text again, and nothing is sent.
+        // The saved text again, and nothing is sent. It is what an edit is told from from now
+        // on: a text typed after it that differs is an edit, even when it is the one before.
         field.text = spec.saved.to_owned();
+        field.taken = Some(spec.saved.to_owned());
         field.problem = None;
         ui.request_repaint();
         return (focused, false);
