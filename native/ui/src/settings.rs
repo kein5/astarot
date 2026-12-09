@@ -250,6 +250,8 @@ pub struct SettingsApp {
     telemetry: Telemetry,
     /// The models offered for download, their review and consent, and the downloads that run.
     downloads: ModelDownloads,
+    /// The models of one's own, under the model list.
+    user_models: crate::user_models::UserModels,
     runtimes: RuntimeSetup,
     /// Stop speech and Mute, read and pressed the same way from the control panel, the tray
     /// menu and the hotkeys.
@@ -518,6 +520,7 @@ impl SettingsApp {
             },
             telemetry: Telemetry::new(),
             downloads: ModelDownloads::new(),
+            user_models: crate::user_models::UserModels::new(),
             runtimes: RuntimeSetup::new(),
             voice: VoiceControls::new(),
             tray_voice: None,
@@ -3138,9 +3141,21 @@ impl SettingsApp {
                     {
                         ui.request_repaint_after(wait.max(Duration::from_millis(16)));
                     }
+                    self.downloads.use_devices(&self.config);
                     self.downloads.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
                 });
             });
+            // The models of one's own: registered under a name, used next to the catalog's.
+            // Showing them only reads the registrations.
+            let now = Instant::now();
+            let link = self.core_link.clone();
+            if let Some(link) = &link
+                && let Some(wait) = self.user_models.poll(link, self.platform.dialogs.as_ref(), now)
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            let uses = self.downloads.uses().to_vec();
+            self.user_models.show(ui, theme, page, &self.config, link.as_deref(), &uses, self.platform.dialogs.as_ref(), now);
             // The runtimes the features run on, in a section of their own under the models, so
             // that the search leads to them and not to the top of the models. The same rule
             // holds: the list only reads, and a setup starts from its review alone.

@@ -284,3 +284,94 @@ fn a_consent_given_for_another_version_of_a_runtime_is_refused_and_nothing_is_fe
     assert!(!run.dir.path().join("vc_runtimes").exists(), "nothing was written");
     assert!(run.link.shutdown(TIMEOUT));
 }
+
+// ------------------------------------------------------------------------- the hardware warning
+
+#[test]
+fn showing_the_list_asks_the_hardware_probe_once_and_warns_of_nothing_it_did_not_measure() {
+    let run = Run::start();
+    let mut downloads = read_catalog(&run);
+    // The probe that never ran is asked for once, as the shipping list does. Here no speech.cpp
+    // is there to list the devices, so it ends without a measure.
+    eventually("the probe ends", || {
+        downloads.poll(&run.link, Instant::now());
+        ["failed", "ready"].contains(&downloads.hardware().phase.as_str())
+    });
+    for _ in 0..20 {
+        downloads.poll(&run.link, Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(downloads.hardware().devices.is_empty(), "{:?}", downloads.hardware());
+    assert!(downloads.models().iter().all(|model| downloads.warning_of(model).is_none()), "a PC not measured is never too weak");
+    let received = run.received();
+    let probes = received.iter().filter(|endpoint| endpoint.contains("refresh_model_download_hardware")).count();
+    assert_eq!(probes, 1, "{received:?}");
+    assert!(!received.iter().any(|endpoint| endpoint.contains("start_model_download")), "{received:?}");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the models of one's own
+
+#[test]
+fn a_model_of_ones_own_is_registered_used_and_removed_and_its_file_stays() {
+    use astarot_ui::user_models::{Status, UserModels, expected_of, status_of};
+
+    let run = Run::start();
+    let downloads = read_catalog(&run);
+    let uses = downloads.uses().to_vec();
+    assert!(uses.iter().any(|model_use| model_use.target == "japanese"), "{uses:?}");
+    let file = run.dir.path().join("my voice.gguf");
+    std::fs::write(&file, b"GGUF").expect("write the model file");
+    let path = file.to_string_lossy().into_owned();
+    let config = run.link.backend().core().config();
+    let mut models = UserModels::new();
+    let dialogs = astarot_platform::QueuedDialogs::new();
+    let settle = |models: &mut UserModels| {
+        eventually("the core answers", || {
+            models.poll(&run.link, &dialogs, Instant::now());
+            !models.is_busy()
+        });
+    };
+    // Showing the list only reads the registrations.
+    settle(&mut models);
+    assert!(models.models().is_empty());
+
+    // A file of another kind is not sent; one of its kind is registered under the name.
+    models.fill_for_test("japanese", "My voice", &[("model", "C:\\voice.onnx")]);
+    assert!(!models.register(&run.link, &uses, Instant::now()));
+    assert_eq!(models.problem(), Some("model_kind"));
+    models.fill_for_test("japanese", " My voice ", &[("model", &path)]);
+    assert!(models.register(&run.link, &uses, Instant::now()));
+    settle(&mut models);
+    assert_eq!(models.models().len(), 1);
+    let model = models.models()[0].clone();
+    assert_eq!((model.name.as_str(), model.status.as_str()), ("My voice", "ok"));
+    assert_eq!(models.name(), "", "the form is cleared once the model is listed");
+
+    // The same name again is refused by the core, in the registrations' words.
+    models.fill_for_test("japanese", "My voice", &[("model", &path)]);
+    assert!(models.register(&run.link, &uses, Instant::now()));
+    settle(&mut models);
+    assert_eq!(models.refusal(), Some("user_model_exists"));
+    assert_eq!(models.name(), "My voice", "a refused registration keeps the form");
+
+    // Using it writes its path where the settings keep the Japanese model.
+    let expected = expected_of(config, "japanese").expect("the settings hold the Japanese model");
+    assert_eq!(status_of(&model, Some(&expected)), Status::Registered);
+    assert!(models.apply(&run.link, &model.id, &expected, Instant::now()));
+    settle(&mut models);
+    assert_eq!(models.refusal(), None);
+    let now = expected_of(config, "japanese").expect("still held");
+    assert_eq!(now["model"], serde_json::json!(path));
+    assert_eq!(status_of(&models.models()[0], Some(&now)), Status::InUse);
+
+    // Removing forgets the registration only: the file and the setting stay.
+    assert!(models.remove(&run.link, &model.id, Instant::now()));
+    settle(&mut models);
+    assert!(models.models().is_empty());
+    assert!(file.exists(), "the file is not deleted");
+    assert_eq!(expected_of(config, "japanese").expect("still held")["model"], serde_json::json!(path));
+    let received = run.received();
+    assert!(!received.iter().any(|endpoint| endpoint.contains("start_model_download")), "{received:?}");
+    assert!(run.link.shutdown(TIMEOUT));
+}

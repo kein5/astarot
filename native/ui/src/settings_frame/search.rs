@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, fork_distribution, main_page, model_downloads, speech_servers, telemetry_contents, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
+use astarot_i18n::keys::{app_update, config_page, fork_distribution, main_page, model_downloads, speech_servers, telemetry_contents, user_models, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -79,6 +79,8 @@ pub mod sections {
     pub const ADVANCED_RVC: &str = "advanced_rvc";
     /// The models offered for download, each with its review and consent.
     pub const MODEL_DOWNLOADS: &str = "model_downloads";
+    /// The models of one's own: registered under a name, and the form that registers one.
+    pub const USER_MODELS: &str = "user_models";
     /// The runtimes the features run on, each with its review and consent.
     pub const RUNTIME_SETUP: &str = "runtime_setup";
     /// Whether messages go to VRChat's chatbox, and whether a VRChat that takes them is found.
@@ -1226,7 +1228,15 @@ pub const SETTINGS: &[SettingEntry] = &[
         sections::MODEL_DOWNLOADS,
         model_downloads::TITLE,
         Some(model_downloads::HELP),
-        &[model_downloads::REVIEW],
+        &[model_downloads::REVIEW, model_downloads::HARDWARE_REFRESH],
+    ),
+    entry(
+        "models.user_models",
+        PageId::AdvancedSettings,
+        sections::USER_MODELS,
+        text::user_models::TITLE,
+        Some(user_models::REGISTER_HELP),
+        &[user_models::REGISTER_TITLE, user_models::REGISTER],
     ),
     // The runtimes are listed under the models, in a section of their own. Their rows show the
     // catalog's names, which the search finds them by.

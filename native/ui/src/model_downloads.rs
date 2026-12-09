@@ -32,7 +32,10 @@ use cpui::{FontWeight, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, dialog, fold, progress, status_readout};
 use serde_json::{Value, json};
 
-use crate::core_link::CoreLink;
+use astarot_core::config::Config;
+
+use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::model_hardware::{self, Hardware, Needs, Reason, Warning};
 use crate::fetch_flow::{self, Fetch, UNCONFIRMED, review_buttons, review_in};
 pub use crate::fetch_flow::{POLL_EVERY, REQUEST_WAIT};
 
@@ -119,6 +122,8 @@ pub struct CatalogModel {
     /// What the license restricts, by kind.
     pub restrictions: Vec<String>,
     pub voices: Vec<Voice>,
+    /// What its card and its measurement say it needs, for the hardware warning.
+    pub needs: Needs,
 }
 
 fn text_of(value: &Value, name: &str) -> String {
@@ -184,6 +189,7 @@ impl CatalogModel {
             artifacts,
             restrictions,
             voices,
+            needs: Needs::parse(value),
             id,
         })
     }
@@ -337,6 +343,19 @@ pub struct ModelDownloads {
     breakdown_open: bool,
     /// What the core refused of the last start or cancel, by its code.
     refusal: Option<String>,
+    /// What the hardware probe measured, and its reads.
+    hardware: Hardware,
+    hardware_read: RequestSlot,
+    hardware_refresh: RequestSlot,
+    hardware_asked: Option<Instant>,
+    /// Whether a probe was asked for because none had run: once a list.
+    hardware_started: bool,
+    /// Where each target's engine runs (`auto`, `cpu`, `gpu` or a device's name), and the local
+    /// translation's own device setting ([`Self::use_devices`]).
+    device_modes: HashMap<String, String>,
+    translation_device: Value,
+    /// The uses that take a model of one's own, from the catalog's kinds.
+    uses: Vec<crate::user_models::Use>,
 }
 
 impl ModelDownloads {
@@ -376,7 +395,85 @@ impl ModelDownloads {
     /// Once a frame while the list is shown: reads what is due and takes the answers
     /// ([`fetch_flow::poll`]). Starts nothing.
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
-        fetch_flow::poll(self, link, now)
+        let wait = fetch_flow::poll(self, link, now);
+        if !link.is_ready() {
+            return wait;
+        }
+        let probing = self.poll_hardware(link, now);
+        match (wait, probing) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Reads what the hardware probe measured: once, and again while it probes. A probe that
+    /// never ran is asked for once, as the shipping list does when it is shown: it starts
+    /// speech.cpp to list the devices, without a model and without the network.
+    fn poll_hardware(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
+        for reply in [self.hardware_read.poll(link), self.hardware_refresh.poll(link)].into_iter().flatten() {
+            if let Ok(state) = reply.outcome {
+                self.hardware = Hardware::parse(&state);
+            }
+        }
+        if self.hardware.phase == "unknown" && self.hardware_asked.is_some() && !self.hardware_started && !self.hardware_read.is_pending() {
+            self.refresh_hardware(link);
+        }
+        let probing = self.hardware.phase == "probing" || self.hardware_refresh.is_pending();
+        let due = self.hardware_asked.is_none_or(|asked| probing && now.saturating_duration_since(asked) >= POLL_EVERY);
+        if due && !self.hardware_read.is_pending() && !self.hardware_refresh.is_pending() {
+            self.hardware_asked = Some(now);
+            self.hardware_read.send(link, &endpoint::get_data("model_download_hardware"), None);
+        }
+        probing.then_some(POLL_EVERY)
+    }
+
+    /// Asks the probe to measure the PC again: the press of its button, or the first look.
+    pub fn refresh_hardware(&mut self, link: &CoreLink) {
+        if self.hardware_refresh.is_pending() || self.hardware.phase == "probing" {
+            return;
+        }
+        self.hardware_started = true;
+        self.hardware_refresh.send(link, &endpoint::run("refresh_model_download_hardware"), Some(&json!({})));
+    }
+
+    /// The uses that take a model of one's own, as the catalog lists them.
+    pub fn uses(&self) -> &[crate::user_models::Use] {
+        &self.uses
+    }
+
+    /// What the probe measured.
+    pub fn hardware(&self) -> &Hardware {
+        &self.hardware
+    }
+
+    /// Takes where each engine runs from the settings: the speech engine's device of each
+    /// target, and the local translation's own. The hardware warning compares a model with that
+    /// device. Once a frame, before the rows are drawn.
+    pub fn use_devices(&mut self, config: &Config) {
+        let profiles = config.get("SPEECH_SERVER_SETTINGS");
+        for (target, profile) in [("japanese", "japanese"), ("multilingual", "multilingual"), ("asr", "asr"), ("vad", "asr"), ("diarization", "asr")] {
+            let device = profiles["profiles"][profile]["device"].as_str().filter(|device| !device.is_empty()).unwrap_or("auto");
+            if self.device_modes.get(target).map(String::as_str) != Some(device) {
+                self.device_modes.insert(target.to_owned(), device.to_owned());
+            }
+        }
+        self.translation_device = config.get("SELECTED_TRANSLATION_COMPUTE_DEVICE");
+    }
+
+    /// Whether a model of the catalog may be too heavy for this PC ([`model_hardware`]).
+    pub fn warning_of(&self, model: &CatalogModel) -> Option<Warning> {
+        let mode = if model.target == "translation" {
+            model_hardware::translation_device_mode(&self.translation_device, &self.hardware)?
+        } else {
+            self.device_modes.get(&model.target).cloned().unwrap_or_else(|| "auto".to_owned())
+        };
+        model_hardware::warning(&model.needs, &self.hardware, &mode)
+    }
+
+    /// Takes a probe's answer as given, for a screen drawn without a core.
+    #[doc(hidden)]
+    pub fn set_hardware_for_test(&mut self, hardware: &Value) {
+        self.hardware = Hardware::parse(hardware);
     }
 
     /// The start or the cancel was refused, or is unconfirmed.
@@ -392,6 +489,7 @@ impl ModelDownloads {
     }
 
     fn take_catalog(&mut self, catalog: &Value) {
+        self.uses = crate::user_models::uses_of(catalog);
         self.catalog_version = text_of(catalog, "catalog_version");
         self.models = catalog
             .get("models")
@@ -497,6 +595,23 @@ impl ModelDownloads {
         if let Some(refusal) = self.refusal() {
             status_readout(ui, theme, ReadoutTone::Failed, &refusal);
         }
+        // The probe the warnings read, measured again on the user's press.
+        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+            let probing = self.hardware.phase == "probing" || self.hardware_refresh.is_pending();
+            let off = probing || link.is_none_or(|link| !link.is_ready());
+            let refresh = ui.button(tr!(text::HARDWARE_REFRESH)).small().outline().disabled(off).response();
+            if !off {
+                stops(&refresh);
+            }
+            if refresh.clicked()
+                && let Some(link) = link
+            {
+                self.refresh_hardware(link);
+            }
+            if probing {
+                ui.text(tr!(text::HARDWARE_PROBING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            }
+        });
         let pressed = self.show_rows(ui, theme, link, stops, None);
         self.after_rows(ui, theme, link, urls, now, pressed);
     }
@@ -522,11 +637,15 @@ impl ModelDownloads {
         let mut cancel = None;
         for model in self.models.iter().filter(|model| only.is_none_or(|ids| ids.contains(&model.id))) {
             let job = self.jobs.get(&model.id);
+            let warning = self.warning_of(model);
             let style = cpui::Style::column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.small);
             ui.container(style).children(|ui| {
                 ui.text(&model.name).font_weight(FontWeight::SEMIBOLD);
                 let facts = [model.license.clone(), file_size(model.total_bytes)].join(" · ");
                 ui.text(facts).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                if let Some(warning) = &warning {
+                    show_warning(ui, theme, warning);
+                }
                 if let Some(job) = job {
                     status_readout(ui, theme, job.tone(), &job.words());
                     if job.is_active() && job.phase != "cancelling" {
@@ -587,12 +706,17 @@ impl ModelDownloads {
             return;
         };
         let busy = self.is_busy();
+        let warning = self.warning_of(&model);
         let mut breakdown_open = self.breakdown_open;
         let (mut back, mut start) = (false, false);
         let title = tr!(text::WARNING_TITLE).to_string();
         dialog(ui, theme, REVIEW_DIALOG, &title, |ui| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                 ui.text(model.summary());
+                // Only a guide: the download can still be agreed to and started.
+                if let Some(warning) = &warning {
+                    show_warning(ui, theme, warning);
+                }
                 for kind in &model.restrictions {
                     let known = if RESTRICTIONS.contains(&kind.as_str()) { kind.as_str() } else { "other" };
                     let title = model.restriction_words(known, "title").unwrap_or_default();
@@ -654,6 +778,28 @@ impl ModelDownloads {
         self.breakdown_open = breakdown_open;
         fetch_flow::end_review(self, ui, review, (back, start), link, now);
     }
+}
+
+/// Why a model may be too heavy for this PC, in words: the shipping card's note, with the figures
+/// of the device compared.
+pub fn warning_words(warning: &Warning) -> String {
+    use astarot_i18n::keys::model_catalog::hardware_warning as words;
+    let figure = |bytes: Option<u64>| model_hardware::gib(bytes.unwrap_or(0));
+    let (required, available, reserve) = (figure(warning.required), figure(warning.available), figure(warning.reserve));
+    let reason = match warning.reason {
+        Reason::LowMemory if warning.on_cpu => tr!(words::LOW_MEMORY_CPU, required = required, available = available, reserve = reserve).to_string(),
+        Reason::LowMemory => tr!(words::LOW_MEMORY_GPU, required = required, available = available, reserve = reserve).to_string(),
+        Reason::NoGpu => tr!(words::NO_GPU).to_string(),
+        Reason::CpuSetting => tr!(words::CPU_SETTING).to_string(),
+    };
+    tr!(words::NOTE, reason = reason).to_string()
+}
+
+/// The warning of a model that may be too heavy: its mark, and why.
+fn show_warning(ui: &mut Ui<'_>, theme: &SegalTheme, warning: &Warning) {
+    use astarot_i18n::keys::model_catalog::hardware_warning as words;
+    status_readout(ui, theme, ReadoutTone::Warning, &tr!(words::BADGE).to_string());
+    ui.text(warning_words(warning)).text_size(theme.typography.description);
 }
 
 /// The links of a list, one button each. A link that cannot be opened is kept to be shown, so

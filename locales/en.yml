@@ -4369,6 +4369,10 @@ cpui:
             switch_desc: "Shows what the microphone heard, with its translation, as a caption above other windows. It also shows over VRChat played without a headset. Clicks go through the caption to the window under it."
             position_desc: "The edge of the main screen where the caption appears."
             display_desc: "A caption goes away this long after it last changed."
+        user_models:
+            title: "Models of your own"
+            none: "No models of your own are registered."
+            target: "Use for"
         display:
             title: "Display"
             font_description: "Font for the text on the screen"

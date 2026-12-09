@@ -67,6 +67,9 @@ struct Host {
     translation: TranslationPage,
     transcription: TranscriptionPage,
     tts: TtsPage,
+    /// The models of one's own, and the uses the catalog lets them have.
+    user_models: astarot_ui::user_models::UserModels,
+    uses: Vec<astarot_ui::user_models::Use>,
     /// Whether a row asked for a restart.
     restart: bool,
     dialogs: QueuedDialogs,
@@ -107,6 +110,7 @@ impl App for Host {
                 PageId::AdvancedSettings => {
                     self.advanced.show_head(ui, &theme, page, &config, None, &self.dialogs);
                     self.advanced.show_rest(ui, &theme, page, &config, None, &self.urls, &self.dialogs);
+                    self.user_models.show(ui, &theme, page, &config, None, &self.uses, &self.dialogs, Instant::now());
                 }
                 PageId::Device => {
                     if let Some(open) = self.device.show(ui, &theme, page, &config, None) {
@@ -195,7 +199,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), user_models: astarot_ui::user_models::UserModels::new(), uses: Vec::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -1445,4 +1449,36 @@ fn the_tts_page_shows_what_is_saved_and_reaches_no_engine_by_being_shown() {
     assert!(stage.node(Role::Slider, "Monitor volume").is_disabled(), "the monitor is off");
     assert_eq!(stage.node(Role::Slider, "Monitor volume").value(), Some("100%"));
     assert!(stage.node(Role::ComboBox, "Direct input while speaking").is_disabled(), "the microphone's speech is off");
+}
+// ------------------------------------------------------------------------- the models of one's own
+
+#[test]
+fn the_models_of_ones_own_are_listed_with_their_files_and_the_form_names_the_files_a_use_takes() {
+    use astarot_ui::user_models::Use;
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::AdvancedSettings);
+    assert!(stage.says("Models of your own"));
+    assert!(stage.says("No models of your own are registered."));
+    stage.app.uses = vec![
+        Use { target: "japanese".into(), files: vec![("model".into(), ".gguf".into())] },
+        Use { target: "rvc".into(), files: vec![("model".into(), ".pth".into()), ("index".into(), ".index".into())] },
+    ];
+    stage.app.user_models.set_for_test(&serde_json::json!({ "models": [
+        { "id": "user-1", "target": "japanese", "name": "My voice", "paths": { "model": "C:\\voices\\mine.gguf" }, "total_bytes": 1073741824u64, "status": "ok" },
+        { "id": "user-2", "target": "rvc", "name": "Gone voice", "paths": { "model": "C:\\voices\\gone.pth" }, "total_bytes": 10, "status": "missing" },
+    ] }));
+    stage.frames(3);
+    assert!(stage.says("My voice") && stage.says("Gone voice"));
+    assert!(stage.says("Reading Japanese · Your model · Registered"));
+    assert!(stage.says("Voice changer voices · Your model · File not found"));
+    assert!(stage.says("C:\\voices\\mine.gguf"));
+    assert!(stage.says("File size: 1.00 GiB"));
+    assert!(stage.says("The registered file cannot be found."), "what to do of a file gone");
+    // Without a core nothing can be used, removed or registered.
+    let use_mine = stage.find(Role::Button, "Use this model (My voice)").expect("its use");
+    assert!(use_mine.is_disabled());
+    assert!(stage.find(Role::Button, "Register").expect("the form's button").is_disabled());
+    // The form names where the use takes its files, and what the app has not checked.
+    assert!(stage.says("Model file (.gguf)"));
+    assert!(stage.says("This app has not checked where a registered model comes from or its license."));
 }
