@@ -93,9 +93,9 @@ pub struct Hold {
     /// request that began before carries the older epoch. An owner that pauses and revokes at once
     /// sets `paused` first, and revokes again before it clears `paused`. The epoch is read before
     /// `paused` when the capture hands the audio over, and again by the listener, so audio marked
-    /// while the pause held is marked paused too, or carries an epoch that is no longer current
-    /// when the owner let go between the two reads. The marks say when the capture handed the
-    /// audio over, not when the microphone captured it.
+    /// with the epoch of the pause is marked paused too, or carries an epoch that is no longer
+    /// current when the owner let go after the epoch was read. The marks say when the capture
+    /// handed the audio over, not when the microphone captured it.
     pub epoch: Arc<AtomicU64>,
 }
 

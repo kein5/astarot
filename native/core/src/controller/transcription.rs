@@ -187,16 +187,18 @@ impl Transcription {
             if let Some(area) = area.upgrade() {
                 // Decision 55 (`_applyMuteStatusLocked`): when VRChat starts holding the
                 // microphone back, what it had admitted is not delivered, even once the mute is
-                // lifted. Called on each change only, under the mute lock. The recorder is paused
-                // before the epoch moves, and when VRChat lets go the epoch moves again before the
-                // pause is lifted (RR-02, `Hold::epoch`). Audio the recorder marked while the
-                // pause held, even with the pause read after VRChat let go, then carries an epoch
-                // that is no longer current. A microphone message is refused while VRChat holds
-                // the microphone back, so the second move drops nothing admitted in the mute.
+                // lifted. Called on the first report and on each change, under the mute lock. The
+                // recorder is paused before the epoch moves, and when VRChat lets go after a mute
+                // the epoch moves again before the pause is lifted (RR-02, `Hold::epoch`). Audio
+                // whose epoch the recorder read before that second move then carries an epoch
+                // that is no longer current, even with the pause read after VRChat let go. A
+                // microphone message is refused while VRChat holds the microphone back, so the
+                // second move drops nothing admitted in the mute. A first report that VRChat
+                // holds nothing back follows no pause, and nothing moves.
                 if held {
                     area.mic_paused.store(true, Ordering::SeqCst);
                     area.revoke(Source::Mic);
-                } else {
+                } else if area.mic_paused.load(Ordering::SeqCst) {
                     area.revoke(Source::Mic);
                     area.mic_paused.store(false, Ordering::SeqCst);
                 }
@@ -1461,5 +1463,31 @@ mod tests {
         let message = super::super::run_endpoint("transcription_mic");
         let told = told.0.lock().unwrap();
         assert!(!told.iter().any(|endpoint| endpoint == message), "audio from the mute reached the UI: {told:?}");
+    }
+
+    // RR-02 (#1999): the OSC adapter's first report says whether VRChat holds the microphone back,
+    // also when it does not. That report lets nothing go, so what the recorder has heard and asked
+    // about is still delivered.
+    #[test]
+    fn only_letting_the_microphone_go_after_a_mute_moves_the_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Arc::new(Told::default()));
+        let epoch = &core.transcription.epochs[index(Source::Mic)];
+        let hooks = core.transcription.mic_mute_hooks();
+        let before = epoch.load(Ordering::SeqCst);
+
+        (hooks.held_back)(false);
+        assert_eq!(
+            epoch.load(Ordering::SeqCst),
+            before,
+            "the first report that VRChat holds nothing back moved the epoch"
+        );
+        assert!(!core.transcription.mic_paused.load(Ordering::SeqCst));
+
+        (hooks.held_back)(true);
+        assert!(core.transcription.mic_paused.load(Ordering::SeqCst));
+        (hooks.held_back)(false);
+        assert_eq!(epoch.load(Ordering::SeqCst), before + 2, "a mute and its end each move the epoch once");
+        assert!(!core.transcription.mic_paused.load(Ordering::SeqCst));
     }
 }
