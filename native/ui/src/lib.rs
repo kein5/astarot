@@ -32,6 +32,7 @@ pub mod panel;
 pub mod quick_settings;
 pub mod realtime;
 pub mod runtime_setup;
+pub mod saved_phrases_page;
 pub mod setting_rows;
 pub mod settings;
 pub mod settings_frame;

@@ -129,6 +129,8 @@ pub mod sections {
     pub const VR_FONT: &str = "vr_font";
     /// The keys that stop and mute the app's voice, with the note that the hotkeys are paused.
     pub const HOTKEYS_STOP: &str = "hotkeys_stop";
+    /// The saved phrases: each one's words, audio and key.
+    pub const SAVED_PHRASES: &str = "saved_phrases";
     /// The keys of the window and of the feature switches.
     pub const HOTKEYS_TOGGLES: &str = "hotkeys_toggles";
     /// What chat reading does, and the language it reads.

@@ -74,6 +74,8 @@ pub enum PanelAction {
     SendMessage,
     /// The message box's text was edited.
     MessageEdited,
+    /// Send a saved phrase, by its slot.
+    SendPhrase(&'static str),
     /// The keyboard left the message box.
     MessageLeft,
     OpenSettings,
@@ -113,6 +115,18 @@ pub struct PanelContext<'a> {
     /// Where the voice and the chat go and how long the latest took; none where the host has
     /// no core to read them from.
     pub flow: Option<&'a FlowView>,
+    /// The saved phrases with words or audio, while their feature is on.
+    pub phrases: &'a [PhraseButton],
+}
+
+/// A saved phrase's button on the panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhraseButton {
+    pub slot: &'static str,
+    /// Its words, on one line and cut ([`crate::saved_phrases_page::label_of`]).
+    pub label: String,
+    /// Whether its audio plays in place of reading it aloud.
+    pub audio: bool,
 }
 
 /// What the message box is drawn from, beside its text.
@@ -176,6 +190,7 @@ impl ControlPanel {
             } else {
                 ui.scroll().fill().children(|ui| self.switches(ui, cx, &mut actions));
             }
+            self.phrases(ui, cx, &mut actions);
             self.message_box(ui, cx, draft, &mut actions);
             self.footer(ui, cx, &mut actions);
         });
@@ -655,6 +670,46 @@ impl ControlPanel {
                     actions.push(PanelAction::SendMessage);
                 }
             });
+            });
+        });
+    }
+
+    /// The saved phrases, each a button that sends it: its slot's number and its words. Its name
+    /// says what a press does, with the whole label, and whether its audio plays.
+    fn phrases(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
+        if cx.phrases.is_empty() {
+            return;
+        }
+        let theme = cx.theme;
+        ui.key("panel-phrases", |ui| {
+            let heading = companion::SAVED_PHRASES.to_string();
+            group(ui, Style::default().w_fill().gap(theme.spacing.xsmall), &heading, |ui| {
+                ui.text(&heading).text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD);
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    for phrase in cx.phrases {
+                        let number = crate::saved_phrases_page::slot_number(phrase.slot).unwrap_or(0);
+                        let name = if phrase.audio {
+                            tr!(companion::SAVED_PHRASE_SEND_AUDIO, number = number, text = phrase.label.as_str())
+                        } else {
+                            tr!(companion::SAVED_PHRASE_SEND, number = number, text = phrase.label.as_str())
+                        }
+                        .to_string();
+                        let button = ui
+                            .button(format!("{number}  {}", phrase.label))
+                            .small()
+                            .outline()
+                            .w_fill()
+                            .disabled(!cx.ready)
+                            .aria_label(&name)
+                            .response();
+                        if cx.ready {
+                            self.stops.add(&button);
+                        }
+                        if button.clicked() && cx.ready {
+                            actions.push(PanelAction::SendPhrase(phrase.slot));
+                        }
+                    }
+                });
             });
         });
     }

@@ -16,6 +16,7 @@ use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::hotkeys_page::HotkeysPage;
+use astarot_ui::saved_phrases_page::SavedPhrasesPage;
 use astarot_ui::ocr_page::OcrPage;
 use astarot_ui::transcription_page::TranscriptionPage;
 use astarot_ui::translation_page::{Server, TranslationPage};
@@ -57,6 +58,7 @@ struct Host {
     translation: TranslationPage,
     transcription: TranscriptionPage,
     tts: TtsPage,
+    saved_phrases: SavedPhrasesPage,
 }
 
 /// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
@@ -125,8 +127,11 @@ impl App for Host {
                 // As the settings window does: every page that is not shown is told so, also
                 // when another page with content is shown.
                 let shown = page.id();
-                if shown != PageId::Hotkeys {
+                if shown != PageId::Hotkeys && shown != PageId::SavedPhrases {
                     self.hotkeys.left(config, Some(&link), self.keys.as_ref());
+                }
+                if shown != PageId::SavedPhrases {
+                    self.saved_phrases.left(config, Some(&link));
                 }
                 if shown != PageId::Ocr {
                     self.ocr.left(config, Some(&link));
@@ -222,6 +227,11 @@ impl App for Host {
                     self.transcription.poll(&link, config, now);
                     self.transcription.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
+                PageId::SavedPhrases => {
+                    self.hotkeys.poll(&link);
+                    let _ = self.saved_phrases.poll(&link, self.dialogs.as_ref(), Instant::now());
+                    self.saved_phrases.show(ui, &theme, page, config, Some(&link), self.dialogs.as_ref(), &mut self.hotkeys, self.keys.as_ref());
+                }
                 _ => page.pending(ui),
                 }
             });
@@ -240,7 +250,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), saved_phrases: SavedPhrasesPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -1900,5 +1910,78 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     stage.frames_until("the keyboard is on the volume", |stage| stage.focused() == Some((Role::Slider, "Monitor volume".to_owned())));
     stage.key(Key::Left);
     stage.frames_until("the core saves the volume", |stage| voice(stage, "monitor_volume") == "95");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the Saved phrases page
+
+/// A WAV file of `ms` milliseconds of silence, 16-bit mono at 16 kHz.
+fn silent_wav(path: &std::path::Path, ms: u32) {
+    let samples = 16 * ms;
+    let data = samples * 2;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&16_000u32.to_le_bytes());
+    bytes.extend_from_slice(&32_000u32.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data.to_le_bytes());
+    bytes.resize(bytes.len() + data as usize, 0);
+    std::fs::write(path, bytes).expect("the WAV file");
+}
+
+#[test]
+fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let config = run.link.backend().core().config();
+    let id = run.link.request(&endpoint::set_data("experimental_features"), Some(&serde_json::json!({ "saved_phrases": true })));
+    eventually("the feature is on", || run.link.take_reply(id).is_some());
+    let mut stage = stage_on(&run, PageId::SavedPhrases);
+    let phrases = |stage: &Stage<Host>| stage.app.config().read_json(keys::SAVED_PHRASES);
+
+    // The hotkeys are paused while the page is shown, and each slot has its key's row.
+    stage.frames(3);
+    assert!(stage.app.hotkeys.is_paused());
+    assert!(stage.find(Role::Button, "Key for saved phrase 8: Not set").is_some(), "{:?}", stage.labels(Role::Button));
+
+    // A phrase, saved on Enter, by itself.
+    stage.click(Role::TextInput, "Saved phrase 2");
+    stage.type_text("Nice to meet you");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the phrase", |stage| phrases(stage)["saved_phrase_2"]["text"] == "Nice to meet you");
+    assert_eq!(phrases(&stage)["saved_phrase_1"]["text"], "", "the other slots stay as they were");
+
+    // Its audio: a WAV file chosen in the picker, of which the core keeps a copy.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let wav = dir.path().join("hello.wav");
+    silent_wav(&wav, 500);
+    assert!(stage.says("No audio file. The phrase is read aloud."));
+    stage.click(Role::Button, "Audio for saved phrase 2: Choose file");
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![wav.clone()]));
+    stage.frames_until("the core keeps the audio", |stage| phrases(stage)["saved_phrase_2"]["audio"]["name"] == "hello.wav");
+    stage.frames_until("the row says it plays", |stage| stage.says("hello.wav (0.5 s) plays instead of reading the phrase aloud."));
+    std::fs::remove_file(&wav).expect("the chosen file is only read");
+
+    // Removed: read aloud again.
+    stage.click(Role::Button, "Remove the audio of saved phrase 2");
+    stage.frames_until("the core removes the audio", |stage| phrases(stage)["saved_phrase_2"].get("audio").is_none_or(serde_json::Value::is_null));
+    // Recording needs words: an empty slot cannot record.
+    assert!(stage.node(Role::Button, "Record the voice of saved phrase 1").is_disabled());
+    assert!(!stage.node(Role::Button, "Record the voice of saved phrase 2").is_disabled());
+
+    // Another page shown: the hotkeys are bound again.
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames(3);
+    assert!(!stage.app.hotkeys.is_paused());
+    let _ = config;
     assert!(run.link.shutdown(TIMEOUT));
 }

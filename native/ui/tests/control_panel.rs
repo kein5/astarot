@@ -13,7 +13,7 @@ use astarot_ui::voice_controls::{STOPPED_FOR, VoiceAction, VoiceState};
 use astarot_ui::feature_switches::Block;
 use astarot_ui::settings_frame::PageId;
 use astarot_ui::message_box::SendRules;
-use astarot_ui::panel::MessageView;
+use astarot_ui::panel::{MessageView, PhraseButton};
 use astarot_ui::io_flow::{FlowView, IoFlow};
 use astarot_ui::language_settings::{EngineChoice, LanguageView};
 use astarot_ui::quick_settings::QuickView;
@@ -37,6 +37,7 @@ struct Host {
     quick: Option<QuickView>,
     languages: Option<LanguageView>,
     flow: Option<FlowView>,
+    phrases: Vec<PhraseButton>,
     draft: String,
     /// Everything the panel asked for, in order.
     asked: Vec<PanelAction>,
@@ -62,6 +63,7 @@ impl App for Host {
                 quick: self.quick,
                 quick_refusal: None,
                 flow: self.flow.as_ref(),
+                phrases: &self.phrases,
             },
             &mut self.draft,
         );
@@ -98,6 +100,7 @@ impl Stage {
             quick: None,
             languages: None,
             flow: None,
+            phrases: Vec::new(),
             draft: String::new(),
             asked: Vec::new(),
         };
@@ -931,4 +934,32 @@ fn while_a_language_change_is_on_its_way_the_controls_take_no_other() {
     }
     stage.click(Role::Button, &main_page_text::SWAP_BUTTON_LABEL.to_string());
     assert_eq!(stage.take_asked(), []);
+}
+#[test]
+fn the_saved_phrases_are_buttons_named_by_what_a_press_sends() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
+        // None while there is none: the panel has no heading for them.
+        assert!(stage.find(Role::Group, &companion::SAVED_PHRASES.to_string()).is_none());
+        stage.app.phrases = vec![
+            PhraseButton { slot: "saved_phrase_1", label: "よろしくお願いします".into(), audio: false },
+            PhraseButton { slot: "saved_phrase_3", label: "ありがとう".into(), audio: true },
+        ];
+        stage.frames(3);
+        assert!(stage.find(Role::Group, &companion::SAVED_PHRASES.to_string()).is_some(), "{language}");
+        let first = astarot_i18n::tr!(companion::SAVED_PHRASE_SEND, number = 1, text = "よろしくお願いします").to_string();
+        let third = astarot_i18n::tr!(companion::SAVED_PHRASE_SEND_AUDIO, number = 3, text = "ありがとう").to_string();
+        stage.take_asked();
+        stage.click(Role::Button, &third);
+        assert_eq!(stage.take_asked(), [PanelAction::SendPhrase("saved_phrase_3")], "{language}");
+        // By the keyboard too.
+        stage.tab_to(Role::Button, &first);
+        stage.key(Key::Enter);
+        assert!(stage.take_asked().contains(&PanelAction::SendPhrase("saved_phrase_1")), "{language}");
+        // Before the core is ready nothing is sent.
+        stage.app.ready = false;
+        stage.frames(3);
+        assert!(stage.node(Role::Button, &first).is_disabled());
+    }
 }
