@@ -94,6 +94,14 @@ impl DesktopCaptionLook {
         }
     }
 
+    /// How far a caption at the bottom stays above the screen's bottom edge, for an overlay that
+    /// cannot tell its work area: placed from the assumed area's top, it could fall below a
+    /// smaller screen. None where the area is known, and for a caption at the top.
+    pub fn bottom_margin(&self, area: Option<OverlayRect>) -> Option<i32> {
+        let known = area.is_some_and(|area| area.width > 0 && area.height > 0);
+        (!known && !self.top).then(|| (ASSUMED_WORK_AREA.height as f32 * 0.03) as i32)
+    }
+
     /// Where the window stands on `area` (the overlay's work area, or an assumed 1920 x 1080 one
     /// where it cannot tell).
     pub fn bounds(&self, area: Option<OverlayRect>) -> OverlayRect {
@@ -542,6 +550,7 @@ impl CaptionOverlayHandle {
                                     };
                                     if let Some(epoch) = shown_epoch {
                                         show.spec.bounds = show.look.bounds(mgr.work_area());
+                                        show.spec.bottom_margin = show.look.bottom_margin(mgr.work_area());
                                         show.spec.caption_style = Some(show.look.style());
                                         let mut res = mgr.show(&show.spec);
                                         // A look changed while it was being shown: the screen did
@@ -554,6 +563,7 @@ impl CaptionOverlayHandle {
                                             let Some(look) = newer else { break };
                                             show.look = look;
                                             show.spec.bounds = show.look.bounds(mgr.work_area());
+                                        show.spec.bottom_margin = show.look.bottom_margin(mgr.work_area());
                                             show.spec.caption_style = Some(show.look.style());
                                             res = mgr.show(&show.spec);
                                         }
@@ -4602,6 +4612,15 @@ mod tests {
         fn work_area(&self) -> Option<OverlayRect> {
             Some(OverlayRect { x: 0, y: 0, width: 1000, height: 1000 })
         }
+    }
+
+    #[test]
+    fn a_caption_at_the_bottom_of_a_screen_of_unknown_size_keeps_off_its_bottom_edge() {
+        let bottom = DesktopCaptionLook::default();
+        assert_eq!(bottom.bottom_margin(None), Some(32), "kept off the bottom edge of whatever screen");
+        assert_eq!(bottom.bottom_margin(Some(OverlayRect { x: 0, y: 0, width: 1000, height: 1000 })), None, "placed by its bounds on a known area");
+        let top = DesktopCaptionLook { top: true, ..DesktopCaptionLook::default() };
+        assert_eq!(top.bottom_margin(None), None, "a caption at the top is placed from the top");
     }
 
     #[test]
