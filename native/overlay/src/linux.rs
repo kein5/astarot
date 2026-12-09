@@ -557,13 +557,19 @@ impl Drop for X11OverlayBackend {
     }
 }
 
-/// The first desktop's work area of `_NET_WORKAREA` on `root`, when the window manager sets one.
+/// The work area of `_NET_WORKAREA` on `root` for the desktop shown now
+/// (`_NET_CURRENT_DESKTOP`, the first where it is not set), when the window manager sets one.
 fn announced_work_area<C: RequestConnection>(conn: &C, root: Window) -> Option<OverlayRect> {
-    let atom = conn.intern_atom(true, b"_NET_WORKAREA").ok()?.reply().ok()?.atom;
-    if atom == x11rb::NONE {
-        return None;
-    }
-    let reply = conn.get_property(false, root, atom, AtomEnum::CARDINAL, 0, 4).ok()?.reply().ok()?;
+    let atom_of = |name: &[u8]| -> Option<xproto::Atom> {
+        let atom = conn.intern_atom(true, name).ok()?.reply().ok()?.atom;
+        (atom != x11rb::NONE).then_some(atom)
+    };
+    let areas = atom_of(b"_NET_WORKAREA")?;
+    let current = atom_of(b"_NET_CURRENT_DESKTOP")
+        .and_then(|atom| conn.get_property(false, root, atom, AtomEnum::CARDINAL, 0, 1).ok()?.reply().ok()?.value32()?.next())
+        .unwrap_or(0);
+    // Four values a desktop, the offset in 32-bit units.
+    let reply = conn.get_property(false, root, areas, AtomEnum::CARDINAL, current.saturating_mul(4), 4).ok()?.reply().ok()?;
     let mut values = reply.value32()?;
     let (x, y, width, height) = (values.next()?, values.next()?, values.next()?, values.next()?);
     if width == 0 || height == 0 {

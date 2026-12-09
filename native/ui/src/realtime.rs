@@ -552,21 +552,7 @@ impl CaptionOverlayHandle {
                                         show.spec.bounds = show.look.bounds(mgr.work_area());
                                         show.spec.bottom_margin = show.look.bottom_margin(mgr.work_area());
                                         show.spec.caption_style = Some(show.look.style());
-                                        let mut res = mgr.show(&show.spec);
-                                        // A look changed while it was being shown: the screen did
-                                        // not ask again, as the caption was not open yet.
-                                        while res.is_ok() {
-                                            let newer = {
-                                                let g = worker_gate.lock().unwrap_or_else(|e| e.into_inner());
-                                                (g.look != show.look).then(|| g.look.clone())
-                                            };
-                                            let Some(look) = newer else { break };
-                                            show.look = look;
-                                            show.spec.bounds = show.look.bounds(mgr.work_area());
-                                        show.spec.bottom_margin = show.look.bottom_margin(mgr.work_area());
-                                            show.spec.caption_style = Some(show.look.style());
-                                            res = mgr.show(&show.spec);
-                                        }
+                                        let res = mgr.show(&show.spec);
                                         if res.is_ok() && !show.restyle {
                                             // Shown anew or changed: it stays for its display time.
                                             // A new look alone keeps the time it was given.
@@ -577,6 +563,24 @@ impl CaptionOverlayHandle {
                                             // changes that raced with `mgr.show()` so any queued
                                             // `Hide` knows which session's caption is on screen.
                                             displayed_epoch = Some(epoch);
+                                        }
+                                        // A look changed while it was being shown: it is drawn
+                                        // again in it. A drawing again that fails leaves the
+                                        // caption shown as it is, with its time; the screen asks
+                                        // again for its text ([`RealtimeController::set_desktop_caption_look`]).
+                                        while res.is_ok() {
+                                            let newer = {
+                                                let g = worker_gate.lock().unwrap_or_else(|e| e.into_inner());
+                                                (g.look != show.look).then(|| g.look.clone())
+                                            };
+                                            let Some(look) = newer else { break };
+                                            show.look = look;
+                                            show.spec.bounds = show.look.bounds(mgr.work_area());
+                                            show.spec.bottom_margin = show.look.bottom_margin(mgr.work_area());
+                                            show.spec.caption_style = Some(show.look.style());
+                                            if mgr.show(&show.spec).is_err() {
+                                                break;
+                                            }
                                         }
                                         let gate_still_valid = {
                                             let g = worker_gate
@@ -1426,8 +1430,9 @@ impl RealtimeController {
         let on_screen = {
             let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
             guard.caption_translation_only = look.translation_only;
-            (guard.snapshot.caption_overlay_open
-                && guard.accepting_speech
+            // Also while the caption is still being shown: the worker draws it again once it is
+            // on screen, with the text the new look gives, and drops it when it is not.
+            (guard.accepting_speech
                 && guard.latest_caption_epoch == Some(guard.session_epoch)
                 && !guard.snapshot.latest_caption.is_empty())
             .then(|| {
