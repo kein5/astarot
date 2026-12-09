@@ -12,6 +12,7 @@ use std::time::Instant;
 use astarot_core::config::{Config, keys};
 use astarot_platform::{DialogOutcome, DialogService, MAIN_WINDOW_SCOPE, QueuedDialogs, RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateMode, UpdateService};
 use astarot_ui::advanced_page::AdvancedPage;
+use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
@@ -35,6 +36,9 @@ struct Host {
     urls: RecordingUrlOpener,
     advanced: AdvancedPage,
     device: DevicePage,
+    appearance: AppearancePage,
+    /// The families the caption font offers: automatic, and one this PC may or may not have.
+    caption_families: Vec<(String, String)>,
     /// The pickers the pages ask for: a test answers them in the user's place.
     dialogs: Arc<QueuedDialogs>,
 }
@@ -105,9 +109,17 @@ impl App for Host {
                     let now = Instant::now();
                     self.captions.poll(&link, config, now);
                     self.captions.show(ui, &theme, page, config, Some(&link), now);
+                    self.appearance.poll(&link, true);
+                    self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &self.caption_families);
+                }
+                PageId::Appearance => {
+                    self.appearance.poll(&link, false);
+                    let _ = self.appearance.show_look(ui, &theme, page, config, Some(&link));
+                    self.appearance.show_more(ui, &theme, page, config, Some(&link));
                 }
                 _ => {
                     // As the settings window does for a page that is no longer shown.
+                    self.appearance.left(config, Some(&link));
                     self.device.left(config, Some(&link));
                     self.advanced.left(config, Some(&link));
                     self.vrchat.left(config, Some(&link));
@@ -129,7 +141,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), dialogs: Arc::new(QueuedDialogs::new()) };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()) };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -690,6 +702,9 @@ fn the_update_channel_and_the_check_at_start_are_set_on_the_updater_page() {
     stage.key(Key::Down);
     stage.frames_until("the core saves the channel", |stage| stage.app.config().read(keys::SELECTED_RELEASE_CHANNEL) == "beta");
     assert!(stage.app.config().read(keys::RELEASE_CHANNEL_CHOSEN));
+    // Once it is saved, the channel chosen is looked at, as in the shipping app: what the
+    // other channel said is no answer for this one.
+    stage.frames_until("the page looks at the beta channel", |stage| *stage.app.updater_page.status() == UpdateStatus::UpToDate);
     assert!(run.link.shutdown(TIMEOUT));
 }
 // ------------------------------------------------------------------------- the advanced page
@@ -1128,5 +1143,113 @@ fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_
     assert_eq!(stage.node(Role::Switch, check).toggled(), Some(Toggled::False));
     assert!(!stage.app.device.is_checking(Source::Mic));
     assert!(!stage.says("Mute control failed"), "the route's report is its own");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the Appearance page
+
+#[test]
+fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Appearance);
+    let theme_of = |stage: &Stage<Host>| stage.app.config().read(keys::THEME);
+    stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, "Theme").is_disabled());
+
+    // A preset, with the keyboard: the user's own colors stay as they are.
+    let own = theme_of(&stage)["custom"].clone();
+    assert_eq!(theme_of(&stage)["preset"], "dark_plum");
+    stage.tab_to(Role::ComboBox, "Theme");
+    stage.key(Key::Down);
+    stage.frames_until("the core saves the theme", |stage| theme_of(stage)["preset"] == "midnight");
+    assert_eq!(theme_of(&stage)["custom"], own);
+
+    // The user's own theme: a color is typed, checked, and saved in lower case on Enter.
+    run.link.backend().core().config().write(keys::THEME, serde_json::json!({ "preset": "custom", "custom": own.clone() })).expect("saved");
+    stage.frames_until("the colors are shown", |stage| stage.find(Role::TextInput, "Accent").is_some_and(|field| !field.is_disabled()));
+    stage.click(Role::TextInput, "Accent");
+    clear_field(&mut stage, "Accent");
+    stage.type_text("#12");
+    stage.key(Key::Enter);
+    assert!(stage.says("Enter a color as # and six hex digits, such as #a47af5."));
+    assert_eq!(theme_of(&stage)["custom"], own, "what is no color is not sent");
+    clear_field(&mut stage, "Accent");
+    stage.type_text("#3FC8C2");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the color", |stage| theme_of(stage)["custom"]["accent"] == "#3fc8c2");
+    assert_eq!(theme_of(&stage)["preset"], "custom");
+    assert_eq!(theme_of(&stage)["custom"]["base"], own["base"]);
+
+    // The language: saved, and offered with a restart, since the screen keeps the one it has.
+    stage.frames_until("the rows are free again", |stage| !stage.node(Role::ComboBox, "UI language").is_disabled());
+    stage.tab_to(Role::ComboBox, "UI language");
+    stage.key(Key::Down);
+    stage.frames_until("the core saves the language", |stage| stage.app.config().read(keys::UI_LANGUAGE) == "ja");
+    let restart_now = astarot_i18n::keys::config_page::common::restart_offer::RESTART_NOW.to_string();
+    stage.frames_until("a restart is offered", |stage| stage.find(Role::Button, &restart_now).is_some());
+
+    // Behind "More settings": how the message box sends, and the reading aids.
+    stage.click(Role::Button, "More settings");
+    let send = "Send message button";
+    stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, send).is_disabled());
+    stage.tab_to(Role::ComboBox, send);
+    stage.key(Key::Down);
+    stage.frames_until("the core saves how it sends", |stage| stage.app.config().read(keys::SEND_MESSAGE_BUTTON_TYPE) == "show_and_disable_enter_key");
+    stage.tab_to(Role::Switch, "Show hiragana");
+    stage.key(Key::Space);
+    stage.frames_until("the core saves the reading aid", |stage| stage.app.config().read(keys::CONVERT_MESSAGE_TO_HIRAGANA));
+    assert!(!stage.app.config().read(keys::CONVERT_MESSAGE_TO_ROMAJI));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+/// A family the core can find on this PC, as the overlay's font library finds it: none on a PC
+/// without fonts. Read once: it reads every font's names.
+fn installed_family() -> Option<&'static str> {
+    use astarot_core::vr_overlay::fonts::FontLibrary;
+    static FOUND: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let library = FontLibrary::new(Vec::new());
+            library.family_names().into_iter().find(|name| library.has_family(name) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' '))
+        })
+        .as_deref()
+}
+
+/// A family name no PC has.
+const NO_SUCH_FAMILY: &str = "No Such Family For The Test";
+
+/// The caption font's choices in these tests: automatic, and a family of this PC (or, on a PC
+/// without fonts, one that is not there).
+fn caption_families() -> Vec<(String, String)> {
+    let second = installed_family().unwrap_or(NO_SUCH_FAMILY).to_owned();
+    vec![(String::new(), "Noto Sans JP".to_owned()), (second.clone(), second)]
+}
+
+#[test]
+fn the_font_of_the_captions_is_chosen_on_the_captions_page() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Vr);
+    let font = "Caption font";
+    stage.frames_until("the row takes a change", |stage| !stage.node(Role::ComboBox, font).is_disabled());
+    assert_eq!(stage.app.config().read(keys::OVERLAY_FONT_FAMILY), "");
+    stage.tab_to(Role::ComboBox, font);
+    stage.key(Key::Down);
+    match installed_family() {
+        // A family of this PC is saved. The fonts differ from PC to PC: the test takes one that
+        // the core finds here.
+        Some(family) => {
+            stage.frames_until("the core saves the font", |stage| stage.app.config().read(keys::OVERLAY_FONT_FAMILY) == family);
+            // Whether the core names languages no installed font can show depends on the fonts
+            // of the PC (a CI runner has no CJK font): it is not checked here.
+            stage.frames_until("the row is free again", |stage| !stage.node(Role::ComboBox, font).is_disabled());
+        }
+        // A PC without fonts: the family is refused, and why is said.
+        None => {
+            stage.frames_until("the core refuses the font", |stage| stage.says("That font is not installed on your PC."));
+            assert_eq!(stage.app.config().read(keys::OVERLAY_FONT_FAMILY), "");
+        }
+    }
     assert!(run.link.shutdown(TIMEOUT));
 }

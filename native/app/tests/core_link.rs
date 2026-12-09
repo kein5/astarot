@@ -1095,7 +1095,8 @@ fn the_settings_frame_gives_its_pages_the_link_and_asks_nothing_of_the_core() {
             break;
         }
     }
-    ctx.input.text.push_str("font");
+    // "font family" and not "font": the font of the captions, on another page, comes first for that.
+    ctx.input.text.push_str("font family");
     let _ = ctx.frame(&mut target, &mut app);
     app.given.clear();
     ctx.input.keys.push(Key::Enter);

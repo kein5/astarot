@@ -262,8 +262,9 @@ pub fn obs_url(host: &str, port: i64, token: &str) -> CopiedUrl {
 pub struct StreamServers {
     writes: Writes,
     texts: Texts,
-    /// The URL that was copied last, by its row.
-    copied: Option<&'static str>,
+    /// The URL that was copied last, by its row, with its key: "Copied" is said only while the
+    /// row shows the same URL.
+    copied: Option<(&'static str, String)>,
     /// Whether a new connection key was made since the page was shown.
     token_made: bool,
     /// Why a picker of the certificate or the key could not be shown, in words.
@@ -413,7 +414,10 @@ impl StreamServers {
         let (mut ask_token, mut save_tls) = (false, false);
         let mut pick: Option<(&'static str, Key)> = None;
         let mut copy: Option<(&'static str, String)> = None;
-        let copied = self.copied;
+        let copied = self.copied.clone();
+        // A change of the host, a port or the key is on its way: the URLs shown are the old
+        // ones until the core has answered, and are not copied meanwhile.
+        let url_waits = [rows::HOST, rows::PORT, rows::OBS_PORT, rows::TOKEN].into_iter().any(|row| self.writes.is_pending(row));
 
 
         // A row with a URL to read and a button that copies it with its key.
@@ -427,13 +431,15 @@ impl StreamServers {
                     if let Some(note) = note {
                         ui.text(note.to_string()).text_size(small).text_color(theme.palette.description_text);
                     }
-                    let response = ui.button(action.to_string()).small().outline().response();
-                    page.reveal_target(ui, id, &response);
+                    let response = ui.button(action.to_string()).small().outline().disabled(url_waits).response();
+                    if !url_waits {
+                        page.reveal_target(ui, id, &response);
+                    }
                     focused = response.focused();
-                    if response.clicked() {
+                    if response.clicked() && !url_waits {
                         *copy = Some((id, url.url.clone()));
                     }
-                    if copied == Some(id) {
+                    if copied.as_ref().is_some_and(|(row, copied)| *row == id && *copied == url.url) {
                         status_readout(ui, theme, ReadoutTone::Info, &text::gpu_check::COPIED.to_string());
                     }
                 });
@@ -617,7 +623,7 @@ impl StreamServers {
         }
         if let Some((id, url)) = copy {
             ui.copy_text(&url);
-            self.copied = Some(id);
+            self.copied = Some((id, url));
             ui.request_repaint();
         }
         if let Some((field, label)) = pick {

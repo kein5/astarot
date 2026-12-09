@@ -255,6 +255,12 @@ impl Sliders {
     pub fn clear(&mut self) {
         self.held.clear();
     }
+
+    /// Forgets what one slider holds: it is no longer drawn, and a value it held is not saved
+    /// when it is drawn again.
+    pub fn forget(&mut self, id: &str) {
+        self.held.remove(id);
+    }
 }
 
 /// A row with one slider: a setting that is a number in a range.
@@ -422,7 +428,11 @@ impl Texts {
             return None;
         }
         field.problem = None;
-        (field.text != saved).then(|| field.text.clone())
+        // Leaving a field sends only what was typed into it: a field that kept the value it
+        // took sends nothing, also when the core saved another value meanwhile. Enter sends
+        // what the field holds when it differs from the saved value.
+        let edited = field.taken.as_deref() != Some(field.text.as_str());
+        ((submitted || edited) && field.text != saved).then(|| field.text.clone())
     }
 
     /// The text was sent: once the core has answered, the field takes the saved value again,
@@ -457,6 +467,12 @@ impl Texts {
     /// into, or a picker's choice was put into it.
     pub fn is_changed(&self, id: &str) -> bool {
         self.fields.get(id).is_some_and(|field| field.taken.as_deref() != Some(field.text.as_str()))
+    }
+
+    /// One field is no longer drawn while its page is: it gives up the keyboard, and what was
+    /// typed into it is dropped for the saved value.
+    pub fn forget(&mut self, id: &str) {
+        self.fields.remove(id);
     }
 
     /// The page is no longer shown: the fields that had the keyboard and were changed, with what
@@ -523,8 +539,10 @@ pub fn text_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spe
     land(ui, page, spec.id, &response, disabled);
     let focused = response.focused();
     if focused && ui.key_pressed(cpui::Key::Escape) {
-        // The saved text again, and nothing is sent.
+        // The saved text again, and nothing is sent. It is what an edit is told from from now
+        // on: a text typed after it that differs is an edit, even when it is the one before.
         field.text = spec.saved.to_owned();
+        field.taken = Some(spec.saved.to_owned());
         field.problem = None;
         ui.request_repaint();
         return (focused, false);

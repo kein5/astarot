@@ -4258,11 +4258,24 @@ cpui:
             changed: "Version {{version}} is out now, not the version on the button. Nothing was downloaded. Download it again to get {{version}}."
             # A notice, when the check at start finds a newer version.
             update_ready: "Version {{version}} is available. See Settings > Updater."
+        # The About page (native/ui/src/about_page.rs).
+        about:
+            copy_link: "Copy the address"
+            copied: "Copied."
+        # The languages the core checks the caption fonts for, by the names it gives them.
+        caption_languages:
+            japanese: "Japanese"
+            korean: "Korean"
+            chinese_simplified: "Chinese (Simplified)"
+            chinese_traditional: "Chinese (Traditional)"
         # The Device page (native/ui/src/device_page.rs).
         device:
             mic_level: "Microphone level"
             speaker_level: "Speaker level"
             check_not_started: "Could not start the volume check."
+        # The Appearance page's rows the core keeps (native/ui/src/appearance_page.rs).
+        appearance:
+            color_invalid: "Enter a color as # and six hex digits, such as #a47af5."
         # The status line under the settings.
         status:
             loaded_motion_reduced: "Settings loaded | Font: {{font}} | Reduce motion: on"

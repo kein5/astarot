@@ -17,6 +17,7 @@ use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SETTINGS, Setting
 use astarot_platform::{QueuedDialogs, RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode, UpdateService};
 use astarot_ui::about_page::AboutPage;
 use astarot_ui::advanced_page::AdvancedPage;
+use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::gpu_report::{CheckView, Phase};
 use astarot_ui::captions_page::{CaptionsPage, SteamVr};
@@ -51,6 +52,9 @@ struct Host {
     about: AboutPage,
     advanced: AdvancedPage,
     device: DevicePage,
+    appearance: AppearancePage,
+    /// Whether a row asked for a restart.
+    restart: bool,
     dialogs: QueuedDialogs,
     /// The app's updater: a stand-in that answers as it was told to.
     updater: Arc<dyn UpdateService>,
@@ -71,7 +75,15 @@ impl App for Host {
         ui.column().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
             frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
                 PageId::Vrchat => self.opened.extend(self.vrchat.show(ui, &theme, page, &config, None)),
-                PageId::Vr => self.captions.show(ui, &theme, page, &config, None, Instant::now()),
+                PageId::Vr => {
+                    self.captions.show(ui, &theme, page, &config, None, Instant::now());
+                    let families = [(String::new(), "Noto Sans JP".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
+                    self.appearance.show_caption_font(ui, &theme, page, &config, None, &families);
+                }
+                PageId::Appearance => {
+                    self.restart |= self.appearance.show_look(ui, &theme, page, &config, None);
+                    self.appearance.show_more(ui, &theme, page, &config, None);
+                }
                 PageId::Updater => self.updater_page.show(ui, &theme, page, &config, None, &self.updater, &self.urls),
                 PageId::AboutVrct => self.about.show(ui, &theme, page, self.updater.current_version(), &self.urls),
                 PageId::AdvancedSettings => {
@@ -152,7 +164,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -697,6 +709,12 @@ fn the_about_page_says_what_the_app_is_and_opens_its_links() {
     stage.click(Role::Button, "Licenses and notices");
     stage.click(Role::Button, "Original VRCT repository on GitHub");
     assert_eq!(stage.app.urls.opened(), ["https://github.com/kein5/astarot/blob/main/NOTICE.md", "https://github.com/misyaguziya/VRCT"]);
+    // Under the link pressed last, its address and a button that copies it: the browser may
+    // not have opened even when the system took the request.
+    assert!(stage.says("https://github.com/misyaguziya/VRCT"));
+    stage.click(Role::Button, "Copy the address");
+    assert_eq!(stage.clipboard.as_deref(), Some("https://github.com/misyaguziya/VRCT"));
+    assert!(stage.says("Copied."));
 }
 
 #[test]
@@ -1010,4 +1028,67 @@ fn the_device_page_says_what_the_route_reports_and_leads_to_the_pages_that_set_t
     stage.app.config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("Deepgram".to_string())).expect("saved");
     stage.frames(3);
     assert!(stage.find(Role::Button, "Realtime captions microphone: Change the microphone").is_none());
+}
+// ------------------------------------------------------------------------- the Appearance page
+
+#[test]
+fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Appearance);
+    // The language of the screen and the theme, as they are saved.
+    assert_eq!(stage.node(Role::ComboBox, "UI language").value(), Some("English"));
+    assert_eq!(stage.node(Role::ComboBox, "Theme").value(), Some("Dark Plum"));
+    assert!(stage.find(Role::TextInput, "Base").is_none(), "the user's own colors are shown with the custom theme only");
+    let restart_now = astarot_i18n::keys::config_page::common::restart_offer::RESTART_NOW.to_string();
+    assert!(stage.find(Role::Button, &restart_now).is_none(), "the screen is in the saved language");
+
+    // Another language saved: it shows after a restart, which is offered and not made.
+    stage.app.config.write(keys::UI_LANGUAGE, "ja".to_string()).expect("saved");
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, "UI language").value(), Some("日本語"));
+    assert!(!stage.app.restart);
+    stage.click(Role::Button, &restart_now);
+    assert!(stage.app.restart);
+
+    // The user's own theme: its two colors, as they are saved.
+    stage.app.config.write(keys::THEME, serde_json::json!({ "preset": "custom", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })).expect("saved");
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, "Theme").value(), Some("Custom"));
+    assert_eq!(stage.node(Role::TextInput, "Base").value(), Some("#14203a"));
+    assert_eq!(stage.node(Role::TextInput, "Accent").value(), Some("#6ea8fe"));
+    // A preset this version does not know shows as the default one.
+    stage.app.config.write(keys::THEME, serde_json::json!({ "preset": "neon", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })).expect("saved");
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, "Theme").value(), Some("Dark Plum"));
+
+    // Behind "More settings": how the message box sends, and the reading aids.
+    assert!(stage.find(Role::ComboBox, "Send message button").is_none(), "closed until asked for");
+    stage.open_more();
+    assert_eq!(stage.node(Role::ComboBox, "Send message button").value(), Some("Show"));
+    assert_eq!(stage.node(Role::Switch, "Show hiragana").toggled(), Some(Toggled::False));
+    assert_eq!(stage.node(Role::Switch, "Show romaji").toggled(), Some(Toggled::False));
+    // Without a core nothing takes a change.
+    for (role, name) in [(Role::ComboBox, "UI language"), (Role::ComboBox, "Theme"), (Role::ComboBox, "Send message button"), (Role::Switch, "Show hiragana"), (Role::Switch, "Show romaji")] {
+        assert!(stage.node(role, name).is_disabled(), "{name}");
+    }
+    for id in ["appearance.ui_language", "appearance.theme", "appearance.theme_base", "appearance.theme_accent", "appearance.send_message_button_type", "appearance.convert_message_to_hiragana", "appearance.convert_message_to_romaji"] {
+        let entry = SETTINGS.iter().find(|entry| entry.id == id).unwrap_or_else(|| panic!("{id} is not listed"));
+        assert_eq!(entry.page, PageId::Appearance);
+    }
+}
+
+#[test]
+fn the_captions_page_shows_the_font_of_the_captions_and_the_languages_no_font_can_show() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Vr);
+    assert_eq!(stage.node(Role::ComboBox, "Caption font").value(), Some("Automatic (the system's usual fonts)"));
+    assert!(stage.node(Role::ComboBox, "Caption font").is_disabled(), "no core, no change");
+    assert!(!stage.says("No installed font can show"));
+    // A saved family the app does not list keeps its name.
+    stage.app.config.write(keys::OVERLAY_FONT_FAMILY, "Noto Sans CJK JP".to_string()).expect("saved");
+    stage.app.appearance.set_missing_for_test(&["Korean", "Thai"]);
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, "Caption font").value(), Some("Noto Sans CJK JP"));
+    assert!(stage.says("No installed font can show Korean, Thai."));
+    assert_eq!(SETTINGS.iter().find(|entry| entry.id == "vr.overlay_font_family").map(|entry| entry.page), Some(PageId::Vr));
 }

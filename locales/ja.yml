@@ -4245,11 +4245,24 @@ cpui:
             changed: "いま公開されているのは、ボタンの版ではなくバージョン{{version}}です。何もダウンロードしていません。{{version}}を入手するには、もう一度ダウンロードしてください。"
             # A notice, when the check at start finds a newer version.
             update_ready: "バージョン{{version}}が公開されています。設定の「アップデート」で確認できます。"
+        # The About page (native/ui/src/about_page.rs).
+        about:
+            copy_link: "アドレスをコピー"
+            copied: "コピーしました。"
+        # The languages the core checks the caption fonts for, by the names it gives them.
+        caption_languages:
+            japanese: "日本語"
+            korean: "韓国語"
+            chinese_simplified: "中国語（簡体字）"
+            chinese_traditional: "中国語（繁体字）"
         # デバイスのページ（native/ui/src/device_page.rs）。
         device:
             mic_level: "マイクの音量"
             speaker_level: "スピーカーの音量"
             check_not_started: "音量チェックを開始できませんでした。"
+        # デザインのページのうち、中核が持つ行（native/ui/src/appearance_page.rs）。
+        appearance:
+            color_invalid: "色は # と16進数6桁で入力してください（例: #a47af5）。"
         # 設定の下の、状態の行。
         status:
             loaded_motion_reduced: "設定を読み込みました | フォント: {{font}} | 視差効果を減らす: 有効"

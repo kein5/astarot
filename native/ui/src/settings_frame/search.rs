@@ -81,6 +81,12 @@ pub mod sections {
     pub const DEVICE_SPEAKER_SENSITIVITY: &str = "device_speaker_sensitivity";
     /// The route of the app's voice, and its mute.
     pub const DEVICE_ROUTE: &str = "device_route";
+    /// The language of the screen and the theme.
+    pub const APPEARANCE_LOOK: &str = "appearance_look";
+    /// How the message box sends, and the reading aids.
+    pub const APPEARANCE_MORE: &str = "appearance_more";
+    /// The font of the headset's captions.
+    pub const VR_FONT: &str = "vr_font";
 }
 
 /// One setting the search finds.
@@ -389,7 +395,14 @@ pub const SETTINGS: &[SettingEntry] = &[
             Some(config_page::vr::voice_typing_mode::DESC),
             &[],
         )
-    },
+    },    entry(
+        "vr.overlay_font_family",
+        PageId::Vr,
+        sections::VR_FONT,
+        config_page::vr::overlay_font_family::LABEL,
+        Some(config_page::vr::overlay_font_family::DESC),
+        &[config_page::vr::overlay_font_family::AUTO],
+    ),
     entry(
         "voice_cable.guide",
         PageId::Tts,
@@ -491,6 +504,45 @@ pub const SETTINGS: &[SettingEntry] = &[
         advanced: true,
         ..entry("device.voice_mute", PageId::Device, sections::DEVICE_ROUTE, voice_ui::MUTE_ROW, None, &[voice::MUTE, voice::RESUME])
     },
+    entry("appearance.ui_language", PageId::Appearance, sections::APPEARANCE_LOOK, config_page::appearance::ui_language::LABEL, None, &[]),
+    entry(
+        "appearance.theme",
+        PageId::Appearance,
+        sections::APPEARANCE_LOOK,
+        config_page::appearance::theme::LABEL,
+        Some(config_page::appearance::theme::DESC),
+        &[
+            config_page::appearance::theme::presets::DARK_PLUM,
+            config_page::appearance::theme::presets::MIDNIGHT,
+            config_page::appearance::theme::presets::LAGOON,
+            config_page::appearance::theme::presets::FOREST,
+            config_page::appearance::theme::presets::ROSE,
+            config_page::appearance::theme::presets::GRAPHITE,
+            config_page::appearance::theme::CUSTOM,
+        ],
+    ),
+    SettingEntry {
+        under: Some("appearance.theme"),
+        ..entry(
+            "appearance.theme_base",
+            PageId::Appearance,
+            sections::APPEARANCE_LOOK,
+            config_page::appearance::theme::base::LABEL,
+            Some(config_page::appearance::theme::base::DESC),
+            &[],
+        )
+    },
+    SettingEntry {
+        under: Some("appearance.theme"),
+        ..entry(
+            "appearance.theme_accent",
+            PageId::Appearance,
+            sections::APPEARANCE_LOOK,
+            config_page::appearance::theme::accent::LABEL,
+            Some(config_page::appearance::theme::accent::DESC),
+            &[],
+        )
+    },
     entry(
         "display.font",
         PageId::Appearance,
@@ -524,6 +576,44 @@ pub const SETTINGS: &[SettingEntry] = &[
         None,
         &[],
     ),
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "appearance.send_message_button_type",
+            PageId::Appearance,
+            sections::APPEARANCE_MORE,
+            config_page::appearance::send_message_button_type::LABEL,
+            None,
+            &[
+                config_page::appearance::SECTION_LABEL_SEND_BUTTONS,
+                config_page::appearance::send_message_button_type::HIDE,
+                config_page::appearance::send_message_button_type::SHOW,
+                config_page::appearance::send_message_button_type::SHOW_AND_DISABLE_ENTER_KEY,
+            ],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "appearance.convert_message_to_hiragana",
+            PageId::Appearance,
+            sections::APPEARANCE_MORE,
+            config_page::others::convert_message_to_hiragana::LABEL,
+            Some(config_page::others::common_convert_message_hiragana_romaji::DESC_1),
+            &[config_page::others::SECTION_LABEL_READING_AIDS],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "appearance.convert_message_to_romaji",
+            PageId::Appearance,
+            sections::APPEARANCE_MORE,
+            config_page::others::convert_message_to_romaji::LABEL,
+            Some(config_page::others::common_convert_message_hiragana_romaji::DESC_1),
+            &[config_page::others::SECTION_LABEL_READING_AIDS],
+        )
+    },
     entry(
         "updater.check",
         PageId::Updater,

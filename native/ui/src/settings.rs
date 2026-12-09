@@ -47,6 +47,7 @@ use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::quick_settings::QuickSettings;
 use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
+use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
 use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
@@ -275,6 +276,10 @@ pub struct SettingsApp {
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
+    /// The rows of the Appearance page the core keeps, and the font of the headset's captions.
+    appearance: AppearancePage,
+    /// The saved theme the screen is drawn with: another one saved is taken at the next frame.
+    applied_theme: Value,
     /// The control panel's language settings.
     languages: LanguageSettings,
     io_flow: IoFlow,
@@ -389,7 +394,9 @@ impl SettingsApp {
     /// Creates the Settings screen wired directly to `config` and `platform`.
     pub fn new(config: Arc<Config>, platform: Platform, font_config: FontConfig) -> Self {
         let reduced_motion = platform.accessibility.prefers_reduced_motion();
-        let theme = theme_from_config(&config, reduced_motion);
+        // The theme drawn with, and the saved value it was made from: a later change is
+        // compared with this one, also before the first frame.
+        let (theme, applied_theme) = theme_and_saved(&config, reduced_motion);
 
         let save_state = Arc::new(Mutex::new(SaveCallbackState::default()));
         {
@@ -518,6 +525,8 @@ impl SettingsApp {
             advanced: AdvancedPage::new(),
             device: DevicePage::new(),
             page_to_open: None,
+            appearance: AppearancePage::new(),
+            applied_theme,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
             startup_failure_shown: false,
@@ -1642,6 +1651,16 @@ impl App for SettingsApp {
         if self.frame.take_config_written() {
             self.refresh_config_rows();
         }
+        // A theme the core saved since the last frame is the one to draw with.
+        // The theme and the value it is compared with come from one read: a theme saved
+        // between two reads would otherwise be marked as drawn while another is drawn.
+        let appearance = self.config.appearance();
+        if appearance.theme != self.applied_theme {
+            self.theme = theme_of(&appearance, self.platform.accessibility.prefers_reduced_motion());
+            self.applied_theme = appearance.theme;
+            ui.set_theme(self.theme.to_cpui_theme());
+            ui.request_repaint();
+        }
 
         if let Some(prev_unified) = self.prev_unified_scroll
             && prev_unified == use_unified_scroll
@@ -1849,7 +1868,9 @@ impl App for SettingsApp {
         self.save_llm_instructions_on_leaving();
         self.advanced.left(&self.config, self.core_link.as_deref());
         // A volume check stops with the window: no device stays open for a meter nobody sees.
+        // What is typed on the Device and Appearance pages is sent as on leaving them.
         self.device.left(&self.config, self.core_link.as_deref());
+        self.appearance.left(&self.config, self.core_link.as_deref());
         if self.close_hides_to_tray() {
             if self.platform.chrome.hide_window() {
                 return false;
@@ -2753,6 +2774,19 @@ impl SettingsApp {
             ui.request_repaint();
         }
 
+        // The Appearance page starts with the language of the screen and the theme.
+        if page.id() == PageId::Appearance {
+            let link = self.core_link.clone();
+            if let Some(link) = &link {
+                self.appearance.poll(link, false);
+            }
+            restart_clicked |= self.appearance.show_look(ui, theme, page, &self.config, link.as_deref());
+        } else {
+            // Also on the captions' page, which shows the caption font: a color typed on the
+            // Appearance page is saved as on any other page.
+            self.appearance.left(&self.config, self.core_link.as_deref());
+        }
+
         // Group 2: Display, font strategy & behavior, on the appearance page
         if page.id() == PageId::Appearance {
         page.section(ui, sections::DISPLAY, |ui, page| {
@@ -2867,6 +2901,12 @@ impl SettingsApp {
             ui.request_repaint();
         }
 
+        // How the message box sends and the reading aids, behind the page's "More settings".
+        if page.id() == PageId::Appearance {
+            let link = self.core_link.clone();
+            self.appearance.show_more(ui, theme, page, &self.config, link.as_deref());
+        }
+
         // The Device page: what the app listens to, and the route of its own voice. It reads
         // the lists of devices; a device is opened only by the page's volume check, on a press.
         if page.id() == PageId::Device {
@@ -2924,7 +2964,16 @@ impl SettingsApp {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
             self.captions.show(ui, theme, page, &self.config, link.as_deref(), now);
+            // The font of the headset's captions, among the fonts the app offers.
+            if let Some(link) = &link {
+                self.appearance.poll(link, true);
+            }
+            // The app's fonts, with the caption font that is saved: not the app's own font,
+            // which may be one no caption was set to.
+            let families = build_font_options(&self.config.read(keys::OVERLAY_FONT_FAMILY), &self.font_config.strategy);
+            self.appearance.show_caption_font(ui, theme, page, &self.config, link.as_deref(), &families);
         } else {
+            self.appearance.left_captions();
             // Shown anew, the page reads again what SteamVR holds.
             self.captions.left();
         }
@@ -3145,7 +3194,18 @@ fn render_footer_bar(
 /// the sizes of `UI_SCALING` and the reduced-motion preference. A `THEME` that names no theme
 /// this version knows gives the default one.
 pub fn theme_from_config(config: &Config, reduced_motion: bool) -> SegalTheme {
+    theme_and_saved(config, reduced_motion).0
+}
+
+/// [`theme_from_config`], and the `THEME` it was built from: both from one read, so that what is
+/// drawn and what it is compared with are the same.
+fn theme_and_saved(config: &Config, reduced_motion: bool) -> (SegalTheme, Value) {
     let appearance = config.appearance();
+    (theme_of(&appearance, reduced_motion), appearance.theme)
+}
+
+/// The theme of the appearance settings that were read.
+fn theme_of(appearance: &astarot_core::config::AppearanceConfig, reduced_motion: bool) -> SegalTheme {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let custom = &appearance.theme["custom"];
     SegalTheme::for_setting(&text(&appearance.theme["preset"]), &text(&custom["base"]), &text(&custom["accent"]))
