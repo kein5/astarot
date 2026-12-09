@@ -622,7 +622,14 @@ impl ModelDownloads {
         if let Some(refusal) = self.refusal() {
             status_readout(ui, theme, ReadoutTone::Failed, &refusal);
         }
-        // The probe the warnings read, measured again on the user's press.
+        self.show_hardware_refresh(ui, theme, link, stops);
+        let pressed = self.show_rows(ui, theme, link, stops, None);
+        self.after_rows(ui, theme, link, urls, now, pressed);
+    }
+
+    /// The button that has the probe the warnings read measure the PC again, on the user's press,
+    /// and what it is doing meanwhile.
+    pub fn show_hardware_refresh(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, link: Option<&CoreLink>, stops: &mut dyn FnMut(&cpui::Response)) {
         ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
             let probing = self.hardware.phase == "probing" || self.hardware_refresh.is_pending();
             let off = probing || link.is_none_or(|link| !link.is_ready());
@@ -639,8 +646,6 @@ impl ModelDownloads {
                 ui.text(tr!(text::HARDWARE_PROBING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
             }
         });
-        let pressed = self.show_rows(ui, theme, link, stops, None);
-        self.after_rows(ui, theme, link, urls, now, pressed);
     }
 
     /// Draws the rows of the models whose ids are in `only`, or of every model: what a page that
@@ -662,6 +667,7 @@ impl ModelDownloads {
         let busy = self.is_busy();
         let mut review = None;
         let mut cancel = None;
+        let mut warned = false;
         // The core downloads one model at a time: a download of a model not listed here keeps
         // these waiting, and that is said, as its own row is not shown.
         if let Some(ids) = only
@@ -672,6 +678,7 @@ impl ModelDownloads {
         for model in self.models.iter().filter(|model| only.is_none_or(|ids| ids.contains(&model.id))) {
             let job = self.jobs.get(&model.id);
             let warning = self.warning_of(model);
+            warned |= warning.is_some();
             let style = cpui::Style::column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.small);
             ui.container(style).children(|ui| {
                 ui.text(&model.name).font_weight(FontWeight::SEMIBOLD);
@@ -714,6 +721,11 @@ impl ModelDownloads {
                 }
             });
             ui.separator();
+        }
+        // A page's own list that warns has the way to measure again too: one who changed the
+        // GPU need not go to the advanced page for it.
+        if only.is_some() && warned {
+            self.show_hardware_refresh(ui, theme, link, stops);
         }
         (review, cancel)
     }
