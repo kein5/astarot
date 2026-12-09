@@ -16,6 +16,7 @@ use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::hotkeys_page::HotkeysPage;
+use astarot_ui::ocr_page::OcrPage;
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
 use astarot_ui::core_link::{CoreLink, endpoint};
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame};
@@ -45,6 +46,7 @@ struct Host {
     hotkeys: HotkeysPage,
     /// The app's global keys: a stand-in that records what it is asked.
     keys: Arc<KeysOnRecord>,
+    ocr: OcrPage,
 }
 
 /// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
@@ -116,6 +118,9 @@ impl App for Host {
                 if shown != PageId::Hotkeys {
                     self.hotkeys.left(config, Some(&link), self.keys.as_ref());
                 }
+                if shown != PageId::Ocr {
+                    self.ocr.left(config, Some(&link));
+                }
                 if shown != PageId::Appearance {
                     self.appearance.left(config, Some(&link));
                 }
@@ -169,6 +174,11 @@ impl App for Host {
                     self.hotkeys.poll(&link);
                     self.hotkeys.show(ui, &theme, page, config, Some(&link), self.keys.as_ref());
                 }
+                PageId::Ocr => {
+                    let now = Instant::now();
+                    self.ocr.poll(&link, now);
+                    self.ocr.show(ui, &theme, page, config, Some(&link), &self.urls, now);
+                }
                 _ => page.pending(ui),
                 }
             });
@@ -187,7 +197,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()) };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -1142,6 +1152,7 @@ fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_
     stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, mode).is_disabled());
     // Showing the page started no check, and asked the core for none.
     assert!(!stage.app.config().read(keys::ENABLE_CHECK_ENERGY_SEND) && !stage.app.config().read(keys::ENABLE_CHECK_ENERGY_RECEIVE));
+    assert_eq!((stage.app.device.checks_sent(Source::Mic), stage.app.device.checks_sent(Source::Speaker)), (0, 0), "no start was sent");
     assert_eq!(stage.node(Role::Switch, check).toggled(), Some(Toggled::False));
 
     // The threshold: typed, kept within its range, and saved as a number on Enter.
@@ -1194,12 +1205,22 @@ fn the_sensitivity_is_set_with_the_keyboard_and_a_volume_check_starts_only_on_a_
 
     // The volume check: a press asks the core to start it. This PC has no microphone, so the
     // core answers that it does not run, and the page says so.
+    assert_eq!(stage.app.device.checks_sent(Source::Mic), 0, "still none before the press");
     stage.tab_to(Role::Switch, check);
     stage.key(Key::Space);
+    assert_eq!(stage.app.device.checks_sent(Source::Mic), 1, "the press sends one start");
     stage.frames_until("the core has answered", |stage| stage.says("Could not start the volume check."));
     assert_eq!(stage.node(Role::Switch, check).toggled(), Some(Toggled::False));
     assert!(!stage.app.device.is_checking(Source::Mic));
     assert!(!stage.says("Mute control failed"), "the route's report is its own");
+
+    // A threshold typed and not saved is saved when another page with content is shown.
+    stage.frames_until("the field takes typing", |stage| stage.find(Role::TextInput, "Speaker sensitivity").is_some_and(|field| !field.is_disabled()));
+    stage.click(Role::TextInput, "Speaker sensitivity");
+    clear_field(&mut stage, "Speaker sensitivity");
+    stage.type_text("777");
+    stage.app.frame.open_page(PageId::Appearance);
+    stage.frames_until("the core saves the typed threshold", |stage| stage.app.config().read(keys::SPEAKER_THRESHOLD) == 777);
     assert!(run.link.shutdown(TIMEOUT));
 }
 // ------------------------------------------------------------------------- the Appearance page
@@ -1445,5 +1466,70 @@ fn keys_saved_where_they_cannot_be_bound_are_said_under_their_row() {
     stage.app.frame.open_page(PageId::Hotkeys);
     stage.frames(3);
     assert!(stage.says("The hotkey (Ctrl + Alt + Q) for \"Stop speech\" is unavailable because it is in use by another application."));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the Chat reading (OCR) page
+
+#[test]
+fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Ocr);
+
+    // Shown, the page reads the readiness and what chat reading does; it starts nothing.
+    stage.frames_until("the page has read the core", |stage| stage.app.ocr.readiness().is_some() && stage.app.ocr.capture().is_some());
+    assert!(!stage.says("Checking chat reading status…"));
+    assert!(stage.says("Chat reading is off."));
+    assert_eq!(stage.app.ocr.capture().and_then(|capture| capture["active"].as_bool()), Some(false));
+    let jobs = run.read("model_download_state");
+    assert!(jobs["jobs"].as_object().is_none_or(serde_json::Map::is_empty), "no download was started: {jobs}");
+
+    // The language is chosen with the keyboard, and the readiness is read again for it.
+    stage.tab_to(Role::ComboBox, "Source language");
+    stage.key(Key::Down);
+    stage.frames_until("the core saves the language", |stage| stage.app.config().read(keys::OCR_SOURCE_LANGUAGE) != "auto");
+    let language = stage.app.config().read(keys::OCR_SOURCE_LANGUAGE);
+    stage.frames_until("the readiness is of the new language", |stage| {
+        stage.app.ocr.readiness().and_then(|readiness| readiness["language"].as_str().map(str::to_owned)) == Some(language.clone())
+    });
+
+    stage.click(Role::Button, "More settings");
+    // The window name: an empty one is not sent, and the reason is said; one that is, is saved
+    // trimmed on Enter.
+    let name = "Window name";
+    stage.frames_until("the field takes typing", |stage| !stage.node(Role::TextInput, name).is_disabled());
+    stage.click(Role::TextInput, name);
+    clear_field(&mut stage, name);
+    stage.key(Key::Enter);
+    assert!(stage.says("The window name is empty."));
+    assert_eq!(stage.app.config().read(keys::OCR_WINDOW_TITLE), "VRChat");
+    stage.type_text("  VRChat Beta ");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the name", |stage| stage.app.config().read(keys::OCR_WINDOW_TITLE) == "VRChat Beta");
+
+    // A step of the keyboard on a slider is saved at once.
+    stage.tab_to(Role::Slider, "Capture interval (ms)");
+    stage.key(Key::Right);
+    stage.frames_until("the core saves the interval", |stage| stage.app.config().read(keys::OCR_POLL_INTERVAL_MS) == 800);
+    stage.tab_to(Role::Slider, "Minimum confidence");
+    stage.key(Key::Left);
+    stage.frames_until("the core saves the confidence", |stage| (stage.app.config().read(keys::OCR_MIN_CONFIDENCE) - 0.84).abs() < 1e-9);
+
+    // Moving the left edge narrows the area, which stays inside the window.
+    stage.tab_to(Role::Slider, "Desktop window reading area: Left (%)");
+    stage.key(Key::Right);
+    stage.frames_until("the core saves the area", |stage| stage.app.config().read(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.01));
+    assert_eq!(stage.app.config().read(keys::OCR_CAPTURE_REGION)["width"].as_f64(), Some(0.99));
+    stage.frames_until("the area can be put back", |stage| !stage.node(Role::Button, "Use the whole window").is_disabled());
+    stage.click(Role::Button, "Use the whole window");
+    stage.frames_until("the core saves the whole window", |stage| stage.app.config().read(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.0));
+
+    // Another page chosen while a name is typed and not saved: it is saved as the page goes.
+    stage.click(Role::TextInput, name);
+    clear_field(&mut stage, name);
+    stage.type_text("VRChat");
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames_until("the core saves what was typed", |stage| stage.app.config().read(keys::OCR_WINDOW_TITLE) == "VRChat");
     assert!(run.link.shutdown(TIMEOUT));
 }

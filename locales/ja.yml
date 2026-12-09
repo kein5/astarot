@@ -4249,6 +4249,10 @@ cpui:
         about:
             copy_link: "アドレスをコピー"
             copied: "コピーしました。"
+        # The Chat reading (OCR) page (native/ui/src/ocr_page.rs): this screen cannot share a window.
+        ocr:
+            capture_unavailable: "このセッションではウィンドウを取り込めません。LinuxではVRChatをX11/XWaylandのウィンドウとして動かしてください（Protonの既定）。"
+            shared_window_ended: "共有していたウィンドウがなくなりました。ウィンドウが閉じたか、共有が止められています。この画面からはまだウィンドウを共有できません。LinuxではVRChatをX11/XWaylandのウィンドウとして動かしてください（Protonの既定）。"
         # The languages the core checks the caption fonts for, by the names it gives them.
         caption_languages:
             japanese: "日本語"

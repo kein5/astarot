@@ -130,6 +130,12 @@ impl Fetch {
         busy.then_some(wait)
     }
 
+    /// Reads the state again at the next look: a screen that is shown again may have missed a
+    /// download made from another screen.
+    pub fn read_state_again(&mut self) {
+        self.state_asked = None;
+    }
+
     /// Sends a start or a stop (`/run/<name>`).
     pub fn send(&mut self, link: &CoreLink, name: &str, request: &Value, now: Instant) {
         self.request.send(link, &endpoint::run(name), Some(request));

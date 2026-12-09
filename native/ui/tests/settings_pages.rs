@@ -20,6 +20,7 @@ use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::hotkeys_page::HotkeysPage;
+use astarot_ui::ocr_page::OcrPage;
 use astarot_ui::gpu_report::{CheckView, Phase};
 use astarot_ui::captions_page::{CaptionsPage, SteamVr};
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
@@ -55,6 +56,7 @@ struct Host {
     device: DevicePage,
     appearance: AppearancePage,
     hotkeys: HotkeysPage,
+    ocr: OcrPage,
     /// Whether a row asked for a restart.
     restart: bool,
     dialogs: QueuedDialogs,
@@ -99,6 +101,7 @@ impl App for Host {
                 }
                 // A session with no global keys, as a Wayland session is for now.
                 PageId::Hotkeys => self.hotkeys.show(ui, &theme, page, &config, None, &astarot_platform::NoopHotkeys),
+                PageId::Ocr => self.ocr.show(ui, &theme, page, &config, None, &self.urls, Instant::now()),
                 _ => page.pending(ui),
             });
         });
@@ -172,7 +175,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -1135,4 +1138,81 @@ fn the_hotkeys_page_says_the_saved_keys_and_where_they_do_not_work() {
     ] {
         assert!(stage.find(Role::Button, name).is_some(), "{name}: {:?}", stage.labels(Role::Button));
     }
+}
+// ------------------------------------------------------------------------- the Chat reading (OCR) page
+
+/// The catalog as the core gives it: the two models chat reading uses, and one of another feature.
+fn ocr_catalog() -> serde_json::Value {
+    serde_json::json!({
+        "catalog_version": "v1",
+        "models": [
+            { "id": "ppocrv6-small", "name": "PP-OCRv6 small", "target": "ocr", "total_bytes": 20_000_000u64, "license": "Apache-2.0" },
+            { "id": "vrct-vox-chatbox", "name": "Chatbox detector", "target": "ocr", "total_bytes": 19_000_000u64, "license": "MIT" },
+            { "id": "nllb", "name": "NLLB-200", "target": "translation", "total_bytes": 650_000_000u64, "license": "CC-BY-NC-4.0" },
+        ],
+    })
+}
+
+#[test]
+fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Ocr);
+    // Nothing was read yet: the status and the models say that they are being checked.
+    assert!(stage.says("Checking chat reading status…"));
+    assert!(stage.says("Recognition models"));
+    assert_eq!(stage.node(Role::ComboBox, "Source language").value(), Some("Automatic (Japanese, English, Chinese and Latin scripts)"));
+    assert!(stage.node(Role::ComboBox, "Source language").is_disabled(), "no core: nothing can be changed");
+
+    stage.app.ocr.set_for_test(
+        Some(serde_json::json!({
+            "engine": true, "language_supported": true, "required_models": ["ppocrv6-small"], "missing_models": ["ppocrv6-small"],
+            "detector_model": "vrct-vox-chatbox", "detector_installed": false, "capture": "ok", "window_title": "VRChat",
+        })),
+        Some(serde_json::json!({ "active": false, "state": "stopped", "available_sources": ["window", "vr"] })),
+    );
+    stage.app.ocr.downloads_mut().set_for_test(&ocr_catalog(), &serde_json::json!({}));
+    stage.frames(3);
+    assert!(stage.says("Chat reading is off. Download the recognition models below before turning on Chat reading (OCR)."));
+    assert!(stage.says("Needed for the current source language"));
+    // The model the language needs, with its license and size; not the models of other features.
+    assert!(stage.says("PP-OCRv6 small"));
+    assert!(!stage.says("NLLB-200"));
+    assert!(!stage.says("Chatbox detector"), "the detector is under More settings");
+    assert_eq!(stage.labels(Role::Button).iter().filter(|label| *label == "Review download").count(), 1);
+
+    // The review only opens: nothing is downloaded before its consent.
+    stage.click(Role::Button, "Review download");
+    assert!(stage.says("PP-OCRv6 small · Apache-2.0"));
+    assert!(stage.node(Role::Button, "Agree and download").is_disabled());
+    stage.click(Role::Button, "Back");
+    assert!(stage.find(Role::Button, "Agree and download").is_none());
+
+    stage.open_more();
+    // The detector's switch takes no press while its model is not on this PC.
+    let detector = stage.node(Role::Switch, "Use the chatbox detector (recommended when installed)");
+    assert_eq!(detector.toggled(), Some(Toggled::False));
+    assert!(detector.is_disabled());
+    assert!(stage.says("Not downloaded. Chat reading works without it"));
+    assert!(stage.says("Chatbox detector") && stage.says("MIT · "), "its model, with its license and size");
+    assert_eq!(stage.labels(Role::Button).iter().filter(|label| *label == "Review download").count(), 2);
+    // Both reading areas, since the headset can be read: whole, so neither can be put back.
+    assert!(stage.says("On Windows, chat reading switches automatically"));
+    assert_eq!(stage.node(Role::Slider, "Desktop window reading area: Left (%)").value(), Some("0%"));
+    assert_eq!(stage.node(Role::Slider, "SteamVR headset reading area: Width (%)").value(), Some("100%"));
+    assert!(stage.node(Role::Button, "Use the whole window").is_disabled());
+    assert!(stage.node(Role::Button, "Use the whole headset view").is_disabled());
+    assert_eq!(stage.node(Role::Switch, "Only read chatbox-style text").toggled(), Some(Toggled::True));
+    assert_eq!(stage.node(Role::TextInput, "Window name").value(), Some("VRChat"));
+    assert_eq!(stage.node(Role::Slider, "Capture interval (ms)").value(), Some("750 ms"));
+    assert_eq!(stage.node(Role::Slider, "Minimum confidence").value(), Some("0.85"));
+    assert_eq!(stage.node(Role::Slider, "Minimum text length").value(), Some("2"));
+
+    // A running chat reading says what it reads and how it goes.
+    stage.app.ocr.set_for_test(
+        stage.app.ocr.readiness().cloned(),
+        Some(serde_json::json!({ "active": true, "source": "vr", "state": "retrying", "stage": "recognition", "available_sources": ["window"] })),
+    );
+    stage.frames(3);
+    assert!(stage.says("SteamVR headset view (left eye): Text recognition failed."));
+    assert!(stage.find(Role::Slider, "SteamVR headset reading area: Width (%)").is_none(), "the headset's area only where it can be read");
 }

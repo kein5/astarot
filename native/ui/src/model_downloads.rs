@@ -379,6 +379,12 @@ impl ModelDownloads {
         fetch_flow::poll(self, link, now)
     }
 
+    /// The list is shown again: what is on this PC is read again at the next look, as another
+    /// screen may have downloaded a model meanwhile.
+    pub fn read_state_again(&mut self) {
+        self.fetch.read_state_again();
+    }
+
     /// The start or the cancel was refused, or is unconfirmed.
     fn refused(&mut self, code: String) {
         self.refusal = Some(code);
@@ -497,10 +503,37 @@ impl ModelDownloads {
         if let Some(refusal) = self.refusal() {
             status_readout(ui, theme, ReadoutTone::Failed, &refusal);
         }
+        let pressed = self.show_rows(ui, theme, link, stops, None);
+        self.after_rows(ui, theme, link, urls, now, pressed);
+    }
+
+    /// Draws the rows of the models whose ids are in `only`, or of every model: what a page that
+    /// needs some of the models shows of them. Draws no review: the page calls
+    /// [`Self::after_rows`] once a frame with what its rows answered, after all of them. Answers
+    /// the model whose review was asked for and the one whose download is to be cancelled.
+    pub fn show_rows(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        stops: &mut dyn FnMut(&cpui::Response),
+        only: Option<&[String]>,
+    ) -> (Option<String>, Option<String>) {
+        if self.models.is_empty() {
+            ui.text(tr!(text::LOADING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            return (None, None);
+        }
         let busy = self.is_busy();
         let mut review = None;
         let mut cancel = None;
-        for model in &self.models {
+        // The core downloads one model at a time: a download of a model not listed here keeps
+        // these waiting, and that is said, as its own row is not shown.
+        if let Some(ids) = only
+            && self.jobs.iter().any(|(id, job)| job.is_active() && !ids.contains(id))
+        {
+            status_readout(ui, theme, ReadoutTone::Info, &tr!(text::errors::DOWNLOAD_BUSY).to_string());
+        }
+        for model in self.models.iter().filter(|model| only.is_none_or(|ids| ids.contains(&model.id))) {
             let job = self.jobs.get(&model.id);
             let style = cpui::Style::column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.small);
             ui.container(style).children(|ui| {
@@ -542,7 +575,21 @@ impl ModelDownloads {
             });
             ui.separator();
         }
-        fetch_flow::after_rows(self, ui, theme, link, urls, now, (review, cancel));
+        (review, cancel)
+    }
+
+    /// What follows the rows of a frame: opens the review a row asked for, sends the cancel a row
+    /// asked for, and draws the review while one is open. Once a frame, after every row.
+    pub fn after_rows(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        pressed: (Option<String>, Option<String>),
+    ) {
+        fetch_flow::after_rows(self, ui, theme, link, urls, now, pressed);
     }
 
     /// The review of the model being reviewed, while its dialog is open.

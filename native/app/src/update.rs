@@ -37,7 +37,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use astarot_core::controller::updates::{SoftwareUpdates, UpdateOutcome, no_update};
-use astarot_ops::downloads::transport::{Cancel, open_public_through_system_proxy, open_public_through_system_proxy_until};
+use astarot_ops::downloads::transport::{Cancel, open_public_through_system_proxy_until};
 use astarot_platform::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode as PlatformUpdateMode, UpdateService};
 use minisign_verify::{PublicKey, Signature};
 use serde_json::{Value, json};
@@ -265,15 +265,16 @@ pub fn newer_version(manifest: &[u8], target: &str, current: &semver::Version) -
     Ok(newer_offer(manifest, target, current)?.map(|offer| offer.version))
 }
 
-/// Fetches the bytes of a `latest.json`.
-pub type FetchManifest = Arc<dyn Fn(&str) -> Result<Vec<u8>, CheckError> + Send + Sync>;
+/// Fetches the bytes of a `latest.json`. The [`Cancel`] it is given ends the connection and its
+/// reads from another thread.
+pub type FetchManifest = Arc<dyn Fn(&str, &Cancel) -> Result<Vec<u8>, CheckError> + Send + Sync>;
 
 /// Fetches over HTTPS from the fixed hosts, following only redirects to them, through the
 /// system's proxy where one is set: a user behind a proxy learns of updates as their browser
 /// would. A proxy that cannot be used fails the check; nothing goes around it.
-fn fetch_over_https(url: &str) -> Result<Vec<u8>, CheckError> {
+fn fetch_over_https(url: &str, stop: &Cancel) -> Result<Vec<u8>, CheckError> {
     use astarot_ops::downloads::Error;
-    let body = open_public_through_system_proxy(url, TIMEOUT, &MANIFEST_HOSTS).map_err(|error| match error {
+    let body = open_public_through_system_proxy_until(url, TIMEOUT, &MANIFEST_HOSTS, stop).map_err(|error| match error {
         Error::Code("download_url_rejected") => CheckError::Forwarded,
         _ => CheckError::Network,
     })?;
@@ -556,7 +557,7 @@ impl AppUpdater {
     /// name of why nothing could be found out. `channel` is "stable" or "beta"; anything else
     /// means the running build's channel.
     fn offer(&self, channel: Option<&str>) -> Result<Option<Offer>, &'static str> {
-        find_offer(&self.fetch, &self.install, &self.version, channel)
+        find_offer(&self.fetch, &self.install, &self.version, channel, &Cancel::new())
     }
 
     /// Looks for a version newer than the running one on `channel` ("stable" or "beta"; anything
@@ -588,15 +589,19 @@ impl AppUpdater {
         // for the network (the stable address too, when the beta one cannot be read). A read that
         // is given up ends at its own timeout, and what it found is dropped.
         let (send, found) = std::sync::mpsc::channel();
-        let (manifests, install, version, named) = (Arc::clone(&self.fetch), self.install.clone(), self.version.clone(), channel.map(str::to_owned));
+        // The stop reaches the manifest's connection too: given up, the read ends at once
+        // rather than at its own timeout.
+        let stop = Cancel::new();
+        let (manifests, install, version, named, reading) = (Arc::clone(&self.fetch), self.install.clone(), self.version.clone(), channel.map(str::to_owned), stop.clone());
         let started = std::thread::Builder::new().name("astarot-update-manifest".to_owned()).spawn(move || {
-            let _ = send.send(find_offer(&manifests, &install, &version, named.as_deref()));
+            let _ = send.send(find_offer(&manifests, &install, &version, named.as_deref(), &reading));
         });
         if started.is_err() {
             return failed("update_check_failed");
         }
         let offer = loop {
             if cancel.load(Ordering::SeqCst) {
+                stop.cancel();
                 return UpdateFetchResult::Cancelled;
             }
             match found.recv_timeout(STOP_LOOK) {
@@ -624,7 +629,7 @@ impl AppUpdater {
 /// What the channel's manifest offers that is newer than `version`, or the fixed name of why
 /// nothing could be found out. `channel` is "stable" or "beta"; anything else means the running
 /// build's channel.
-fn find_offer(fetch: &FetchManifest, install: &InstallKind, version: &str, channel: Option<&str>) -> Result<Option<Offer>, &'static str> {
+fn find_offer(fetch: &FetchManifest, install: &InstallKind, version: &str, channel: Option<&str>, stop: &Cancel) -> Result<Option<Offer>, &'static str> {
     if let Some(reason) = install.no_check_reason() {
         return Err(reason);
     }
@@ -633,7 +638,7 @@ fn find_offer(fetch: &FetchManifest, install: &InstallKind, version: &str, chann
     let channel = update_channel(channel, &current);
     // The beta channel falls back to the stable address when its own cannot be read, as the
     // Tauri shell does: a beta tester still learns of the next stable release.
-    let manifest = fetch(manifest_url(channel)).or_else(|error| if channel == "beta" { fetch(STABLE_MANIFEST) } else { Err(error) });
+    let manifest = fetch(manifest_url(channel), stop).or_else(|error| if channel == "beta" { fetch(STABLE_MANIFEST, stop) } else { Err(error) });
     manifest.and_then(|manifest| newer_offer(&manifest, target, &current)).map_err(CheckError::code)
 }
 
@@ -732,7 +737,7 @@ mod tests {
     fn updater(current: &str, install: InstallKind, answer: Result<Vec<u8>, CheckError>) -> (AppUpdater, Arc<Mutex<Vec<String>>>) {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let record = Arc::clone(&asked);
-        let fetch: FetchManifest = Arc::new(move |url| {
+        let fetch: FetchManifest = Arc::new(move |url, _| {
             record.lock().unwrap().push(url.to_owned());
             answer.clone()
         });
@@ -787,7 +792,7 @@ mod tests {
     fn the_beta_channel_reads_the_stable_address_when_its_own_cannot_be_read() {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let record = Arc::clone(&asked);
-        let fetch: FetchManifest = Arc::new(move |url| {
+        let fetch: FetchManifest = Arc::new(move |url, _| {
             record.lock().unwrap().push(url.to_owned());
             if url == BETA_MANIFEST { Err(CheckError::Network) } else { Ok(manifest("0.8.0")) }
         });
@@ -803,7 +808,7 @@ mod tests {
 
         // The stable release it falls back to is still never an older one.
         let fetch: FetchManifest =
-            Arc::new(|url| if url == BETA_MANIFEST { Err(CheckError::Forwarded) } else { Ok(manifest("0.7.0")) });
+            Arc::new(|url, _| if url == BETA_MANIFEST { Err(CheckError::Forwarded) } else { Ok(manifest("0.7.0")) });
         let updater = AppUpdater::new("0.8.0-beta.1", InstallKind::WindowsInstaller, fetch);
         assert_eq!(updater.check(None), UpdateCheckResult::UpToDate);
 
@@ -1153,12 +1158,18 @@ mod tests {
     fn a_stop_while_the_manifest_is_read_again_is_told_as_a_stop() {
         let folder = tempfile::tempdir().unwrap();
         let (asked, is_asked) = std::sync::mpsc::channel();
-        let (go, wait) = std::sync::mpsc::channel::<()>();
-        let wait = Mutex::new(wait);
-        // A manifest that does not come until it is let go.
-        let fetch: FetchManifest = Arc::new(move |_| {
-            let _ = asked.send(());
-            let _ = wait.lock().unwrap().recv();
+        let asked = Mutex::new(asked);
+        let (reached, was_reached) = std::sync::mpsc::channel();
+        let reached = Mutex::new(reached);
+        // A manifest that does not come: its read waits until its connection is told to stop,
+        // as the transport's does, and says whether the stop reached it within ten seconds.
+        let fetch: FetchManifest = Arc::new(move |_, stop| {
+            let _ = asked.lock().unwrap().send(());
+            let until = std::time::Instant::now() + Duration::from_secs(10);
+            while !stop.is_cancelled() && std::time::Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let _ = reached.lock().unwrap().send(stop.is_cancelled());
             Err(CheckError::Network)
         });
         let installer = if cfg!(windows) { InstallKind::WindowsInstaller } else { InstallKind::AppImage };
@@ -1169,13 +1180,13 @@ mod tests {
             let fetching = scope.spawn(|| updater.fetch(Some("stable"), None, &quiet, &stop));
             is_asked.recv_timeout(Duration::from_secs(10)).expect("the manifest is asked for");
             stop.store(true, Ordering::SeqCst);
-            let outcome = fetching.join().unwrap();
-            go.send(()).unwrap();
-            outcome
+            fetching.join().unwrap()
         });
 
         // Told at once, as a stop: not as a check that failed once the network gave up.
         assert_eq!(outcome, UpdateFetchResult::Cancelled);
+        // And the manifest's read was told to stop too: it does not go on behind the stop.
+        assert_eq!(was_reached.recv_timeout(Duration::from_secs(15)), Ok(true));
     }
 
     /// A manifest that offers the fixture's file as version 9.9.9.
@@ -1296,7 +1307,7 @@ mod tests {
     #[ignore = "reaches the network"]
     fn the_published_manifests_are_read_through_their_redirects() {
         for url in [STABLE_MANIFEST, BETA_MANIFEST] {
-            let manifest = fetch_over_https(url).expect("the manifest is fetched");
+            let manifest = fetch_over_https(url, &Cancel::new()).expect("the manifest is fetched");
             for target in ["windows-x86_64", "linux-x86_64"] {
                 let newer = newer_version(&manifest, target, &version("0.0.1")).expect("a manifest with this platform");
                 assert!(newer.is_some(), "{url} {target}: some release is newer than 0.0.1");
