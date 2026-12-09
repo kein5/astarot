@@ -40,6 +40,8 @@ use crate::settings_frame::{PageUi, sections};
 pub const NAME_LIMIT: usize = 80;
 /// The longest path the core takes.
 const PATH_LIMIT: usize = 4096;
+/// A gap between two looks this long means the list was not shown in between.
+const SHOWN_AGAIN: Duration = Duration::from_secs(1);
 /// How long a request waits before the list reads the registrations again.
 const READ_AGAIN: Duration = Duration::from_secs(10);
 
@@ -137,7 +139,13 @@ pub fn status_of(model: &Registered, expected: Option<&Value>) -> Status {
         _ => {}
     }
     let saved = expected.and_then(|expected| expected.get("model")).and_then(Value::as_str).filter(|saved| !saved.is_empty());
-    if saved.is_some() && saved == model.path("model") { Status::InUse } else { Status::Registered }
+    // A use whose settings hold an index too (RVC) is in use only with both files, as the core
+    // applies them together; a registration without an index has none.
+    let index_holds = expected
+        .and_then(|expected| expected.get("index"))
+        .and_then(Value::as_str)
+        .is_none_or(|index| index == model.path("index").unwrap_or_default());
+    if saved.is_some() && saved == model.path("model") && index_holds { Status::InUse } else { Status::Registered }
 }
 
 /// What the settings hold now for a use's files: what a switch sends as `expected`, for the
@@ -180,6 +188,9 @@ pub fn registration(model_use: &Use, name: &str, paths: &HashMap<String, String>
     let mut chosen = serde_json::Map::new();
     for (role, suffix) in &model_use.files {
         let path = clean_path(paths.get(role).map(String::as_str).unwrap_or_default());
+        if path.len() > PATH_LIMIT {
+            return Err("path_long");
+        }
         if path.is_empty() {
             if role == "model" {
                 return Err("model_missing");
@@ -218,6 +229,8 @@ pub struct UserModels {
     unreadable: Option<String>,
     read: RequestSlot,
     read_at: Option<Instant>,
+    /// When the list was last shown: a gap means it is shown anew.
+    polled_at: Option<Instant>,
     request: RequestSlot,
     sent: Option<Sent>,
     sent_at: Option<Instant>,
@@ -262,6 +275,12 @@ impl UserModels {
     /// Once a frame while the list is shown: reads the registrations once, and takes the
     /// answers. Sends nothing else. A core that came or went starts the list anew.
     pub fn poll(&mut self, link: &CoreLink, dialogs: &dyn DialogService, now: Instant) -> Option<Duration> {
+        // The list is read again each time it is shown anew: a drive put back while another page
+        // was shown makes a missing file usable again.
+        if self.polled_at.is_none_or(|polled| now.saturating_duration_since(polled) >= SHOWN_AGAIN) && !self.read.is_pending() {
+            self.read_at = None;
+        }
+        self.polled_at = Some(now);
         let ready = link.is_ready();
         if ready != self.was_ready {
             *self = Self { target: std::mem::take(&mut self.target), ..Self::default() };
@@ -303,9 +322,15 @@ impl UserModels {
         for role in ["model", "index"] {
             match dialogs.take_outcome(&picker(role)) {
                 Some(DialogOutcome::Picked(paths)) => {
-                    if let Some(path) = paths.first() {
-                        self.paths.insert(role.to_owned(), path.to_string_lossy().into_owned());
-                        self.problem = None;
+                    // A name that is not UTF-8 cannot be sent as it is: another file may have
+                    // the name it would turn into.
+                    match paths.first().map(|path| path.to_str()) {
+                        Some(Some(path)) => {
+                            self.paths.insert(role.to_owned(), path.to_owned());
+                            self.problem = None;
+                        }
+                        Some(None) => self.problem = Some("path_unreadable"),
+                        None => {}
                     }
                 }
                 Some(DialogOutcome::Unavailable) => self.picker_problem = true,
@@ -561,9 +586,6 @@ impl UserModels {
                             let path = self.paths.entry(role.clone()).or_default();
                             let before = path.clone();
                             let field = ui.text_input(path).disabled(off).aria_label(&field_label).w_fill().response();
-                            if path.len() > PATH_LIMIT {
-                                path.truncate(PATH_LIMIT);
-                            }
                             if *path != before {
                                 self.problem = None;
                             }
@@ -676,6 +698,15 @@ mod tests {
         assert_eq!(status_of(&model, Some(&json!({ "model": "" }))), Status::Registered);
         let gone = Registered { status: "missing".into(), ..model.clone() };
         assert_eq!(status_of(&gone, Some(&json!({ "model": "C:\\m.gguf" }))), Status::Missing, "a file gone is said first");
+
+        // RVC: in use only when the index the settings hold is the registration's too.
+        let voice = Registered { target: "rvc".into(), paths: vec![("model".into(), "C:\\v.pth".into()), ("index".into(), "C:\\v.index".into())], ..model.clone() };
+        assert_eq!(status_of(&voice, Some(&json!({ "model": "C:\\v.pth", "index": "" }))), Status::Registered);
+        assert_eq!(status_of(&voice, Some(&json!({ "model": "C:\\v.pth", "index": "C:\\v.index" }))), Status::InUse);
+        let without_index = Registered { paths: vec![("model".into(), "C:\\v.pth".into())], ..voice };
+        assert_eq!(status_of(&without_index, Some(&json!({ "model": "C:\\v.pth", "index": "" }))), Status::InUse);
+        // A path past the limit is refused, not cut.
+        assert_eq!(registration(&rvc(), "Mine", &paths(&[("model", &format!("C:\\{}.pth", "a".repeat(4096)))])), Err("path_long"));
     }
 
     #[test]

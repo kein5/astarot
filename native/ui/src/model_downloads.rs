@@ -350,6 +350,8 @@ pub struct ModelDownloads {
     hardware_asked: Option<Instant>,
     /// Whether a probe was asked for because none had run: once a list.
     hardware_started: bool,
+    /// Whether the read under way was sent before the probe was asked to measure again.
+    hardware_read_stale: bool,
     /// Where each target's engine runs (`auto`, `cpu`, `gpu` or a device's name), and the local
     /// translation's own device setting ([`Self::use_devices`]).
     device_modes: HashMap<String, String>,
@@ -410,10 +412,18 @@ impl ModelDownloads {
     /// never ran is asked for once, as the shipping list does when it is shown: it starts
     /// speech.cpp to list the devices, without a model and without the network.
     fn poll_hardware(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
-        for reply in [self.hardware_read.poll(link), self.hardware_refresh.poll(link)].into_iter().flatten() {
-            if let Ok(state) = reply.outcome {
-                self.hardware = Hardware::parse(&state);
-            }
+        // A read sent before the probe was asked to measure again tells the state from before
+        // it: taken, it would turn "probing" back into "unknown".
+        if let Some(reply) = self.hardware_read.poll(link)
+            && !std::mem::take(&mut self.hardware_read_stale)
+            && let Ok(state) = reply.outcome
+        {
+            self.hardware = Hardware::parse(&state);
+        }
+        if let Some(reply) = self.hardware_refresh.poll(link)
+            && let Ok(state) = reply.outcome
+        {
+            self.hardware = Hardware::parse(&state);
         }
         if self.hardware.phase == "unknown" && self.hardware_asked.is_some() && !self.hardware_started && !self.hardware_read.is_pending() {
             self.refresh_hardware(link);
@@ -433,6 +443,7 @@ impl ModelDownloads {
             return;
         }
         self.hardware_started = true;
+        self.hardware_read_stale = self.hardware_read.is_pending();
         self.hardware_refresh.send(link, &endpoint::run("refresh_model_download_hardware"), Some(&json!({})));
     }
 

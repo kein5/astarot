@@ -3081,6 +3081,8 @@ user_models:
         model_missing: "Enter the path of the model file."
         model_kind: "Choose a {{kind}} file for the model."
         index_kind: "Choose a {{kind}} file for the index."
+        path_long: "Paths can be up to 4096 bytes."
+        path_unreadable: "This file name cannot be used. Rename the file or its folder, then choose it again."
         target: "Models cannot be registered for this use."
     errors:
         user_model_invalid: "The registration is not valid. Check what you entered."

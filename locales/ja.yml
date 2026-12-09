@@ -3070,6 +3070,8 @@ user_models:
         model_missing: "モデルのファイルのパスを入れてください。"
         model_kind: "モデルのファイルは{{kind}}を選んでください。"
         index_kind: "indexのファイルは{{kind}}を選んでください。"
+        path_long: "パスは4096バイトまでです。"
+        path_unreadable: "このファイル名は使えません。ファイルかフォルダーの名前を変えてから、選び直してください。"
         target: "この用途には登録できません。"
     errors:
         user_model_invalid: "登録の内容が正しくありません。入力を確かめてください。"

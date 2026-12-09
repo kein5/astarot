@@ -316,6 +316,9 @@ struct ShowRequest {
     /// Where the window stands and how long the caption stays: the window is placed on the
     /// overlay's work area by the worker, which knows it.
     look: DesktopCaptionLook,
+    /// The caption on screen drawn again in another look: it keeps the time it was given, and
+    /// is not drawn again once it was taken away.
+    restyle: bool,
     reply: mpsc::SyncSender<()>,
 }
 
@@ -453,7 +456,6 @@ impl CaptionOverlayHandle {
                                     return;
                                 }
                                 Action::Hide(hide) => {
-                                    hide_at = None;
                                     let skip_for_newer_caption = hide.epoch.is_some_and(|epoch| {
                                         displayed_epoch.is_some_and(|shown| shown > epoch)
                                     });
@@ -466,6 +468,9 @@ impl CaptionOverlayHandle {
                                         match &res {
                                             Ok(()) => {
                                                 displayed_epoch = None;
+                                                // Only a caption taken away loses its time: a stale
+                                                // hide skipped above leaves the newer one its own.
+                                                hide_at = None;
                                                 let waker = {
                                                     let mut guard = worker_state
                                                         .lock()
@@ -517,24 +522,47 @@ impl CaptionOverlayHandle {
                                         let stale = show
                                             .expected_epoch
                                             .is_some_and(|e| e != g.session_epoch);
+                                        // A new look for a caption that is no longer on screen
+                                        // (its time ran out, or it was taken away) draws nothing.
+                                        let gone = show.restyle && hide_at.is_none();
                                         if shutting_down.load(Ordering::SeqCst)
                                             || !g.enabled
                                             || !g.session_active
                                             || stale
+                                            || gone
                                         {
                                             None
                                         } else {
                                             show.spec.font_path = g.font_path.clone();
+                                            // The look the settings name now: one changed while
+                                            // this caption waited to be shown applies to it.
+                                            show.look = g.look.clone();
                                             Some(show.expected_epoch.unwrap_or(g.session_epoch))
                                         }
                                     };
                                     if let Some(epoch) = shown_epoch {
                                         show.spec.bounds = show.look.bounds(mgr.work_area());
                                         show.spec.caption_style = Some(show.look.style());
-                                        let res = mgr.show(&show.spec);
-                                        if res.is_ok() {
+                                        let mut res = mgr.show(&show.spec);
+                                        // A look changed while it was being shown: the screen did
+                                        // not ask again, as the caption was not open yet.
+                                        while res.is_ok() {
+                                            let newer = {
+                                                let g = worker_gate.lock().unwrap_or_else(|e| e.into_inner());
+                                                (g.look != show.look).then(|| g.look.clone())
+                                            };
+                                            let Some(look) = newer else { break };
+                                            show.look = look;
+                                            show.spec.bounds = show.look.bounds(mgr.work_area());
+                                            show.spec.caption_style = Some(show.look.style());
+                                            res = mgr.show(&show.spec);
+                                        }
+                                        if res.is_ok() && !show.restyle {
                                             // Shown anew or changed: it stays for its display time.
+                                            // A new look alone keeps the time it was given.
                                             hide_at = Some(Instant::now() + show.look.display);
+                                        }
+                                        if res.is_ok() {
                                             // Always record the displayed epoch regardless of gate
                                             // changes that raced with `mgr.show()` so any queued
                                             // `Hide` knows which session's caption is on screen.
@@ -611,6 +639,29 @@ impl CaptionOverlayHandle {
         caption_seq: Option<u64>,
         look: DesktopCaptionLook,
     ) -> Option<mpsc::Receiver<()>> {
+        self.enqueue(spec, expected_epoch, caption_seq, look, false)
+    }
+
+    /// Asks for the caption on screen to be drawn again in `look`, keeping the time it was
+    /// given. The worker drops it when that caption is no longer on screen.
+    fn enqueue_restyle(
+        &self,
+        spec: OverlayWindowSpec,
+        expected_epoch: Option<u64>,
+        caption_seq: Option<u64>,
+        look: DesktopCaptionLook,
+    ) -> Option<mpsc::Receiver<()>> {
+        self.enqueue(spec, expected_epoch, caption_seq, look, true)
+    }
+
+    fn enqueue(
+        &self,
+        spec: OverlayWindowSpec,
+        expected_epoch: Option<u64>,
+        caption_seq: Option<u64>,
+        look: DesktopCaptionLook,
+        restyle: bool,
+    ) -> Option<mpsc::Receiver<()>> {
         let inbox = self.inbox.as_ref()?;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         let (lock, cv) = &**inbox;
@@ -634,12 +685,15 @@ impl CaptionOverlayHandle {
             }
         }
         // Coalesce pending Show requests to the latest caption so slow backends never accumulate
-        // an unbounded backlog of stale frames.
+        // an unbounded backlog of stale frames. A new look that takes the place of a caption not
+        // shown yet shows that caption as a new one.
+        let restyle = restyle && q.pending_show.as_ref().is_none_or(|pending| pending.restyle);
         q.pending_show = Some(ShowRequest {
             spec,
             expected_epoch,
             caption_seq,
             look,
+            restyle,
             reply: reply_tx,
         });
         cv.notify_one();
@@ -1376,7 +1430,7 @@ impl RealtimeController {
         };
         // The caption on screen is drawn again in the new look; one that was taken away stays away.
         if let Some((text, epoch, caption_seq)) = on_screen {
-            push_caption_to_overlay_with_seq(&text, Some(epoch), Some(caption_seq), &self.caption_overlay, &self.shutting_down, false);
+            restyle_caption_on_overlay(&text, Some(epoch), Some(caption_seq), &self.caption_overlay, &self.shutting_down);
         }
     }
 
@@ -1655,6 +1709,24 @@ fn push_caption_to_overlay_with_seq(
     shutting_down: &AtomicBool,
     wait_for_completion: bool,
 ) {
+    push_caption(caption, expected_epoch, caption_seq, caption_overlay, shutting_down, wait_for_completion, false);
+}
+
+/// Draws the caption on screen again in the look the settings name now, without giving it a
+/// new display time; nothing when it is no longer on screen.
+fn restyle_caption_on_overlay(caption: &str, expected_epoch: Option<u64>, caption_seq: Option<u64>, caption_overlay: &CaptionOverlaySlot, shutting_down: &AtomicBool) {
+    push_caption(caption, expected_epoch, caption_seq, caption_overlay, shutting_down, false, true);
+}
+
+fn push_caption(
+    caption: &str,
+    expected_epoch: Option<u64>,
+    caption_seq: Option<u64>,
+    caption_overlay: &CaptionOverlaySlot,
+    shutting_down: &AtomicBool,
+    wait_for_completion: bool,
+    restyle: bool,
+) {
     if shutting_down.load(Ordering::SeqCst) || caption.trim().is_empty() {
         return;
     }
@@ -1682,7 +1754,12 @@ fn push_caption_to_overlay_with_seq(
         look = gate.look.clone();
     }
 
-    let Some(reply_rx) = caption_overlay.enqueue_show(spec, expected_epoch, caption_seq, look) else {
+    let queued = if restyle {
+        caption_overlay.enqueue_restyle(spec, expected_epoch, caption_seq, look)
+    } else {
+        caption_overlay.enqueue_show(spec, expected_epoch, caption_seq, look)
+    };
+    let Some(reply_rx) = queued else {
         return;
     };
     // Core notification paths (`handle_backend_line`) pass `wait_for_completion = false` so they
@@ -4558,6 +4635,54 @@ mod tests {
         thread::sleep(Duration::from_millis(250));
         assert!(closed.try_recv().is_err(), "not taken away while it changed within its time");
         closed.recv_timeout(Duration::from_secs(2)).expect("taken away once it stopped changing");
+    }
+
+    #[test]
+    fn a_caption_waiting_to_be_shown_takes_the_look_the_settings_name_when_it_is_shown() {
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let (closed_tx, _closed) = mpsc::channel();
+        let (_state, overlay, _shutting_down) =
+            test_state_with_backend(true, Box::new(RecordingBackend { shown: Arc::clone(&shown), closed: closed_tx, open: false }));
+        // The look changed after the caption was asked for, before the worker showed it.
+        overlay.gate.lock().unwrap().look.font_size = 44;
+        let mut spec = OverlayWindowSpec::caption_default(DEFAULT_CAPTION_RECT);
+        spec.caption_text = Some("字幕".into());
+        let reply = overlay.enqueue_show(spec, Some(1), Some(1), DesktopCaptionLook::default()).expect("queued");
+        reply.recv_timeout(Duration::from_secs(2)).expect("shown");
+        let spec = shown.lock().unwrap().last().cloned().expect("the caption was shown");
+        assert_eq!(spec.caption_style.as_ref().map(|style| style.font_size), Some(44.0));
+    }
+
+    #[test]
+    fn a_new_look_or_a_stale_hide_keeps_the_time_of_the_caption_on_screen() {
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let (closed_tx, closed) = mpsc::channel();
+        let (_state, overlay, shutting_down) =
+            test_state_with_backend(true, Box::new(RecordingBackend { shown: Arc::clone(&shown), closed: closed_tx, open: false }));
+        overlay.gate.lock().unwrap().look.display = Duration::from_millis(400);
+
+        // A hide of an older session is skipped, and the caption keeps its time.
+        push_caption_to_overlay_with_seq("字幕", Some(1), Some(1), &overlay, &shutting_down, true);
+        let hide = overlay.enqueue_hide(Some(0));
+        assert_eq!(overlay.wait_hide(hide), Some(Ok(())));
+        assert!(closed.try_recv().is_err(), "the stale hide left the caption on screen");
+        closed.recv_timeout(Duration::from_secs(2)).expect("taken away after its time all the same");
+
+        // A new look draws the caption again without a new time.
+        push_caption_to_overlay_with_seq("字幕", Some(1), Some(2), &overlay, &shutting_down, true);
+        thread::sleep(Duration::from_millis(250));
+        overlay.gate.lock().unwrap().look.opacity = 0.2;
+        let before = shown.lock().unwrap().len();
+        push_caption("字幕", Some(1), Some(2), &overlay, &shutting_down, true, true);
+        assert_eq!(shown.lock().unwrap().len(), before + 1, "drawn again in the new look");
+        // Its time ends 400 ms after it was shown, not after the new look.
+        closed.recv_timeout(Duration::from_millis(300)).expect("taken away at the time it was given");
+
+        // Once it went away, a new look does not bring it back.
+        let before = shown.lock().unwrap().len();
+        push_caption("字幕", Some(1), Some(2), &overlay, &shutting_down, true, true);
+        assert_eq!(shown.lock().unwrap().len(), before, "a caption whose time ran out is not drawn again");
+        assert!(closed.recv_timeout(Duration::from_millis(600)).is_err(), "nothing was shown to take away");
     }
 
     #[test]
