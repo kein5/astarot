@@ -4358,6 +4358,9 @@ cpui:
             key_saved: "A key is saved. To change it, paste the new key and press Enter."
             key_none: "No key is saved. Paste the key and press Enter."
             delete_key: "Delete the key"
+            # Under the key, while the core keeps an address that it did not save alone: the
+            # key typed next goes with that address. Saving the saved address again gives it up.
+            key_with_url: "The next key is sent with {{url}}. To keep the saved address, enter it again in the address field."
             # The button that opens the page of the service where a key is made.
             get_key: "Get a key"
             # The group of the OpenAI-compatible server, and its rows. The shipping labels hold

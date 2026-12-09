@@ -1080,7 +1080,9 @@ impl SettingsApp {
         let scaling = u32::try_from(appearance.ui_scaling).unwrap_or(100);
         self.ui_scaling = scaling;
         self.persisted_ui_scaling = scaling;
-        self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
+        // The theme and the value it is compared with come from the same read.
+        self.theme = theme_of(&appearance, self.platform.accessibility.prefers_reduced_motion());
+        self.applied_theme = appearance.theme.clone();
 
         self.foreground = appearance.foreground;
         self.auto_clear_message_box = messages.auto_clear_message_box;
@@ -1356,7 +1358,9 @@ impl SettingsApp {
                 let stored_u32 = u32::try_from(stored).unwrap_or(self.ui_scaling);
                 self.ui_scaling = stored_u32;
                 self.persisted_ui_scaling = stored_u32;
-                self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
+                let (theme, applied) = theme_and_saved(&self.config, self.platform.accessibility.prefers_reduced_motion());
+                self.theme = theme;
+                self.applied_theme = applied;
                 ui.set_theme(self.theme.to_cpui_theme());
                 self.record_write_ok(
                     tr!(text::status::SCALING_CHANGED, percent = stored).to_string(),
@@ -1527,6 +1531,11 @@ impl App for SettingsApp {
         if !matches!(self.platform.updater.mode(), astarot_platform::UpdateMode::Install | astarot_platform::UpdateMode::Manual) {
             absent_sections.push(sections::UPDATER_CHECK);
             absent_sections.push(sections::UPDATER_SETTINGS);
+        }
+        // The filter of Whisper's results is drawn only while a Whisper engine is chosen.
+        let whisper = self.config.transcription().engine.as_deref().is_some_and(|engine| crate::transcription_page::WHISPER_ENGINES.contains(&engine));
+        if !whisper {
+            absent_sections.push(sections::TRANSCRIPTION_FILTER);
         }
         let frame_cx = FrameContext {
             theme: &theme,

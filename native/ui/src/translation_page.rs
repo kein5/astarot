@@ -430,6 +430,9 @@ impl TranslationPage {
                 let Some(name) = key_name(key) else { return };
                 // A key of the OpenAI-compatible server goes with the address the core did not
                 // save alone, never to the address saved before.
+                if key == rows::COMPATIBLE_KEY && self.writes.is_pending(rows::COMPATIBLE_URL) {
+                    return;
+                }
                 let pair = if key == rows::COMPATIBLE_KEY { self.compatible_unsaved.clone() } else { None };
                 match pair {
                     Some(url) => (format!("{name}_and_url"), json!({ "url": url, "auth_key": typed }), None),
@@ -450,6 +453,12 @@ impl TranslationPage {
             _ => None,
         };
         if saved.as_ref().is_some_and(|saved| value.as_str() == Some(saved.as_str())) {
+            // The saved address of the OpenAI-compatible server again: an address the core did
+            // not save alone is given up, and a key typed next goes to the saved one alone.
+            if id == rows::COMPATIBLE_URL {
+                self.compatible_unsaved = None;
+                self.compatible_sent = None;
+            }
             self.texts.sent(id);
             return;
         }
@@ -585,7 +594,10 @@ impl TranslationPage {
                 self.show_text(ui, theme, page, config, link, ready, rows::COMPATIBLE_URL, own_text::COMPATIBLE_URL, Some(text::openai_compatible_url::DESC), &translation.openai_compatible_url);
                 let has_key = config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
                 let pair = self.compatible_unsaved.clone();
-            self.key_row(ui, theme, page, link, ready, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None, pair_url: pair.as_deref() });
+                // The key waits for a change of the address on its way: the core would check it
+                // with the address saved before.
+                let url_saving = self.writes.is_pending(rows::COMPATIBLE_URL);
+                self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None, pair_url: pair.as_deref() });
                 let model = ModelChoice {
                     row: rows::COMPATIBLE_MODEL,
                     name: "selected_openai_compatible_model",

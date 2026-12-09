@@ -381,7 +381,8 @@ pub const SETTINGS: &[SettingEntry] = &[
         PageId::Transcription,
         sections::TRANSCRIPTION_ENGINE,
         config_page::transcription::select_transcription_engine::LABEL,
-        Some(config_page::transcription::select_transcription_engine::DESC),
+        // The page's own words: the shipping description leads to rows this screen does not have.
+        Some(text::transcription::ENGINE_DESC),
         &[config_page::transcription::SECTION_LABEL_TRANSCRIPTION_ENGINES, config_page::transcription::select_transcription_engine::engines::SPEECHCPP],
     ),
     SettingEntry {
@@ -418,6 +419,39 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[config_page::transcription::cloud_section::LABEL],
     ),
     entry("transcription.select_custom_whisper_model", PageId::Transcription, sections::TRANSCRIPTION_API, config_page::transcription::select_custom_whisper_model::LABEL, None, &[config_page::transcription::cloud_section::LABEL]),
+    // The filter of Whisper's results: drawn, and so found, while a Whisper engine is chosen.
+    entry(
+        "transcription.mic_avg_logprob",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_FILTER,
+        config_page::transcription::whisper_filter::mic_avg_logprob::LABEL,
+        Some(config_page::transcription::whisper_filter::mic_avg_logprob::DESC),
+        &[config_page::transcription::whisper_filter::TITLE],
+    ),
+    entry(
+        "transcription.mic_no_speech_prob",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_FILTER,
+        config_page::transcription::whisper_filter::mic_no_speech_prob::LABEL,
+        Some(config_page::transcription::whisper_filter::mic_no_speech_prob::DESC),
+        &[config_page::transcription::whisper_filter::TITLE],
+    ),
+    entry(
+        "transcription.speaker_avg_logprob",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_FILTER,
+        config_page::transcription::whisper_filter::speaker_avg_logprob::LABEL,
+        Some(config_page::transcription::whisper_filter::speaker_avg_logprob::DESC),
+        &[config_page::transcription::whisper_filter::TITLE],
+    ),
+    entry(
+        "transcription.speaker_no_speech_prob",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_FILTER,
+        config_page::transcription::whisper_filter::speaker_no_speech_prob::LABEL,
+        Some(config_page::transcription::whisper_filter::speaker_no_speech_prob::DESC),
+        &[config_page::transcription::whisper_filter::TITLE],
+    ),
     SettingEntry {
         advanced: true,
         ..entry(

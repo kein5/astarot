@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use astarot_i18n::{Key, errors};
+use astarot_i18n::{Key, errors, tr};
 use cpui::{Response, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, setting_row_with_focus, status_readout};
 use serde_json::Value;
@@ -636,6 +636,11 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let state = if row.has_key { key_text::KEY_SAVED } else { key_text::KEY_NONE };
             ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            // Where the key typed next goes, while it is not the address saved.
+            if let Some(url) = row.pair_url {
+                let words = tr!(key_text::KEY_WITH_URL, url = url).to_string();
+                ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.danger);
+            }
             let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, disabled: !ready, pending };
             (focused, submitted) = text_field_with(ui, page, texts, spec, true);
             // One under the other: they keep their whole words in a narrow window.
@@ -665,6 +670,11 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
         });
         focused
     });
+    // Enter in an empty field deletes the saved key, as its button does; leaving an empty field
+    // keeps it.
+    if submitted && row.has_key && ready && !pending && texts.text(row.id).unwrap_or_default().trim().is_empty() {
+        delete = true;
+    }
     if let Some(typed) = texts.settle(row.id, "", focused, submitted)
         && !typed.trim().is_empty()
         && let Some(link) = link
