@@ -214,7 +214,7 @@ stateDiagram-v2
 4. It sends `/set/disable/transcription_send` `false`.
 5. Under the session lock again, it checks that the session is the same one (`Arc::ptr_eq`) and that the run is not ending, and under the state's lock that the phase is still `ready`. Then it places the audio and the lease.
 6. It starts the `talk-ai-audio` thread and answers with the status. `sending_audio` in that answer is normally false.
-7. Meanwhile, the new thread opens the microphone, and `sending` turns true in the capture callback, on the capture thread (`astarot-asr-capture` on Windows), when the first microphone block arrives (`AudioPlaced` to `Sending` above). Nothing orders this against the answer of step 6: it usually comes after the answer, but can come before it (RO-23).
+7. Meanwhile, the new thread opens the microphone, and `sending` turns true in the capture callback, on the capture thread (`astarot-asr-capture` on Windows), when the first microphone block arrives that VRChat does not hold back and that has a rate and channels (`AudioPlaced` to `Sending` above). Nothing orders this against the answer of step 6: it usually comes after the answer, but can come before it (RO-23).
 
 ### A message
 
@@ -298,7 +298,7 @@ Each row is an order that the code relies on. "Enforced by" says what keeps it; 
 | RO-20 | Translations keep the order of their slots. | The translation step of the pipeline | The join order | `several_destinations_translate_at_the_same_time_and_keep_their_slots` |
 | RO-21 | Speech of a request received before a stop does not play after it. | The stamp and the speech bus | The voice generation | `a_stop_or_mute_cancels_speech_and_a_stale_stamp_is_refused` |
 | RO-22 | Talk AI's audio is placed only on the session that asked, while it is still `ready` and the run is not ending. | `start` in `talk_ai/audio.rs` | `Arc::ptr_eq`, the phase and the shutdown check under the session lock | None for the refusals |
-| RO-23 | `sending_audio` rises in the capture callback, on the capture thread (`astarot-asr-capture` on Windows), at the first microphone block. The `talk-ai-audio` thread that opens the capture starts before `/set/enable/talk_ai_audio` builds its answer, so the flag usually rises after the answer but can rise before it. Nothing tells the UI when it rises; the UI reads the status every second. | `talk_ai/audio.rs` | Nothing orders the rise against the answer | `talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server` waits for it (#1987) |
+| RO-23 | `sending_audio` rises in the capture callback, on the capture thread (`astarot-asr-capture` on Windows), at the first microphone block that VRChat does not hold back and that has a rate and channels; while VRChat holds the microphone back, blocks do not raise it (RR-18). The `talk-ai-audio` thread that opens the capture starts before `/set/enable/talk_ai_audio` builds its answer, so the flag usually rises after the answer but can rise before it. Nothing tells the UI when it rises; the UI reads the status every second. | `talk_ai/audio.rs` | Nothing orders the rise against the answer | `talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server` waits for it (#1987) |
 | RO-24 | Nothing new is written to the service after Talk AI stops, and late audio of an answer that was cut is dropped. A write that passed its `Cancel` check just before the stop can still go out after it, because `Talk::cancel` does not join the `talk-ai` thread. | `native/talk-ai/src/session.rs`, `conversation.rs`; `Audio` | `Cancel` before each write; the answer's ID and the playback generation | `nothing_goes_to_either_service_after_the_stop` (`native/talk-ai`) |
 | RO-25 | At the end of the run, `shutdown_requested` is set first, Talk AI stops before speech recognition, realtime recognition is closed and invalidated before its drains, and speech recognition stops before the speech servers. | `subsystem.rs`, `close_realtime` | The phase order | `the_parts_stop_phase_by_phase_in_the_order_they_always_did`, `shutdown_closes_running_sessions` |
 
@@ -614,7 +614,7 @@ stateDiagram-v2
 4. `/set/disable/transcription_send`の`false`を送る。
 5. もう一度セッションのロックを取り、同じセッションであること（`Arc::ptr_eq`）と実行が終わっていないことを確かめ、状態のロックの下でphaseがまだ`ready`であることを確かめる。それから音声とリースを置く。
 6. `talk-ai-audio`スレッドを始め、状態で答える。その答えの`sending_audio`は、ふつうfalseである。
-7. その間に新しいスレッドがマイクを開き、マイクの最初のブロックが届いたときに、取り込みのスレッド（Windowsでは`astarot-asr-capture`）の上の取り込みのコールバックで`sending`がtrueになる（上の`AudioPlaced`から`Sending`への遷移）。これと手順6の答えの間の順序を決めるものはない。ふつうは答えのあとだが、前になることもある（RO-23）。
+7. その間に新しいスレッドがマイクを開き、VRChatが止めていない、レートとチャンネル数のあるマイクの最初のブロックが届いたときに、取り込みのスレッド（Windowsでは`astarot-asr-capture`）の上の取り込みのコールバックで`sending`がtrueになる（上の`AudioPlaced`から`Sending`への遷移）。これと手順6の答えの間の順序を決めるものはない。ふつうは答えのあとだが、前になることもある（RO-23）。
 
 ### メッセージ
 
@@ -698,7 +698,7 @@ stateDiagram-v2
 | RO-20 | 翻訳は枠の順を保つ。 | メッセージの処理の翻訳の段階 | joinの順 | `several_destinations_translate_at_the_same_time_and_keep_their_slots` |
 | RO-21 | 停止の前に受け取った要求の読み上げは、停止のあとで再生しない。 | 押印と読み上げのバス | 声の世代 | `a_stop_or_mute_cancels_speech_and_a_stale_stamp_is_refused` |
 | RO-22 | おしゃべりAIの音声は、頼んだセッションに、それがまだ`ready`で実行が終わっていない間だけ置く。 | `talk_ai/audio.rs`の`start` | セッションのロックの下の`Arc::ptr_eq`、phase、終了の確認 | 断るほうの試験はない |
-| RO-23 | `sending_audio`は、取り込みのスレッド（Windowsでは`astarot-asr-capture`）の上の取り込みのコールバックで、マイクの最初のブロックで立つ。取り込みを開く`talk-ai-audio`スレッドは`/set/enable/talk_ai_audio`が答えを作る前に始まるので、ふつうは答えのあとで立つが、前に立つこともある。立ったことをUIに知らせるものはなく、UIは1秒ごとに状態を読む。 | `talk_ai/audio.rs` | 立つことと答えの間の順序を決めるものはない | `talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server`がそれを待つ（#1987） |
+| RO-23 | `sending_audio`は、取り込みのスレッド（Windowsでは`astarot-asr-capture`）の上の取り込みのコールバックで、VRChatが止めていない、レートとチャンネル数のあるマイクの最初のブロックで立つ。VRChatがマイクを止めている間のブロックでは立たない（RR-18）。取り込みを開く`talk-ai-audio`スレッドは`/set/enable/talk_ai_audio`が答えを作る前に始まるので、ふつうは答えのあとで立つが、前に立つこともある。立ったことをUIに知らせるものはなく、UIは1秒ごとに状態を読む。 | `talk_ai/audio.rs` | 立つことと答えの間の順序を決めるものはない | `talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server`がそれを待つ（#1987） |
 | RO-24 | おしゃべりAIが止まったあとはサービスへ新しく書き込まず、切った答えの遅れた音声は捨てる。ただし、停止の直前に`Cancel`の確認を通った書き込みは、停止のあとに出ることがある。`Talk::cancel`は`talk-ai`スレッドをjoinしないためである。 | `native/talk-ai/src/session.rs`、`conversation.rs`、`Audio` | 書き込みの前の`Cancel`、答えのIDと再生の世代 | `nothing_goes_to_either_service_after_the_stop`（`native/talk-ai`） |
 | RO-25 | 実行の終わりでは、まず`shutdown_requested`を立て、音声認識より先におしゃべりAIを止め、リアルタイムの音声認識はその終わりを待つ前に閉じて無効にし、読み上げのサーバーより先に音声認識を止める。 | `subsystem.rs`、`close_realtime` | 段の順 | `the_parts_stop_phase_by_phase_in_the_order_they_always_did`、`shutdown_closes_running_sessions` |
 
