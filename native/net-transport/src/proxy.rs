@@ -1,9 +1,9 @@
-//! The proxy that speech recognition's requests to the internet go through (decision 15 (4) in
-//! `docs/internals/core-integration.md`). Python's requests and httpx found it with
-//! `urllib.request.getproxies`: the `*_proxy` environment variables, or, when none of them is
-//! set, the user's Internet Settings on Windows. A host of this PC or the LAN never goes through
-//! it (`network_policy.api_http_client` turned `trust_env` off for them). Translation does not
-//! use it: whether it should is item 18, not decided.
+//! The proxy that requests to the internet go through: speech recognition's (decision 15 (4) in
+//! `docs/internals/core-integration.md`), translation's (item 18, from 0.7.0), the talk AI's and
+//! the app update's. Python's requests and httpx found it with `urllib.request.getproxies`: the
+//! `*_proxy` environment variables, or, when none of them is set, the user's Internet Settings on
+//! Windows. A host of this PC or the LAN never goes through it (`network_policy.api_http_client`
+//! turned `trust_env` off for them).
 //!
 //! Only an HTTP proxy can be used: HTTPS goes through it with `CONNECT`, with
 //! `Proxy-Authorization: Basic` from the user info of the proxy's URL. An `https://` or SOCKS
