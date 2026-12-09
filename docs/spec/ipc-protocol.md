@@ -502,7 +502,7 @@ UIのどこかが応答を待つ行を、処理中の要求と呼ぶ（#1327）�
 - 音声系の409は`{"error_code": "..."}`だけを返すことがある。
 - 例外から作ったエラーは`details.exception_type`を持つ。
 
-音声サーバー設定の応答は、設定できるサーバーのキーを表示順に `profile_order` で返します。中核は読み出し時にこの一覧を作り、書き込み時は無視します。`/get/data/vc_runtime_catalog` の `roles` には `onnx_cuda`、`onnx_directml`、`translation_llm` に対応するランタイム ID が入ります。その PC で取得できるものは `runtimes` に並びます。
+音声サーバー設定の応答は、設定できるサーバーのキーを表示順に `profile_order` で返す。中核は読み出し時にこの一覧を作り、書き込み時は無視する。`/get/data/vc_runtime_catalog` の `roles` には `onnx_cuda`、`onnx_directml`、`translation_llm` に対応するランタイム ID が入る。その PC で取得できるものは `runtimes` に並ぶ。
 
 ## エンドポイントの名前
 
