@@ -91,6 +91,19 @@ pub fn caption_font_options(saved: &str, families: &[(String, String)]) -> Vec<(
     options
 }
 
+/// A language the core names for the caption fonts, in the language of the screen
+/// (`fontLanguages.ts`); a name this screen does not know is shown as the core gave it.
+pub fn caption_language_name(language: &str) -> String {
+    use astarot_i18n::keys::cpui::settings::caption_languages as names;
+    match language {
+        "Japanese" => names::JAPANESE.to_string(),
+        "Korean" => names::KOREAN.to_string(),
+        "Chinese Simplified" => names::CHINESE_SIMPLIFIED.to_string(),
+        "Chinese Traditional" => names::CHINESE_TRADITIONAL.to_string(),
+        other => other.to_owned(),
+    }
+}
+
 /// The rows over a [`CoreLink`].
 #[derive(Default)]
 pub struct AppearancePage {
@@ -140,13 +153,14 @@ impl AppearancePage {
         if self.writes.take_ended(rows::CAPTION_FONT) {
             self.read_again = true;
         }
+        // An answer that came is taken first: a read that is due then goes out in this look.
+        if let Some(Ok(answer)) = self.missing_read.poll(link).map(|reply| reply.outcome) {
+            self.missing = answer.as_array().map_or_else(Vec::new, |languages| languages.iter().filter_map(Value::as_str).map(str::to_owned).collect());
+        }
         if captions && (!self.asked || self.read_again) && !self.missing_read.is_pending() {
             self.asked = true;
             self.read_again = false;
             self.missing_read.send(link, &endpoint::get_data("overlay_font_missing_languages"), None);
-        }
-        if let Some(Ok(answer)) = self.missing_read.poll(link).map(|reply| reply.outcome) {
-            self.missing = answer.as_array().map_or_else(Vec::new, |languages| languages.iter().filter_map(Value::as_str).map(str::to_owned).collect());
         }
     }
 
@@ -353,7 +367,7 @@ impl AppearancePage {
                     ui.request_repaint();
                 }
                 if !self.missing.is_empty() {
-                    let languages = self.missing.join(&LIST_SEPARATOR.to_string());
+                    let languages = self.missing.iter().map(|language| caption_language_name(language)).collect::<Vec<_>>().join(&LIST_SEPARATOR.to_string());
                     status_readout(ui, theme, ReadoutTone::Warning, &tr!(font_text::MISSING, languages = languages).to_string());
                 }
             });

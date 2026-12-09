@@ -4243,6 +4243,12 @@ cpui:
         about:
             copy_link: "アドレスをコピー"
             copied: "コピーしました。"
+        # The languages the core checks the caption fonts for, by the names it gives them.
+        caption_languages:
+            japanese: "日本語"
+            korean: "韓国語"
+            chinese_simplified: "中国語（簡体字）"
+            chinese_traditional: "中国語（繁体字）"
         # デバイスのページ（native/ui/src/device_page.rs）。
         device:
             mic_level: "マイクの音量"
