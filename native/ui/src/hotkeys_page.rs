@@ -434,6 +434,7 @@ impl HotkeysPage {
         // again after a pause, or any other key, is taken.
         let shortcuts: Vec<Shortcut> = ui.input().shortcuts.clone();
         let mut first: Option<Shortcut> = None;
+        let mut repeated = false;
         for shortcut in shortcuts {
             if shortcut.mods == cpui::Mods::default()
                 && let Some((key, seen)) = self.starter
@@ -442,6 +443,7 @@ impl HotkeysPage {
                 let now = std::time::Instant::now();
                 if now.duration_since(seen) < REPEAT_GAP {
                     self.starter = Some((key, now));
+                    repeated = true;
                     continue;
                 }
             }
@@ -459,7 +461,10 @@ impl HotkeysPage {
             return;
         }
         let pointer_elsewhere = ui.input().pressed && !field.hovered();
-        if pointer_elsewhere || field.clicked() {
+        // A repeat of the starting key also presses the button it rests on: that press is the
+        // repeat passed over, and the wait goes on. The pointer still ends it.
+        let pressed_by_repeat = repeated && !ui.input().pressed;
+        if pointer_elsewhere || (field.clicked() && !pressed_by_repeat) {
             self.recording = None;
         }
     }
