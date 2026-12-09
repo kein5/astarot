@@ -37,6 +37,8 @@ pub mod sections {
     pub const VRCHAT_CHATBOX: &str = "vrchat_chatbox";
     /// How the app works with VRChat: the notification sound, forwarding, mute sync, the check.
     pub const VRCHAT_MORE: &str = "vrchat_more";
+    /// The formats of the messages sent to VRChat, each with its preview.
+    pub const VRCHAT_FORMATS: &str = "vrchat_formats";
 }
 
 /// One setting the search finds.
@@ -71,6 +73,31 @@ const fn entry(id: &'static str, page: PageId, section: &'static str, label: Key
 /// The names of the runtimes in the core's catalog (`native/voice-conversion/src/runtime.rs`), as
 /// their rows show them. A test with the core's own catalog keeps the two alike.
 pub const RUNTIME_NAMES: &[&str] = &["RVC", "ONNX Runtime · CUDA", "ONNX Runtime · DirectML", "llama.cpp · Vulkan", "VOICEVOX CORE"];
+
+/// The words of a message format's editor that both formats are found by.
+const FORMAT_TEXTS: &[Key] = &[
+    config_page::others::SECTION_LABEL_MESSAGE_FORMATS,
+    config_page::others::message_format_common::example_view::TITLE,
+    config_page::others::message_format_common::settings::BEFORE_ORIGINAL,
+    config_page::others::message_format_common::settings::AFTER_ORIGINAL,
+    config_page::others::message_format_common::settings::BETWEEN,
+    config_page::others::message_format_common::settings::BEFORE_TRANSLATION,
+    config_page::others::message_format_common::settings::AFTER_TRANSLATION,
+];
+
+/// The same, with the text only the format that is sent has: the one between several
+/// translations.
+const SEND_FORMAT_TEXTS: &[Key] = &[
+    config_page::others::SECTION_LABEL_MESSAGE_FORMATS,
+    config_page::others::message_format_common::example_view::TITLE,
+    config_page::others::message_format_common::settings::BEFORE_ORIGINAL,
+    config_page::others::message_format_common::settings::AFTER_ORIGINAL,
+    config_page::others::message_format_common::settings::BETWEEN,
+    config_page::others::message_format_common::settings::BEFORE_TRANSLATION,
+    config_page::others::message_format_common::settings::AFTER_TRANSLATION,
+    config_page::others::message_format_common::settings::FOR_MULTI_TRANSLATION,
+    config_page::others::message_format_common::settings::BETWEEN_TRANSLATIONS,
+];
 
 /// Every setting the search finds, in the order of the menu's pages and of their rows.
 pub const SETTINGS: &[SettingEntry] = &[
@@ -193,6 +220,28 @@ pub const SETTINGS: &[SettingEntry] = &[
             config_page::others::vrchat_presence_check::LABEL,
             Some(config_page::others::vrchat_presence_check::DESC),
             &[],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vrchat.send_message_format",
+            PageId::Vrchat,
+            sections::VRCHAT_FORMATS,
+            config_page::others::send_message_format::LABEL,
+            Some(config_page::others::send_message_format::DESC),
+            SEND_FORMAT_TEXTS,
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vrchat.received_message_format",
+            PageId::Vrchat,
+            sections::VRCHAT_FORMATS,
+            config_page::others::received_message_format::LABEL,
+            Some(config_page::others::received_message_format::DESC),
+            FORMAT_TEXTS,
         )
     },
     entry(
@@ -447,6 +496,15 @@ mod tests {
         assert_eq!(found("Always on top", "en"), ["display.foreground"]);
         // English shown: the Japanese words find nothing.
         assert_eq!(found("フォント", "en"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_text_only_one_of_two_alike_settings_has_finds_that_one() {
+        let _language = astarot_i18n::testing::use_language("en");
+        // Both message formats are found by what they share; the text between several
+        // translations is in the format that is sent only.
+        assert_eq!(found("before the original", "en"), ["vrchat.send_message_format", "vrchat.received_message_format"]);
+        assert_eq!(found("between translations", "en"), ["vrchat.send_message_format"]);
     }
 
     #[test]

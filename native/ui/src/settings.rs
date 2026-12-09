@@ -672,6 +672,12 @@ impl SettingsApp {
         self
     }
 
+    /// The VRChat page, for a test that shows the ways to other pages it does not offer yet.
+    #[doc(hidden)]
+    pub fn vrchat_page_mut(&mut self) -> &mut VrchatPage {
+        &mut self.vrchat
+    }
+
     /// Returns the attached [`CoreLink`], if any.
     pub fn core_link(&self) -> Option<&Arc<CoreLink>> {
         self.core_link.as_ref()
@@ -2830,6 +2836,10 @@ impl SettingsApp {
             if let Some(open) = self.vrchat.show(ui, theme, page, &self.config, link.as_deref()) {
                 self.page_to_open = Some(open);
             }
+        } else {
+            // Another page is shown: what was typed into a message format is saved, as when
+            // the keyboard leaves its editor.
+            self.vrchat.left(&self.config, self.core_link.as_deref());
         }
 
         // The virtual microphone, on the text to speech page: its row is shown only where a

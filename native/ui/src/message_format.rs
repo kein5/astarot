@@ -1,0 +1,451 @@
+//! The editor of a message format: what is put around a message and its translations, and in
+//! which order they go, before they are sent to VRChat's chatbox.
+//!
+//! The rules are the shipping app's (`MessageFormat.tsx`):
+//!
+//! - A preview shows what a message looks like with the texts as they are typed, before they
+//!   are saved. The words of the preview are examples; nothing is sent.
+//! - The texts are saved when the keyboard leaves the editor or on Enter, all of them at once.
+//!   Escape puts the saved texts back. The order and the reset are saved at once.
+//! - A line break is typed and shown as `\n`.
+//! - A refusal is said under the editor, and the editor then shows the saved format again.
+//!
+//! The format is one value of the settings (`SEND_MESSAGE_FORMAT_PARTS`,
+//! `RECEIVED_MESSAGE_FORMAT_PARTS`), written whole.
+
+use astarot_core::config::{Config, MessageAffixes, MessageFormat, Setting, SettingValue, TranslationAffixes, keys};
+use astarot_core::controller::messages::format_message;
+use astarot_i18n::keys::common as common_text;
+use astarot_i18n::keys::config_page::others::{self as text, message_format_common as format_text};
+use astarot_i18n::{Key, tr};
+use cpui::{FontWeight, Ui};
+use segal_cpui::{SegalTheme, fold, setting_row_with_focus};
+
+use crate::core_link::{CoreLink, endpoint};
+use crate::setting_rows::{Writes, land, said_under};
+use crate::settings_frame::PageUi;
+
+/// The words of the preview: the same in every language, as they stand for what is said.
+/// i18n-exempt-start: example words of the preview
+const EXAMPLE_ENGLISH: &str = "Hello";
+const EXAMPLE_JAPANESE: &str = "こんにちは";
+const EXAMPLE_KOREAN: &str = "안녕하세요";
+const EXAMPLE_FRENCH: &str = "Bonjour";
+/// i18n-exempt-end
+/// A line break as it is typed and shown.
+const BREAK_SHOWN: &str = "\\n";
+
+/// Which of the two formats an editor sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatKind {
+    /// What is sent of the user's own messages.
+    Send,
+    /// What is sent of the messages heard from others, when they are forwarded.
+    Received,
+}
+
+impl FormatKind {
+    fn setting(self) -> Setting<MessageFormat> {
+        match self {
+            FormatKind::Send => keys::SEND_MESSAGE_FORMAT_PARTS,
+            FormatKind::Received => keys::RECEIVED_MESSAGE_FORMAT_PARTS,
+        }
+    }
+
+    /// The format's name in its endpoint (`/set/data/<name>`).
+    pub const fn name(self) -> &'static str {
+        match self {
+            FormatKind::Send => "send_message_format_parts",
+            FormatKind::Received => "received_message_format_parts",
+        }
+    }
+
+    /// The editor's id among the settings the search finds.
+    pub const fn id(self) -> &'static str {
+        match self {
+            FormatKind::Send => "vrchat.send_message_format",
+            FormatKind::Received => "vrchat.received_message_format",
+        }
+    }
+
+    fn label(self) -> Key {
+        match self {
+            FormatKind::Send => text::send_message_format::LABEL,
+            FormatKind::Received => text::received_message_format::LABEL,
+        }
+    }
+
+    fn description(self) -> Key {
+        match self {
+            FormatKind::Send => text::send_message_format::DESC,
+            FormatKind::Received => text::received_message_format::DESC,
+        }
+    }
+}
+
+/// The format a new profile has: the original, then its translations, each on a line of its own.
+pub fn default_format() -> MessageFormat {
+    MessageFormat {
+        message: MessageAffixes { prefix: String::new(), suffix: String::new() },
+        separator: "\n".to_owned(),
+        translation: TranslationAffixes { prefix: String::new(), separator: "\n".to_owned(), suffix: String::new() },
+        translation_first: false,
+    }
+}
+
+/// A text of a format as its field shows it: a line break as `\n`.
+pub fn shown(text: &str) -> String {
+    text.replace('\n', BREAK_SHOWN)
+}
+
+/// What a field holds, as a text of a format: `\n` typed is a line break.
+pub fn typed(field: &str) -> String {
+    field.replace(BREAK_SHOWN, "\n")
+}
+
+/// One example of the preview: its name, and the message as it would be sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Example {
+    pub name: Key,
+    pub message: String,
+    /// Whether it is one of the examples kept behind "More examples".
+    pub more: bool,
+}
+
+/// The examples of a format, in the shipping app's order. The original is in the language
+/// shown; the translations are the other example words.
+pub fn examples(kind: FormatKind, format: &MessageFormat, language: &str) -> Vec<Example> {
+    let (original, others) = if language == "ja" {
+        (EXAMPLE_JAPANESE, [EXAMPLE_ENGLISH, EXAMPLE_KOREAN, EXAMPLE_FRENCH])
+    } else {
+        (EXAMPLE_ENGLISH, [EXAMPLE_JAPANESE, EXAMPLE_KOREAN, EXAMPLE_FRENCH])
+    };
+    let all: Vec<String> = others.iter().map(|word| (*word).to_owned()).collect();
+    let one = &all[..1];
+    let example = |name: Key, translations: &[String], message: &str, more: bool| Example { name, message: format_message(format, translations, message), more };
+    use format_text::example_view as names;
+    match kind {
+        FormatKind::Send => vec![
+            example(names::ORIGINAL_TRANSLATED, one, original, false),
+            example(names::ORIGINAL_TRANSLATED_MULTI, &all, original, false),
+            example(names::TRANSLATED_ONLY_MULTI, &all, "", true),
+            example(names::TRANSLATED_ONLY, one, "", true),
+            example(names::ORIGINAL_ONLY, &[], original, true),
+        ],
+        FormatKind::Received => vec![
+            example(names::ORIGINAL_TRANSLATED, one, original, false),
+            example(names::ORIGINAL_ONLY, &[], original, false),
+            example(names::TRANSLATED_ONLY, one, "", false),
+        ],
+    }
+}
+
+/// The texts of a format as the fields hold them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct Fields {
+    before_original: String,
+    after_original: String,
+    between: String,
+    before_translation: String,
+    after_translation: String,
+    between_translations: String,
+    translation_first: bool,
+}
+
+impl Fields {
+    fn of(format: &MessageFormat) -> Self {
+        Self {
+            before_original: shown(&format.message.prefix),
+            after_original: shown(&format.message.suffix),
+            between: shown(&format.separator),
+            before_translation: shown(&format.translation.prefix),
+            after_translation: shown(&format.translation.suffix),
+            between_translations: shown(&format.translation.separator),
+            translation_first: format.translation_first,
+        }
+    }
+
+    /// The format the fields hold, over the saved one: a field that still shows the saved text
+    /// keeps that text as it is, and only a field that was edited is read as typed. A saved
+    /// text that holds a backslash and an `n` is shown like a line break, and is not turned
+    /// into one by a change of another field.
+    fn format(&self, saved: &MessageFormat) -> MessageFormat {
+        let part = |field: &str, kept: &str| if field == shown(kept) { kept.to_owned() } else { typed(field) };
+        MessageFormat {
+            message: MessageAffixes {
+                prefix: part(&self.before_original, &saved.message.prefix),
+                suffix: part(&self.after_original, &saved.message.suffix),
+            },
+            separator: part(&self.between, &saved.separator),
+            translation: TranslationAffixes {
+                prefix: part(&self.before_translation, &saved.translation.prefix),
+                separator: part(&self.between_translations, &saved.translation.separator),
+                suffix: part(&self.after_translation, &saved.translation.suffix),
+            },
+            translation_first: self.translation_first,
+        }
+    }
+}
+
+/// The editor of one format.
+#[derive(Debug)]
+pub struct FormatEditor {
+    kind: FormatKind,
+    /// What the fields hold.
+    fields: Fields,
+    /// The saved format the fields were last taken from.
+    taken: Option<MessageFormat>,
+    /// Whether a field had the keyboard in the last frame.
+    focused: bool,
+    /// Whether "More examples" is open, for this run of the app.
+    more_open: bool,
+}
+
+impl FormatEditor {
+    pub fn new(kind: FormatKind) -> Self {
+        Self { kind, fields: Fields::default(), taken: None, focused: false, more_open: false }
+    }
+
+    /// The format the fields hold now, saved or not, over the saved one.
+    pub fn edited(&self, saved: &MessageFormat) -> MessageFormat {
+        self.fields.format(saved)
+    }
+
+    /// The page is no longer shown: what was typed and not yet saved is saved now, as when the
+    /// keyboard leaves the editor. The editor is not drawn any more, so it cannot notice by
+    /// itself that the keyboard left.
+    pub fn leave(&mut self, config: &Config, link: Option<&CoreLink>, writes: &mut Writes) {
+        if std::mem::take(&mut self.focused) {
+            let saved = config.read(self.kind.setting());
+            self.save(link, writes, &saved);
+        }
+    }
+
+    /// Takes the saved format into the fields when it changed since they were last taken, unless
+    /// the user is typing: what is typed is not replaced under the keyboard.
+    fn sync(&mut self, saved: &MessageFormat) {
+        if self.taken.as_ref() != Some(saved) && !self.focused {
+            self.fields = Fields::of(saved);
+            self.taken = Some(saved.clone());
+        }
+    }
+
+    /// Asks the core to save what the fields hold, when it differs from what is saved.
+    fn save(&mut self, link: Option<&CoreLink>, writes: &mut Writes, saved: &MessageFormat) {
+        let edited = self.edited(saved);
+        self.send(link, writes, saved, &edited);
+    }
+
+    /// Asks the core to save `format`, when it differs from what is saved.
+    fn send(&mut self, link: Option<&CoreLink>, writes: &mut Writes, saved: &MessageFormat, edited: &MessageFormat) {
+        if edited == saved {
+            return;
+        }
+        if let Some(link) = link
+            && writes.send(link, self.kind.id(), &endpoint::set_data(self.kind.name()), Some(&edited.to_stored()))
+        {
+            // The answer's value is taken when it is saved; a refusal puts the saved one back.
+            self.taken = None;
+        }
+    }
+
+    /// Draws the editor's row: the preview, the order, the texts and the reset.
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, writes: &mut Writes) {
+        let saved = config.read(self.kind.setting());
+        let pending = writes.is_pending(self.kind.id());
+        // While a change waits, the fields keep what was sent; once answered they take what is
+        // saved, which after a refusal is the format as it was.
+        if !pending {
+            self.sync(&saved);
+        }
+        let disabled = !link.is_some_and(CoreLink::is_ready) || pending;
+        let label = self.kind.label().to_string();
+        let description = self.kind.description().to_string();
+        let small = theme.typography.description;
+        let quiet = theme.palette.secondary_text;
+        let language = astarot_i18n::language();
+        let (mut swap, mut reset, mut submit, mut revert) = (false, false, false, false);
+        let mut any_focused = false;
+        let kind = self.kind;
+        let id = kind.id();
+        let preview = examples(kind, &self.edited(&saved), &language);
+        let mut more_open = self.more_open;
+        let fields = &mut self.fields;
+        setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
+            ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                // The preview, from the texts as they are typed.
+                ui.text(tr!(format_text::example_view::TITLE)).text_size(small).font_weight(FontWeight::SEMIBOLD);
+                let example = |ui: &mut Ui<'_>, example: &Example| {
+                    ui.column().w_fill().gap(2.0).children(|ui| {
+                        ui.text(example.name.to_string()).text_size(small).text_color(quiet);
+                        for line in example.message.split('\n') {
+                            ui.text(line).text_size(small);
+                        }
+                    });
+                };
+                for shown in preview.iter().filter(|example| !example.more) {
+                    example(ui, shown);
+                }
+                let more: Vec<&Example> = preview.iter().filter(|example| example.more).collect();
+                if !more.is_empty() {
+                    let title = tr!(format_text::example_view::MORE, count = more.len()).to_string();
+                    fold(ui, theme, &title, &mut more_open, |ui| {
+                        ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                            for kept in &more {
+                                example(ui, kept);
+                            }
+                        });
+                    });
+                }
+
+                ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                    ui.text(tr!(format_text::settings::TITLE)).w_fill().text_size(small).font_weight(FontWeight::SEMIBOLD);
+                    // The order, as two words in the order in use; a press exchanges them.
+                    let (original, translated) = (format_text::settings::ORIGINAL.to_string(), format_text::settings::TRANSLATED.to_string());
+                    let (first, second) = if fields.translation_first { (&translated, &original) } else { (&original, &translated) };
+                    let order = [first.as_str(), second.as_str()].join(" → ");
+                    let said = tr!(format_text::settings::SWAP_ORDER, first = first).to_string();
+                    let button = ui.button(&order).small().outline().disabled(disabled).aria_label(&said).response();
+                    land(ui, page, id, &button, disabled);
+                    swap = button.clicked();
+                    any_focused |= button.focused();
+                    let said = [format_text::settings::TITLE.to_string(), common_text::RESET_TO_DEFAULT.to_string()].join(": ");
+                    let button = ui.button(tr!(common_text::RESET_TO_DEFAULT)).small().ghost().disabled(disabled).aria_label(&said).response();
+                    if !disabled {
+                        page.tab_stop(&button);
+                    }
+                    reset = button.clicked();
+                    any_focused |= button.focused();
+                });
+
+                let mut field = |ui: &mut Ui<'_>, name: Key, value: &mut String| {
+                    let name = name.to_string();
+                    ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                        ui.text(&name).w_fill().text_size(small).text_color(quiet);
+                        let response = ui.text_input(value).w(160.0).disabled(disabled).aria_label(&name).response();
+                        if !disabled {
+                            page.tab_stop(&response);
+                        }
+                        any_focused |= response.focused();
+                        if response.focused() && ui.key_pressed(cpui::Key::Escape) {
+                            revert = true;
+                        } else if response.submitted() {
+                            submit = true;
+                        }
+                    });
+                };
+                // The fields stand in the order the parts are sent in.
+                let translation_first = fields.translation_first;
+                if translation_first {
+                    field(ui, format_text::settings::BEFORE_TRANSLATION, &mut fields.before_translation);
+                    field(ui, format_text::settings::AFTER_TRANSLATION, &mut fields.after_translation);
+                    field(ui, format_text::settings::BETWEEN, &mut fields.between);
+                    field(ui, format_text::settings::BEFORE_ORIGINAL, &mut fields.before_original);
+                    field(ui, format_text::settings::AFTER_ORIGINAL, &mut fields.after_original);
+                } else {
+                    field(ui, format_text::settings::BEFORE_ORIGINAL, &mut fields.before_original);
+                    field(ui, format_text::settings::AFTER_ORIGINAL, &mut fields.after_original);
+                    field(ui, format_text::settings::BETWEEN, &mut fields.between);
+                    field(ui, format_text::settings::BEFORE_TRANSLATION, &mut fields.before_translation);
+                    field(ui, format_text::settings::AFTER_TRANSLATION, &mut fields.after_translation);
+                }
+                if kind == FormatKind::Send {
+                    ui.text(tr!(format_text::settings::FOR_MULTI_TRANSLATION)).text_size(small).font_weight(FontWeight::SEMIBOLD);
+                    field(ui, format_text::settings::BETWEEN_TRANSLATIONS, &mut fields.between_translations);
+                }
+                said_under(ui, theme, None, writes.refusal(id));
+            });
+            any_focused
+        });
+        self.more_open = more_open;
+
+        if revert {
+            // The saved texts again, and nothing is sent.
+            self.fields = Fields::of(&saved);
+            ui.request_repaint();
+        } else if swap {
+            self.fields.translation_first = !self.fields.translation_first;
+            self.save(link, writes, &saved);
+            ui.request_repaint();
+        } else if reset {
+            // The default itself is written, whatever the saved texts look like in the fields.
+            self.fields = Fields::of(&default_format());
+            self.send(link, writes, &saved, &default_format());
+            ui.request_repaint();
+        } else if submit || (self.focused && !any_focused) {
+            // Enter, or the keyboard left the editor: the texts are saved together.
+            self.save(link, writes, &saved);
+            ui.request_repaint();
+        }
+        self.focused = any_focused;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_break_is_typed_and_shown_as_backslash_n() {
+        assert_eq!(shown("a\nb"), "a\\nb");
+        assert_eq!(typed("a\\nb"), "a\nb");
+        assert_eq!(typed(&shown("「\n」")), "「\n」");
+        assert_eq!(shown(""), "");
+    }
+
+    #[test]
+    fn the_fields_hold_a_format_and_give_it_back() {
+        let format = MessageFormat {
+            message: MessageAffixes { prefix: "[".into(), suffix: "]".into() },
+            separator: "\n".into(),
+            translation: TranslationAffixes { prefix: "(".into(), separator: " / ".into(), suffix: ")".into() },
+            translation_first: true,
+        };
+        let fields = Fields::of(&format);
+        assert_eq!(fields.between, "\\n", "the line break is shown as it is typed");
+        assert_eq!(fields.format(&format), format);
+        assert_eq!(Fields::of(&default_format()).format(&default_format()), default_format());
+        // Over another saved format, a field that differs from it is read as typed.
+        assert_eq!(fields.format(&default_format()), format);
+    }
+
+    #[test]
+    fn a_saved_backslash_and_n_is_kept_unless_its_own_field_is_edited() {
+        // Saved as the two characters, which the field shows like a line break.
+        let mut saved = default_format();
+        saved.message.prefix = "\\n".into();
+        let mut fields = Fields::of(&saved);
+        assert_eq!(fields.before_original, "\\n");
+        // Another field is changed: the prefix stays the two characters.
+        fields.translation_first = true;
+        fields.after_original = "]".into();
+        let edited = fields.format(&saved);
+        assert_eq!(edited.message.prefix, "\\n", "not turned into a line break");
+        assert_eq!(edited.message.suffix, "]");
+        assert_eq!(edited.separator, "\n", "a saved line break stays one");
+        // Its own field edited: what is typed is read, and `\n` typed is a line break.
+        fields.before_original = "> \\n".into();
+        assert_eq!(fields.format(&saved).message.prefix, "> \n");
+    }
+
+    #[test]
+    fn the_preview_is_the_format_as_the_core_joins_it() {
+        let mut format = default_format();
+        format.message = MessageAffixes { prefix: "[".into(), suffix: "]".into() };
+        format.translation = TranslationAffixes { prefix: "(".into(), separator: " / ".into(), suffix: ")".into() };
+        let send = examples(FormatKind::Send, &format, "en");
+        let messages: Vec<&str> = send.iter().map(|example| example.message.as_str()).collect();
+        assert_eq!(
+            messages,
+            ["[Hello]\n(こんにちは)", "[Hello]\n(こんにちは / 안녕하세요 / Bonjour)", "(こんにちは / 안녕하세요 / Bonjour)", "(こんにちは)", "[Hello]"]
+        );
+        assert_eq!(send.iter().map(|example| example.more).collect::<Vec<_>>(), [false, false, true, true, true]);
+
+        // The translations first, and the original in the language shown.
+        format.translation_first = true;
+        let received = examples(FormatKind::Received, &format, "ja");
+        let messages: Vec<&str> = received.iter().map(|example| example.message.as_str()).collect();
+        assert_eq!(messages, ["(Hello)\n[こんにちは]", "[こんにちは]", "(Hello)"]);
+        assert!(received.iter().all(|example| !example.more), "the three of a received message are all shown");
+    }
+}

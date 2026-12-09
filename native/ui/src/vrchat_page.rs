@@ -9,10 +9,13 @@
 //!   off or while OSCQuery is off; the readout then says which of them it is.
 //! - The switches are plain settings: sending, sending the translation only, the notification
 //!   sound, forwarding what is heard, the mute sync and the check itself.
+//! - The two message formats, of what is sent and of what is forwarded, are edited with a
+//!   preview ([`message_format`](crate::message_format)).
 //! - VRC mic mute sync needs OSC reception. While the core says it is not ready
 //!   (`/run/enable_osc_query`), the switch takes no press and says why.
 //! - What is set on another page is named with the way there: the OSC destination, the speech
-//!   output and chat reading.
+//!   output and chat reading. A way is shown only once its page has what it leads to: the host
+//!   says so for each page, and until then none is shown.
 //!
 //! The page changes nothing by being shown: every change is a press.
 
@@ -28,6 +31,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
 use serde_json::Value;
 
 use crate::core_link::{CoreLink, Push, RequestSlot, endpoint};
+use crate::message_format::{FormatEditor, FormatKind};
 use crate::setting_rows::{SwitchRow, Writes, page_pointer, switch_row};
 use crate::settings_frame::{PageId, PageUi, sections};
 
@@ -130,15 +134,34 @@ impl OscReception {
 }
 
 /// The page over a [`CoreLink`].
-#[derive(Default)]
 pub struct VrchatPage {
     writes: Writes,
+    send_format: FormatEditor,
+    received_format: FormatEditor,
     /// The core's last answer about VRChat; none until it has answered.
     presence: Option<String>,
     presence_read: RequestSlot,
     asked: Option<Instant>,
     reception: OscReception,
+    /// The pages whose way from here is shown: the ones that have what the way leads to.
+    offered: Vec<PageId>,
     was_ready: bool,
+}
+
+impl Default for VrchatPage {
+    fn default() -> Self {
+        Self {
+            writes: Writes::new(),
+            send_format: FormatEditor::new(FormatKind::Send),
+            received_format: FormatEditor::new(FormatKind::Received),
+            presence: None,
+            presence_read: RequestSlot::new(),
+            asked: None,
+            reception: OscReception::default(),
+            offered: Vec::new(),
+            was_ready: false,
+        }
+    }
 }
 
 impl VrchatPage {
@@ -166,7 +189,7 @@ impl VrchatPage {
     pub fn poll(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
         let ready = link.is_ready();
         if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+            *self = Self { was_ready: ready, offered: std::mem::take(&mut self.offered), ..Self::default() };
         }
         // What the core last said of the reception, also before it is ready: it says it while it
         // starts. The link keeps the newest of these lines however many others came since, so a
@@ -197,6 +220,25 @@ impl VrchatPage {
         Some(self.asked.map_or(Duration::ZERO, |asked| (asked + PRESENCE_EVERY).saturating_duration_since(now)))
     }
 
+    /// The page is no longer shown: a text typed into a message format and not saved yet is
+    /// saved now, as when the keyboard leaves its editor. Its host calls this for every frame
+    /// that draws another page; it sends at most once for each editor that was left.
+    pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
+        self.send_format.leave(config, link, &mut self.writes);
+        self.received_format.leave(config, link, &mut self.writes);
+    }
+
+    /// Shows or hides the way from this page to `page`: the OSC destination on the advanced
+    /// page, the speech output on the text to speech page, chat reading on its own page. Hidden
+    /// until the host says that the page has what the way leads to, so that no button opens a
+    /// page that cannot change it.
+    pub fn offer_way_to(&mut self, page: PageId, offered: bool) {
+        self.offered.retain(|known| *known != page);
+        if offered {
+            self.offered.push(page);
+        }
+    }
+
     /// Takes the core's answers as given, for a screen drawn without a core.
     #[doc(hidden)]
     pub fn set_for_test(&mut self, presence: Option<&str>, reception: OscReception) {
@@ -214,7 +256,9 @@ impl VrchatPage {
     pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) -> Option<PageId> {
         let mut open = None;
         let presence = self.presence(config);
+        let offered = self.offered.clone();
         let writes = &mut self.writes;
+        let (send_format, received_format) = (&mut self.send_format, &mut self.received_format);
         page.section(ui, sections::VRCHAT_CHATBOX, |ui, page| {
             setting_group(ui, theme, &tr!(page_text::SECTION_LABEL_CHATBOX).to_string(), |ui| {
                 // Whether a message sent now can arrive: the first thing to check on this page.
@@ -321,18 +365,33 @@ impl VrchatPage {
                     );
                 });
             });
-            // What is set on other pages, with the way there.
-            setting_group(ui, theme, &tr!(page_text::SECTION_LABEL_ELSEWHERE).to_string(), |ui| {
-                let (label, desc, action) = (tr!(page_text::osc_pointer::LABEL).to_string(), tr!(page_text::osc_pointer::DESC).to_string(), tr!(page_text::osc_pointer::ACTION).to_string());
-                if page_pointer(ui, theme, page, &label, Some(&desc), &action) {
-                    open = Some(PageId::AdvancedSettings);
-                }
-                let (label, desc, action) = (tr!(page_text::SECTION_LABEL_TTS_OUTPUT).to_string(), tr!(page_text::TTS_OUTPUT_POINTER).to_string(), tr!(page_text::TTS_OUTPUT_ACTION).to_string());
-                if page_pointer(ui, theme, page, &label, Some(&desc), &action) {
-                    open = Some(PageId::Tts);
-                }
+            page.section(ui, sections::VRCHAT_FORMATS, |ui, page| {
+                setting_group(ui, theme, &tr!(text::SECTION_LABEL_MESSAGE_FORMATS).to_string(), |ui| {
+                    send_format.show(ui, theme, page, config, link, writes);
+                    received_format.show(ui, theme, page, config, link, writes);
+                });
             });
+            // What is set on other pages, with the way there, for the pages that have it.
+            if offered.contains(&PageId::AdvancedSettings) || offered.contains(&PageId::Tts) {
+                setting_group(ui, theme, &tr!(page_text::SECTION_LABEL_ELSEWHERE).to_string(), |ui| {
+                    if offered.contains(&PageId::AdvancedSettings) {
+                        let (label, desc, action) = (tr!(page_text::osc_pointer::LABEL).to_string(), tr!(page_text::osc_pointer::DESC).to_string(), tr!(page_text::osc_pointer::ACTION).to_string());
+                        if page_pointer(ui, theme, page, &label, Some(&desc), &action) {
+                            open = Some(PageId::AdvancedSettings);
+                        }
+                    }
+                    if offered.contains(&PageId::Tts) {
+                        let (label, desc, action) = (tr!(page_text::SECTION_LABEL_TTS_OUTPUT).to_string(), tr!(page_text::TTS_OUTPUT_POINTER).to_string(), tr!(page_text::TTS_OUTPUT_ACTION).to_string());
+                        if page_pointer(ui, theme, page, &label, Some(&desc), &action) {
+                            open = Some(PageId::Tts);
+                        }
+                    }
+                });
+            }
         });
+        if !offered.contains(&PageId::Ocr) {
+            return open;
+        }
 
         // Reading VRChat's chatbox has a page of its own: this page ends with the way there.
         let chat_reading = tr!(side_menu_labels::OCR).to_string();
