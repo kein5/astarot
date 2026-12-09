@@ -839,10 +839,11 @@ impl SettingsApp {
             self.appearance.left(&self.config, link.as_deref());
             self.ocr.left(&self.config, link.as_deref());
             self.translation_page.left(&self.config, link.as_deref());
+            self.transcription_page.left(&self.config, link.as_deref());
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
                 let until = Instant::now() + EXIT_QUEUED_SAVE_WAIT;
-                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link))
+                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link))
                     && Instant::now() < until
                 {
                     std::thread::sleep(Duration::from_millis(5));
@@ -1088,7 +1089,9 @@ impl SettingsApp {
         let scaling = u32::try_from(appearance.ui_scaling).unwrap_or(100);
         self.ui_scaling = scaling;
         self.persisted_ui_scaling = scaling;
-        self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
+        // The theme and the value it is compared with come from the same read.
+        self.theme = theme_of(&appearance, self.platform.accessibility.prefers_reduced_motion());
+        self.applied_theme = appearance.theme.clone();
 
         self.foreground = appearance.foreground;
         self.auto_clear_message_box = messages.auto_clear_message_box;
@@ -1364,7 +1367,9 @@ impl SettingsApp {
                 let stored_u32 = u32::try_from(stored).unwrap_or(self.ui_scaling);
                 self.ui_scaling = stored_u32;
                 self.persisted_ui_scaling = stored_u32;
-                self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
+                let (theme, applied) = theme_and_saved(&self.config, self.platform.accessibility.prefers_reduced_motion());
+                self.theme = theme;
+                self.applied_theme = applied;
                 ui.set_theme(self.theme.to_cpui_theme());
                 self.record_write_ok(
                     tr!(text::status::SCALING_CHANGED, percent = stored).to_string(),
@@ -1543,6 +1548,11 @@ impl App for SettingsApp {
         if !matches!(self.platform.updater.mode(), astarot_platform::UpdateMode::Install | astarot_platform::UpdateMode::Manual) {
             absent_sections.push(sections::UPDATER_CHECK);
             absent_sections.push(sections::UPDATER_SETTINGS);
+        }
+        // The filter of Whisper's results is drawn only while a Whisper engine is chosen.
+        let whisper = self.config.transcription().engine.as_deref().is_some_and(|engine| crate::transcription_page::WHISPER_ENGINES.contains(&engine));
+        if !whisper {
+            absent_sections.push(sections::TRANSCRIPTION_FILTER);
         }
         let frame_cx = FrameContext {
             theme: &theme,
@@ -2778,7 +2788,11 @@ impl SettingsApp {
         if page.id() == PageId::Transcription {
             let link = self.core_link.clone();
             let now = Instant::now();
-            if let Some(link) = &link
+            // A window hidden in the tray or minimized may still draw: its page is not seen. It
+            // reads nothing then, and reads again once it is seen.
+            if self.hidden_in_tray || self.window_minimized() {
+                self.transcription_page.left(&self.config, link.as_deref());
+            } else if let Some(link) = &link
                 && let Some(wait) = self.transcription_page.poll(link, &self.config, now)
             {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
@@ -2798,7 +2812,11 @@ impl SettingsApp {
         // servers. Showing the page reads what the core keeps and asks no service.
         let translation_link = self.core_link.clone();
         let translation_now = Instant::now();
-        if let Some(link) = &translation_link
+        // A window hidden in the tray or minimized may still draw: its page is not seen. It
+        // reads nothing then, and reads again once it is seen.
+        if self.hidden_in_tray || self.window_minimized() {
+            self.translation_page.left(&self.config, translation_link.as_deref());
+        } else if let Some(link) = &translation_link
             && let Some(wait) = self.translation_page.poll(link, translation_now)
         {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));

@@ -685,6 +685,13 @@ impl DevicePage {
 
     fn save_typed_threshold(&mut self, source: Source, typed: &str, config: &Config, link: Option<&CoreLink>) {
         let entry = source.threshold_entry();
+        // A threshold typed while the manual mode was on is given up once another mode is
+        // saved: that mode does not use it. Also when the field was not drawn again since.
+        let (vad, automatic) = switches(config, source);
+        if mode_of(vad, automatic, self.vad_available) != Mode::Manual {
+            self.texts.forget(entry);
+            return;
+        }
         match threshold_of(typed, max_threshold(config, source)) {
             // What is no number is given up: the field shows the saved value again.
             None => self.texts.sent(entry),

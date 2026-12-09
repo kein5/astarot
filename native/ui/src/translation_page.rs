@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::fetch_flow::review_buttons;
 use crate::model_downloads::ModelDownloads;
-use crate::setting_rows::{ChoiceRow, TextSpec, Texts, Writes, choice_row, land, said_under, text_field};
+use crate::setting_rows::{CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyRow, TextSpec, Texts, Writes, choice_row, key_row, land, said_under, text_field};
 use crate::settings_frame::{PageUi, sections};
 
 /// The rows of the page, by their ids among the settings the search finds.
@@ -235,6 +235,13 @@ impl Server {
 /// The page over a [`CoreLink`].
 #[derive(Default)]
 pub struct TranslationPage {
+    /// The address of the OpenAI-compatible server last sent, and one the core did not save
+    /// alone because a key is saved: a key typed after it goes with it.
+    compatible_sent: Option<String>,
+    compatible_unsaved: Option<String>,
+    /// The address the last key of the OpenAI-compatible server was sent with: its success ends
+    /// only that address's wait, not one refused after it.
+    compatible_key_pair: Option<String>,
     writes: Writes,
     texts: Texts,
     downloads: ModelDownloads,
@@ -311,6 +318,25 @@ impl TranslationPage {
             return None;
         }
         self.writes.poll(link);
+        // An address the core refused alone is kept for the key typed next; a key saved with
+        // it, or an address saved, ends that.
+        if self.writes.take_ended(rows::COMPATIBLE_URL) {
+            let sent = self.compatible_sent.take();
+            match self.writes.refusal_code(rows::COMPATIBLE_URL) {
+                // Refused because a key is saved: the address waits for the key typed next.
+                Some(code) if code == CREDENTIAL_REENTRY_REQUIRED => self.compatible_unsaved = sent,
+                // Refused for itself: the row says why, and the user corrects the address.
+                Some(_) => {}
+                None if self.writes.refusal(rows::COMPATIBLE_URL).is_some() => {}
+                None => self.compatible_unsaved = None,
+            }
+        }
+        if self.writes.take_ended(rows::COMPATIBLE_KEY) {
+            let pair = self.compatible_key_pair.take();
+            if self.writes.refusal(rows::COMPATIBLE_KEY).is_none() && self.compatible_unsaved == pair {
+                self.compatible_unsaved = None;
+            }
+        }
         let due = self.asked_at.is_some_and(|at| now.saturating_duration_since(at) >= READ_AGAIN);
         if !self.asked || (due && self.catalog.is_none() && !self.catalog_read.is_pending()) {
             self.asked = true;
@@ -347,12 +373,16 @@ impl TranslationPage {
         }
         // A check, or a new address, says anew whether the server is reached.
         for (server, rows) in [(Server::LmStudio, [rows::LMSTUDIO_CONNECTION, rows::LMSTUDIO_URL]), (Server::Ollama, [rows::OLLAMA_CONNECTION, rows::OLLAMA_URL])] {
-            let mut ended = false;
-            for row in rows {
-                ended |= self.writes.take_ended(row);
-            }
-            if ended {
-                self.read_connected(link, server);
+            let checked = self.writes.take_ended(rows[0]);
+            let moved = self.writes.take_ended(rows[1]);
+            if checked || moved {
+                // A check the core refused (the server answered with no model) is no
+                // connection, also where the server was reached: it is not read back as one.
+                if checked && !moved && self.writes.refusal(rows[0]).is_some() {
+                    self.connected.insert(server, false);
+                } else {
+                    self.read_connected(link, server);
+                }
             }
         }
         // A model added to the catalog may have been downloaded: its name is read again.
@@ -398,9 +428,17 @@ impl TranslationPage {
                 let (name, invalid) = if id == rows::LMSTUDIO_URL { ("lmstudio_url", text::lmstudio_url::errors::INVALID) } else { ("ollama_url", text::ollama_url::errors::INVALID) };
                 (name.into(), json!(typed), (!server_url_holds(typed)).then(|| invalid.to_string()))
             }
-            rows::COMPATIBLE_URL => ("openai_compatible_url".into(), json!(typed.trim()), None),
+            rows::COMPATIBLE_URL => {
+                self.compatible_sent = Some(typed.trim().to_owned());
+                ("openai_compatible_url".into(), json!(typed.trim()), None)
+            }
             rows::PAPAGO_ID => {
                 let typed = typed.trim();
+                // An empty field keeps the saved ID: it is not a change to send.
+                if typed.is_empty() {
+                    self.texts.sent(id);
+                    return;
+                }
                 ("papago_client_id".into(), json!(typed), (!client_id_holds(typed)).then(|| text::papago_client_id::errors::INVALID.to_string()))
             }
             // A key: an empty field keeps the saved key, and nothing is sent.
@@ -409,7 +447,19 @@ impl TranslationPage {
                     return;
                 }
                 let Some(name) = key_name(key) else { return };
-                (name.to_owned(), json!(typed), None)
+                // A key of the OpenAI-compatible server goes with the address the core did not
+                // save alone, never to the address saved before.
+                if key == rows::COMPATIBLE_KEY && self.writes.is_pending(rows::COMPATIBLE_URL) {
+                    return;
+                }
+                let pair = if key == rows::COMPATIBLE_KEY { self.compatible_unsaved.clone() } else { None };
+                if key == rows::COMPATIBLE_KEY {
+                    self.compatible_key_pair = pair.clone();
+                }
+                match pair {
+                    Some(url) => (format!("{name}_and_url"), json!({ "url": url, "auth_key": typed }), None),
+                    None => (name.to_owned(), json!(typed), None),
+                }
             }
         };
         if let Some(problem) = problem {
@@ -425,6 +475,12 @@ impl TranslationPage {
             _ => None,
         };
         if saved.as_ref().is_some_and(|saved| value.as_str() == Some(saved.as_str())) {
+            // The saved address of the OpenAI-compatible server again: an address the core did
+            // not save alone is given up, and a key typed next goes to the saved one alone.
+            if id == rows::COMPATIBLE_URL {
+                self.compatible_unsaved = None;
+                self.compatible_sent = None;
+            }
             self.texts.sent(id);
             return;
         }
@@ -533,7 +589,7 @@ impl TranslationPage {
                     let has_key = saved_keys.has(service.engine);
                     let description = (service.row == rows::DEEPL_KEY).then(|| tr!(text::deepl_auth_key::DESC, translator = main_page::TRANSLATOR.to_string()).to_string());
                     let description = description.or_else(|| (service.row == rows::GOOGLE_KEY).then(|| text::google_cloud_auth_key::DESC.to_string()));
-                    if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page) }) {
+                    if self.key_row(ui, theme, page, link, ready, KeyRow { id: service.row, name: service.name, label: service.label, description: description.as_deref(), has_key, page_url: Some(service.page), pair_url: None }) {
                         open = Some(service.page);
                     }
                     if service.row == rows::GOOGLE_KEY {
@@ -559,7 +615,16 @@ impl TranslationPage {
                 let translation = config.translation();
                 self.show_text(ui, theme, page, config, link, ready, rows::COMPATIBLE_URL, own_text::COMPATIBLE_URL, Some(text::openai_compatible_url::DESC), &translation.openai_compatible_url);
                 let has_key = config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
-                self.key_row(ui, theme, page, link, ready, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None });
+                let pair = self.compatible_unsaved.clone();
+                // The key waits for a change of the address on its way: the core would check it
+                // with the address saved before.
+                let url_saving = self.writes.is_pending(rows::COMPATIBLE_URL);
+                let key_waited = self.writes.is_pending(rows::COMPATIBLE_KEY);
+                self.key_row(ui, theme, page, link, ready && !url_saving, KeyRow { id: rows::COMPATIBLE_KEY, name: "openai_compatible_auth_key", label: own_text::COMPATIBLE_KEY, description: None, has_key, page_url: None, pair_url: pair.as_deref() });
+                // A key sent now: the address it went with is noted for its answer.
+                if !key_waited && self.writes.is_pending(rows::COMPATIBLE_KEY) {
+                    self.compatible_key_pair = pair;
+                }
                 let model = ModelChoice {
                     row: rows::COMPATIBLE_MODEL,
                     name: "selected_openai_compatible_model",
@@ -612,6 +677,11 @@ impl TranslationPage {
             });
             focused
         });
+        // Enter on the saved address of the OpenAI-compatible server gives up an address that
+        // waits for a key, also when nothing was typed (the field shows the saved one).
+        if submitted && id == rows::COMPATIBLE_URL && self.texts.text(id).unwrap_or(saved).trim() == saved.trim() {
+            self.compatible_unsaved = None;
+        }
         if let Some(typed) = self.texts.settle(id, saved, focused, submitted) {
             self.save_text(id, &typed, config, link);
         }
@@ -626,63 +696,15 @@ impl TranslationPage {
         // The core checks the secret with the Client ID it has saved: while a new ID is on its
         // way, the secret waits, so that it is not checked against the ID before.
         let id_saving = self.writes.is_pending(rows::PAPAGO_ID);
-        if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url) }) {
+        if self.key_row(ui, theme, page, link, ready && !id_saving, KeyRow { id: rows::PAPAGO_KEY, name: "papago_auth_key", label: text::papago_auth_key::LABEL, description: None, has_key, page_url: Some(page_url), pair_url: None }) {
             *open = Some(page_url);
         }
     }
 
-    /// A row with an API key: whether one is saved, a field that hides what is typed, and the
-    /// way to delete the saved key. Answers whether the page that gives keys was asked for.
+    /// A row with an API key ([`key_row`]). Answers whether the page that gives keys was asked
+    /// for.
     fn key_row(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, link: Option<&CoreLink>, ready: bool, row: KeyRow<'_>) -> bool {
-        let label = row.label.to_string();
-        let pending = self.writes.is_pending(row.id);
-        let refusal = self.writes.refusal(row.id).map(str::to_owned);
-        let (mut focused, mut submitted, mut delete, mut get_key) = (false, false, false, false);
-        setting_row_with_focus(ui, theme, &label, row.description, |ui| {
-            ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let state = if row.has_key { own_text::KEY_SAVED } else { own_text::KEY_NONE };
-                ui.text(state.to_string()).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-                let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, disabled: !ready, pending };
-                (focused, submitted) = secret_field(ui, page, &mut self.texts, spec);
-                // One under the other: they keep their whole words in a narrow window.
-                ui.column().gap(theme.spacing.xsmall).children(|ui| {
-                    if row.has_key {
-                        let words = own_text::DELETE_KEY.to_string();
-                        let said = [label.as_str(), words.as_str()].join(": ");
-                        let off = !ready || pending;
-                        let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
-                        if !off {
-                            page.tab_stop(&button);
-                        }
-                        delete = button.clicked() && !off;
-                        focused |= button.focused();
-                    }
-                    if row.page_url.is_some() {
-                        // Short on the button, so that it fits a narrow window; whole for
-                        // assistive technology.
-                        let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
-                        let button = ui.button(own_text::GET_KEY.to_string()).small().outline().aria_label(&said).response();
-                        page.tab_stop(&button);
-                        get_key = button.clicked();
-                        focused |= button.focused();
-                    }
-                });
-                said_under(ui, theme, None, self.texts.problem(row.id).or(refusal.as_deref()));
-            });
-            focused
-        });
-        if let Some(typed) = self.texts.settle(row.id, "", focused, submitted)
-            && !typed.trim().is_empty()
-            && let Some(link) = link
-            && self.writes.send(link, row.id, &endpoint::set_data(row.name), Some(&json!(typed)))
-        {
-            self.texts.sent(row.id);
-        }
-        if delete && let Some(link) = link {
-            self.writes.send(link, row.id, &format!("/delete/data/{}", row.name), None);
-            ui.request_repaint();
-        }
-        get_key
+        key_row(ui, theme, page, &mut self.texts, &mut self.writes, link, ready, row)
     }
 
     /// The model of a service, among the ones it lists.
@@ -848,22 +870,6 @@ fn key_name(row: &str) -> Option<&'static str> {
         return Some("papago_auth_key");
     }
     key_services().into_iter().find(|service| service.row == row).map(|service| service.name)
-}
-
-/// One row with an API key.
-struct KeyRow<'a> {
-    id: &'static str,
-    name: &'static str,
-    label: Key,
-    description: Option<&'a str>,
-    has_key: bool,
-    page_url: Option<&'static str>,
-}
-
-/// A text field that hides what is typed: a key. It never shows a saved key, which the page
-/// does not read.
-fn secret_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spec: TextSpec<'_>) -> (bool, bool) {
-    crate::setting_rows::text_field_with(ui, page, texts, spec, true)
 }
 
 #[cfg(test)]
