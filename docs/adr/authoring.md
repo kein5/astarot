@@ -40,7 +40,7 @@ This guideline gives the people who write and the people who review the same sta
 
 ## D. Consistency between ADRs and with the index
 
-- D-1 (MUST): Show changes of state in the front matter and the index, and do not rewrite what the body decides or why (a restatement of the existing rule). When a decision changes, write a new ADR and update `validity` and `superseded_by` of the old ADR. A mechanical fix to a path or a term goes into the body without a note, and an ADR whose decision notes changed the body may carry a "Current decision" note at its top ("Writing a new ADR" in the [README](README.md)).
+- D-1 (MUST): Show changes of state in the front matter and the index, and do not rewrite what the body decides or why (a restatement of the existing rule). When a decision changes, write a new ADR and update `validity` and `superseded_by` of the old ADR. A mechanical fix to a path or a term goes into the body without a note, and an ADR whose decision notes changed the body may carry a "Current decision" note at its top ("Writing a new ADR" in the [README](README.md)). ADR-012, Decision, item 2.4 (Adopting a new runtime as an exception), is an exception to this rule: its paragraph was rewritten, with a decision note added above it (decision of 2026-12-09).
 
 - D-2 (MUST): When you finish writing, regenerate the index and pass the ADR check (as in the existing steps).
 
@@ -126,7 +126,7 @@ ADR は、コードを読んでも分からない判断の理由を残す記録�
 
 ## D. ADR 同士と索引の整合
 
-- D-1（MUST）: 状態の変化は front matter と索引で表し、本文が決めたことと理由は書き換えない（既存ルールの再確認）。決定が変わったら新しい ADR を書き、古い ADR の validity と superseded_by を更新する。パスと用語の機械的な直しは、注記なしで本文を直す。決定の注記が本文を変えている ADR は、冒頭に「いまの決定」の注記を置いてよい（[README](README.md) の「新しい ADR の書き方」）。
+- D-1（MUST）: 状態の変化は front matter と索引で表し、本文が決めたことと理由は書き換えない（既存ルールの再確認）。決定が変わったら新しい ADR を書き、古い ADR の validity と superseded_by を更新する。パスと用語の機械的な直しは、注記なしで本文を直す。決定の注記が本文を変えている ADR は、冒頭に「いまの決定」の注記を置いてよい（[README](README.md) の「新しい ADR の書き方」）。ADR-012 の Decision 項 2.4（新しいランタイムを例外として採用する）は、段落を書き直して決定の注記を添えた形で、この決まりの例外です（2026-12-09 の決定）。
 
 - D-2（MUST）: 書き終えたら索引を作り直し、adr のチェックを通す（既存手順どおり）。
 
