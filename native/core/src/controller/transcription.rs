@@ -189,7 +189,8 @@ impl Transcription {
                 // microphone back, what it had admitted is not delivered, even once the mute is
                 // lifted. Called on each change only, under the mute lock. The recorder is paused
                 // before the epoch moves, so a recorder that finds the new epoch also finds the
-                // pause and hears nothing in it (RR-02, `Hold::epoch`).
+                // pause and hears nothing in it, unless VRChat lets go between the recorder's two
+                // reads (RR-02, `Hold::epoch`).
                 area.mic_paused.store(held, Ordering::SeqCst);
                 if held {
                     area.revoke(Source::Mic);
