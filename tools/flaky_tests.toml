@@ -43,3 +43,9 @@ test = "native/adapters/tests/obs.rs::the_page_follows_a_new_token_at_once"
 state = "fixed"
 fixed = 2026-11-28
 pull_request = 1416
+
+[[tests]]
+test = "native/core/tests/realtime_servers.rs::talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server"
+state = "fixed"
+fixed = 2026-12-09
+pull_request = 1987
