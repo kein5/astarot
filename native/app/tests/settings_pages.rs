@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use astarot_core::config::{Config, keys};
-use astarot_platform::{RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateMode, UpdateService};
+use astarot_platform::{DialogOutcome, DialogService, MAIN_WINDOW_SCOPE, QueuedDialogs, RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateMode, UpdateService};
+use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
 use astarot_ui::core_link::{CoreLink, endpoint};
@@ -31,6 +32,9 @@ struct Host {
     updater_page: UpdaterPage,
     updater: Arc<dyn UpdateService>,
     urls: RecordingUrlOpener,
+    advanced: AdvancedPage,
+    /// The pickers the pages ask for: a test answers them in the user's place.
+    dialogs: Arc<QueuedDialogs>,
 }
 
 /// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
@@ -77,7 +81,14 @@ impl App for Host {
                         page_opened(open);
                     }
                 }
+                PageId::AdvancedSettings => {
+                    self.vrchat.left(config, Some(&link));
+                    self.advanced.poll(&link, self.dialogs.as_ref(), Instant::now());
+                    self.advanced.show_head(ui, &theme, page, config, Some(&link), self.dialogs.as_ref());
+                    self.advanced.show_rest(ui, &theme, page, config, Some(&link), &self.urls, self.dialogs.as_ref());
+                }
                 PageId::Updater => {
+                    self.advanced.left(config, Some(&link));
                     self.vrchat.left(config, Some(&link));
                     self.updater_page.show(ui, &theme, page, config, Some(&link), &self.updater, &self.urls);
                 }
@@ -89,6 +100,7 @@ impl App for Host {
                 }
                 _ => {
                     // As the settings window does for a page that is no longer shown.
+                    self.advanced.left(config, Some(&link));
                     self.vrchat.left(config, Some(&link));
                     page.pending(ui);
                 }
@@ -108,7 +120,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), dialogs: Arc::new(QueuedDialogs::new()) };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -668,5 +680,331 @@ fn the_update_channel_and_the_check_at_start_are_set_on_the_updater_page() {
     stage.key(Key::Down);
     stage.frames_until("the core saves the channel", |stage| stage.app.config().read(keys::SELECTED_RELEASE_CHANNEL) == "beta");
     assert!(stage.app.config().read(keys::RELEASE_CHANNEL_CHOSEN));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the advanced page
+
+/// Empties the text field that has the keyboard.
+fn clear_field(stage: &mut Stage<Host>, label: &str) {
+    // A press may have put the caret into the middle of a long text.
+    stage.key(Key::End);
+    for _ in 0..400 {
+        if stage.node(Role::TextInput, label).value().unwrap_or_default().is_empty() {
+            return;
+        }
+        stage.key(Key::Backspace);
+    }
+    panic!("{label} was not emptied");
+}
+
+#[test]
+fn where_osc_is_sent_is_typed_checked_and_saved_on_the_advanced_page() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::AdvancedSettings);
+
+    // The port is checked whole: "1.5" is refused with the reason, not saved as 15.
+    let port = "OSC port";
+    stage.frames_until("the fields take typing", |stage| !stage.node(Role::TextInput, port).is_disabled());
+    assert_eq!(stage.node(Role::TextInput, port).value(), Some("9000"));
+    stage.click(Role::TextInput, port);
+    clear_field(&mut stage, port);
+    stage.type_text("1.5");
+    stage.key(Key::Enter);
+    assert!(stage.says("Enter a whole number from 1 to 65535 for the OSC port."));
+    stage.frames(3);
+    assert_eq!(stage.app.config().read(keys::OSC_PORT), 9000);
+    // A port is saved as a number on Enter.
+    clear_field(&mut stage, port);
+    stage.type_text("9001");
+    assert_eq!(stage.app.config().read(keys::OSC_PORT), 9000, "not saved while it is typed");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the port", |stage| stage.app.config().read(keys::OSC_PORT) == 9001);
+
+    // A port outside 1 to 65535 is not sent: the reason is said, and the saved one stays.
+    stage.frames_until("the field takes typing again", |stage| !stage.node(Role::TextInput, port).is_disabled());
+    stage.type_text("99");
+    stage.key(Key::Enter);
+    assert!(stage.says("Enter a whole number from 1 to 65535 for the OSC port."));
+    assert_eq!(stage.app.config().read(keys::OSC_PORT), 9001);
+    // Escape puts the saved port back, and the reason goes with what was typed.
+    stage.key(Key::Escape);
+    assert_eq!(stage.node(Role::TextInput, port).value(), Some("9001"));
+    assert!(!stage.says("Enter a whole number from 1 to 65535 for the OSC port."));
+
+    // The address: one that is no IP address is not sent; one that is, is saved when the
+    // keyboard leaves the field.
+    let address = "OSC IP address";
+    stage.click(Role::TextInput, address);
+    clear_field(&mut stage, address);
+    stage.type_text("localhost");
+    stage.key(Key::Enter);
+    assert!(stage.says("Enter an IPv4 address such as 127.0.0.1"));
+    assert_eq!(stage.app.config().read(keys::OSC_IP_ADDRESS), "127.0.0.1");
+    clear_field(&mut stage, address);
+    assert!(!stage.says("Enter an IPv4 address such as 127.0.0.1"), "typed over, the reason is no longer said");
+    stage.type_text("127.0.0.2");
+    stage.click(Role::TextInput, port);
+    stage.frames_until("the core saves the address", |stage| stage.app.config().read(keys::OSC_IP_ADDRESS) == "127.0.0.2");
+
+    // Another page chosen while a port is typed and not saved: it is saved as the page goes.
+    stage.frames_until("the field takes typing again", |stage| !stage.node(Role::TextInput, port).is_disabled());
+    stage.click(Role::TextInput, port);
+    clear_field(&mut stage, port);
+    stage.type_text("9002");
+    assert_eq!(stage.app.config().read(keys::OSC_PORT), 9001);
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames_until("the core saves what was typed", |stage| stage.app.config().read(keys::OSC_PORT) == 9002);
+    stage.app.frame.open_page(PageId::AdvancedSettings);
+    stage.frames(3);
+
+    // OSCQuery is a plain switch, reached with Tab.
+    let query = "Use OSCQuery";
+    stage.tab_to(Role::Switch, query);
+    assert_eq!(stage.node(Role::Switch, query).toggled(), Some(Toggled::False), "off in these tests");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::AdvancedSettings);
+    let folder = "Conversation log destination";
+    let default: String = stage.app.config().read(keys::PATH_LOGS);
+    let saved = |stage: &Stage<Host>| stage.app.config().read(keys::CONVERSATION_LOG_DIRECTORY);
+    stage.frames_until("the fields take typing", |stage| !stage.node(Role::TextInput, folder).is_disabled());
+    assert_eq!(stage.node(Role::TextInput, folder).value(), Some(default.as_str()), "the default folder while none is chosen");
+    assert_eq!(saved(&stage), None);
+
+    // The switch of the logs is saved by the core.
+    let logs = "Auto save message logs";
+    stage.click(Role::Switch, logs);
+    stage.frames_until("the core turns the logs on", |stage| stage.app.config().read(keys::LOGGER_FEATURE));
+
+    // A text that is no whole path is not sent: the core would put the logs back to the default.
+    stage.click(Role::TextInput, folder);
+    clear_field(&mut stage, folder);
+    stage.type_text("logs");
+    stage.key(Key::Enter);
+    assert!(stage.says("Enter a full path"), "{:?}", stage.labels(Role::Label));
+    assert_eq!(saved(&stage), None);
+
+    // A folder that is there is saved on Enter.
+    let typed = tempfile::tempdir().expect("a folder");
+    let typed_path = typed.path().to_string_lossy().into_owned();
+    clear_field(&mut stage, folder);
+    stage.type_text(&typed_path);
+    stage.key(Key::Enter);
+    stage.frames_until("the core keeps the folder", |stage| saved(stage).as_deref() == Some(typed_path.as_str()));
+    stage.frames_until("the field takes typing again", |stage| !stage.node(Role::TextInput, folder).is_disabled());
+
+    // "Choose folder" asks for the system's picker; what is chosen there is saved.
+    let chosen = tempfile::tempdir().expect("a folder");
+    let chosen_path = chosen.path().to_string_lossy().into_owned();
+    stage.click(Role::Button, "Conversation log destination: Choose folder");
+    let (key, request) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+    assert_eq!(request.initial_dir.as_deref(), Some(typed.path()), "it opens in the folder in use");
+    assert_eq!(saved(&stage).as_deref(), Some(typed_path.as_str()), "nothing changes before a folder is chosen");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![chosen.path().to_path_buf()]));
+    stage.frames_until("the core keeps the chosen folder", |stage| saved(stage).as_deref() == Some(chosen_path.as_str()));
+    stage.frames_until("the field shows it", |stage| stage.node(Role::TextInput, folder).value() == Some(chosen_path.as_str()));
+
+    // A picker closed without a choice changes nothing.
+    stage.click(Role::Button, "Conversation log destination: Choose folder");
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+    stage.app.dialogs.finish(&key, DialogOutcome::Cancelled);
+    stage.frames(5);
+    assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()));
+
+    // A folder chosen in the picker that is gone by then is not sent either.
+    stage.click(Role::Button, "Conversation log destination: Choose folder");
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![chosen.path().join("gone")]));
+    stage.frames(5);
+    assert!(stage.says("does not exist"), "the reason is said in words");
+    assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()), "the folder chosen before stays");
+    // A folder that is not there is not sent: the core would put the logs back into the
+    // default folder. Why is said, and the folder chosen stays; Escape puts it back in the
+    // field and ends what was said.
+    let missing = chosen.path().join("not-here").to_string_lossy().into_owned();
+    stage.click(Role::TextInput, folder);
+    clear_field(&mut stage, folder);
+    stage.type_text(&missing);
+    stage.key(Key::Enter);
+    assert!(stage.says("does not exist"), "the reason is said in words");
+    stage.frames(5);
+    assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()), "the folder chosen stays");
+    stage.key(Key::Escape);
+    assert_eq!(stage.node(Role::TextInput, folder).value(), Some(chosen_path.as_str()));
+    assert!(!stage.says("does not exist"), "what was typed is given up, and so is its reason");
+
+    // "Reset to default" puts the default folder back. ("Open", which saves a changed folder
+    // first, is not pressed here: it would open the file manager of this PC.)
+    stage.click(Role::TextInput, folder);
+    clear_field(&mut stage, folder);
+    stage.type_text(&typed_path);
+    stage.key(Key::Enter);
+    stage.frames_until("the core keeps the folder", |stage| saved(stage).as_deref() == Some(typed_path.as_str()));
+    stage.frames_until("the buttons take a press again", |stage| !stage.node(Role::Button, "Conversation log destination: Reset to default").is_disabled());
+    stage.click(Role::Button, "Conversation log destination: Reset to default");
+    stage.frames_until("the default folder is in use again", |stage| saved(stage).is_none());
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn the_block_length_is_chosen_from_its_list_and_the_gpu_check_starts_on_a_press() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::AdvancedSettings);
+    let item = |stage: &Stage<Host>, name: &str| {
+        [Role::MenuItem, Role::MenuItemCheckBox, Role::MenuItemRadio].into_iter().find(|role| stage.find(*role, name).is_some()).unwrap_or_else(|| panic!("no menu item {name}"))
+    };
+
+    // The lengths are listed under a button that says the saved one.
+    let automatic = "Conversion block length: Automatic";
+    stage.frames_until("the row takes a press", |stage| !stage.node(Role::Button, automatic).is_disabled());
+    assert_eq!(stage.app.config().read(keys::RVC_BLOCK_MS), 0);
+    stage.click(Role::Button, automatic);
+    let role = item(&stage, "40 ms");
+    stage.click(role, "40 ms");
+    stage.frames_until("the core saves the length", |stage| stage.app.config().read(keys::RVC_BLOCK_MS) == 40);
+    stage.frames_until("the button says it", |stage| stage.find(Role::Button, "Conversion block length: 40 ms").is_some_and(|button| !button.is_disabled()));
+
+    // Nothing asked for the state of the GPU check but once, and no check runs before a press.
+    assert!(stage.says("Run the check"));
+    assert_eq!(run.read("gpu_check_state")["run"], 0, "no check was started by showing the page");
+    assert!(stage.find(Role::Button, "Stop").is_none());
+    stage.click(Role::Button, "Run the check");
+    stage.frames_until("the core starts a check", |stage| stage.app.advanced.gpu_mut().view().run == 1);
+    // In these tests no speech server is there to measure with: the check ends, and the page
+    // says how.
+    stage.frames_until("the check ends", |stage| stage.app.advanced.gpu_mut().view().phase == astarot_ui::gpu_report::Phase::Idle && !stage.node(Role::Button, "Run the check").is_disabled());
+    let view = stage.app.advanced.gpu_mut().view().clone();
+    assert!(view.outcome.is_some(), "{view:?}");
+    assert!(stage.find(Role::Button, "Stop").is_none(), "Stop is shown only while a check runs");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+#[test]
+fn the_websocket_server_and_the_obs_page_are_set_up_without_being_started() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::AdvancedSettings);
+    let free = |stage: &mut Stage<Host>, label: &str| {
+        let label = label.to_owned();
+        stage.frames_until("the field takes typing", |stage| !stage.node(Role::TextInput, &label).is_disabled());
+    };
+    // Types a text into a field in place of what it holds, and presses Enter.
+    let enter = |stage: &mut Stage<Host>, label: &str, typed: &str| {
+        free(stage, label);
+        stage.click(Role::TextInput, label);
+        clear_field(stage, label);
+        stage.type_text(typed);
+        stage.key(Key::Enter);
+    };
+
+    // The host: 0.0.0.0 would listen on every interface, and is not sent.
+    let host = "WebSocket host (IPv4)";
+    enter(&mut stage, host, "0.0.0.0");
+    assert!(stage.says("0.0.0.0 cannot be used."));
+    assert_eq!(stage.app.config().read(keys::WEBSOCKET_HOST), "127.0.0.1");
+    stage.key(Key::Escape);
+    assert_eq!(stage.node(Role::TextInput, host).value(), Some("127.0.0.1"));
+
+    // The port is saved as a number. No server runs, so nothing is bound.
+    enter(&mut stage, "WebSocket port", "2299");
+    stage.frames_until("the core saves the port", |stage| stage.app.config().read(keys::WEBSOCKET_PORT) == 2299);
+
+    // The URL is shown with dots in place of the key; the button copies it with the key.
+    let token: String = stage.app.config().read(keys::WEBSOCKET_AUTH_TOKEN);
+    assert!(!token.is_empty());
+    stage.frames(3);
+    assert!(stage.says("ws://127.0.0.1:2299/?token=••••••••"));
+    assert!(!stage.says(&token), "the key is not on the screen");
+    stage.click(Role::Button, "Copy the WebSocket URL");
+    let copied = stage.clipboard.clone().expect("copied");
+    assert!(copied.starts_with("ws://127.0.0.1:2299/?token=") && !copied.contains('•'), "{copied}");
+    assert_eq!(copied, format!("ws://127.0.0.1:2299/?token={}", astarot_ui::gpu_report::encode_component(&token)));
+    assert!(stage.says("Copied"));
+
+    // A new key is made only after the question; Cancel leaves the key as it is.
+    stage.click(Role::Button, "Make a new connection key");
+    assert!(stage.says("Make a new connection key?"));
+    assert_eq!(stage.focused(), Some((Role::Button, "Cancel".to_owned())), "Enter would make nothing");
+    stage.click(Role::Button, "Cancel");
+    stage.frames(5);
+    assert_eq!(stage.app.config().read(keys::WEBSOCKET_AUTH_TOKEN), token);
+    stage.click(Role::Button, "Make a new connection key");
+    stage.click(Role::Button, "Make a new key");
+    stage.frames_until("the core makes a new key", |stage| stage.app.config().read(keys::WEBSOCKET_AUTH_TOKEN) != token);
+    stage.frames_until("the page says so", |stage| stage.says("A new connection key was made."));
+    assert!(!stage.says("Copied"), "the URL that was copied no longer works");
+    let new_token: String = stage.app.config().read(keys::WEBSOCKET_AUTH_TOKEN);
+    stage.click(Role::Button, "Copy the OBS URL");
+    assert_eq!(stage.clipboard.as_deref(), Some(format!("http://127.0.0.1:2232/obs?token={}", astarot_ui::gpu_report::encode_component(&new_token)).as_str()));
+
+    // The certificate without its key is not sent when the keyboard leaves the two fields.
+    let (cert, key) = ("Certificate file", "Private key file");
+    free(&mut stage, cert);
+    stage.click(Role::TextInput, cert);
+    stage.type_text("C:\\nowhere\\cert.pem");
+    stage.click(Role::TextInput, key);
+    stage.frames(3);
+    assert!(!stage.says("Enter both the certificate and the private key"), "moving between the two fields saves nothing yet");
+    stage.click(Role::TextInput, "WebSocket port");
+    assert!(stage.says("Enter both the certificate and the private key"));
+    assert_eq!(stage.app.config().read(keys::WEBSOCKET_TLS_CERT_FILE), "");
+    // Both are sent together; files that are not there are refused by the core, in words.
+    stage.click(Role::TextInput, key);
+    stage.type_text("C:\\nowhere\\key.pem");
+    stage.key(Key::Enter);
+    stage.frames_until("the core refuses the pair", |stage| stage.says("This certificate and key cannot be used."));
+    assert_eq!(stage.app.config().read(keys::WEBSOCKET_TLS_CERT_FILE), "");
+    assert_eq!(stage.app.config().read(keys::WEBSOCKET_TLS_KEY_FILE), "");
+    stage.frames_until("the fields show what is saved", |stage| stage.node(Role::TextInput, cert).value().unwrap_or_default().is_empty());
+
+    // A picker gives one of the two: it waits in its field, and nothing is sent for it alone.
+    let pick = |stage: &mut Stage<Host>, field: &str, path: &str| {
+        stage.click(Role::Button, &format!("Choose file for \"{field}\""));
+        let (picker, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+        stage.app.dialogs.finish(&picker, DialogOutcome::Picked(vec![path.into()]));
+    };
+    pick(&mut stage, cert, "C:\\nowhere\\new-cert.pem");
+    stage.frames(5);
+    assert_eq!(stage.node(Role::TextInput, cert).value(), Some("C:\\nowhere\\new-cert.pem"), "the choice stays in its field");
+    assert!(!stage.node(Role::TextInput, cert).is_disabled(), "nothing was sent for one of the two");
+    assert!(!stage.says("Enter both the certificate and the private key"));
+    // The other one is chosen too: the two are sent as one pair, and the core answers.
+    pick(&mut stage, key, "C:\\nowhere\\new-key.pem");
+    stage.frames_until("the core refuses the pair, and the fields show what is saved", |stage| {
+        stage.node(Role::TextInput, cert).value().unwrap_or_default().is_empty() && stage.node(Role::TextInput, key).value().unwrap_or_default().is_empty()
+    });
+
+    // A number of the OBS page has its range; a color is # and six hexadecimal digits.
+    let max = "Max messages";
+    enter(&mut stage, max, "99");
+    assert!(stage.says("Enter a whole number from 1 to 50."));
+    assert_eq!(stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES), 14);
+    enter(&mut stage, max, "20");
+    stage.frames_until("the core saves the number", |stage| stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES) == 20);
+    // A number with a point is not a whole number: it is refused, not saved as 15.
+    enter(&mut stage, max, "1.5");
+    assert!(stage.says("Enter a whole number from 1 to 50."));
+    stage.frames(5);
+    assert_eq!(stage.app.config().read(keys::OBS_BROWSER_SOURCE_MAX_MESSAGES), 20);
+    stage.key(Key::Escape);
+    let color = "Font color (#RRGGBB)";
+    enter(&mut stage, color, "red");
+    assert!(stage.says("Enter the font color as # and six characters"));
+    enter(&mut stage, color, "#12ab34");
+    stage.frames_until("the core saves the color", |stage| stage.app.config().read(keys::OBS_BROWSER_SOURCE_FONT_COLOR) == "#12AB34");
+
+    // Nothing here started a server.
+    assert!(!stage.app.config().read(keys::WEBSOCKET_SERVER));
+    assert!(!stage.app.config().read(keys::OBS_BROWSER_SOURCE));
     assert!(run.link.shutdown(TIMEOUT));
 }

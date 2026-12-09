@@ -480,6 +480,10 @@ impl UpdaterPage {
                     // What an update can do for this copy of the app.
                     ui.text(policy_key(&mode, updater.install_kind()).to_string()).text_size(small).text_color(quiet);
 
+                    // The buttons are a part of their own: the search leads to the check only
+                    // on a copy that has it.
+                    if looks {
+                    page.section(ui, sections::UPDATER_CHECK, |ui, page| {
                     ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                         if mode == UpdateMode::Install && matches!(status, UpdateStatus::Available | UpdateStatus::Fetching) {
                             if status == UpdateStatus::Fetching {
@@ -503,6 +507,8 @@ impl UpdaterPage {
                             check = button.clicked() && !busy;
                         }
                     });
+                    });
+                    }
 
                     // The release notes of the version found, or else every release.
                     let notes = match &offered {
@@ -510,7 +516,7 @@ impl UpdaterPage {
                         None => fork_distribution::RELEASES.to_string(),
                     };
                     let button = ui.button(&notes).small().ghost().response();
-                    page.tab_stop(&button);
+                    page.reveal_target(ui, "updater.releases", &button);
                     open_notes = button.clicked();
                     if let Some(url) = &link_failed {
                         status_readout(ui, theme, ReadoutTone::Failed, &tr!(astarot_i18n::keys::model_downloads::LINK_ERROR).to_string());

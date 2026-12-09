@@ -102,9 +102,9 @@ stateDiagram-v2
 | `Opening` | SessionOpened | The settings have not gone yet. | `Opening` | Sends the session's settings (`UpdateSession`). |
 | `Opening` | SessionReady |  | `Listening` | Tells the app it is ready. |
 | `Listening` | ResponseStarted or its audio |  | `Answering` | Starts counting a new answer. A ResponseStarted also tells the app the answer started (`AnswerStarted`, #977). |
-| `Answering` | another answer starts | A response with another ID starts, or its audio comes. | `Answering` | Stops the old answer where it was heard (`StopPlayback`, `Truncate`) and counts the new one. |
-| `Answering` | ResponseDone and played | The service finished the answer and the app played all of its audio. | `Listening` | Tells the app the answer is done. |
-| `Answering` | Interrupt or Interrupted | The app stops the answer (the user cut in or pressed stop), or the service stopped it itself. | `Listening` | Stops what plays and cuts the answer where it was heard (`StopPlayback`, `Truncate`); asks the service to stop an answer it still makes (`CancelResponse`) when the app stopped it. |
+| `Answering` | another answer starts | A response with another ID starts, or its audio comes. | `Answering` | Stops the old answer where it was heard (`StopPlayback`, `Truncate`) when some of its audio is unheard, and counts the new one. |
+| `Answering` | ResponseDone and played | The service finished the answer and the app played all of its audio. | `Listening` | Tells the app the answer is done (`AnswerDone`) when ResponseDone comes, which can be before all of its audio has played; the change when the last audio has played tells nothing more. |
+| `Answering` | Interrupt or Interrupted | The app stops the answer (the user cut in or pressed stop), or the service stopped it itself. | `Listening` | When some of the answer's audio is unheard, stops what plays and cuts the answer where it was heard (`StopPlayback`, `Truncate`); asks the service to stop an answer it still makes (`CancelResponse`) when the app stopped it. |
 | `Opening`, `Listening`, `Answering` | Stop |  | `Stopped` | Sends nothing more. |
 | `Stopped` | any later input |  | (done) | Ignores it: nothing is sent or told. |
 
@@ -329,9 +329,9 @@ stateDiagram-v2
 | `Opening` | SessionOpened（サービスがつながった） | 設定をまだ送っていないとき。 | `Opening` | セッションの設定を送る（`UpdateSession`）。 |
 | `Opening` | SessionReady（設定を受け付けられた） |  | `Listening` | 準備ができたことをアプリに伝える。 |
 | `Listening` | ResponseStartedかその音声 |  | `Answering` | 新しい回答を数え始める。ResponseStartedのときは、回答が始まったこともアプリに伝える（`AnswerStarted`、#977）。 |
-| `Answering` | 別の回答が始まった | 別のIDの応答が始まったか、その音声が届いたとき。 | `Answering` | 古い回答を聞こえたところで止め（`StopPlayback`、`Truncate`）、新しい回答を数える。 |
-| `Answering` | ResponseDoneと再生の終わり | サービスが回答を送り終え、アプリがその音声をすべて再生したとき。 | `Listening` | 回答が終わったことをアプリに伝える。 |
-| `Answering` | InterruptかInterrupted | アプリが回答を止めたか（利用者が話し始めたか、止めるボタンを押した）、サービスが自分で止めたとき。 | `Listening` | 再生を止め、聞こえたところで回答を切る（`StopPlayback`、`Truncate`）。アプリが止めたときは、サービスがまだ作っている回答の中止も求める（`CancelResponse`）。 |
+| `Answering` | 別の回答が始まった | 別のIDの応答が始まったか、その音声が届いたとき。 | `Answering` | 古い回答にまだ聞こえていない音声があれば、聞こえたところで止め（`StopPlayback`、`Truncate`）、新しい回答を数える。 |
+| `Answering` | ResponseDoneと再生の終わり | サービスが回答を送り終え、アプリがその音声をすべて再生したとき。 | `Listening` | ResponseDoneが届いた時点で、回答が終わったこと（`AnswerDone`）をアプリに伝える。音声をまだすべて再生していないこともあり、そのあと再生し終えて変わるときには、何も伝えない。 |
+| `Answering` | InterruptかInterrupted | アプリが回答を止めたか（利用者が話し始めたか、止めるボタンを押した）、サービスが自分で止めたとき。 | `Listening` | 回答にまだ聞こえていない音声があれば、再生を止め、聞こえたところで回答を切る（`StopPlayback`、`Truncate`）。アプリが止めたときは、サービスがまだ作っている回答の中止も求める（`CancelResponse`）。 |
 | `Opening`、`Listening`、`Answering` | Stop（アプリが止めた） |  | `Stopped` | それ以降は何も送らない。 |
 | `Stopped` | そのあとの入力 |  | （終わり） | 入力を無視し、何も送らず、何も伝えない。 |
 
