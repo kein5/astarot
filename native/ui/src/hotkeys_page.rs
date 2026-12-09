@@ -234,6 +234,13 @@ impl HotkeysPage {
         self.writes.poll(link);
     }
 
+    /// Whether a change of the keys still waits for the core's answer: the app waits for it
+    /// before it stops the core, so that a change made just before quitting is saved.
+    pub fn waits(&mut self, link: &CoreLink) -> bool {
+        self.writes.poll(link);
+        self.writes.has_pending()
+    }
+
     /// The page is no longer shown, or the window closes: the hotkeys are bound again as saved,
     /// and a row that waited for keys stops waiting. Its host calls this for every frame that
     /// draws another page, and while the window is hidden; it binds once after the page was
