@@ -534,13 +534,29 @@ impl CaptionOverlayHandle {
                                             None
                                         } else {
                                             show.spec.font_path = g.font_path.clone();
+                                            // The look the settings name now: one changed while
+                                            // this caption waited to be shown applies to it.
+                                            show.look = g.look.clone();
                                             Some(show.expected_epoch.unwrap_or(g.session_epoch))
                                         }
                                     };
                                     if let Some(epoch) = shown_epoch {
                                         show.spec.bounds = show.look.bounds(mgr.work_area());
                                         show.spec.caption_style = Some(show.look.style());
-                                        let res = mgr.show(&show.spec);
+                                        let mut res = mgr.show(&show.spec);
+                                        // A look changed while it was being shown: the screen did
+                                        // not ask again, as the caption was not open yet.
+                                        while res.is_ok() {
+                                            let newer = {
+                                                let g = worker_gate.lock().unwrap_or_else(|e| e.into_inner());
+                                                (g.look != show.look).then(|| g.look.clone())
+                                            };
+                                            let Some(look) = newer else { break };
+                                            show.look = look;
+                                            show.spec.bounds = show.look.bounds(mgr.work_area());
+                                            show.spec.caption_style = Some(show.look.style());
+                                            res = mgr.show(&show.spec);
+                                        }
                                         if res.is_ok() && !show.restyle {
                                             // Shown anew or changed: it stays for its display time.
                                             // A new look alone keeps the time it was given.
@@ -4619,6 +4635,22 @@ mod tests {
         thread::sleep(Duration::from_millis(250));
         assert!(closed.try_recv().is_err(), "not taken away while it changed within its time");
         closed.recv_timeout(Duration::from_secs(2)).expect("taken away once it stopped changing");
+    }
+
+    #[test]
+    fn a_caption_waiting_to_be_shown_takes_the_look_the_settings_name_when_it_is_shown() {
+        let shown = Arc::new(Mutex::new(Vec::new()));
+        let (closed_tx, _closed) = mpsc::channel();
+        let (_state, overlay, _shutting_down) =
+            test_state_with_backend(true, Box::new(RecordingBackend { shown: Arc::clone(&shown), closed: closed_tx, open: false }));
+        // The look changed after the caption was asked for, before the worker showed it.
+        overlay.gate.lock().unwrap().look.font_size = 44;
+        let mut spec = OverlayWindowSpec::caption_default(DEFAULT_CAPTION_RECT);
+        spec.caption_text = Some("字幕".into());
+        let reply = overlay.enqueue_show(spec, Some(1), Some(1), DesktopCaptionLook::default()).expect("queued");
+        reply.recv_timeout(Duration::from_secs(2)).expect("shown");
+        let spec = shown.lock().unwrap().last().cloned().expect("the caption was shown");
+        assert_eq!(spec.caption_style.as_ref().map(|style| style.font_size), Some(44.0));
     }
 
     #[test]
