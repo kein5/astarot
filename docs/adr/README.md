@@ -29,6 +29,8 @@ A mechanical fix to a path or a term goes into the body, and needs no note (deci
 
 When decision notes have changed what the body decides, the ADR may carry a "Current decision" note at its top (decision of 2026-12-09). It says in a few lines what holds now, and points to the notes. ADR-014 and ADR-019 have one. Update it when you add a decision note.
 
+Section 2.4 of ADR-012 (Adopting a new runtime as an exception) is an exception to the rule that the body is not rewritten: its paragraph was rewritten, and a decision note above it says what the section said until then (decision of 2026-12-09).
+
 ## Fields and values
 
 The front matter uses only part of YAML: `key: value` lines, and lists made of consecutive `  - item` lines. When a value contains `: ` or ` #`, or starts with a symbol, put the value in double quotes. Do not write comments or blank lines.
@@ -211,6 +213,8 @@ ADR を後から更新するときも、本文が決めたことと理由は書�
 パスと用語の機械的な直しは本文を直し、注記は要らない（2026-12-09 の決定）。移したり改名したりしたパス、リンク、ファイルやクレートやコマンドや節の名前と、プロジェクトが別の書き方に替えた用語が当たる。この直しでは、決定、理由、値、日付を変えない。書いた時点の文面は、git のファイルの履歴に残る。これまでにこの種の直しで足した注記（パスの注記、用語の注記）は、そのまま残す。
 
 決定の注記が本文の決めたことを変えているときは、ADR の冒頭に「いまの決定」の注記を置いてよい（2026-12-09 の決定）。いま有効なことを数行で書き、注記を指す。ADR-014 と ADR-019 に置いてある。決定の注記を足したら、これも直す。
+
+ADR-012 の 2.4（新しいランタイムを例外として採用する）は、段落を書き直し、それまでの文面を決定の注記に書いた形で、本文を書き換えない決まりの例外である（2026-12-09 の決定）。
 
 ## 項目と値
 
