@@ -481,8 +481,383 @@ mod tests {
         assert_eq!(base64(b"user:p@ss:word"), "dXNlcjpwQHNzOndvcmQ=");
         assert_eq!(base64(b"ab"), "YWI=");
         assert_eq!(base64(b"abc"), "YWJj");
-        for unusable in ["https://proxy:443", "socks5://proxy:1080", "socks4://proxy:1080", "http://:8080", "http://proxy:0", "http://proxy:x"] {
+        // The port of a URL: `:` alone is the default. Whitespace around the URL is not part of it.
+        assert_eq!(parse("http://proxy:"), Proxy::Http { host: "proxy".into(), port: 80, authorization: None });
+        assert_eq!(parse(" http://proxy:8080\n"), Proxy::Http { host: "proxy".into(), port: 8080, authorization: None });
+        for unusable in [
+            "https://proxy:443", "socks5://proxy:1080", "socks4://proxy:1080", "http://:8080", "http://proxy:0", "http://proxy:x",
+            // The properties below catch each of these. They were read as port 8080, as host
+            // fd00::1 with port 8080, as host `fd00:` with port 1, as the hosts example.com,
+            // `proxy]` and `pro xy`, as the host proxy with a user `a\`, and as the host user on
+            // port 80.
+            "http://proxy:+8080", "http://fd00::1:8080", "fd00::1", "http://[example.com]:8080", "http://proxy]:8080",
+            "http://pro xy:8080", "http://a\\@proxy:8080", "http://user#1@proxy:8080",
+        ] {
             assert_eq!(parse(unusable), Proxy::Unsupported, "{unusable}");
+        }
+    }
+
+    mod properties {
+        use std::net::{Ipv4Addr, Ipv6Addr};
+
+        use proptest::collection::vec;
+        use proptest::prelude::*;
+        use proptest::sample::{select, Index};
+
+        use super::super::*;
+
+        /// Standard base64 (RFC 4648, with `=` padding) read back, written apart from [`base64`]:
+        /// the bytes, or `None` for text that is not the one way to write them.
+        fn unbase64(text: &str) -> Option<Vec<u8>> {
+            const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            let body = text.trim_end_matches('=');
+            let padding = text.len() - body.len();
+            if !text.len().is_multiple_of(4) || padding > 2 {
+                return None;
+            }
+            let mut bits = String::new();
+            for byte in body.bytes() {
+                let value = TABLE.iter().position(|&c| c == byte)?;
+                bits.push_str(&format!("{value:06b}"));
+            }
+            // The bits past the last whole byte fill the last character, are zeros, and are two
+            // for each `=`.
+            let whole = bits.len() / 8 * 8;
+            if bits[whole..].contains('1') || bits.len() - whole != padding * 2 {
+                return None;
+            }
+            Some((0..whole).step_by(8).map(|at| u8::from_str_radix(&bits[at..at + 8], 2).unwrap()).collect())
+        }
+
+        /// Upper case where `bits` has a 1.
+        fn mixed_case(text: &str, bits: u64) -> String {
+            text.chars()
+                .enumerate()
+                .map(|(i, c)| if bits >> (i % 64) & 1 == 1 { c.to_ascii_uppercase() } else { c })
+                .collect()
+        }
+
+        /// A host as a proxy URL writes it, and as [`Proxy::Http`] holds it: a name, an IPv4
+        /// address, or an IPv6 address in brackets, in any case.
+        fn host() -> impl Strategy<Value = (String, String)> {
+            let name = vec("[a-zA-Z0-9]([a-zA-Z0-9-]{0,10}[a-zA-Z0-9])?", 1..4).prop_map(|labels| {
+                let name = labels.join(".");
+                (name.clone(), name)
+            });
+            let v4 = any::<Ipv4Addr>().prop_map(|ip| (ip.to_string(), ip.to_string()));
+            let v6 = (any::<Ipv6Addr>(), any::<u64>()).prop_map(|(ip, case)| {
+                let text = mixed_case(&ip.to_string(), case);
+                (format!("[{text}]"), text)
+            });
+            prop_oneof![name, v4, v6]
+        }
+
+        /// A host no proxy URL may hold in brackets: a name or an IPv4 address.
+        fn not_ipv6() -> impl Strategy<Value = String> {
+            prop_oneof![
+                vec("[a-zA-Z0-9]([a-zA-Z0-9-]{0,10}[a-zA-Z0-9])?", 1..4).prop_map(|labels| labels.join(".")),
+                any::<Ipv4Addr>().prop_map(|ip| ip.to_string()),
+            ]
+        }
+
+        /// What follows the host: nothing, `:` alone, or `:` and a port of 1 to 65535, at times
+        /// with leading zeros.
+        fn port() -> impl Strategy<Value = (String, Option<u16>)> {
+            let number = prop_oneof![1..=u16::MAX, select(vec![1, 79, 80, 81, 443, 3128, 8080, u16::MAX])];
+            prop_oneof![
+                Just((String::new(), None)),
+                Just((":".to_string(), None)),
+                (number, 0..3usize).prop_map(|(port, zeros)| (format!(":{}{port}", "0".repeat(zeros)), Some(port))),
+            ]
+        }
+
+        /// The bytes of a user name or a password as a URL writes them: those that can stand as
+        /// they are where `raw` has a 1, and every other byte as `%XX` in either case. RFC 3986
+        /// lets unreserved characters and sub-delims stand, and `:` in a password. `@` and
+        /// brackets stand too, as urllib3 and browsers read them: the address starts after the
+        /// last `@`.
+        fn written(bytes: &[u8], colon: bool, raw: u64, upper: bool) -> String {
+            bytes
+                .iter()
+                .enumerate()
+                .map(|(i, &byte)| {
+                    let stands = byte.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=@[]".contains(&byte) || (colon && byte == b':');
+                    match (stands && raw >> (i % 64) & 1 == 1, upper) {
+                        (true, _) => char::from(byte).to_string(),
+                        (false, true) => format!("%{byte:02X}"),
+                        (false, false) => format!("%{byte:02x}"),
+                    }
+                })
+                .collect()
+        }
+
+        /// A byte of a user name or a password: any byte, but most often one a URL has to write
+        /// as `%XX` or one that stands as it is.
+        fn secret_byte() -> impl Strategy<Value = u8> {
+            prop_oneof![1 => any::<u8>(), 3 => select(b"azAZ09-._~!$&'()*+,;=:@/?#[]%\\ \t\r\n\x00\x7f".to_vec())]
+        }
+
+        /// User info as a URL writes it, and `user:password` as `Proxy-Authorization` should
+        /// carry it (a missing password as an empty one).
+        fn user_info() -> impl Strategy<Value = (String, String)> {
+            (vec(secret_byte(), 0..8), proptest::option::of(vec(secret_byte(), 0..8)), any::<u64>(), any::<bool>()).prop_map(
+                |(user, password, raw, upper)| {
+                    let mut text = written(&user, false, raw, upper);
+                    if let Some(password) = &password {
+                        text.push(':');
+                        text.push_str(&written(password, true, raw.rotate_left(17), upper));
+                    }
+                    let password = password.as_deref().map(String::from_utf8_lossy).unwrap_or_default();
+                    (text, format!("{}:{password}", String::from_utf8_lossy(&user)))
+                },
+            )
+        }
+
+        /// A path of a few segments, and a query, after the address.
+        const TAIL: &str = "(/[A-Za-z0-9._~!$&'()*+,;=:@%-]{0,6}){0,2}(\\?[A-Za-z0-9._~!$&'()*+,;=:@%/?-]{0,8})?";
+
+        /// The parts of a proxy URL as it writes them, and what [`parse`] should give back.
+        #[derive(Clone, Debug)]
+        struct Parts {
+            /// Whitespace before and after the URL, which is not part of it.
+            padding: (&'static str, &'static str),
+            /// `http://` in any case, or no scheme at all.
+            scheme: &'static str,
+            /// The user info as written (before `@`), and `user:password` decoded.
+            user_info: Option<(String, String)>,
+            /// The host as the URL writes it, and as [`Proxy::Http`] holds it.
+            written: String,
+            host: String,
+            /// What follows the host (nothing, `:` alone, or `:` and the port), and the port it
+            /// names.
+            port_text: String,
+            port: Option<u16>,
+            tail: String,
+        }
+
+        impl Parts {
+            /// What follows the scheme, up to the end of the address.
+            fn authority(&self) -> String {
+                let user_info = self.user_info.as_ref().map(|(written, _)| format!("{written}@")).unwrap_or_default();
+                format!("{user_info}{}{}", self.written, self.port_text)
+            }
+
+            /// The URL without the whitespace around it.
+            fn url(&self) -> String {
+                format!("{}{}{}", self.scheme, self.authority(), self.tail)
+            }
+
+            fn text(&self) -> String {
+                format!("{}{}{}", self.padding.0, self.url(), self.padding.1)
+            }
+        }
+
+        fn parts() -> impl Strategy<Value = Parts> {
+            let padding = || select(vec!["", "", " ", "\t", "\r\n"]);
+            (
+                (padding(), padding()),
+                select(vec!["http://", "HTTP://", "Http://", ""]),
+                proptest::option::of(user_info()),
+                host(),
+                port(),
+                TAIL,
+            )
+                .prop_map(|(padding, scheme, user_info, (written, host), (port_text, port), tail)| Parts {
+                    padding,
+                    scheme,
+                    user_info,
+                    written,
+                    host,
+                    port_text,
+                    port,
+                    tail,
+                })
+                // Without a scheme, a `://` in the path would be read as the end of one.
+                .prop_filter("no scheme, and a `://` in the path", |parts| !parts.scheme.is_empty() || !parts.url().contains("://"))
+        }
+
+        /// An address or nearly one: an IPv6 address (at times with a zone) or another host in
+        /// brackets, or a host without them, then as often a port as something like one.
+        fn nearly_an_address() -> impl Strategy<Value = String> {
+            let after = || {
+                prop_oneof![
+                    select(vec!["", ":", ":80", ":0080"]),
+                    select(vec![":+80", ":-1", ":0", ":65536", ":80:90", ":x", "x", "8080", "]", "]:80", "[", ".", ": 80"]),
+                ]
+            };
+            let host = || prop_oneof![4 => host().prop_map(|(_, host)| host), 1 => Just(String::new())];
+            let zone = select(vec!["", "", "%25eth0", "%eth0", "%"]);
+            let bracketed = prop_oneof![(any::<Ipv6Addr>(), zone).prop_map(|(ip, zone)| format!("{ip}{zone}")), host()];
+            prop_oneof![
+                (bracketed, after()).prop_map(|(host, after)| format!("[{host}]{after}")),
+                (host(), after()).prop_map(|(host, after)| format!("{host}{after}")),
+            ]
+        }
+
+        /// Text that is often nearly a proxy URL (a scheme or none, user info or none, then an
+        /// address or nearly one; or pieces of hosts, ports, brackets, user info, fragments,
+        /// whitespace and control characters in any order), a URL made of parts, or any text.
+        fn any_text() -> impl Strategy<Value = String> {
+            let schemes = || select(vec!["http://", "HTTP://", "https://", "socks5://", "://", ""]);
+            let piece = select(vec![
+                "[", "]", ":", "::", "@", "/", "?", "#", "\\", ".", "-", "+", " ", "\t", "\r\n", "\u{0}", "\u{7f}", "\u{3000}", "%",
+                "%3A", "%40", "0", "1", "80", "65536", "x", "user", "proxy", "127.0.0.1", "::1", "fd00::1", "example.com", "://",
+            ]);
+            let address = (schemes(), proptest::option::of(user_info()), nearly_an_address(), TAIL).prop_map(
+                |(scheme, user_info, address, tail)| {
+                    let user_info = user_info.map(|(written, _)| format!("{written}@")).unwrap_or_default();
+                    format!("{scheme}{user_info}{address}{tail}")
+                },
+            );
+            let pieces = (schemes(), vec(piece, 0..8)).prop_map(|(scheme, pieces)| format!("{scheme}{}", pieces.concat()));
+            prop_oneof![3 => address, 2 => pieces, 1 => parts().prop_map(|parts| parts.text()), 1 => "(?s).{0,40}"]
+        }
+
+        proptest! {
+            /// A proxy URL made of parts reads back as those parts: with or without `http://` in
+            /// any case and whitespace around it, the host without its brackets, the port as
+            /// written (leading zeros and all) or 80, and the user info, its `%XX` decoded, as
+            /// `Basic` and base64 of `user:password`. Whatever follows the address is not read.
+            #[test]
+            fn a_proxy_url_reads_back_its_parts(parts in parts()) {
+                let text = parts.text();
+                let Proxy::Http { host, port, authorization } = parse(&text) else {
+                    return Err(TestCaseError::fail(format!("{text:?} is refused")));
+                };
+                prop_assert_eq!(&host, &parts.host, "{:?}", text);
+                prop_assert_eq!(port, parts.port.unwrap_or(80), "{:?}", text);
+                let sent = authorization.map(|value| value.strip_prefix("Basic ").and_then(unbase64));
+                prop_assert_eq!(sent, parts.user_info.map(|(_, decoded)| Some(decoded.into_bytes())), "{:?}", text);
+            }
+
+            /// Each `%XX` (in either case) is the byte it names, and anything else stays as it
+            /// is, a `%` without two hex digits after it too, as urllib's `unquote` reads them; the
+            /// bytes are then read as UTF-8, a broken sequence as U+FFFD. The text is written so
+            /// that no `%` it keeps runs into hex digits.
+            #[test]
+            fn a_percent_escape_is_its_byte_and_anything_else_stays(
+                pieces in vec(prop_oneof![
+                    (any::<u8>(), any::<bool>()).prop_map(|(byte, upper)| {
+                        (if upper { format!("%{byte:02X}") } else { format!("%{byte:02x}") }, vec![byte])
+                    }),
+                    select(vec!["%", "%g", "%4", "%zz", "x%", "g", "@", ":", "+", "é", "%%"])
+                        .prop_map(|text| (text.to_string(), text.as_bytes().to_vec())),
+                ], 0..10),
+            ) {
+                let text: String = pieces.iter().map(|(text, _)| text.as_str()).collect();
+                let bytes: Vec<u8> = pieces.iter().flat_map(|(_, bytes)| bytes.iter().copied()).collect();
+                prop_assert_eq!(percent_decoded(&text), String::from_utf8_lossy(&bytes), "{:?}", text);
+            }
+
+            /// A proxy URL is refused, whatever else it holds, for whitespace or a control
+            /// character inside it, a backslash or a fragment anywhere (as [`Url::parse`] refuses
+            /// them), a scheme other than `http`, an IPv6 address outside brackets, whose colons
+            /// cannot be told from the port's, a host in brackets that is not an IPv6 address, a
+            /// bracket in a host without them, or anything but `:` and the port after them.
+            #[test]
+            fn what_the_rules_forbid_is_unsupported(
+                parts in parts(),
+                odd in select(vec![' ', '\t', '\r', '\n', '\u{0}', '\u{7f}', '\u{85}', '\u{3000}']),
+                mark in select(vec!['\\', '#']),
+                place in any::<Index>(),
+                scheme in "[a-zA-Z][a-zA-Z0-9+.-]{0,7}",
+                ip in any::<Ipv6Addr>(),
+                name in not_ipv6(),
+                bracket in select(vec!['[', ']']),
+                after in select(vec!["x", "8080", "]", ".", "]:80", "[", "-1", "%25eth0"]),
+                which in 0..7u8,
+            ) {
+                let url = parts.url();
+                let rest = format!("{}{}", parts.authority(), parts.tail);
+                let text = match which {
+                    // Inside the URL: whitespace at either end is not part of it.
+                    0 => {
+                        prop_assume!(url.len() > 1);
+                        let at = 1 + place.index(url.len() - 1);
+                        format!("{}{odd}{}", &url[..at], &url[at..])
+                    }
+                    1 => {
+                        let at = place.index(url.len() + 1);
+                        format!("{}{mark}{}", &url[..at], &url[at..])
+                    }
+                    2 => {
+                        prop_assume!(!scheme.eq_ignore_ascii_case("http"));
+                        format!("{scheme}://{rest}")
+                    }
+                    3 => format!("{}{ip}{}{}", parts.scheme, parts.port_text, parts.tail),
+                    4 => format!("{}[{name}]{}{}", parts.scheme, parts.port_text, parts.tail),
+                    5 => {
+                        let at = place.index(name.len() + 1);
+                        format!("{}{}{bracket}{}{}{}", parts.scheme, &name[..at], &name[at..], parts.port_text, parts.tail)
+                    }
+                    _ => format!("{}[{ip}]{after}{}", parts.scheme, parts.tail),
+                };
+                prop_assert_eq!(parse(&text), Proxy::Unsupported, "{:?}", text);
+            }
+
+            /// A port is read only from digits, leading zeros and all, whose value is 1 to 65535,
+            /// as [`Url::parse`] reads one. A sign, a space, a letter or a value out of range is
+            /// refused.
+            #[test]
+            fn a_port_is_digits_from_1_to_65535(
+                port in prop_oneof![
+                    "[0-9]{1,7}",
+                    "[+-][0-9]{1,5}",
+                    "[0-9a-fx_+ -]{1,6}",
+                    select(vec!["0", "00", "1", "65535", "65536", "080", "0x50", "+80", " 80", "80 "]).prop_map(str::to_string),
+                ],
+                scheme in select(vec!["http://", ""]),
+            ) {
+                let text = format!("{scheme}proxy:{port}/");
+                let value = port.parse::<u32>().ok().filter(|value| port.bytes().all(|b| b.is_ascii_digit()) && (1..=65535).contains(value));
+                let read = match parse(&text) {
+                    Proxy::Http { port, .. } => Some(u32::from(port)),
+                    Proxy::Unsupported => None,
+                };
+                prop_assert_eq!(read, value, "{:?}", text);
+            }
+
+            /// Whatever the text, a proxy that is read is the address as written: every character
+            /// up to the path is read, the host is in brackets exactly when it is an IPv6 address
+            /// and has no bracket of its own, then comes nothing, `:` alone, or `:` and the digits
+            /// of the port, and the URL holds no whitespace, control character, backslash or
+            /// fragment. An authorization comes from user info and from nothing else, and the
+            /// address written back reads the same.
+            #[test]
+            fn whatever_is_read_is_the_address_as_written(text in any_text()) {
+                let Proxy::Http { host, port, authorization } = parse(&text) else { return Ok(()) };
+                let url = text.trim();
+                prop_assert!(!url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\' || c == '#'), "{:?}", text);
+                let rest = match url.split_once("://") {
+                    Some((scheme, rest)) => {
+                        prop_assert!(scheme.eq_ignore_ascii_case("http"), "{:?}", text);
+                        rest
+                    }
+                    None => url,
+                };
+                let authority = &rest[..rest.find(['/', '?']).unwrap_or(rest.len())];
+                let (user_info, address) = match authority.rsplit_once('@') {
+                    Some((user_info, address)) => (Some(user_info), address),
+                    None => (None, authority),
+                };
+                prop_assert_eq!(authorization.is_some(), user_info.is_some(), "{:?}", text);
+                let ipv6 = host.parse::<Ipv6Addr>().is_ok();
+                prop_assert!(!host.is_empty() && (ipv6 || !host.contains([':', '[', ']'])), "{:?} reads the host {:?}", text, host);
+                let written = if ipv6 { format!("[{host}]") } else { host.clone() };
+                let after = address.strip_prefix(written.as_str());
+                prop_assert!(after.is_some(), "{:?} reads the host {:?}", text, host);
+                let after = after.unwrap_or_default();
+                let digits = after.strip_prefix(':');
+                prop_assert!(after.is_empty() || digits.is_some(), "{:?} leaves {:?} unread", text, after);
+                match digits.filter(|digits| !digits.is_empty()) {
+                    None => prop_assert_eq!(port, 80, "{:?}", text),
+                    Some(digits) => prop_assert!(
+                        digits.bytes().all(|b| b.is_ascii_digit()) && digits.parse::<u32>() == Ok(u32::from(port)) && port != 0,
+                        "{:?} reads the port {}", text, port
+                    ),
+                }
+                prop_assert_eq!(parse(&format!("http://{written}:{port}")), Proxy::Http { host, port, authorization: None }, "{:?}", text);
+            }
         }
     }
 }
