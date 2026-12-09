@@ -28,5 +28,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# Property-based tests of the URLs and the LAN rule (src/url.rs): what holds for any input.
+proptest = { workspace = true, features = ["std"] }
 # A certificate of its own for the loopback TLS server of the tests.
 rcgen = { workspace = true, features = ["ring", "pem"] }

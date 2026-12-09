@@ -1,11 +1,12 @@
 //! The URLs the crates connect to, and the network policy for them (`network_policy.py`): plain
 //! HTTP goes only to this PC and the LAN, everything else over TLS.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
-/// A URL that [`Url::parse`] refuses: not `http` or `https`, with user info, a fragment or a bad
-/// port, or plain HTTP to a host outside this PC and the LAN. It says nothing of the URL, which
-/// may carry a key.
+/// A URL that [`Url::parse`] refuses: not `http` or `https`; with user info, a fragment, a
+/// backslash, whitespace or a control character; with a host or a port it cannot read as written;
+/// or plain HTTP to a host outside this PC and the LAN. It says nothing of the URL, which may
+/// carry a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidUrl;
 
@@ -80,8 +81,12 @@ pub fn is_local_host(host: &str) -> bool {
 
 impl Url {
     /// Parses `http(s)://host[:port][/path][?query]`. User info and fragments are refused, and
-    /// plain HTTP only goes to a local host.
+    /// plain HTTP only goes to a local host. Whitespace and control characters are refused
+    /// anywhere, so that the host and the target go into a request line and a header as they are.
     pub fn parse(text: &str) -> Result<Url, InvalidUrl> {
+        if text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(InvalidUrl);
+        }
         let (scheme, rest) = text.split_once("://").ok_or(InvalidUrl)?;
         let tls = match scheme.to_ascii_lowercase().as_str() {
             "https" => true,
@@ -96,14 +101,19 @@ impl Url {
         if authority.is_empty() || authority.contains('@') {
             return Err(InvalidUrl);
         }
-        let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
-            let (host, after) = bracketed.split_once(']').ok_or(InvalidUrl)?;
-            (host.to_string(), after.strip_prefix(':'))
-        } else {
-            match authority.rsplit_once(':') {
-                Some((host, port)) => (host.to_string(), Some(port)),
-                None => (authority.to_string(), None),
+        // Brackets hold an IPv6 address and nothing else, and only `:` and the port may follow
+        // them (RFC 3986). Outside them the first colon starts the port, so that a bare IPv6
+        // address is refused rather than read with a part of it as the port.
+        let (host, port) = match authority.strip_prefix('[') {
+            Some(bracketed) => {
+                let (host, after) = bracketed.split_once(']').ok_or(InvalidUrl)?;
+                host.parse::<Ipv6Addr>().map_err(|_| InvalidUrl)?;
+                (host, if after.is_empty() { None } else { Some(after.strip_prefix(':').ok_or(InvalidUrl)?) })
             }
+            None => match authority.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (authority, None),
+            },
         };
         let port = match port {
             None | Some("") => {
@@ -113,14 +123,16 @@ impl Url {
                     80
                 }
             }
-            Some(text) => text.parse::<u16>().ok().filter(|p| *p != 0).ok_or(InvalidUrl)?,
+            // Digits only: `u16` would also read a sign.
+            Some(text) if text.bytes().all(|b| b.is_ascii_digit()) => text.parse::<u16>().ok().filter(|p| *p != 0).ok_or(InvalidUrl)?,
+            Some(_) => return Err(InvalidUrl),
         };
-        if host.is_empty() || (!tls && !is_local_host(&host)) {
+        if host.is_empty() || host.contains(['[', ']']) || (!tls && !is_local_host(host)) {
             return Err(InvalidUrl);
         }
         let target = if target.starts_with('?') { format!("/{target}") } else { target.to_string() };
         let target = if target.is_empty() { "/".to_string() } else { target };
-        Ok(Url { tls, host, port, target })
+        Ok(Url { tls, host: host.to_string(), port, target })
     }
 
     /// The Host header value: the port only when it is not the scheme's own.
@@ -147,7 +159,15 @@ mod tests {
         assert_eq!((local.tls, local.port, local.target.as_str()), (false, 1234, "/v1"));
         assert_eq!(Url::parse("http://[::1]:8080").unwrap().host, "::1");
         assert_eq!(Url::parse("https://h.example?x=1").unwrap().target, "/?x=1");
-        for refused in ["http://example.com/v1", "https://user:pw@example.com/", "ftp://example.com/", "https://example.com:0/", "https://example.com/#x"] {
+        assert_eq!(Url::parse("http://[fd00::1]:2/").unwrap(), Url { tls: false, host: "fd00::1".into(), port: 2, target: "/".into() });
+        for refused in [
+            "http://example.com/v1", "https://user:pw@example.com/", "ftp://example.com/", "https://example.com:0/", "https://example.com/#x",
+            // The properties below found these. They were read as port 443, as host fd00::1 with
+            // port 2, as port 80, and as the hosts example.com and `127.0.0.1]`.
+            "https://example.com:+443/", "http://fd00::1:2/", "http://[::1]8080/", "https://[example.com]/", "http://127.0.0.1]/",
+            // Whitespace or a line break would end the request line or a header early.
+            "https://example.com/a b", "http://localhost/x\r\nX-Injected: 1",
+        ] {
             assert_eq!(Url::parse(refused), Err(InvalidUrl), "{refused}");
         }
         assert_eq!([Url::parse("https://h:443/").unwrap().host_header(), Url::parse("http://[::1]:8080/").unwrap().host_header()], ["h", "[::1]:8080"]);
@@ -168,5 +188,387 @@ mod tests {
             assert!(!is_local_host(public), "{public}");
         }
         assert!(Url::parse("http://studio.local:1234/v1").is_ok());
+    }
+
+    mod properties {
+        use std::net::{Ipv4Addr, Ipv6Addr};
+
+        use proptest::collection::vec;
+        use proptest::prelude::*;
+        use proptest::sample::{select, Index};
+
+        use super::super::*;
+
+        /// The networks of this PC and the LAN, as `network_policy.py` listed them.
+        const NETWORKS: [(&str, u32); 8] = [
+            ("127.0.0.0", 8),
+            ("10.0.0.0", 8),
+            ("172.16.0.0", 12),
+            ("192.168.0.0", 16),
+            ("169.254.0.0", 16),
+            ("::1", 128),
+            ("fc00::", 7),
+            ("fe80::", 10),
+        ];
+
+        /// An address as a number, and its width in bits.
+        fn number(ip: IpAddr) -> (u128, u32) {
+            match ip {
+                IpAddr::V4(v4) => (u32::from(v4).into(), 32),
+                IpAddr::V6(v6) => (v6.into(), 128),
+            }
+        }
+
+        fn address_of(value: u128, width: u32) -> IpAddr {
+            if width == 32 {
+                IpAddr::V4(Ipv4Addr::from(value as u32))
+            } else {
+                IpAddr::V6(Ipv6Addr::from(value))
+            }
+        }
+
+        /// Every bit of an address of that width.
+        fn all(width: u32) -> u128 {
+            u128::MAX >> (128 - width)
+        }
+
+        /// The bits of a network's prefix.
+        fn prefix(width: u32, bits: u32) -> u128 {
+            all(width) >> (width - bits) << (width - bits)
+        }
+
+        /// Whether an address is in one of [`NETWORKS`]: its first bits are the network's.
+        fn in_networks(ip: IpAddr) -> bool {
+            let (value, width) = number(ip);
+            NETWORKS.iter().any(|(network, bits)| {
+                let (network, network_width) = number(network.parse().unwrap());
+                network_width == width && (value ^ network) & prefix(width, *bits) == 0
+            })
+        }
+
+        /// A network of [`NETWORKS`]: its address as a number, its width and its prefix's bits.
+        fn network() -> impl Strategy<Value = (u128, u32, u32)> {
+            select(NETWORKS.to_vec()).prop_map(|(network, bits)| {
+                let (value, width) = number(network.parse().unwrap());
+                (value, width, bits)
+            })
+        }
+
+        /// Any address (IPv4-mapped IPv6 ones included), any address of a listed network, and,
+        /// most often, a network's first or last address or the one just outside it, where a
+        /// wrong bound or mask would show.
+        fn address() -> impl Strategy<Value = IpAddr> {
+            let inside = (network(), any::<u128>()).prop_map(|((value, width, bits), host)| {
+                let prefix = prefix(width, bits);
+                address_of(value & prefix | host & all(width) & !prefix, width)
+            });
+            let edge = (network(), any::<bool>(), any::<bool>()).prop_map(|((value, width, bits), last, outside)| {
+                let prefix = prefix(width, bits);
+                let (end, step) = if last { (value | all(width) & !prefix, 1) } else { (value & prefix, -1) };
+                address_of(end.wrapping_add_signed(if outside { step } else { 0 }) & all(width), width)
+            });
+            prop_oneof![1 => any::<IpAddr>(), 1 => inside, 3 => edge]
+        }
+
+        /// Upper case where `bits` has a 1.
+        fn mixed_case(text: &str, bits: u64) -> String {
+            text.chars()
+                .enumerate()
+                .map(|(i, c)| if bits >> (i % 64) & 1 == 1 { c.to_ascii_uppercase() } else { c })
+                .collect()
+        }
+
+        /// A label of a host name: letters, digits and inner hyphens, 1 to 63 of them.
+        fn label() -> impl Strategy<Value = String> {
+            "[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+        }
+
+        /// A label no name under `local` may have: empty, of 64 characters (one past the limit),
+        /// with a hyphen at an end, or with a character other than a letter, a digit or a hyphen.
+        fn bad_label() -> impl Strategy<Value = String> {
+            prop_oneof![
+                Just(String::new()),
+                "[a-zA-Z0-9]{64}",
+                "-[a-zA-Z0-9-]{0,5}",
+                "[a-zA-Z0-9-]{0,5}-",
+                "[a-zA-Z0-9-]{0,3}[_*@ é][a-zA-Z0-9-]{0,3}",
+            ]
+        }
+
+        /// A host as a URL writes it, as [`Url`] holds it, and whether it is this PC or the LAN:
+        /// an address (IPv6 in brackets) in any case, or a name in any case, with or without the
+        /// root's dot.
+        fn host() -> impl Strategy<Value = (String, String, bool)> {
+            let address = (address(), any::<u64>()).prop_map(|(ip, case)| {
+                let text = mixed_case(&ip.to_string(), case);
+                let written = if ip.is_ipv6() { format!("[{text}]") } else { text.clone() };
+                (written, text, in_networks(ip))
+            });
+            let last = select(vec!["localhost", "local", "lan", "example", "com"]);
+            let name = (vec(label(), 0..3), last, any::<u64>(), any::<bool>()).prop_map(|(mut labels, last, case, dot)| {
+                let local = if labels.is_empty() { last == "localhost" } else { last == "local" };
+                labels.push(last.to_string());
+                let name = mixed_case(&labels.join("."), case) + if dot { "." } else { "" };
+                (name.clone(), name, local)
+            });
+            prop_oneof![address, name]
+        }
+
+        /// What follows the host: nothing, `:` alone, or `:` and a port of 1 to 65535, at times
+        /// with leading zeros and often next to a scheme's own.
+        fn port() -> impl Strategy<Value = (String, Option<u16>)> {
+            let number = prop_oneof![1..=u16::MAX, select(vec![1, 79, 80, 81, 442, 443, 444, u16::MAX])];
+            prop_oneof![
+                Just((String::new(), None)),
+                Just((":".to_string(), None)),
+                (number, 0..3usize).prop_map(|(port, zeros)| (format!(":{}{port}", "0".repeat(zeros)), Some(port))),
+            ]
+        }
+
+        /// The parts of a URL as it writes them, and what [`Url::parse`] should give back.
+        #[derive(Clone, Debug)]
+        struct Parts {
+            scheme: &'static str,
+            /// The host as the URL writes it, and as [`Url`] holds it.
+            written: String,
+            host: String,
+            /// Whether the host is this PC or the LAN, by [`in_networks`] or by its name.
+            local: bool,
+            /// What follows the host (nothing, `:` alone, or `:` and the port), and the port it
+            /// names.
+            port_text: String,
+            port: Option<u16>,
+            path: String,
+            query: String,
+        }
+
+        impl Parts {
+            fn tls(&self) -> bool {
+                self.scheme.eq_ignore_ascii_case("https")
+            }
+
+            /// What follows `://`.
+            fn rest(&self) -> String {
+                format!("{}{}{}{}", self.written, self.port_text, self.path, self.query)
+            }
+
+            fn text(&self) -> String {
+                format!("{}://{}", self.scheme, self.rest())
+            }
+
+            fn url(&self) -> Url {
+                let tls = self.tls();
+                let target = if self.path.is_empty() { format!("/{}", self.query) } else { format!("{}{}", self.path, self.query) };
+                Url { tls, host: self.host.clone(), port: self.port.unwrap_or(if tls { 443 } else { 80 }), target }
+            }
+        }
+
+        /// A path of a few segments, and a query, as a URL may write them.
+        const PATH: &str = "(/[A-Za-z0-9._~!$&'()*+,;=:@%-]{0,6}){0,3}";
+        const QUERY: &str = "(\\?[A-Za-z0-9._~!$&'()*+,;=:@%/?-]{0,8})?";
+
+        fn parts() -> impl Strategy<Value = Parts> {
+            (select(vec!["http", "https", "HTTP", "Https", "hTTpS"]), host(), port(), PATH, QUERY)
+                .prop_map(|(scheme, (written, host, local), (port_text, port), path, query)| Parts {
+                    scheme,
+                    written,
+                    host,
+                    local,
+                    port_text,
+                    port,
+                    path,
+                    query,
+                })
+        }
+
+        /// A host as [`Url`] would hold it (an IPv6 address without its brackets), or nothing.
+        fn bare_host() -> impl Strategy<Value = String> {
+            prop_oneof![4 => host().prop_map(|(_, host, _)| host), 1 => Just(String::new())]
+        }
+
+        /// An authority or nearly one: an IPv6 address or another host in brackets, or a host
+        /// without them, then as often a port as something like one.
+        fn nearly_an_authority() -> impl Strategy<Value = String> {
+            let after = || {
+                prop_oneof![
+                    select(vec!["", ":", ":80", ":0080"]),
+                    select(vec![":+80", ":0", ":65536", ":80:90", ":x", "x", "8080", "]", "]:80", "[", "."]),
+                ]
+            };
+            let bracketed = prop_oneof![any::<Ipv6Addr>().prop_map(|ip| ip.to_string()), bare_host()];
+            prop_oneof![
+                (bracketed, after()).prop_map(|(host, after)| format!("[{host}]{after}")),
+                (bare_host(), after()).prop_map(|(host, after)| format!("{host}{after}")),
+            ]
+        }
+
+        /// Text that is often nearly a URL (a scheme and `://`, then an authority or nearly one,
+        /// or pieces of hosts, ports, paths, brackets, user info, fragments, whitespace and
+        /// control characters in any order), a URL made of parts, or any text at all.
+        fn any_text() -> impl Strategy<Value = String> {
+            let piece = select(vec![
+                "[", "]", ":", "::", "@", "/", "?", "#", "\\", ".", "-", "+", " ", "\t", "\r\n", "\u{7f}", "\u{3000}", "%20", "0",
+                "1", "80", "443", "65536", "x", "local", "localhost", "LocalHost", "studio.local", "127.0.0.1", "10.0.0.1",
+                "172.31.255.255", "172.32.0.0", "8.8.8.8", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1", "example.com",
+            ]);
+            let schemes = || select(vec!["http", "https", "HTTPS", "ftp", ""]);
+            let authority = (select(vec!["http", "https", "HTTPS"]), nearly_an_authority(), PATH, QUERY)
+                .prop_map(|(scheme, authority, path, query)| format!("{scheme}://{authority}{path}{query}"));
+            let pieces = (schemes(), vec(piece, 0..8)).prop_map(|(scheme, pieces)| format!("{scheme}://{}", pieces.concat()));
+            prop_oneof![3 => authority, 2 => pieces, 1 => parts().prop_map(|parts| parts.text()), 1 => "(?s).{0,40}"]
+        }
+
+        proptest! {
+            /// An address is local exactly when it is in one of the networks `network_policy.py`
+            /// listed, compared bit by bit with the network's prefix. `is_local_ip` reads octets
+            /// and masks of the first group instead, so a wrong bound or mask shows at the first
+            /// or last address of a network or next to it. An IPv4-mapped IPv6 address is in no
+            /// listed network, as in Python.
+            #[test]
+            fn an_address_is_local_only_in_the_listed_networks(ip in address()) {
+                prop_assert_eq!(is_local_ip(ip), in_networks(ip), "{}", ip);
+            }
+
+            /// An address is as local as a host however it is written: as Rust writes it, in
+            /// upper case, and an IPv6 one in brackets or with every group written out. The rule
+            /// is about the address, and a host comes as the user wrote it.
+            #[test]
+            fn an_address_is_as_local_however_it_is_written(ip in address()) {
+                let text = ip.to_string();
+                let mut forms = vec![text.clone(), text.to_ascii_uppercase()];
+                if let IpAddr::V6(v6) = ip {
+                    forms.push(format!("[{text}]"));
+                    forms.push(v6.segments().map(|group| format!("{group:04x}")).join(":"));
+                }
+                for form in forms {
+                    prop_assert_eq!(is_local_host(&form), is_local_ip(ip), "{}", form);
+                }
+            }
+
+            /// A name is local only as `localhost`, or as a name under `local` whose every label
+            /// is letters, digits and inner hyphens, 1 to 63 of them; in any case, and with or
+            /// without the root's dot. A name that holds `local` or `localhost` anywhere else is
+            /// public, and plain HTTP must never go to it.
+            #[test]
+            fn a_name_is_local_only_as_localhost_or_under_local(
+                labels in vec(prop_oneof![3 => label().prop_map(|l| (l, true)), 1 => bad_label().prop_map(|l| (l, false))], 0..4),
+                last in prop_oneof![2 => Just("local".to_string()), 1 => Just("localhost".to_string()), 1 => label()],
+                case in any::<u64>(),
+                dot in any::<bool>(),
+            ) {
+                let mut name: Vec<&str> = labels.iter().map(|(label, _)| label.as_str()).collect();
+                name.push(&last);
+                let name = name.join(".");
+                prop_assume!(name.parse::<IpAddr>().is_err());
+                let local = if labels.is_empty() {
+                    last.eq_ignore_ascii_case("localhost")
+                } else {
+                    last.eq_ignore_ascii_case("local") && labels.iter().all(|(_, good)| *good)
+                };
+                let written = mixed_case(&name, case) + if dot { "." } else { "" };
+                prop_assert_eq!(is_local_host(&written), local, "{}", written);
+            }
+
+            /// A URL made of parts reads back as those parts: the scheme in any case, the host
+            /// without its brackets, the port as written (leading zeros and all) or the scheme's
+            /// own, and the target with `/` before a query or alone. Plain HTTP is refused exactly
+            /// when the host is outside this PC and the LAN.
+            #[test]
+            fn a_url_reads_back_its_parts(parts in parts()) {
+                let expected = if parts.tls() || parts.local { Ok(parts.url()) } else { Err(InvalidUrl) };
+                prop_assert_eq!(Url::parse(&parts.text()), expected, "{}", parts.text());
+            }
+
+            /// A URL is refused, whatever else it holds, for user info (a secret in the URL), a
+            /// fragment or a backslash anywhere (urllib and browsers read those differently), a
+            /// scheme other than `http` and `https`, or an IPv6 address outside brackets, whose
+            /// colons cannot be told from the port's.
+            #[test]
+            fn what_the_policy_forbids_is_refused(
+                parts in parts(),
+                user in "[a-z0-9]{0,4}(:[a-z0-9]{0,4})?",
+                scheme in "[a-zA-Z][a-zA-Z0-9+.-]{0,7}",
+                ip in any::<Ipv6Addr>(),
+                place in any::<Index>(),
+                which in 0..5u8,
+            ) {
+                let rest = parts.rest();
+                let (before, after) = rest.split_at(place.index(rest.len() + 1));
+                let text = match which {
+                    0 => format!("{}://{user}@{rest}", parts.scheme),
+                    1 => format!("{}://{before}#{after}", parts.scheme),
+                    2 => format!("{}://{before}\\{after}", parts.scheme),
+                    3 => {
+                        prop_assume!(!scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https"));
+                        format!("{scheme}://{rest}")
+                    }
+                    _ => format!("{}://{ip}{}{}{}", parts.scheme, parts.port_text, parts.path, parts.query),
+                };
+                prop_assert_eq!(Url::parse(&text), Err(InvalidUrl), "{}", text);
+            }
+
+            /// A port is read only from digits, leading zeros and all, whose value is 1 to 65535.
+            /// A sign, a space, a letter or a value out of range is refused, as RFC 3986 and the
+            /// core's check of the saved URLs (`net_policy`) have it.
+            #[test]
+            fn a_port_is_digits_from_1_to_65535(
+                port in prop_oneof![
+                    "[0-9]{1,7}",
+                    "[+-][0-9]{1,5}",
+                    "[0-9a-fx_+ -]{1,6}",
+                    select(vec!["0", "00", "1", "65535", "65536", "080", "0x50", "+80", " 80", "80 "]).prop_map(str::to_string),
+                ],
+                tls in any::<bool>(),
+            ) {
+                let text = format!("{}://localhost:{port}/", if tls { "https" } else { "http" });
+                let value = port.parse::<u32>().ok().filter(|value| port.bytes().all(|b| b.is_ascii_digit()) && (1..=65535).contains(value));
+                prop_assert_eq!(Url::parse(&text).map(|url| u32::from(url.port)).ok(), value, "{}", text);
+            }
+
+            /// Whatever the text, a URL that is read keeps the network policy and can go into a
+            /// request as it is: plain HTTP only to this PC and the LAN, a port other than 0, a
+            /// host, a target that starts with `/`, and no whitespace or control character in the
+            /// host or the target, where one would end the request line or a header early.
+            /// Written back with its Host header, the URL reads the same, and the header is the
+            /// one `http::host_header` writes.
+            #[test]
+            fn whatever_is_read_keeps_the_policy(text in any_text()) {
+                let Ok(url) = Url::parse(&text) else { return Ok(()) };
+                prop_assert!(url.tls || is_local_host(&url.host), "{:?}", text);
+                prop_assert!(url.port != 0 && !url.host.is_empty() && url.target.starts_with('/'), "{:?}", text);
+                let clean = |part: &str| !part.chars().any(|c| c.is_whitespace() || c.is_control());
+                prop_assert!(clean(&url.host) && clean(&url.target), "{:?}", text);
+                let (scheme, default) = if url.tls { ("https", 443) } else { ("http", 80) };
+                let header = url.host_header();
+                prop_assert_eq!(&header, &crate::http::host_header(&url.host, url.port, default), "{:?}", text);
+                prop_assert_eq!(Url::parse(&format!("{scheme}://{header}{}", url.target)), Ok(url.clone()), "{:?}", text);
+            }
+
+            /// Every character before the path is read, so that no host or port is read other
+            /// than as written: the authority is the host (in brackets exactly when it is an IPv6
+            /// address, and with no bracket of its own), then nothing, `:` alone, or `:` and the
+            /// digits of the port.
+            #[test]
+            fn every_character_of_the_authority_is_read(text in any_text()) {
+                let Ok(url) = Url::parse(&text) else { return Ok(()) };
+                let rest = &text[text.find("://").unwrap() + 3..];
+                let authority = &rest[..rest.find(['/', '?']).unwrap_or(rest.len())];
+                let ipv6 = url.host.parse::<Ipv6Addr>().is_ok();
+                prop_assert!(ipv6 || !url.host.contains([':', '[', ']']), "{:?} reads the host {:?}", text, url.host);
+                let host = if ipv6 { format!("[{}]", url.host) } else { url.host.clone() };
+                let after = authority.strip_prefix(host.as_str());
+                prop_assert!(after.is_some(), "{:?} reads the host {:?}", text, url.host);
+                let after = after.unwrap_or_default();
+                let port = after.strip_prefix(':');
+                prop_assert!(after.is_empty() || port.is_some(), "{:?} leaves {:?} unread", text, after);
+                match port.filter(|digits| !digits.is_empty()) {
+                    None => prop_assert_eq!(url.port, if url.tls { 443 } else { 80 }, "{:?}", text),
+                    Some(digits) => prop_assert!(
+                        digits.bytes().all(|b| b.is_ascii_digit()) && digits.parse::<u32>() == Ok(u32::from(url.port)),
+                        "{:?} reads the port {}", text, url.port
+                    ),
+                }
+            }
+        }
     }
 }
