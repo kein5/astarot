@@ -172,7 +172,7 @@ stateDiagram-v2
   [*] --> Idle
   Idle --> Connecting: /set/enable/talk_ai
   Connecting --> Ready: the service is ready
-  Ready --> AudioPlaced: talk_ai_audio answered
+  Ready --> AudioPlaced: talk_ai_audio places the audio
   AudioPlaced --> Sending: first microphone block
   Connecting --> Idle: stopped by the app
   Ready --> Idle: stopped by the app
@@ -571,7 +571,7 @@ stateDiagram-v2
   [*] --> Idle
   Idle --> Connecting: /set/enable/talk_ai
   Connecting --> Ready: サービスの準備ができた
-  Ready --> AudioPlaced: talk_ai_audioに答えた
+  Ready --> AudioPlaced: talk_ai_audioが音声を置いた
   AudioPlaced --> Sending: マイクの最初のブロック
   Connecting --> Idle: アプリが止めた
   Ready --> Idle: アプリが止めた
