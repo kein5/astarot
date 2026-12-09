@@ -36,6 +36,10 @@ struct Host {
     theme: SegalTheme,
     vrchat: VrchatPage,
     captions: CaptionsPage,
+    /// Whether the desktop captions are on, where the PC can show them, and what their switch
+    /// was pressed for, in order: the realtime controller's part in the settings window.
+    desktop: Option<bool>,
+    desktop_toggles: Vec<bool>,
     updater_page: UpdaterPage,
     updater: Arc<dyn UpdateService>,
     urls: RecordingUrlOpener,
@@ -176,7 +180,11 @@ impl App for Host {
                     self.vrchat.left(config, Some(&link));
                     let now = Instant::now();
                     self.captions.poll(&link, config, now);
-                    self.captions.show(ui, &theme, page, config, Some(&link), now);
+                    self.captions.show(ui, &theme, page, config, Some(&link), self.desktop, now);
+                    if let Some(on) = self.captions.take_desktop_toggle() {
+                        self.desktop_toggles.push(on);
+                        self.desktop = Some(on);
+                    }
                     self.appearance.poll(&link, true);
                     self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &self.caption_families);
                 }
@@ -232,7 +240,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -517,6 +525,49 @@ fn the_look_of_a_caption_overlay_is_set_with_the_keyboard_and_saved_whole() {
     stage.frames_until("the core saves both defaults", |stage| {
         stage.app.config().read(keys::OVERLAY_SMALL_LOG_SETTINGS) == default_look(Log::Small) && stage.app.config().read(keys::OVERLAY_LARGE_LOG_SETTINGS) == default_look(Log::Large)
     });
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn the_desktop_captions_are_turned_on_through_the_switch_and_their_look_is_saved_whole() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let saved_before = run.link.backend().core().config().read(keys::OVERLAY_DESKTOP_SETTINGS);
+    assert_eq!(saved_before, serde_json::json!({ "position": "bottom", "font_size": 28, "display_duration": 6, "opacity": 0.6 }));
+    let mut stage = stage_on(&run, PageId::Vr);
+    // This PC can show them, and they are off.
+    stage.app.desktop = Some(false);
+    stage.frames(3);
+    assert_eq!(stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS), saved_before, "drawing writes nothing");
+
+    // The switch asks the realtime controller, which opens the window and saves the choice.
+    stage.tab_to(Role::Switch, "Show captions on the desktop");
+    stage.key(Key::Space);
+    stage.frames(2);
+    assert_eq!(stage.app.desktop_toggles, [true]);
+    assert_eq!(stage.node(Role::Switch, "Show captions on the desktop").toggled(), Some(Toggled::True));
+
+    // A step by the keyboard is saved at once, with the rest of the look as it was.
+    stage.click(Role::Button, "More settings");
+    stage.tab_to(Role::Slider, "Caption text size");
+    stage.key(Key::Right);
+    stage.frames_until("the core saves the size", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["font_size"] == serde_json::json!(30));
+    assert!(stage.says("30 px"));
+    stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Caption background darkness").is_disabled());
+    stage.tab_to(Role::Slider, "Caption background darkness");
+    stage.key(Key::Left);
+    stage.frames_until("the core saves the darkness", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["opacity"] == serde_json::json!(0.55));
+    stage.frames_until("the row is free again", |stage| !stage.node(Role::Slider, "Caption display duration").is_disabled());
+    stage.tab_to(Role::Slider, "Caption display duration");
+    stage.key(Key::Right);
+    stage.frames_until("the core saves the time", |stage| stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS)["display_duration"] == serde_json::json!(7));
+    let saved = stage.app.config().read(keys::OVERLAY_DESKTOP_SETTINGS);
+    assert_eq!(saved["position"], "bottom", "the other parts are as they were: {saved}");
+    // What the realtime controller draws follows the saved look.
+    let look = astarot_ui::realtime::DesktopCaptionLook::from_config(stage.app.config());
+    assert_eq!((look.top, look.font_size, look.display), (false, 30, std::time::Duration::from_secs(7)));
+    assert!((look.opacity - 0.55).abs() < 1e-6);
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -1707,6 +1758,8 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     stage.key(Key::Enter);
     stage.frames_until("the core saves the words", |stage| stage.app.config().transcription().mic_word_filter == ["spam", "ham"]);
     stage.frames_until("the field empties", |stage| stage.node(Role::TextInput, filter).value().unwrap_or_default().is_empty());
+    // The buttons take a press again once the core has answered the change before.
+    stage.frames_until("the word's button can be pressed", |stage| !stage.node(Role::Button, "Remove spam").is_disabled());
     stage.click(Role::Button, "Remove spam");
     stage.frames_until("the core removes the word", |stage| stage.app.config().transcription().mic_word_filter == ["ham"]);
 

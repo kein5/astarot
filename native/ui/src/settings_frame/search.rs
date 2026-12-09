@@ -97,6 +97,10 @@ pub mod sections {
     pub const VR_COMMON: &str = "vr_common";
     /// Where each caption overlay of the headset stands and how it looks.
     pub const VR_LOOK: &str = "vr_look";
+    /// The desktop captions' switch, where this PC can show them.
+    pub const VR_DESKTOP: &str = "vr_desktop";
+    /// Where the desktop captions stand and how they look.
+    pub const VR_DESKTOP_LOOK: &str = "vr_desktop_look";
     /// The version that runs, whether a newer one is out, and fetching it.
     pub const UPDATER: &str = "updater";
     /// The buttons that check for an update and fetch one, for the copies that look for updates.
@@ -715,6 +719,53 @@ pub const SETTINGS: &[SettingEntry] = &[
         )
     },
     SettingEntry {
+        advanced: true,
+        ..entry(
+            "vr.desktop_overlay",
+            PageId::Vr,
+            sections::VR_DESKTOP,
+            config_page::vr::desktop_overlay::LABEL,
+            Some(text::desktop_captions::SWITCH_DESC),
+            &[config_page::vr::SECTION_LABEL_DESKTOP_OVERLAY],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vr.desktop_overlay_position",
+            PageId::Vr,
+            sections::VR_DESKTOP_LOOK,
+            config_page::vr::desktop_overlay_position::LABEL,
+            Some(text::desktop_captions::POSITION_DESC),
+            &[config_page::vr::desktop_overlay_position::BOTTOM, config_page::vr::desktop_overlay_position::TOP],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry("vr.desktop_overlay_font_size", PageId::Vr, sections::VR_DESKTOP_LOOK, config_page::vr::desktop_overlay_font_size::LABEL, None, &[])
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vr.desktop_overlay_display_duration",
+            PageId::Vr,
+            sections::VR_DESKTOP_LOOK,
+            config_page::vr::desktop_overlay_display_duration::LABEL,
+            Some(text::desktop_captions::DISPLAY_DESC),
+            &[],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vr.desktop_overlay_opacity",
+            PageId::Vr,
+            sections::VR_DESKTOP_LOOK,
+            config_page::vr::desktop_overlay_opacity::LABEL,
+            Some(config_page::vr::desktop_overlay_opacity::DESC),
+            &[],
+        )
+    },    SettingEntry {
         advanced: true,
         ..entry("vr.restore_default_settings", PageId::Vr, sections::VR_LOOK, config_page::vr::RESTORE_DEFAULT_SETTINGS, None, &[])
     },
@@ -1625,7 +1676,8 @@ mod tests {
         let _language = astarot_i18n::testing::use_language("en");
         let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
         // What is left is found on the pages that are drawn: the mute sync, the speech of the
-        // microphone and the monitor of the TTS page, the Device page's microphone, the voice
+        // microphone and the monitor of the TTS page, the Device page's microphone, the desktop
+        // captions (which show what the microphone heard), the voice
         // changer's block length and chat reading (which translates as the microphone does)
         // speak of the microphone too.
         let without_voice: Vec<&str> = search("microphone", "en", drawn).iter().map(|entry| entry.id).collect();
@@ -1633,6 +1685,7 @@ mod tests {
             without_voice,
             [
                 "vrchat.vrc_mic_mute_sync",
+                "vr.desktop_overlay",
                 "tts.monitor",
                 "tts.mic_mode",
                 "tts.conversion",

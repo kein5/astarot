@@ -10,6 +10,7 @@ pub mod appearance_page;
 pub mod bench;
 pub mod caption_look;
 pub mod captions_page;
+pub mod desktop_captions;
 pub mod core_link;
 pub mod device_page;
 pub mod dialogs;

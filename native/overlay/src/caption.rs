@@ -318,6 +318,11 @@ impl CaptionRenderer {
         self
     }
 
+    /// Uses `style` for the captions drawn from now on.
+    pub fn set_style(&mut self, style: CaptionStyle) {
+        self.style = style;
+    }
+
     /// Returns `true` if a font is currently loaded and ready to rasterize glyphs.
     pub fn has_loaded_font(&self) -> bool {
         self.explicit_font.is_some()

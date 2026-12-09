@@ -4400,6 +4400,12 @@ cpui:
             engine_voice: "{{speaker}} ({{style}})"
             # A voice name the core would refuse is not sent.
             voice_invalid: "A voice name is up to 128 characters, without line breaks, tabs or other control characters. Remove them and try again."
+        # The desktop captions' rows on the "Captions and VR" page. The CPUI caption window shows
+        # the latest words of the microphone; it does not move with Ctrl or show the message log.
+        desktop_captions:
+            switch_desc: "Shows what the microphone heard, with its translation, as a caption above other windows. It also shows over VRChat played without a headset. Clicks go through the caption to the window under it."
+            position_desc: "The edge of the main screen where the caption appears."
+            display_desc: "A caption goes away this long after it last changed."
         display:
             title: "Display"
             font_description: "Font for the text on the screen"

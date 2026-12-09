@@ -4387,6 +4387,12 @@ cpui:
             engine_voice: "{{speaker}}（{{style}}）"
             # A voice name the core would refuse is not sent.
             voice_invalid: "声の名前は128文字までで、改行やタブなどの制御文字は使えません。それを取り除いて入れ直します。"
+        # The desktop captions' rows on the "Captions and VR" page. The CPUI caption window shows
+        # the latest words of the microphone; it does not move with Ctrl or show the message log.
+        desktop_captions:
+            switch_desc: "マイクで聞き取った言葉と翻訳を、ほかのウィンドウの上に字幕で出します。ヘッドセットなしで遊ぶVRChatの上にも出ます。字幕をクリックすると、下のウィンドウに届きます。"
+            position_desc: "メインの画面のどちらの端に字幕を出すかを選びます。"
+            display_desc: "字幕は、最後に変わってからこの時間がたつと消えます。"
         display:
             title: "表示"
             font_description: "画面の文字に使うフォント"

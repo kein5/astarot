@@ -229,6 +229,21 @@ impl OverlayBackend for WindowsOverlayBackend {
         WINDOWS_OVERLAY_CAPABILITIES
     }
 
+    /// The primary monitor's work area: the screen without the taskbar.
+    fn work_area(&self) -> Option<crate::OverlayRect> {
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETWORKAREA, SystemParametersInfoW};
+        let mut area = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        // SAFETY: SPI_GETWORKAREA writes one RECT to the pointer given.
+        let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut area).cast(), 0) };
+        (ok != 0 && area.right > area.left && area.bottom > area.top).then(|| crate::OverlayRect {
+            x: area.left,
+            y: area.top,
+            width: (area.right - area.left) as u32,
+            height: (area.bottom - area.top) as u32,
+        })
+    }
+
     fn open(&mut self, spec: &OverlayWindowSpec) -> Result<(), OverlayError> {
         validate_spec_against_capabilities(spec, WINDOWS_OVERLAY_CAPABILITIES)?;
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
@@ -495,6 +510,7 @@ unsafe fn apply_window_attributes(
     match next_mode {
         LayeredMode::PerPixelBitmap => {
             let text = spec.caption_text.as_deref().unwrap_or("");
+            renderer.set_style(spec.caption_style.clone().unwrap_or_default());
             let surface = renderer.render_caption(
                 text,
                 spec.bounds.width.max(1),
@@ -536,6 +552,7 @@ unsafe fn apply_window_attributes(
             if let Some(text) = spec.caption_text.as_deref() {
                 // Pass `opacity = 1.0` so `SetLayeredWindowAttributes(LWA_ALPHA)` applies
                 // `spec.opacity` once rather than double-attenuating cached RGB pixels.
+                renderer.set_style(spec.caption_style.clone().unwrap_or_default());
                 let surface = renderer.render_caption(
                     text,
                     spec.bounds.width.max(1),
@@ -570,6 +587,7 @@ unsafe fn apply_window_attributes(
         LayeredMode::None => {
             let had_surface = cached_surface.is_some();
             if let Some(text) = spec.caption_text.as_deref() {
+                renderer.set_style(spec.caption_style.clone().unwrap_or_default());
                 let surface = renderer.render_caption(
                     text,
                     spec.bounds.width.max(1),
