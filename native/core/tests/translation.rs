@@ -249,6 +249,53 @@ fn a_saved_ollama_url_is_checked_at_start_up_and_a_public_one_is_dropped() {
     ui.stop();
 }
 
+/// The URLs the HTTP client cannot read as written (PR #2015): brackets around a host that is not
+/// IPv6, and text after `]` without `:`. They are refused when saved, before the server is asked,
+/// so the saved URL and the live connection stay. The forms name the stand-in's own address and
+/// port, so that the refusal is the rule's, not an absent server's. A saved one is dropped at
+/// start-up like any URL that fails the check, and the UI is told.
+#[test]
+fn a_url_the_client_cannot_read_is_refused_when_saved_and_the_connection_stays() {
+    let fake = FakeProviders::start();
+    fake.models("/ollama", &["gemma3"]);
+    let (ui, _) = start(&fake, json!({}));
+    let url = fake.url_of("/ollama");
+    let mark = ui.send("/set/data/ollama_url", Some(json!(url)));
+    assert_eq!(ui.wait_endpoint(mark, "/set/data/ollama_url")["result"], json!(url));
+    assert_eq!(ui.wait_endpoint(mark, "/run/selected_ollama_model")["result"], "gemma3");
+    let port = url.trim_start_matches("http://127.0.0.1:").trim_end_matches("/ollama").to_string();
+
+    let unreadable = [
+        format!("http://[127.0.0.1]:{port}/ollama"),
+        format!("http://[::1]{port}/ollama"),
+        "http://[::1]x/ollama".to_string(),
+        format!("https://[example.com]:{port}/ollama"),
+    ];
+    let compatible = ui.ok("/get/data/openai_compatible_url", None);
+    for bad in &unreadable {
+        assert_eq!(
+            refused(&ui, "/set/data/ollama_url", json!(bad)),
+            ("CONNECTION_OLLAMA_URL_INVALID".into(), json!(url)),
+            "{bad}"
+        );
+        assert_eq!(ui.ok("/get/data/connected_ollama", None), true, "{bad}");
+        assert_eq!(ui.ok("/get/data/selected_ollama_model", None), "gemma3", "{bad}");
+        let shape = refused(&ui, "/set/data/openai_compatible_auth_key_and_url", json!({ "url": bad, "auth_key": null }));
+        assert_eq!(shape, ("CONNECTION_OPENAI_COMPATIBLE_URL_INVALID".into(), compatible.clone()), "{bad}");
+    }
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.saved()["OLLAMA_URL"], json!(url));
+    ui.stop();
+
+    let (ui, _) = start(&fake, json!({ "OLLAMA_URL": unreadable[0] }));
+    assert_eq!(ui.ready()["/get/data/ollama_url"], "");
+    let notice = ui.wait_endpoint(0, "/set/data/ollama_url");
+    assert_eq!((notice["status"].clone(), error_code(&notice)), (json!(400), "CONNECTION_OLLAMA_URL_INVALID"));
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.saved()["OLLAMA_URL"], "");
+    ui.stop();
+}
+
 #[test]
 fn a_google_cloud_key_is_saved_only_when_google_accepts_it() {
     let fake = FakeProviders::start();
