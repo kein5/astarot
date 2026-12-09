@@ -4240,6 +4240,16 @@ cpui:
         heading: "Settings"
         # A choice that is saved but is not among the ones offered.
         current_value: "{{value}} (current setting)"
+        # The Updater page (native/ui/src/updater_page.rs). It downloads an update and checks its
+        # signature; installing it is not part of this screen yet.
+        updater:
+            policy_fetch: "New versions come from GitHub Releases. This screen downloads one and checks its signature. Installing it from here is not available yet."
+            fetch: "Download {{version}} and check its signature"
+            stop: "Stop the download"
+            stopped: "The download was stopped. Nothing was kept."
+            verified: "Version {{version}} was downloaded and its signature was verified. Installing it from this screen is not available yet."
+            # A notice, when the check at start finds a newer version.
+            update_ready: "Version {{version}} is available. See Settings > Updater."
         # The status line under the settings.
         status:
             loaded_motion_reduced: "Settings loaded | Font: {{font}} | Reduce motion: on"
@@ -4267,8 +4277,6 @@ cpui:
             auto_clear_off: "Auto clear message box turned off"
             resend_button_on: "Showing the resend button turned on"
             resend_button_off: "Showing the resend button turned off"
-            update_check_on: "Checking for updates at startup turned on"
-            update_check_off: "Checking for updates at startup turned off"
         # The group that starts and stops speech recognition and switches its outputs.
         voice_route:
             title: "Realtime voice"
@@ -4314,7 +4322,6 @@ cpui:
             scaling_reset: "Back to 100%"
             foreground: "Always on top"
             resend_button_description: "Point at a message you sent to see its resend button"
-            update_check_description: "Asks for a new version each time ASTAROT starts"
         # The choices of the UI font, and where the font in use comes from.
         fonts:
             default: "Default (system Japanese fonts)"

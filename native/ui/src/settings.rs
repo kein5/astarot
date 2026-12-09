@@ -19,7 +19,7 @@ use astarot_i18n::keys::cpui::settings as text;
 use astarot_i18n::keys::virtual_mic::entry as virtual_mic_text;
 use astarot_i18n::keys::model_downloads as model_text;
 use astarot_i18n::keys::vc_runtime as runtime_text;
-use astarot_i18n::keys::{app_update, common_error, config_page, main_page, studio, voice_ui};
+use astarot_i18n::keys::{common_error, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{
     AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayVoice, WindowRect,
@@ -45,7 +45,9 @@ use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
 use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::quick_settings::QuickSettings;
+use crate::about_page::AboutPage;
 use crate::captions_page::CaptionsPage;
+use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
 use crate::runtime_setup::RuntimeSetup;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
@@ -258,6 +260,10 @@ pub struct SettingsApp {
     vrchat: VrchatPage,
     /// The "Captions and VR" page of the settings.
     captions: CaptionsPage,
+    /// The Updater page of the settings, and what the check at start found.
+    updater: UpdaterPage,
+    /// The "About ASTAROT" page of the settings.
+    about: AboutPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -494,6 +500,8 @@ impl SettingsApp {
             quick: QuickSettings::new(),
             vrchat: VrchatPage::new(),
             captions: CaptionsPage::new(),
+            updater: UpdaterPage::new(),
+            about: AboutPage::new(),
             page_to_open: None,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
@@ -1348,7 +1356,6 @@ impl App for SettingsApp {
         let mut foreground_changed = false;
         let mut auto_clear_changed = false;
         let mut show_resend_changed = false;
-        let mut check_updates_changed = false;
         let mut clicked_row: Option<usize> = None;
         let mut list_response: Option<Response> = None;
 
@@ -1415,6 +1422,15 @@ impl App for SettingsApp {
         if self.captions.steamvr_supported() != Some(true) {
             absent_sections.push(sections::VR_STEAMVR);
         }
+        // A check or a fetch of an update that runs is looked at on any page, and so is what
+        // the core's check at start found: the Updater page shows it when it is opened.
+        if let Some(wait) = self.updater.poll(self.core_link.as_deref(), &self.config) {
+            ui.request_repaint_after(wait);
+        }
+        // The update channel and the check at start exist only for copies that look for updates.
+        if !matches!(self.platform.updater.mode(), astarot_platform::UpdateMode::Install | astarot_platform::UpdateMode::Manual) {
+            absent_sections.push(sections::UPDATER_SETTINGS);
+        }
         let frame_cx = FrameContext {
             theme: &theme,
             config: &frame_config,
@@ -1463,7 +1479,6 @@ impl App for SettingsApp {
                             &mut foreground_changed,
                             &mut auto_clear_changed,
                             &mut show_resend_changed,
-                            &mut check_updates_changed,
                             &mut clicked_row,
                             &mut list_response,
                         );
@@ -1528,8 +1543,7 @@ impl App for SettingsApp {
                                 &mut foreground_changed,
                                 &mut auto_clear_changed,
                                 &mut show_resend_changed,
-                                &mut check_updates_changed,
-                                &mut clicked_row,
+                                    &mut clicked_row,
                                 &mut list_response,
                             );
                             });
@@ -1676,24 +1690,6 @@ impl App for SettingsApp {
                 }
                 Err(_) => {
                     self.record_write_err(keys::SHOW_RESEND_BUTTON.name(), text::status::REFUSED_UPDATE)
-                }
-            }
-        }
-        if check_updates_changed {
-            match self
-                .config
-                .write(keys::CHECK_SOFTWARE_UPDATES, self.check_software_updates)
-            {
-                Ok(stored) => {
-                    self.check_software_updates = stored;
-                    self.record_write_ok(if stored {
-                        tr!(text::status::UPDATE_CHECK_ON).to_string()
-                    } else {
-                        tr!(text::status::UPDATE_CHECK_OFF).to_string()
-                    });
-                }
-                Err(_) => {
-                    self.record_write_err(keys::CHECK_SOFTWARE_UPDATES.name(), text::status::REFUSED_UPDATE)
                 }
             }
         }
@@ -2400,7 +2396,6 @@ impl SettingsApp {
         foreground_changed: &mut bool,
         auto_clear_changed: &mut bool,
         show_resend_changed: &mut bool,
-        check_updates_changed: &mut bool,
         clicked_row: &mut Option<usize>,
         list_response: &mut Option<Response>,
     ) {
@@ -2822,14 +2817,6 @@ impl SettingsApp {
                 &mut self.auto_clear_message_box,
                 auto_clear_changed,
             );
-            switch_row(
-                ui,
-                "display.update_check",
-                app_update::CHECK_AT_START,
-                Some(text::display::UPDATE_CHECK_DESCRIPTION),
-                &mut self.check_software_updates,
-                check_updates_changed,
-            );
         });
         });
         } else if self.ui_scaling_held {
@@ -2852,6 +2839,18 @@ impl SettingsApp {
             // Another page is shown: what was typed into a message format is saved, as when
             // the keyboard leaves its editor.
             self.vrchat.left(&self.config, self.core_link.as_deref());
+        }
+
+        // The version that runs, whether a newer one is out, and fetching it.
+        if page.id() == PageId::Updater {
+            let link = self.core_link.clone();
+            self.updater.show(ui, theme, page, &self.config, link.as_deref(), &self.platform.updater, self.platform.urls.as_ref());
+        }
+
+        // What the app is, where it comes from, and the notices it owes.
+        if page.id() == PageId::AboutVrct {
+            let version = self.platform.updater.current_version().to_owned();
+            self.about.show(ui, theme, page, &version, self.platform.urls.as_ref());
         }
 
         // The captions of the headset, starting with SteamVR, and the VR UI.

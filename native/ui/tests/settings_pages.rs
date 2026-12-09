@@ -14,7 +14,10 @@ use astarot_i18n::keys::config_page::others as vrchat_text;
 use astarot_platform::Platform;
 use astarot_ui::SettingsApp;
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SETTINGS, SettingsFrame};
+use astarot_platform::{RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode, UpdateService};
+use astarot_ui::about_page::AboutPage;
 use astarot_ui::captions_page::{CaptionsPage, SteamVr};
+use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
 use astarot_ui::vrchat_page::{OscReception, VrchatPage};
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
 use cpui::{App, Context, Key, Offscreen, Rect, Ui};
@@ -41,6 +44,11 @@ struct Host {
     theme: SegalTheme,
     vrchat: VrchatPage,
     captions: CaptionsPage,
+    updater_page: UpdaterPage,
+    about: AboutPage,
+    /// The app's updater: a stand-in that answers as it was told to.
+    updater: Arc<dyn UpdateService>,
+    urls: RecordingUrlOpener,
     /// The pages a row asked to open, in order.
     opened: Vec<PageId>,
 }
@@ -51,15 +59,61 @@ impl App for Host {
         let (width, _) = ui.window_size();
         let config = Arc::clone(&self.config);
         let cx = FrameContext { theme: &theme, config: &config, core: None, width, in_scroll: false, absent_sections: &[], kept_pages: &[] };
+        // As the settings window does on any page: what a check or a fetch found is taken.
+        self.updater_page.poll(None, &config);
         let mut frame = std::mem::take(&mut self.frame);
         ui.column().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
             frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
                 PageId::Vrchat => self.opened.extend(self.vrchat.show(ui, &theme, page, &config, None)),
                 PageId::Vr => self.captions.show(ui, &theme, page, &config, None, Instant::now()),
+                PageId::Updater => self.updater_page.show(ui, &theme, page, &config, None, &self.updater, &self.urls),
+                PageId::AboutVrct => self.about.show(ui, &theme, page, self.updater.current_version(), &self.urls),
                 _ => page.pending(ui),
             });
         });
         self.frame = frame;
+    }
+}
+
+/// An updater that answers as it is told to, at once and without a network.
+struct FakeUpdater {
+    mode: UpdateMode,
+    kind: &'static str,
+    check: UpdateCheckResult,
+    fetch: UpdateFetchResult,
+}
+
+impl FakeUpdater {
+    /// A copy that fetches its updates, with version 9.9.9 out.
+    fn installer() -> Self {
+        Self {
+            mode: UpdateMode::Install,
+            kind: "windows_installer",
+            check: UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: Some("https://github.com/kein5/astarot/releases/tag/v9.9.9".into()) },
+            fetch: UpdateFetchResult::Verified { version: "9.9.9".into(), path: "ASTAROT_setup.exe".into() },
+        }
+    }
+}
+
+impl UpdateService for FakeUpdater {
+    fn current_version(&self) -> &str {
+        "0.8.0"
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, _: UpdateChannel) -> UpdateCheckResult {
+        self.check.clone()
+    }
+    fn mode(&self) -> UpdateMode {
+        self.mode.clone()
+    }
+    fn install_kind(&self) -> &str {
+        self.kind
+    }
+    fn fetch_update(&self, _: UpdateChannel, progress: &(dyn Fn(UpdateFetchProgress) + Sync), _: &std::sync::atomic::AtomicBool) -> UpdateFetchResult {
+        progress(UpdateFetchProgress { received: 50, total: Some(100) });
+        self.fetch.clone()
     }
 }
 
@@ -81,7 +135,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -485,4 +539,151 @@ fn the_look_of_the_headsets_captions_is_behind_more_settings() {
     stage.app.config.write(keys::OVERLAY_SMALL_LOG, true).expect("saved");
     stage.frames(3);
     assert!(!stage.says("Turn on the single-line or multi-line caption overlay above"));
+}
+
+// ------------------------------------------------------------------------- the Updater page
+
+impl Stage {
+    /// Draws until the check or the fetch that runs has ended: it runs on a thread of its own.
+    fn until_idle(&mut self) {
+        for _ in 0..500 {
+            self.frames(1);
+            if !self.app.updater_page.is_busy() {
+                self.frames(2);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the updater did not end");
+    }
+}
+
+#[test]
+fn a_check_offers_the_newer_version_and_a_fetch_says_that_its_signature_holds() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Updater);
+    // The version that runs, and what an update does for this copy. Nothing was asked yet.
+    assert!(stage.says("ASTAROT 0.8.0"));
+    assert!(stage.says("This screen downloads one and checks its signature. Installing it from here is not available yet."));
+    assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Idle);
+    assert!(stage.find(Role::Button, "ASTAROT releases").is_some(), "every release, while no version was found");
+
+    stage.click(Role::Button, "Check for updates");
+    stage.until_idle();
+    assert!(stage.says("Version 9.9.9 is available."));
+    // The notes of the version found open in the browser.
+    stage.click(Role::Button, "Release notes for 9.9.9");
+    assert_eq!(stage.app.urls.opened(), ["https://github.com/kein5/astarot/releases/tag/v9.9.9"]);
+
+    // The fetch starts with its own button, and ends on what it found.
+    stage.click(Role::Button, "Download 9.9.9 and check its signature");
+    stage.until_idle();
+    assert!(stage.says("Version 9.9.9 was downloaded and its signature was verified. Installing it from this screen is not available yet."));
+    assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Verified);
+    assert!(stage.find(Role::Button, "Download 9.9.9 and check its signature").is_none(), "nothing more to fetch");
+
+    // A fetch reads what is out again. When a newer version came out since the check, the
+    // version it verified is the one that is told, with its own notes.
+    let mut stage = Stage::on(PageId::Updater);
+    stage.app.updater = Arc::new(FakeUpdater { fetch: UpdateFetchResult::Verified { version: "9.9.10".into(), path: "ASTAROT_setup.exe".into() }, ..FakeUpdater::installer() });
+    stage.click(Role::Button, "Check for updates");
+    stage.until_idle();
+    stage.click(Role::Button, "Download 9.9.9 and check its signature");
+    stage.until_idle();
+    assert!(stage.says("Version 9.9.10 was downloaded and its signature was verified."));
+    assert!(!stage.says("Version 9.9.9 was downloaded"));
+    assert!(stage.find(Role::Button, "Release notes for 9.9.10").is_some());
+}
+
+#[test]
+fn a_fetch_that_fails_or_is_stopped_says_so_and_offers_the_version_again() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Updater);
+    let with_fetch = |fetch: UpdateFetchResult| -> Arc<dyn UpdateService> { Arc::new(FakeUpdater { fetch, ..FakeUpdater::installer() }) };
+
+    stage.app.updater = with_fetch(UpdateFetchResult::Failed { reason: "update_signature_invalid".into() });
+    stage.click(Role::Button, "Check for updates");
+    stage.until_idle();
+    stage.click(Role::Button, "Download 9.9.9 and check its signature");
+    stage.until_idle();
+    assert!(stage.says("The downloaded update's signature could not be verified"));
+    assert!(stage.find(Role::Button, "Download 9.9.9 and check its signature").is_some(), "it can be tried again");
+
+    stage.app.updater = with_fetch(UpdateFetchResult::Cancelled);
+    stage.click(Role::Button, "Download 9.9.9 and check its signature");
+    stage.until_idle();
+    assert!(stage.says("The download was stopped. Nothing was kept."));
+    assert!(!stage.says("could not be verified"), "the failure before is no longer said");
+
+    // Nothing newer, and a check that fails: each in its own words.
+    stage.app.updater = Arc::new(FakeUpdater { check: UpdateCheckResult::UpToDate, ..FakeUpdater::installer() });
+    stage.click(Role::Button, "Check for updates");
+    stage.until_idle();
+    assert!(stage.says("You have the latest version."));
+    // That nothing is newer is the stable channel's: another channel chosen has not been asked.
+    stage.app.config.write(keys::SELECTED_RELEASE_CHANNEL, "beta".to_owned()).expect("saved");
+    stage.until_idle();
+    assert!(!stage.says("You have the latest version."));
+    assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Idle);
+    stage.app.config.write(keys::SELECTED_RELEASE_CHANNEL, "stable".to_owned()).expect("saved");
+    stage.app.updater = Arc::new(FakeUpdater { check: UpdateCheckResult::Unavailable { reason: "update_check_network".into() }, ..FakeUpdater::installer() });
+    stage.click(Role::Button, "Check for updates");
+    stage.until_idle();
+    assert!(stage.says("Could not check for updates. Check your network connection and try again later."));
+}
+
+#[test]
+fn a_copy_that_does_not_fetch_its_updates_is_told_what_updates_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Updater);
+    // The ZIP: it looks for updates, and the user gets the new version.
+    stage.app.updater = Arc::new(FakeUpdater { mode: UpdateMode::Manual, kind: "windows_portable", ..FakeUpdater::installer() });
+    stage.frames(3);
+    assert!(stage.says("The ZIP version cannot update itself."));
+    stage.click(Role::Button, "Check for updates");
+    stage.until_idle();
+    assert!(stage.says("Version 9.9.9 is available."));
+    assert!(stage.find(Role::Button, "Download 9.9.9 and check its signature").is_none(), "nothing is fetched for it");
+    assert!(stage.says("Update channel") && stage.says("Check for updates at start"));
+
+    // A package manager's copy never looks: no check, and no settings of the check.
+    let mut stage = Stage::on(PageId::Updater);
+    stage.app.updater = Arc::new(FakeUpdater { mode: UpdateMode::PackageManager("deb".into()), kind: "package_manager", ..FakeUpdater::installer() });
+    stage.frames(3);
+    assert!(stage.says("installed by a package manager"));
+    assert!(stage.find(Role::Button, "Check for updates").is_none());
+    assert!(!stage.says("Update channel"));
+}
+
+// ------------------------------------------------------------------------- the About page
+
+#[test]
+fn the_about_page_says_what_the_app_is_and_opens_its_links() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::AboutVrct);
+    assert!(stage.says("Speech, Translation, Accessibility, Revoicing & OCR Toolkit"));
+    assert!(stage.says("Version 0.8.0"));
+    assert!(stage.says("an independent fork of VRCT"));
+    assert!(stage.says("Original VRCT") && stage.says("VOICEVOX"));
+    // In English the disclaimer is its own original: no fold repeats it.
+    assert!(stage.says("not endorsed by VRChat"));
+    assert!(stage.find(Role::Button, "English original").is_none());
+
+    stage.click(Role::Button, "Licenses and notices");
+    stage.click(Role::Button, "Original VRCT repository on GitHub");
+    assert_eq!(stage.app.urls.opened(), ["https://github.com/kein5/astarot/blob/main/NOTICE.md", "https://github.com/misyaguziya/VRCT"]);
+}
+
+#[test]
+fn in_another_language_the_disclaimer_keeps_its_english_original_under_a_fold() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::on(PageId::AboutVrct);
+    assert!(!stage.says("not endorsed by VRChat"), "folded until asked for");
+    let original = astarot_i18n::keys::config_page::about_vrct::VRCHAT_DISCLAIMER_ORIGINAL.to_string();
+    stage.click(Role::Button, &original);
+    assert!(stage.says("not endorsed by VRChat"));
+    // The original VRCT's documentation is the Japanese one here.
+    let documents = astarot_i18n::keys::config_page::about_vrct::image_links::PROJECT_LINK_DOCUMENTS.to_string();
+    stage.click(Role::Button, &documents);
+    assert_eq!(stage.app.urls.opened(), ["https://misyaguziya.github.io/VRCT-Docs/ja"]);
 }

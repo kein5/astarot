@@ -1066,7 +1066,7 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         assert_eq!(has("既定モデルのダウンロード"), page == PageId::AdvancedSettings, "{}: {texts:?}", page.id());
         // The VRChat page has its switches whether or not a core runs.
         assert_eq!(has("VRChatにメッセージを送信する"), page == PageId::Vrchat, "{}: {texts:?}", page.id());
-        let drawn = matches!(page, PageId::Translation | PageId::Vrchat | PageId::Vr | PageId::Appearance | PageId::AdvancedSettings);
+        let drawn = matches!(page, PageId::Translation | PageId::Vrchat | PageId::Vr | PageId::Appearance | PageId::Updater | PageId::AdvancedSettings | PageId::AboutVrct);
         assert_eq!(has(pending), !drawn, "{}", page.id());
         // The status line under the settings stays on every page.
         assert!(texts.iter().any(|text| text.starts_with("設定を読み込みました")), "{}: {texts:?}", page.id());
@@ -1377,7 +1377,7 @@ fn a_search_result_puts_the_keyboard_on_the_settings_own_control() {
             assert!(bounds.y0 >= 0.0 && bounds.y1 <= 420.5, "{language}: {} is in view: {bounds:?}", entry.id);
             landed += 1;
         }
-        assert_eq!(landed, 9, "{language}: every setting of the two pages");
+        assert_eq!(landed, 8, "{language}: every setting of the two pages");
     }
 }
 #[test]

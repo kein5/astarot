@@ -1,0 +1,640 @@
+//! The Updater page of the settings: the version that runs, whether a newer one is out, and
+//! fetching it.
+//!
+//! The rules are the shipping app's (`Updater.tsx`, `appUpdate.ts`, `AppUpdateController.tsx`),
+//! as far as this app goes: it fetches an update and verifies its signature, and does not yet
+//! install it.
+//!
+//! - The page says the version that runs, and what an update can do for this copy of the app:
+//!   one the user installed with the installer fetches updates here; a ZIP, a tar.gz or a
+//!   read-only AppImage is updated by hand; a package manager's copy and a development build
+//!   never look.
+//! - "Check for updates" asks on the update channel chosen. The start-up check, which the core
+//!   runs while "Check for updates at start" is on, reaches the page as the core's own line
+//!   (`/run/software_update_info`). A check the user did not press says nothing when it fails.
+//! - A newer version is offered with the way to its release notes. On a copy that fetches
+//!   updates, a button fetches its file and verifies the signature; the fetch shows how far it
+//!   has come and can be stopped. Nothing is run or replaced: the page says that the file was
+//!   verified, and that installing it from here is not ready.
+//! - The update channel and the start-up check are settings, shown only for copies that look
+//!   for updates.
+//!
+//! Opening the page asks nothing of the network: a check starts with its button, and a fetch
+//! with its own.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use astarot_core::config::{Config, keys};
+use astarot_i18n::keys::config_page::side_menu_labels;
+use astarot_i18n::keys::config_page::updater as page_text;
+use astarot_i18n::keys::cpui::settings::updater as text;
+use astarot_i18n::keys::{app_update, fork_distribution};
+use astarot_i18n::{Key, tr};
+use astarot_platform::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode, UpdateService, UrlOpener};
+use cpui::Ui;
+use segal_cpui::{ReadoutTone, SegalTheme, progress, setting_group, status_readout};
+use serde_json::{Value, json};
+
+use crate::core_link::{CoreLink, endpoint};
+use crate::setting_rows::{ChoiceRow, SwitchRow, Writes, choice_row, switch_row};
+use crate::settings_frame::{PageUi, sections};
+
+/// The line by which the core says what its start-up check found.
+pub const UPDATE_INFO_LINE: &str = "/run/software_update_info";
+/// Where every release is.
+pub const RELEASES_URL: &str = "https://github.com/kein5/astarot/releases";
+/// Where the notes of a version are: its release page.
+const RELEASE_PAGE: &str = "https://github.com/kein5/astarot/releases/tag/v";
+/// How often the page looks at a check or a fetch that runs.
+const BUSY_POLL: Duration = Duration::from_millis(100);
+/// The size not known: what the fetch's counter holds until the server has said.
+const UNKNOWN: u64 = u64::MAX;
+
+/// A newer version that is out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offered {
+    pub version: String,
+    /// Its release notes.
+    pub notes_url: String,
+}
+
+impl Offered {
+    fn of(version: &str, notes_url: Option<String>) -> Self {
+        Self { version: version.to_owned(), notes_url: notes_url.unwrap_or_else(|| format!("{RELEASE_PAGE}{version}")) }
+    }
+}
+
+/// Where the page is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateStatus {
+    /// Nothing was asked yet, or a check the user did not press found out nothing.
+    Idle,
+    Checking,
+    UpToDate,
+    /// A newer version is out.
+    Available,
+    /// Its file is being fetched.
+    Fetching,
+    /// Its file was fetched and its signature holds.
+    Verified,
+}
+
+/// The words of a failure, by the fixed name the updater gave: the shipping app's texts for
+/// what the user can do about it.
+pub fn failure_key(reason: &str) -> Key {
+    match reason {
+        "update_check_manifest" | "update_check_no_platform" => app_update::errors::UPDATE_METADATA_MISSING,
+        "update_download_failed" => app_update::errors::UPDATE_DOWNLOAD_FAILED,
+        "update_signature_invalid" => app_update::errors::UPDATE_SIGNATURE_INVALID,
+        "update_unsupported" | "package_manager" | "development_build" | "unsupported_install" | "unreadable_version" | "no_updater" => {
+            app_update::errors::UPDATE_UNSUPPORTED
+        }
+        // The network, a forward to another host, and anything this screen has no name for.
+        _ => app_update::errors::UPDATE_CHECK_FAILED,
+    }
+}
+
+/// The percent of a fetch, when the size is known: never more than 100.
+pub fn percent(progress: UpdateFetchProgress) -> Option<u64> {
+    let total = progress.total.filter(|total| *total > 0)?;
+    Some((progress.received.saturating_mul(100) / total).min(100))
+}
+
+/// What a copy of the app is told about its updates, by how it was installed.
+pub fn policy_key(mode: &UpdateMode, kind: &str) -> Key {
+    match (mode, kind) {
+        (UpdateMode::Install, _) => text::POLICY_FETCH,
+        (UpdateMode::PackageManager(_), _) => app_update::policy::PACKAGE_MANAGER,
+        (UpdateMode::Manual, "windows_portable") => app_update::policy::WINDOWS_PORTABLE,
+        (UpdateMode::Manual, "linux_archive") => app_update::policy::LINUX_ARCHIVE,
+        (UpdateMode::Manual, "appimage_read_only") => app_update::policy::APPIMAGE_READ_ONLY,
+        _ => app_update::policy::DISABLED,
+    }
+}
+
+/// A check or a fetch that runs on a thread of its own.
+enum Job {
+    Check { result: Receiver<UpdateCheckResult>, asked_by_user: bool, channel: UpdateChannel },
+    Fetch { result: Receiver<UpdateFetchResult>, received: Arc<AtomicU64>, total: Arc<AtomicU64>, cancel: Arc<AtomicBool>, channel: UpdateChannel },
+}
+
+/// The page over the app's updater.
+pub struct UpdaterPage {
+    writes: Writes,
+    status: UpdateStatus,
+    offered: Option<Offered>,
+    /// The version whose file was verified.
+    verified: Option<String>,
+    /// Why the last check or fetch the user asked for failed, by its fixed name.
+    failure: Option<String>,
+    /// Whether the last fetch was stopped by the user.
+    stopped: bool,
+    job: Option<Job>,
+    /// The number of the core's last line about its own check that was taken.
+    info_seq: u64,
+    /// The channel what the page found belongs to (an offer, or that nothing is newer): another
+    /// channel's is not shown.
+    offered_on: Option<UpdateChannel>,
+    link_failed: Arc<Mutex<Option<String>>>,
+}
+
+impl Default for UpdaterPage {
+    fn default() -> Self {
+        Self {
+            writes: Writes::new(),
+            status: UpdateStatus::Idle,
+            offered: None,
+            verified: None,
+            failure: None,
+            stopped: false,
+            job: None,
+            info_seq: 0,
+            offered_on: None,
+            link_failed: Arc::new(Mutex::new(None)),
+        }
+    }
+}
+
+/// The update channel the settings name.
+pub fn channel_of(config: &Config) -> UpdateChannel {
+    if config.read(keys::SELECTED_RELEASE_CHANNEL) == "beta" { UpdateChannel::Beta } else { UpdateChannel::Stable }
+}
+
+impl UpdaterPage {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn status(&self) -> &UpdateStatus {
+        &self.status
+    }
+
+    pub fn offered(&self) -> Option<&Offered> {
+        self.offered.as_ref()
+    }
+
+    /// Whether a check or a fetch runs: no other is started meanwhile.
+    pub fn is_busy(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// Starts a check on `channel`, on a thread of its own. Not while another check or a fetch
+    /// runs. `asked_by_user` is false for a check that follows a change of the channel: its
+    /// failure is not said.
+    pub fn check(&mut self, updater: &Arc<dyn UpdateService>, channel: UpdateChannel, asked_by_user: bool) -> bool {
+        if self.is_busy() || !matches!(updater.mode(), UpdateMode::Install | UpdateMode::Manual) {
+            return false;
+        }
+        let (send, result) = channel_pair();
+        let updater = Arc::clone(updater);
+        std::thread::Builder::new()
+            .name("astarot-update-check".to_owned())
+            .spawn(move || {
+                let _ = send.send(updater.check_for_update(channel));
+            })
+            .ok();
+        self.job = Some(Job::Check { result, asked_by_user, channel });
+        self.status = UpdateStatus::Checking;
+        self.failure = None;
+        self.stopped = false;
+        true
+    }
+
+    /// Starts fetching the offered version on a thread of its own. Only from an offer, on a
+    /// copy that fetches updates, and not while a check or another fetch runs.
+    pub fn fetch(&mut self, updater: &Arc<dyn UpdateService>, channel: UpdateChannel) -> bool {
+        if self.is_busy() || self.status != UpdateStatus::Available || updater.mode() != UpdateMode::Install {
+            return false;
+        }
+        let (send, result) = channel_pair();
+        let (received, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(UNKNOWN)), Arc::new(AtomicBool::new(false)));
+        let updater = Arc::clone(updater);
+        let (told_received, told_total, asked_to_stop) = (Arc::clone(&received), Arc::clone(&total), Arc::clone(&cancel));
+        std::thread::Builder::new()
+            .name("astarot-update-fetch".to_owned())
+            .spawn(move || {
+                let progress = move |progress: UpdateFetchProgress| {
+                    told_received.store(progress.received, Ordering::SeqCst);
+                    told_total.store(progress.total.unwrap_or(UNKNOWN), Ordering::SeqCst);
+                };
+                let _ = send.send(updater.fetch_update(channel, &progress, &asked_to_stop));
+            })
+            .ok();
+        self.job = Some(Job::Fetch { result, received, total, cancel, channel });
+        self.status = UpdateStatus::Fetching;
+        self.failure = None;
+        self.stopped = false;
+        true
+    }
+
+    /// Asks the fetch that runs to stop. It ends once the fetch has noticed.
+    pub fn stop_fetch(&mut self) {
+        if let Some(Job::Fetch { cancel, .. }) = &self.job {
+            cancel.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// How far the fetch that runs has come.
+    pub fn fetch_progress(&self) -> Option<UpdateFetchProgress> {
+        match &self.job {
+            Some(Job::Fetch { received, total, .. }) => {
+                let total = total.load(Ordering::SeqCst);
+                Some(UpdateFetchProgress { received: received.load(Ordering::SeqCst), total: (total != UNKNOWN).then_some(total) })
+            }
+            _ => None,
+        }
+    }
+
+    /// Once a frame, on whichever page: takes what a check or a fetch found, and what the core's
+    /// own check said. Returns how long until the next look, while one runs.
+    pub fn poll(&mut self, link: Option<&CoreLink>, config: &Config) -> Option<Duration> {
+        if let Some(link) = link {
+            self.writes.poll(link);
+        }
+        let channel = channel_of(config);
+        // What the page's own check or fetch ended with, and the channel it was started on.
+        let ended = match self.job.take() {
+            Some(Job::Check { result, asked_by_user, channel: asked_on }) => match result.try_recv() {
+                Ok(found) => Some((self.take_check(found, asked_by_user, asked_on, channel), asked_on)),
+                Err(TryRecvError::Empty) => {
+                    self.job = Some(Job::Check { result, asked_by_user, channel: asked_on });
+                    None
+                }
+                Err(TryRecvError::Disconnected) => {
+                    Some((self.take_check(UpdateCheckResult::Unavailable { reason: "update_check_failed".to_owned() }, asked_by_user, asked_on, channel), asked_on))
+                }
+            },
+            Some(Job::Fetch { result, received, total, cancel, channel: asked_on }) => match result.try_recv() {
+                Ok(fetched) => Some((self.take_fetch(fetched, asked_on), asked_on)),
+                Err(TryRecvError::Empty) => {
+                    self.job = Some(Job::Fetch { result, received, total, cancel, channel: asked_on });
+                    None
+                }
+                Err(TryRecvError::Disconnected) => Some((self.take_fetch(UpdateFetchResult::Failed { reason: "update_download_failed".to_owned() }, asked_on), asked_on)),
+            },
+            None => None,
+        };
+        // The page's own check or fetch found out how things are on the channel chosen now: what
+        // the core's check said while it ran is older, and is not taken after it. One that found
+        // out nothing, or one of the channel before, leaves the core's line to be taken below.
+        if let Some((true, asked_on)) = ended
+            && asked_on == channel
+            && let Some(said) = link.and_then(|link| link.latest_push(UPDATE_INFO_LINE))
+        {
+            self.info_seq = said.seq;
+        }
+        // An offer of another channel than the one chosen now is no offer any more, and that
+        // nothing is newer there says nothing of the channel chosen now.
+        if self.offered_on.is_some_and(|on| on != channel) && !self.is_busy() {
+            self.forget_offer();
+        }
+        // After the page's own: a line that waited for it is taken in the look it ended in.
+        if let Some(link) = link {
+            self.take_core_check(link, config);
+        }
+        self.is_busy().then_some(BUSY_POLL)
+    }
+
+    fn forget_offer(&mut self) {
+        self.offered = None;
+        self.offered_on = None;
+        self.verified = None;
+        if matches!(self.status, UpdateStatus::Available | UpdateStatus::Verified | UpdateStatus::UpToDate) {
+            self.status = UpdateStatus::Idle;
+        }
+    }
+
+    /// What a check found. One that ended after another channel was chosen says nothing: its
+    /// answer belongs to the channel before. Whether it found out how things are.
+    fn take_check(&mut self, found: UpdateCheckResult, asked_by_user: bool, asked_on: UpdateChannel, now_on: UpdateChannel) -> bool {
+        if asked_on != now_on {
+            self.status = UpdateStatus::Idle;
+            return false;
+        }
+        match found {
+            UpdateCheckResult::Available { version, notes_url } => {
+                self.offered = Some(Offered::of(&version, notes_url));
+                self.offered_on = Some(asked_on);
+                self.verified = None;
+                self.status = UpdateStatus::Available;
+                true
+            }
+            UpdateCheckResult::UpToDate => {
+                self.offered = None;
+                self.offered_on = Some(asked_on);
+                self.status = UpdateStatus::UpToDate;
+                true
+            }
+            UpdateCheckResult::Unavailable { reason } => {
+                // An offer found before stays an offer; a check nobody pressed says nothing.
+                self.status = if self.offered.is_some() { UpdateStatus::Available } else { UpdateStatus::Idle };
+                if asked_by_user {
+                    self.failure = Some(reason);
+                }
+                false
+            }
+        }
+    }
+
+    /// What a fetch of `asked_on` ended with. Whether it found out how things are.
+    fn take_fetch(&mut self, fetched: UpdateFetchResult, asked_on: UpdateChannel) -> bool {
+        match fetched {
+            UpdateFetchResult::Verified { version, .. } => {
+                // The fetch read the manifest again: the version it verified is the one that
+                // is told, with its own release notes, whatever the check before had found.
+                if self.offered.as_ref().is_none_or(|offered| offered.version != version) {
+                    self.offered = Some(Offered::of(&version, None));
+                }
+                self.verified = Some(version);
+                self.status = UpdateStatus::Verified;
+                true
+            }
+            UpdateFetchResult::UpToDate => {
+                self.offered = None;
+                self.offered_on = Some(asked_on);
+                self.status = UpdateStatus::UpToDate;
+                true
+            }
+            UpdateFetchResult::Cancelled => {
+                self.stopped = true;
+                self.status = UpdateStatus::Available;
+                false
+            }
+            UpdateFetchResult::Failed { reason } => {
+                self.failure = Some(reason);
+                self.status = UpdateStatus::Available;
+                false
+            }
+        }
+    }
+
+    /// What the core's own check said since the last look: a newer version is an offer. That
+    /// nothing is newer is not taken from it: it also says so when it did not ask.
+    fn take_core_check(&mut self, link: &CoreLink, config: &Config) {
+        // While a check or a fetch of the page's own runs, the line waits: what that one finds
+        // decides whether the line is still wanted ([`Self::poll`]).
+        if self.is_busy() {
+            return;
+        }
+        let Some(said) = link.latest_push(UPDATE_INFO_LINE).filter(|said| said.seq > self.info_seq) else { return };
+        self.info_seq = said.seq;
+        if said.status != 200 || said.result.get("is_update_available").and_then(Value::as_bool) != Some(true) {
+            return;
+        }
+        // The line names the channel that was asked. An offer of another channel than the one
+        // chosen now is none: the core checks the new channel itself and says so again.
+        let now_on = channel_of(config);
+        let asked_on = match said.result.get("channel").and_then(Value::as_str) {
+            Some("beta") => UpdateChannel::Beta,
+            Some(_) => UpdateChannel::Stable,
+            None => now_on,
+        };
+        if asked_on != now_on {
+            return;
+        }
+        if let Some(version) = said.result.get("new_version").and_then(Value::as_str).filter(|version| !version.is_empty()) {
+            if self.verified.as_deref() == Some(version) {
+                return;
+            }
+            self.offered = Some(Offered::of(version, None));
+            self.offered_on = Some(asked_on);
+            self.status = UpdateStatus::Available;
+        }
+    }
+
+    /// Takes a state as given, for a screen drawn without an updater that answers.
+    #[doc(hidden)]
+    pub fn set_for_test(&mut self, status: UpdateStatus, offered: Option<Offered>, failure: Option<&str>) {
+        self.verified = (status == UpdateStatus::Verified).then(|| offered.as_ref().map(|offered| offered.version.clone())).flatten();
+        self.status = status;
+        self.offered = offered;
+        self.failure = failure.map(str::to_owned);
+    }
+
+    /// Draws the page.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        page: &mut PageUi<'_>,
+        config: &Config,
+        link: Option<&CoreLink>,
+        updater: &Arc<dyn UpdateService>,
+        urls: &dyn UrlOpener,
+    ) {
+        let mode = updater.mode();
+        let looks = matches!(mode, UpdateMode::Install | UpdateMode::Manual);
+        let channel = channel_of(config);
+        let busy = self.is_busy();
+        let small = theme.typography.description;
+        let quiet = theme.palette.description_text;
+        let (mut check, mut fetch, mut stop, mut open_notes) = (false, false, false, false);
+        let status = self.status.clone();
+        let offered = self.offered.clone();
+        let fetched = self.fetch_progress();
+        let link_failed = self.link_failed.lock().map(|failed| failed.clone()).unwrap_or_default();
+
+        page.section(ui, sections::UPDATER, |ui, page| {
+            setting_group(ui, theme, &tr!(side_menu_labels::UPDATER).to_string(), |ui| {
+                ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
+                    // The version that runs, with its channel when it is a beta.
+                    let version = updater.current_version();
+                    let beta = semver_is_beta(version);
+                    // i18n-exempt: the app's name with its version
+                    let running = if beta { format!("ASTAROT {version} {}", app_update::BETA_CHANNEL) } else { format!("ASTAROT {version}") };
+                    ui.text(running).text_size(theme.typography.subheading);
+
+                    // What is known of a newer version.
+                    let version_of = |offered: &Option<Offered>| offered.as_ref().map(|offered| offered.version.clone()).unwrap_or_default();
+                    match &status {
+                        UpdateStatus::Idle => {}
+                        UpdateStatus::Checking => status_readout(ui, theme, ReadoutTone::Info, &tr!(app_update::status::CHECKING).to_string()),
+                        UpdateStatus::UpToDate => status_readout(ui, theme, ReadoutTone::Active, &tr!(app_update::status::UP_TO_DATE).to_string()),
+                        UpdateStatus::Available => {
+                            status_readout(ui, theme, ReadoutTone::Active, &tr!(app_update::status::AVAILABLE, version = version_of(&offered)).to_string());
+                        }
+                        UpdateStatus::Fetching => {
+                            let words = match fetched.and_then(percent) {
+                                Some(percent) => tr!(app_update::status::DOWNLOADING_PERCENT, percent = percent).to_string(),
+                                None => tr!(app_update::status::DOWNLOADING).to_string(),
+                            };
+                            let fraction = fetched.and_then(percent).map(|percent| percent as f64 / 100.0);
+                            progress(ui, theme, ReadoutTone::Info, &words, fraction);
+                        }
+                        UpdateStatus::Verified => {
+                            let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
+                            status_readout(ui, theme, ReadoutTone::Active, &tr!(text::VERIFIED, version = verified).to_string());
+                        }
+                    }
+                    if self.stopped {
+                        status_readout(ui, theme, ReadoutTone::Info, &tr!(text::STOPPED).to_string());
+                    }
+                    if let Some(reason) = &self.failure {
+                        status_readout(ui, theme, ReadoutTone::Failed, &failure_key(reason).to_string());
+                    }
+
+                    // What an update can do for this copy of the app.
+                    ui.text(policy_key(&mode, updater.install_kind()).to_string()).text_size(small).text_color(quiet);
+
+                    ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                        if mode == UpdateMode::Install && matches!(status, UpdateStatus::Available | UpdateStatus::Fetching) {
+                            if status == UpdateStatus::Fetching {
+                                let button = ui.button(tr!(text::STOP)).outline().response();
+                                page.tab_stop(&button);
+                                stop = button.clicked();
+                            } else {
+                                let words = tr!(text::FETCH, version = version_of(&offered)).to_string();
+                                let button = ui.button(&words).primary().disabled(busy).response();
+                                if !busy {
+                                    page.tab_stop(&button);
+                                }
+                                fetch = button.clicked() && !busy;
+                            }
+                        }
+                        if looks {
+                            let button = ui.button(tr!(app_update::CHECK)).outline().disabled(busy).response();
+                            if !busy {
+                                page.reveal_target(ui, "updater.check", &button);
+                            }
+                            check = button.clicked() && !busy;
+                        }
+                    });
+
+                    // The release notes of the version found, or else every release.
+                    let notes = match &offered {
+                        Some(offered) => tr!(app_update::RELEASE_PAGE, version = &offered.version).to_string(),
+                        None => fork_distribution::RELEASES.to_string(),
+                    };
+                    let button = ui.button(&notes).small().ghost().response();
+                    page.tab_stop(&button);
+                    open_notes = button.clicked();
+                    if let Some(url) = &link_failed {
+                        status_readout(ui, theme, ReadoutTone::Failed, &tr!(astarot_i18n::keys::model_downloads::LINK_ERROR).to_string());
+                        // i18n-exempt: a URL to copy
+                        ui.text(url).mono().text_size(small).selectable();
+                    }
+                });
+            });
+        });
+
+        // The settings of the check, for the copies that look for updates.
+        let mut channel_chosen = None;
+        if looks {
+            let writes = &mut self.writes;
+            page.section(ui, sections::UPDATER_SETTINGS, |ui, page| {
+                setting_group(ui, theme, &tr!(page_text::release_channel::LABEL).to_string(), |ui| {
+                    let ready = link.is_some_and(CoreLink::is_ready);
+                    let channels =
+                        [("stable".to_owned(), page_text::release_channel::STABLE.to_string()), ("beta".to_owned(), page_text::release_channel::BETA.to_string())];
+                    let saved = if channel == UpdateChannel::Beta { "beta" } else { "stable" };
+                    channel_chosen = choice_row(
+                        ui,
+                        theme,
+                        page,
+                        ChoiceRow {
+                            id: "updater.release_channel",
+                            label: page_text::release_channel::LABEL,
+                            description: Some(page_text::release_channel::DESC),
+                            value: saved,
+                            options: &channels,
+                            disabled: !ready || writes.is_pending("updater.release_channel") || busy,
+                            refusal: writes.refusal("updater.release_channel"),
+                        },
+                    );
+                    switch_row(
+                        ui,
+                        theme,
+                        page,
+                        writes,
+                        link,
+                        SwitchRow {
+                            id: "updater.check_at_start",
+                            label: app_update::CHECK_AT_START,
+                            description: Some(app_update::CHECK_AT_START_LEAD),
+                            on: config.read(keys::CHECK_SOFTWARE_UPDATES),
+                            name: "check_software_updates",
+                            blocked: None,
+                        },
+                    );
+                });
+            });
+        }
+
+        if let (Some(chosen), Some(link)) = (channel_chosen, link) {
+            self.writes.send(link, "updater.release_channel", &endpoint::set_data("release_channel"), Some(&json!(chosen)));
+            ui.request_repaint();
+        }
+        if check {
+            self.check(updater, channel, true);
+            ui.request_repaint();
+        }
+        if fetch {
+            self.fetch(updater, channel);
+            ui.request_repaint();
+        }
+        if stop {
+            self.stop_fetch();
+        }
+        if open_notes {
+            let url = offered.as_ref().map_or_else(|| RELEASES_URL.to_owned(), |offered| offered.notes_url.clone());
+            let failed = urls.open(&url).is_err().then_some(url);
+            if let Ok(mut kept) = self.link_failed.lock() {
+                *kept = failed;
+            }
+            ui.request_repaint();
+        }
+    }
+}
+
+fn channel_pair<T>() -> (std::sync::mpsc::Sender<T>, Receiver<T>) {
+    channel()
+}
+
+/// Whether a version is a prerelease: it carries a part after a hyphen.
+fn semver_is_beta(version: &str) -> bool {
+    version.split('+').next().is_some_and(|core| core.contains('-'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_is_said_in_the_words_for_what_the_user_can_do() {
+        let _language = astarot_i18n::testing::use_language("en");
+        assert_eq!(failure_key("update_check_network"), app_update::errors::UPDATE_CHECK_FAILED);
+        assert_eq!(failure_key("update_check_forwarded"), app_update::errors::UPDATE_CHECK_FAILED);
+        assert_eq!(failure_key("update_check_manifest"), app_update::errors::UPDATE_METADATA_MISSING);
+        assert_eq!(failure_key("update_check_no_platform"), app_update::errors::UPDATE_METADATA_MISSING);
+        assert_eq!(failure_key("update_download_failed"), app_update::errors::UPDATE_DOWNLOAD_FAILED);
+        assert_eq!(failure_key("update_signature_invalid"), app_update::errors::UPDATE_SIGNATURE_INVALID);
+        assert_eq!(failure_key("package_manager"), app_update::errors::UPDATE_UNSUPPORTED);
+        assert_eq!(failure_key("a_later_one"), app_update::errors::UPDATE_CHECK_FAILED, "one this screen has no name for");
+    }
+
+    #[test]
+    fn the_percent_of_a_fetch_is_known_only_with_its_size_and_never_passes_a_hundred() {
+        let at = |received, total| percent(UpdateFetchProgress { received, total });
+        assert_eq!(at(0, Some(200)), Some(0));
+        assert_eq!(at(101, Some(200)), Some(50));
+        assert_eq!(at(200, Some(200)), Some(100));
+        assert_eq!(at(300, Some(200)), Some(100));
+        assert_eq!(at(10, None), None);
+        assert_eq!(at(10, Some(0)), None);
+    }
+
+    #[test]
+    fn a_copy_is_told_what_updates_it_by_how_it_was_installed() {
+        assert_eq!(policy_key(&UpdateMode::Install, "windows_installer"), text::POLICY_FETCH);
+        assert_eq!(policy_key(&UpdateMode::Manual, "windows_portable"), app_update::policy::WINDOWS_PORTABLE);
+        assert_eq!(policy_key(&UpdateMode::Manual, "linux_archive"), app_update::policy::LINUX_ARCHIVE);
+        assert_eq!(policy_key(&UpdateMode::Manual, "appimage_read_only"), app_update::policy::APPIMAGE_READ_ONLY);
+        assert_eq!(policy_key(&UpdateMode::PackageManager("deb".into()), "package_manager"), app_update::policy::PACKAGE_MANAGER);
+        assert_eq!(policy_key(&UpdateMode::Disabled, "development"), app_update::policy::DISABLED);
+        assert!(semver_is_beta("0.9.0-beta.2") && !semver_is_beta("0.9.0") && !semver_is_beta("0.9.0+build-1"));
+    }
+}

@@ -125,9 +125,9 @@ const PUSHES_KEPT: usize = 256;
 
 /// The lines by which the core says a state that holds until it says another, and that no read
 /// answers when it changes: whether OSC reception is ready, and what SteamVR holds of starting
-/// the app. The newest of each is kept for
+/// the app, and what the check for a newer version at start found. The newest of each is kept for
 /// [`CoreLink::latest_push`], whatever the lines kept in order have room for.
-const STATE_LINES: [&str; 2] = ["/run/enable_osc_query", "/run/steamvr_auto_launch"];
+const STATE_LINES: [&str; 3] = ["/run/enable_osc_query", "/run/steamvr_auto_launch", "/run/software_update_info"];
 
 /// A line the core sent by itself: a notification, or a refusal no request asked for by id.
 /// The screens read them in order with [`CoreLink::pushes_since`].

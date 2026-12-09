@@ -14,6 +14,7 @@
 //!   failure that stays until it is over, or a success.
 //! - The same notice is not stacked: each has a key, and a new one with the same key takes the
 //!   place of the one before.
+//! - A newer version that the check at start found is told once, with where to get it.
 //! - The start-up says its step, 1 to 4. The step is shown as progress, not as a notice.
 //!
 //! [`notice_of`] is the rule alone. [`Notices`] reads the core's lines through a [`CoreLink`]
@@ -21,6 +22,7 @@
 
 use std::collections::VecDeque;
 
+use astarot_i18n::keys::cpui::settings::updater as updater_text;
 use astarot_i18n::keys::{common_error, common_warning};
 use astarot_i18n::{Key, errors};
 use serde_json::Value;
@@ -150,6 +152,15 @@ fn told(push: &Push) -> Option<Notice> {
             sticky: false,
             replaces: Some(SAVE_FAILED.to_owned()),
         }),
+        // The check at start found a newer version: said once, with where it is fetched.
+        "/run/software_update_info" => {
+            let version = result.get("new_version").and_then(Value::as_str).filter(|version| !version.is_empty())?;
+            if result.get("is_update_available").and_then(Value::as_bool) != Some(true) {
+                return None;
+            }
+            let text = words(updater_text::UPDATE_READY, result, &[("version", version.to_owned())]);
+            Some(Notice { tone: NoticeTone::Success, text, key: push.endpoint.clone(), sticky: false, replaces: None })
+        }
         "/run/config_file_unreadable" => {
             let text = words(common_warning::CONFIG_FILE_UNREADABLE, result, &[("file", field(result, "backup").unwrap_or_default())]);
             Some(Notice { tone: NoticeTone::Warning, text, key: push.endpoint.clone(), sticky: true, replaces: None })

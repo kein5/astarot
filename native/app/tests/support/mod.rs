@@ -100,14 +100,22 @@ pub struct Run {
 
 impl Run {
     pub fn start() -> Self {
+        Self::start_with(|_, _| {})
+    }
+
+    /// A core whose saved settings and services a test changed before it started: `change` is
+    /// given the settings as `config.json` holds them, and the stand-in services.
+    pub fn start_with(change: impl FnOnce(&mut Value, &mut Services)) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         // Nothing a test sends leaves the process: no message goes to a VRChat that may run here.
-        let settings = json!({
+        let mut settings = json!({
             "OSC_QUERY": false,
             "SELECTED_TRANSCRIPTION_ENGINE": null,
             "CHECK_SOFTWARE_UPDATES": false,
             "SEND_MESSAGE_TO_VRC": false,
         });
+        let mut services = services();
+        change(&mut settings, &mut services);
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
@@ -120,7 +128,7 @@ impl Run {
             websocket_token: None,
         });
         options.watchdog = None;
-        options.services = services();
+        options.services = services;
         let link = CoreLink::start(options, Hooks::default());
         Self { link, _dir: dir }
     }

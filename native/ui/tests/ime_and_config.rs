@@ -908,15 +908,15 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
         .collect();
     let names: Vec<&str> = switches.iter().map(|(name, _)| name.as_str()).collect();
     // In the order of the Tauri app's pages.
-    assert_eq!(names, ["常に手前に表示", "再送信ボタンを表示する", "送信後はメッセージ入力欄を空にする", "起動時に更新を確認する"]);
+    // The check for updates at start is on the Updater page, as in the Tauri app.
+    assert_eq!(names, ["常に手前に表示", "再送信ボタンを表示する", "送信後はメッセージ入力欄を空にする"]);
     // One row each: every switch is below the one before it.
     for pair in switches.windows(2) {
         assert!(pair[1].1 > pair[0].1 + 1.0, "{pair:?}");
     }
-    // What two of them do is said on their rows' info marks.
+    // What one of them does is said on its row's info mark.
     let said = |needle: &str| nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains(needle)));
     assert!(said("再送信ボタンを表示する: 送信したメッセージにポインターを重ねると、再送信ボタンが出ます"));
-    assert!(said("起動時に更新を確認する: 起動のたびに新しい版を問い合わせます"));
 
     // Every switch has its name drawn beside it, with or without a description: level with
     // the switch, to its left (this window is wide enough for two columns), and in ink.
@@ -1238,7 +1238,6 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
         "Display",
         "UI size",
         "Always on top",
-        "Check for updates at start",
         "Default (system Japanese fonts)",
         "Settings loaded | Font: System Japanese fonts (default stack) | Reduce motion: on",
         "Saves: 0 | Scale: 100% | Settings: ",

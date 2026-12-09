@@ -67,6 +67,13 @@ pub trait UpdateService: Send + Sync {
         UpdateMode::Disabled
     }
 
+    /// How this copy of the app was installed, as a fixed name: `windows_installer`,
+    /// `windows_portable`, `appimage`, `appimage_read_only`, `linux_archive`, `package_manager`,
+    /// `development` or `unsupported`. A screen says by it what the user does to update.
+    fn install_kind(&self) -> &str {
+        "unsupported"
+    }
+
     /// Fetches the update of `channel` and verifies its signature, without running or replacing
     /// anything. `progress` is told as the bytes arrive, on the calling thread; `cancel`, set
     /// from another thread, stops the fetch. It blocks until it has ended: call it off the
