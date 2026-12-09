@@ -25,6 +25,8 @@ pub fn default_labels() -> TrayLabels {
         open_panel: companion::MENU_PANEL.to_string(),
         stop_speech: voice_ui::TOPBAR_STOP.to_string(),
         mute: voice_ui::MUTE_ROW.to_string(),
+        mic_on: companion::MENU_START.to_string(),
+        mic_off: companion::MENU_STOP.to_string(),
         quit: companion::MENU_QUIT.to_string(),
     }
 }
@@ -37,6 +39,7 @@ pub fn command_for(action: TrayAction) -> AppCommand {
         TrayAction::OpenControlPanel => AppCommand::OpenControlPanel,
         TrayAction::StopSpeech => AppCommand::StopSpeech,
         TrayAction::ToggleMute => AppCommand::ToggleMute,
+        TrayAction::ToggleMicInput => AppCommand::ToggleMicInput,
         TrayAction::Quit => AppCommand::Quit,
     }
 }
@@ -558,6 +561,8 @@ mod tests {
                 ("menu_main", &labels.open_main),
                 ("menu_settings", &labels.open_settings),
                 ("menu_panel", &labels.open_panel),
+                ("menu_start", &labels.mic_on),
+                ("menu_stop", &labels.mic_off),
                 ("menu_quit", &labels.quit),
             ]
         {
@@ -572,6 +577,7 @@ mod tests {
         assert_eq!(command_for(TrayAction::OpenControlPanel), AppCommand::OpenControlPanel);
         assert_eq!(command_for(TrayAction::StopSpeech), AppCommand::StopSpeech);
         assert_eq!(command_for(TrayAction::ToggleMute), AppCommand::ToggleMute);
+        assert_eq!(command_for(TrayAction::ToggleMicInput), AppCommand::ToggleMicInput);
         assert_eq!(command_for(TrayAction::Quit), AppCommand::Quit);
     }
 
@@ -581,7 +587,7 @@ mod tests {
         use astarot_platform::{TrayVoice, tray_menu};
         use win32::action_for_command;
 
-        let voice = TrayVoice { can_stop_speech: false, can_toggle_mute: true, muted: false };
+        let voice = TrayVoice { can_stop_speech: false, can_toggle_mute: true, muted: false, mic_input: None };
         let menu = tray_menu(&default_labels(), Some(voice));
         assert_eq!(action_for_command(&menu, 0), None, "0 is the menu closed without a pick");
         assert_eq!(action_for_command(&menu, 1), None, "stop speech is greyed out");
@@ -589,10 +595,13 @@ mod tests {
         assert_eq!(action_for_command(&menu, 3), None, "a separator");
         assert_eq!(action_for_command(&menu, 4), Some(TrayAction::OpenMainWindow));
         assert_eq!(action_for_command(&menu, 5), Some(TrayAction::OpenSettings));
-        assert_eq!(action_for_command(&menu, 6), None, "a separator");
-        assert_eq!(action_for_command(&menu, 7), Some(TrayAction::OpenControlPanel));
-        assert_eq!(action_for_command(&menu, 9), Some(TrayAction::Quit));
-        assert_eq!(action_for_command(&menu, 10), None, "past the end");
+        assert_eq!(action_for_command(&menu, 6), None, "mic input is greyed out until the core says whether it is on");
+        assert_eq!(action_for_command(&menu, 7), None, "a separator");
+        assert_eq!(action_for_command(&menu, 8), Some(TrayAction::OpenControlPanel));
+        assert_eq!(action_for_command(&menu, 10), Some(TrayAction::Quit));
+        assert_eq!(action_for_command(&menu, 11), None, "past the end");
+        let on = tray_menu(&default_labels(), Some(TrayVoice { mic_input: Some(true), ..voice }));
+        assert_eq!(action_for_command(&on, 6), Some(TrayAction::ToggleMicInput));
     }
 
     #[cfg(windows)]

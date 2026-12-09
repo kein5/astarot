@@ -106,6 +106,18 @@ impl WorkArea {
         let top = y + ((height - f64::from(size.1)) / 2.0).max(0.0);
         (left as f32, top as f32)
     }
+
+    /// Where a window of `size` logical pixels stands in the area's bottom right corner, `gap`
+    /// logical pixels in from both edges: beside the tray on Windows' usual taskbar. A window
+    /// larger than the area starts at its top left.
+    pub fn bottom_right(&self, size: (f32, f32), gap: (f32, f32)) -> (f32, f32) {
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        let (x, y) = (f64::from(self.rect.x) / scale, f64::from(self.rect.y) / scale);
+        let (width, height) = (f64::from(self.rect.width) / scale, f64::from(self.rect.height) / scale);
+        let left = x + (width - f64::from(size.0) - f64::from(gap.0)).max(0.0);
+        let top = y + (height - f64::from(size.1) - f64::from(gap.1)).max(0.0);
+        (left as f32, top as f32)
+    }
 }
 
 /// No OS work: CPUI's own pointer drives the title bar, and closing quits.
@@ -161,5 +173,14 @@ mod tests {
         assert_eq!(right.centre((480.0, 160.0)), (1536.0 + 784.0, 528.0));
         // Larger than the area: at its top left, not off it.
         assert_eq!(area.centre((4000.0, 3000.0)), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_window_stands_in_the_bottom_right_corner_of_the_work_area() {
+        let area = WorkArea { rect: WindowRect { x: 0, y: 0, width: 1920, height: 1040 }, scale: 1.0 };
+        assert_eq!(area.bottom_right((340.0, 420.0), (12.0, 52.0)), (1568.0, 568.0));
+        let right = WorkArea { rect: WindowRect { x: 1920, y: 0, width: 2560, height: 1520 }, scale: 1.25 };
+        assert_eq!(right.bottom_right((340.0, 420.0), (12.0, 52.0)), (1536.0 + 1696.0, 744.0));
+        assert_eq!(area.bottom_right((4000.0, 3000.0), (12.0, 52.0)), (0.0, 0.0));
     }
 }

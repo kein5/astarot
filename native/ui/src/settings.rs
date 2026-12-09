@@ -357,6 +357,10 @@ const CONTROL_PANEL_TITLE: &str = "ASTAROT Control Panel";
 /// The control panel's size when it opens and the smallest it gets, in logical px.
 const CONTROL_PANEL_SIZE: (f32, f32) = (340.0, 420.0);
 const CONTROL_PANEL_MIN_SIZE: (f32, f32) = (280.0, 240.0);
+/// How far the control panel's content stays from the right and the bottom edge of the work
+/// area, in logical px: a gap of 12, and the system's border and title bar, which the size leaves
+/// out.
+const CONTROL_PANEL_GAP: (f32, f32) = (28.0, 60.0);
 
 /// Wakes the app every [POLL_EVERY] from a thread of its own, until dropped or stopped.
 struct VoiceClock {
@@ -2261,7 +2265,10 @@ impl SettingsApp {
         let now = Instant::now();
         self.hear_notices(&link);
         self.voice.poll(&link, now);
-        let tray_voice = self.voice.state().tray_voice(link.is_ready());
+        let mut tray_voice = self.voice.state().tray_voice(link.is_ready());
+        // The menu's Mic input says what a press does, once the core is ready to take it.
+        tray_voice.mic_input =
+            self.realtime.as_ref().filter(|_| link.is_ready()).map(|realtime| realtime.snapshot().mic_active);
         if self.tray_voice != Some(tray_voice) {
             self.tray_voice = Some(tray_voice);
             self.platform.tray.set_voice(Some(tray_voice));
@@ -2348,14 +2355,16 @@ impl SettingsApp {
     }
 
     /// What the control panel's window opens with: the main window's look, in the panel's size
-    /// and with the system's title bar, so it can be moved and closed as any window.
-    fn control_panel_options(&self) -> cpui::Options {
+    /// and with the system's title bar, so it can be moved and closed as any window. It opens in
+    /// the bottom right corner of the primary monitor's work area, beside the tray, where that is
+    /// known; elsewhere the system places it.
+    pub fn control_panel_options(&self) -> cpui::Options {
         let mut options = self.main_window_options.clone().unwrap_or_default();
         options.title = CONTROL_PANEL_TITLE.to_owned();
         options.size = CONTROL_PANEL_SIZE;
         options.min_size = Some(CONTROL_PANEL_MIN_SIZE);
         options.max_size = None;
-        options.position = None;
+        options.position = self.platform.chrome.work_area().map(|area| area.bottom_right(CONTROL_PANEL_SIZE, CONTROL_PANEL_GAP));
         options.decorations = true;
         options.integrated_title_bar = false;
         options.fullscreen = false;
@@ -2732,6 +2741,9 @@ impl SettingsApp {
                 }
                 CommandEffect::None
             }
+            // The tray menu's Mic input: the same press as the control panel's switch and its
+            // hotkey, with their rules.
+            AppCommand::ToggleMicInput => self.press_switch(Feature::MicInput),
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
         }
     }

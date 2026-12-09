@@ -927,6 +927,49 @@ fn a_controller_whose_core_holds_other_settings_than_the_screen_is_not_attached(
     realtime.shutdown();
 }
 
+/// A tray that keeps what it was last told of the voice and Mic input.
+#[derive(Default)]
+struct TellingTray(Mutex<Option<astarot_platform::TrayVoice>>);
+
+impl astarot_platform::TrayService for TellingTray {
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn set_state(&self, _: astarot_platform::TrayState) {}
+    fn set_tooltip(&self, _: &str) {}
+    fn set_visible(&self, _: bool) {}
+    fn set_voice(&self, voice: Option<astarot_platform::TrayVoice>) {
+        *self.0.lock().unwrap() = voice;
+    }
+}
+
+#[test]
+fn the_tray_menu_is_told_whether_mic_input_is_on_once_the_core_is_ready() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    save(dir.path(), json!({}));
+    let mut options = Options::new(environment(dir.path()));
+    options.watchdog = None;
+    options.services = services();
+    let realtime = RealtimeController::start(options, Err(OverlayError::Unsupported("headless test")));
+    assert!(realtime.wait_ready(Duration::from_secs(60)));
+    let link = Arc::clone(realtime.link());
+    eventually("the link hears that the core is ready", || link.is_ready(), String::new);
+    let tray = Arc::new(TellingTray::default());
+    let mut platform = Platform::noop("0.8.0-cpui-test", true);
+    platform.tray = tray.clone();
+    let mut app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_bench_disabled();
+    app.sync_voice();
+    let told = tray.0.lock().unwrap().expect("the tray was told");
+    assert_eq!(told.mic_input, Some(false), "off, and pressable");
+    // Pressed from the tray: the switch's own press, which starts nothing on a PC without a
+    // microphone and asks for no window.
+    assert_eq!(app.apply_command(astarot_platform::AppCommand::ToggleMicInput), astarot_ui::settings::CommandEffect::None);
+    assert!(!realtime.snapshot().mic_active);
+    realtime.shutdown();
+}
+
 #[test]
 fn a_setting_changed_while_the_core_ends_is_saved_when_the_screen_closes() {
     let dir = tempfile::tempdir().expect("tempdir");

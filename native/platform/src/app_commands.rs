@@ -27,6 +27,8 @@ pub enum AppCommand {
     StopSpeech,
     /// Mute, or unmute while muted.
     ToggleMute,
+    /// Turn Mic input on, or off while it is on, as the control panel's switch does.
+    ToggleMicInput,
     /// End the app, as closing its last window does.
     Quit,
     /// End the app and start it again, for a setting that applies from the next start.
