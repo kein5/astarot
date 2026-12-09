@@ -17,6 +17,7 @@ use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::ocr_page::OcrPage;
+use astarot_ui::transcription_page::TranscriptionPage;
 use astarot_ui::translation_page::{Server, TranslationPage};
 use astarot_ui::updater_page::{UpdateStatus, UpdaterPage};
 use astarot_ui::core_link::{CoreLink, endpoint};
@@ -49,6 +50,7 @@ struct Host {
     keys: Arc<KeysOnRecord>,
     ocr: OcrPage,
     translation: TranslationPage,
+    transcription: TranscriptionPage,
 }
 
 /// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
@@ -138,6 +140,9 @@ impl App for Host {
                 if shown != PageId::Translation {
                     self.translation.left(config, Some(&link));
                 }
+                if shown != PageId::Transcription {
+                    self.transcription.left(config, Some(&link));
+                }
                 match shown {
                 PageId::Vrchat => {
                     self.vrchat.poll(&link, config, Instant::now());
@@ -190,6 +195,11 @@ impl App for Host {
                     self.translation.show_local(ui, &theme, page, config, Some(&link));
                     self.translation.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
+                PageId::Transcription => {
+                    let now = Instant::now();
+                    self.transcription.poll(&link, config, now);
+                    self.transcription.show(ui, &theme, page, config, Some(&link), &self.urls, now);
+                }
                 _ => page.pending(ui),
                 }
             });
@@ -208,7 +218,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -1475,6 +1485,11 @@ fn keys_that_come_with_the_starting_keys_repeat_in_one_frame_are_taken() {
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.key(cpui::Key::Space);
     assert!(stage.says("Press the keys to use. Esc cancels."));
+    // A frame of the repeat alone, as a shortcut and as a key that presses the button: the wait
+    // goes on.
+    stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
+    stage.key(cpui::Key::Space);
+    assert!(stage.says("Press the keys to use. Esc cancels."), "a repeat does not end the wait");
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods::default(), key: cpui::Key::Space.into() });
     stage.ctx.input.shortcuts.push(cpui::Shortcut { mods: cpui::Mods { cmd: false, ctrl: true, alt: false, shift: true }, key: 's'.into() });
     stage.frames_until("the core saves the keys after the repeat", |stage| saved_hotkey(stage, "stop_voice") == serde_json::json!(["Ctrl", "Shift", "S"]));
@@ -1591,7 +1606,9 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     stage.key(Key::Enter);
     stage.frames_until("the core refuses the key", |stage| stage.says("The Gemini API key is too short."));
     assert!(!stage.app.config().read(keys::AUTH_KEYS).has("Gemini_API"));
-    assert!(!stage.says("too-short"), "what was typed is not kept");
+    assert!(!stage.says("too-short"), "what was typed is not shown");
+    // The field itself is empty: a masked draft would not show either.
+    assert_eq!(stage.node(Role::PasswordInput, key).value().unwrap_or_default(), "", "what was typed is not kept");
     assert!(stage.says("No key is saved. Paste the key and press Enter."));
 
     // An address without http:// is not sent, and Escape puts the saved one back.
@@ -1649,5 +1666,81 @@ fn the_translation_page_checks_what_is_typed_hides_keys_and_asks_for_a_non_comme
     stage.click(Role::Button, "Use this model");
     stage.frames_until("the core saves the model", |stage| stage.app.config().translation().weight_type == "nllb-200-distilled-600M-ct2-int8");
     assert!(stage.says("Non-commercial license (CC-BY-NC-4.0)"));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the Speech recognition page
+
+#[test]
+fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the_engine() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Transcription);
+
+    // Shown, the page asks no service and downloads nothing.
+    let engine = "Transcription engine used for speech recognition";
+    stage.frames_until("the engine can be chosen", |stage| !stage.node(Role::ComboBox, engine).is_disabled());
+    let jobs = run.read("model_download_state");
+    assert!(jobs["jobs"].as_object().is_none_or(serde_json::Map::is_empty), "no download was started: {jobs}");
+
+    // The word filter: Enter adds the words typed, split at commas and without the doubles; a
+    // word's button removes it.
+    let filter = "Mic input word filter";
+    assert!(stage.app.frame.open_setting("transcription.mic_word_filter"));
+    stage.frames_until("the keyboard is on the word filter", |stage| stage.focused() == Some((Role::TextInput, filter.to_owned())));
+    stage.type_text(" spam , ham,spam");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the words", |stage| stage.app.config().transcription().mic_word_filter == ["spam", "ham"]);
+    stage.frames_until("the field empties", |stage| stage.node(Role::TextInput, filter).value().unwrap_or_default().is_empty());
+    stage.click(Role::Button, "Remove spam");
+    stage.frames_until("the core removes the word", |stage| stage.app.config().transcription().mic_word_filter == ["ham"]);
+
+    // A record timeout longer than the phrase timeout is not sent; once the phrase timeout is
+    // longer, it is.
+    let record = "Mic input record timeout";
+    let phrase = "Mic input phrase timeout";
+    assert_eq!((stage.app.config().transcription().mic_record_timeout, stage.app.config().transcription().mic_phrase_timeout), (3, 3));
+    assert!(stage.app.frame.open_setting("transcription.mic_record_timeout"));
+    stage.frames_until("the keyboard is on the record timeout", |stage| stage.focused() == Some((Role::ComboBox, record.to_owned())));
+    stage.key(Key::Down);
+    assert!(stage.says("The record timeout cannot be longer than the phrase timeout."));
+    assert_eq!(stage.app.config().transcription().mic_record_timeout, 3, "nothing was sent");
+    assert!(stage.app.frame.open_setting("transcription.mic_phrase_timeout"));
+    stage.frames_until("the keyboard is on the phrase timeout", |stage| stage.focused() == Some((Role::ComboBox, phrase.to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("the core saves the phrase timeout", |stage| stage.app.config().transcription().mic_phrase_timeout == 4);
+    assert!(stage.app.frame.open_setting("transcription.mic_record_timeout"));
+    stage.frames_until("the keyboard is on the record timeout again", |stage| stage.focused() == Some((Role::ComboBox, record.to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("the core saves the record timeout", |stage| stage.app.config().transcription().mic_record_timeout == 4);
+
+    // One's own server: an address the core refuses is said, a good one is saved.
+    let url = "Custom Whisper server URL";
+    assert!(stage.app.frame.open_setting("transcription.custom_whisper_url"));
+    stage.frames_until("the keyboard is on the address", |stage| stage.focused() == Some((Role::TextInput, url.to_owned())));
+    stage.type_text("ftp://example.com");
+    stage.key(Key::Enter);
+    stage.frames_until("the core refuses the address", |stage| stage.says("The URL is invalid or the server could not be reached."));
+    assert_eq!(stage.app.config().transcription().custom_url, "", "the address was not saved");
+    assert!(stage.app.frame.open_setting("transcription.custom_whisper_url"));
+    stage.frames_until("the keyboard is on the address again", |stage| stage.focused() == Some((Role::TextInput, url.to_owned())));
+    clear_field(&mut stage, url);
+    stage.type_text("http://127.0.0.1:8000/v1");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the address", |stage| stage.app.config().transcription().custom_url == "http://127.0.0.1:8000/v1");
+
+    // The engine is chosen among the ones the core says it can use; the others are listed with
+    // what they need.
+    let config = run.link.backend().core().config();
+    assert_eq!(config.transcription().engine, None, "none is chosen in a new profile");
+    assert!(stage.says("Groq Whisper: Register its API key"));
+    config.write(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, serde_json::json!({ "Deepgram": true })).expect("the usable engines are set");
+    assert!(stage.app.frame.open_setting("transcription.engine"));
+    stage.frames_until("the keyboard is on the engine", |stage| stage.focused() == Some((Role::ComboBox, engine.to_owned())));
+    stage.key(Key::Down);
+    stage.frames_until("the core saves the engine", |stage| stage.app.config().transcription().engine.as_deref() == Some("Deepgram"));
+    assert!(!stage.app.transcription.engine_not_chosen());
+    assert!(!stage.says("Deepgram: Register its API key"), "a usable engine is not listed as one that needs something");
     assert!(run.link.shutdown(TIMEOUT));
 }

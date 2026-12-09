@@ -21,6 +21,7 @@ use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::ocr_page::OcrPage;
+use astarot_ui::transcription_page::TranscriptionPage;
 use astarot_ui::translation_page::{Server, TranslationPage};
 use astarot_ui::gpu_report::{CheckView, Phase};
 use astarot_ui::captions_page::{CaptionsPage, SteamVr};
@@ -59,6 +60,7 @@ struct Host {
     hotkeys: HotkeysPage,
     ocr: OcrPage,
     translation: TranslationPage,
+    transcription: TranscriptionPage,
     /// Whether a row asked for a restart.
     restart: bool,
     dialogs: QueuedDialogs,
@@ -107,7 +109,9 @@ impl App for Host {
                 PageId::Translation => {
                     self.translation.show_local(ui, &theme, page, &config, None);
                     self.translation.show_rest(ui, &theme, page, &config, None, &self.urls, Instant::now());
-                }                _ => page.pending(ui),
+                }
+                PageId::Transcription => self.transcription.show(ui, &theme, page, &config, None, &self.urls, Instant::now()),
+                _ => page.pending(ui),
             });
         });
         self.frame = frame;
@@ -180,7 +184,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -1248,6 +1252,8 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
     assert!(stage.says("A key is saved. To change it, paste the new key and press Enter."));
     assert!(stage.find(Role::Button, "Gemini API key: Delete the key").is_some());
     assert!(!stage.says("gemini-secret"), "the saved key is never on the screen");
+    // Also not in its field, where it would be hidden from sight but still read back.
+    assert!(stage.node(Role::PasswordInput, "Gemini API key").value().is_none_or(str::is_empty), "the field is empty");
 
     // A server's model waits for its connection; a check that reached it says so.
     assert!(stage.says("LM Studio connection required"));
@@ -1274,4 +1280,62 @@ fn the_translation_page_shows_the_model_on_this_pc_and_never_a_saved_key() {
     assert!(stage.find(Role::TextInput, "Temperature").is_none());
     stage.open_more();
     assert!(stage.find(Role::TextInput, "Temperature").is_some());
+}
+
+// ------------------------------------------------------------------------- the Speech recognition page
+
+#[test]
+fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Transcription);
+    // The engine is chosen among the ones the core can use; the others say what they need.
+    assert!(stage.node(Role::ComboBox, "Transcription engine used for speech recognition").is_disabled(), "no core: nothing can be changed");
+    assert!(stage.says("Groq Whisper: Register its API key under \"API (cloud or your own server)\" below to choose it."));
+    assert!(stage.says("Custom Whisper server: Enter your server's URL under \"API (cloud or your own server)\" below to choose it."));
+
+    // A key is typed into a field that hides it; the service's model waits for one.
+    assert!(stage.node(Role::PasswordInput, "Groq Whisper API key").is_disabled());
+    assert!(stage.find(Role::Button, "Groq Whisper API key: Delete the key").is_none(), "no key to delete");
+    assert!(stage.find(Role::Button, "Groq Whisper API key: Open the API key management page").is_some());
+    assert!(stage.find(Role::Button, "Custom Whisper server API key: Open the API key management page").is_none(), "one's own server gives no keys");
+    assert!(stage.says("Correct API key required"));
+
+    // A key that is saved is said to be, and is not shown.
+    stage.app.config.update_key(keys::TRANSCRIPTION_AUTH_KEYS, "Deepgram", Some("deepgram-secret-that-is-never-shown")).unwrap();
+    stage.frames(2);
+    assert!(stage.find(Role::Button, "Deepgram API key: Delete the key").is_some());
+    assert!(!stage.says("deepgram-secret"), "the saved key is never on the screen");
+    // Also not in its field, where it would be hidden from sight but still read back.
+    assert!(stage.node(Role::PasswordInput, "Deepgram API key").value().is_none_or(str::is_empty), "the field is empty");
+
+    // The downloads list the models of speech recognition only.
+    stage.app.transcription.downloads_mut().set_for_test(
+        &serde_json::json!({
+            "catalog_version": "v1",
+            "models": [
+                { "id": "whisper-small-q8", "name": "Whisper small", "target": "asr", "total_bytes": 260_000_000u64, "license": "MIT" },
+                { "id": "ppocrv6-small", "name": "PP-OCRv6 small", "target": "ocr", "total_bytes": 20_000_000u64, "license": "Apache-2.0" },
+            ],
+        }),
+        &serde_json::json!({}),
+    );
+    stage.frames(2);
+    assert!(stage.says("Whisper small"));
+    assert!(!stage.says("PP-OCRv6 small"));
+
+    // The filter of Whisper's results shows while a Whisper engine is chosen.
+    assert!(!stage.says("Whisper result filtering"));
+    stage.app.config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("Groq_Whisper".to_owned())).unwrap();
+    stage.frames(2);
+    assert!(stage.says("Whisper result filtering"));
+    assert_eq!(stage.node(Role::Slider, "Mic input minimum confidence").value(), Some("-0.80"));
+    assert_eq!(stage.node(Role::Slider, "Listening maximum silence").value(), Some("0.60"));
+
+    // How speech becomes messages is under "More settings".
+    assert!(stage.find(Role::ComboBox, "Mic input record timeout").is_none());
+    stage.open_more();
+    assert_eq!(stage.node(Role::ComboBox, "Mic input record timeout").value(), Some("3"));
+    assert_eq!(stage.node(Role::ComboBox, "Listening max queued messages").value(), Some("10"));
+    assert!(stage.says("No words are registered."));
+    assert!(stage.node(Role::Switch, "Check recognized lines before sending").is_disabled());
 }

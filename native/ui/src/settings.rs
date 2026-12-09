@@ -51,6 +51,7 @@ use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
 use crate::hotkeys_page::HotkeysPage;
 use crate::ocr_page::OcrPage;
+use crate::transcription_page::TranscriptionPage;
 use crate::translation_page::TranslationPage;
 use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
@@ -293,6 +294,7 @@ pub struct SettingsApp {
     /// The Chat reading (OCR) page: its status, its models and where it reads.
     ocr: OcrPage,
     translation_page: TranslationPage,
+    transcription_page: TranscriptionPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -551,6 +553,7 @@ impl SettingsApp {
             hotkeys_page: HotkeysPage::new(),
             ocr: OcrPage::new(),
             translation_page: TranslationPage::new(),
+            transcription_page: TranscriptionPage::new(),
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme,
@@ -827,10 +830,11 @@ impl SettingsApp {
             self.appearance.left(&self.config, link.as_deref());
             self.ocr.left(&self.config, link.as_deref());
             self.translation_page.left(&self.config, link.as_deref());
+            self.transcription_page.left(&self.config, link.as_deref());
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
                 let until = Instant::now() + EXIT_QUEUED_SAVE_WAIT;
-                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link))
+                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link))
                     && Instant::now() < until
                 {
                     std::thread::sleep(Duration::from_millis(5));
@@ -1076,7 +1080,9 @@ impl SettingsApp {
         let scaling = u32::try_from(appearance.ui_scaling).unwrap_or(100);
         self.ui_scaling = scaling;
         self.persisted_ui_scaling = scaling;
-        self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
+        // The theme and the value it is compared with come from the same read.
+        self.theme = theme_of(&appearance, self.platform.accessibility.prefers_reduced_motion());
+        self.applied_theme = appearance.theme.clone();
 
         self.foreground = appearance.foreground;
         self.auto_clear_message_box = messages.auto_clear_message_box;
@@ -1352,7 +1358,9 @@ impl SettingsApp {
                 let stored_u32 = u32::try_from(stored).unwrap_or(self.ui_scaling);
                 self.ui_scaling = stored_u32;
                 self.persisted_ui_scaling = stored_u32;
-                self.theme = theme_from_config(&self.config, self.platform.accessibility.prefers_reduced_motion());
+                let (theme, applied) = theme_and_saved(&self.config, self.platform.accessibility.prefers_reduced_motion());
+                self.theme = theme;
+                self.applied_theme = applied;
                 ui.set_theme(self.theme.to_cpui_theme());
                 self.record_write_ok(
                     tr!(text::status::SCALING_CHANGED, percent = stored).to_string(),
@@ -1523,6 +1531,11 @@ impl App for SettingsApp {
         if !matches!(self.platform.updater.mode(), astarot_platform::UpdateMode::Install | astarot_platform::UpdateMode::Manual) {
             absent_sections.push(sections::UPDATER_CHECK);
             absent_sections.push(sections::UPDATER_SETTINGS);
+        }
+        // The filter of Whisper's results is drawn only while a Whisper engine is chosen.
+        let whisper = self.config.transcription().engine.as_deref().is_some_and(|engine| crate::transcription_page::WHISPER_ENGINES.contains(&engine));
+        if !whisper {
+            absent_sections.push(sections::TRANSCRIPTION_FILTER);
         }
         let frame_cx = FrameContext {
             theme: &theme,
@@ -1928,6 +1941,7 @@ impl App for SettingsApp {
         self.advanced.left(&self.config, self.core_link.as_deref());
         self.ocr.left(&self.config, self.core_link.as_deref());
         self.translation_page.left(&self.config, self.core_link.as_deref());
+        self.transcription_page.left(&self.config, self.core_link.as_deref());
         // A volume check stops with the window: no device stays open for a meter nobody sees.
         // What is typed on the Device and Appearance pages is sent as on leaving them.
         self.device.left(&self.config, self.core_link.as_deref());
@@ -2751,6 +2765,26 @@ impl SettingsApp {
             });
         }
 
+        // The rest of the speech recognition page: the engine, the models, the APIs, and how
+        // speech becomes messages. Showing it asks no service and turns no microphone on.
+        if page.id() == PageId::Transcription {
+            let link = self.core_link.clone();
+            let now = Instant::now();
+            // A window hidden in the tray or minimized may still draw: its page is not seen. It
+            // reads nothing then, and reads again once it is seen.
+            if self.hidden_in_tray || self.window_minimized() {
+                self.transcription_page.left(&self.config, link.as_deref());
+            } else if let Some(link) = &link
+                && let Some(wait) = self.transcription_page.poll(link, &self.config, now)
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            self.transcription_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), now);
+        } else {
+            // Another page is shown: a key or an address that was typed is saved.
+            self.transcription_page.left(&self.config, self.core_link.as_deref());
+        }
+
         // Set by the "restart now" button of a row whose change waits for a restart.
         let mut restart_clicked = false;
 
@@ -2760,7 +2794,11 @@ impl SettingsApp {
         // servers. Showing the page reads what the core keeps and asks no service.
         let translation_link = self.core_link.clone();
         let translation_now = Instant::now();
-        if let Some(link) = &translation_link
+        // A window hidden in the tray or minimized may still draw: its page is not seen. It
+        // reads nothing then, and reads again once it is seen.
+        if self.hidden_in_tray || self.window_minimized() {
+            self.translation_page.left(&self.config, translation_link.as_deref());
+        } else if let Some(link) = &translation_link
             && let Some(wait) = self.translation_page.poll(link, translation_now)
         {
             ui.request_repaint_after(wait.max(Duration::from_millis(16)));
