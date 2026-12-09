@@ -220,6 +220,22 @@ impl Transcription {
         self.epochs[index(source)].fetch_add(1, Ordering::SeqCst);
     }
 
+    /// Makes the running recorder's revision old while `recognising` says the switch is on, so
+    /// what it hands in from then on is dropped (RR-01, #1999). The revision moves only from the
+    /// value read before the switch was found on. When something moved it in between, such as
+    /// another off that has left a volume meter running with the newer revision, the switch is
+    /// read again, and that meter keeps its revision once the switch is off.
+    fn cut_off_recognition(&self, source: Source, recognising: impl Fn() -> bool) {
+        let revision = &self.revisions[index(source)];
+        let mut seen = revision.load(Ordering::SeqCst);
+        while recognising() {
+            match revision.compare_exchange(seen, seen + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return,
+                Err(now) => seen = now,
+            }
+        }
+    }
+
     /// `_messagePublicationGuard`: still current while the epoch holds (the mute is checked by
     /// the message pipeline itself).
     pub(crate) fn publication_guard(self: &Arc<Self>, source: Source) -> Guard {
@@ -821,9 +837,7 @@ impl Core {
             // transcript either finds its revision old or made its guard before the revocation.
             // Only a recognising recorder, which the reconfiguration below replaces, is cut off: a
             // volume meter alone would keep the old revision and lose its levels.
-            if self.config().read(key) {
-                self.transcription.revisions[index(source)].fetch_add(1, Ordering::SeqCst);
-            }
+            self.transcription.cut_off_recognition(source, || self.config().read(key));
             self.transcription.revoke(source);
         }
         if self.realtime_toggles() {
@@ -1348,5 +1362,51 @@ mod tests {
         let message = super::super::run_endpoint("transcription_mic");
         let told = told.0.lock().unwrap();
         assert!(!told.iter().any(|endpoint| endpoint == message), "the text heard before the switch went off reached the UI: {told:?}");
+    }
+
+    // RR-01 (#1999): the user's off and Talk AI taking the microphone do not share a lock, so both
+    // can find the switch on. When the other one finishes in between and leaves the volume meter
+    // running with a newer revision, this one must not make that revision old: the meter's own
+    // reconfiguration would keep it, and its levels would be dropped until the next one.
+    #[test]
+    fn an_off_spares_the_volume_meter_another_off_started_after_it_found_the_switch_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Arc::new(Told::default()));
+        let revisions = &core.transcription.revisions[index(Source::Mic)];
+        let other_off_done = std::cell::Cell::new(false);
+        let meter = std::cell::Cell::new(None);
+        core.transcription.cut_off_recognition(Source::Mic, || {
+            if other_off_done.replace(true) {
+                // The other off has written the switch off.
+                return false;
+            }
+            // This off finds the switch on. The other off then moves the revision before it
+            // waits for the lock, and again when it starts the meter alone.
+            revisions.fetch_add(2, Ordering::SeqCst);
+            meter.set(Some(revisions.load(Ordering::SeqCst)));
+            true
+        });
+        assert_eq!(Some(revisions.load(Ordering::SeqCst)), meter.get(), "the meter's revision was made old");
+    }
+
+    #[test]
+    fn an_off_moves_the_revision_once_while_the_switch_is_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Arc::new(Told::default()));
+        let revisions = &core.transcription.revisions[index(Source::Mic)];
+        let before = revisions.load(Ordering::SeqCst);
+        core.transcription.cut_off_recognition(Source::Mic, || false);
+        assert_eq!(revisions.load(Ordering::SeqCst), before, "a switch already off moved the revision");
+        core.transcription.cut_off_recognition(Source::Mic, || true);
+        assert_eq!(revisions.load(Ordering::SeqCst), before + 1);
+        // A recognising recorder started in between, with the switch still on, is cut off too.
+        let started = std::cell::Cell::new(false);
+        core.transcription.cut_off_recognition(Source::Mic, || {
+            if !started.replace(true) {
+                revisions.fetch_add(1, Ordering::SeqCst);
+            }
+            true
+        });
+        assert_eq!(revisions.load(Ordering::SeqCst), before + 3);
     }
 }
