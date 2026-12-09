@@ -467,9 +467,15 @@ fn listen(shared: Arc<Shared>, receiver: Receiver<Chunk>, settings: Settings, en
             queue.reset = true;
             queue.epoch = epoch;
         }
-        // Held back when it came or now, or heard before the last revocation: audio that waited
-        // in the channel through a mute is not heard after it either (RR-02).
-        if came_paused || came_in != epoch || shared.hold.paused.load(Ordering::SeqCst) {
+        // Heard before the last revocation: audio that waited in the channel through it is not
+        // heard after it either (RR-02). The segmenter was reset when the epoch moved, and none
+        // of the audio after that was fed to it, so it is not reset again for each such piece: a
+        // reset of the server's detection clears the server too.
+        if came_in != epoch {
+            continue;
+        }
+        // Held back when it came or now.
+        if came_paused || shared.hold.paused.load(Ordering::SeqCst) {
             if let Some((listener, _, _)) = listener.as_mut() {
                 listener.reset();
             }
@@ -666,6 +672,7 @@ fn noted(diagnostics: &Diagnostics, source: Source, vad: bool, notes: Vec<Note>)
 mod tests {
     use super::*;
     use crate::vad::{Cut, Segments, VadEngine};
+    use std::sync::atomic::AtomicUsize;
 
     #[test]
     fn no_request_starts_once_delivery_was_revoked_since_the_audio_was_heard() {
@@ -682,8 +689,10 @@ mod tests {
         assert!(Asking::begin(&shared, heard_in + 1).is_none(), "asked while stopping");
     }
 
-    /// A VAD that cuts nothing and keeps the first sample of each piece of audio it is fed.
-    struct Fed(Arc<Mutex<Vec<i16>>>);
+    /// A VAD that cuts nothing, keeps the first sample of each piece of audio it is fed and counts
+    /// its resets.
+    #[derive(Default)]
+    struct Fed(Arc<Mutex<Vec<i16>>>, Arc<AtomicUsize>);
 
     impl Segmenter for Fed {
         fn feed(&mut self, samples: &[i16]) -> Segments {
@@ -691,12 +700,14 @@ mod tests {
             Segments::default()
         }
 
-        fn reset(&mut self) {}
+        fn reset(&mut self) {
+            self.1.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     impl VadEngine for Fed {
         fn segmenter(&self, _: u32, _: usize, _: f64, _: Box<dyn Segmenter>) -> Box<dyn Segmenter> {
-            Box::new(Fed(Arc::clone(&self.0)))
+            Box::new(Fed(Arc::clone(&self.0), Arc::clone(&self.1)))
         }
     }
 
@@ -718,7 +729,7 @@ mod tests {
     fn audio_that_waited_for_the_listener_through_a_mute_is_not_heard() {
         let hold = Hold::default();
         let shared = Arc::new(Shared::new(Source::Mic, None, hold.clone(), Arc::new(|_| {})));
-        let fed = Arc::new(Mutex::new(Vec::new()));
+        let fed = Fed::default();
         let (sender, receiver) = sync_channel(8);
         let piece = |first: i16| shared.chunk(&[first; 160], 16000, 1);
         sender.send(piece(1)).unwrap();
@@ -729,10 +740,42 @@ mod tests {
         hold.paused.store(false, Ordering::SeqCst);
         sender.send(piece(3)).unwrap();
         drop(sender);
-        listen(Arc::clone(&shared), receiver, settings(Some(Vad(Arc::new(Fed(Arc::clone(&fed)))))), false, true);
+        let heard = Arc::clone(&fed.0);
+        listen(Arc::clone(&shared), receiver, settings(Some(Vad(Arc::new(fed)))), false, true);
 
-        assert_eq!(*fed.lock().unwrap(), [3], "audio from before the mute or from during it was heard");
+        assert_eq!(*heard.lock().unwrap(), [3], "audio from before the mute or from during it was heard");
         assert_eq!(shared.recent.lock().unwrap().len(), 3, "the meter did not hear all of it");
+    }
+
+    /// Pieces the capture handed over before a revocation reach the listener after it. The listener
+    /// drops them, and resets the segmenter once, when it finds the epoch moved: how many pieces
+    /// waited does not change how often the server's detection is cleared.
+    #[test]
+    fn audio_heard_before_a_revocation_is_dropped_with_one_reset() {
+        let hold = Hold::default();
+        let shared = Arc::new(Shared::new(Source::Mic, None, hold.clone(), Arc::new(|_| {})));
+        let fed = Fed::default();
+        let (heard, resets) = (Arc::clone(&fed.0), Arc::clone(&fed.1));
+        let (sender, receiver) = sync_channel(8);
+        let listener = {
+            let shared = Arc::clone(&shared);
+            std::thread::spawn(move || listen(shared, receiver, settings(Some(Vad(Arc::new(fed)))), false, true))
+        };
+        let piece = |first: i16| shared.chunk(&[first; 160], 16000, 1);
+        sender.send(piece(1)).unwrap();
+        until("the first piece was heard", || heard.lock().unwrap().len() == 1);
+        // Two pieces are handed over before the revocation and reach the listener after it.
+        let waited = [piece(2), piece(3)];
+        hold.epoch.fetch_add(1, Ordering::SeqCst);
+        for waiting in waited {
+            sender.send(waiting).unwrap();
+        }
+        sender.send(piece(4)).unwrap();
+        drop(sender);
+        listener.join().unwrap();
+
+        assert_eq!(*heard.lock().unwrap(), [1, 4], "audio from before the revocation was heard after it");
+        assert_eq!(resets.load(Ordering::SeqCst), 1, "the segmenter was reset for each piece that waited");
     }
 
     fn until(what: &str, condition: impl Fn() -> bool) {
