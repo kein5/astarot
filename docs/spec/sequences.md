@@ -101,8 +101,12 @@ sequenceDiagram
     S->>T: Translate into each target language (in parallel)
     alt The engine fails
       S->>S: Translate again with CTranslate2
-      S-->>UI: /run/selected_translation_engines, /run/translation_engines
-      S-->>UI: 400 /run/error_translation_engine
+      opt CTranslate2 cannot translate it either
+        opt The tab, its engine and its languages are still those at acceptance
+          S-->>UI: /run/selected_translation_engines, /run/translation_engines
+        end
+        S-->>UI: 400 /run/error_translation_engine
+      end
     end
   end
   opt The current send setting is on, and no newer number has been sent to OSC
@@ -134,9 +138,19 @@ sequenceDiagram
   participant E as Speech recognition engine
   participant V as VRChat (OSC)
   UI->>S: /set/enable/transcription_send
-  S-->>UI: 200 /set/enable/transcription_send = whether it started
-  opt The chosen microphone is missing
-    S-->>UI: 400 /run/error_device {error_code: DEVICE_NO_MIC}
+  alt No speech recognition engine is selected
+    S-->>UI: 400 /set/enable/transcription_send {error_code: TRANSCRIPTION_ENGINE_NOT_SELECTED, data: false}
+  else The recorder does not start
+    S-->>UI: /set/disable/transcription_send = false
+    opt The engine cannot be made
+      S-->>UI: 400 /set/enable/transcription_send {error_code: TRANSCRIPTION_ENGINE_UNAVAILABLE, data: false}
+    end
+    opt The microphone cannot be opened
+      S-->>UI: /run/transcription_recognition_error
+    end
+    S-->>UI: 200 /set/enable/transcription_send = false
+  else It starts
+    S-->>UI: 200 /set/enable/transcription_send = true
   end
   loop For each utterance
     Mic->>S: Sound above the sensitivity
@@ -155,8 +169,9 @@ sequenceDiagram
   end
 ```
 
+- The notifications sent while the switch starts come before its answer. When there is no microphone to open, the Mic input switch only turns off, and nothing names the missing device: `/run/error_device` (`DEVICE_NO_MIC` or `DEVICE_NO_SPEAKER`) is sent only by Listening and by the volume meters.
 - The speaker side (Listening) follows the same flow: it recognizes in the target languages and translates into your language. It sends to VRChat only when "Send received message to VRChat" is on, and the notification is `/run/transcription_receive_speaker_message`.
-- On Linux, and on Windows with Local (speech.cpp) chosen as the speech recognition engine, the Mic input switch starts real-time speech recognition, and the results arrive as `/run/realtime_caption`. With the bundled server, each switch starts the server it uses on its own (#1242): Mic input's (`asr`), and Listening's own (`asr_listening`) while Listening has a model of its own; otherwise Listening uses `asr` too. A server a switch started stops once no source uses it. No setting turns this off (#1396, decided on 2026-11-28): a `start_server` that an earlier version saved is read and left out, and the settings page has no start or stop for these servers. It shows the state of each, Mic input's and Listening's own. A server that hangs is started again by turning its switch off and on. The start and stop of each input on the realtime captions page are shown for an external server only: with the bundled server, the main window's and the tray's switches are the one way to start captions (#1396 ★3). When Listening's own server does not fit in the GPU memory beside Mic input's, the Listening switch is refused with `realtime_asr_models_do_not_fit`, and nothing else changes. `/get/data/realtime_asr_models` lists the models of a source's server (`{"source": "speaker"}`, Mic input's without one).
+- On Linux, and on Windows with Local (speech.cpp) chosen as the speech recognition engine, the Mic input switch starts real-time speech recognition, and the results arrive as `/run/realtime_caption`. With the bundled server, each switch starts the server it uses on its own (#1242): Mic input's (`asr`), and Listening's own (`asr_listening`) while Listening has a model of its own; otherwise Listening uses `asr` too. A server a switch started stops once no source uses it. No setting turns this off (#1396, decided on 2026-11-28): a `start_server` that an earlier version saved is read and left out, and the settings page has no start or stop for these servers. It shows the state of each, Mic input's and Listening's own. Turning a switch off stops its server only once nothing else uses it, and a switch turned on while its server is still stopping is refused with `speech_server_busy`. A server that hangs therefore starts again when every switch that uses it is turned off and one is turned on after the server has stopped. The start and stop of each input on the realtime captions page are shown for an external server only: with the bundled server, the main window's and the tray's switches are the one way to start captions (#1396 ★3). When Listening's own server does not fit in the GPU memory beside Mic input's, the Listening switch is refused with `realtime_asr_models_do_not_fit`, and nothing else changes. `/get/data/realtime_asr_models` lists the models of a source's server (`{"source": "speaker"}`, Mic input's without one).
 - With "Pre-start ASR and TTS servers at launch" on (`START_SPEECH_SERVERS_AT_LAUNCH`, off by default; #1154, model B decided on 2026-11-28), the core starts, after the start-up, the bundled servers that the switches would start now, one after another: Mic input's and Listening's own ASR servers (only for a source that uses the bundled server), then the TTS servers of the languages TTS reads, with translation counted as on. No switch turns on. A server started this way runs until the first switch that uses it is turned on. That switch takes it over without starting it again, and from then on the server stops with the switch, like one the switch started. Turning another switch on or off does not stop it.
 
 ## Text to speech and stopping
@@ -324,8 +339,12 @@ sequenceDiagram
     S->>T: 相手の言語ごとに翻訳（並行）
     alt エンジンが失敗
       S->>S: CTranslate2 で訳し直す
-      S-->>UI: /run/selected_translation_engines、/run/translation_engines
-      S-->>UI: 400 /run/error_translation_engine
+      opt CTranslate2 でも訳せない
+        opt タブとそのエンジンと言語が受け付けたときのまま
+          S-->>UI: /run/selected_translation_engines、/run/translation_engines
+        end
+        S-->>UI: 400 /run/error_translation_engine
+      end
     end
   end
   opt 現在の送信設定がオンで、より新しい番号をOSCへ送っていない
@@ -357,9 +376,19 @@ sequenceDiagram
   participant E as 音声認識エンジン
   participant V as VRChat（OSC）
   UI->>S: /set/enable/transcription_send
-  S-->>UI: 200 /set/enable/transcription_send = 開始できたか
-  opt 選んだマイクがない
-    S-->>UI: 400 /run/error_device {error_code: DEVICE_NO_MIC}
+  alt 音声認識エンジンを選んでいない
+    S-->>UI: 400 /set/enable/transcription_send {error_code: TRANSCRIPTION_ENGINE_NOT_SELECTED, data: false}
+  else 録音を始められない
+    S-->>UI: /set/disable/transcription_send = false
+    opt エンジンを作れない
+      S-->>UI: 400 /set/enable/transcription_send {error_code: TRANSCRIPTION_ENGINE_UNAVAILABLE, data: false}
+    end
+    opt マイクを開けない
+      S-->>UI: /run/transcription_recognition_error
+    end
+    S-->>UI: 200 /set/enable/transcription_send = false
+  else 始まった
+    S-->>UI: 200 /set/enable/transcription_send = true
   end
   loop 発話ごと
     Mic->>S: 感度を超えた音
@@ -378,8 +407,9 @@ sequenceDiagram
   end
 ```
 
+- スイッチの開始の間に送る通知は、その答えより先に届く。開くマイクがないときは、マイク入力のスイッチがオフになるだけで、どのデバイスがないかは知らせない。`/run/error_device`（`DEVICE_NO_MIC`または`DEVICE_NO_SPEAKER`）を送るのは、聞き取りと音量計だけである。
 - スピーカー側（聞き取り）は同じ流れで、相手の言語で認識し、自分の言語へ訳す。VRChatへ送るのは「受信したメッセージをVRChatに送信する」がオンのときだけで、通知は`/run/transcription_receive_speaker_message`になる。
-- Linuxと、音声認識エンジンにローカル（speech.cpp）を選んだWindowsでは、マイク入力のスイッチがリアルタイム音声認識を始め、結果は`/run/realtime_caption`で届く。同梱サーバーでは、それぞれのスイッチが自分の使うサーバーを単独で起動する（#1242）。マイク入力は`asr`、聞き取りは自分のモデルを持つ間は`asr_listening`で、そうでないときは聞き取りも`asr`を使う。スイッチが起動したサーバーは、使う入力がなくなると止める。これをオフにする設定はない（#1396、2026-11-28の決定）。以前の版が保存した`start_server`は読んで捨て、設定画面にもこれらのサーバーの起動と停止はない。設定画面はマイク入力のサーバーと聞き取りのサーバーのそれぞれの状態を示す。固まったサーバーは、そのスイッチを切って入れ直すと起動し直す。リアルタイム字幕のページの入力ごとの開始と停止は、外部サーバーのときだけ出す。同梱サーバーでは、字幕を始める方法はメイン画面とシステムトレイのスイッチだけである（#1396の★3）。聞き取りのサーバーがマイク入力のサーバーと一緒にはGPUのメモリに収まらないときは、聞き取りのスイッチを`realtime_asr_models_do_not_fit`で断り、ほかには何も変えない。`/get/data/realtime_asr_models`は、入力が使うサーバーのモデルを返す（`{"source": "speaker"}`。省略するとマイク入力）。
+- Linuxと、音声認識エンジンにローカル（speech.cpp）を選んだWindowsでは、マイク入力のスイッチがリアルタイム音声認識を始め、結果は`/run/realtime_caption`で届く。同梱サーバーでは、それぞれのスイッチが自分の使うサーバーを単独で起動する（#1242）。マイク入力は`asr`、聞き取りは自分のモデルを持つ間は`asr_listening`で、そうでないときは聞き取りも`asr`を使う。スイッチが起動したサーバーは、使う入力がなくなると止める。これをオフにする設定はない（#1396、2026-11-28の決定）。以前の版が保存した`start_server`は読んで捨て、設定画面にもこれらのサーバーの起動と停止はない。設定画面はマイク入力のサーバーと聞き取りのサーバーのそれぞれの状態を示す。スイッチを切っても、サーバーを止めるのはほかに使うものがなくなったときだけである。サーバーがまだ止まる途中にスイッチを入れると、`speech_server_busy`で断る。そのため、固まったサーバーは、それを使うスイッチをすべて切り、サーバーが止まってからスイッチを入れると起動し直す。リアルタイム字幕のページの入力ごとの開始と停止は、外部サーバーのときだけ出す。同梱サーバーでは、字幕を始める方法はメイン画面とシステムトレイのスイッチだけである（#1396の★3）。聞き取りのサーバーがマイク入力のサーバーと一緒にはGPUのメモリに収まらないときは、聞き取りのスイッチを`realtime_asr_models_do_not_fit`で断り、ほかには何も変えない。`/get/data/realtime_asr_models`は、入力が使うサーバーのモデルを返す（`{"source": "speaker"}`。省略するとマイク入力）。
 - 「起動時にASR・TTSサーバーを事前起動」（`START_SPEECH_SERVERS_AT_LAUNCH`、既定はオフ。#1154、2026-11-28に決めたモデルのB）がオンのときは、中核は起動の処理のあとで、今スイッチを入れたら起動する同梱サーバーを1つずつ起動する。順番は、マイク入力と聞き取りのASRサーバー（同梱サーバーを使う入力の分だけ）、次に読み上げが読む言語のTTSサーバーで、翻訳はオンとして数える。スイッチはどれもオンにならない。こうして起動したサーバーは、それを使うスイッチを初めて入れるまで動き続ける。そのスイッチはサーバーを起動し直さずに引き継ぎ、それからはスイッチが起動したサーバーと同じく、スイッチと一緒に止まる。ほかのスイッチを入れたり切ったりしても止まらない。
 
 ## 読み上げと停止

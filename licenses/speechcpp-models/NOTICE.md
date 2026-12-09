@@ -8,15 +8,18 @@ destination) and agrees. The file comes straight from the pinned Hugging Face
 revision to the user's PC and is checked against its size and SHA-256.
 VRCT-VOX does not redistribute, modify or host any of them.
 
-The files, sizes and SHA-256 are speech.cpp 0.11.4's (the same as 0.11.0's)
-(`speech models --json`, copied by `tools/speechcpp_models.py` into
-`native/ops/data/speechcpp_models.json`). The revisions are those of 0.11.0
-and 0.11.2: 0.11.4 moves every name but `parakeet-tdt-0.6b-v3` to a revision
-that changes only the model card, and the tool keeps a pinned revision while
-the name's files stay the same. This ledger records
+The files, sizes and SHA-256 are speech.cpp 0.15.0's (the same as 0.11.0's
+for the names offered before) (`speech models --json`, copied by
+`tools/speechcpp_models.py` into `native/ops/data/speechcpp_models.json`). The
+revisions of those names are those of 0.11.0 and 0.11.2: 0.11.4 moved every
+name but `parakeet-tdt-0.6b-v3` to a revision that changes only the model card,
+0.15.0 names the same revisions as 0.11.4, and the tool keeps a pinned revision
+while the name's files stay the same. This ledger records
 the license review, made on 2026-11-16 against the pinned revisions and the
 upstream model cards. `parakeet-tdt_ctc-0.6b-ja-dialogue`, which speech.cpp
-0.11.4 added, was reviewed on 2026-12-04 at the revision 0.11.4 names.
+0.11.4 added, was reviewed on 2026-12-04 at the revision 0.11.4 names, and
+`cohere-transcribe-2.0` and `cohere-transcribe-2.0-nano`, which 0.13.0 added,
+on 2026-12-09 at the revisions 0.15.0 names.
 
 | speech.cpp name | Upstream model (revision converted) | GGUF repository @ pinned revision | License | Files |
 |---|---|---|---|---|
@@ -28,17 +31,20 @@ upstream model cards. `parakeet-tdt_ctc-0.6b-ja-dialogue`, which speech.cpp
 | `parakeet-tdt-0.6b-v3` | [nvidia/parakeet-tdt-0.6b-v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) @ `541d1f99c6b0c3cd0b11a95167540bb8edefd82b` | [sakasegawa/parakeet-tdt-0.6b-v3-GGUF](https://huggingface.co/sakasegawa/parakeet-tdt-0.6b-v3-GGUF/tree/b7ed82dbfba6e63da0ef9cf5104f5fc67da44414) @ `b7ed82dbfba6e63da0ef9cf5104f5fc67da44414` | CC BY 4.0 | F16 (default), Q8_0, Q6_K, Q5_K, Q4_K |
 | `haas-ja-v1.0` | [third-intelligence/Haas-ja-v1.0](https://huggingface.co/third-intelligence/Haas-ja-v1.0) @ `660728d39019e5e065046154beca44ac9a66a540` | [sakasegawa/Haas-ja-v1.0-GGUF](https://huggingface.co/sakasegawa/Haas-ja-v1.0-GGUF/tree/6b965d5007ba780585de51549d57a8c1c0d67c7e) @ `6b965d5007ba780585de51549d57a8c1c0d67c7e` | Apache-2.0 | Q8_0 (default), F16, Q6_K, Q5_K, Q4_K |
 | `nemotron-3.5-transcribe` | [nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B) @ `ef905575a106fdad904f3b0ce661dccad654607d` | [sakasegawa/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF](https://huggingface.co/sakasegawa/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-GGUF/tree/55d289085ed6b1acd1cfd2e6cf279fdeb32fee5f) @ `55d289085ed6b1acd1cfd2e6cf279fdeb32fee5f` | OpenMDW-1.1 | IQ4_NL (default), F16, Q8_0 |
+| `cohere-transcribe-2.0` | [CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) @ `48365bd792a8542f8a833ee468c261106a9dc80d` | [sakasegawa/cohere-transcribe-2.0-GGUF](https://huggingface.co/sakasegawa/cohere-transcribe-2.0-GGUF/tree/2216e3e003943341daeebb0bdcd82cf9f749c188) @ `2216e3e003943341daeebb0bdcd82cf9f749c188` | Apache-2.0 | Q8_0 (default), F16, Q6_K, Q5_K, Q4_K |
+| `cohere-transcribe-2.0-nano` | [CohereLabs/cohere-transcribe-2.0-nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) @ `5c711e69110b7a9759876fe2e1ad4d831ab7bdc8` | [sakasegawa/cohere-transcribe-2.0-nano-GGUF](https://huggingface.co/sakasegawa/cohere-transcribe-2.0-nano-GGUF/tree/4155e4a616703c5ca9c62e75b3fb73c12abaaecf) @ `4155e4a616703c5ca9c62e75b3fb73c12abaaecf` | Apache-2.0 | Q8_0 (default), F16, Q6_K, Q5_K, Q4_K |
 
 ## What was checked
 
 - The license of every GGUF repository at its pinned revision (model card
-  metadata and text) and of its upstream model. They agree for all eight. None
+  metadata and text) and of its upstream model. They agree for all ten. None
   is gated, needs a login or accepting terms on Hugging Face, or limits
   commercial use.
-- Apache-2.0 (Qwen3-ASR, ReazonSpeech, Haas-ja). Redistribution would need the
-  license and notices to go with the files. VRCT-VOX does not redistribute, and
-  the review dialog links the model card and the license (Haas-ja: the
-  `LICENSE` file in the repository).
+- Apache-2.0 (Qwen3-ASR, ReazonSpeech, Haas-ja, Cohere Transcribe 2.0 and its
+  Nano). Redistribution would need the license and notices to go with the
+  files. VRCT-VOX does not redistribute, and the review dialog links the model
+  card and the license (Haas-ja and Cohere: the `LICENSE` file in the
+  repository). Cohere's cards add no use policy to the license.
 - CC BY 4.0 (the three Parakeet models). Sharing the model needs credit to
   NVIDIA, a link to the license and a note of changes. Parakeet ja dialogue is
   DeNA's fine-tune of Parakeet ja under the same license, so sharing it needs
@@ -62,11 +68,13 @@ upstream model cards. `parakeet-tdt_ctc-0.6b-ja-dialogue`, which speech.cpp
 
 ## Left out
 
-None of the eight names was left out for its license. speech.cpp 0.11.4 also
+None of the ten names was left out for its license. speech.cpp 0.11.4 also
 lists `haas-ja-v1.0-dialogue`, `nemotron-3.5-asr-streaming-0.6b-ja-dialogue`
 and `nemotron-3.5-asr-streaming-0.6b`. They are not offered: the decision of
 2026-12-04 (PR #1800) chose Parakeet ja dialogue alone, from accuracy, not
-from licenses, and this ledger does not review them. Nemotron 3.5 Transcribe
+from licenses, and this ledger does not review them. Nor does it review
+`haru-122b-preview`, the dialogue model that speech.cpp 0.12.0 added, which
+the app does not use (ADR-018). Nemotron 3.5 Transcribe
 is offered although its smallest file is 19.00 GB (18,997,225,856 bytes) and
 it needs memory to match. Its notice says so before consent, and it is never
 chosen by default.
@@ -75,17 +83,20 @@ chosen by default.
 
 The same terms apply: VRCT-VOX does not ship, redistribute, modify or host
 these files. They are pinned by hand in the model download catalog
-(`native/ops/src/downloads/catalog.rs`), to the file speech.cpp
-0.10.0, 0.11.0, 0.11.2 and 0.11.4 fetch for each name (the revisions, sizes and SHA-256
-are the same in all four). The review was made on 2026-11-16 against the pinned revisions;
+(`native/model-catalog/src/entries.rs`), to the file speech.cpp
+0.10.0, 0.11.0, 0.11.2, 0.11.4 and 0.15.0 fetch for each name (the revisions, sizes and SHA-256
+are the same in all five). The review was made on 2026-11-16 against the pinned revisions;
 the details are in `docs/internals/licensing.md`
-("speech.cppの読み上げモデルの追加").
+("Additional speech.cpp TTS models"). `irodori-tts-v5`, which speech.cpp 0.15.0
+added, was reviewed on 2026-12-09 at the revision 0.15.0 names ("Cohere
+Transcribe 2.0 and Irodori-TTS v5" in the same file).
 
 | speech.cpp name | GGUF repository @ pinned revision | License | Files offered |
 |---|---|---|---|
 | `irodori-tts-mf` | [sakasegawa/Irodori-TTS-v4.1-Small-MF-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-MF-GGUF/tree/9db7da1bec3d1069ef8e29732e0497be60c7b047) @ `9db7da1bec3d1069ef8e29732e0497be60c7b047` | MIT (model, codec) + Apache-2.0 (codec base) | F16 (default), Q8_0 |
 | `irodori-tts` | [sakasegawa/Irodori-TTS-v4.1-Small-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-GGUF/tree/66fe2cde1973fd44e7202fbe36df722103958188) @ `66fe2cde1973fd44e7202fbe36df722103958188` | MIT (model, codec) + Apache-2.0 (codec base) | F16 (default) |
 | `irodori-tts-large` | [sakasegawa/Irodori-TTS-v4-Large-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v4-Large-GGUF/tree/79cae5947a97e941c62912749e1387c8b35ec16b) @ `79cae5947a97e941c62912749e1387c8b35ec16b` | Gemma Terms of Use, with the Gemma Prohibited Use Policy + MIT + Apache-2.0 | Q8_0 (default) |
+| `irodori-tts-v5` | [sakasegawa/Irodori-TTS-v5-Small-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-GGUF/tree/2ee8d8a2446038ea34ef09d55f5c0ad51251af33) @ `2ee8d8a2446038ea34ef09d55f5c0ad51251af33`, converted from [Aratako/Irodori-TTS-v5-Small](https://huggingface.co/Aratako/Irodori-TTS-v5-Small) | MIT (model, codec) + Apache-2.0 (codec base) | Q8_0 (default) |
 | `qwen3-tts-0.6b` | [sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF](https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF/tree/fd9df9364613a92a86b4137074bc281204823033) @ `fd9df9364613a92a86b4137074bc281204823033` | Apache-2.0 | Q8_0 (default), Q5_K |
 | `qwen3-tts-1.7b` | [sakasegawa/Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF](https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF/tree/a72e6c6575d67652488cdffc1c863215a9899978) @ `a72e6c6575d67652488cdffc1c863215a9899978` | Apache-2.0 | Q8_0 (default) |
 
@@ -97,8 +108,10 @@ separate commercial from other use and allow redistribution with conditions
 VRCT-VOX does not redistribute; the review dialog names the terms and links
 `GEMMA_TERMS_OF_USE.md`, `GEMMA_PROHIBITED_USE_POLICY.md`, `LICENSE-MIT` and
 `LICENSE-APACHE-2.0` one by one, and the model is never the default pick. The
-Irodori-TTS model cards also prohibit imitating a voice without consent and
-misleading synthetic speech.
+Irodori-TTS model cards, v5's included, also prohibit imitating a voice without
+consent and misleading synthetic speech. Irodori-TTS v5 is not under the Gemma
+Terms of Use: its encoders start from `sbintuitions/modernbert-ja-310m` (MIT),
+and the Gemma 4 model that rewrote its training captions is Apache-2.0.
 
 ## Left out: drama-3
 

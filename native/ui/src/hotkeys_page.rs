@@ -51,6 +51,11 @@ const TOGGLES: [&str; 6] = ["toggle_vrct_visibility", "toggle_translation", "tog
 /// a keyboard's delay before it repeats.
 const REPEAT_GAP: std::time::Duration = std::time::Duration::from_millis(1200);
 
+/// Whether `key` presses a button: the key that may have started a wait for keys.
+fn is_starter_key(key: KeyCode) -> bool {
+    matches!(key, KeyCode::Named(Key::Enter | Key::Space) | KeyCode::Char(' '))
+}
+
 /// The id the keys are tried under before they are saved: none of the actions'.
 const TRIAL: &str = "hotkeys_page.trial";
 
@@ -197,9 +202,10 @@ pub struct HotkeysPage {
     writes: Writes,
     /// The action whose row waits for keys.
     recording: Option<&'static str>,
-    /// When Enter or Space came last while a row waits: the key that started the wait repeats
-    /// while it is held, and is not taken as the keys to use.
-    starter_seen: Option<std::time::Instant>,
+    /// The key that started the wait (Enter or Space, pressed on the row's button), and when it
+    /// came last: it repeats while it is held, and is not taken as the keys to use. None when
+    /// the pointer started the wait.
+    starter: Option<(KeyCode, std::time::Instant)>,
     /// What was said under a row, by its action.
     said: Option<(&'static str, Said)>,
     /// Whether the hotkeys were dropped for the page.
@@ -369,7 +375,14 @@ impl HotkeysPage {
                         // The button waits for keys; it keeps the keyboard, so that the keys
                         // pressed next come to it.
                         self.recording = Some(action);
-                        self.starter_seen = Some(std::time::Instant::now());
+                        // Started by the keyboard: the key that pressed the button is noted.
+                        let started_by = ui
+                            .input()
+                            .shortcuts
+                            .iter()
+                            .find(|shortcut| shortcut.mods == cpui::Mods::default() && is_starter_key(shortcut.key))
+                            .map(|shortcut| shortcut.key);
+                        self.starter = started_by.map(|key| (key, std::time::Instant::now()));
                         self.said = None;
                         ui.focus(&field);
                     }
@@ -408,19 +421,18 @@ impl HotkeysPage {
     /// held, or stops waiting on Esc, on Tab, on a press of the pointer elsewhere, or on a press
     /// of the button itself.
     fn listen(&mut self, ui: &mut Ui<'_>, action: &'static str, field: &cpui::Response, saved: &Value, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
-        // Only the first key of the frame counts: waiting ends with it. Enter or Space alone
-        // that comes within REPEAT_GAP of the one before is the key that started the wait,
-        // repeating while it is held: it is passed over. Pressed again after a pause, it is
-        // taken.
+        // Only the first key of the frame counts: waiting ends with it. The key that started the
+        // wait, alone, within REPEAT_GAP of its last coming, is that key repeating while it is
+        // held: it is passed over. Pressed again after a pause, or any other key, is taken.
         let first: Option<Shortcut> = ui.input().shortcuts.first().cloned();
         if let Some(shortcut) = &first
             && shortcut.mods == cpui::Mods::default()
-            && matches!(shortcut.key, KeyCode::Named(Key::Enter | Key::Space) | KeyCode::Char(' '))
-            && let Some(seen) = self.starter_seen
+            && let Some((key, seen)) = self.starter
+            && shortcut.key == key
         {
             let now = std::time::Instant::now();
             if now.duration_since(seen) < REPEAT_GAP {
-                self.starter_seen = Some(now);
+                self.starter = Some((key, now));
                 return;
             }
         }
