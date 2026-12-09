@@ -292,3 +292,16 @@ fn a_message_sent_with_enter_keeps_its_caret_where_it_was() {
     stage.type_text("x");
     assert_eq!(stage.app.draft, "axb");
 }
+#[test]
+fn text_typed_in_the_frame_of_the_enter_is_sent_with_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("ab");
+    stage.key(Key::Left);
+    // "x" and Enter reach the window in one frame.
+    stage.ctx.input.text.push('x');
+    stage.ctx.input.keys.push(Key::Enter);
+    stage.frames(3);
+    assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
+    assert_eq!(stage.app.draft, "axb", "the letter is kept, and no line break");
+}
