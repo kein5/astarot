@@ -231,6 +231,8 @@ pub struct UserModels {
     read_at: Option<Instant>,
     /// When the list was last shown: a gap means it is shown anew.
     polled_at: Option<Instant>,
+    /// Whether the read under way was sent before a change that went through.
+    read_stale: bool,
     request: RequestSlot,
     sent: Option<Sent>,
     sent_at: Option<Instant>,
@@ -289,7 +291,9 @@ impl UserModels {
         if !ready {
             return None;
         }
+        // A read sent before a change that went through tells the list from before it.
         if let Some(reply) = self.read.poll(link)
+            && !std::mem::take(&mut self.read_stale)
             && let Ok(state) = reply.outcome
         {
             self.take_state(&state);
@@ -300,6 +304,7 @@ impl UserModels {
             match reply.outcome {
                 Ok(state) => {
                     self.take_state(&state);
+                    self.read_stale = self.read.is_pending();
                     self.refusal = None;
                     // The form is cleared once the list holds a new model with the name sent;
                     // a duplicate refused must not read as the model just registered.
