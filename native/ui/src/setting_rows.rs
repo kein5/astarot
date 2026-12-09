@@ -224,6 +224,121 @@ pub fn page_pointer(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, 
     pressed
 }
 
+/// The values of a page's sliders that are not the saved ones: what a slider shows while it is
+/// held, before it is let go.
+#[derive(Debug, Default)]
+pub struct Sliders {
+    held: HashMap<&'static str, i64>,
+}
+
+impl Sliders {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the slider is held now, or was in the last frame.
+    pub fn is_held(&self, id: &str) -> bool {
+        self.held.contains_key(id)
+    }
+
+    /// Forgets what was held: the page is no longer shown.
+    pub fn clear(&mut self) {
+        self.held.clear();
+    }
+}
+
+/// A row with one slider: a setting that is a number in a range.
+pub struct SliderRow<'a> {
+    /// The row's id: among the settings the search finds, and among its page's sliders.
+    pub id: &'static str,
+    pub label: Key,
+    pub description: Option<Key>,
+    /// The value to show while the slider is not held: the saved one, or the one sent while the
+    /// core has not answered.
+    pub value: i64,
+    pub min: i64,
+    pub max: i64,
+    pub step: i64,
+    /// The value in words, as it is shown beside the slider and read by assistive technology.
+    pub said: &'a dyn Fn(i64) -> String,
+    /// Whether the slider takes no change now: the core is not ready, or a change is on its way.
+    pub disabled: bool,
+    /// What the core refused of the last change, in words.
+    pub refusal: Option<&'a str>,
+}
+
+/// Draws a row with a slider. Answers the value to save, once: when the slider is let go on a
+/// value other than the one shown before, or at once for a step by the keyboard or by assistive
+/// technology, which holds nothing (DESIGN.md). Its host sends the change.
+pub fn slider_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, sliders: &mut Sliders, row: SliderRow<'_>) -> Option<i64> {
+    let label = row.label.to_string();
+    let description = row.description.map(|key| key.to_string());
+    let saved = row.value.clamp(row.min, row.max);
+    let mut shown = sliders.held.get(row.id).copied().unwrap_or(saved);
+    let mut pressed = false;
+    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+        let mut focused = false;
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                let said = (row.said)(shown);
+                let response =
+                    ui.slider(&mut shown, row.min..=row.max).step(row.step).disabled(row.disabled).aria_label(&label).aria_value(&said).response();
+                land(ui, page, row.id, &response, row.disabled);
+                if response.changed() {
+                    sliders.held.insert(row.id, shown);
+                    // The words for the value were made before the slider took the change.
+                    ui.request_repaint();
+                }
+                pressed = response.pressed();
+                focused = response.focused();
+                ui.text((row.said)(shown)).text_color(theme.palette.secondary_text);
+            });
+            said_under(ui, theme, None, row.refusal);
+        });
+        focused
+    });
+    if pressed {
+        return None;
+    }
+    // Let go, or stepped without being held: saved when it is another value.
+    let value = sliders.held.remove(row.id)?;
+    (value != saved && !row.disabled).then_some(value)
+}
+
+/// A row with one choice among a few.
+pub struct ChoiceRow<'a> {
+    /// The row's id among the settings the search finds.
+    pub id: &'static str,
+    pub label: Key,
+    pub description: Option<Key>,
+    /// The choice to show: the saved one.
+    pub value: &'a str,
+    /// The choices: what is saved, and what is shown.
+    pub options: &'a [(String, String)],
+    /// Whether the row takes no change now.
+    pub disabled: bool,
+    /// What the core refused of the last change, in words.
+    pub refusal: Option<&'a str>,
+}
+
+/// Draws a row with a select. Answers the choice to save when another one was chosen. Its host
+/// sends the change.
+pub fn choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, row: ChoiceRow<'_>) -> Option<String> {
+    let label = row.label.to_string();
+    let description = row.description.map(|key| key.to_string());
+    let mut chosen = row.value.to_owned();
+    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+        let mut focused = false;
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+            let response = ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).response();
+            land(ui, page, row.id, &response, row.disabled);
+            focused = response.focused();
+            said_under(ui, theme, None, row.refusal);
+        });
+        focused
+    });
+    (chosen != row.value && !row.disabled).then_some(chosen)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

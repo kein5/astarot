@@ -47,6 +47,8 @@ pub mod sections {
     pub const VR_PANEL: &str = "vr_panel";
     /// What the captions show, and voice typing.
     pub const VR_COMMON: &str = "vr_common";
+    /// Where each caption overlay of the headset stands and how it looks.
+    pub const VR_LOOK: &str = "vr_look";
 }
 
 /// One setting the search finds.
@@ -289,6 +291,50 @@ pub const SETTINGS: &[SettingEntry] = &[
             Some(config_page::vr::vr_panel::reset_launcher::DESC),
             &[],
         )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vr.overlay_look",
+            PageId::Vr,
+            sections::VR_LOOK,
+            config_page::vr::SECTION_LABEL_OVERLAY_LOOK,
+            Some(config_page::vr::position_rotation::DESC),
+            &[
+                config_page::vr::SINGLE_LINE,
+                config_page::vr::MULTI_LINES,
+                config_page::vr::position_rotation::LABEL,
+                config_page::vr::X_POSITION,
+                config_page::vr::Y_POSITION,
+                config_page::vr::Z_POSITION,
+                config_page::vr::X_ROTATION,
+                config_page::vr::Y_ROTATION,
+                config_page::vr::Z_ROTATION,
+                config_page::vr::OPACITY,
+                config_page::vr::UI_SCALING,
+                config_page::vr::DISPLAY_DURATION,
+                config_page::vr::FADEOUT_DURATION,
+                config_page::vr::TRACKER,
+                config_page::vr::HMD,
+                config_page::vr::LEFT_HAND,
+                config_page::vr::RIGHT_HAND,
+            ],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "vr.sample_text",
+            PageId::Vr,
+            sections::VR_LOOK,
+            config_page::vr::sample_text_button::LABEL,
+            Some(config_page::vr::sample_text_button::DESC),
+            &[config_page::vr::sample_text_button::START, config_page::vr::sample_text_button::STOP],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry("vr.restore_default_settings", PageId::Vr, sections::VR_LOOK, config_page::vr::RESTORE_DEFAULT_SETTINGS, None, &[])
     },
     SettingEntry {
         advanced: true,

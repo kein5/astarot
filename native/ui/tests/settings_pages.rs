@@ -55,7 +55,7 @@ impl App for Host {
         ui.column().fill().p(12.0).bg(theme.palette.canvas).children(|ui| {
             frame.show(ui, &cx, &mut |ui: &mut Ui<'_>, page: &mut PageUi<'_>| match page.id() {
                 PageId::Vrchat => self.opened.extend(self.vrchat.show(ui, &theme, page, &config, None)),
-                PageId::Vr => self.captions.show(ui, &theme, page, &config, None),
+                PageId::Vr => self.captions.show(ui, &theme, page, &config, None, Instant::now()),
                 _ => page.pending(ui),
             });
         });
@@ -447,4 +447,42 @@ fn the_search_leaves_out_start_with_steamvr_where_steamvr_cannot_start_the_app()
     assert!(!app.settings_frame_mut().open_setting("vr.steamvr_auto_launch"));
     assert!(app.settings_frame_mut().open_setting("vr.overlay_small_log"));
     assert_eq!(app.settings_frame().page(), PageId::Vr);
+}
+
+#[test]
+fn the_look_of_the_headsets_captions_is_behind_more_settings() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Vr);
+    assert!(stage.find(Role::Slider, "Opacity").is_none(), "closed until asked for");
+    stage.open_more();
+    assert!(stage.says("Caption overlay position and look"));
+    // The ten numbers of the look, each a slider named for what it sets, with the saved value.
+    let sliders = stage.labels(Role::Slider);
+    for name in [
+        "X-axis (left-right)", "Y-axis (up-down)", "Z-axis (front-back)", "X-axis rotation", "Y-axis rotation", "Z-axis rotation",
+        "Opacity", "UI scaling", "Display duration", "Fade-out duration",
+    ] {
+        assert!(sliders.iter().any(|slider| slider == name), "{name}: {sliders:?}");
+    }
+    assert!(stage.says("100%"), "the opacity and the size of a new profile");
+    assert!(stage.says("5 seconds") && stage.says("2 seconds"));
+    assert!(stage.says("0.00"));
+    // Without a core nothing can be changed.
+    assert!(stage.node(Role::Slider, "Opacity").is_disabled());
+
+    // What is saved for the one-line overlay shows, and the other overlay has values of its own.
+    let mut small = stage.app.config.read(keys::OVERLAY_SMALL_LOG_SETTINGS);
+    small["opacity"] = serde_json::json!(0.35);
+    small["y_rotation"] = serde_json::json!(-45.0);
+    stage.app.config.write(keys::OVERLAY_SMALL_LOG_SETTINGS, small).expect("saved");
+    stage.frames(3);
+    assert!(stage.says("35%") && stage.says("-45°"));
+
+    // The sample text can be sent only while an overlay is on, and the row says so.
+    assert!(stage.says("Turn on the single-line or multi-line caption overlay above to send sample text."));
+    let start = "Check how it looks: Send sample text to the caption overlay";
+    assert!(stage.node(Role::Button, start).is_disabled());
+    stage.app.config.write(keys::OVERLAY_SMALL_LOG, true).expect("saved");
+    stage.frames(3);
+    assert!(!stage.says("Turn on the single-line or multi-line caption overlay above"));
 }

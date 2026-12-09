@@ -13,11 +13,12 @@
 //! - What is used in the headset is at the head of the page while the app is used in VR or one
 //!   of these is on. Used on the desktop alone, it is kept behind "More settings", with a line
 //!   that says so.
-//! - Behind "More settings": showing the translation only, and voice typing.
+//! - Behind "More settings": where each overlay stands and how it looks
+//!   ([`caption_look`](crate::caption_look)), showing the translation only, and voice typing.
 //!
 //! The page changes nothing by being shown: every change is a press.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::vr as text;
@@ -26,10 +27,13 @@ use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
 use serde_json::Value;
 
+use crate::caption_look::CaptionLook;
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::setting_rows::{ButtonRow, SwitchRow, Writes, button_row, switch_row};
 use crate::settings_frame::{Environment, PageUi, sections};
 
+/// How long after SteamVR did not answer it is asked again, while the page is shown.
+pub const STEAMVR_RETRY: Duration = Duration::from_secs(3);
 /// The line the core sends when what SteamVR holds changed, or SteamVR came or went.
 const STEAMVR_LINE: &str = "/run/steamvr_auto_launch";
 
@@ -81,6 +85,8 @@ pub fn vr_in_sight(environment: Environment, small_log: bool, large_log: bool, s
 /// The page over a [`CoreLink`].
 pub struct CaptionsPage {
     writes: Writes,
+    /// The look of the two caption overlays.
+    look: CaptionLook,
     /// Whether SteamVR can start the app on this install; none until the core has answered.
     steamvr_supported: Option<bool>,
     supported_read: RequestSlot,
@@ -92,6 +98,9 @@ pub struct CaptionsPage {
     read_due: bool,
     /// The number of the core's last line about SteamVR that was heard.
     steamvr_seq: u64,
+    /// When what SteamVR holds is read again because SteamVR did not answer the last time:
+    /// only while the page is shown, and until a read is answered.
+    retry_at: Option<Instant>,
     was_ready: bool,
 }
 
@@ -99,6 +108,7 @@ impl Default for CaptionsPage {
     fn default() -> Self {
         Self {
             writes: Writes::new(),
+            look: CaptionLook::new(),
             steamvr_supported: None,
             supported_read: RequestSlot::new(),
             steamvr: None,
@@ -106,6 +116,7 @@ impl Default for CaptionsPage {
             // Read the first time the page is shown.
             read_due: true,
             steamvr_seq: 0,
+            retry_at: None,
             was_ready: false,
         }
     }
@@ -144,6 +155,8 @@ impl CaptionsPage {
     /// The page is no longer shown: what SteamVR holds is read again when it is shown anew, as
     /// it may have been changed in SteamVR meanwhile, which the core does not say.
     pub fn left(&mut self) {
+        self.look.left();
+        self.retry_at = None;
         self.read_due = true;
     }
 
@@ -153,11 +166,13 @@ impl CaptionsPage {
 
     /// Once a frame while the page is shown: takes the answers and what the core said of
     /// SteamVR, and reads what SteamVR holds once and again after a change. Changes nothing.
-    pub fn poll(&mut self, link: &CoreLink, _now: Instant) {
+    pub fn poll(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
         self.poll_support(link);
         if !link.is_ready() {
-            return;
+            return None;
         }
+        // The sample text of "Check how it looks", while it is on.
+        let sample_wait = self.look.poll(link, config, now);
         self.writes.poll(link);
         if let Some(reply) = self.steamvr_read.poll(link)
             && let Ok(answer) = reply.outcome
@@ -176,11 +191,25 @@ impl CaptionsPage {
         if self.writes.take_ended(STEAMVR_ROW) {
             self.read_due = true;
         }
+        // SteamVR runs and did not answer: nothing tells when it answers again, so it is asked
+        // again after a while, for as long as the page is shown and until it has answered.
+        let unreachable = matches!(&self.steamvr, Some(SteamVr::Unavailable { reason }) if reason == "steamvr_unreachable");
+        if !unreachable || self.steamvr_read.is_pending() {
+            self.retry_at = None;
+        } else {
+            let due = *self.retry_at.get_or_insert(now + STEAMVR_RETRY);
+            if now >= due {
+                self.retry_at = None;
+                self.read_due = true;
+            }
+        }
         if self.steamvr_supported == Some(true) && self.read_due {
             // A read on its way was sent before the sign: it is given up for a new one.
             self.read_due = false;
             self.steamvr_read.send(link, &endpoint::get_data("steamvr_auto_launch"), None);
         }
+        let retry_wait = self.retry_at.map(|due| due.saturating_duration_since(now));
+        [sample_wait, retry_wait].into_iter().flatten().min()
     }
 
     /// Takes the core's answers as given, for a screen drawn without a core.
@@ -198,7 +227,7 @@ impl CaptionsPage {
     }
 
     /// Draws the page.
-    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) {
+    pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, now: Instant) {
         let small_log: bool = config.read(keys::OVERLAY_SMALL_LOG);
         let large_log: bool = config.read(keys::OVERLAY_LARGE_LOG);
         let vr_panel: bool = config.read(keys::OVERLAY_VR_PANEL);
@@ -214,6 +243,8 @@ impl CaptionsPage {
                 status_readout(ui, theme, ReadoutTone::Info, &kept);
                 self.headset(ui, theme, page, config, link);
             }
+            // Where each overlay stands and how it looks.
+            self.look.show(ui, theme, page, config, link, &mut self.writes, now);
             let writes = &mut self.writes;
             page.section(ui, sections::VR_COMMON, |ui, page| {
                 setting_group(ui, theme, &tr!(text::COMMON_SETTINGS).to_string(), |ui| {
