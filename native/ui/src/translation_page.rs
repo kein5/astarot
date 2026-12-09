@@ -254,6 +254,9 @@ pub struct TranslationPage {
     /// Servers whose read under way was sent before a change that may change its answer: that
     /// answer is not taken, and the server is read again once it comes.
     read_again: Vec<Server>,
+    /// Servers whose last check the core refused (reached, but with no model): no connection
+    /// until the next check or a new address.
+    check_failed: Vec<Server>,
     /// Whether the page read since it was shown.
     asked: bool,
     asked_at: Option<Instant>,
@@ -367,7 +370,9 @@ impl TranslationPage {
             }
             None => slot.is_pending(),
         });
-        self.connected.extend(answered);
+        // A check that found no model stays failed: a read of the core's value does not undo it.
+        let check_failed = &self.check_failed;
+        self.connected.extend(answered.into_iter().map(|(server, connected)| (server, connected && !check_failed.contains(&server))));
         for server in stale {
             self.read_connected(link, server);
         }
@@ -380,7 +385,13 @@ impl TranslationPage {
                 // connection, also where the server was reached: it is not read back as one.
                 if checked && !moved && self.writes.refusal(rows[0]).is_some() {
                     self.connected.insert(server, false);
+                    // Kept until the next check or a new address: the core's own value still
+                    // says that the server was reached, and is not read back as a connection.
+                    if !self.check_failed.contains(&server) {
+                        self.check_failed.push(server);
+                    }
                 } else {
+                    self.check_failed.retain(|failed| *failed != server);
                     self.read_connected(link, server);
                 }
             }

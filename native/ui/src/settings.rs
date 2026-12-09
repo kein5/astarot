@@ -3143,7 +3143,11 @@ impl SettingsApp {
         if page.id() == PageId::Tts {
             let link = self.core_link.clone();
             let now = Instant::now();
-            if let Some(link) = &link
+            // A window hidden in the tray or minimized may still draw: its page is not seen. It
+            // reads nothing then, and reads again once it is seen.
+            if self.hidden_in_tray || self.window_minimized() {
+                self.tts_page.left(&self.config, link.as_deref());
+            } else if let Some(link) = &link
                 && let Some(wait) = self.tts_page.poll(link, now)
             {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));

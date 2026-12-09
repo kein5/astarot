@@ -204,7 +204,9 @@ impl TtsPage {
     /// answer. The app waits for it before it stops the core.
     pub fn waits(&mut self, link: &CoreLink) -> bool {
         let _ = self.voice_write.poll(link);
-        self.voice_write.is_pending()
+        // Also a switch of the page's own rows, such as starting the server at start.
+        self.writes.poll(link);
+        self.voice_write.is_pending() || self.writes.has_pending()
     }
 
     /// The last answer of an engine's check.
@@ -741,7 +743,7 @@ impl TtsPage {
         let playable: Vec<(String, String)> = monitor_devices(&devices, &output, &of("routing")).into_iter().cloned().collect();
         let saved = of("monitor_device");
         let options = device_options(&playable, &saved, voice::MONITOR_DEFAULT);
-        let row = ChoiceRow { id: rows::MONITOR_DEVICE, label: voice::MONITOR_DEVICE, description: None, value: &saved, options: &options, disabled: off || !on || self.device_list.is_none(), refusal: None };
+        let row = ChoiceRow { id: rows::MONITOR_DEVICE, label: voice::MONITOR_DEVICE, description: None, value: &saved, options: &options, disabled: off || self.device_list.is_none(), refusal: None };
         if let Some(chosen) = choice_row(ui, theme, page, row) {
             change = Some(json!({ "monitor_device": chosen }));
         }
