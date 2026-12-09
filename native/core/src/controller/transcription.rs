@@ -220,6 +220,22 @@ impl Transcription {
         self.epochs[index(source)].fetch_add(1, Ordering::SeqCst);
     }
 
+    /// Makes the running recorder's revision old while `recognising` says the switch is on, so
+    /// what it hands in from then on is dropped (RR-01, #1999). The revision moves only from the
+    /// value read before the switch was found on. When something moved it in between, such as
+    /// another off that has left a volume meter running with the newer revision, the switch is
+    /// read again, and that meter keeps its revision once the switch is off.
+    fn cut_off_recognition(&self, source: Source, recognising: impl Fn() -> bool) {
+        let revision = &self.revisions[index(source)];
+        let mut seen = revision.load(Ordering::SeqCst);
+        while recognising() {
+            match revision.compare_exchange(seen, seen + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return,
+                Err(now) => seen = now,
+            }
+        }
+    }
+
     /// `_messagePublicationGuard`: still current while the epoch holds (the mute is checked by
     /// the message pipeline itself).
     pub(crate) fn publication_guard(self: &Arc<Self>, source: Source) -> Guard {
@@ -814,10 +830,16 @@ impl Core {
 
     /// `setDisableTranscriptionSend` / `setDisableTranscriptionReceive`.
     pub(crate) fn set_disable_transcription(self: &Arc<Self>, source: Source, off: TranscriptionOff) -> Reply {
+        let key = flags(source).0;
         if !off.settings_pause {
+            // RR-01 (#1999): what the recorder hands in from here on is dropped at once, not only
+            // once the source's lock below is free. The revision moves before the epoch, so a
+            // transcript either finds its revision old or made its guard before the revocation.
+            // Only a recognising recorder, which the reconfiguration below replaces, is cut off: a
+            // volume meter alone would keep the old revision and lose its levels.
+            self.transcription.cut_off_recognition(source, || self.config().read(key));
             self.transcription.revoke(source);
         }
-        let key = flags(source).0;
         if self.realtime_toggles() {
             self.note_realtime_pause(source, off.settings_pause);
             if !self.config().read(key) {
@@ -1235,4 +1257,156 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         core.set_transcription_key("Deepgram", key, base)
     });
     super::realtime_asr::add(b);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Config, Environment, Platform};
+    use astarot_audio_routing::graph::OutputOption;
+    use astarot_audio_routing::manager::{DeviceBackend, NullBackend};
+    use astarot_audio_routing::platform::AudioPlatform;
+    use astarot_audio_routing::report::Reporter;
+    use astarot_audio_routing::virtual_mic::CableDevices;
+    use astarot_transcription::Transcript;
+    use std::time::{Duration, Instant};
+
+    /// The endpoints the core told the UI.
+    #[derive(Default)]
+    struct Told(Mutex<Vec<String>>);
+
+    impl crate::dispatch::Output for Told {
+        fn answer(&self, _: u16, endpoint: Option<&str>, _: &Value) {
+            self.0.lock().unwrap().extend(endpoint.map(str::to_string));
+        }
+        fn received(&self, _: &str, _: &Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    /// No audio devices: the off's reconfiguration lists nothing from this PC.
+    struct NoDevices;
+
+    impl AudioPlatform for NoDevices {
+        fn backend(&self, _: Arc<dyn Reporter>) -> Arc<dyn DeviceBackend> {
+            Arc::new(NullBackend)
+        }
+        fn outputs(&self, _: &[String]) -> astarot_audio_routing::Result<Vec<OutputOption>> {
+            Ok(Vec::new())
+        }
+        fn cables(&self) -> Option<Arc<dyn CableDevices>> {
+            None
+        }
+    }
+
+    /// A Windows core with a cloud engine, made and never started, with its settings in `dir`.
+    fn core(dir: &std::path::Path, told: Arc<Told>) -> Arc<Core> {
+        let env = Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.to_path_buf(),
+            app_dir: dir.join("app"),
+            data_dir: dir.join("data"),
+            platform: Platform::Windows,
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("test-token".into()),
+        };
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        let mut services = super::super::Services::default();
+        services.audio = Arc::new(NoDevices);
+        let core = Core::new(config, Arc::new(crate::log::Log::disabled()), told, services);
+        core.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some("OpenAI_Whisper".to_string())).unwrap();
+        // Nothing goes to VRChat from a test.
+        core.config().write(keys::SEND_MESSAGE_TO_VRC, false).unwrap();
+        core
+    }
+
+    // RR-01 (#1999): turning Mic input off revoked the delivery epoch, then waited for the
+    // source's lock, and moved the recorder's revision on only once it had the lock. A transcript
+    // the recorder handed in between made its guard with the new epoch and found its revision
+    // current, so the text heard before the switch went off reached every output. The gap is the
+    // off's own steps up to the revision, and longer while another request holds the lock before
+    // it moves the revision, as realtime captions' start on the same source does while it looks
+    // the device up. Nothing outside can hand a transcript in there at a chosen moment, so the test
+    // holds the source's lock as that start does, and hands the transcript in as the recorder's
+    // transcription thread does, with the recorder's revision.
+    #[test]
+    fn a_transcript_handed_in_while_turning_off_waits_for_the_source_reaches_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let told = Arc::new(Told::default());
+        let core = core(dir.path(), Arc::clone(&told));
+        let source = Source::Mic;
+        let i = index(source);
+        // Mic input is on: its recorder runs with the current revision.
+        core.config().write(keys::ENABLE_TRANSCRIPTION_SEND, true).unwrap();
+        let revision = core.transcription.revisions[i].load(Ordering::SeqCst);
+        let epoch = core.transcription.epochs[i].load(Ordering::SeqCst);
+
+        // Another request holds the source's lock and has not stopped the recorder yet.
+        let held = core.audio_devices().lock_source(source);
+        let off = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || core.set_disable_transcription(source, TranscriptionOff { settings_pause: false })
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core.transcription.epochs[i].load(Ordering::SeqCst) == epoch {
+            assert!(Instant::now() < deadline, "turning off never revoked the delivery");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The recorder hands in what it heard before the switch went off.
+        let heard = Transcript { text: "こんにちは".into(), language: None, asr_ms: 300 };
+        core.on_recorder_event(source, revision, Event::Transcript(heard));
+        drop(held);
+        let answer = off.join().unwrap();
+        assert_eq!(answer.result, json!(false));
+
+        let message = super::super::run_endpoint("transcription_mic");
+        let told = told.0.lock().unwrap();
+        assert!(!told.iter().any(|endpoint| endpoint == message), "the text heard before the switch went off reached the UI: {told:?}");
+    }
+
+    // RR-01 (#1999): the user's off and Talk AI taking the microphone do not share a lock, so both
+    // can find the switch on. When the other one finishes in between and leaves the volume meter
+    // running with a newer revision, this one must not make that revision old: the meter's own
+    // reconfiguration would keep it, and its levels would be dropped until the next one.
+    #[test]
+    fn an_off_spares_the_volume_meter_another_off_started_after_it_found_the_switch_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Arc::new(Told::default()));
+        let revisions = &core.transcription.revisions[index(Source::Mic)];
+        let other_off_done = std::cell::Cell::new(false);
+        let meter = std::cell::Cell::new(None);
+        core.transcription.cut_off_recognition(Source::Mic, || {
+            if other_off_done.replace(true) {
+                // The other off has written the switch off.
+                return false;
+            }
+            // This off finds the switch on. The other off then moves the revision before it
+            // waits for the lock, and again when it starts the meter alone.
+            revisions.fetch_add(2, Ordering::SeqCst);
+            meter.set(Some(revisions.load(Ordering::SeqCst)));
+            true
+        });
+        assert_eq!(Some(revisions.load(Ordering::SeqCst)), meter.get(), "the meter's revision was made old");
+    }
+
+    #[test]
+    fn an_off_moves_the_revision_once_while_the_switch_is_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Arc::new(Told::default()));
+        let revisions = &core.transcription.revisions[index(Source::Mic)];
+        let before = revisions.load(Ordering::SeqCst);
+        core.transcription.cut_off_recognition(Source::Mic, || false);
+        assert_eq!(revisions.load(Ordering::SeqCst), before, "a switch already off moved the revision");
+        core.transcription.cut_off_recognition(Source::Mic, || true);
+        assert_eq!(revisions.load(Ordering::SeqCst), before + 1);
+        // A recognising recorder started in between, with the switch still on, is cut off too.
+        let started = std::cell::Cell::new(false);
+        core.transcription.cut_off_recognition(Source::Mic, || {
+            if !started.replace(true) {
+                revisions.fetch_add(1, Ordering::SeqCst);
+            }
+            true
+        });
+        assert_eq!(revisions.load(Ordering::SeqCst), before + 3);
+    }
 }
