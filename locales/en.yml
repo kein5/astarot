@@ -4274,6 +4274,14 @@ cpui:
             korean: "Korean"
             chinese_simplified: "Chinese (Simplified)"
             chinese_traditional: "Chinese (Traditional)"
+        # The languages chat reading reads, by the names the core gives them.
+        ocr_languages:
+            arabic: "Arabic"
+            hindi: "Hindi"
+            korean: "Korean"
+            russian: "Russian"
+            thai: "Thai"
+            ukrainian: "Ukrainian"
         # The Device page (native/ui/src/device_page.rs).
         device:
             mic_level: "Microphone level"
@@ -4392,8 +4400,14 @@ cpui:
             check_on_request: "Press \"Check again\" to check the engine and list its voices."
             # A voice of an installed engine in the list: its speaker and its style.
             engine_voice: "{{speaker}} ({{style}})"
+            # The check reached the engine, but its list of voices could not be read.
+            voices_failed: "The engine answered, but its voices could not be read. Press \"Check again\" to try again."
+            # A saved monitor output that is the same device as the speech output: it stays
+            # chosen, and another one is to be chosen.
+            monitor_same_as_output: "{{device}} (the same as the speech output)"
+            monitor_choose_other: "The monitor cannot play on the device speech plays on. Choose another device."
             # A voice name the core would refuse is not sent.
-            voice_invalid: "A voice name is one line of up to 128 characters."
+            voice_invalid: "A voice name is up to 128 characters, without line breaks, tabs or other control characters. Remove them and try again."
         # The desktop captions' rows on the "Captions and VR" page. The CPUI caption window shows
         # the latest words of the microphone; it does not move with Ctrl or show the message log.
         desktop_captions:

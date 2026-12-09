@@ -811,7 +811,8 @@ pub const SETTINGS: &[SettingEntry] = &[
     entry("tts.mode", PageId::Tts, sections::TTS_MAIN, voice::MODE, None, &[config_page::tts::tts_settings::LABEL, voice::ORIGINAL, voice::TRANSLATED]),
     entry("tts.target_slot", PageId::Tts, sections::TTS_MAIN, voice::TARGET_SLOT, None, &[config_page::tts::tts_settings::LABEL]),
     entry("tts.output_device", PageId::Tts, sections::TTS_MAIN, voice::OUTPUT_DEVICE, Some(voice_ui::OUTPUT_HINT), &[voice::REFRESH]),
-    entry("tts.engine", PageId::Tts, sections::TTS_ENGINE, voice_ui::engine::LABEL, Some(voice_ui::engine::DESCRIPTION_SPEECHCPP), &[voice_ui::engine::SPEECHCPP, speech_servers::JAPANESE]),
+    // The engines one installs are found by their names too, as the choice lists them.
+    SettingEntry { names: &["VOICEVOX", "COEIROINK", "AivisSpeech", "SHAREVOX"], ..entry("tts.engine", PageId::Tts, sections::TTS_ENGINE, voice_ui::engine::LABEL, Some(voice_ui::engine::DESCRIPTION_SPEECHCPP), &[voice_ui::engine::SPEECHCPP, speech_servers::JAPANESE]) },
     entry("tts.multilingual_server", PageId::Tts, sections::TTS_ENGINE, speech_servers::MULTILINGUAL_SELECTION, None, &[speech_servers::MULTILINGUAL, speech_servers::BUNDLED, speech_servers::EXTERNAL]),
     entry("tts.multilingual_voice", PageId::Tts, sections::TTS_ENGINE, voice::MULTILINGUAL_VOICE, Some(voice_ui::VOICE_LIST_HINT), &[speech_servers::MULTILINGUAL]),
     entry("tts.start_at_launch", PageId::Tts, sections::TTS_LOCAL, speech_servers::START_AT_LAUNCH, Some(speech_servers::START_AT_LAUNCH_HELP), &[config_page::tts::local_section::LABEL]),
