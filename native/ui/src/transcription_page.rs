@@ -531,7 +531,7 @@ impl TranscriptionPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, Some(&description), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: rows::CUSTOM_URL, name: &name, saved: &saved, width: None, digits: false, disabled: !ready, pending };
+                let spec = TextSpec { id: rows::CUSTOM_URL, name: &name, saved: &saved, width: None, disabled: !ready, pending };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(rows::CUSTOM_URL).or(refusal.as_deref()));
             });
@@ -621,7 +621,7 @@ impl TranscriptionPage {
                     focused |= button.focused();
                 }
                 ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let spec = TextSpec { id: rows::MIC_WORD_FILTER, name: &label, saved: "", width: None, digits: false, disabled: !ready, pending };
+                    let spec = TextSpec { id: rows::MIC_WORD_FILTER, name: &label, saved: "", width: None, disabled: !ready, pending };
                     let (field_focused, field_submitted) = text_field(ui, page, &mut self.texts, spec);
                     focused |= field_focused;
                     submitted = field_submitted;
