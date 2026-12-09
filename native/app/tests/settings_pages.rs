@@ -37,6 +37,8 @@ struct Host {
     advanced: AdvancedPage,
     device: DevicePage,
     appearance: AppearancePage,
+    /// The families the caption font offers: automatic, and one this PC may or may not have.
+    caption_families: Vec<(String, String)>,
     /// The pickers the pages ask for: a test answers them in the user's place.
     dialogs: Arc<QueuedDialogs>,
 }
@@ -108,8 +110,7 @@ impl App for Host {
                     self.captions.poll(&link, config, now);
                     self.captions.show(ui, &theme, page, config, Some(&link), now);
                     self.appearance.poll(&link, true);
-                    let families = [(String::new(), "Noto Sans JP".to_owned()), ("Meiryo".to_owned(), "Meiryo".to_owned())];
-                    self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &families);
+                    self.appearance.show_caption_font(ui, &theme, page, config, Some(&link), &self.caption_families);
                 }
                 PageId::Appearance => {
                     self.appearance.poll(&link, false);
@@ -140,7 +141,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), dialogs: Arc::new(QueuedDialogs::new()) };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()) };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -701,6 +702,9 @@ fn the_update_channel_and_the_check_at_start_are_set_on_the_updater_page() {
     stage.key(Key::Down);
     stage.frames_until("the core saves the channel", |stage| stage.app.config().read(keys::SELECTED_RELEASE_CHANNEL) == "beta");
     assert!(stage.app.config().read(keys::RELEASE_CHANNEL_CHOSEN));
+    // Once it is saved, the channel chosen is looked at, as in the shipping app: what the
+    // other channel said is no answer for this one.
+    stage.frames_until("the page looks at the beta channel", |stage| *stage.app.updater_page.status() == UpdateStatus::UpToDate);
     assert!(run.link.shutdown(TIMEOUT));
 }
 // ------------------------------------------------------------------------- the advanced page
@@ -1198,6 +1202,29 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+/// A family the core can find on this PC, as the overlay's font library finds it: none on a PC
+/// without fonts. Read once: it reads every font's names.
+fn installed_family() -> Option<&'static str> {
+    use astarot_core::vr_overlay::fonts::FontLibrary;
+    static FOUND: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    FOUND
+        .get_or_init(|| {
+            let library = FontLibrary::new(Vec::new());
+            library.family_names().into_iter().find(|name| library.has_family(name) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == ' '))
+        })
+        .as_deref()
+}
+
+/// A family name no PC has.
+const NO_SUCH_FAMILY: &str = "No Such Family For The Test";
+
+/// The caption font's choices in these tests: automatic, and a family of this PC (or, on a PC
+/// without fonts, one that is not there).
+fn caption_families() -> Vec<(String, String)> {
+    let second = installed_family().unwrap_or(NO_SUCH_FAMILY).to_owned();
+    vec![(String::new(), "Noto Sans JP".to_owned()), (second.clone(), second)]
+}
+
 #[test]
 fn the_font_of_the_captions_is_chosen_on_the_captions_page() {
     let _language = astarot_i18n::testing::use_language("en");
@@ -1209,9 +1236,20 @@ fn the_font_of_the_captions_is_chosen_on_the_captions_page() {
     assert_eq!(stage.app.config().read(keys::OVERLAY_FONT_FAMILY), "");
     stage.tab_to(Role::ComboBox, font);
     stage.key(Key::Down);
-    stage.frames_until("the core saves the font", |stage| stage.app.config().read(keys::OVERLAY_FONT_FAMILY) == "Meiryo");
-    // No headset's captions run here: the core names no language that is left out.
-    stage.frames_until("the row is free again", |stage| !stage.node(Role::ComboBox, font).is_disabled());
-    assert!(!stage.says("No installed font can show"));
+    match installed_family() {
+        // A family of this PC is saved. The fonts differ from PC to PC: the test takes one that
+        // the core finds here.
+        Some(family) => {
+            stage.frames_until("the core saves the font", |stage| stage.app.config().read(keys::OVERLAY_FONT_FAMILY) == family);
+            // No headset's captions run here: the core names no language that is left out.
+            stage.frames_until("the row is free again", |stage| !stage.node(Role::ComboBox, font).is_disabled());
+            assert!(!stage.says("No installed font can show"));
+        }
+        // A PC without fonts: the family is refused, and why is said.
+        None => {
+            stage.frames_until("the core refuses the font", |stage| stage.says("That font is not installed on your PC."));
+            assert_eq!(stage.app.config().read(keys::OVERLAY_FONT_FAMILY), "");
+        }
+    }
     assert!(run.link.shutdown(TIMEOUT));
 }

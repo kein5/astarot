@@ -4239,6 +4239,10 @@ cpui:
             changed: "いま公開されているのは、ボタンの版ではなくバージョン{{version}}です。何もダウンロードしていません。{{version}}を入手するには、もう一度ダウンロードしてください。"
             # A notice, when the check at start finds a newer version.
             update_ready: "バージョン{{version}}が公開されています。設定の「アップデート」で確認できます。"
+        # The About page (native/ui/src/about_page.rs).
+        about:
+            copy_link: "アドレスをコピー"
+            copied: "コピーしました。"
         # デバイスのページ（native/ui/src/device_page.rs）。
         device:
             mic_level: "マイクの音量"

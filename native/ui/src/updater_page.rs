@@ -136,6 +136,8 @@ pub struct UpdaterPage {
     /// the core's check that comes after it is older, as the core checks again only when the
     /// channel changes.
     answered_on: Option<UpdateChannel>,
+    /// The channel was changed and saved: it is looked at once the page can.
+    check_channel: bool,
     /// Why the last check or fetch the user asked for failed, by its fixed name.
     failure: Option<String>,
     /// Whether the last fetch was stopped by the user.
@@ -159,6 +161,7 @@ impl Default for UpdaterPage {
             verified_at: None,
             changed: false,
             answered_on: None,
+            check_channel: false,
             failure: None,
             stopped: false,
             job: None,
@@ -268,6 +271,11 @@ impl UpdaterPage {
     pub fn poll(&mut self, link: Option<&CoreLink>, config: &Config) -> Option<Duration> {
         if let Some(link) = link {
             self.writes.poll(link);
+        }
+        // Another channel was saved: it is checked, as the shipping app does, also while the
+        // check at start is off (the core does not ask then).
+        if self.writes.take_ended("updater.release_channel") && self.writes.refusal("updater.release_channel").is_none() {
+            self.check_channel = true;
         }
         let channel = channel_of(config);
         // What the page's own check or fetch ended with, and the channel it was started on.
@@ -620,6 +628,13 @@ impl UpdaterPage {
         if check {
             self.check(updater, channel, true);
             ui.request_repaint();
+        }
+        // The channel saved is looked at, as a check nobody pressed: its failure is not said.
+        if self.check_channel && !self.is_busy() {
+            self.check_channel = false;
+            if self.check(updater, channel, false) {
+                ui.request_repaint();
+            }
         }
         if fetch {
             self.fetch(updater, channel);

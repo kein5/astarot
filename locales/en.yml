@@ -4252,6 +4252,10 @@ cpui:
             changed: "Version {{version}} is out now, not the version on the button. Nothing was downloaded. Download it again to get {{version}}."
             # A notice, when the check at start finds a newer version.
             update_ready: "Version {{version}} is available. See Settings > Updater."
+        # The About page (native/ui/src/about_page.rs).
+        about:
+            copy_link: "Copy the address"
+            copied: "Copied."
         # The Device page (native/ui/src/device_page.rs).
         device:
             mic_level: "Microphone level"

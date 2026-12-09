@@ -697,7 +697,10 @@ impl DevicePage {
                     }
                 }
 
-                let disabled = !ready || chosen_by_core || self.writes.is_pending(source.device_id()) || self.devices[source.at()].is_empty();
+                // While the microphone's host changes, and until its list is read again, the list
+                // shown is the old host's: none of it is chosen.
+                let host_changes = source == Source::Mic && (self.writes.is_pending("device.mic_host") || self.devices_read[Source::Mic.at()].is_pending());
+                let disabled = !ready || chosen_by_core || host_changes || self.writes.is_pending(source.device_id()) || self.devices[source.at()].is_empty();
                 let mut chosen = device_id.clone();
                 let response = ui.select(&mut chosen, devices.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_DEVICE)).response();
                 if !disabled {

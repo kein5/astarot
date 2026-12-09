@@ -2771,7 +2771,9 @@ impl SettingsApp {
                 self.appearance.poll(link, false);
             }
             restart_clicked |= self.appearance.show_look(ui, theme, page, &self.config, link.as_deref());
-        } else if page.id() != PageId::Vr {
+        } else {
+            // Also on the captions' page, which shows the caption font: a color typed on the
+            // Appearance page is saved as on any other page.
             self.appearance.left(&self.config, self.core_link.as_deref());
         }
 

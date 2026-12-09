@@ -709,6 +709,12 @@ fn the_about_page_says_what_the_app_is_and_opens_its_links() {
     stage.click(Role::Button, "Licenses and notices");
     stage.click(Role::Button, "Original VRCT repository on GitHub");
     assert_eq!(stage.app.urls.opened(), ["https://github.com/kein5/astarot/blob/main/NOTICE.md", "https://github.com/misyaguziya/VRCT"]);
+    // Under the link pressed last, its address and a button that copies it: the browser may
+    // not have opened even when the system took the request.
+    assert!(stage.says("https://github.com/misyaguziya/VRCT"));
+    stage.click(Role::Button, "Copy the address");
+    assert_eq!(stage.clipboard.as_deref(), Some("https://github.com/misyaguziya/VRCT"));
+    assert!(stage.says("Copied."));
 }
 
 #[test]
