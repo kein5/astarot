@@ -288,6 +288,9 @@ struct Check {
     write: RequestSlot,
     /// What the request on its way asks for.
     wanted: bool,
+    /// The page was left while a start was on its way: once the start is answered, the check
+    /// is stopped.
+    stop_after_start: bool,
     /// The newest level, while the check runs.
     level: u32,
     /// The number of the level line taken last, and of the core's own stop.
@@ -320,6 +323,9 @@ pub struct DevicePage {
     /// older than what was said, and is not taken.
     vad_said_since_read: bool,
     checks: [Check; 2],
+    /// The threshold the meter of each source marks while it is being set: the slider's value
+    /// while it is held, or a typed value that holds. None: the saved one.
+    meter_at: [Option<i64>; 2],
     /// The route's report and the direct voice's state, read while the route is in view.
     route: Option<Value>,
     direct: Option<Value>,
@@ -501,12 +507,21 @@ impl DevicePage {
                 match &reply.outcome {
                     // The core answers whether the check runs now: a start it could not make
                     // (the input is held, or there is no device) is "false", with no code.
+                    Ok(answer) if check.wanted && std::mem::take(&mut check.stop_after_start) => {
+                        // The page was left while this start was on its way: it is stopped.
+                        if answer.as_bool() == Some(true) {
+                            check.wanted = false;
+                            check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
+                        }
+                        check.on = false;
+                    }
                     Ok(answer) => {
                         check.on = answer.as_bool() == Some(true);
                         check.problem = (check.wanted && !check.on).then(|| own_text::CHECK_NOT_STARTED.to_string());
                     }
                     Err(error) => {
                         check.on = false;
+                        check.stop_after_start = false;
                         check.problem = Some(refusal_words(error, &reply.endpoint));
                     }
                 }
@@ -544,16 +559,26 @@ impl DevicePage {
             }
         }
         self.sliders.clear();
+        self.meter_at = [None, None];
         self.asked = false;
         self.route_asked = None;
         // The direct voice may start or stop while the page is not shown: the route takes no
         // change until its state is read again. A read still on its way is of before: dropped.
         self.direct = None;
         self.direct_read.cancel();
+        let link = link.filter(|link| link.is_ready());
         for source in Source::BOTH {
             let check = &mut self.checks[source.at()];
-            let running = check.on || (check.write.is_pending() && check.wanted);
-            if running && let Some(link) = link.filter(|link| link.is_ready()) {
+            if let Some(link) = link {
+                settle_left_check(check, source, link);
+            }
+            if check.write.is_pending() && check.wanted {
+                // A start on its way: the stop waits for its answer.
+                check.stop_after_start = true;
+            } else if check.on
+                && let Some(link) = link
+                && !check.write.is_pending()
+            {
                 check.wanted = false;
                 check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
             }
@@ -561,7 +586,6 @@ impl DevicePage {
             check.level = 0;
             check.problem = None;
         }
-        // The answer of a stop sent here is taken when the page is shown again.
     }
 
     fn save_typed_threshold(&mut self, source: Source, typed: &str, config: &Config, link: Option<&CoreLink>) {
@@ -645,6 +669,11 @@ impl DevicePage {
         });
         if shown.is_none() {
             self.route_in_view = false;
+            // "More settings" is closed: as when the page is left, the direct voice's state is
+            // given up, and the route takes no change until it is read again once reopened.
+            self.direct = None;
+            self.direct_read.cancel();
+            self.route_asked = None;
         }
         open
     }
@@ -814,7 +843,8 @@ impl DevicePage {
             Source::Speaker => own_text::SPEAKER_LEVEL,
         }
         .to_string();
-        let (max, level_at) = (max_threshold(config, source), threshold(config, source));
+        // While the threshold is being set, the meter marks the value being set.
+        let (max, level_at) = (max_threshold(config, source), self.meter_at[source.at()].unwrap_or_else(|| threshold(config, source)));
         let check = &self.checks[source.at()];
         let (on, pending, level) = (check.on, check.write.is_pending(), check.level);
         let disabled = !ready || pending;
@@ -884,6 +914,11 @@ impl DevicePage {
             });
             focused
         });
+        // What the meter marks until the value is saved: the slider's while it is held, or a
+        // typed value that holds while the field is changed; else the saved one.
+        let held = (mode == Mode::Manual).then(|| self.sliders.held(row)).flatten();
+        let typed_value = (mode == Mode::Manual && self.texts.is_changed(entry)).then(|| self.texts.text(entry).and_then(|text| threshold_of(text, max))).flatten();
+        self.meter_at[source.at()] = held.or(typed_value);
         if let Some(value) = slid {
             self.save_threshold(source, value, link);
             ui.request_repaint();
@@ -1019,6 +1054,25 @@ fn check_name(source: Source) -> &'static str {
     match source {
         Source::Mic => "check_mic_threshold",
         Source::Speaker => "check_speaker_threshold",
+    }
+}
+
+/// While the page is not shown, once a frame: takes the answer of a start or a stop that was on
+/// its way when the page was left. A start that succeeded is stopped, and a stop the core could
+/// not take yet (423, another change holds it) is sent again.
+fn settle_left_check(check: &mut Check, source: Source, link: &CoreLink) {
+    let Some(reply) = check.write.poll(link) else { return };
+    let stop_again = match &reply.outcome {
+        Ok(answer) if check.wanted => std::mem::take(&mut check.stop_after_start) && answer.as_bool() == Some(true),
+        Err(error) if !check.wanted => error.status() == Some(423),
+        _ => false,
+    };
+    if !check.wanted {
+        check.stop_after_start = false;
+    }
+    if stop_again {
+        check.wanted = false;
+        check.write.send(link, &endpoint::set_enabled(check_name(source), false), None);
     }
 }
 
