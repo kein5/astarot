@@ -13,3 +13,10 @@ examine_globs = [
     "native/translation/src/transliteration/hepburn.rs",
     "native/translation/src/transliteration/mod.rs",
 ]
+
+# Ten mutants are left out: the ones that turn an `i += N` moving katakana_to_hepburn along the
+# text into `i -= N` or `i *= N`. The reading then goes back over the same kana, or never leaves
+# the first, and adds parts without end, so the test run never finishes. They used up the
+# memory of the machine before the 20-second timeout stopped them (decision 1 (a) in PR #2013,
+# 2026-12-10). The pattern is matched against the names `--list` shows.
+exclude_re = ['replace \+= with [-*]= in katakana_to_hepburn']
