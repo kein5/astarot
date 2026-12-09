@@ -1,11 +1,11 @@
 //! The URLs the crates connect to, and the network policy for them (`network_policy.py`): plain
 //! HTTP goes only to this PC and the LAN, everything else over TLS.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
-/// A URL that [`Url::parse`] refuses: not `http` or `https`, with user info, a fragment or a bad
-/// port, or plain HTTP to a host outside this PC and the LAN. It says nothing of the URL, which
-/// may carry a key.
+/// A URL that [`Url::parse`] refuses: not `http` or `https`; with user info, a fragment or a
+/// backslash; with a host or a port it cannot read as written; or plain HTTP to a host outside
+/// this PC and the LAN. It says nothing of the URL, which may carry a key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidUrl;
 
@@ -96,14 +96,19 @@ impl Url {
         if authority.is_empty() || authority.contains('@') {
             return Err(InvalidUrl);
         }
-        let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
-            let (host, after) = bracketed.split_once(']').ok_or(InvalidUrl)?;
-            (host.to_string(), after.strip_prefix(':'))
-        } else {
-            match authority.rsplit_once(':') {
-                Some((host, port)) => (host.to_string(), Some(port)),
-                None => (authority.to_string(), None),
+        // Brackets hold an IPv6 address and nothing else, and only `:` and the port may follow
+        // them (RFC 3986). Outside them the first colon starts the port, so that a bare IPv6
+        // address is refused rather than read with a part of it as the port.
+        let (host, port) = match authority.strip_prefix('[') {
+            Some(bracketed) => {
+                let (host, after) = bracketed.split_once(']').ok_or(InvalidUrl)?;
+                host.parse::<Ipv6Addr>().map_err(|_| InvalidUrl)?;
+                (host, if after.is_empty() { None } else { Some(after.strip_prefix(':').ok_or(InvalidUrl)?) })
             }
+            None => match authority.split_once(':') {
+                Some((host, port)) => (host, Some(port)),
+                None => (authority, None),
+            },
         };
         let port = match port {
             None | Some("") => {
@@ -113,14 +118,16 @@ impl Url {
                     80
                 }
             }
-            Some(text) => text.parse::<u16>().ok().filter(|p| *p != 0).ok_or(InvalidUrl)?,
+            // Digits only: `u16` would also read a sign.
+            Some(text) if text.bytes().all(|b| b.is_ascii_digit()) => text.parse::<u16>().ok().filter(|p| *p != 0).ok_or(InvalidUrl)?,
+            Some(_) => return Err(InvalidUrl),
         };
-        if host.is_empty() || (!tls && !is_local_host(&host)) {
+        if host.is_empty() || host.contains(['[', ']']) || (!tls && !is_local_host(host)) {
             return Err(InvalidUrl);
         }
         let target = if target.starts_with('?') { format!("/{target}") } else { target.to_string() };
         let target = if target.is_empty() { "/".to_string() } else { target };
-        Ok(Url { tls, host, port, target })
+        Ok(Url { tls, host: host.to_string(), port, target })
     }
 
     /// The Host header value: the port only when it is not the scheme's own.
@@ -147,7 +154,13 @@ mod tests {
         assert_eq!((local.tls, local.port, local.target.as_str()), (false, 1234, "/v1"));
         assert_eq!(Url::parse("http://[::1]:8080").unwrap().host, "::1");
         assert_eq!(Url::parse("https://h.example?x=1").unwrap().target, "/?x=1");
-        for refused in ["http://example.com/v1", "https://user:pw@example.com/", "ftp://example.com/", "https://example.com:0/", "https://example.com/#x"] {
+        assert_eq!(Url::parse("http://[fd00::1]:2/").unwrap(), Url { tls: false, host: "fd00::1".into(), port: 2, target: "/".into() });
+        for refused in [
+            "http://example.com/v1", "https://user:pw@example.com/", "ftp://example.com/", "https://example.com:0/", "https://example.com/#x",
+            // The properties below found these. They were read as port 443, as host fd00::1 with
+            // port 2, as port 80, and as the hosts example.com and `127.0.0.1]`.
+            "https://example.com:+443/", "http://fd00::1:2/", "http://[::1]8080/", "https://[example.com]/", "http://127.0.0.1]/",
+        ] {
             assert_eq!(Url::parse(refused), Err(InvalidUrl), "{refused}");
         }
         assert_eq!([Url::parse("https://h:443/").unwrap().host_header(), Url::parse("http://[::1]:8080/").unwrap().host_header()], ["h", "[::1]:8080"]);
@@ -169,4 +182,5 @@ mod tests {
         }
         assert!(Url::parse("http://studio.local:1234/v1").is_ok());
     }
+
 }
