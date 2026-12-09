@@ -89,6 +89,16 @@ pub mod sections {
     pub const HOTKEYS_STOP: &str = "hotkeys_stop";
     /// The keys of the window and of the feature switches.
     pub const HOTKEYS_TOGGLES: &str = "hotkeys_toggles";
+    /// What chat reading does, and the language it reads.
+    pub const OCR_STATUS: &str = "ocr_status";
+    /// The models chat reading needs, each with its review and consent.
+    pub const OCR_MODELS: &str = "ocr_models";
+    /// Where chat reading reads: the chatbox detector, the reading areas, the chatbox filter.
+    pub const OCR_DETECTION: &str = "ocr_detection";
+    /// The window chat reading reads.
+    pub const OCR_CAPTURE: &str = "ocr_capture";
+    /// How often chat reading reads, and what it keeps.
+    pub const OCR_PERFORMANCE: &str = "ocr_performance";
 }
 
 /// One setting the search finds.
@@ -882,6 +892,95 @@ pub const SETTINGS: &[SettingEntry] = &[
             &[vc_runtime::REVIEW, vc_runtime::RESUME, vc_runtime::INSTALLED],
         )
     },
+    // Chat reading (OCR): its status, its language and its models first; where and how often it
+    // reads under the page's "More settings".
+    entry("ocr.status", PageId::Ocr, sections::OCR_STATUS, config_page::ocr::SECTION_TITLE, Some(config_page::ocr::SECTION_DESC), &[config_page::ocr::models::REFRESH]),
+    entry(
+        "ocr.source_language",
+        PageId::Ocr,
+        sections::OCR_STATUS,
+        config_page::ocr::source_language::LABEL,
+        Some(config_page::ocr::source_language::DESC),
+        &[config_page::ocr::source_language::AUTO],
+    ),
+    entry("ocr.models", PageId::Ocr, sections::OCR_MODELS, config_page::ocr::models::TITLE, Some(config_page::ocr::models::DESC), &[config_page::ocr::models::REQUIRED]),
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "ocr.detector",
+            PageId::Ocr,
+            sections::OCR_DETECTION,
+            config_page::ocr::detector::LABEL,
+            Some(config_page::ocr::detector::DESC),
+            &[config_page::ocr::detector::MODELS_TITLE, config_page::ocr::DETECTION],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "ocr.region",
+            PageId::Ocr,
+            sections::OCR_DETECTION,
+            config_page::ocr::region::WINDOW_LABEL,
+            Some(config_page::ocr::region::DESC),
+            &[config_page::ocr::region::LABEL, config_page::ocr::region::RESET, config_page::ocr::region::VR_LABEL],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "ocr.chatbox_filter",
+            PageId::Ocr,
+            sections::OCR_DETECTION,
+            config_page::ocr::chatbox_filter::LABEL,
+            Some(config_page::ocr::chatbox_filter::DESC),
+            &[],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "ocr.window_title",
+            PageId::Ocr,
+            sections::OCR_CAPTURE,
+            config_page::ocr::window_title::LABEL,
+            Some(config_page::ocr::window_title::DESC),
+            &[config_page::ocr::CAPTURE_TARGET],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "ocr.poll_interval_ms",
+            PageId::Ocr,
+            sections::OCR_PERFORMANCE,
+            config_page::ocr::poll_interval_ms::LABEL,
+            Some(config_page::ocr::poll_interval_ms::DESC),
+            &[config_page::ocr::PERFORMANCE],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "ocr.min_confidence",
+            PageId::Ocr,
+            sections::OCR_PERFORMANCE,
+            config_page::ocr::min_confidence::LABEL,
+            Some(config_page::ocr::min_confidence::DESC),
+            &[config_page::ocr::PERFORMANCE],
+        )
+    },
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "ocr.bubble_min_text_length",
+            PageId::Ocr,
+            sections::OCR_PERFORMANCE,
+            config_page::ocr::bubble_min_text_length::LABEL,
+            Some(config_page::ocr::bubble_min_text_length::DESC),
+            &[config_page::ocr::PERFORMANCE],
+        )
+    },
     // The last page of the menu: found by its name and by what it links to.
     entry(
         "about.astarot",
@@ -1089,7 +1188,8 @@ mod tests {
         let _language = astarot_i18n::testing::use_language("en");
         let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
         // What is left is found on the pages that are drawn: the mute sync, the Device page's
-        // microphone and the voice changer's block length speak of the microphone too.
+        // microphone, the voice changer's block length and chat reading (which translates as
+        // the microphone does) speak of the microphone too.
         let without_voice: Vec<&str> = search("microphone", "en", drawn).iter().map(|entry| entry.id).collect();
         assert_eq!(
             without_voice,
@@ -1100,7 +1200,8 @@ mod tests {
                 "device.mic_check_volume",
                 "device.mic_threshold",
                 "device.voice_route",
-                "advanced.rvc_block_ms"
+                "advanced.rvc_block_ms",
+                "ocr.status"
             ]
         );
         assert!(found("microphone", "en").len() > without_voice.len());

@@ -24,6 +24,7 @@ pub mod message_box;
 pub mod message_format;
 pub mod model_downloads;
 pub mod notices;
+pub mod ocr_page;
 pub mod panel;
 pub mod quick_settings;
 pub mod realtime;

@@ -50,6 +50,7 @@ use crate::advanced_page::AdvancedPage;
 use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
 use crate::hotkeys_page::HotkeysPage;
+use crate::ocr_page::OcrPage;
 use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
@@ -273,6 +274,8 @@ pub struct SettingsApp {
     device: DevicePage,
     /// The Hotkeys page: it pauses the hotkeys while it is shown.
     hotkeys_page: HotkeysPage,
+    /// The Chat reading (OCR) page: its status, its models and where it reads.
+    ocr: OcrPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -512,9 +515,11 @@ impl SettingsApp {
             notices: Notices::new(),
             quick: QuickSettings::new(),
             vrchat: {
-                // The advanced page sets where OSC is sent: the VRChat page shows the way there.
+                // The advanced page sets where OSC is sent, and chat reading has a page of its
+                // own: the VRChat page shows the way to both.
                 let mut vrchat = VrchatPage::new();
                 vrchat.offer_way_to(PageId::AdvancedSettings, true);
+                vrchat.offer_way_to(PageId::Ocr, true);
                 vrchat
             },
             captions: CaptionsPage::new(),
@@ -523,6 +528,7 @@ impl SettingsApp {
             advanced: AdvancedPage::new(),
             device: DevicePage::new(),
             hotkeys_page: HotkeysPage::new(),
+            ocr: OcrPage::new(),
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme: Value::Null,
@@ -1854,6 +1860,7 @@ impl App for SettingsApp {
         }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
         self.save_llm_instructions_on_leaving();
+        self.ocr.left(&self.config, self.core_link.as_deref());
         // The hotkeys paused for their page work again, also while the window is hidden.
         self.hotkeys_page.left(&self.config, self.platform.hotkeys.as_ref());
         if self.close_hides_to_tray() {
@@ -2897,6 +2904,23 @@ impl SettingsApp {
             self.hotkeys_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.hotkeys.as_ref());
         } else {
             self.hotkeys_page.left(&self.config, self.platform.hotkeys.as_ref());
+        }
+
+        // The Chat reading (OCR) page: what chat reading does and what keeps it from running,
+        // read only while the page is shown. A model is downloaded only from its review.
+        if page.id() == PageId::Ocr {
+            let link = self.core_link.clone();
+            let now = Instant::now();
+            if let Some(link) = &link
+                && let Some(wait) = self.ocr.poll(link, now)
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            self.ocr.show(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), now);
+        } else {
+            // Another page is shown: a window name that was typed is saved, and nothing more
+            // is read.
+            self.ocr.left(&self.config, self.core_link.as_deref());
         }
 
         // The VRChat page: whether messages can arrive, and how the app works with VRChat.
