@@ -739,6 +739,17 @@ impl DevicePage {
             // Its volume checks are no longer seen either: they are stopped, as when the page is
             // left, and a start still on its way is stopped once it is answered.
             self.stop_hidden_checks(link);
+            // A threshold typed there is saved as when the keyboard leaves its field, and a
+            // slider held there is let go of without saving.
+            for (id, typed) in self.texts.take_left() {
+                for source in Source::BOTH {
+                    if id == source.threshold_entry() {
+                        self.save_typed_threshold(source, &typed, config, link);
+                    }
+                }
+            }
+            self.sliders.clear();
+            self.meter_at = [None, None];
         }
         open
     }
@@ -958,7 +969,12 @@ impl DevicePage {
             let mut focused = false;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 if mode != Mode::Manual {
-                    // The core sets it by itself: there is nothing to set here.
+                    // The core sets it by itself: there is nothing to set here. A drag or a text
+                    // that was under way when the mode changed is dropped: it set a threshold this
+                    // mode does not use, and is not saved later when the field comes back.
+                    self.sliders.forget(row);
+                    self.texts.forget(entry);
+                    self.meter_at[source.at()] = None;
                     ui.text(automatic_word.to_string()).text_color(theme.palette.secondary_text);
                     return;
                 }
