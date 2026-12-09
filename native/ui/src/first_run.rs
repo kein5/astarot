@@ -318,6 +318,12 @@ impl FirstRun {
             self.stop_auto_open.send(link, &endpoint::set_enabled("first_run_setup_auto_open", false), None);
             self.open();
         }
+        // Opened by hand before it opened by itself: that was its first showing, and it does
+        // not open by itself after "Later" either. Also while its flag is still being read.
+        if self.opened && self.auto_open != Some(false) && !self.stop_auto_open.is_pending() {
+            self.auto_open = Some(false);
+            self.stop_auto_open.send(link, &endpoint::set_enabled("first_run_setup_auto_open", false), None);
+        }
     }
 
     /// Draws the setup while it is open. `config` is read for the uses and written as they are

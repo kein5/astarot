@@ -62,6 +62,25 @@ fn on_a_new_profile_it_opens_once_after_the_notice_and_stops_opening_by_itself()
 }
 
 #[test]
+fn opened_by_hand_first_it_does_not_open_by_itself_after_later() {
+    let run = Run::start_with(|settings, _| settings["FIRST_RUN_SETUP_AUTO_OPEN"] = json!(true));
+    run.ready();
+    let mut first_run = FirstRun::new();
+    // Opened from its line before the notice is settled, and closed with "Later".
+    first_run.open();
+    poll_for_a_while(&mut first_run, &run.link, false);
+    eventually("the core stops it opening by itself", || {
+        first_run.poll(&run.link, false);
+        run.read("first_run_setup_auto_open") == json!(false)
+    });
+    first_run.close();
+    // Once the notice is settled, it does not open again by itself.
+    poll_for_a_while(&mut first_run, &run.link, true);
+    assert!(!first_run.is_open());
+    assert!(run.link.shutdown(support::TIMEOUT));
+}
+
+#[test]
 fn over_saved_settings_it_never_opens_by_itself() {
     // Settings saved before the setup existed: an update never opens it.
     let run = Run::start();
