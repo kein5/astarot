@@ -206,9 +206,12 @@ fn the_vrchat_page_is_used_with_the_keyboard_and_saves_what_is_typed() {
     assert_eq!(stage.node(Role::Switch, only).toggled(), Some(Toggled::True));
 
     // The mute sync cannot be used here (OSCQuery is off): its switch says why and takes no press.
+    // The core says so from a thread of its own, which may end after the start-up has.
     stage.click(Role::Button, "More settings");
+    stage.frames_until("the core says that OSC reception is not ready", |stage| {
+        stage.says("Not available while OSCQuery is off. Turn it on in Advanced settings.")
+    });
     assert!(stage.node(Role::Switch, "VRC mic mute sync").is_disabled());
-    assert!(stage.says("Not available while OSCQuery is off. Turn it on in Advanced settings."));
 
     // A text of the format that is sent: typed, shown in the preview at once, saved on Enter.
     let before = "Before the original";
