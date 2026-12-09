@@ -15,7 +15,7 @@ use serde::{Serialize, Serializer};
 use super::speechcpp;
 use crate::url::quote;
 
-pub const CATALOG_VERSION: &str = "2026-12-04.1";
+pub const CATALOG_VERSION: &str = "2026-12-09.1";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Artifact {

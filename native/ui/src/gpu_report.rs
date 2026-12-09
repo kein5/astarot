@@ -77,6 +77,11 @@ impl CheckView {
             "running" => Phase::Running,
             _ => return,
         };
+        // A state of a check before the one this screen knows is older than what it shows: the
+        // read that was on its way when a start was answered.
+        if run < self.run {
+            return;
+        }
         // A start waits for its answer: an idle state from before it does not end it.
         if self.phase == Phase::Pending && phase == Phase::Idle && run <= self.run {
             return;
@@ -186,6 +191,11 @@ pub fn encode_component(text: &str) -> String {
     out
 }
 
+/// The form alone, without a title: for a GPU whose name the app may not put into an address.
+pub fn issue_template_url() -> String {
+    format!("{ISSUE_URL}?template=gpu_report.yml")
+}
+
 /// The form without the report: the report is pasted into it.
 pub fn issue_form_url(report: Option<&Value>) -> String {
     format!("{ISSUE_URL}?template=gpu_report.yml&title={}", encode_component(&issue_title(report)))
@@ -226,6 +236,9 @@ pub struct GpuReport {
     pasted: bool,
     /// The address the browser could not be opened with.
     link_failed: Option<String>,
+    /// Whether "Stop" was pressed while the start waited for its answer: the stop is sent once
+    /// the check runs, as the core takes no stop for a check that has not started.
+    stop_wanted: bool,
 }
 
 impl GpuReport {
@@ -243,6 +256,12 @@ impl GpuReport {
         self.view = view;
     }
 
+    /// Whether a start or a stop waits for the core: then the check is looked after also while
+    /// another page is shown, so that a stop pressed before the check ran is still sent.
+    pub fn waits_for_core(&self) -> bool {
+        self.start.is_pending() || self.stop_wanted || self.stop.is_pending()
+    }
+
     /// Once a frame while the page is shown: takes the answers, and asks for the state while a
     /// check is under way. Returns how long until the next look, while one is due.
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
@@ -251,6 +270,8 @@ impl GpuReport {
             // The core started or stopped: a check in progress ended with it.
             let was_busy = self.view.phase != Phase::Idle;
             *self = Self { was_ready: ready, view: std::mem::take(&mut self.view), ..Self::default() };
+            // Another core counts its checks from the start again.
+            self.view.run = 0;
             if was_busy {
                 self.view.fail(UNAVAILABLE);
             }
@@ -263,15 +284,25 @@ impl GpuReport {
                 Ok(answer) => self.view.after_answer(&answer),
                 Err(error) => self.view.fail(error.error_code().unwrap_or(UNAVAILABLE)),
             }
+            let stop = std::mem::take(&mut self.stop_wanted);
+            if self.view.phase == Phase::Running {
+                // The stop that was pressed before the check ran.
+                if stop && !self.stop.is_pending() {
+                    self.stop.send(link, &endpoint::run("stop_gpu_check"), None);
+                }
+            } else {
+                // The check did not start, or ended before its start was answered: the answer
+                // says nothing of why, so the state is read once more.
+                (self.read_once, self.asked) = (false, None);
+            }
         } else if self.view.phase == Phase::Pending && !self.start.is_pending() {
             // The start is gone without an answer: the link was replaced under it.
             self.view.fail(UNAVAILABLE);
+            self.stop_wanted = false;
         }
-        if let Some(reply) = self.stop.poll(link)
-            && let Ok(answer) = reply.outcome
-        {
-            self.view.after_answer(&answer);
-        }
+        // The answer of a stop says only that the stop was taken: the core may still call the
+        // check running while it winds down. Its end comes with the next reads of the state.
+        let _ = self.stop.poll(link);
         if let Some(reply) = self.state_read.poll(link)
             && let Ok(state) = reply.outcome
         {
@@ -293,7 +324,17 @@ impl GpuReport {
             self.read_once = true;
             self.state_read.send(link, &endpoint::get_data("gpu_check_state"), None);
         }
-        busy.then(|| self.asked.map_or(Duration::ZERO, |asked| (asked + POLL_EVERY).saturating_duration_since(now)))
+        if busy {
+            // While a read waits in the core's queue, its answer wakes the screen: the next look
+            // is not asked for sooner than the read after it would be.
+            if self.state_read.is_pending() && due {
+                return Some(POLL_EVERY);
+            }
+            Some(self.asked.map_or(Duration::ZERO, |asked| (asked + POLL_EVERY).saturating_duration_since(now)))
+        } else {
+            // A read that is still owed (one was on its way) is asked at the next look.
+            (!self.read_once).then_some(Duration::from_millis(100))
+        }
     }
 
     /// Draws the check: its buttons, how far it is, and its result.
@@ -311,7 +352,9 @@ impl GpuReport {
                 ui.text(words.to_string()).text_size(small).text_color(quiet);
             }
             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                let disabled = !ready || running;
+                // Not while a stop waits for its answer either: the core's stop names no check,
+                // and one of the check before could stop the next.
+                let disabled = !ready || running || self.stop.is_pending() || self.stop_wanted;
                 let button = ui.button(tr!(text::START)).small().outline().disabled(disabled).response();
                 if !disabled {
                     page.reveal_target(ui, ROW, &button);
@@ -378,11 +421,16 @@ impl GpuReport {
             && let Some(link) = link
         {
             (self.view.phase, self.view.error) = (Phase::Pending, None);
-            (self.copied, self.pasted, self.link_failed) = (false, false, None);
+            // What the check before found is not this one's: it is not shown or copied again.
+            (self.view.outcome, self.view.report, self.view.text, self.view.step) = (None, None, None, None);
+            (self.copied, self.pasted, self.link_failed, self.stop_wanted) = (false, false, None, false);
             self.start.send(link, &endpoint::run("start_gpu_check"), None);
             ui.request_repaint();
         }
-        if stop
+        if stop && self.view.phase == Phase::Pending {
+            // The core takes no stop for a check that has not started: it is sent once it runs.
+            self.stop_wanted = true;
+        } else if stop
             && let Some(link) = link
             && !self.stop.is_pending()
         {
@@ -402,9 +450,12 @@ impl GpuReport {
                 Ok(()) => None,
                 // A report the app may not put into an address (a character its list of links
                 // rules out): the form alone is opened, and the report is pasted.
-                Err(OpenUrlError::NotAllowed) if url != form => {
+                Err(OpenUrlError::NotAllowed) => {
                     self.pasted = true;
-                    urls.open(&form).is_err().then_some(form)
+                    // The title names the GPU, and may hold such a character too: then the form
+                    // is opened without it.
+                    let plain = issue_template_url();
+                    [form, plain.clone()].iter().all(|address| urls.open(address).is_err()).then_some(plain)
                 }
                 Err(_) => Some(url),
             };
@@ -499,5 +550,21 @@ mod tests {
         let (url, filled) = issue_url(Some(&report), &long);
         assert!(!filled);
         assert_eq!(url, issue_form_url(Some(&report)));
+        assert_eq!(issue_template_url(), "https://github.com/kein5/astarot/issues/new?template=gpu_report.yml");
+    }
+
+    #[test]
+    fn a_state_of_the_check_before_does_not_end_the_one_that_runs() {
+        // The first read of the state was on its way when the start was answered.
+        let mut view = CheckView { phase: Phase::Pending, ..CheckView::default() };
+        view.after_answer(&json!({ "state": "running", "run": 1 }));
+        view.after_state(&json!({ "state": "idle", "run": 0 }));
+        assert_eq!((view.phase, view.run), (Phase::Running, 1));
+        // The end of the same check is taken.
+        view.after_state(&json!({ "state": "idle", "run": 1, "outcome": "cancelled" }));
+        assert_eq!((view.phase, view.outcome.as_deref()), (Phase::Idle, Some("cancelled")));
+        // And so is a later check.
+        view.after_state(&json!({ "state": "running", "run": 2, "step": "tts" }));
+        assert_eq!((view.phase, view.run), (Phase::Running, 2));
     }
 }
