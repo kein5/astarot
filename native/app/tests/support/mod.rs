@@ -177,6 +177,8 @@ pub struct Stage<A: cpui::App> {
     pub ctx: cpui::Context,
     pub target: cpui::Offscreen,
     pub app: A,
+    /// What the last press put on the clipboard.
+    pub clipboard: Option<String>,
     start: Instant,
     ms: u64,
 }
@@ -186,7 +188,7 @@ impl<A: cpui::App> Stage<A> {
         let mut ctx = cpui::Context::new(theme);
         ctx.set_window_focused(true);
         let target = cpui::Offscreen::new(width, height, 1.0).expect("offscreen");
-        let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0 };
+        let mut stage = Self { ctx, target, app, clipboard: None, start: Instant::now(), ms: 0 };
         stage.frames(3);
         stage
     }
@@ -196,7 +198,10 @@ impl<A: cpui::App> Stage<A> {
         for _ in 0..count {
             self.ms += 16;
             self.ctx.input.time = Some(self.start + Duration::from_millis(self.ms));
-            let _ = self.ctx.frame(&mut self.target, &mut self.app);
+            let output = self.ctx.frame(&mut self.target, &mut self.app);
+            if output.clipboard.is_some() {
+                self.clipboard = output.clipboard;
+            }
         }
     }
 

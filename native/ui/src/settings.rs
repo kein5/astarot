@@ -46,6 +46,7 @@ use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
 use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
 use crate::quick_settings::QuickSettings;
 use crate::about_page::AboutPage;
+use crate::advanced_page::AdvancedPage;
 use crate::captions_page::CaptionsPage;
 use crate::updater_page::UpdaterPage;
 use crate::vrchat_page::VrchatPage;
@@ -55,6 +56,9 @@ use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, section
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::voice_controls::{POLL_EVERY, VoiceControls};
+
+/// How long the end of the app waits for the core to answer what was typed last.
+const EXIT_SAVE_WAIT: Duration = Duration::from_secs(2);
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
 const EXTRA_SENSITIVE_KEYS: &[&str] = &[
@@ -264,6 +268,7 @@ pub struct SettingsApp {
     updater: UpdaterPage,
     /// The "About ASTAROT" page of the settings.
     about: AboutPage,
+    advanced: AdvancedPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -498,10 +503,16 @@ impl SettingsApp {
             message: MessageBox::new(),
             notices: Notices::new(),
             quick: QuickSettings::new(),
-            vrchat: VrchatPage::new(),
+            vrchat: {
+                // The advanced page sets where OSC is sent: the VRChat page shows the way there.
+                let mut vrchat = VrchatPage::new();
+                vrchat.offer_way_to(PageId::AdvancedSettings, true);
+                vrchat
+            },
             captions: CaptionsPage::new(),
             updater: UpdaterPage::new(),
             about: AboutPage::new(),
+            advanced: AdvancedPage::new(),
             page_to_open: None,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
@@ -756,6 +767,15 @@ impl SettingsApp {
         self.translation_hotkey.reported(snap.translation_enabled);
         self.tts_hotkey.reported(snap.tts_enabled);
         self.realtime_caption_overlay = snap.caption_overlay_enabled;
+    }
+
+    /// Before the core is stopped for the end of the app: what was typed into a field of the
+    /// advanced page and not saved yet is saved, as when the page is left, and its answers are
+    /// waited for.
+    fn save_typed_before_exit(&mut self) {
+        if self.close_config_on_exit {
+            self.advanced.left_at_exit(&self.config, self.core_link.as_deref(), EXIT_SAVE_WAIT);
+        }
     }
 
     fn shutdown_on_exit(&self) {
@@ -1427,8 +1447,10 @@ impl App for SettingsApp {
         if let Some(wait) = self.updater.poll(self.core_link.as_deref(), &self.config) {
             ui.request_repaint_after(wait);
         }
-        // The update channel and the check at start exist only for copies that look for updates.
+        // The check, the update channel and the check at start exist only for copies that look
+        // for updates.
         if !matches!(self.platform.updater.mode(), astarot_platform::UpdateMode::Install | astarot_platform::UpdateMode::Manual) {
+            absent_sections.push(sections::UPDATER_CHECK);
             absent_sections.push(sections::UPDATER_SETTINGS);
         }
         let frame_cx = FrameContext {
@@ -1819,7 +1841,9 @@ impl App for SettingsApp {
             return true;
         }
         // Closing the window leaves the field too: what is typed is saved, as on leaving it.
+        // So is what is typed on the advanced page, also when the app stays in the tray.
         self.save_llm_instructions_on_leaving();
+        self.advanced.left(&self.config, self.core_link.as_deref());
         if self.close_hides_to_tray() {
             if self.platform.chrome.hide_window() {
                 return false;
@@ -1835,6 +1859,7 @@ impl App for SettingsApp {
         // Closing for good: nothing stays in the tray, and no other window keeps the app.
         self.closed_to_tray = false;
         self.ended = true;
+        self.save_typed_before_exit();
         self.shutdown_on_exit();
         true
     }
@@ -1857,6 +1882,11 @@ impl App for SettingsApp {
             self.voice_clock = VoiceClock::start(move || waker.wake());
         }
         self.sync_voice();
+        // Also while no window draws: a stop of the GPU check pressed before the check ran is
+        // sent, and a folder of the logs saved with "Open" is opened once it is taken.
+        if let Some(link) = self.core_link.clone() {
+            let _ = self.advanced.poll_away(&link, Instant::now());
+        }
         for command in self.platform.commands.drain() {
             match self.apply_command(command) {
                 CommandEffect::None => {}
@@ -2347,6 +2377,7 @@ impl SettingsApp {
             AppCommand::Quit => {
                 // As closing the window: what is typed in the instructions' field is saved first.
                 self.save_llm_instructions_on_leaving();
+                self.save_typed_before_exit();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
@@ -2355,6 +2386,7 @@ impl SettingsApp {
                 // loop reads the mark once the loop has returned and starts the app again.
                 self.platform.commands.mark_restart();
                 self.save_llm_instructions_on_leaving();
+                self.save_typed_before_exit();
                 self.shutdown_on_exit();
                 CommandEffect::Quit
             }
@@ -2887,6 +2919,26 @@ impl SettingsApp {
             }
         }
 
+        // The advanced page starts with the message logs and where the settings are kept.
+        if page.id() == PageId::AdvancedSettings {
+            let link = self.core_link.clone();
+            if let Some(link) = &link
+                && let Some(wait) = self.advanced.poll(link, self.platform.dialogs.as_ref(), Instant::now())
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+            self.advanced.show_head(ui, theme, page, &self.config, link.as_deref(), self.platform.dialogs.as_ref());
+        } else {
+            // Another page is shown: what was typed into a field is saved, as when the keyboard
+            // leaves it. A GPU check whose start or stop waits for the core is still looked after.
+            self.advanced.left(&self.config, self.core_link.as_deref());
+            if let Some(link) = self.core_link.clone()
+                && let Some(wait) = self.advanced.poll_away(&link, Instant::now())
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
+        }
+
         // Usage data, on the advanced page: the switch, and what gets sent.
         if page.id() == PageId::AdvancedSettings {
             page.section(ui, sections::TELEMETRY, |ui, page| {
@@ -2906,6 +2958,12 @@ impl SettingsApp {
                     });
                 });
             });
+        }
+
+        // The GPU report, where OSC is sent, and the voice changer's block length.
+        if page.id() == PageId::AdvancedSettings {
+            let link = self.core_link.clone();
+            self.advanced.show_rest(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), self.platform.dialogs.as_ref());
         }
 
         // The models offered for download, on the advanced page. The list only reads the catalog

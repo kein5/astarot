@@ -27,8 +27,22 @@ pub mod sections {
     pub const DISPLAY: &str = "display";
     /// The virtual microphone guide, where a virtual cable is needed.
     pub const VIRTUAL_MIC: &str = "virtual_mic";
+    /// Whether the messages are saved as text files, and where.
+    pub const ADVANCED_LOGS: &str = "advanced_logs";
+    /// Where the settings are kept.
+    pub const ADVANCED_CONFIG_FILE: &str = "advanced_config_file";
     /// Whether usage data is sent, and what is sent.
     pub const TELEMETRY: &str = "telemetry";
+    /// The check of the GPUs, and its report.
+    pub const ADVANCED_GPU_CHECK: &str = "advanced_gpu_check";
+    /// Where OSC is sent, and OSCQuery.
+    pub const ADVANCED_OSC: &str = "advanced_osc";
+    /// The WebSocket server: whether it runs, where it listens, its certificate and its key.
+    pub const ADVANCED_WEBSOCKET: &str = "advanced_websocket";
+    /// The OBS Browser Source: whether it is served, and how it shows the messages.
+    pub const ADVANCED_OBS: &str = "advanced_obs";
+    /// The block length of the voice changer.
+    pub const ADVANCED_RVC: &str = "advanced_rvc";
     /// The models offered for download, each with its review and consent.
     pub const MODEL_DOWNLOADS: &str = "model_downloads";
     /// The runtimes the features run on, each with its review and consent.
@@ -51,6 +65,8 @@ pub mod sections {
     pub const VR_LOOK: &str = "vr_look";
     /// The version that runs, whether a newer one is out, and fetching it.
     pub const UPDATER: &str = "updater";
+    /// The buttons that check for an update and fetch one, for the copies that look for updates.
+    pub const UPDATER_CHECK: &str = "updater_check";
     /// The update channel and the check at start, for the copies that look for updates.
     pub const UPDATER_SETTINGS: &str = "updater_settings";
     /// What the app is, where it comes from, and the notices it owes.
@@ -408,11 +424,13 @@ pub const SETTINGS: &[SettingEntry] = &[
     entry(
         "updater.check",
         PageId::Updater,
-        sections::UPDATER,
+        sections::UPDATER_CHECK,
         app_update::CHECK,
         None,
-        &[config_page::side_menu_labels::UPDATER, fork_distribution::RELEASES, app_update::status::UP_TO_DATE],
+        &[config_page::side_menu_labels::UPDATER, app_update::status::UP_TO_DATE],
     ),
+    // Every copy of the app has the way to the releases, also one that does not check.
+    entry("updater.releases", PageId::Updater, sections::UPDATER, fork_distribution::RELEASES, None, &[config_page::side_menu_labels::UPDATER]),
     entry(
         "updater.release_channel",
         PageId::Updater,
@@ -430,12 +448,196 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[app_update::CHECK_AT_START_DESC],
     ),
     entry(
+        "advanced.auto_export_message_logs",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LOGS,
+        config_page::others::auto_export_message_logs::LABEL,
+        Some(config_page::others::auto_export_message_logs::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_LOGS],
+    ),
+    entry(
+        "advanced.message_logs_destination",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_LOGS,
+        config_page::others::auto_export_message_logs::DESTINATION_LABEL,
+        None,
+        &[
+            config_page::others::auto_export_message_logs::CHOOSE_FOLDER,
+            config_page::others::auto_export_message_logs::RESET_FOLDER,
+            config_page::others::auto_export_message_logs::OPEN_FOLDER,
+        ],
+    ),
+    entry(
+        "advanced.open_config_filepath",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_CONFIG_FILE,
+        config_page::advanced_settings::open_config_filepath::LABEL,
+        None,
+        &[config_page::advanced_settings::SECTION_LABEL_CONFIG_FILE, config_page::advanced_settings::open_config_filepath::OPEN_FOLDER],
+    ),
+    entry(
         "usage_data.send",
         PageId::AdvancedSettings,
         sections::TELEMETRY,
         config_page::advanced_settings::telemetry::LABEL,
         Some(config_page::advanced_settings::telemetry::LEAD),
         &[config_page::advanced_settings::SECTION_LABEL_TELEMETRY, telemetry_contents::SHOW],
+    ),
+    entry(
+        "advanced.gpu_check",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_GPU_CHECK,
+        config_page::advanced_settings::SECTION_LABEL_GPU_CHECK,
+        Some(config_page::advanced_settings::gpu_check::DESC),
+        &[config_page::advanced_settings::gpu_check::START, config_page::advanced_settings::gpu_check::OPEN_ISSUE],
+    ),
+    entry(
+        "advanced.osc_ip_address",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OSC,
+        config_page::advanced_settings::osc_ip_address::LABEL,
+        Some(config_page::vrchat::osc_pointer::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_OSC],
+    ),
+    entry(
+        "advanced.osc_port",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OSC,
+        config_page::advanced_settings::osc_port::LABEL,
+        None,
+        &[config_page::advanced_settings::SECTION_LABEL_OSC],
+    ),
+    entry(
+        "advanced.osc_query",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OSC,
+        config_page::advanced_settings::osc_query::LABEL,
+        Some(config_page::advanced_settings::osc_query::DESC),
+        &[],
+    ),
+    entry("advanced.enable_websocket", PageId::AdvancedSettings, sections::ADVANCED_WEBSOCKET, config_page::advanced_settings::enable_websocket::LABEL, None, &[]),
+    entry(
+        "advanced.websocket_host",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_WEBSOCKET,
+        config_page::advanced_settings::websocket_host::LABEL,
+        Some(config_page::advanced_settings::websocket_host::DESC),
+        &[],
+    ),
+    entry("advanced.websocket_port", PageId::AdvancedSettings, sections::ADVANCED_WEBSOCKET, config_page::advanced_settings::websocket_port::LABEL, None, &[]),
+    entry(
+        "advanced.websocket_tls_cert_file",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_WEBSOCKET,
+        config_page::advanced_settings::websocket_tls_cert_file::LABEL,
+        Some(config_page::advanced_settings::websocket_tls_cert_file::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.websocket_tls_key_file",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_WEBSOCKET,
+        config_page::advanced_settings::websocket_tls_key_file::LABEL,
+        Some(config_page::advanced_settings::websocket_tls_key_file::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.websocket_url",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_WEBSOCKET,
+        config_page::advanced_settings::websocket_url::LABEL,
+        None,
+        &[config_page::advanced_settings::websocket_url::COPY],
+    ),
+    entry(
+        "advanced.websocket_token",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_WEBSOCKET,
+        config_page::advanced_settings::websocket_token::LABEL,
+        Some(config_page::advanced_settings::websocket_token::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.websocket_speaker_names",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_WEBSOCKET,
+        config_page::advanced_settings::websocket_speaker_names::LABEL,
+        Some(config_page::advanced_settings::websocket_speaker_names::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.enable_obs_browser_source",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::enable_obs_browser_source::LABEL,
+        Some(config_page::advanced_settings::enable_obs_browser_source::DESC),
+        &[config_page::advanced_settings::obs_browser_source::SECTION_LABEL],
+    ),
+    entry(
+        "advanced.obs_browser_source_url",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_url::LABEL,
+        None,
+        &[config_page::advanced_settings::obs_browser_source_url::COPY],
+    ),
+    entry("advanced.obs_browser_source_port", PageId::AdvancedSettings, sections::ADVANCED_OBS, config_page::advanced_settings::obs_browser_source_port::LABEL, None, &[]),
+    entry(
+        "advanced.obs_browser_source_max_messages",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_max_messages::LABEL,
+        Some(config_page::advanced_settings::obs_browser_source_max_messages::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.obs_browser_source_display_duration",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_display_duration::LABEL,
+        Some(config_page::advanced_settings::obs_browser_source_display_duration::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.obs_browser_source_fadeout_duration",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_fadeout_duration::LABEL,
+        Some(config_page::advanced_settings::obs_browser_source_fadeout_duration::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.obs_browser_source_font_size",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_font_size::LABEL,
+        Some(config_page::advanced_settings::obs_browser_source_font_size::DESC),
+        &[],
+    ),
+    entry("advanced.obs_browser_source_font_color", PageId::AdvancedSettings, sections::ADVANCED_OBS, config_page::advanced_settings::obs_browser_source_font_color::LABEL, None, &[]),
+    entry(
+        "advanced.obs_browser_source_font_outline_thickness",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_font_outline_thickness::LABEL,
+        Some(config_page::advanced_settings::obs_browser_source_font_outline_thickness::DESC),
+        &[],
+    ),
+    entry(
+        "advanced.obs_browser_source_font_outline_color",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_OBS,
+        config_page::advanced_settings::obs_browser_source_font_outline_color::LABEL,
+        None,
+        &[],
+    ),
+    entry(
+        "advanced.rvc_block_ms",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_RVC,
+        config_page::advanced_settings::rvc_block_ms::LABEL,
+        Some(config_page::advanced_settings::rvc_block_ms::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_RVC, config_page::advanced_settings::rvc_block_ms::AUTOMATIC],
     ),
     entry(
         "models.catalog",
@@ -612,7 +814,7 @@ mod tests {
     #[test]
     fn a_setting_is_found_by_its_texts_in_the_language_shown() {
         let _language = astarot_i18n::testing::use_language("ja");
-        assert_eq!(found("フォント", "ja"), ["display.font"]);
+        assert_eq!(found("フォント", "ja"), ["display.font", "advanced.obs_browser_source_font_size", "advanced.obs_browser_source_font_color"]);
         // By its description, and by the words of its choices.
         assert_eq!(found("文字と余白", "ja"), ["display.scaling"]);
         assert_eq!(found("Chatbox 送信", "ja"), ["voice_route.outputs"]);
@@ -664,10 +866,10 @@ mod tests {
     fn a_section_the_screen_does_not_draw_is_left_out() {
         let _language = astarot_i18n::testing::use_language("en");
         let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
-        // What is left is found on the pages that are drawn: the mute sync speaks of the
-        // microphone too.
+        // What is left is found on the pages that are drawn: the mute sync and the voice
+        // changer's block length speak of the microphone too.
         let without_voice: Vec<&str> = search("microphone", "en", drawn).iter().map(|entry| entry.id).collect();
-        assert_eq!(without_voice, ["vrchat.vrc_mic_mute_sync"]);
+        assert_eq!(without_voice, ["vrchat.vrc_mic_mute_sync", "advanced.rvc_block_ms"]);
         assert!(found("microphone", "en").len() > without_voice.len());
         assert_eq!(found("microphone device", "en"), ["voice_route.microphone"]);
     }

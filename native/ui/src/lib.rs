@@ -5,6 +5,7 @@
 //! screens through [`core_link`].
 
 pub mod about_page;
+pub mod advanced_page;
 pub mod bench;
 pub mod caption_look;
 pub mod captions_page;
@@ -12,6 +13,7 @@ pub mod core_link;
 pub mod dialogs;
 pub mod feature_switches;
 pub mod fetch_flow;
+pub mod gpu_report;
 pub mod hotkey_state;
 pub mod io_flow;
 pub mod language_settings;
@@ -26,6 +28,7 @@ pub mod runtime_setup;
 pub mod setting_rows;
 pub mod settings;
 pub mod settings_frame;
+pub mod stream_servers;
 pub mod tab_stops;
 pub mod telemetry;
 pub mod updater_page;
