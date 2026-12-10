@@ -192,6 +192,10 @@ class AdrCatalogFixtureTests(unittest.TestCase):
         (self.root / "audio").mkdir()
         (self.root / "audio/other.txt").write_text("", encoding="utf-8")
         self.assertEqual(self.errors(), [])
+        # A path inside a crate still ends a path when the root gets a folder of its first name.
+        (self.root / "src").mkdir()
+        (self.root / "src/other.txt").write_text("", encoding="utf-8")
+        self.assertEqual(self.errors(), [])
         # A folder written with a slash at its end is the same folder.
         self.edit("adr-001-first-choice.md", "native/tts の", "native/tts/ の")
         self.assertEqual(self.errors(), [])

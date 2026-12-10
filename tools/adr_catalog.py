@@ -209,12 +209,13 @@ def repository_files(root: Path) -> set[str]:
 
 def note_paths(note: str, files: set[str]) -> list[str]:
     """The words of an implementation_note that name a file or folder the checkout does not have.
-    A word that starts with a folder at the root is looked up from the root; another (a file name
-    alone, or a path inside a crate such as pipewire/managed.rs) may end any path. A folder may be
-    written with a slash at its end. A media type (MEDIA_TYPE) is never a path, even when the
-    repository has a folder of that name. A word without a file suffix whose first folder is not at
-    the root is not read: it cannot be told from a word that is not a path, so a note that names a
-    removed top-level folder (packages/segal after packages/ is gone) is not reported."""
+    A word is found when it is a file or folder from the root, or the last folders of one (a file
+    name alone, or a path inside a crate such as pipewire/managed.rs), whether or not the root has
+    a folder of its first name. A folder may be written with a slash at its end. A media type
+    (MEDIA_TYPE) is never a path, even when the repository has a folder of that name. A word without
+    a file suffix whose first folder is not at the root is not read: it cannot be told from a word
+    that is not a path, so a note that names a removed top-level folder (packages/segal after
+    packages/ is gone) is not reported."""
     folders = {name.split("/", 1)[0] for name in files if "/" in name}
     missing = []
     for word in NOTE_WORD.findall(note):
@@ -224,10 +225,8 @@ def note_paths(note: str, files: set[str]) -> list[str]:
         rooted = "/" in word and word.split("/", 1)[0] in folders
         if not rooted and not word.endswith(PATH_SUFFIXES):
             continue
-        if rooted:
-            found = word in files or any(name.startswith(word + "/") for name in files)
-        else:
-            found = word in files or any(name.endswith("/" + word) for name in files)
+        # The word ends a path (a file) or is followed by more of one (a folder).
+        found = any(("/" + name).endswith("/" + word) or f"/{word}/" in "/" + name for name in files)
         if not found:
             missing.append(word)
     return missing
