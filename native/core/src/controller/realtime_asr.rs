@@ -1083,12 +1083,13 @@ impl Core {
         })
     }
 
-    /// `_enableRealtimeToggle`.
-    pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, on: TranscriptionOn, microphone: &Ticket<'_>) -> Reply {
+    /// `_enableRealtimeToggle`. `declined`: Settings' resume, which a loss of mute sync since Mic
+    /// input was last turned on declines (#1999), as a stop of the bundled server does.
+    pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, on: TranscriptionOn, declined: bool, microphone: &Ticket<'_>) -> Reply {
         let i = index(source);
         let refused_resume = {
             let mut state = self.realtime().state();
-            let refused = on.settings_resume && state.refused[i];
+            let refused = declined || (on.settings_resume && state.refused[i]);
             state.paused[i] = false;
             state.refused[i] = false;
             refused

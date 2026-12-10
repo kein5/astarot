@@ -14,8 +14,8 @@ import { TOGGLED_SWITCHES } from "../../../logics/catalog/index.ts";
 import type { SwitchIntent } from "../../../logics/main/useMainFunction";
 
 // The switches the settings pause while they are open, and bring back on leaving (the catalog's
-// settingsPause, #1580). Those that say why tell the core it is the settings' pause, so a resume
-// the user's own stop overrides is declined.
+// settingsPause, #1580). Those that say why tell the core it is the settings' pause and resume, so
+// the core can decline a resume that something since has overridden.
 const PAUSED = TOGGLED_SWITCHES.filter(feature => feature.toggle.settingsPause !== null);
 const intentOf = (feature: (typeof PAUSED)[number], reason: SwitchIntent["reason"]): SwitchIntent | undefined =>
     feature.toggle.settingsPause === "say_why" ? { reason } : undefined;
@@ -47,7 +47,9 @@ export const ConfigPageCloseTriggerController = () => {
         // Then, restore them.
         // The engine declines this resume if the user stopped the bundled ASR
         // server while settings were open: leaving settings must not start again
-        // what they stopped. It answers "off" and the switch shows it.
+        // what they stopped. Mic input's resume is declined too when VRChat mute
+        // sync was lost since Mic input was last turned on: the loss stopped it
+        // (#1999). It answers "off" and the switch shows it.
         for (const feature of resumed) switches[feature.id].set(true, intentOf(feature, "settings_resume"));
     };
 

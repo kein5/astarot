@@ -155,6 +155,9 @@ pub struct Transcription {
     /// How many times mute sync has been lost. Mic input's ON carries the count it arrived with
     /// (`_mute_sync_losses`), so a loss that comes while it waits makes it stale (RR-03).
     mute_sync_losses: AtomicU64,
+    /// How many times mute sync had been lost when Mic input was last turned on: a loss since
+    /// then stopped Mic input, and Settings does not turn it on again as it closes (#1999).
+    mic_on_losses: AtomicU64,
     pub(crate) realtime: super::realtime_asr::Realtime,
     /// `utterance_diagnostics`: the speech timings of both paths, summed up in `process.log`
     /// (decision 15).
@@ -177,6 +180,7 @@ impl Transcription {
                 epochs: [Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0))],
                 mic_paused: Arc::new(AtomicBool::new(false)),
                 mute_sync_losses: AtomicU64::new(0),
+                mic_on_losses: AtomicU64::new(0),
                 realtime: super::realtime_asr::Realtime::new(config),
                 diagnostics: Diagnostics::new(log),
             }
@@ -192,6 +196,21 @@ impl Transcription {
     /// it (RR-03).
     fn mute_sync_lost_since(&self, source: Source, losses: u64) -> bool {
         source == Source::Mic && self.mute_sync_losses() != losses
+    }
+
+    /// Whether an ON of `source` that arrived when mute sync had been lost `losses` times is
+    /// Settings' resume as it closes, after a loss since Mic input was last turned on: the loss
+    /// stopped Mic input, and only the user turns it on again (#1999). Any other ON of Mic input
+    /// is the one it was last turned on with.
+    fn resume_declined(&self, source: Source, settings_resume: bool, losses: u64) -> bool {
+        if source != Source::Mic {
+            return false;
+        }
+        if settings_resume && self.mic_on_losses.load(Ordering::SeqCst) != losses {
+            return true;
+        }
+        self.mic_on_losses.store(losses, Ordering::SeqCst);
+        false
     }
 
     /// What mic mute sync tells the microphone's recognition (#1355): the core gives these to the
@@ -832,20 +851,25 @@ impl Core {
         let Ok(microphone) = self.microphone.recognition(source) else {
             return Reply::conflict(super::microphone::IN_USE.as_str());
         };
+        // Mic input's ON counts the losses of mute sync from when it was received; one that did
+        // not come through the queue counts from here. A loss since then stops a start on the
+        // recorder (RR-03), and a loss since Mic input was last turned on declines Settings'
+        // resume (#1999). The switches' requests take turns (`/lock/set/transcription_*`).
+        let losses = on.mute_sync_losses.unwrap_or_else(|| self.transcription.mute_sync_losses());
+        let declined = self.transcription.resume_declined(source, on.settings_resume, losses);
         if self.realtime_toggles() {
-            return self.enable_realtime_toggle(source, on, &microphone);
+            return self.enable_realtime_toggle(source, on, declined, &microphone);
         }
         let key = flags(source).0;
-        // A start received before mute sync was lost loses to it (RR-03): the loss stopped Mic
-        // input after the user asked for it. One that did not come through the queue counts from
-        // here.
-        let losses = on.mute_sync_losses.unwrap_or_else(|| self.transcription.mute_sync_losses());
         let guard = self.audio_devices().lock_source(source);
         // Talk AI may have claimed the microphone while this start waited for the source. Its stop
         // of the recorder takes the source's lock after its claim: it comes after this start
         // otherwise.
         if !microphone.current() {
             return Reply::conflict(super::microphone::IN_USE.as_str());
+        }
+        if declined {
+            return ok(self.config().read_json(key));
         }
         if self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).is_null() {
             return Reply::error(ErrorReply::new(UiErrorCode::TranscriptionEngineNotSelected, json!(false)));
@@ -1808,6 +1832,64 @@ mod tests {
         assert_eq!(core.set_enable_transcription(Source::Mic, after).result, json!(true));
         assert_eq!(capture.running(Source::Mic), 1);
         assert!(core.transcription.recorder_level(Source::Mic).is_some(), "the recorder does not recognise");
+        core.transcription.stop_legacy(Source::Mic);
+    }
+
+    // #1999 (decision set 242, item 5): Settings pauses Mic input while it is open and resumes it
+    // as it closes. A loss of mute sync since Mic input was last turned on stopped it, whether the
+    // loss came while Settings had it paused or before the pause ran: the resume answers off and
+    // opens nothing. Mic input that the user turned on after a loss is resumed. The test stamps
+    // the requests as the queue does when they arrive.
+    #[test]
+    fn settings_resume_after_a_loss_of_mute_sync_answers_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let told = Arc::new(Told::default());
+        let capture = FakeCapture::new();
+        let core = core_with_microphone(dir.path(), Arc::clone(&told), &capture);
+        let on = |data: Value| {
+            let mut data = data;
+            core.stamp("/set/enable/transcription_send", &mut data);
+            TranscriptionOn::from_request(&data)
+        };
+        let user = || on(json!({}));
+        let resume = || on(json!({ "reason": "settings_resume" }));
+        let pause = || {
+            let answer = core.set_disable_transcription(Source::Mic, TranscriptionOff { settings_pause: true });
+            assert_eq!(answer.result, json!(false));
+        };
+        let lose = || {
+            core.lose_mute_sync();
+            core.after_mute_sync_lost();
+        };
+
+        // Without a loss, the resume turns Mic input on again.
+        assert_eq!(core.set_enable_transcription(Source::Mic, user()).result, json!(true));
+        pause();
+        assert_eq!(core.set_enable_transcription(Source::Mic, resume()).result, json!(true));
+        assert_eq!(capture.running(Source::Mic), 1);
+
+        // Lost while Settings has it paused.
+        pause();
+        lose();
+        let opened = capture.opened().len();
+        assert_eq!(core.set_enable_transcription(Source::Mic, resume()).result, json!(false));
+        assert_eq!(capture.opened().len(), opened, "the resume opened the microphone");
+        assert!(!core.config().read(keys::ENABLE_TRANSCRIPTION_SEND));
+
+        // Turned on by the user after the loss: resumed.
+        assert_eq!(core.set_enable_transcription(Source::Mic, user()).result, json!(true));
+        pause();
+        assert_eq!(core.set_enable_transcription(Source::Mic, resume()).result, json!(true));
+        assert_eq!(capture.running(Source::Mic), 1);
+
+        // Lost while Mic input runs, before Settings' pause ran: Settings asked for it as it
+        // opened, while the switch still showed on.
+        lose();
+        pause();
+        let opened = capture.opened().len();
+        assert_eq!(core.set_enable_transcription(Source::Mic, resume()).result, json!(false));
+        assert_eq!(capture.opened().len(), opened, "the resume opened the microphone");
+        assert_eq!(core.set_enable_transcription(Source::Mic, user()).result, json!(true));
         core.transcription.stop_legacy(Source::Mic);
     }
 

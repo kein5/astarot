@@ -619,8 +619,8 @@ fn reason_is(data: &Value, reason: &str) -> bool {
 /// it as it closes (`{"reason": "settings_resume"}`), its generation, which the switch reads
 /// while realtime recognition runs it, and how many times mute sync had been lost when the queue
 /// received it (`_mute_sync_losses`, `Core::stamp_mute_sync`; `None` when it was not stamped or
-/// is not a whole number), which Mic input's recorder reads. Any other request is a plain ON; its
-/// other fields are not read.
+/// is not a whole number), which Mic input reads: its start on the recorder, and Settings' resume
+/// on either path. Any other request is a plain ON; its other fields are not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TranscriptionOn {
     pub settings_resume: bool,
