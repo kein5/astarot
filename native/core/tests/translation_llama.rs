@@ -32,8 +32,11 @@ fn environment(dir: &Path) -> Environment {
 }
 
 /// A folder for one test, beside the stand-in on its file system, so that `place` can link it.
+/// Cargo does not make `CARGO_TARGET_TMPDIR` again once it was removed, so it is made here.
 fn folder() -> tempfile::TempDir {
-    tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+    let parent = env!("CARGO_TARGET_TMPDIR");
+    std::fs::create_dir_all(parent).unwrap();
+    tempfile::tempdir_in(parent).unwrap()
 }
 
 /// Puts the stand-in at `to`. On Unix as a hard link, never as a copy (#1073): a copy is open for
