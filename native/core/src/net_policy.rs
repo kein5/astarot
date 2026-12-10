@@ -3,8 +3,9 @@
 //! The check is local: no DNS and no request. Plain HTTP is allowed only to this PC and the LAN
 //! ([`is_local_host`]: `localhost`, loopback, the private IPv4 ranges, link-local, IPv6 unique
 //! local addresses and `.local` names); everything else needs HTTPS. A URL may not carry user
-//! info, a fragment, a backslash, port 0, a host in brackets that is not IPv6 or a query parameter
-//! whose name looks like a secret.
+//! info, a fragment (a `#`, even with nothing after it), whitespace, a control character, a
+//! backslash, port 0, a host in brackets that is not IPv6 or a query parameter whose name looks
+//! like a secret.
 //! When it connects, the HTTP client of `astarot_translation` also refuses plain HTTP to a name
 //! that resolves outside this PC and the LAN.
 //!
@@ -18,12 +19,11 @@ pub fn is_local_host(host: &str) -> bool {
     astarot_translation::http::is_local_host(host)
 }
 
-/// The parts of a URL as `urllib.parse.urlsplit` gives them.
+/// The parts of a URL as `urllib.parse.urlsplit` gives them, without the fragment.
 struct Split<'a> {
     scheme: String,
     netloc: &'a str,
     query: &'a str,
-    fragment: &'a str,
 }
 
 fn urlsplit(url: &str) -> Option<Split<'_>> {
@@ -45,9 +45,9 @@ fn urlsplit(url: &str) -> Option<Split<'_>> {
     if netloc.contains('[') != netloc.contains(']') {
         return None;
     }
-    let (after, fragment) = after.split_once('#').unwrap_or((after, ""));
+    let after = after.split_once('#').map_or(after, |(before, _)| before);
     let (_, query) = after.split_once('?').unwrap_or((after, ""));
-    Some(Split { scheme: scheme.to_ascii_lowercase(), netloc, query, fragment })
+    Some(Split { scheme: scheme.to_ascii_lowercase(), netloc, query })
 }
 
 /// `hostname` and `port` of a netloc without user info; `Err` where Python raises. Brackets hold
@@ -111,20 +111,30 @@ const SECRET_WORDS: [&str; 7] = ["key", "token", "secret", "password", "auth", "
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidUrl;
 
+/// Whether a character may stand nowhere in a saved URL: whitespace, a control character (DEL and
+/// U+0080 to U+009F as well as those below U+0020), a backslash, or `#`, which starts a fragment
+/// even when nothing follows it. The HTTP client refuses a URL that holds one when it connects
+/// (`astarot_net_transport::url::is_refused_character`), so that a URL saved here is one it can
+/// use. Python refused only whitespace and characters below U+0020, and a fragment only when it
+/// was not empty.
+fn is_refused_character(c: char) -> bool {
+    c.is_whitespace() || c.is_control() || c == '\\' || c == '#'
+}
+
 /// `validate_api_url`. `allow_empty` accepts `""` (no URL saved).
 pub fn validate_api_url(url: &str, allow_empty: bool) -> Result<(), InvalidUrl> {
     const INVALID: InvalidUrl = InvalidUrl;
     if allow_empty && url.is_empty() {
         return Ok(());
     }
-    if url.is_empty() || url.chars().any(|c| c.is_whitespace() || (c as u32) < 32) {
+    if url.is_empty() || url.chars().any(is_refused_character) {
         return Err(INVALID);
     }
     let parts = urlsplit(url).ok_or(INVALID)?;
     if parts.scheme != "http" && parts.scheme != "https" {
         return Err(INVALID);
     }
-    if parts.netloc.contains('@') || !parts.fragment.is_empty() || url.contains('\\') {
+    if parts.netloc.contains('@') {
         return Err(INVALID);
     }
     let (host, port) = host_and_port(parts.netloc).map_err(|_| INVALID)?;
@@ -206,6 +216,20 @@ mod tests {
             assert!(!valid_saved_api_url(&serde_json::json!(bad)), "{bad}");
         }
         assert!(!is_loopback_url("http://[127.0.0.1]/"));
+    }
+
+    /// The HTTP client refuses these when it connects: DEL and the C1 control characters, and a
+    /// `#` with nothing after it. Before, they were saved and then refused only at the connection.
+    #[test]
+    fn what_the_client_refuses_is_not_saved() {
+        for bad in [
+            "https://api.example.com/v1\u{7f}", "https://api.example.com/\u{80}v1", "https://api.example.com\u{9f}/v1",
+            "https://api.example.com/v1\u{8d}", "http://localhost:11434/#", "https://api.example.com/v1#", "https://api.example.com#",
+        ] {
+            assert!(validate_api_url(bad, true).is_err(), "{bad:?}");
+            assert!(!valid_saved_api_url(&serde_json::json!(bad)), "{bad:?}");
+            assert!(astarot_translation::http::Url::parse(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

@@ -359,6 +359,9 @@ fn a_url_the_client_cannot_read_is_refused_when_saved_and_the_connection_stays()
         format!("http://[::1]{port}/ollama"),
         "http://[::1]x/ollama".to_string(),
         format!("https://[example.com]:{port}/ollama"),
+        format!("http://127.0.0.1:{port}/ollama#"),
+        format!("http://127.0.0.1:{port}/ollama\u{7f}"),
+        format!("http://127.0.0.1:{port}/\u{80}ollama"),
     ];
     let compatible = ui.ok("/get/data/openai_compatible_url", None);
     for bad in &unreadable {
@@ -376,13 +379,17 @@ fn a_url_the_client_cannot_read_is_refused_when_saved_and_the_connection_stays()
     assert_eq!(ui.saved()["OLLAMA_URL"], json!(url));
     ui.stop();
 
-    let (ui, _) = start(&fake, json!({ "OLLAMA_URL": unreadable[0] }));
-    assert_eq!(ui.ready()["/get/data/ollama_url"], "");
-    let notice = ui.wait_endpoint(0, "/set/data/ollama_url");
-    assert_eq!((notice["status"].clone(), error_code(&notice)), (json!(400), "CONNECTION_OLLAMA_URL_INVALID"));
-    ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["OLLAMA_URL"], "");
-    ui.stop();
+    // One saved before the check refused it is emptied at the start, and the user is asked to set
+    // it again: a bracket form, and an empty fragment, which Python saved as well.
+    for saved in [&unreadable[0], &unreadable[4]] {
+        let (ui, _) = start(&fake, json!({ "OLLAMA_URL": saved }));
+        assert_eq!(ui.ready()["/get/data/ollama_url"], "", "{saved}");
+        let notice = ui.wait_endpoint(0, "/set/data/ollama_url");
+        assert_eq!((notice["status"].clone(), error_code(&notice)), (json!(400), "CONNECTION_OLLAMA_URL_INVALID"), "{saved}");
+        ui.ok("/run/shutdown", None);
+        assert_eq!(ui.saved()["OLLAMA_URL"], "", "{saved}");
+        ui.stop();
+    }
 }
 
 #[test]
