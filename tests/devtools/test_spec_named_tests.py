@@ -30,6 +30,12 @@ COLUMNS = {
     "docs/spec/failure-recovery.md": ("Tests that check it", "確かめている試験", "What checks it", "確かめているもの"),
     "docs/spec/realtime-path.md": ("Pinned by", "試験"),
 }
+# Document: how many tables it has with such a column, in both versions together. Several tables
+# share a header, so a header renamed in one of them is found by the count, not by the prefix.
+TABLES = {
+    "docs/spec/failure-recovery.md": 8,
+    "docs/spec/realtime-path.md": 2,
+}
 TEST_NAME = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+){3,}$")
 PATH_SUFFIXES = (".rs", ".ts", ".tsx", ".js", ".mjs", ".py", ".json", ".toml", ".md", ".yml")
 SPAN = re.compile(r"`([^`]+)`")
@@ -117,9 +123,12 @@ class SpecNamedTestsTests(unittest.TestCase):
             text = (ROOT / document).read_text(encoding="utf-8")
             columns = tests_columns(text, headers)
             with self.subTest(document=document):
-                # Each header names a table: a header renamed would leave its table unread.
+                # Each header names a table, and every table that names tests is read: a header
+                # renamed would leave its table unread. A table added with such a column changes TABLES.
                 for header in headers:
                     self.assertTrue(tests_columns(text, (header,)), f"{document}: no column starting with {header}")
+                tables = sum(1 for _, cell in columns if cell.startswith(headers))
+                self.assertEqual(tables, TABLES[document], f"{document}: tables read with a column starting with {headers}")
                 missing = [f"{document}:{line}: {problem}" for line, cell in columns
                            for span in SPAN.findall(cell) for problem in self.repository.problems(span)]
                 self.assertEqual(missing, [], "rename the test in the table, or name the one that checks the row now")

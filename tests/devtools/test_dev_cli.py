@@ -405,6 +405,8 @@ class DeveloperCLITests(unittest.TestCase):
                 patch.object(self.dev.shutil, "which", return_value=sys.executable), \
                 patch.object(self.dev, "doctor", return_value=0), \
                 patch.object(self.dev.subprocess, "run") as run:
+            # An encoded value from the parent would win over RUSTDOCFLAGS; patch.dict puts it back.
+            os.environ.pop("CARGO_ENCODED_RUSTDOCFLAGS", None)
             run.return_value.returncode = 0
             self.assertEqual(self.call("check", "--scope", "rustdoc")[0], 0)
         self.assertEqual(run.call_count, 2)
