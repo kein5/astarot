@@ -89,7 +89,7 @@ fn a_change_that_waits_for_a_restart_is_marked_on_its_row_and_offers_the_restart
 
     // The note on the page's heading: what it says about when changes apply.
     let heading_says = |ctx: &mut Context, words: &str| {
-        ctx.accessibility().nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains(words)))
+        ctx.accessibility().nodes.iter().any(|(_, n)| [n.label(), n.description()].into_iter().flatten().any(|text| text.contains(words)))
     };
     const APPLIES_NOW: &str = "このページの変更はすぐに反映されます";
     const WAITS: &str = "再起動を待つ変更があります。ほかの変更はすぐに反映されます";

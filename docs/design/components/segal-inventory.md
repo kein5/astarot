@@ -4,7 +4,7 @@
 
 This document keeps the state of each component of Segal for CPUI (`native/segal-cpui`), compared with the usual components of shadcn/ui. It is stage 1 of the plan to grow Segal into a shadcn/ui for CPUI. Segal is grown for the components ASTAROT's screens need; covering every shadcn/ui component is not a goal.
 
-- Checked against: `main` at `afbad585c` (2026-12-10), with `cpui` pinned to `=0.1.4`. The tooltip row and the gaps in CPUI were brought up to `cpui` `=0.2.0` on `main` at `2299144f4` (2026-12-10)
+- Checked against: `main` at `afbad585c` (2026-12-10), with `cpui` pinned to `=0.1.4`. The tooltip row and the gaps in CPUI were brought up to `cpui` `=0.2.0` on `main` at `2299144f4` (2026-12-10). The gaps in CPUI were checked again against `cpui` 0.2.0 on `main` at `ddf553fa4` (2026-12-10)
 - What was checked: the code of `native/segal-cpui`, and the calls in the CPUI screens (`native/ui`, `native/app`, `native/ui-vr`)
 - Related documents: [ADR-021](../../adr/adr-021-native-ui-on-cpui.md) (the native UI on CPUI), [comparison of the Tauri app's components with shadcn/ui](shadcn-alignment.md) (Segal in `packages/segal/`, 2026-11-19), `DESIGN.md`
 
@@ -102,13 +102,13 @@ CPUI also has a number input, a color picker, a segmented control, a tree and a 
 
 ## Gaps in CPUI that Segal works around
 
-| Upstream | State on 2026-12-10 | What Segal does meanwhile |
+| Upstream | State on 2026-12-10 | What ASTAROT does since 0.2.0 |
 |---|---|---|
-| [cpui#334](https://github.com/DEEIX-AI/cpui/issues/334) Same-frame relayout told apart from the first frame | Closed | `focus_when_shown` tells a widget's first frame by its rectangle still being empty |
-| [cpui#336](https://github.com/DEEIX-AI/cpui/issues/336) Accessible description on controls | Closed | The setting rows put the description in the accessible name and in a tooltip |
-| [cpui#326](https://github.com/DEEIX-AI/cpui/issues/326) Japanese text in Simplified Chinese glyph forms on Windows ([cpui#341](https://github.com/DEEIX-AI/cpui/pull/341)) | Closed, merged | `fonts.rs` sets Japanese-first font stacks |
+| [cpui#334](https://github.com/DEEIX-AI/cpui/issues/334) Same-frame relayout told apart from the first frame after a restore | Closed | The visibility hotkey asks CPUI whether the window is minimized (`AppControl::is_window_minimized`) instead of guessing it from the timing of frames (`native/ui/src/hotkey_state.rs`). `focus_when_shown` is not tied to this issue |
+| [cpui#336](https://github.com/DEEIX-AI/cpui/issues/336) Accessible description on controls | Closed | A label's info mark is named by the label and tells the description as its accessible description (`aria_description`). The controls of a settings row do not carry the description yet |
+| [cpui#326](https://github.com/DEEIX-AI/cpui/issues/326) Japanese text in Simplified Chinese glyph forms on Windows ([cpui#341](https://github.com/DEEIX-AI/cpui/pull/341)) | Closed, merged | `fonts.rs` stays: it puts the app's own font first (the packaged Noto Sans JP, or the user's choice) and sets `cjk_language` to `ja` whatever the interface language. CPUI's own fallback no longer needs it |
 
-All three closed on 2026-12-08, and CPUI 0.2.0 was published after that. ASTAROT pins `cpui = "=0.2.0"` now. The update kept these three workarounds: none of them clashed with 0.2.0 in the tests, and taking them out is left to a later change.
+All three closed on 2026-12-08, and CPUI 0.2.0 was published after that. ASTAROT pins `cpui = "=0.2.0"`.
 
 ---
 
@@ -116,7 +116,7 @@ All three closed on 2026-12-08, and CPUI 0.2.0 was published after that. ASTAROT
 
 この文書は、CPUI 版 Segal（`native/segal-cpui`）の部品の状態を、shadcn/ui の定番の部品と並べて記録する。Segal を CPUI 版の shadcn/ui として育てる計画の、段1にあたる。Segal は ASTAROT の画面が必要とする部品に限って育てる。shadcn/ui の部品を網羅することは目指さない。
 
-- 確かめた版: `main` の `afbad585c`（2026-12-10）。`cpui` は `=0.1.4` に固定。ツールチップの行と CPUI 側の不足の節は、`main` の `2299144f4`（2026-12-10）で `cpui` を `=0.2.0` に上げたときに直した
+- 確かめた版: `main` の `afbad585c`（2026-12-10）。`cpui` は `=0.1.4` に固定。ツールチップの行と CPUI 側の不足の節は、`main` の `2299144f4`（2026-12-10）で `cpui` を `=0.2.0` に上げたときに直した。CPUI 側の不足の節は、`main` の `ddf553fa4`（2026-12-10）で `cpui` 0.2.0 と照らして見直した
 - 確かめたもの: `native/segal-cpui` のコードと、CPUI の画面（`native/ui`、`native/app`、`native/ui-vr`）からの呼び出し
 - 関連する文書: [ADR-021](../../adr/adr-021-native-ui-on-cpui.md)（CPUI によるネイティブ UI）、[Tauri のアプリの部品と shadcn/ui の照合](shadcn-alignment.md#部品の棚卸し-shadcnui-との照合日本語版)（`packages/segal/` の Segal、2026-11-19）、`DESIGN.md`
 
@@ -214,10 +214,10 @@ CPUI には、ほかに数値の入力欄、色の選択、セグメントのコ
 
 ## CPUI 側の不足と Segal の補い
 
-| 上流 | 2026-12-10 の状態 | それまで Segal がしていること |
+| 上流 | 2026-12-10 の状態 | 0.2.0 からの ASTAROT |
 |---|---|---|
-| [cpui#334](https://github.com/DEEIX-AI/cpui/issues/334) 同じフレームでの再配置と、復元の直後の最初のフレームを見分ける | 閉じた | `focus_when_shown` が、部品の矩形がまだ空であることで最初のフレームを見分ける |
-| [cpui#336](https://github.com/DEEIX-AI/cpui/issues/336) コントロールに支援技術向けの説明を付ける | 閉じた | 設定の行が、説明をアクセシブルな名前とツールチップに入れる |
-| [cpui#326](https://github.com/DEEIX-AI/cpui/issues/326) Windows で日本語が簡体字の字形で出る（[cpui#341](https://github.com/DEEIX-AI/cpui/pull/341)） | 閉じた。修正はマージ済み | `fonts.rs` が日本語を優先するフォントの並びを指定する |
+| [cpui#334](https://github.com/DEEIX-AI/cpui/issues/334) 同じフレームでの再配置と、復元の直後の最初のフレームを見分ける | 閉じた | 表示を切り替えるホットキーは、ウィンドウが最小化されているかを CPUI に聞く（`AppControl::is_window_minimized`）。フレームの時間からは推し量らない（`native/ui/src/hotkey_state.rs`）。`focus_when_shown` はこの Issue と関係ない |
+| [cpui#336](https://github.com/DEEIX-AI/cpui/issues/336) コントロールに支援技術向けの説明を付ける | 閉じた | ラベルの i の印は、ラベルを名前にし、説明をアクセシブルな説明（`aria_description`）として伝える。設定の行のコントロールには、まだ説明を付けていない |
+| [cpui#326](https://github.com/DEEIX-AI/cpui/issues/326) Windows で日本語が簡体字の字形で出る（[cpui#341](https://github.com/DEEIX-AI/cpui/pull/341)） | 閉じた。修正はマージ済み | `fonts.rs` は残す。アプリ自身のフォント（同梱の Noto Sans JP か、利用者が選んだもの）を先頭に置き、表示の言語によらず `cjk_language` を `ja` にする。CPUI 自身のフォールバックのためには要らなくなった |
 
-3 件とも 2026-12-08 に閉じ、そのあとに CPUI 0.2.0 が公開された。ASTAROT はいま `cpui = "=0.2.0"` に固定している。版を上げたときに、この 3 つの補いは残した。どれも試験で 0.2.0 とぶつからなかったので、外すのはあとの変更に回した。
+3 件とも 2026-12-08 に閉じ、そのあとに CPUI 0.2.0 が公開された。ASTAROT は `cpui = "=0.2.0"` に固定している。

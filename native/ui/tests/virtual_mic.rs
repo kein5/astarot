@@ -95,7 +95,7 @@ impl Stage {
     }
 
     fn says(&self, words: &str) -> bool {
-        self.nodes().iter().any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|text| text.contains(words)))
+        self.nodes().iter().any(|(_, n)| [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains(words)))
     }
 
     fn click(&mut self, role: Role, label: &str) {

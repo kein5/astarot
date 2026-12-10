@@ -924,8 +924,8 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
         assert!(pair[1].1 > pair[0].1 + 1.0, "{pair:?}");
     }
     // What one of them does is said on its row's info mark.
-    let said = |needle: &str| nodes.iter().any(|(_, n)| n.label().is_some_and(|label| label.contains(needle)));
-    assert!(said("再送信ボタンを表示する: 送信したメッセージにポインターを重ねると、再送信ボタンが出ます"));
+    let said = |name: &str, description: &str| nodes.iter().any(|(_, n)| n.label() == Some(name) && n.description() == Some(description));
+    assert!(said("再送信ボタンを表示する", "送信したメッセージにポインターを重ねると、再送信ボタンが出ます"));
 
     // Every switch has its name drawn beside it, with or without a description: level with
     // the switch, to its left (this window is wide enough for two columns), and in ink.
@@ -1185,7 +1185,7 @@ fn settings_screen_shows_the_developer_tools_only_when_asked() {
             .collect();
         let texts: Vec<String> = nodes
             .iter()
-            .flat_map(|(_, n)| [n.label(), n.value()])
+            .flat_map(|(_, n)| [n.label(), n.value(), n.description()])
             .flatten()
             .map(str::to_owned)
             .collect();
