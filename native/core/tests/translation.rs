@@ -1225,8 +1225,9 @@ fn the_tab_engines_and_languages_are_answered_field_by_field() {
     let send = |endpoint: &str, data: Option<Value>| answered(&ui, endpoint, data);
     let accepted = |value: &Value| (200, value.to_string());
 
-    // The engines take exactly the three tabs, each a string, and answer in the tabs' order. An
-    // engine that cannot be selected now keeps the tab's saved engine.
+    // The engines take some of the three tabs, at least one, each a string, and answer in the tabs'
+    // order. A tab the request leaves out, and an engine that cannot be selected now, keep the
+    // tab's saved engine (AR-07).
     let engines = "/set/data/selected_translation_engines";
     let each = |one: &str, two: &str, three: &str| json!({ "1": one, "2": two, "3": three });
     let local = each("CTranslate2", "CTranslate2", "CTranslate2");
@@ -1244,7 +1245,7 @@ fn the_tab_engines_and_languages_are_answered_field_by_field() {
         Some(json!({})),
         Some(json!(null)),
         Some(json!(1)),
-        Some(json!({ "1": "CTranslate2", "2": "CTranslate2" })),
+        Some(json!({ "4": "CTranslate2" })),
         Some(json!({ "1": "CTranslate2", "2": "CTranslate2", "3": "CTranslate2", "4": "CTranslate2" })),
         Some(json!({ "1": "CTranslate2", "2": "CTranslate2", "4": "CTranslate2" })),
         Some(json!({ "1": 1, "2": "CTranslate2", "3": "CTranslate2" })),
@@ -1255,11 +1256,12 @@ fn the_tab_engines_and_languages_are_answered_field_by_field() {
     ] {
         assert_eq!(send(engines, bad.clone()), refused_keeping(&local), "{bad:?}");
     }
+    assert_eq!(send(engines, Some(json!({ "2": "DeepL_API" }))), accepted(&each("CTranslate2", "DeepL_API", "CTranslate2")));
 
-    // A tab's own language takes exactly the three tabs, each with its one slot, and each slot
-    // exactly `language`, `country` and `enable`, in the order they came. A slot whose language
-    // and country are not a pair of the table, or whose `enable` is not a boolean, keeps the
-    // saved slot.
+    // A tab's own language takes some of the three tabs, at least one, each with its one slot, and
+    // each slot exactly `language`, `country` and `enable`, in the order they came. A tab the
+    // request leaves out keeps the saved one (AR-07), and so does a slot whose language and
+    // country are not a pair of the table, or whose `enable` is not a boolean.
     let slot = |language: &str, country: &str, enable: bool| json!({ "language": language, "country": country, "enable": enable });
     let (ja, ko) = (slot("Japanese", "Japan", true), slot("Korean", "South Korea", true));
     let french = json!({ "enable": true, "country": "France", "language": "French" });
@@ -1283,7 +1285,7 @@ fn the_tab_engines_and_languages_are_answered_field_by_field() {
         Some(json!([])),
         Some(json!({})),
         Some(json!(null)),
-        Some(json!({ "1": { "1": ja }, "2": { "1": ja } })),
+        Some(json!({ "4": { "1": ja } })),
         Some(json!({ "1": { "1": ja }, "2": { "1": ja }, "3": { "1": ja }, "4": { "1": ja } })),
         Some(tabs(json!("Japanese"))),
         Some(tabs(json!(null))),
@@ -1300,9 +1302,10 @@ fn the_tab_engines_and_languages_are_answered_field_by_field() {
     ] {
         assert_eq!(send(your, bad.clone()), refused_keeping(&saved), "{bad:?}");
     }
+    assert_eq!(send(your, Some(json!({ "2": { "1": ko } }))), accepted(&own(&ja, &ko, &ja)));
 
-    // A tab's targets are read the same way, with the tab's three slots, which answer in their
-    // order.
+    // A tab's targets are read the same way, with some of the tab's three slots, at least one,
+    // which answer in their order. A slot the request leaves out keeps the saved one.
     let (en, off) = (slot("English", "United States", true), slot("English", "United States", false));
     let tab = json!({ "1": en, "2": off, "3": off });
     let german = json!({ "country": "Germany", "enable": true, "language": "German" });
@@ -1330,11 +1333,11 @@ fn the_tab_engines_and_languages_are_answered_field_by_field() {
         Some(json!("English")),
         Some(json!([])),
         Some(json!({})),
-        Some(json!({ "1": tab, "2": tab })),
+        Some(json!({ "4": tab })),
         Some(json!({ "1": tab, "2": tab, "3": tab, "4": tab })),
         Some(tabs(json!("English"))),
         Some(tabs(json!([en, off, off]))),
-        Some(tabs(json!({ "1": en, "2": off }))),
+        Some(tabs(json!({}))),
         Some(tabs(json!({ "1": en, "2": off, "3": off, "4": off }))),
         Some(tabs(json!({ "1": en, "2": off, "4": off }))),
         Some(tabs(json!({ "1": en, "2": off, "3": false }))),
@@ -1343,5 +1346,6 @@ fn the_tab_engines_and_languages_are_answered_field_by_field() {
     ] {
         assert_eq!(send(target, bad.clone()), refused_keeping(&saved), "{bad:?}");
     }
+    assert_eq!(send(target, Some(json!({ "2": { "3": german } }))), accepted(&json!({ "1": tab, "2": { "1": en, "2": off, "3": german }, "3": tab })));
     ui.stop();
 }

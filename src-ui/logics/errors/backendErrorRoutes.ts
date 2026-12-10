@@ -186,6 +186,11 @@ export const planBackendError = (report: BackendErrorReport, context: PlanContex
         notice(level, noticeWords(code, message, values), code, options);
     // A saved address the core repaired at start-up can come before the saved language applies.
     const saidLive = () => said("error", undefined, { live: true });
+    // The setting a setting's own write names, to read again; not one the window itself keeps.
+    const settingReads = (): string[] => {
+        const name = endpoint.match(/^\/set\/data\/(\w+)$/)?.[1];
+        return name && !UI_OWNED_SETTINGS.has(name) ? [`/get/data/${name}`] : [];
+    };
     // A change to OBS, its port or the WebSocket host that comes with it: `data` belongs to the
     // endpoint that asked, never to a setting inferred from the code of the cause. A failed restart
     // may have turned a server off, so both are read again rather than guessed.
@@ -369,13 +374,15 @@ export const planBackendError = (report: BackendErrorReport, context: PlanContex
                     : endpoint === "/set/data/osc_ip_address" ? put("OscIpAddress", data) : null,
                 notice: said(),
             });
-        // A setting the config refused. `data` is the refused value, so the screen asks for the kept
-        // one again. Window geometry and the message box ratio come from the window itself and are
+        // A setting the config refused. The core kept the saved value (its `data`), and the screen
+        // reads it again. Window geometry and the message box ratio come from the window itself and are
         // not re-applied.
-        case "VALIDATION_CONFIG_VALUE_INVALID": {
-            const name = endpoint.match(/^\/set\/data\/(\w+)$/)?.[1];
-            return planOf({ reads: name && !UI_OWNED_SETTINGS.has(name) ? [`/get/data/${name}`] : [], notice: said() });
-        }
+        case "VALIDATION_CONFIG_VALUE_INVALID":
+            return planOf({ reads: settingReads(), notice: said() });
+        // A change made against a value that is no longer saved (AR-07 in docs/spec/atomicity.md):
+        // the core kept what another window or request saved, so the screen reads it again.
+        case "VALIDATION_CONFIG_VALUE_CHANGED":
+            return planOf({ reads: settingReads(), notice: said("warning") });
         case "VALIDATION_OSC_PORT_INVALID":
             return planOf({ restore: put("OscPort", data), notice: said() });
 

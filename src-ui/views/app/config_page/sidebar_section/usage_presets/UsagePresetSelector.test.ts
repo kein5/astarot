@@ -57,11 +57,12 @@ test("the button names where and what for, and opens the two lists under it", as
     const boxes = checkboxes(tree);
     assert.deepEqual(boxes.map(item => [item.props["data-usage-preset"], item.props.checked]),
         [["translation", true], ["nonverbal", false], ["voice_changer", true], ["accessibility", false], ["all", false]]);
-    // Picking one adds it; the value keeps the table's order.
+    // Picking one adds it; the value keeps the table's order. Each change names the list it was made
+    // against, so the core keeps a list another window changed meanwhile (AR-07).
     box(boxes, "nonverbal").props.onChange();
-    assert.deepEqual(s.writes, [["translation", "nonverbal", "voice_changer"]]);
+    assert.deepEqual(s.writes, [{ value: ["translation", "nonverbal", "voice_changer"], expected: ["translation", "voice_changer"] }]);
     box(boxes, "translation").props.onChange();
-    assert.deepEqual(s.writes.at(-1), ["voice_changer"]);
+    assert.deepEqual(s.writes.at(-1), { value: ["voice_changer"], expected: ["translation", "voice_changer"] });
 });
 
 test("one environment is chosen at a time, and choosing it writes only the environment", async () => {
@@ -118,12 +119,12 @@ test("show-all and specific use cases are mutually exclusive in checks, writes, 
     assert.equal(box(allBoxes, "all").props.disabled, true);
     // Picking a specific use leaves show-all mode instead of checking both.
     box(allBoxes, "translation").props.onChange();
-    assert.deepEqual(allMode.writes, [["translation"]]);
+    assert.deepEqual(allMode.writes, [{ value: ["translation"], expected: ["all"] }]);
 
     // Picking show-all from specific uses clears every specific use.
     const specificMode = await setup(["translation", "voice_changer"]);
     box(checkboxes(specificMode.open()), "all").props.onChange();
-    assert.deepEqual(specificMode.writes, [["all"]]);
+    assert.deepEqual(specificMode.writes, [{ value: ["all"], expected: ["translation", "voice_changer"] }]);
 
     // A previously saved mixed value shows only show-all checked and in the header summary.
     const mixed = await setup(["translation", "all"]);
@@ -134,7 +135,8 @@ test("show-all and specific use cases are mutually exclusive in checks, writes, 
     assert.deepEqual(mixedBoxes.map(item => [item.props["data-usage-preset"], item.props.checked]),
         [["translation", false], ["nonverbal", false], ["voice_changer", false], ["accessibility", false], ["all", true]]);
     box(mixedBoxes, "translation").props.onChange();
-    assert.deepEqual(mixed.writes, [["translation"]]);
+    // The change is made against the saved list as it was read, not as it is shown.
+    assert.deepEqual(mixed.writes, [{ value: ["translation"], expected: ["translation", "all"] }]);
 });
 
 test("explanations move to right-side tooltips and remain accessible descriptions without always-visible copy (#1106)", async () => {

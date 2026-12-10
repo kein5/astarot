@@ -33,12 +33,14 @@ interface DraftOptions<T> {
 
 // The form's own write: `write` of the whole draft, or `patch` of its changed fields only.
 // `patchDepth`: how many levels of objects the patch looks into, as deep as the setter merges
-// them (changedFields); 0, the top-level fields, unless given. `together`: groups of top-level
-// fields saved as one (a model and its index): a patch that gives one field of a group gives the
-// others as the draft holds them, so the setter never keeps another window's value beside it.
+// them (changedFields); 0, the top-level fields, unless given. `together`: groups of fields saved
+// as one (a model and its index, a source's input): a patch that gives one field of a group gives
+// the others as the draft holds them, so the setter never keeps another window's value beside it.
+// Moving the draft onto a newer saved value keeps a group the user changed whole, too (rebaseGroups).
+// A field below the top level is named by its path, its levels joined by dots (`mic.endpoint`).
 export type SettingsDraftOptions<T> = DraftOptions<T> & (
     | { write?: DraftWrite<T>; patch?: never; patchDepth?: never; together?: never }
-    | { patch: DraftPatchWrite; patchDepth?: number; together?: readonly (readonly (keyof T & string)[])[]; write?: never });
+    | { patch: DraftPatchWrite; patchDepth?: number; together?: readonly (readonly string[])[]; write?: never });
 
 // A choice: it saves at once. A slider saves when it is let go.
 const choosesAtOnce = (target: unknown): boolean => isRecord(target) &&
@@ -107,14 +109,20 @@ const isFields = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 // The fields of `value` that differ from `saved`. Down to `depth` levels, a field that is an object
 // in both gives only its own fields that differ: the levels a setter merges field by field. Below
-// them an object is one value, given whole (a device the setter takes whole, for one).
+// them an object is one value, given whole (a device the setter takes whole, for one). A field the
+// draft left out that `saved` has goes as null, which a merging setter takes for its default (the
+// realtime captions' silence, for one): left out of the patch, it would keep the saved value.
 export function changedFields(value: object, saved: unknown, depth = 0): DraftPatch {
     const changes: [string, unknown][] = [];
-    const fields: [string, unknown][] = Object.entries(value);
+    const fields: [string, unknown][] = Object.entries(value).filter(([, field]) => field !== undefined);
     for (const [key, field] of fields) {
         const before = isFields(saved) ? saved[key] : undefined;
         if (JSON.stringify(field) === JSON.stringify(before)) continue;
         changes.push([key, depth > 0 && isFields(field) && isFields(before) ? changedFields(field, before, depth - 1) : field]);
+    }
+    const kept = new Set(fields.map(([key]) => key));
+    if (isFields(saved)) for (const [key, before] of Object.entries(saved)) {
+        if (!kept.has(key) && before !== undefined && before !== null) changes.push([key, null]);
     }
     return Object.fromEntries(changes);
 }
@@ -130,15 +138,19 @@ function unitePatches(one: DraftPatch, other: DraftPatch): DraftPatch {
     return united;
 }
 
-// The fields earlier patches (`sent`) gave, as the draft holds them now: down to `depth` levels,
-// only those of an object's fields the patches gave. Each goes even with the value a patch sent:
-// another save not answered may have sent another value, and be made after it.
+// The fields earlier patches (`sent`) gave, as the draft holds them now, and as null those it no
+// longer has (changedFields): down to `depth` levels, only those of an object's fields the patches
+// gave. Each goes even with the value a patch sent: another save not answered may have sent
+// another value, and be made after it.
 function resentFields(value: unknown, sent: DraftPatch, depth: number): DraftPatch {
     const fields = isFields(value) ? value : {};
     const changes: [string, unknown][] = [];
     for (const [key, before] of Object.entries(sent)) {
         const field = fields[key];
-        if (field === undefined) continue;
+        if (field === undefined) {
+            changes.push([key, null]);
+            continue;
+        }
         if (depth > 0 && isFields(field) && isFields(before)) {
             const inner = resentFields(field, before, depth - 1);
             if (Object.keys(inner).length > 0) changes.push([key, inner]);
@@ -149,12 +161,53 @@ function resentFields(value: unknown, sent: DraftPatch, depth: number): DraftPat
     return Object.fromEntries(changes);
 }
 
+// The field at `path` of a value, or undefined where it has none.
+const fieldAt = (value: unknown, path: readonly string[]): unknown =>
+    path.reduce<unknown>((field, key) => isFields(field) ? field[key] : undefined, value);
+// Whether a patch gives the field at `path`.
+const gives = (patch: DraftPatch, path: readonly string[]): boolean =>
+    path.every((key, level) => { const object = fieldAt(patch, path.slice(0, level)); return isFields(object) && key in object; });
+// The patch with `field` at `path`, below the objects it gives; a level it gives whole (a value
+// that is not an object) is left as it is.
+function withField(patch: DraftPatch, path: readonly string[], field: unknown): DraftPatch {
+    const [key, ...rest] = path;
+    if (rest.length === 0) return { ...patch, [key]: field };
+    const inner = patch[key];
+    if (inner !== undefined && !isFields(inner)) return patch;
+    return { ...patch, [key]: withField(inner ?? {}, rest, field) };
+}
+
 // A patch with the fields of each group in `together` it gives one of, as the draft holds them.
 function withGroups(given: DraftPatch, value: object, together: readonly (readonly string[])[]): DraftPatch {
-    const fields: Readonly<Record<string, unknown>> = isFields(value) ? value : {};
-    const added = together.filter(group => group.some(key => key in given)).flat()
-        .filter(key => !(key in given) && fields[key] !== undefined);
-    return added.length === 0 ? given : { ...given, ...Object.fromEntries(added.map(key => [key, fields[key]])) };
+    let united = given;
+    for (const group of together) {
+        const paths = group.map(name => name.split("."));
+        if (!paths.some(path => gives(given, path))) continue;
+        for (const path of paths) {
+            const field = fieldAt(value, path);
+            if (field !== undefined && !gives(united, path)) united = withField(united, path, field);
+        }
+    }
+    return united;
+}
+
+// The draft moved onto a newer saved value (rebaseDraft), with each group in `together` that the
+// user changed from `base` kept whole as the draft holds it. The fields of a group make one choice,
+// so none of them goes with the newer value apart from the rest: one the user did not change, or one
+// the newer value leaves out (the core leaves out a realtime source's `follow_devices` where the
+// device implies it), would otherwise make another choice with the fields the user chose.
+function rebaseGroups<T>(base: unknown, draft: T, saved: T, together: readonly (readonly string[])[]): T {
+    let rebased = rebaseDraft(base, draft, saved);
+    if (!isFields(rebased)) return rebased;
+    for (const group of together) {
+        const paths = group.map(name => name.split("."));
+        if (paths.every(path => JSON.stringify(fieldAt(draft, path)) === JSON.stringify(fieldAt(base, path)))) continue;
+        for (const path of paths) {
+            const field = fieldAt(draft, path);
+            if (field !== undefined) rebased = withField(rebased as DraftPatch, path, field) as T;
+        }
+    }
+    return rebased;
 }
 
 // The form's own write of a whole draft. With `patch` it passes the setter only the draft's fields
@@ -189,6 +242,10 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
 export function useSettingsDraft<T extends object>(saved: T | null | undefined, _error: unknown, updateError: (code: string | null) => void,
     options: SettingsDraftOptions<T> = {}): SettingsDraft<T> {
     const { canSave = true, savedFromResponse } = options;
+    // The groups of fields that make one choice (`together`), for moving the draft onto a newer
+    // saved value as well as for the patch. A ref: the effect below reads the latest.
+    const groups = useRef<readonly (readonly string[])[]>([]);
+    groups.current = options.together ?? [];
     // The fields of the saves whose outcome is not known (their answer did not come in time, or did
     // not say what was saved): any of them may still be saved before the next save. Until a save is
     // answered, a patch also sends these fields as the draft holds them (formWrite). `lastPatch`:
@@ -248,11 +305,11 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
         // The first saved value, or one after it went away: the draft is made from it.
         if (current.current.draft === null || previousKey === undefined || previousKey === "null") { setDraft(saved); return; }
         const previous: unknown = JSON.parse(previousKey);
-        const rebased = rebaseDraft(previous, current.current.draft, saved);
+        const rebased = rebaseGroups(previous, current.current.draft, saved, groups.current);
         // Even a newer edit back to the old saved value must survive the
         // atom update that arrives just before this write's response.
         const sent = tracker.get().request ?? tracker.get().late;
-        setDraft(sent ? rebaseDraft(sent.value, current.current.draft, rebased) : rebased);
+        setDraft(sent ? rebaseGroups(sent.value, current.current.draft, rebased, groups.current) : rebased);
     }, [savedKey, saved, tracker]);
     const discard = () => { setDraft(saved); tracker.reset(); updateError(null); committing.current = false; again.current = false; };
     // The save may or may not have been made: the write failed on its way, or the answer was not
@@ -287,7 +344,7 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
                     unconfirmed(id);
                     return;
                 }
-                setDraft(value => rebaseDraft(sent, value, canonical));
+                setDraft(value => rebaseGroups(sent, value, canonical, groups.current));
                 previousSavedKey.current = JSON.stringify(canonical);
                 // The core answers in order: a save sent before this one has been made, or not.
                 uncertain.current = undefined;

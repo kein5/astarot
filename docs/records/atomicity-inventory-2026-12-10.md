@@ -74,7 +74,7 @@ The inventory found 15 rows. RV-01 and RV-02 (Issue #2020) were fixed by #2021 a
 |---|---|---|---|
 | RX-01 | The desktop caption settings and the flow display settings (`OVERLAY_DESKTOP_SETTINGS`, `OVERLAY_DESKTOP_PLACEMENT` and `IO_FLOW_OVERLAY_SETTINGS`, read and written with `store_object`) | AE-01 | In the core, each is written only by its endpoint, and the comment in `routes.rs` says so. No other writer was found. The UI sends the desktop caption settings from two windows, by three senders (the settings page, the main window's Ctrl and + / -, and the first-run setup). Since PR #2078, each request gives the fields it changes and null for the others (AR-07) |
 | RX-02 | Moving the hand reach position in `make_overlay`, moving `managed` in `Voice::new` | AE-03 | They run while the endpoints are made, before the dispatcher takes requests |
-| RX-03 | The outputs of the realtime path (RR-09, RR-15) | AE-02 | The gap from comparing the generation to the effect is listed in [Risky orderings](../spec/realtime-path.md#risky-orderings). Accepted as this exception by option (a) of decision 5 in PR #2044 (2026-12-10) |
+| RX-03 | The outputs of the realtime path (RR-09, RR-15) | AE-02 | The gap from comparing the generation to the effect is listed in [Risky orderings](https://github.com/kein5/astarot/blob/92e83cd50899f295a793c5bce423791553c23e42/docs/spec/realtime-path.md#risky-orderings). Accepted as this exception by option (a) of decision 5 in PR #2044 (2026-12-10) |
 | RX-04 | The order that saves a translation API key first and replaces the connection after it (RW-03, RW-04 and the OpenAI-compatible case of RW-05) | AE-05 | Decision 2 of PR #2019 chose to keep it (option (b), 2026-12-10). Aligning it with the rule needs a way back to the previous connection when the write to the secret store fails |
 
 ## Flows of the realtime path
@@ -184,7 +184,7 @@ RV-17が残っている。ほかの行は、2026-12-10にマージしたPRで直
 |---|---|---|---|
 | RX-01 | デスクトップの字幕の設定と流れの表示の設定（`OVERLAY_DESKTOP_SETTINGS`、`OVERLAY_DESKTOP_PLACEMENT`、`IO_FLOW_OVERLAY_SETTINGS`を`store_object`で読んで書く） | AE-01 | 中核での書き手はそれぞれのエンドポイントだけで、`routes.rs`のコメントがそう書く。ほかの書き手がないことを確かめた。デスクトップの字幕の設定は、画面の2つの窓の3つの送り手が送る（設定画面、メインの画面のCtrlと+ / -、初回の準備）。PR #2078から、どの要求も変えた項目と、ほかの項目のnullを送る（AR-07） |
 | RX-02 | `make_overlay`の手の届く位置への移し替え、`Voice::new`の`managed`の移し替え | AE-03 | エンドポイントを作るときに動き、ディスパッチャーはまだ要求を受けない |
-| RX-03 | リアルタイム経路の出力（RR-09、RR-15） | AE-02 | 世代の比べから効果までの幅を[危うい順序](../spec/realtime-path.md#危うい順序)に載せている。PR #2044の判断5の（a）で、この例外として認められた（2026-12-10） |
+| RX-03 | リアルタイム経路の出力（RR-09、RR-15） | AE-02 | 世代の比べから効果までの幅を[危うい順序](https://github.com/kein5/astarot/blob/92e83cd50899f295a793c5bce423791553c23e42/docs/spec/realtime-path.md#危うい順序)に載せている。PR #2044の判断5の（a）で、この例外として認められた（2026-12-10） |
 | RX-04 | 翻訳のAPIキーを先に保存し、そのあとで接続を入れ替える順番（RW-03、RW-04、RW-05のOpenAI互換） | AE-05 | PR #2019の判断2で、そのままにすると決まった（（b）、2026-12-10）。決まりの順番にそろえるには、秘密の保管場所への書き込みが失敗したときに前の接続へ戻す処理が要る |
 
 ## リアルタイム経路の流れ
