@@ -39,7 +39,7 @@
 use super::coerce::{python_float, python_int, python_str, truthy};
 use crate::config::{LanguageChoice, Own, SlotsOfTab, TABS, Targets};
 use crate::languages::known_language;
-use crate::voice_settings::{DirectMode, RETIRED_ENGINE, normalize_direct, normalize_realtime};
+use crate::voice_settings::{DirectMode, RETIRED_ENGINE, follows_devices, normalize_direct, normalize_realtime};
 use astarot_audio_routing::graph::{Endpoint, parse_source};
 use astarot_audio_routing::selection::Source;
 use astarot_speech_server::Profile;
@@ -637,12 +637,19 @@ impl FromRequest for Option<RealtimeSettingsChange> {
 impl ObjectSetting for RealtimeSettingsChange {
     /// The saved settings with the change's fields: an object field the saved settings have too
     /// takes the change's fields over its own, and any other field takes the change's value whole.
+    /// A source's row keeps whether it follows the Device page: the saved settings write
+    /// `follow_devices` only where it differs from what the device implies, so it is made explicit
+    /// before the change's fields go over the row, and a change of the device alone keeps it.
     fn setting(&self, saved: &Value) -> Value {
         let mut value = saved.clone();
         if let Some(fields) = value.as_object_mut() {
             for (key, field) in &self.0 {
                 match (fields.get_mut(key), field) {
                     (Some(Value::Object(row)), Value::Object(change)) => {
+                        if matches!(key.as_str(), "mic" | "speaker") && !row.contains_key("follow_devices") {
+                            let follows = follows_devices(&Value::Object(row.clone()));
+                            row.insert("follow_devices".into(), follows.into());
+                        }
                         for (name, part) in change {
                             row.insert(name.clone(), part.clone());
                         }
@@ -1538,8 +1545,17 @@ mod tests {
         );
         // A pinned device goes whole, and the row's own fields stay.
         let endpoint = json!({ "cookie": "42", "serial": "7", "name": "alsa_input.usb", "media_class": "Audio/Source" });
-        let pinned = change(json!({ "mic": { "endpoint": endpoint, "follow_default": false } })).unwrap().settings(&saved).unwrap();
+        let pinned = change(json!({ "mic": { "endpoint": endpoint, "follow_default": false, "follow_devices": false } })).unwrap().settings(&saved).unwrap();
         assert_eq!(pinned["mic"], json!({ "language": "ja", "endpoint": endpoint, "follow_default": false }));
+        // Whether the row follows the Device page stays as saved when the change leaves it out,
+        // though the saved settings write it only where the device does not imply it.
+        let device_only = change(json!({ "mic": { "endpoint": endpoint } })).unwrap().settings(&saved).unwrap();
+        assert_eq!(device_only["mic"], json!({ "language": "ja", "endpoint": endpoint, "follow_default": true, "follow_devices": true }));
+        let kept = change(json!({ "mic": { "language": "en" } })).unwrap().settings(&pinned).unwrap();
+        assert_eq!(kept["mic"], json!({ "language": "en", "endpoint": endpoint, "follow_default": false }), "a pinned device stays the override");
+        // Null resets it: the device decides.
+        let reset = change(json!({ "mic": { "endpoint": endpoint, "follow_devices": null } })).unwrap().settings(&device_only).unwrap();
+        assert_eq!(reset["mic"], json!({ "language": "ja", "endpoint": endpoint, "follow_default": true }));
         // A saved value that is not of the settings' shape is left for the check to refuse.
         assert_eq!(change(json!({ "model": "x" })).unwrap().setting(&json!(null)), json!(null));
         let source = |name: &str, row: Value| json!({ name: row });
