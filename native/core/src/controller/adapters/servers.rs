@@ -23,6 +23,7 @@ use crate::protocol::Reply;
 use serde_json::{Value, json};
 use std::net::TcpListener;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use astarot_adapters::obs::settings::{NumericSetting, RawNumeric, parse_numeric_setting};
 use astarot_adapters::obs::{ObsBrowserSourceServer, ObsPageSettings};
@@ -161,6 +162,10 @@ impl Adapters {
         let Ok(port) = u16::try_from(port.as_u64().unwrap_or(0)) else { return false };
         let (server, run) = {
             let mut slot = self.websocket.lock().unwrap();
+            if self.servers_closed.load(Ordering::SeqCst) {
+                self.step("WebSocket server not started: the core has stopped");
+                return false;
+            }
             let server = match slot.as_ref() {
                 Some(server) if !server.is_stopped() => Arc::clone(server),
                 _ => {
@@ -222,6 +227,10 @@ impl Adapters {
         };
         let Ok(port) = u16::try_from(port.as_u64().unwrap_or(0)) else { return false };
         let mut slot = self.obs.lock().unwrap();
+        if self.servers_closed.load(Ordering::SeqCst) {
+            self.step("OBS browser source server not started: the core has stopped");
+            return false;
+        }
         if slot.as_ref().is_some_and(|obs| obs.server.is_running() && obs.host == host && obs.port == port) {
             return true;
         }
@@ -261,6 +270,15 @@ impl Adapters {
         self.obs.lock().unwrap().as_ref().is_some_and(|obs| obs.server.is_running())
     }
 
+    /// Saves a server's switch as off after its start failed, unless the core has stopped: a start
+    /// the stop refused says nothing of the address, and the switch stays as saved for the next
+    /// start (#2056).
+    fn save_off_after_a_failed_start(&self, key: Setting<bool>) {
+        if !self.servers_closed.load(Ordering::SeqCst) {
+            let _ = self.config.write(key, false);
+        }
+    }
+
     /// `_restoreWebSocketServer`: back on the saved address, or shown as off (with OBS) when
     /// another program took it in the meantime.
     fn restore_websocket(&self, restore_obs: bool) {
@@ -272,17 +290,17 @@ impl Adapters {
         }
         self.step("WebSocket server could not be restored on its previous address");
         if self.config.read(keys::OBS_BROWSER_SOURCE) {
-            let _ = self.config.write(keys::OBS_BROWSER_SOURCE, false);
+            self.save_off_after_a_failed_start(keys::OBS_BROWSER_SOURCE);
             self.stop_obs();
         }
-        let _ = self.config.write(keys::WEBSOCKET_SERVER, false);
+        self.save_off_after_a_failed_start(keys::WEBSOCKET_SERVER);
     }
 
     /// `_restoreObsBrowserSourceServer`.
     fn restore_obs(&self) {
         if !self.start_obs(&self.host(), &self.config.read_json(keys::OBS_BROWSER_SOURCE_PORT), None) {
             self.stop_obs();
-            let _ = self.config.write(keys::OBS_BROWSER_SOURCE, false);
+            self.save_off_after_a_failed_start(keys::OBS_BROWSER_SOURCE);
         }
     }
 
@@ -306,7 +324,7 @@ impl Adapters {
         if self.config.read(keys::WEBSOCKET_SERVER) {
             let port = self.config.read_json(keys::WEBSOCKET_PORT);
             if !(available(&host, &port) && self.start_websocket(&host, &port, None)) {
-                let _ = self.config.write(keys::WEBSOCKET_SERVER, false);
+                self.save_off_after_a_failed_start(keys::WEBSOCKET_SERVER);
                 self.stop_websocket();
                 self.step("WebSocket server host or port is not available");
             }
@@ -325,7 +343,7 @@ impl Adapters {
                     notices.obs_error = Some(UiErrorCode::ObsBrowserSourceServerUnavailable);
                 }
                 if notices.obs_error.is_some() {
-                    let _ = self.config.write(keys::OBS_BROWSER_SOURCE, false);
+                    self.save_off_after_a_failed_start(keys::OBS_BROWSER_SOURCE);
                     self.stop_obs();
                     self.step("OBS Browser Source server could not start");
                 }
@@ -544,7 +562,7 @@ impl Adapters {
             }
             if started_websocket {
                 self.stop_websocket();
-                let _ = self.config.write(keys::WEBSOCKET_SERVER, false);
+                self.save_off_after_a_failed_start(keys::WEBSOCKET_SERVER);
             }
         }
         reply
