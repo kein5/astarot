@@ -27,6 +27,7 @@ use astarot_i18n::{Key, tr};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::io_flow::format_bytes;
 use crate::realtime::{RealtimeController, RealtimePhase, RealtimeSnapshot};
 use crate::settings_frame::PageId;
 
@@ -103,6 +104,28 @@ pub struct Block {
     pub action: Option<String>,
     /// Everything missing, when more than one thing is.
     pub missing: Vec<String>,
+    /// Safe mode's hold (`resource_budget`, #1971): the memory, the predicted total and the limit.
+    pub budget: Option<Budget>,
+}
+
+/// The memory a switch held by safe mode would pass the limit of, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    /// `vram` or `ram`.
+    pub vram: bool,
+    pub predicted_bytes: u64,
+    pub limit_bytes: u64,
+}
+
+impl Budget {
+    fn parse(value: &Value) -> Option<Self> {
+        let vram = match value.get("resource")?.as_str()? {
+            "vram" => true,
+            "ram" => false,
+            _ => return None,
+        };
+        Some(Self { vram, predicted_bytes: value.get("predicted_bytes")?.as_u64()?, limit_bytes: value.get("limit_bytes")?.as_u64()? })
+    }
 }
 
 impl Block {
@@ -118,7 +141,8 @@ impl Block {
             .map(|items| items.iter().filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>())
             .filter(|items| items.len() > 1)
             .unwrap_or_default();
-        Some(Self { reason, action, missing })
+        let budget = value.get("budget").and_then(Budget::parse);
+        Some(Self { reason, action, missing, budget })
     }
 
     /// The reason in the UI language. Text to speech names everything it misses at once.
@@ -134,6 +158,14 @@ impl Block {
                 let separator = main_page::switch_blocked_items::SEPARATOR.to_string();
                 return tr!(main_page::switch_blocked::TTS_MISSING, items = items.join(&separator)).to_string();
             }
+        }
+        if let (Some(budget), "resource_budget") = (self.budget, self.reason.as_str()) {
+            let (predicted, limit) = (format_bytes(Some(budget.predicted_bytes)), format_bytes(Some(budget.limit_bytes)));
+            return if budget.vram {
+                tr!(main_page::switch_blocked::RESOURCE_BUDGET_VRAM, predicted = predicted, limit = limit).to_string()
+            } else {
+                tr!(main_page::switch_blocked::RESOURCE_BUDGET_RAM, predicted = predicted, limit = limit).to_string()
+            };
         }
         match Key::find(&format!("main_page.switch_blocked.{}", self.reason)).filter(|key| key.variables().is_empty()) {
             Some(key) => key.to_string(),
@@ -151,6 +183,7 @@ impl Block {
             Some("tts" | "tts_models") => PageId::Tts,
             Some("rvc") => PageId::Rvc,
             Some("device") => PageId::Device,
+            Some("advanced_settings") => PageId::AdvancedSettings,
             _ => feature.page(),
         }
     }
@@ -918,6 +951,30 @@ mod tests {
     }
 
     #[test]
+    fn safe_modes_hold_names_the_memory_the_predicted_use_and_the_limit() {
+        let _language = astarot_i18n::testing::use_language("en");
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let held = Block::parse(&json!({
+            "ready": false, "reason": "resource_budget", "action": "advanced_settings",
+            "budget": { "resource": "vram", "predicted_bytes": 11 * GIB / 2, "limit_bytes": 5 * GIB },
+        }))
+        .unwrap();
+        assert_eq!(held.budget, Some(Budget { vram: true, predicted_bytes: 11 * GIB / 2, limit_bytes: 5 * GIB }));
+        assert_eq!(held.words(), tr!(main_page::switch_blocked::RESOURCE_BUDGET_VRAM, predicted = "5.5 GB", limit = "5.0 GB").to_string());
+        assert!(held.words().contains("5.5 GB") && held.words().contains("5.0 GB"), "{}", held.words());
+        assert_eq!(held.page(Feature::Rvc), PageId::AdvancedSettings);
+        let ram = Block::parse(&json!({
+            "ready": false, "reason": "resource_budget", "action": "advanced_settings",
+            "budget": { "resource": "ram", "predicted_bytes": GIB, "limit_bytes": GIB / 2 },
+        }))
+        .unwrap();
+        assert_eq!(ram.words(), tr!(main_page::switch_blocked::RESOURCE_BUDGET_RAM, predicted = "1.0 GB", limit = "512 MB").to_string());
+        // Without its numbers the hold is still said, in its general words.
+        let bare = Block::parse(&json!({ "ready": false, "reason": "resource_budget", "action": "advanced_settings" })).unwrap();
+        assert_eq!(bare.words(), main_page::switch_blocked::RESOURCE_BUDGET.to_string());
+    }
+
+    #[test]
     fn the_voice_changer_starts_only_with_a_saved_rvc_model_and_runtime() {
         let saved = |settings: Value| DirectState::parse(&json!({ "observation_id": "1", "settings": settings }));
         assert_eq!(saved(json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "rvc" })).rvc_options(), None);
@@ -1001,7 +1058,7 @@ mod tests {
     fn a_press_that_waits_hides_the_reason_but_the_reason_is_still_found() {
         let now = Instant::now();
         let mut switches = FeatureSwitches { queued: vec![Feature::MicInput], ..FeatureSwitches::default() };
-        let block = Block { reason: "transcription_model".into(), action: None, missing: Vec::new() };
+        let block = Block { reason: "transcription_model".into(), action: None, missing: Vec::new(), budget: None };
         switches.blocks.insert(Feature::MicInput.id().to_owned(), block.clone());
         // The waiting press counts as on its way: the view says no reason.
         let view = switches.view(Feature::MicInput, &no_inputs(), now);
