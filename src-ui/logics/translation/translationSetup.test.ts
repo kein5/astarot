@@ -141,7 +141,10 @@ async function fixture(context: TestContext) {
     const waiting = () => setup.useTranslationSetup().waiting;
     context.onTestFinished(() => runtime.unmount());
     render();
-    return { render, remount, press, accept, enables, waiting, calls, notices, states, weight, setup, error, expanded, jobs, observed, applyReply, switchBlocks, selector: () => selector };
+    // Another model selected in the settings (the translation stand-in's selected weight).
+    const select = (weightType: string) => { translation.currentSelectedCTranslate2WeightType = { data: weightType, state: "ok" }; };
+    return { render, remount, press, accept, enables, waiting, calls, notices, states, weight, setup, error, expanded, jobs, observed, applyReply, switchBlocks, select,
+        selector: () => selector };
 }
 
 test("turning Translation on without its model opens the review instead of a notice", async context => {
@@ -187,6 +190,26 @@ test("the model that arrives does not turn Translation on while safe mode holds 
     assert.equal(s.enables(), 1, "only the press that asked for the model");
     assert.equal(s.notices.at(-1)?.[0], "warning");
     assert.match(String(s.notices.at(-1)?.[1]), /main_page\.switch_blocked\.resource_budget_ram/);
+});
+
+// Another model selected while the first downloads: its arrival ends the wait and turns nothing on,
+// so the core's answer about the other model, and a third chosen later, never start translation.
+test("a model that arrives after another was selected ends the wait and turns nothing on", async context => {
+    const s = await fixture(context);
+    await s.accept(s.press());
+    s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "ready" };
+    s.render();
+    await settled();
+    s.select("other");
+    s.switchBlocks.value = { translation: { reason: "translation_model", action: "translation" } };
+    s.weight({ is_downloaded: true });
+    s.render();
+    assert.equal(s.waiting(), null, "the wait is over");
+    s.switchBlocks.value = {};
+    s.select("third");
+    s.render();
+    assert.equal(s.enables(), 1, "only the press that asked for the model");
+    assert.equal(s.notices.at(-1)?.[0], "success");
 });
 
 // The model may be here before the core's answer has seen it: the switch waits for the answer that

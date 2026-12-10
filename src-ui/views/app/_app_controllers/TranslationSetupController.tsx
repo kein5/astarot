@@ -84,9 +84,13 @@ export const TranslationSetupController = () => {
     useEffect(() => {
         if (!waiting || held) return;
         if (arrived) {
-            if (block && block.reason !== "resource_budget") return;
+            // The core's answer is about the model selected now: it is waited for only while that is
+            // still the model that arrived. Another model selected since turns nothing on.
+            const selectedStill = currentSelectedCTranslate2WeightType.data === waiting.weightType;
+            if (selectedStill && block && block.reason !== "resource_budget") return;
             setWaiting(null);
             showNotification_Success(t("studio.setup_translation_ready"), { category_id: "translation_setup_ready" });
+            if (!selectedStill) return;
             // Not turned on by itself while safe mode holds it: the model stays, and the switch says why.
             if (block) {
                 showNotification_Warning(`${t("main_page.translation")}: ${switchBlockText(block, t)}`, { category_id: "translation_setup_budget" });
@@ -94,7 +98,7 @@ export const TranslationSetupController = () => {
         } else if (abandoned) {
             setWaiting(null);  // cancelled or failed; its own notice says why
         }
-    }, [arrived, abandoned, held, blockReason]);
+    }, [arrived, abandoned, held, blockReason, currentSelectedCTranslate2WeightType.data]);
     // A start whose answer never came, wherever it was: nothing is applied or turned on by itself,
     // and the notice says how to go on, whatever became of its wait in the meantime, also one that
     // came while this controller was not drawn (the engine starting again takes it away). As it says
