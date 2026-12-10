@@ -290,11 +290,9 @@ pub mod win32 {
         rect: Option<WindowRect>,
         /// The rectangle to report at the next `sync`: the window moved or was resized.
         moved_to: Option<WindowRect>,
-        /// Physical pixels per logical pixel, as the title bar last told.
-        scale: f32,
-        /// Where a right click on the caption asked for the window menu, in logical pixels of
-        /// the window, until the next `sync` hands it on.
-        window_menu: Option<(f32, f32)>,
+        /// Where a right click on the caption asked for the window menu, in physical pixels of
+        /// the window, until the next `sync` hands it on in the scale of that frame.
+        window_menu: Option<(i32, i32)>,
     }
 
     struct Shared {
@@ -485,8 +483,11 @@ pub mod win32 {
             let mut state = self.shared.state();
             state.layout =
                 Layout::new(metrics.bar_bottom, metrics.button_width, metrics.frame_inset, metrics.scale_factor);
-            state.scale = metrics.scale_factor;
             state.waker = Some(Arc::clone(waker));
+            // In the display's scale now: the click may have come before the window moved to
+            // a monitor of another scale.
+            let scale = if metrics.scale_factor > 0.0 { metrics.scale_factor } else { 1.0 };
+            let window_menu = state.window_menu.take().map(|(x, y)| (x as f32 / scale, y as f32 / scale));
             ChromeInput {
                 native_pointer: state.hwnd != 0,
                 rounded_corners: state.rounded && !snapped,
@@ -494,7 +495,7 @@ pub mod win32 {
                 pressed: state.pressed,
                 clicked: std::mem::take(&mut state.clicked),
                 moved_to: state.moved_to.take(),
-                window_menu: state.window_menu.take(),
+                window_menu,
             }
         }
 
@@ -672,8 +673,7 @@ pub mod win32 {
         }
         let waker = {
             let mut state = shared.state();
-            let scale = if state.scale > 0.0 { state.scale } else { 1.0 };
-            state.window_menu = Some((point.x as f32 / scale, point.y as f32 / scale));
+            state.window_menu = Some((point.x, point.y));
             state.waker.clone()
         };
         if let Some(wake) = waker {

@@ -314,8 +314,11 @@ fn a_right_click_on_the_caption_asks_for_the_window_menu_where_it_was() {
     window.send(WM_NCRBUTTONUP, HTCAPTION as WPARAM, lparam);
     assert!(window.seen(WM_NCRBUTTONUP).is_empty(), "Windows opens nothing for a caption claimed by hit testing");
     assert_eq!(window.wakes.load(Ordering::SeqCst), 1, "a frame is asked for to open it");
-    let scale = METRICS.scale_factor;
-    assert_eq!(window.sync().window_menu, Some((x as f32 / scale, y as f32 / scale)), "in logical pixels of the window");
+    // In logical pixels of the window, in the scale of the frame it is handed to: the display's
+    // scale may have changed since the click.
+    let moved = ChromeMetrics { scale_factor: 1.5, ..METRICS };
+    let input = window.chrome.sync(moved, &window.waker);
+    assert_eq!(input.window_menu, Some((x as f32 / 1.5, y as f32 / 1.5)));
     assert_eq!(window.sync().window_menu, None, "handed over once");
     assert!(window.seen(WM_SYSCOMMAND).is_empty());
 }
