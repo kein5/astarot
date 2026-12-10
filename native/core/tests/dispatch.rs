@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use astarot_core::dispatch::{Dispatcher, Output, Routes};
+use astarot_core::dispatch::{Dispatcher, Output, Routes, canonical_lock_key};
 use astarot_core::protocol::{Incoming, Reply, ReplyTo, encode_data, parse_line, request_line, response_line_for};
 
 #[derive(Default)]
@@ -25,6 +25,18 @@ impl Lines {
         loop {
             let lines = self.0.lock().unwrap().clone();
             if lines.len() >= count || Instant::now() > deadline {
+                return lines;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The lines so far, once `endpoint` has been answered (or after 40 s).
+    fn wait_for(&self, endpoint: &str) -> Vec<(u16, Option<String>, Value, Instant)> {
+        let deadline = Instant::now() + Duration::from_secs(40);
+        loop {
+            let lines = self.0.lock().unwrap().clone();
+            if lines.iter().any(|line| line.1.as_deref() == Some(endpoint)) || Instant::now() > deadline {
                 return lines;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -115,6 +127,52 @@ fn requests_under_one_lock_run_in_order_and_others_run_beside_them() {
     let lines = lines.wait(5);
     assert_eq!(*order.lock().unwrap(), vec![json!(0), json!(1), json!(2), json!(3)], "enable and disable share one lock");
     assert_eq!(lines[0].1.as_deref(), Some("/get/data/other"), "another lock does not wait behind them");
+    dispatcher.stop(Duration::from_secs(1));
+}
+
+/// LM Studio and Ollama have no key, but saving the address, checking the saved one and choosing
+/// a model each replace or read the server's one connection: they take turns under the server's
+/// own lock, as a provider's key requests do (#2020). The other server does not wait for them.
+#[test]
+fn a_local_server_s_address_its_check_and_its_model_choice_take_turns() {
+    for name in ["lmstudio", "ollama"] {
+        let lock = format!("/lock/credential/{name}");
+        for endpoint in [format!("/set/data/{name}_url"), format!("/run/{name}_connection"), format!("/set/data/selected_{name}_model")] {
+            assert_eq!(canonical_lock_key(&endpoint), lock, "{endpoint}");
+        }
+        let read = format!("/get/data/connected_{name}");
+        assert_eq!(canonical_lock_key(&read), read, "what only reads keeps its own lock");
+    }
+
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = Arc::new(Mutex::new(held));
+    let mut routes = Routes::new();
+    let ollama = ["/run/ollama_connection", "/set/data/ollama_url", "/set/data/selected_ollama_model"];
+    for endpoint in ollama.into_iter().chain(["/run/lmstudio_connection"]) {
+        let (order, held) = (Arc::clone(&order), Arc::clone(&held));
+        routes.add(endpoint, false, move |_| {
+            order.lock().unwrap().push((endpoint, "starts"));
+            if endpoint == "/run/ollama_connection" {
+                // A check that takes its time: it ends only when the test lets it, after the other
+                // server has answered. The save and the choice on other workers wait for it.
+                let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            }
+            order.lock().unwrap().push((endpoint, "ends"));
+            Reply::ok(json!(true))
+        });
+    }
+    let (dispatcher, lines) = dispatcher(routes);
+    for endpoint in ollama.into_iter().chain(["/run/lmstudio_connection"]) {
+        dispatcher.receive_line(&request_line(endpoint, None));
+    }
+    let answered: Vec<_> = lines.wait_for("/run/lmstudio_connection").into_iter().map(|line| line.1).collect();
+    assert_eq!(answered, [Some("/run/lmstudio_connection".to_string())], "the other server does not wait, and the save and the choice wait for the check");
+    release.send(()).unwrap();
+    lines.wait(4);
+    let ran: Vec<_> = order.lock().unwrap().iter().copied().filter(|(endpoint, _)| endpoint.contains("ollama")).collect();
+    let in_turn: Vec<_> = ollama.into_iter().flat_map(|endpoint| [(endpoint, "starts"), (endpoint, "ends")]).collect();
+    assert_eq!(ran, in_turn, "one at a time, in the order they came");
     dispatcher.stop(Duration::from_secs(1));
 }
 

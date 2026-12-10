@@ -79,12 +79,51 @@ pub fn is_local_host(host: &str) -> bool {
     }
 }
 
+/// Whether a character may stand nowhere in a URL: whitespace or a control character, which
+/// would end a request line or a header early, a backslash, where URL readers disagree (browsers
+/// and urllib3 end the host at it), or `#`, which starts a fragment. [`Url::parse`] and the
+/// proxy's URL (`proxy::parse`) refuse a URL that holds one.
+pub(crate) fn is_refused_character(c: char) -> bool {
+    c.is_whitespace() || c.is_control() || c == '\\' || c == '#'
+}
+
+/// The host and the port of an authority without user info, read as written (RFC 3986), with
+/// `default` as the port when none is given. Brackets hold an IPv6 address and nothing else, and
+/// only `:` and the port may follow them. Outside them the first colon starts the port, so that a
+/// bare IPv6 address is refused rather than read with a part of it as the port. The port is
+/// digits only, from 1 to 65535, and the host is not empty and holds no bracket. [`Url::parse`]
+/// and the proxy's URL (`proxy::parse`) read their hosts and ports with it.
+pub(crate) fn host_and_port(authority: &str, default: u16) -> Result<(&str, u16), InvalidUrl> {
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(bracketed) => {
+            let (host, after) = bracketed.split_once(']').ok_or(InvalidUrl)?;
+            host.parse::<Ipv6Addr>().map_err(|_| InvalidUrl)?;
+            (host, if after.is_empty() { None } else { Some(after.strip_prefix(':').ok_or(InvalidUrl)?) })
+        }
+        None => match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    let port = match port {
+        None | Some("") => default,
+        // Digits only: `u16` would also read a sign.
+        Some(text) if text.bytes().all(|b| b.is_ascii_digit()) => text.parse::<u16>().ok().filter(|p| *p != 0).ok_or(InvalidUrl)?,
+        Some(_) => return Err(InvalidUrl),
+    };
+    if host.is_empty() || host.contains(['[', ']']) {
+        return Err(InvalidUrl);
+    }
+    Ok((host, port))
+}
+
 impl Url {
     /// Parses `http(s)://host[:port][/path][?query]`. User info and fragments are refused, and
-    /// plain HTTP only goes to a local host. Whitespace and control characters are refused
-    /// anywhere, so that the host and the target go into a request line and a header as they are.
+    /// plain HTTP only goes to a local host. Whitespace, control characters and backslashes are
+    /// refused anywhere ([`is_refused_character`]), so that the host and the target go into a
+    /// request line and a header as they are.
     pub fn parse(text: &str) -> Result<Url, InvalidUrl> {
-        if text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        if text.chars().any(is_refused_character) {
             return Err(InvalidUrl);
         }
         let (scheme, rest) = text.split_once("://").ok_or(InvalidUrl)?;
@@ -93,41 +132,13 @@ impl Url {
             "http" => false,
             _ => return Err(InvalidUrl),
         };
-        if rest.contains('#') || rest.contains('\\') {
-            return Err(InvalidUrl);
-        }
         let end = rest.find(['/', '?']).unwrap_or(rest.len());
         let (authority, target) = rest.split_at(end);
-        if authority.is_empty() || authority.contains('@') {
+        if authority.contains('@') {
             return Err(InvalidUrl);
         }
-        // Brackets hold an IPv6 address and nothing else, and only `:` and the port may follow
-        // them (RFC 3986). Outside them the first colon starts the port, so that a bare IPv6
-        // address is refused rather than read with a part of it as the port.
-        let (host, port) = match authority.strip_prefix('[') {
-            Some(bracketed) => {
-                let (host, after) = bracketed.split_once(']').ok_or(InvalidUrl)?;
-                host.parse::<Ipv6Addr>().map_err(|_| InvalidUrl)?;
-                (host, if after.is_empty() { None } else { Some(after.strip_prefix(':').ok_or(InvalidUrl)?) })
-            }
-            None => match authority.split_once(':') {
-                Some((host, port)) => (host, Some(port)),
-                None => (authority, None),
-            },
-        };
-        let port = match port {
-            None | Some("") => {
-                if tls {
-                    443
-                } else {
-                    80
-                }
-            }
-            // Digits only: `u16` would also read a sign.
-            Some(text) if text.bytes().all(|b| b.is_ascii_digit()) => text.parse::<u16>().ok().filter(|p| *p != 0).ok_or(InvalidUrl)?,
-            Some(_) => return Err(InvalidUrl),
-        };
-        if host.is_empty() || host.contains(['[', ']']) || (!tls && !is_local_host(host)) {
+        let (host, port) = host_and_port(authority, if tls { 443 } else { 80 })?;
+        if !tls && !is_local_host(host) {
             return Err(InvalidUrl);
         }
         let target = if target.starts_with('?') { format!("/{target}") } else { target.to_string() };

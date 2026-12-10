@@ -6,7 +6,8 @@
 //!   order they arrived, each answered before the next starts; requests under different locks may
 //!   run at the same time.
 //! - Every endpoint has a lock. `/set/enable/x` and `/set/disable/x` share one, and so do a few
-//!   groups (typing, one provider's credentials, the OBS and WebSocket servers).
+//!   groups (typing, one provider's credentials or LM Studio's or Ollama's connection, the OBS
+//!   and WebSocket servers).
 //! - A request whose lock is busy stays at the head of its lock's line without holding a worker.
 //!   If it waits about 20 s it is answered 423 without running.
 //! - Before start-up ends, endpoints marked "wait" answer 423 inside; the request is tried again
@@ -105,14 +106,19 @@ pub fn canonical_lock_key(endpoint: &str) -> String {
     }
     for provider in [
         "deepl", "plamo", "gemini", "openai", "groq", "openrouter", "openai_compatible",
-        "groq_whisper", "openai_whisper", "custom_whisper", "deepgram",
+        "groq_whisper", "openai_whisper", "custom_whisper", "deepgram", "lmstudio", "ollama",
     ] {
         let credential = endpoint == format!("/set/data/{provider}_auth_key")
             || endpoint == format!("/delete/data/{provider}_auth_key")
             || endpoint == format!("/set/data/selected_{provider}_model");
         let url = matches!(provider, "openai_compatible" | "custom_whisper")
             && (endpoint == format!("/set/data/{provider}_url") || endpoint == format!("/set/data/{provider}_auth_key_and_url"));
-        if credential || url {
+        // LM Studio and Ollama have no key: saving the address, checking the saved one and
+        // choosing a model each replace or read the one connection, so they take turns too
+        // (#2020). A check of the old address no longer drops the connection a new one put in.
+        let server = matches!(provider, "lmstudio" | "ollama")
+            && (endpoint == format!("/set/data/{provider}_url") || endpoint == format!("/run/{provider}_connection"));
+        if credential || url || server {
             return format!("/lock/credential/{provider}");
         }
     }

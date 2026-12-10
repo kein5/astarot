@@ -425,6 +425,8 @@ impl Segmenter for ServerSegmenter {
 
     fn reset(&mut self) {
         self.fallback.reset();
+        // What was cut before a pause or a revocation is not given if the session then fails.
+        self.held.clear();
         if matches!(self.link, Link::Failed) {
             return;
         }
@@ -727,6 +729,46 @@ mod tests {
         feeding.until(|f| !f.segments.is_empty());
         assert_eq!(*feeding.reports.lock().unwrap(), [Unusable::Code(UiErrorCode::SpeechServerNotReady)]);
         assert_eq!(feeding.segments.len(), 1);
+    }
+
+    #[test]
+    fn a_phrase_cut_before_a_reset_while_the_session_opens_is_not_kept() {
+        // The recorder resets when VRChat holds the microphone back (RR-02): what was heard before
+        // is not given once the session fails, only what was heard after.
+        let reports = Arc::new(Mutex::new(Vec::new()));
+        let told = Arc::clone(&reports);
+        let engine = ServerVad::new(
+            Arc::new(|| {
+                std::thread::sleep(Duration::from_millis(800));
+                Err(UiErrorCode::SpeechServerNotReady.into())
+            }),
+            Arc::new(move |why: &Unusable| told.lock().unwrap().push(why.clone())),
+            PYTHON,
+        );
+        let fallback = Box::new(EnergyListener::new(DEVICE_RATE, CHANNELS, 300.0, false, 0.0));
+        let mut feeding = Feeding { segmenter: engine.segmenter(DEVICE_RATE, CHANNELS, MAX, fallback), reports, fed: 0, segments: Vec::new(), energies: 0, noted: Vec::new() };
+        let feed_at_once = |feeding: &mut Feeding, ms: u64, loud: bool| {
+            let count = u64::from(DEVICE_RATE) * ms / 1000;
+            let found = feeding.segmenter.feed(&frames(feeding.fed, count, loud));
+            feeding.fed += count;
+            assert!(found.segments.is_empty(), "held while the session opens");
+        };
+        // Fed at once, well before the refusal comes: a phrase, the reset, then another phrase.
+        for (ms, loud) in [(200, false), (500, true), (1200, false)] {
+            feed_at_once(&mut feeding, ms, loud);
+        }
+        let before = feeding.fed;
+        feeding.segmenter.reset();
+        for (ms, loud) in [(500, true), (1200, false)] {
+            feed_at_once(&mut feeding, ms, loud);
+        }
+        feeding.until(|f| !f.segments.is_empty());
+        assert_eq!(*feeding.reports.lock().unwrap(), [Unusable::Code(UiErrorCode::SpeechServerNotReady)]);
+        feeding.feed(500, false);
+        assert_eq!(feeding.segments.len(), 1, "the phrase from before the reset was kept");
+        // Loud audio carries its frame's index (mod 30000): the phrase given is the one after.
+        let loud = feeding.segments[0].samples.iter().find(|&&value| value != 0).copied();
+        assert_eq!(loud, Some((before % 30000) as i16 + 1000), "the phrase given is not the one after the reset");
     }
 
     #[test]

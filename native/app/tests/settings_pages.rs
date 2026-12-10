@@ -15,6 +15,7 @@ use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
+use astarot_ui::experimental_page::ExperimentalPage;
 use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::ocr_page::OcrPage;
 use astarot_ui::transcription_page::TranscriptionPage;
@@ -57,6 +58,7 @@ struct Host {
     translation: TranslationPage,
     transcription: TranscriptionPage,
     tts: TtsPage,
+    experimental: ExperimentalPage,
 }
 
 /// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
@@ -152,6 +154,9 @@ impl App for Host {
                 if shown != PageId::Tts {
                     self.tts.left(config, Some(&link));
                 }
+                if shown != PageId::ExperimentalFeatures {
+                    self.experimental.left(config, Some(&link));
+                }
                 match shown {
                 PageId::Vrchat => {
                     self.vrchat.poll(&link, config, Instant::now());
@@ -222,6 +227,12 @@ impl App for Host {
                     self.transcription.poll(&link, config, now);
                     self.transcription.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
+                PageId::ExperimentalFeatures => {
+                    self.experimental.poll(&link);
+                    if let Some(open) = self.experimental.show(ui, &theme, page, config, Some(&link)) {
+                        page_opened(open);
+                    }
+                }
                 _ => page.pending(ui),
                 }
             });
@@ -240,7 +251,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), experimental: ExperimentalPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -1900,5 +1911,48 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     stage.frames_until("the keyboard is on the volume", |stage| stage.focused() == Some((Role::Slider, "Monitor volume".to_owned())));
     stage.key(Key::Left);
     stage.frames_until("the core saves the volume", |stage| voice(stage, "monitor_volume") == "95");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the Experimental page
+
+#[test]
+fn a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are_saved() {
+    let _language = astarot_i18n::testing::use_language("en");
+    use astarot_i18n::keys::config_page::experimental_features::items::avatar_parameters as avatar;
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::ExperimentalFeatures);
+    let features = |stage: &Stage<Host>| stage.app.config().read_json(keys::EXPERIMENTAL_FEATURES);
+
+    // The avatar link's switch, with the keyboard: only that feature is turned on.
+    let link_switch = avatar::LABEL.to_string();
+    stage.tab_to(Role::Switch, &link_switch);
+    stage.key(Key::Space);
+    stage.frames_until("the core saves the feature", |stage| features(stage)["avatar_parameters"] == serde_json::json!(true));
+    assert_eq!(features(&stage)["saved_phrases"], serde_json::json!(false));
+    stage.frames_until("its parts show", |stage| stage.find(Role::Switch, &avatar::controls::LABEL.to_string()).is_some());
+
+    // A part turned off: saved, and its names go.
+    let controls = avatar::controls::LABEL.to_string();
+    stage.click(Role::Switch, &controls);
+    stage.frames_until("the core saves the part", |stage| stage.app.config().read_json(keys::AVATAR_PARAMETERS)["controls"] == serde_json::json!(false));
+    stage.frames_until("its names go", |stage| stage.find(Role::TextInput, &avatar::names::toggle_tts::LABEL.to_string()).is_none());
+
+    // A name the core would refuse is not sent, and why is said under it.
+    let rvc = avatar::names::rvc::LABEL.to_string();
+    stage.click(Role::TextInput, &rvc);
+    stage.key(Key::SelectAll);
+    stage.type_text("ASTAROT/Speaking");
+    stage.key(Key::Enter);
+    assert!(stage.says("Another value already uses this name."), "the speaking value has it");
+    assert_eq!(stage.app.config().read_json(keys::AVATAR_PARAMETERS)["names"]["rvc"], serde_json::json!("ASTAROT/RVC"));
+
+    // A good one is saved by itself, the other names as they were.
+    stage.key(Key::SelectAll);
+    stage.type_text("Mine/RVC");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the name", |stage| stage.app.config().read_json(keys::AVATAR_PARAMETERS)["names"]["rvc"] == serde_json::json!("Mine/RVC"));
+    assert_eq!(stage.app.config().read_json(keys::AVATAR_PARAMETERS)["names"]["speaking"], serde_json::json!("ASTAROT/Speaking"));
     assert!(run.link.shutdown(TIMEOUT));
 }
