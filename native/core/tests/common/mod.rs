@@ -80,6 +80,8 @@ impl Default for Setup {
                 // lives as long as the test process: keys survive a restart in the same folder,
                 // and the PC's own credentials are never touched.
                 s.secret_store = shared_vault().system_source();
+                // The PC's memory sizes are not read: safe mode draws no limit and holds nothing.
+                s.machine_memory = Arc::new(astarot_core::controller::resource_budget::Machine::default);
             }),
             watchdog: None,
             grace: Duration::from_secs(5),

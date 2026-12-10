@@ -234,6 +234,13 @@ impl DirectVoice {
         backend.speaking_available().then(|| backend.clone())
     }
 
+    /// Whether a conversion is asked for: started and not stopped, whether or not it runs yet.
+    /// Read without counting as an observation of the health (the resource budget, #1971).
+    pub fn converting_requested(&self) -> bool {
+        let state = self.state();
+        state.requested && state.mode == "converted"
+    }
+
     /// True while a conversion runs that speech can be sent through.
     pub fn speaking_available(&self) -> bool {
         Self::converting(&self.state()).is_some()
