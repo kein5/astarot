@@ -1957,7 +1957,11 @@ fn speech_goes_through_a_running_conversion_when_chosen() {
     eventually("TTS turns on", || run.enable()["result"]["tts_enabled"] == true);
     let mark = run.ui.lines().len();
     run.ui.ok("/run/send_message_box", Some(json!({ "id": "c-1", "message": "through" })));
-    eventually("the speech is converted", || run.ui.on(mark, "/run/io_trace").iter().any(|t| t["result"]["outputs"]["speech"]["converted"] == true));
+    // DIAG (flaky-voice-10, not for commit): say the state when the speech is not converted either.
+    eventually_or("the speech is converted", || run.ui.on(mark, "/run/io_trace").iter().any(|t| t["result"]["outputs"]["speech"]["converted"] == true), || {
+        let traces: Vec<Value> = run.ui.on(mark, "/run/io_trace").into_iter().map(|t| t["result"]["outputs"]["speech"].clone()).collect();
+        format!("voice status {}; speech traces {traces:?}; direct voice {}", run.status(), run.ui.ok("/get/data/direct_voice_state", None))
+    });
     // No output of its own was opened for the speech: it went into the conversion.
     assert!(run.voice.played().iter().all(|p| p.rate == 48000), "speech opened a device of its own");
     // #861: this failed on Windows a few times without saying whether the speech was late, failed
