@@ -394,6 +394,8 @@ The derived character dictionary in OCR's `.ocr-keys/` is compared every time wi
 
 Leftovers from a forced exit are cleaned up at the next explicit download start. Only when the per-root OS lock can be taken is a `.partial-<uuid>` deleted, and only if it has an ownership marker whose product, model, revision and file names match. Downloads by other live processes, unknown or incomplete markers, extra files and symlinks are not cleaned up. Completed directories are not deleted either. Range transfers for resuming are not implemented, so a cancelled transfer starts over the next time.
 
+When another owner holds the per-root OS lock, a download waits up to one second for it, then fails with `download_busy`. On Linux, a child process that the app is starting holds a copy of the lock for a moment, so a download started right after another one ends waits for it instead of failing (`RootLease` in `native/ops/src/downloads/staging.rs`).
+
 The overlay relay refuses all 7 new routes (catalog, state, start, cancel and apply, plus getting and refreshing hardware). The new Jotai atoms are not registered in dynamicStoreAtoms. In Tauri, links go through the opener, and the main window's permission is limited to HF, CC BY and Apache URLs. On failure, a URL that can be copied is shown. A successful mock invoke in a browser test and a check with the real AppImage that a browser process starts with the URL are treated as separate records.
 
 ## Implementation and tests
@@ -797,6 +799,8 @@ Applyの再検証中は状態ロックを解放し、取得と同じく取消可
 OCRの `.ocr-keys/` にある派生文字辞書は、検証済みYAMLから生成したUTF-8の内容と毎回比較する。一致するファイルは再利用し、不一致なら同じディレクトリの一時ファイルに書き、flush・fsync後にatomic replaceする。元のONNX/YAMLのサイズ・SHA256検証は引き続き行う。
 
 強制終了の残骸は、次の明示的な取得開始時に回収する。root単位のOSロックを取得できた場合だけ、製品・モデル・revision・ファイル名が一致する所有marker付き `.partial-<uuid>` を削除する。生存する他プロセスの取得、未知/不完全marker、余分なファイル、symlinkは回収しない。完了ディレクトリも削除しない。再開用Range転送は実装しておらず、取り消した転送は次回やり直す。
+
+root単位のOSロックを別の持ち主が持っているときは、取得はロックが空くのを1秒まで待ち、空かなければ`download_busy`で失敗する。Linuxでは、アプリが起動している途中の子プロセスがロックの写しを一瞬持つので、ほかの取得が終わった直後に始めた取得は、失敗せずにそれを待つ（`native/ops/src/downloads/staging.rs`の`RootLease`）。
 
 overlay relayは新しいcatalog/state/start/cancel/applyとhardware取得/更新の7ルートをすべて拒否する。新しいJotai atomはdynamicStoreAtomsに登録しない。リンクはTauriではopener経由、mainウィンドウの権限はHF・CC BY・ApacheのURLに限定する。失敗時はコピーできるURLを表示する。ブラウザ試験での模擬invoke成功と、実AppImageによるURL付きブラウザプロセスの起動確認は別の記録として扱う。
 

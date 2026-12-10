@@ -9,6 +9,8 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::catalog::Model;
 use super::Error;
@@ -16,6 +18,14 @@ use crate::json::{Json, Object};
 use astarot_app_identity::MODEL_DOWNLOAD_OWNER as PRODUCT;
 
 pub const LOCK_NAME: &str = ".download.lock";
+/// How long [`RootLease::acquire`] waits for another owner to let go before it answers
+/// `download_busy`. On Linux a child that another thread of this process is starting holds a
+/// copy of the lock from its fork until its exec (the app starts its workers and servers that
+/// way, `crate::process`), so a lease taken again right after its close can find the lock held
+/// for a few milliseconds.
+const BUSY_WAIT: Duration = Duration::from_secs(1);
+/// How often a waiting lease tries again.
+const BUSY_POLL: Duration = Duration::from_millis(10);
 const MARKER: &str = "owner.json";
 const MARKER_LIMIT: u64 = 4096;
 
@@ -30,9 +40,14 @@ impl RootLease {
         RootLease { path: root.join(LOCK_NAME), file: None }
     }
 
-    /// Takes the lease without waiting. Another owner: `download_busy`. A lock path that is
-    /// not a regular file: `unsafe_destination`.
+    /// Takes the lease. Another owner: waits for it at most [`BUSY_WAIT`], then `download_busy`.
+    /// A lock path that is not a regular file: `unsafe_destination`.
     pub fn acquire(&mut self) -> Result<(), Error> {
+        self.acquire_within(BUSY_WAIT)
+    }
+
+    /// [`RootLease::acquire`], waiting at most `wait` for another owner.
+    fn acquire_within(&mut self, wait: Duration) -> Result<(), Error> {
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
@@ -44,7 +59,15 @@ impl RootLease {
         if !file.metadata().map_err(Error::Io)?.file_type().is_file() {
             return Err(Error::Code("unsafe_destination"));
         }
-        lock(&mut file)?;
+        let deadline = Instant::now() + wait;
+        loop {
+            match lock(&mut file) {
+                Err(error) if error.code() == Some("download_busy") && Instant::now() < deadline => {
+                    thread::sleep(BUSY_POLL.min(deadline.saturating_duration_since(Instant::now())));
+                }
+                result => break result?,
+            }
+        }
         self.file = Some(file);
         Ok(())
     }
@@ -232,4 +255,87 @@ fn check_owned(path: &Path, name: &str, entries: &[Model], extra_files: &[&str])
         }
     }
     Ok(children.iter().map(fs::DirEntry::path).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn busy(result: Result<(), Error>) -> bool {
+        matches!(&result, Err(error) if error.code() == Some("download_busy"))
+    }
+
+    #[test]
+    fn a_lease_its_owner_lets_go_of_while_it_waits_is_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut owner = RootLease::new(dir.path());
+        owner.acquire().unwrap();
+        let mut lease = RootLease::new(dir.path());
+        assert!(busy(lease.acquire_within(Duration::ZERO)));
+        let closer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            owner.close();
+        });
+        lease.acquire().unwrap();
+        closer.join().unwrap();
+    }
+
+    #[test]
+    fn a_lease_held_past_the_wait_is_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut owner = RootLease::new(dir.path());
+        owner.acquire().unwrap();
+        let mut lease = RootLease::new(dir.path());
+        let wait = Duration::from_millis(100);
+        let started = Instant::now();
+        assert!(busy(lease.acquire_within(wait)));
+        assert!(started.elapsed() >= wait, "answered busy after {:?}", started.elapsed());
+        owner.close();
+        lease.acquire().unwrap();
+    }
+
+    /// A child that another thread starts holds a copy of the lock from its fork until its
+    /// exec. A lease taken again meanwhile waits for the exec instead of answering busy.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_child_forked_while_the_lease_was_held_does_not_keep_it_busy() {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut lease = RootLease::new(dir.path());
+        lease.acquire().unwrap();
+        // The child says it has been forked, then waits for a word (10 s at most) before its exec.
+        let (mut forked, forked_end) = io::pipe().unwrap();
+        let (go_end, mut go) = io::pipe().unwrap();
+        let (forked_fd, go_fd) = (forked_end.as_raw_fd(), go_end.as_raw_fd());
+        let mut command = Command::new("true");
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        // Runs in the child between fork and exec: only async-signal-safe calls.
+        unsafe {
+            command.pre_exec(move || {
+                libc::write(forked_fd, b"f".as_ptr().cast(), 1);
+                let mut word = libc::pollfd { fd: go_fd, events: libc::POLLIN, revents: 0 };
+                libc::poll(&mut word, 1, 10_000);
+                Ok(())
+            });
+        }
+        let starter = thread::spawn(move || {
+            let spawned = command.spawn();
+            // spawn returns after the exec, or after a failure that may come before any fork: closing
+            // this end then turns a child that never said "f" into an end of file for the reader.
+            drop(forked_end);
+            spawned.and_then(|mut child| child.wait())
+        });
+        forked.read_exact(&mut [0]).expect("the child was forked");
+
+        lease.close();
+        assert!(busy(lease.acquire_within(Duration::ZERO)), "the forked child holds no copy of the lock");
+        go.write_all(b"g").unwrap();
+        lease.acquire().unwrap();
+        assert!(starter.join().unwrap().unwrap().success());
+        drop(go_end);
+    }
 }
