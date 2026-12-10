@@ -1058,7 +1058,7 @@ mod tests {
     fn a_press_that_waits_hides_the_reason_but_the_reason_is_still_found() {
         let now = Instant::now();
         let mut switches = FeatureSwitches { queued: vec![Feature::MicInput], ..FeatureSwitches::default() };
-        let block = Block { reason: "transcription_model".into(), action: None, missing: Vec::new() };
+        let block = Block { reason: "transcription_model".into(), action: None, missing: Vec::new(), budget: None };
         switches.blocks.insert(Feature::MicInput.id().to_owned(), block.clone());
         // The waiting press counts as on its way: the view says no reason.
         let view = switches.view(Feature::MicInput, &no_inputs(), now);
