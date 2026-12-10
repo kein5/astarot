@@ -17,7 +17,7 @@ use super::{Core, ok};
 use crate::errors::{ErrorReply, Family, UiErrorCode};
 use crate::protocol::Reply;
 use crate::protocol::input::{
-    FromRequest, ModelsSource, RealtimeGeneration, RealtimeSettings, RealtimeSource, RealtimeStart, TranscriptionOn,
+    FromRequest, ModelsSource, RealtimeGeneration, RealtimeSettingsChange, RealtimeSource, RealtimeStart, TranscriptionOn,
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -576,15 +576,21 @@ impl Core {
         ok(self.realtime().state().settings.to_stored())
     }
 
-    /// `setRealtimeASRSettings`.
-    fn set_realtime_settings(self: &Arc<Self>, settings: Option<RealtimeSettings>) -> Reply {
-        let Some(RealtimeSettings(settings)) = settings else {
+    /// `setRealtimeASRSettings`: a change of the settings ([`RealtimeSettingsChange`]), made of
+    /// the settings as they are under the lock every change of them takes, so a field it leaves
+    /// out keeps what another change saved meanwhile (AR-07).
+    fn set_realtime_settings(self: &Arc<Self>, change: Option<RealtimeSettingsChange>) -> Reply {
+        let Some(change) = change else {
             return refused(400, UiErrorCode::RealtimeSettingsInvalid.as_str());
         };
-        let settings = RealtimeAsrSettings::from_stored(&settings);
         let vad = self.vad_available();
         {
             let _settings = self.realtime().settings_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let saved = self.realtime().state().settings.to_stored();
+            let Some(settings) = change.settings(&saved) else {
+                return refused(400, UiErrorCode::RealtimeSettingsInvalid.as_str());
+            };
+            let settings = RealtimeAsrSettings::from_stored(&settings);
             {
                 let mut state = self.realtime().state();
                 let old = &state.settings;

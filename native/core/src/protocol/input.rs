@@ -594,18 +594,55 @@ impl DirectVoiceChange {
     }
 }
 
-/// Realtime recognition's settings as the Settings page sends them
-/// (`/set/data/realtime_asr_settings`): what [`normalize_realtime`] makes of them, which
-/// `config.json` is read with too. A missing field takes its default, not the saved value, and
-/// `start_server`, which the versions before #1396 saved, is read for its shape and left out. An
-/// unknown or misplaced field, or one of the wrong type or out of its range, refuses the object
-/// (`None`).
+/// A change of realtime recognition's settings as the Settings page sends it
+/// (`/set/data/realtime_asr_settings`): some of their fields, and of an object field (a source's
+/// row, the vocabulary) some of its fields. A field the change leaves out keeps the saved value,
+/// so a language or a model chosen meanwhile elsewhere stays (AR-07 in `docs/spec/atomicity.md`);
+/// a field it sets to null takes its default, as the settings read null. The change is checked at
+/// the boundary as [`normalize_realtime`] reads the settings, which `config.json` is read with
+/// too: each of its rules reads one field, so a field it refuses over the defaults is refused over
+/// any saved settings. An unknown or misplaced field, or one of the wrong type or out of its range,
+/// refuses the object (`None`). `start_server`, which the versions before #1396 saved, is read for
+/// its shape and left out.
 #[derive(Clone, Debug, PartialEq)]
-pub struct RealtimeSettings(pub Value);
+pub struct RealtimeSettingsChange(Map<String, Value>);
 
-impl FromRequest for Option<RealtimeSettings> {
+impl FromRequest for Option<RealtimeSettingsChange> {
     fn from_request(data: &Value) -> Self {
-        normalize_realtime(data).ok().map(RealtimeSettings)
+        normalize_realtime(data).ok()?;
+        Some(RealtimeSettingsChange(data.as_object()?.clone()))
+    }
+}
+
+impl ObjectSetting for RealtimeSettingsChange {
+    /// The saved settings with the change's fields: an object field the saved settings have too
+    /// takes the change's fields over its own, and any other field takes the change's value whole.
+    fn setting(&self, saved: &Value) -> Value {
+        let mut value = saved.clone();
+        if let Some(fields) = value.as_object_mut() {
+            for (key, field) in &self.0 {
+                match (fields.get_mut(key), field) {
+                    (Some(Value::Object(row)), Value::Object(change)) => {
+                        for (name, part) in change {
+                            row.insert(name.clone(), part.clone());
+                        }
+                    }
+                    _ => {
+                        fields.insert(key.clone(), field.clone());
+                    }
+                }
+            }
+        }
+        value
+    }
+}
+
+impl RealtimeSettingsChange {
+    /// The settings the change makes of the saved ones, as [`normalize_realtime`] keeps them:
+    /// `None` when they are refused, which the boundary's check leaves only to a saved value of
+    /// another shape.
+    pub fn settings(&self, saved: &Value) -> Option<Value> {
+        normalize_realtime(&self.setting(saved)).ok()
     }
 }
 
@@ -1456,17 +1493,35 @@ mod tests {
     }
 
     #[test]
-    fn the_realtime_settings_are_over_the_defaults_and_leave_out_start_server() {
-        let decode = |data: Value| Option::<RealtimeSettings>::from_request(&data).map(|RealtimeSettings(settings)| settings.to_string());
-        let defaults = normalize_realtime(&json!({})).unwrap().to_string();
+    fn a_realtime_settings_change_keeps_what_it_leaves_out_and_leaves_out_start_server() {
+        let change = |data: Value| Option::<RealtimeSettingsChange>::from_request(&data);
+        let decode = |data: Value, saved: &Value| change(data).and_then(|change| change.settings(saved)).map(|settings| settings.to_string());
+        let defaults = normalize_realtime(&json!({})).unwrap();
         for empty in [json!({}), json!({ "version": 1 }), json!({ "start_server": true }), json!({ "vad_threshold": null, "vocabulary": null })] {
-            assert_eq!(decode(empty.clone()).as_ref(), Some(&defaults), "{empty}");
+            assert_eq!(decode(empty.clone(), &defaults), Some(defaults.to_string()), "{empty}");
         }
-        // A missing field takes its default, whatever was saved; the order is the settings'.
+        let saved = normalize_realtime(&json!({
+            "server": "bundled", "model": "haas-ja", "silence_duration_ms": 600, "vad_threshold": 0.4,
+            "vocabulary": { "builtin": false, "terms": ["猫=ねこ"] }, "speaker": { "language": "en" },
+        }))
+        .unwrap();
+        // A field the change leaves out keeps the saved value, a row's and the vocabulary's too;
+        // the order is the settings'.
         assert_eq!(
-            decode(json!({ "speaker": { "language": "en" }, "silence_duration_ms": 600, "model": "haas-ja", "server": "bundled" })).unwrap(),
-            r#"{"version":1,"server":"bundled","base_url":"http://127.0.0.1:8080","model":"haas-ja","vocabulary":{"builtin":true,"terms":[]},"silence_duration_ms":600,"mic":{"language":"ja","endpoint":null,"follow_default":true},"speaker":{"language":"en","endpoint":null,"follow_default":true}}"#
+            decode(json!({ "mic": { "language": "en" }, "vocabulary": { "terms": [] } }), &saved).unwrap(),
+            r#"{"version":1,"server":"bundled","base_url":"http://127.0.0.1:8080","model":"haas-ja","vocabulary":{"builtin":false,"terms":[]},"silence_duration_ms":600,"vad_threshold":0.4,"mic":{"language":"en","endpoint":null,"follow_default":true},"speaker":{"language":"en","endpoint":null,"follow_default":true}}"#
         );
+        // Null takes the default: the silence and the threshold are left out, as saved by default.
+        assert_eq!(
+            decode(json!({ "silence_duration_ms": null, "vad_threshold": null, "speaker": { "language": "auto" } }), &saved).unwrap(),
+            r#"{"version":1,"server":"bundled","base_url":"http://127.0.0.1:8080","model":"haas-ja","vocabulary":{"builtin":false,"terms":["猫=ねこ"]},"mic":{"language":"ja","endpoint":null,"follow_default":true},"speaker":{"language":"auto","endpoint":null,"follow_default":true}}"#
+        );
+        // A pinned device goes whole, and the row's own fields stay.
+        let endpoint = json!({ "cookie": "42", "serial": "7", "name": "alsa_input.usb", "media_class": "Audio/Source" });
+        let pinned = change(json!({ "mic": { "endpoint": endpoint, "follow_default": false } })).unwrap().settings(&saved).unwrap();
+        assert_eq!(pinned["mic"], json!({ "language": "ja", "endpoint": endpoint, "follow_default": false }));
+        // A saved value that is not of the settings' shape is left for the check to refuse.
+        assert_eq!(change(json!({ "model": "x" })).unwrap().setting(&json!(null)), json!(null));
         let source = |name: &str, row: Value| json!({ name: row });
         for refused in [
             json!(null),
@@ -1488,7 +1543,7 @@ mod tests {
             source("speaker", json!({ "follow_default": 1 })),
             source("speaker", json!({ "language": "EN" })),
         ] {
-            assert_eq!(decode(refused.clone()), None, "{refused}");
+            assert_eq!(change(refused.clone()), None, "{refused}");
         }
     }
 

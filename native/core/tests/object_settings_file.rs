@@ -1200,9 +1200,11 @@ fn saved_realtime_settings_keep_their_checks_form_and_a_change_keeps_that_form()
     });
     assert_eq!(entry(dir.path(), "REALTIME_ASR_SETTINGS"), kept);
 
-    // The settings page sends a whole new value: the bundled server, a pinned microphone that
-    // still follows the Device page, terms without the built-in ones taken out, and the threshold
-    // and the silence back to their defaults.
+    // The settings page sends a change (AR-07): the bundled server, a pinned microphone that still
+    // follows the Device page, terms without the built-in ones taken out, the threshold back to its
+    // default and the other party's language. A field it leaves out keeps the saved value: the
+    // address, the silence, whether the built-in terms are used, and the other party's pinned
+    // output.
     run(dir.path(), None, |ui| {
         let sent = json!({
             "mic": {
@@ -1217,21 +1219,22 @@ fn saved_realtime_settings_keep_their_checks_form_and_a_change_keeps_that_form()
             "speaker": { "language": "ja" },
         });
         let answer = ui.ok("/set/data/realtime_asr_settings", Some(sent));
-        assert_eq!(answer["base_url"], "http://127.0.0.1:8080", "a field not sent is the default");
+        assert_eq!(answer["base_url"], "http://127.0.0.1:8081", "a field not sent keeps the saved value");
     });
     assert_eq!(
         entry(dir.path(), "REALTIME_ASR_SETTINGS"),
         r#"    "REALTIME_ASR_SETTINGS": {
         "version": 1,
         "server": "bundled",
-        "base_url": "http://127.0.0.1:8080",
+        "base_url": "http://127.0.0.1:8081",
         "model": "haas-ja",
         "vocabulary": {
-            "builtin": true,
+            "builtin": false,
             "terms": [
                 "猫丸=ねこまる"
             ]
         },
+        "silence_duration_ms": 600,
         "mic": {
             "language": "auto",
             "endpoint": {
@@ -1245,8 +1248,13 @@ fn saved_realtime_settings_keep_their_checks_form_and_a_change_keeps_that_form()
         },
         "speaker": {
             "language": "ja",
-            "endpoint": null,
-            "follow_default": true
+            "endpoint": {
+                "cookie": "42",
+                "serial": "18446744073709551615",
+                "name": "alsa_output.usb",
+                "media_class": "Audio/Sink"
+            },
+            "follow_default": false
         }
     },"#
     );
