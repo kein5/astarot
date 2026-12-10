@@ -15,7 +15,7 @@ use crate::events::{valid_rate, AudioFrame};
 use crate::http::{self, Connection, HttpError, Response};
 use crate::listener::{listener_missing, listener_monitors, Address, ListenerMonitors, ListenerWatch, Probe};
 use crate::model_options::{parse_options, ModelOptions, SynthesisOptions, SAFE_SEED_MAX};
-use crate::settings::{has_unsafe_control, is_blank, local_url, SettingsError};
+use crate::settings::{has_unsafe_control, is_blank, local_url, valid_style_tag, valid_voice_caption, SettingsError};
 use crate::sync::Event;
 use crate::code::Code;
 
@@ -153,7 +153,8 @@ impl SpeechCppTts {
     /// Start a speech request. Nothing is sent until the first frame is read,
     /// so the stream can be handed to an output that opens first.
     ///
-    /// The text, voice and instructions go only into the request body.
+    /// The text, voice, instructions, voice caption and tag go only into the request body. A tag
+    /// goes before the text, in square brackets (`[calm]明日は晴れです。`).
     pub fn synthesize_stream(&self, text: &str, voice: &str, language: &str, token: &CancelToken, options: &SynthesisOptions) -> PcmStream {
         PcmStream {
             client: self.clone(),
@@ -180,6 +181,8 @@ struct SpeechBody<'a> {
     seed: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     instructions: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    voice_caption: Option<&'a str>,
 }
 
 struct Streaming {
@@ -236,8 +239,16 @@ impl PcmStream {
         if options.instructions.chars().count() > 4000 || has_unsafe_control(&options.instructions) {
             return Err(SpeechError::new(Code::InvalidInstructions));
         }
+        if !valid_voice_caption(&options.voice_caption) {
+            return Err(SpeechError::new(Code::InvalidVoiceCaption));
+        }
+        if !valid_style_tag(&options.style_tag) {
+            return Err(SpeechError::new(Code::InvalidStyleTag));
+        }
         let instructions = (!is_blank(&options.instructions)).then_some(options.instructions.as_str());
-        if options.seed.is_some() || instructions.is_some() {
+        let voice_caption = (!is_blank(&options.voice_caption)).then_some(options.voice_caption.as_str());
+        let style_tag = (!is_blank(&options.style_tag)).then(|| options.style_tag.trim());
+        if options.seed.is_some() || instructions.is_some() || voice_caption.is_some() || style_tag.is_some() {
             let capability = client.get_model_options(Some(token))?;
             if let Some(seed) = options.seed {
                 let limits = capability.seed.ok_or(SpeechError::new(Code::TtsSeedUnsupported))?;
@@ -248,7 +259,18 @@ impl PcmStream {
             if instructions.is_some() && !capability.instructions {
                 return Err(SpeechError::new(Code::TtsInstructionsUnsupported));
             }
+            if voice_caption.is_some() && !capability.voice_caption {
+                return Err(SpeechError::new(Code::TtsVoiceCaptionUnsupported));
+            }
+            // A model that does not read tags would read the tag aloud (Irodori-TTS v4 does).
+            if style_tag.is_some() && !capability.tags {
+                return Err(SpeechError::new(Code::TtsTagsUnsupported));
+            }
         }
+        let input = match style_tag {
+            Some(tag) => format!("[{tag}]{text}"),
+            None => text,
+        };
         let transport = |error: HttpError, waiting: bool| -> SpeechError {
             if let Err(cancelled) = token.check() {
                 return cancelled;
@@ -268,7 +290,7 @@ impl PcmStream {
         // Shutting down wakes the reader; the stream owns the final close.
         token.register(move || interrupter.interrupt());
         token.check()?;
-        let body = serde_json::to_vec(&SpeechBody { input: &text, voice: &voice, language: &language, response_format: "pcm", seed: options.seed, instructions })
+        let body = serde_json::to_vec(&SpeechBody { input: &input, voice: &voice, language: &language, response_format: "pcm", seed: options.seed, instructions, voice_caption })
             .expect("strings and integers always serialize");
         connection.send("POST", "/v1/audio/speech", Some(("application/json", &body))).map_err(|e| transport(e, false))?;
         // Initial model work can include cold GPU kernels. Keep the connection

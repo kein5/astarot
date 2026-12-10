@@ -100,6 +100,12 @@ fn invalid_requests_never_post() {
         ("x", SynthesisOptions { seed: Some(9_007_199_254_740_992), ..none() }, "invalid_seed"),
         ("x", SynthesisOptions { instructions: "a\u{1b}".into(), ..none() }, "invalid_instructions"),
         ("x", SynthesisOptions { instructions: "x".repeat(4001), ..none() }, "invalid_instructions"),
+        ("x", SynthesisOptions { voice_caption: "声".repeat(501), ..none() }, "invalid_voice_caption"),
+        ("x", SynthesisOptions { voice_caption: "a\u{1b}".into(), ..none() }, "invalid_voice_caption"),
+        ("x", SynthesisOptions { style_tag: "calm]ignore[".into(), ..none() }, "invalid_style_tag"),
+        ("x", SynthesisOptions { style_tag: "<whisper>".into(), ..none() }, "invalid_style_tag"),
+        ("x", SynthesisOptions { style_tag: "calm\nslow".into(), ..none() }, "invalid_style_tag"),
+        ("x", SynthesisOptions { style_tag: "a".repeat(101), ..none() }, "invalid_style_tag"),
     ] {
         assert_eq!(collect(&client, text, &CancelToken::new(), &options).unwrap_err().code(), code);
     }
@@ -275,7 +281,7 @@ fn post_sends_zero_and_instruction_separately_and_basic_mode_skips_catalog() {
     let (options, gets) = catalog(card(true, true, MAX));
     let server = PcmServer::start(options);
     let client = SpeechCppTts::new(&server.url).unwrap();
-    collect(&client, "本文", &CancelToken::new(), &SynthesisOptions { seed: Some(0), instructions: "ゆっくり\n話す".into() }).unwrap();
+    collect(&client, "本文", &CancelToken::new(), &SynthesisOptions { seed: Some(0), instructions: "ゆっくり\n話す".into(), ..none() }).unwrap();
     assert_eq!(
         server.posts(),
         vec![("/v1/audio/speech".to_string(), json!({"input": "本文", "voice": "none", "language": "ja", "response_format": "pcm", "seed": 0, "instructions": "ゆっくり\n話す"}))]
@@ -286,6 +292,35 @@ fn post_sends_zero_and_instruction_separately_and_basic_mode_skips_catalog() {
     assert_eq!(server.posts().last().unwrap().1, json!({"input": "次", "voice": "none", "language": "ja", "response_format": "pcm"}));
 }
 
+/// Irodori-TTS v5's options as speech.cpp 0.15.0 lists them (shortened): instructions, a voice
+/// caption and the tags' scale (#1998).
+fn v5_card() -> Value {
+    json!({"data": [{"id": "Irodori-TTS-v5-Small", "speech": {"task": "synthesis", "options": [
+        {"name": "seed", "type": "int", "minimum": 0, "maximum": MAX},
+        {"name": "instructions", "type": "string"},
+        {"name": "voice_caption", "type": "string"},
+        {"name": "cfg_scale_tag", "type": "float", "default": 5, "minimum": 0}
+    ]}}]})
+}
+
+#[test]
+fn a_voice_caption_is_sent_as_its_own_member_and_a_tag_before_the_text() {
+    let (options, gets) = catalog(v5_card());
+    let server = PcmServer::start(options);
+    let client = SpeechCppTts::new(&server.url).unwrap();
+    let options = SynthesisOptions { voice_caption: "落ち着いた低い声".into(), style_tag: " calm, measured narration ".into(), instructions: "穏やかに".into(), ..none() };
+    collect(&client, "明日は晴れです。", &CancelToken::new(), &options).unwrap();
+    assert_eq!(
+        server.posts(),
+        vec![("/v1/audio/speech".to_string(), json!({"input": "[calm, measured narration]明日は晴れです。", "voice": "none", "language": "ja",
+            "response_format": "pcm", "instructions": "穏やかに", "voice_caption": "落ち着いた低い声"}))]
+    );
+    assert_eq!(*gets.lock().unwrap(), vec!["/v1/models"]);
+    // The tag alone, and blanks that are none.
+    collect(&client, "次", &CancelToken::new(), &SynthesisOptions { style_tag: "whispering".into(), voice_caption: " \n".into(), ..none() }).unwrap();
+    assert_eq!(server.posts().last().unwrap().1, json!({"input": "[whispering]次", "voice": "none", "language": "ja", "response_format": "pcm"}));
+}
+
 #[test]
 fn unsupported_or_unknown_options_never_post() {
     for (document, options, code) in [
@@ -293,6 +328,10 @@ fn unsupported_or_unknown_options_never_post() {
         (card(false, true, MAX), SynthesisOptions { seed: Some(1), ..none() }, "tts_seed_unsupported"),
         (card(true, true, 42), SynthesisOptions { seed: Some(43), ..none() }, "tts_seed_out_of_range"),
         (json!({"data": []}), SynthesisOptions { seed: Some(0), ..none() }, "tts_model_options_unavailable"),
+        // Irodori-TTS v4 takes instructions alone: it refuses a caption, and would read a tag aloud.
+        (card(true, true, MAX), SynthesisOptions { voice_caption: "低い声".into(), ..none() }, "tts_voice_caption_unsupported"),
+        (card(true, true, MAX), SynthesisOptions { style_tag: "calm".into(), ..none() }, "tts_tags_unsupported"),
+        (json!({"data": []}), SynthesisOptions { style_tag: "calm".into(), ..none() }, "tts_model_options_unavailable"),
     ] {
         let server = PcmServer::start(catalog(document).0);
         let error = collect(&SpeechCppTts::new(&server.url).unwrap(), "private text", &CancelToken::new(), &options).unwrap_err();
@@ -371,5 +410,9 @@ fn model_options_are_read() {
     let server = PcmServer::start(catalog(card(true, true, MAX)).0);
     let options = SpeechCppTts::new(&server.url).unwrap().get_model_options(None).unwrap();
     // The card lists no voices: none, and the voice is typed as before (#1266).
-    assert_eq!(serde_json::to_value(options).unwrap(), json!({"model": "tts-test", "seed": {"minimum": 0, "maximum": MAX}, "instructions": true, "voices": []}));
+    assert_eq!(serde_json::to_value(options).unwrap(), json!({"model": "tts-test", "seed": {"minimum": 0, "maximum": MAX}, "instructions": true,
+        "voice_caption": false, "tags": false, "voices": []}));
+    let server = PcmServer::start(catalog(v5_card()).0);
+    let v5 = SpeechCppTts::new(&server.url).unwrap().get_model_options(None).unwrap();
+    assert_eq!((v5.instructions, v5.voice_caption, v5.tags), (true, true, true));
 }

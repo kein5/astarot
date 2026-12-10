@@ -484,16 +484,12 @@ pub(super) fn monitor_target(settings: &astarot_tts::VoiceSettings, cables: Opti
     Ok(Target { device: device.to_owned(), volume, exclude, factory })
 }
 
-/// The voice, seed and instructions of a profile, as the speech bus would send them.
+/// The voice and generation options of a profile (seed, instructions, and Irodori-TTS v5's voice
+/// caption and tag, #1998), as the speech bus would send them.
 pub(super) fn speech_options(settings: &astarot_tts::VoiceSettings, profile: &str) -> (String, SynthesisOptions) {
-    let (voice, seed, instructions) = if profile == "japanese" {
-        (&settings.japanese_voice, &settings.japanese_seed, &settings.japanese_instructions)
-    } else {
-        (&settings.multilingual_voice, &settings.multilingual_seed, &settings.multilingual_instructions)
-    };
+    let voice = if profile == "japanese" { &settings.japanese_voice } else { &settings.multilingual_voice };
     // Validated settings: the seed is empty or at most 16 digits within the safe range.
-    let options = SynthesisOptions { seed: seed.parse().ok(), instructions: if instructions.trim().is_empty() { String::new() } else { instructions.clone() } };
-    (voice.clone(), options)
+    (voice.clone(), settings.options_for_role(profile).unwrap_or_default())
 }
 
 /// The options of an RVC start for the audition of a model: its files, the request's pitch and
