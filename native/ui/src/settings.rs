@@ -703,16 +703,10 @@ impl SettingsApp {
         self.platform.tray.is_available()
     }
 
-    /// Closes the window the one way there is: `close_requested` decides, whether the close
-    /// button, Alt+F4 or the system menu asked.
+    /// Closes the window the one way there is: CPUI asks `close_requested`, as for Alt+F4 and the
+    /// window menu.
     fn request_close(&mut self, ui: &mut Ui<'_>) {
-        if self.platform.chrome.request_close() {
-            // The OS asks `close_requested` in turn.
-            return;
-        }
-        if self.close_requested(ui.window()) {
-            ui.close_window();
-        }
+        ui.request_close();
     }
 
     /// Tells the window chrome where the title bar is and returns what the pointer did on the
@@ -1799,6 +1793,10 @@ impl App for SettingsApp {
                     corner_radius: if input.rounded_corners { WINDOW_CORNER_RADIUS } else { 0.0 },
                 };
                 let ((), mut actions) = window_frame(ui, &theme, config, &mut host.state, content);
+                // A right click on the caption, which only the OS saw.
+                if let Some((x, y)) = input.window_menu {
+                    ui.show_window_menu(x, y);
+                }
                 for clicked in input.clicked {
                     match clicked {
                         ChromeButton::Minimize => actions.minimize = true,

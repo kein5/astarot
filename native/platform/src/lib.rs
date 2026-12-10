@@ -126,9 +126,6 @@ mod tests {
         fn sync(&self, _metrics: ChromeMetrics, _waker: &ChromeWaker) -> ChromeInput {
             ChromeInput::default()
         }
-        fn request_close(&self) -> bool {
-            false
-        }
         fn hide_window(&self) -> bool {
             true
         }
