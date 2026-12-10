@@ -11,7 +11,9 @@
 //! end of the run) writes the setting, reads whether sending is allowed and starts or stops it
 //! under `Core::telemetry_lock`. Sending then runs exactly while the saved settings allow it: an
 //! answer of "send" and the switch turned off at once cannot leave it running with the setting
-//! off (RV-10 in `docs/spec/atomicity.md`).
+//! off (RV-10 in `docs/spec/atomicity.md`). The end of the run waits under it for a start in
+//! progress and then lets it go before it waits for sending to stop, so that an answer or the
+//! switch that turns sending off then is written at once; nothing starts once the run is ending.
 //!
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 
@@ -70,8 +72,12 @@ impl Core {
         self.config().environment().data_dir.join("telemetry_state.json")
     }
 
-    /// `model.telemetryInit(enabled=True, ...)`.
+    /// `model.telemetryInit(enabled=True, ...)`. Nothing starts once the run is ending: the end
+    /// of the run stops sending after it let go of the lock ([`Core::stop_telemetry`]).
     fn telemetry_init(&self) {
+        if self.shutdown_requested() {
+            return;
+        }
         let config = self.config();
         let path = self.telemetry_state_path();
         self.ops().telemetry.init(true, &config.read(keys::VERSION), Some(&path), &config.read(keys::UI_LANGUAGE));
@@ -88,10 +94,15 @@ impl Core {
         }
     }
 
-    /// At shutdown, after the settings are saved (`model.telemetryShutdown`).
+    /// At shutdown, after the settings are saved (`model.telemetryShutdown`). Both callers, the
+    /// end of the run and a start-up stopped partway, have asked the run to end first, so no
+    /// start comes after the lock: it is taken only to wait for a start in progress. Stopping
+    /// waits for what is being sent, up to five seconds, without it. An answer of "do not send"
+    /// or the switch turned off meanwhile writes its setting at once rather than after that
+    /// wait, which a host that ends the process may not give.
     pub(crate) fn stop_telemetry(&self) {
         if let Some(ops) = self.ops.get() {
-            let _sending = self.telemetry_guard();
+            drop(self.telemetry_guard());
             ops.stop_reporting();
             ops.telemetry.shutdown();
         }
@@ -282,6 +293,23 @@ mod tests {
         assert!(!core.config().read(keys::ENABLE_TELEMETRY));
         assert!(!sending(&core), "turned off, whether before or after the start-up's start");
         core.stop_telemetry();
+    }
+
+    // Once the run is ending, nothing starts sending: the end of the run stops it without the
+    // lock, so a start after that would run on.
+    #[test]
+    fn nothing_starts_sending_once_the_run_is_ending() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let routes = routes(&core);
+        core.request_shutdown();
+        assert_eq!(call(&routes, "/set/data/telemetry_notice", json!({ "send": true })).status, 200);
+        assert!(core.config().read(keys::ENABLE_TELEMETRY), "the answer is kept");
+        assert!(!sending(&core), "the answer");
+        assert_eq!(call(&routes, "/set/enable/telemetry", Value::Null).status, 200);
+        assert!(!sending(&core), "the switch");
+        core.start_telemetry();
+        assert!(!sending(&core), "the start-up");
     }
 
     // The end of the run waits for a start in progress and stops what it started.
