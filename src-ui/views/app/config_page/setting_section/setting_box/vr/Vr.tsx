@@ -39,6 +39,7 @@ import type { AtomState } from "@store";
 import { AWAIT_ANSWER } from "../../../../../../logics/common/ipcClient.ts";
 import type { Answer, WriteOptions } from "../../../../../../logics/common/ipcClient.ts";
 import type { OverlayLogSettings } from "../../../../../../logics/configs/config_page_setter/settingTypes.ts";
+import { OVERLAY_LOG_FIELDS, fieldChanges } from "../../../../../../logics/configs/config_page_setter/fieldChanges.ts";
 
 // The steps and limits of an overlay log's sliders (ui_configs.overlay_small_log, the same for both logs).
 type OverlayLimits = typeof ui_configs.overlay_small_log;
@@ -220,11 +221,15 @@ const OverlaySettingsContainer = ({
     const timerRef = useRef<Timer | null>(null);
     const editVersion = useRef(0);
     const pendingWrites = useRef(0);
+    // The fields edited since the last send. Only they are sent: the overlay's handle in VR moves
+    // the log too, and the other fields of this copy may be older than the saved ones (AR-07).
+    const edited = useRef(new Set<keyof OverlayLogSettings>());
     const confirmedRef = useRef(current_overlay_settings);
     confirmedRef.current = current_overlay_settings;
 
     useEffect(() => {
         if (state !== "pending" && timerRef.current === null && !pendingWrites.current) {
+            edited.current.clear();
             settingsRef.current = current_overlay_settings;
             setSettings(current_overlay_settings);
         }
@@ -242,6 +247,7 @@ const OverlaySettingsContainer = ({
             clearTimeout(timerRef.current ?? undefined);
             timerRef.current = null;
             editVersion.current++;
+            edited.current.clear();
             settingsRef.current = default_ui_configs;
             setSettings(default_ui_configs);
         };
@@ -252,18 +258,24 @@ const OverlaySettingsContainer = ({
         clearTimeout(timerRef.current ?? undefined);
         timerRef.current = null;
         editVersion.current++;
+        edited.current.add(key);
         settingsRef.current = { ...settingsRef.current, [key]: value };
         setSettings(settingsRef.current);
     };
     const sendSettings = async () => {
         const version = editVersion.current;
+        const fields = [...edited.current];
+        edited.current.clear();
+        const changes = Object.fromEntries(fields.map(name => [name, settingsRef.current[name]]));
         pendingWrites.current++;
         try {
-            const response = await setOverlaySettings(settingsRef.current, AWAIT_ANSWER);
-            if (version !== editVersion.current) return;
+            const response = await setOverlaySettings(fieldChanges(OVERLAY_LOG_FIELDS, changes), AWAIT_ANSWER);
             const reply = typeof response === "object" && response !== null ? response : null;
             const confirmed = reply?.status === 200 ? answeredSettings(reply.result)
                 : response === false || reply?.status ? confirmedRef.current : null;
+            // Without an answer the edit stays, and goes again with the next send.
+            if (!confirmed) for (const name of fields) edited.current.add(name);
+            if (version !== editVersion.current) return;
             if (confirmed) {
                 settingsRef.current = confirmed;
                 setSettings(confirmed);

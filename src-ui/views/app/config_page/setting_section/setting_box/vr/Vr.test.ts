@@ -49,12 +49,16 @@ for (const reset of [false, true]) test(`VR pending position write preserves the
     vi.advanceTimersByTime(10);
     s.handlers().selectFunction(reset ? "x_pos" : "tracker", reset ? 0 : "LeftHand");
     vi.advanceTimersByTime(300);
-    assert.equal(s.writes.at(-1)?.tracker, reset ? "HMD" : "LeftHand");
+    // A field not edited goes as null, which the core keeps as saved (AR-07).
+    assert.equal(s.writes.at(-1)?.tracker, reset ? null : "LeftHand");
     assert.equal(s.writes.at(-1)?.x_pos, reset ? 0 : 0.1);
     assert.equal(s.writes.length, 1);
     s.handlers().onChangeFunction("y_pos", 0.2);
     vi.advanceTimersByTime(50);
-    assert.equal(s.writes.at(-1)?.tracker, reset ? "HMD" : "LeftHand");
+    // The first write is still on its way: the next sends its own field alone and leaves the
+    // tracker and the position as the first one saves them.
+    assert.equal(s.writes.at(-1)?.tracker, null);
+    assert.equal(s.writes.at(-1)?.x_pos, null);
     assert.equal(s.writes.at(-1)?.y_pos, 0.2);
 });
 

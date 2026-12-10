@@ -102,7 +102,7 @@ test("the display settings are offered behind one checkbox and applied by Next o
     tree = s.render();
     s.button(tree, "first_run_setup.uses.next")?.props.onClick();
     await new Promise(resolve => setTimeout(resolve, 0));
-    assert.deepEqual(s.calls, [["desktop captions"], ["desktop look", { position: "bottom", font_size: 36, display_duration: 6, opacity: 0.8 }],
+    assert.deepEqual(s.calls, [["desktop captions"], ["desktop look", { position: null, font_size: 36, display_duration: null, opacity: 0.8 }],
         ["scaling", 120], ["break point"]]);
     assert.deepEqual(s.done, ["next"]);
     // Nothing to offer: no checkbox.

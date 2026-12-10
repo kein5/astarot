@@ -17,6 +17,10 @@ const limits = ui_configs.overlay_small_log;
 const smallDefaults = ui_configs.overlay_small_log_default_settings;
 const largeDefaults = ui_configs.overlay_large_log_default_settings;
 const saved = { ...smallDefaults, x_pos: 0.1, opacity: 0.8, ui_scaling: 1.2, display_duration: 7, fadeout_duration: 3 };
+// A request that changes no field of a log: the core keeps a field sent as null (AR-07).
+const NONE = Object.fromEntries(Object.keys(saved).map(name => [name, null]));
+// The fields a request changes.
+const given = (value: unknown) => Object.fromEntries(Object.entries(value as object).filter(([, field]) => field !== null));
 
 interface PageOptions { values?: Record<string, unknown>; open?: boolean; answer?: (value: unknown) => unknown }
 
@@ -34,7 +38,11 @@ async function vrPage(context: TestContext, options: PageOptions = {}) {
         const name = String(key);
         if (name in values) return values[name];
         if (name.startsWith("current")) return ok(null);
-        return (...args: unknown[]) => { calls.push([name, ...args]); return options.answer ? options.answer(args[0]) : { status: 200, result: args[0] }; };
+        // The core answers what it saved: the fields a log's request gives, over the saved ones.
+        const current = values[name.replace(/^set/, "current")] as Setting | undefined;
+        const kept = (value: unknown) => current && typeof current.data === "object" && typeof value === "object" && value !== null
+            ? { ...current.data, ...given(value) } : value;
+        return (...args: unknown[]) => { calls.push([name, ...args]); return options.answer ? options.answer(args[0]) : { status: 200, result: kept(args[0]) }; };
     } });
     const module = await loadModule<typeof import("./Vr.tsx")>(new URL("./Vr.tsx", import.meta.url), { ...loading, api: react }, {
         "@useI18n": { useI18n: () => ({ t }) },
@@ -224,8 +232,56 @@ test("a save shows what the backend kept, goes back to the saved settings when r
         await Promise.resolve();
         assert.equal(findIn(e.draw(), node => componentName(node) === "PositionControls").props.settings.x_pos, expected, JSON.stringify(reply));
         // The save waits for its answer (AWAIT_ANSWER, #1327), which it reads.
-        assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { ...saved, x_pos: 0.3 }, {}]);
+        assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { ...NONE, x_pos: 0.3 }, {}]);
     }
+});
+
+test("a save sends only the fields edited since the last one, so a log moved in VR stays where it was moved", async context => {
+    const moved = { ...saved, x_pos: 0.45, z_rotation: 30 };
+    const p = await vrPage(context, { answer: value => ({ status: 200, result: { ...moved, ...given(value) } }) });
+    const e = editor(p);
+    const position = () => findIn(e.draw(), node => componentName(node) === "PositionControls").props;
+    position().onChangeFunction("y_pos", 0.4);
+    position().onChangeFunction("z_pos", 0.2);
+    // The log is moved in VR while the edit waits to be sent: the editor's copy is older.
+    e.draw({ current_overlay_settings: moved });
+    vi.advanceTimersByTime(50);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { ...NONE, y_pos: 0.4, z_pos: 0.2 }, {}]);
+    assert.deepEqual(position().settings, { ...moved, y_pos: 0.4, z_pos: 0.2 }, "the answer keeps the place moved in VR");
+    // The next save sends its own field alone.
+    position().onChangeFunction("x_pos", 0.15);
+    vi.advanceTimersByTime(50);
+    assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { ...NONE, x_pos: 0.15 }, {}]);
+});
+
+test("an edit without an answer goes again with the next save, unless the editor took up the saved settings meanwhile", async context => {
+    let reply: unknown = null;
+    const p = await vrPage(context, { answer: () => reply });
+    const e = editor(p);
+    const position = () => findIn(e.draw(), node => componentName(node) === "PositionControls").props;
+    position().onChangeFunction("x_pos", 0.3);
+    vi.advanceTimersByTime(50);
+    await Promise.resolve();
+    await Promise.resolve();
+    reply = { status: 200, result: { ...saved, x_pos: 0.3, y_pos: 0.2 } };
+    position().onChangeFunction("y_pos", 0.2);
+    vi.advanceTimersByTime(50);
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { ...NONE, x_pos: 0.3, y_pos: 0.2 }, {}]);
+    // Unanswered again, then the saved settings are taken up: that edit is not sent again.
+    reply = null;
+    position().onChangeFunction("z_pos", 0.5);
+    vi.advanceTimersByTime(50);
+    await Promise.resolve();
+    await Promise.resolve();
+    e.draw({ current_overlay_settings: { ...saved, z_pos: 0.1 } });
+    reply = { status: 200, result: saved };
+    position().onChangeFunction("x_pos", 0.25);
+    vi.advanceTimersByTime(50);
+    assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { ...NONE, x_pos: 0.25 }, {}]);
 });
 
 test("the editor's rows: the axes with their switch, the sample text, the other sliders and the tracker", async context => {
@@ -249,7 +305,7 @@ test("the editor's rows: the axes with their switch, the sample text, the other 
         [{ id: "HMD", label: "config_page.vr.hmd" }, { id: "LeftHand", label: "config_page.vr.left_hand" }, { id: "RightHand", label: "config_page.vr.right_hand" }],
         { data: "HMD" }, true]);
     radio.selectFunction("RightHand");
-    assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { ...saved, tracker: "RightHand" }, {}], "a tracker is sent at once");
+    assert.deepEqual(p.calls.at(-1), ["setOverlaySmallLogSettings", { ...NONE, tracker: "RightHand" }, {}], "a tracker is sent at once");
     assert.deepEqual(findIn(e.draw(), node => node.type === "radio").props.checked_variable, { data: "RightHand" });
 });
 

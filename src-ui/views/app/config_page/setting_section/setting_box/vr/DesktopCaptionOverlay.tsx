@@ -6,6 +6,7 @@ import { ui_configs } from "@ui_configs";
 import { SectionLabelComponent } from "../_components";
 import { ActionButtonContainer, SwitchContainer, RadioButtonContainer, SliderContainer } from "../_templates/Templates";
 import { placementOf } from "../../../../../../logics/captionOverlay/adjust";
+import { DESKTOP_CAPTION_FIELDS, fieldChanges } from "../../../../../../logics/configs/config_page_setter/fieldChanges.ts";
 import type { OverlayDesktopSettings, SettingValues } from "../../../../../../logics/configs/config_page_setter/settingTypes.ts";
 import RedoSvg from "@images/redo.svg?react";
 import CheckMarkSvg from "@images/check_mark.svg?react";
@@ -44,8 +45,9 @@ export const DesktopCaptionOverlay = ({ part }: DesktopCaptionOverlayProps) => {
 
     const settings = currentOverlayDesktopSettings.data;
     const state = currentOverlayDesktopSettings.state;
+    // Only the field changed: the main window's Ctrl and + / - change the size too (AR-07).
     const change = <K extends keyof OverlayDesktopSettings>(key: K, value: OverlayDesktopSettings[K]) =>
-        setOverlayDesktopSettings({ ...settings, [key]: value });
+        setOverlayDesktopSettings(fieldChanges(DESKTOP_CAPTION_FIELDS, { [key]: value }));
     const moved = placementOf(currentOverlayDesktopPlacement?.data) !== null;
     const unplace = () => setOverlayDesktopPlacement(ui_configs.overlay_desktop_default_placement);
     // Choosing an edge puts a dragged window back on it, so the choice is seen to work.
@@ -58,7 +60,7 @@ export const DesktopCaptionOverlay = ({ part }: DesktopCaptionOverlayProps) => {
         const size = ui_configs.overlay_desktop_default_settings.font_size;
         await Promise.all([
             moved ? unplace() : null,
-            settings.font_size !== size ? setOverlayDesktopSettings({ ...settings, font_size: size }) : null,
+            settings.font_size !== size ? setOverlayDesktopSettings(fieldChanges(DESKTOP_CAPTION_FIELDS, { font_size: size })) : null,
         ]);
     };
     // The flow strip shares the caption window; it can be on while captions are off.

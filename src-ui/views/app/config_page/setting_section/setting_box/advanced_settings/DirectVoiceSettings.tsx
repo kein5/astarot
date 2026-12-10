@@ -250,11 +250,12 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
                 </fieldset>
             </Fold>}
             {deviceRoute && !routeReady && <Description text={t("voice.input_requires_output")} />}
-            {/* The route is unknown until the first state arrives, and Windows has no microphone to prepare. */}
+            {/* The route is unknown until the first state arrives, and Windows has no microphone to prepare.
+                The button sends the route alone: the main window changes the other fields (AR-07). */}
             {directState.observation_id && !managed && !deviceRoute && <><Description text={t("voice.input_requires_managed")} />
                 <div className={`${styles.actions} ${styles.control_column}`}>
                     <Button disabled={!settings || busy || saving}
-                        onClick={() => send("/set/data/voice_settings", { ...settings, routing: "managed" })}>{t("voice.prepare_microphone")}</Button>
+                        onClick={() => send("/set/data/voice_settings", { routing: "managed" })}>{t("voice.prepare_microphone")}</Button>
                 </div>
                 {error && <p role="alert">{errorText(error, ["voice_setup_errors"])}</p>}
             </>}
