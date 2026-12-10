@@ -305,3 +305,20 @@ fn text_typed_in_the_frame_of_the_enter_is_sent_with_it() {
     assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
     assert_eq!(stage.app.draft, "axb", "the letter is kept, and no line break");
 }
+#[test]
+fn where_the_enters_place_cannot_be_told_nothing_is_guessed_or_sent() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("a");
+    stage.shift_enter();
+    stage.type_text("b");
+    stage.key(Key::Up);
+    stage.key(Key::Home);
+    // "a" and Enter in one frame at the start of "a\nb": the field holds "a\na\nb", which an
+    // Enter after the first line break would give too.
+    stage.ctx.input.text.push('a');
+    stage.ctx.input.keys.push(Key::Enter);
+    stage.frames(3);
+    assert!(stage.take_asked().is_empty(), "not sent on a guess");
+    assert_eq!(stage.app.draft, "a\na\nb", "what the field holds is left for the user to see");
+}
