@@ -207,11 +207,14 @@ def repository_files(root: Path) -> set[str]:
 def note_paths(note: str, files: set[str]) -> list[str]:
     """The words of an implementation_note that name a file or folder the checkout does not have.
     A word that starts with a folder at the root is looked up from the root; another (a file name
-    alone, or a path inside a crate such as pipewire/managed.rs) may end any path."""
+    alone, or a path inside a crate such as pipewire/managed.rs) may end any path. A folder may be
+    written with a slash at its end. A word without a file suffix whose first folder is not at the
+    root is not read: it cannot be told from a word such as audio/pcm, so a note that names a
+    removed top-level folder (packages/segal after packages/ is gone) is not reported."""
     folders = {name.split("/", 1)[0] for name in files if "/" in name}
     missing = []
     for word in NOTE_WORD.findall(note):
-        word = word.rstrip(".-")
+        word = word.rstrip(".-/")
         if not word or word.startswith((".", "/", "@")):
             continue
         rooted = "/" in word and word.split("/", 1)[0] in folders

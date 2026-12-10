@@ -188,7 +188,10 @@ class AdrCatalogFixtureTests(unittest.TestCase):
         self.edit("adr-001-first-choice.md", "implementation_note: 実装した。",
                   "implementation_note: native/tts の src/client.rs と client.rs。audio/pcm、0.3.0、DirectML.dll、TERMS.txt。")
         self.assertEqual(self.errors(), [])
-        self.edit("adr-001-first-choice.md", "native/tts の", "native/stt の")
+        # A folder written with a slash at its end is the same folder.
+        self.edit("adr-001-first-choice.md", "native/tts の", "native/tts/ の")
+        self.assertEqual(self.errors(), [])
+        self.edit("adr-001-first-choice.md", "native/tts/ の", "native/stt/ の")
         self.assertReported("implementation_note names 'native/stt', which is not in the repository")
         self.edit("adr-001-first-choice.md", "src/client.rs と", "src/server.rs と")
         self.assertReported("implementation_note names 'src/server.rs'")
