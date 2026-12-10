@@ -389,6 +389,7 @@ impl PcmStream {
 }
 
 /// The most bytes of a refusal's body read for the field it names. speech.cpp's are a few hundred.
+/// A body of this many bytes or more is not read further and keeps its status.
 const REFUSAL_LIMIT: usize = 8192;
 
 /// The field a 400 refusal of speech.cpp names (`{"error": {"param": ...}}`), as this crate's code:
@@ -399,7 +400,8 @@ fn refused_field(response: &mut Response) -> Option<SpeechError> {
     if response.status != 400 {
         return None;
     }
-    let body = response.read_body(REFUSAL_LIMIT).ok()??;
+    // `read_body` reads one byte past its limit to tell a longer body, so it stops at `REFUSAL_LIMIT`.
+    let body = response.read_body(REFUSAL_LIMIT - 1).ok()??;
     let document: Value = serde_json::from_slice(&body).ok()?;
     let code = match document.get("error")?.get("param")?.as_str()? {
         "voice_caption" => Code::TtsVoiceCaptionRefused,

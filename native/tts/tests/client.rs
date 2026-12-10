@@ -92,6 +92,11 @@ fn a_refusal_that_names_the_caption_the_instructions_or_the_text_says_which() {
         json!({"error": {"message": message, "type": "invalid_request_error", "param": param, "code": "unsupported_value"}}).to_string().into_bytes()
     };
     let json_reply = |status: u16, body: Vec<u8>| ServerOptions { status, content_type: "application/json".into(), rate: None, chunks: vec![body], ..Default::default() };
+    // JSON with blanks after it, to the given number of bytes.
+    let padded = |mut body: Vec<u8>, length: usize| {
+        body.resize(length, b' ');
+        body
+    };
     for (options, code) in [
         (json_reply(400, refusal("voice_caption")), "tts_voice_caption_refused"),
         (json_reply(400, refusal("instructions")), "tts_instructions_refused"),
@@ -101,8 +106,10 @@ fn a_refusal_that_names_the_caption_the_instructions_or_the_text_says_which() {
         (json_reply(400, br#"{"error":{"message":"bad"}}"#.to_vec()), "http_400"),
         (json_reply(400, br#"{"error":{"param":7}}"#.to_vec()), "http_400"),
         (json_reply(400, b"not json".to_vec()), "http_400"),
-        // A body past the bound is not read to its end.
+        // A body of 8 KiB or more is not read to its end; one a byte shorter is.
         (json_reply(400, [refusal("voice_caption"), vec![b' '; 9000]].concat()), "http_400"),
+        (json_reply(400, padded(refusal("voice_caption"), 8191)), "tts_voice_caption_refused"),
+        (json_reply(400, padded(refusal("voice_caption"), 8192)), "http_400"),
         // Only a 400 is read: a 404 that names the model (another model on the address) stays one.
         (json_reply(404, refusal("model")), "http_404"),
         (json_reply(500, refusal("input")), "http_500"),
@@ -131,6 +138,31 @@ fn a_refusal_whose_body_stalls_keeps_its_status_after_a_chunk_timeout() {
     });
     // The body is waited for as long as a later chunk (200 ms), not for the first audio's 10 s.
     let client = SpeechCppTts::with_timeouts(&server.url, millis(200), Duration::from_secs(10)).unwrap();
+    let started = Instant::now();
+    let error = collect(&client, "x", &CancelToken::new(), &none()).unwrap_err();
+    release.set();
+    assert_eq!(error.code(), "http_400");
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_refusal_is_not_read_past_8_kib() {
+    let release = Event::new();
+    let gate = release.clone();
+    // 8 KiB of the body arrive, and the rest stalls: the client does not wait for any of it.
+    let server = PcmServer::start(ServerOptions {
+        status: 400,
+        content_type: "application/json".into(),
+        rate: None,
+        chunks: vec![vec![b' '; 8192], br#"{"error":{"param":"input"}}"#.to_vec()],
+        before_chunk: Some(Arc::new(move |index| {
+            if index == 1 {
+                gate.wait(Some(Duration::from_secs(5)));
+            }
+        })),
+        ..Default::default()
+    });
+    let client = SpeechCppTts::with_timeouts(&server.url, Duration::from_secs(10), Duration::from_secs(10)).unwrap();
     let started = Instant::now();
     let error = collect(&client, "x", &CancelToken::new(), &none()).unwrap_err();
     release.set();
