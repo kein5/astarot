@@ -822,6 +822,9 @@ impl Voice {
         let Some(TtsOn { generation }) = on else { return refused(400, UiErrorCode::InvalidTtsToggle.as_str()) };
         let attempt = Arc::new(AtomicBool::new(false));
         self.owner.lock().unwrap().attempts.push(attempt.clone());
+        // Safe mode counts a start under way (#1971): the switches' answer is worked out again
+        // now, not only at the next line the core sends.
+        core.readiness_watch().poke();
         let mut started: HashMap<&'static str, u64> = HashMap::new();
         let code = self.enable_tts_inner(core, generation, &attempt, &mut started);
         self.owner.lock().unwrap().attempts.retain(|a| !Arc::ptr_eq(a, &attempt));
@@ -1935,6 +1938,30 @@ impl Core {
         self.voice.get()
     }
 
+    /// What the resource budget (#1971) reads of the voice, without touching the states the UI
+    /// observes: whether text to speech is on or a start of it is under way (its servers may be
+    /// loading their models), the roles it reads in as the start would choose them, which of its
+    /// voices are loaded now, whether
+    /// in-app VOICEVOX runs on the GPU, and whether the voice changer is asked to convert.
+    /// Everything off and no role before the voice is made.
+    pub(crate) fn voice_budget(&self) -> VoiceBudget {
+        let Some(voice) = self.voice() else { return VoiceBudget::default() };
+        let settings = voice.bus.settings();
+        let starting = !voice.owner.lock().unwrap().attempts.is_empty();
+        VoiceBudget {
+            tts_on: voice.bus.tts_enabled() || starting,
+            // A start that would be refused reads in no role, and loads nothing.
+            tts_roles: Voice::roles_of(self, &settings, self.config().read(keys::ENABLE_TRANSLATION)).unwrap_or_default(),
+            voicevox_on_gpu: matches!(settings.voicevox_device_on(voice.tts_platform()), astarot_tts::settings::Device::Gpu),
+            // A language's model stays loaded after the tab changes away from it, until it is
+            // released: what runs counts while text to speech is on.
+            japanese_held: self.speech_servers().is_running(Profile::Japanese)
+                || matches!(voice.voicevox.status()["state"].as_str(), Some("starting" | "ready")),
+            multilingual_held: self.speech_servers().is_running(Profile::Multilingual),
+            rvc_on: voice.direct.converting_requested(),
+        }
+    }
+
     /// The speech bus's generation, stamped on a message at its admission.
     pub(crate) fn voice_generation(&self) -> Option<u64> {
         self.voice().map(|voice| voice.bus.generation())
@@ -2485,4 +2512,17 @@ mod tests {
         assert!(token.wait(Duration::from_secs(2)));
         assert!(new.join(Duration::from_secs(2)));
     }
+}
+
+/// The voice as the resource budget reads it ([`Core::voice_budget`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct VoiceBudget {
+    pub tts_on: bool,
+    pub tts_roles: Vec<&'static str>,
+    pub voicevox_on_gpu: bool,
+    /// The Japanese voice's server, or in-app VOICEVOX, is loaded now.
+    pub japanese_held: bool,
+    /// The multilingual voice's server is loaded now.
+    pub multilingual_held: bool,
+    pub rvc_on: bool,
 }
