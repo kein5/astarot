@@ -6,7 +6,7 @@ import * as styles from "./VoiceSettings.css.ts";
 import { useI18n } from "@useI18n";
 import { useVoice, sourceKey as key } from "../../../../../../logics/voice/useVoice";
 import { directRouteReady, routeSettled, usesOutputDevice } from "../../../../../../logics/voice/routeState";
-import { directRvcSelection, directSavedDraft, directSelectionPending, directShowsConversion } from "../../../../../../logics/voice/directVoiceDraft";
+import { DIRECT_RVC_SELECTION, directSavedDraft, directSelectionPending, directShowsConversion } from "../../../../../../logics/voice/directVoiceDraft";
 import { ModelDownloads } from "./ModelDownloads";
 import { VcRuntimeSetup } from "./VcRuntimeSetup";
 import { StatusLine } from "./StatusLine";
@@ -108,15 +108,19 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
             return answer.ok ? directSavedDraft(defaults, answer.value.settings, variant) ?? defaults : undefined;
         },
         // Saves by itself (#1111, decided 3): a choice at once, numbers and paths when focus leaves
-        // their group or on Enter, a dropped file or a runtime put to use at once.
-        write: (value, write) => send("/set/data/direct_voice_settings", value, write), canSave: draft => !busy && validNumbers(draft) });
+        // their group or on Enter, a dropped file or a runtime put to use at once. It sends the
+        // fields it changed: the core keeps the others as saved, so a model a download put in
+        // meanwhile stays (AR-07 in docs/spec/atomicity.md). A model and its index go as a pair:
+        // a changed model is never saved beside an index a download put in meanwhile.
+        patch: (value, write) => send("/set/data/direct_voice_settings", value, write), together: [["rvc_model", "rvc_index"]],
+        canSave: draft => !busy && validNumbers(draft) });
     const { draft, setDraft, saving, dirty } = form;
     const [selecting, setSelecting] = useState(false);
     const selectRvc = async () => {
         if (selecting || !directState.settings) return;
         setSelecting(true);
         // Waits for the answer: the button stays busy until the core has taken the selection.
-        try { await send("/set/data/direct_voice_settings", directRvcSelection(defaults, directState.settings), AWAIT_ANSWER); }
+        try { await send("/set/data/direct_voice_settings", DIRECT_RVC_SELECTION, AWAIT_ANSWER); }
         finally { setSelecting(false); }
     };
     const reasonId = useId();
