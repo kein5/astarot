@@ -82,10 +82,10 @@ CodeRabbit's finding on PR #2019 was this: after `set_server_url` put in the new
 
 A request that the UI builds whole from what it read before is a read-decide-write across processes. For a value that changes from several places, send it in one of these ways:
 
-- Send only the fields that changed, and the core merges them with the present value inside a lock (`/set/data/voice_settings`, `SAVED_PHRASES`, `ROUTE_SWITCHES`).
+- Send only the fields that changed, and the core merges them with the present value inside a lock (`/set/data/voice_settings`, `SAVED_PHRASES`, `ROUTE_SWITCHES`). When the core takes every field of an object, send the others as null, and the core keeps their saved values (the VR caption logs and the desktop captions).
 - Add the value the UI assumed (`expected`), and the core refuses with `settings_changed` when the present value differs (applying a model download).
 
-The existing requests that send the whole value (`/set/data/speech_server_settings` and others) are to be changed (option (a) of decision 6 in PR #2044, 2026-12-10). Issue #2057 lists them first.
+The existing requests that send the whole value (`/set/data/speech_server_settings` and others) are to be changed (option (a) of decision 6 in PR #2044, 2026-12-10). Issue #2057 lists them. PR #2078 changed those that needed only the UI: the button that prepares the microphone, the VR caption logs and the desktop captions (the first wave of option (a) of item 1 in decision set 260, 2026-12-10).
 
 ## Choosing the lock
 
@@ -145,7 +145,7 @@ The inventory was made by reading the code of commit `09c398052` on `main`. No r
 | RW-07 | Deleting a key (`delete_translation_key`, `delete_transcription_key`) | None | The key, the models, the status table | `credential_lock` | It changes its engine's entry of the status table alone (RW-22) |
 | RW-09 | Saving the LM Studio or Ollama URL (`set_server_url`) | The candidate server's answer | The session, the URL, the models | `credential_lock` (AR-02, AR-03, AR-05) | The flow itself keeps the rules. The other request writers of the same session take turns with it since #2021 (RW-19, RW-20). The first check keeps its result under `credential_lock` (RW-21), and the model list read takes the same lock key (RW-31) |
 | RW-10 | Choosing and swapping languages, tabs and engines, and the engine following them (`set_languages`, `set_engines`, `set_tab`, `swap_languages`, `update_translation_engine_and_list`, `fall_back_to_local`) | Languages, tabs, engines | The same | `language_lock` | `set_languages` builds from the value at the time it saves (`write_json_from`). Replacing languages to fit the recognition engine takes the same lock (RW-25) |
-| RW-11 | The VR windows' settings (`set_log_settings`, `set_vr_panel_opacity`, `set_vr_launcher_hand`, `reset_vr_launcher`, `on_overlay_position` on the overlay thread) | The saved window settings | The same | `vr_window_lock` | The UI's requests and the overlay thread take the same lock |
+| RW-11 | The VR windows' settings (`set_log_settings`, `set_vr_panel_opacity`, `set_vr_launcher_hand`, `reset_vr_launcher`, `on_overlay_position` on the overlay thread) | The saved window settings | The same | `vr_window_lock` | The UI's requests and the overlay thread take the same lock. The lock only orders the writes: a request that sent the position the UI read before would put back a log moved in VR. Since PR #2078, the settings window sends the fields it edited and null for the others (AR-07) |
 | RW-12 | Reading-aloud and output settings (`/set/data/voice_settings`, `apply_rvc_download`) | The present reading-aloud settings, the state of the conversion | The reading-aloud settings, the route | `settings_lock` of reading aloud | Lays only the fields sent over the present settings (AR-07) |
 | RW-13 | Realtime recognition settings | The present settings | The settings, invalidating the session | `settings_lock` and the state lock of realtime recognition | |
 | RW-14 | VRChat mute sync (`enable_mute_sync`, `disable_mute_sync`, `publish_osc_readiness`) | `VRC_MIC_MUTE_SYNC` | The same, the microphone's generation | The mute lock | |
@@ -184,7 +184,7 @@ The inventory found 15 rows. RV-01 and RV-02 (Issue #2020) were fixed by #2021 a
 
 | ID | Flow | Exception | Reason |
 |---|---|---|---|
-| RX-01 | The desktop caption settings and the flow display settings (`OVERLAY_DESKTOP_SETTINGS`, `OVERLAY_DESKTOP_PLACEMENT` and `IO_FLOW_OVERLAY_SETTINGS`, read and written with `store_object`) | AE-01 | Each is written only by its endpoint, and the comment in `routes.rs` says so. No other writer was found |
+| RX-01 | The desktop caption settings and the flow display settings (`OVERLAY_DESKTOP_SETTINGS`, `OVERLAY_DESKTOP_PLACEMENT` and `IO_FLOW_OVERLAY_SETTINGS`, read and written with `store_object`) | AE-01 | In the core, each is written only by its endpoint, and the comment in `routes.rs` says so. No other writer was found. The UI sends the desktop caption settings from two windows, by three senders (the settings page, the main window's Ctrl and + / -, and the first-run setup). Since PR #2078, each request gives the fields it changes and null for the others (AR-07) |
 | RX-02 | Moving the hand reach position in `make_overlay`, moving `managed` in `Voice::new` | AE-03 | They run while the endpoints are made, before the dispatcher takes requests |
 | RX-03 | The outputs of the realtime path (RR-09, RR-15) | AE-02 | The gap from comparing the generation to the effect is listed in [Risky orderings](realtime-path.md#risky-orderings). Accepted as this exception by option (a) of decision 5 in PR #2044 (2026-12-10) |
 | RX-04 | The order that saves a translation API key first and replaces the connection after it (RW-03, RW-04 and the OpenAI-compatible case of RW-05) | AE-05 | Decision 2 of PR #2019 chose to keep it (option (b), 2026-12-10). Aligning it with the rule needs a way back to the previous connection when the write to the secret store fails |
@@ -311,10 +311,10 @@ PR #2019へのCodeRabbitの所見は、`set_server_url`が新しい接続を入�
 
 画面が前に読んだ値をもとに全体を作って送る要求は、プロセスをまたいだ読み→判断→書き込みである。いくつかの場所から変わる値は、次のどちらかで送る。
 
-- 変えた項目だけを送り、中核がロックの中で今の値と合わせる（`/set/data/voice_settings`、`SAVED_PHRASES`、`ROUTE_SWITCHES`）。
+- 変えた項目だけを送り、中核がロックの中で今の値と合わせる（`/set/data/voice_settings`、`SAVED_PHRASES`、`ROUTE_SWITCHES`）。中核がオブジェクトの項目をすべて要るときは、ほかの項目をnullで送り、中核はそれらを保存した値のままにする（VRの字幕とデスクトップの字幕）。
 - 画面が前提にした値（`expected`）を添え、中核が今の値と違えば`settings_changed`で拒む（モデルの取得の適用）。
 
-既存の要求のうち、全体を送るもの（`/set/data/speech_server_settings`など）は変える（PR #2044の判断6の（a）、2026-12-10）。Issue #2057で、まずそれらを洗い出す。
+既存の要求のうち、全体を送るもの（`/set/data/speech_server_settings`など）は変える（PR #2044の判断6の（a）、2026-12-10）。Issue #2057がそれらを洗い出した。画面だけで直せるもの（マイクを準備するボタン、VRの字幕、デスクトップの字幕）は、PR #2078で変えた（判断セット260の★1の（a）の第1波、2026-12-10）。
 
 ## ロックの単位の決め方
 
@@ -374,7 +374,7 @@ PR #2019へのCodeRabbitの所見は、`set_server_url`が新しい接続を入�
 | RW-07 | キーの削除（`delete_translation_key`、`delete_transcription_key`） | なし | キー、モデル、状態の表 | `credential_lock` | 状態の表は、そのエンジンの項目だけを変える（RW-22） |
 | RW-09 | LM StudioとOllamaのURLの保存（`set_server_url`） | 候補のサーバーの答え | セッション、URL、モデル | `credential_lock`（AR-02、AR-03、AR-05） | 流れそのものは満たす。同じセッションのほかの要求の書き手は、#2021から同じロックキーで並ぶ（RW-19、RW-20）。初回の確かめは結果を`credential_lock`の中で反映し（RW-21）、モデルの一覧の読み取りは同じロックキーで動く（RW-31） |
 | RW-10 | 言語、タブ、エンジンの選択、入れ替え、エンジンの追従（`set_languages`、`set_engines`、`set_tab`、`swap_languages`、`update_translation_engine_and_list`、`fall_back_to_local`） | 言語、タブ、エンジン | 同じ | `language_lock` | `set_languages`は保存時の値から作る（`write_json_from`）。音声認識エンジンに合わせた言語の置き換えも同じロックを取る（RW-25） |
-| RW-11 | VRの窓の設定（`set_log_settings`、`set_vr_panel_opacity`、`set_vr_launcher_hand`、`reset_vr_launcher`、オーバーレイのスレッドの`on_overlay_position`） | 保存された窓の設定 | 同じ | `vr_window_lock` | 画面の要求とオーバーレイのスレッドが同じロックを取る |
+| RW-11 | VRの窓の設定（`set_log_settings`、`set_vr_panel_opacity`、`set_vr_launcher_hand`、`reset_vr_launcher`、オーバーレイのスレッドの`on_overlay_position`） | 保存された窓の設定 | 同じ | `vr_window_lock` | 画面の要求とオーバーレイのスレッドが同じロックを取る。ロックは書く順番をそろえるだけなので、画面が前に読んだ位置を送れば、VRで動かした字幕を戻してしまう。PR #2078から、設定画面は変えた項目を送り、ほかの項目をnullにする（AR-07） |
 | RW-12 | 読み上げと出力の設定（`/set/data/voice_settings`、`apply_rvc_download`） | 今の読み上げの設定、変換の状態 | 読み上げの設定、経路 | 読み上げの`settings_lock` | 送った項目だけを今の設定に重ねる（AR-07） |
 | RW-13 | リアルタイムの音声認識の設定 | 今の設定 | 設定、セッションの無効化 | リアルタイムの`settings_lock`と状態のロック | |
 | RW-14 | VRChatのミュートの同期（`enable_mute_sync`、`disable_mute_sync`、`publish_osc_readiness`） | `VRC_MIC_MUTE_SYNC` | 同じ、マイクの世代 | ミュートのロック | |
@@ -413,7 +413,7 @@ PR #2019へのCodeRabbitの所見は、`set_server_url`が新しい接続を入�
 
 | ID | 流れ | 例外 | 理由 |
 |---|---|---|---|
-| RX-01 | デスクトップの字幕の設定と流れの表示の設定（`OVERLAY_DESKTOP_SETTINGS`、`OVERLAY_DESKTOP_PLACEMENT`、`IO_FLOW_OVERLAY_SETTINGS`を`store_object`で読んで書く） | AE-01 | 書き手はそれぞれのエンドポイントだけで、`routes.rs`のコメントがそう書く。ほかの書き手がないことを確かめた |
+| RX-01 | デスクトップの字幕の設定と流れの表示の設定（`OVERLAY_DESKTOP_SETTINGS`、`OVERLAY_DESKTOP_PLACEMENT`、`IO_FLOW_OVERLAY_SETTINGS`を`store_object`で読んで書く） | AE-01 | 中核での書き手はそれぞれのエンドポイントだけで、`routes.rs`のコメントがそう書く。ほかの書き手がないことを確かめた。デスクトップの字幕の設定は、画面の2つの窓の3つの送り手が送る（設定画面、メインの画面のCtrlと+ / -、初回の準備）。PR #2078から、どの要求も変えた項目と、ほかの項目のnullを送る（AR-07） |
 | RX-02 | `make_overlay`の手の届く位置への移し替え、`Voice::new`の`managed`の移し替え | AE-03 | エンドポイントを作るときに動き、ディスパッチャーはまだ要求を受けない |
 | RX-03 | リアルタイム経路の出力（RR-09、RR-15） | AE-02 | 世代の比べから効果までの幅を[危うい順序](realtime-path.md#危うい順序)に載せている。PR #2044の判断5の（a）で、この例外として認められた（2026-12-10） |
 | RX-04 | 翻訳のAPIキーを先に保存し、そのあとで接続を入れ替える順番（RW-03、RW-04、RW-05のOpenAI互換） | AE-05 | PR #2019の判断2で、そのままにすると決まった（（b）、2026-12-10）。決まりの順番にそろえるには、秘密の保管場所への書き込みが失敗したときに前の接続へ戻す処理が要る |

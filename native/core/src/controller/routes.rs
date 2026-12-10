@@ -464,7 +464,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // Captions over the desktop (drawn by the UI in its own window)
     b.switch("overlay_desktop", keys::OVERLAY_DESKTOP, true);
     b.get("/get/data/overlay_desktop_settings", OPEN, keys::OVERLAY_DESKTOP_SETTINGS);
-    // Each of these objects has one writer, its endpoint, whose requests run one at a time.
+    // Each of these objects has one writer in the core, its endpoint, whose requests run one at a
+    // time. The UI sends the desktop captions' settings from two windows; each request gives the
+    // fields it changes and null for the others, which keep their saved values (AR-07, RX-01).
     b.command("/set/data/overlay_desktop_settings", OPEN, |core, settings: Option<DesktopCaptions>| {
         store_object(core, keys::OVERLAY_DESKTOP_SETTINGS, settings)
     });
