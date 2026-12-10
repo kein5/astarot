@@ -86,6 +86,10 @@ pub fn vr_in_sight(environment: Environment, small_log: bool, large_log: bool, s
     environment != Environment::Desktop || small_log || large_log || steamvr_on || vr_panel
 }
 
+/// The row of the single-line captions' switch: the avatar's toggle waits while a press of it is
+/// on its way.
+pub const SMALL_LOG_ROW: &str = "vr.overlay_small_log";
+
 /// The page over a [`CoreLink`].
 pub struct CaptionsPage {
     writes: Writes,
@@ -332,7 +336,7 @@ impl CaptionsPage {
         page.section(ui, sections::VR_CAPTIONS, |ui, page| {
             setting_group(ui, theme, &tr!(text::SECTION_LABEL_OVERLAY).to_string(), |ui| {
                 for (id, label, key, name) in [
-                    ("vr.overlay_small_log", text::OVERLAY_ENABLE_SINGLE, keys::OVERLAY_SMALL_LOG, "overlay_small_log"),
+                    (SMALL_LOG_ROW, text::OVERLAY_ENABLE_SINGLE, keys::OVERLAY_SMALL_LOG, "overlay_small_log"),
                     ("vr.overlay_large_log", text::OVERLAY_ENABLE_MULTI, keys::OVERLAY_LARGE_LOG, "overlay_large_log"),
                 ] {
                     switch_row(ui, theme, page, writes, link, SwitchRow { id, label, description: None, on: config.read(key), name, blocked: None });

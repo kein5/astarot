@@ -2331,8 +2331,13 @@ impl SettingsApp {
         let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
         self.switches.poll(link, now, &inputs);
         let _ = self.captions_press.poll(link);
+        // The captions page's own switch writes the same setting: a press of it on its way is
+        // answered first, and the avatar's value is compared with the setting it leaves.
+        let captions_writes = self.captions.writes_mut();
+        captions_writes.poll(link);
+        let captions_pressed = captions_writes.is_pending(crate::captions_page::SMALL_LOG_ROW);
         let captions_on: bool = self.config.read(keys::OVERLAY_SMALL_LOG);
-        let captions_changing = self.captions_press.is_pending();
+        let captions_changing = self.captions_press.is_pending() || captions_pressed;
         let switches = &self.switches;
         let presses = self.avatar_controls.presses(|target| match target {
             Target::Translation | Target::Tts => {
