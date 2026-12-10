@@ -1,24 +1,24 @@
 {
-  "updated_at": "2026-12-10T23:06:18Z",
-  "commit": "b26dc1032843eadde24882442b7d193d45d6f7a2",
-  "workflow_run_id": 48666993623,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/48666993623",
+  "updated_at": "2026-12-10T23:10:29Z",
+  "commit": "5ace43ac2847cd6d7eb75899f4f64a345e3734d2",
+  "workflow_run_id": 48667173577,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/48667173577",
   "ui": {
     "lines": {
-      "covered": 19764,
-      "total": 20080,
+      "covered": 19990,
+      "total": 20310,
       "pct": 98.42
     },
     "unit": {
       "passed": true,
-      "files": 221,
-      "tests": 2364,
+      "files": 222,
+      "tests": 2376,
       "failed": 0
     },
     "integration": {
       "passed": true,
-      "files": 249,
-      "tests": 2141,
+      "files": 252,
+      "tests": 2159,
       "failed": 0
     },
     "other": {
@@ -29,24 +29,24 @@
     }
   },
   "rust_coverage": {
-    "covered": 102924,
-    "count": 120154,
-    "pct": 85.66,
+    "covered": 103226,
+    "count": 120521,
+    "pct": 85.65,
     "measured_crates": 30
   },
   "status": {
     "unit_passed": true,
     "integration_passed": true,
     "jobs": {
-      "integration (ubuntu-latest)": "success",
-      "core-integration (ubuntu-latest)": "success",
-      "core-integration (windows-latest)": "success",
-      "headless (windows-latest)": "success",
-      "integration (windows-latest)": "success",
-      "headless (ubuntu-latest)": "success",
+      "rust-coverage": "success",
       "crates (ubuntu-latest)": "success",
+      "integration (windows-latest)": "success",
+      "core-integration (ubuntu-latest)": "success",
       "crates (windows-latest)": "success",
-      "rust-coverage": "success"
+      "headless (windows-latest)": "success",
+      "integration (ubuntu-latest)": "success",
+      "headless (ubuntu-latest)": "success",
+      "core-integration (windows-latest)": "success"
     },
     "src_tauri_passed": true,
     "reasons": []
