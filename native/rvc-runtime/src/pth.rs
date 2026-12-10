@@ -47,7 +47,8 @@ pub enum Value {
     Tensor(Tensor),
     /// A tensor storage that has not been turned into a tensor yet.
     Storage(Storage),
-    /// A class or function named by the stream; only ever passed to [`Machine::reduce`].
+    /// A class or function the stream names: what [`Machine::reduce`] calls, or the class of a
+    /// storage in a persistent id. A stream that ends on one returns it as it is.
     Global(String, String),
 }
 
