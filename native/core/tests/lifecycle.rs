@@ -184,6 +184,24 @@ fn a_start_up_the_ui_stopped_starts_nothing_once_it_goes_on() {
     assert_eq!(ui.wait_exit(common::TIMEOUT), Some(0));
 }
 
+#[test]
+fn a_start_up_the_ui_shut_down_runs_none_of_the_requests_that_waited_for_it() {
+    // `/run/shutdown` during the start-up stopped the core but did not end the run, and the
+    // endpoints opened once the start-up returned: a request held for the start-up then ran on
+    // the stopped core, so turning a server on could open a listener nothing stopped (#2056).
+    let (services, start_up_entered, go_on) = held_start_up();
+    let ui = Ui::with(Setup { services, ..Setup::default() });
+    start_up_entered.recv_timeout(common::TIMEOUT).expect("the start-up reached its first step");
+    let save = "/set/data/lmstudio_url";
+    let held = ui.send(save, Some(json!("http://127.0.0.1:1234/v1")));
+    assert_eq!(ui.ok("/run/shutdown", None), true);
+    go_on.send(()).unwrap();
+    assert_started_nothing_after_the_stop(&ui);
+    let answers = ui.on(held, save);
+    assert!(answers.iter().all(|a| a["status"] != 200), "the save ran on the stopped core: {answers:?}");
+    ui.stop();
+}
+
 /// Services whose start-up is held in its first step (the local translation model's check) until
 /// the test lets it go on: the services, the sign that it reached the step, and the gate.
 fn held_start_up() -> (astarot_core::controller::Services, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {

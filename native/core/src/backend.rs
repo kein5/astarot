@@ -219,8 +219,11 @@ impl Backend {
         }
         {
             let mut startup = self.startup();
-            if self.inner.ending.load(Ordering::SeqCst) {
-                // Stopped meanwhile, or past its deadline: the endpoints stay closed.
+            if self.inner.ending.load(Ordering::SeqCst) || core.shutdown_requested() {
+                // Stopped meanwhile, or past its deadline: the endpoints stay closed. A
+                // `/run/shutdown` during the start-up stops the core but does not end the run, so
+                // the core is asked too: a request held for the start-up, such as a server's
+                // switch, would otherwise run on the stopped core and open what it stopped.
                 *startup = Startup::Closed;
                 self.inner.startup_changed.notify_all();
                 return;
