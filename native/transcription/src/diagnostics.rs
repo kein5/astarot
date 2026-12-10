@@ -5,7 +5,7 @@
 //! and opens the next. Nothing is written for an idle minute, and nothing catches up.
 //!
 //! A line of detail (made by the caller, with numbers only) is written at once when one of its
-//! stages is slow ([`SLOW_MS`]) or the caller says so; otherwise it only counts. Counts and the
+//! stages is slow ([`slow_ms`]) or the caller says so; otherwise it only counts. Counts and the
 //! largest value cover the whole window; the 50th and 95th percentiles (nearest rank) the last 256
 //! values of a stage.
 //!

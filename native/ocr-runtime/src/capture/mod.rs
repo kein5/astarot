@@ -1,7 +1,7 @@
 //! Reading VRChat's picture ([`ocr_capture.py`] and the backends).
 //!
-//! The desktop window is read through PrintWindow on Windows ([`hwnd`]) and through
-//! X11/XWayland on Linux ([`x11`]). While SteamVR runs, the headset view is read from
+//! The desktop window is read through PrintWindow on Windows (the module `hwnd`) and
+//! through X11/XWayland on Linux (the module `x11`). While SteamVR runs, the headset view is read from
 //! the OpenVR compositor's mirror ([`openvr`]); when that gives nothing (VRChat is not
 //! the scene, or the read failed) the desktop window is read until the next check. On
 //! Linux, a window the user shares through the desktop's ScreenCast portal ([`portal`])

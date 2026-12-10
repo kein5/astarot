@@ -232,8 +232,8 @@ fn read_response(stream: impl Read) -> Result<Response, HttpError> {
     read_response_up_to(stream, None)
 }
 
-/// [`read_response`] with the request's own limit on the body: one byte over it is read, and
-/// then [`HttpError::TooLarge`], so that no more than the limit and a byte cross the network.
+/// `read_response` (kept for the tests) with the request's own limit on the body: one byte over
+/// it is read, and then [`HttpError::TooLarge`], so that no more than the limit and a byte cross the network.
 fn read_response_up_to(stream: impl Read, limit: Option<usize>) -> Result<Response, HttpError> {
     let mut answer = read_answer(stream, "GET").map_err(|error| match error.kind() {
         io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => HttpError::Protocol,

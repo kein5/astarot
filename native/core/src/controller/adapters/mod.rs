@@ -4,7 +4,7 @@
 //! The endpoints keep the rules of [`src-python/controller.py`] and the parts of [`model.py`] they
 //! call: the same checks, error codes and `data` to roll back to, the same order of stopping
 //! and restarting the servers, and the same notices at start-up. The clipboard switch is a
-//! plain setting ([`super::routes`]); the copy and paste run with the message pipeline.
+//! plain setting ([`mod@super::routes`]); the copy and paste run with the message pipeline.
 //!
 //! - [`osc`]: the destination, typing, the switch to VRChat, VRChat's presence, mic mute sync
 //!   and the `/run/enable_osc_query` notifications.

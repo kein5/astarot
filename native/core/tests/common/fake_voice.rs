@@ -51,7 +51,7 @@ struct Inner {
     capture_fails: Mutex<Option<String>>,
 }
 
-/// The fake; clone it to keep a handle after giving it to [`super::Setup`].
+/// The fake; clone it to keep a handle after giving it to the tests' `Setup`.
 #[derive(Clone, Default)]
 pub struct FakeVoice(Arc<Inner>);
 

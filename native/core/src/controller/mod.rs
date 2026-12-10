@@ -2,7 +2,7 @@
 //!
 //! [`Core`] holds what the endpoints share: the settings, the way to notify the UI, the log and
 //! the services that reach outside the process. Each submodule adds the endpoints of one area;
-//! [`routes`] adds them in the order of Python's `mapping`.
+//! [`routes()`] adds them in the order of Python's `mapping`.
 //!
 //! [`src-python/controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 
