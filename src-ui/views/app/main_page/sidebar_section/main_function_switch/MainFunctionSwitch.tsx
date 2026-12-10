@@ -40,7 +40,7 @@ import { Button, Switch, Tooltip, wordsInSight } from "astarot-segal";
 import { BlockedSwitchDialog } from "./BlockedSwitchDialog";
 import type { SwitchBlock } from "../../../../../logics/main/switchBlocks";
 import { useResourceForecast } from "../../../../../logics/resources/useResourceForecast.ts";
-import { forecastView, type ForecastView } from "../../../../../logics/resources/resourceForecast.ts";
+import { forecastAgrees, forecastView, type ForecastView } from "../../../../../logics/resources/resourceForecast.ts";
 import { forecastTooltip } from "../../../resource_usage/ForecastBars";
 
 type SvgComponent = ComponentType<SVGProps<SVGSVGElement>>;
@@ -115,7 +115,7 @@ export const MainFunctionSwitch = () => {
     const { blocks, prepare } = useSwitchBlocks();
     // What turning each switch on would add (#1925), read every 2 s while the main window is in sight
     // (ResourceUsageController).
-    const { currentResourceForecast } = useResourceForecast();
+    const { currentResourceForecast, readResourceForecastNow } = useResourceForecast();
     // The voice switches are the voice controls', which a press may cancel. Text to speech says how
     // far the start of its server has come (#1393).
     const voiceRows: Readonly<Record<VoiceFeatureId, Pick<SwitchItem, "currentState" | "toggleFunction" | "cancellable" | "disabled" | "statusText" | "statusWords">>> = {
@@ -153,15 +153,31 @@ export const MainFunctionSwitch = () => {
     // A greyed switch that is pressed opens why and the step that fixes it (#1314, M-1).
     // The dialog says why the switch did not turn on when it was pressed: the hold and the forecast
     // of that moment, kept together while it is open (a switch turned off meanwhile changes the
-    // next forecast, not this one).
-    const [blockedPress, setBlockedPress] = useState<{ name: string; block: SwitchBlock; forecast: ForecastView | null } | null>(null);
+    // next forecast, not this one). `forecast` is undefined while the dialog waits for a forecast of
+    // the hold's moment (forecastOf): the one it had was a moment behind the hold.
+    const [blockedPress, setBlockedPress] = useState<{ id: SwitchBlockId; name: string; block: SwitchBlock; forecast: ForecastView | null | undefined } | null>(null);
     // The forecast of a switch that is off and waits for nothing, which can be turned on or is held
     // off only by safe mode (#1971): for another hold, what is missing comes first. A switch that says
     // something of itself under its name (its server starting, its captions stopped on an error) is
-    // described by that alone, as before (#1366): what it says comes first.
-    const forecastOf = (id: SwitchBlockId, block: SwitchBlock | undefined, state: SwitchState | undefined, said: string | null = null): ForecastView | null =>
-        state?.data !== true && state?.state !== "pending" && !said && (!block || block.reason === "resource_budget")
-            ? forecastView(currentResourceForecast.data, id, t) : null;
+    // described by that alone, as before (#1366): what it says comes first. Under safe mode's hold,
+    // only a forecast of the hold's moment is shown (forecastAgrees): the hold is sent when it
+    // changes and the forecast read every 2 s, and the two never say different things side by side.
+    const forecastOf = (id: SwitchBlockId, block: SwitchBlock | undefined, state: SwitchState | undefined, said: string | null = null): ForecastView | null => {
+        if (state?.data === true || state?.state === "pending" || said || (block && block.reason !== "resource_budget")) return null;
+        if (block?.budget && !forecastAgrees(currentResourceForecast.data, id, block.budget)) return null;
+        return forecastView(currentResourceForecast.data, id, t);
+    };
+    // A switch held off by safe mode whose forecast was a moment behind the hold reads it again at
+    // once; its dialog takes the first forecast of the hold's moment and keeps it.
+    const pressBlocked = (id: SwitchBlockId, name: string, block: SwitchBlock) => {
+        const forecast = block.reason === "resource_budget" ? forecastOf(id, block, undefined) : null;
+        const waits = block.reason === "resource_budget" && !forecast;
+        if (waits) readResourceForecastNow();
+        setBlockedPress({ id, name, block, forecast: waits ? undefined : forecast });
+    };
+    const awaited = blockedPress?.forecast === undefined ? blockedPress : null;
+    const caught = awaited ? forecastOf(awaited.id, awaited.block, undefined) : null;
+    useEffect(() => { if (awaited && caught) setBlockedPress({ ...awaited, forecast: caught }); });
     const inSight = (item: SwitchItem) => isSwitchShown(picked, item.switch_id,
         item.currentState?.data === true || item.currentState?.state === "pending" || leads.includes(item.switch_id));
     const hiddenCount = switch_items.filter(item => !inSight(item)).length;
@@ -202,8 +218,7 @@ export const MainFunctionSwitch = () => {
                     SvgComponent={item.SvgComponent}
                     settingsLabel={settingsLabel(destination, t)}
                     openSettings={() => prepare(destination)}
-                    onBlockedPress={block ? () => setBlockedPress({ name: item.label, block,
-                        forecast: block.reason === "resource_budget" ? forecastOf(item.switch_id, block, undefined) : null }) : undefined}
+                    onBlockedPress={block ? () => pressBlocked(item.switch_id, item.label, block) : undefined}
                     lead={leads.includes(item.switch_id) && item.currentState.data !== true}
                     forecast={forecast}
                 />;
@@ -213,7 +228,7 @@ export const MainFunctionSwitch = () => {
             ...(blockedPress ? [<BlockedSwitchDialog key="blocked_switch_dialog" name={blockedPress.name}
                 reason={switchBlockText(blockedPress.block, t)}
                 fixLabel={blockedPress.block.action ? settingsLabel(blockedPress.block.action, t) : null}
-                forecast={blockedPress.forecast}
+                forecast={blockedPress.forecast ?? null}
                 onFix={() => prepare(blockedPress.block.action)} onClose={() => setBlockedPress(null)} />] : [])]}
         </div>
     );

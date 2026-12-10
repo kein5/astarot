@@ -1,5 +1,6 @@
 import { getDefaultStore } from "jotai";
-import { Atom_ResourceForecast, useStore_ResourceForecast } from "@store";
+import { Atom_ResourceForecast, sessionRegistry, useStore_ResourceForecast } from "@store";
+import { sendCommand } from "../common/ipcClient.ts";
 import { readResourceForecast } from "./resourceForecast.ts";
 import { registerReceivers } from "../state/domainReceivers.ts";
 
@@ -19,7 +20,13 @@ const resourceForecast = {
 };
 registerReceivers(getDefaultStore(), "resourceForecast", { "/get/data/resource_forecast": resourceForecast.updateResourceForecast });
 
+// One read now, beside the poll's: its answer comes back as the poll's do. Safe mode's dialog asks
+// for it when the forecast it has is a moment older than the hold it says why for.
+const readResourceForecastNow = () => {
+    if (!sessionRegistry.backend_stopped) void sendCommand("/get/data/resource_forecast");
+};
+
 export const useResourceForecast = () => {
     const { currentResourceForecast } = useStore_ResourceForecast();
-    return { currentResourceForecast, updateResourceForecast: resourceForecast.updateResourceForecast };
+    return { currentResourceForecast, updateResourceForecast: resourceForecast.updateResourceForecast, readResourceForecastNow };
 };

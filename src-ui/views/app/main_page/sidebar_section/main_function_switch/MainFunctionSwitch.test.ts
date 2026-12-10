@@ -42,8 +42,9 @@ interface Setup {
 // The switches, every one in sight and off; the icon buttons' destinations are kept.
 const load = async ({ t = english, compact = false, ready = true, blocks = {}, forecast = null, statuses = {}, realtime = {} }: Setup = {}) => {
     const runtime = hooks(), prepared: unknown[] = [];
-    // The latest forecast the poll has read; a test sets a newer one.
-    const read = { forecast };
+    // The latest forecast the poll has read; a test sets a newer one. `asked` counts the reads the
+    // switches ask for beside the poll's.
+    const read = { forecast, asked: 0 };
     const module = await loadModule<SwitchModule>(new URL("./MainFunctionSwitch.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) },
         "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { data: ready } }) },
@@ -65,7 +66,8 @@ const load = async ({ t = english, compact = false, ready = true, blocks = {}, f
         "../../../../../logics/configs/usagePresets.ts": usagePresets,
         "../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
         "./BlockedSwitchDialog": { BlockedSwitchDialog: "blocked-switch-dialog" },
-        "../../../../../logics/resources/useResourceForecast.ts": { useResourceForecast: () => ({ currentResourceForecast: { data: read.forecast } }) },
+        "../../../../../logics/resources/useResourceForecast.ts": { useResourceForecast: () => ({ currentResourceForecast: { data: read.forecast },
+            readResourceForecastNow: () => { read.asked += 1; } }) },
         "../../../../../logics/resources/resourceForecast.ts": resourceForecast,
         // The tooltip as what it shows: the switch's other words and the forecast's.
         "../../../resource_usage/ForecastBars": { forecastTooltip: (words: unknown, view: ForecastView) => ({ words, forecast: view.said }) },
@@ -131,12 +133,20 @@ test("a feature's short name sits whole after its name, marked when it is in ful
 const GIB = 1024 ** 3, MIB = 1024 ** 2;
 const feature = (over: Partial<FeatureForecast> = {}): FeatureForecast =>
     ({ on: false, adds: { vram: 0, ram: 56 * MIB }, measured: true, cpu: "medium", with_chat_reading: false, ...over });
+const features = (ocr: Partial<FeatureForecast> = {}) =>
+    ({ translation: feature({ on: true }), transcription_send: feature(), transcription_receive: feature(), ocr: feature(ocr), tts: feature(), rvc: feature() });
 const forecast: ResourceForecast = {
     state: "ready", vram: { size: 8 * GIB, line: 4 * GIB }, ram: { size: 16 * GIB, line: 12 * GIB },
     in_use: { vram: GIB, ram: 2 * GIB, measured: true },
-    features: { translation: feature({ on: true }), transcription_send: feature(), transcription_receive: feature(), ocr: feature(), tts: feature(), rvc: feature() },
+    features: features(),
 };
-const saidOf = (id: "ocr" | "translation") => resourceForecast.forecastView(forecast, id, english)?.said;
+const saidOf = (id: "ocr" | "translation", from = forecast) => resourceForecast.forecastView(from, id, english)?.said;
+// Chat reading would add 4 GiB of VRAM to the 1 GiB the switches on use, past the 4 GiB limit:
+// safe mode holds it off, and the hold's total and limit are this forecast's.
+const held: ResourceForecast = { ...forecast, features: features({ adds: { vram: 4 * GIB, ram: 56 * MIB } }) };
+const hold = { reason: "resource_budget", action: "advanced_settings", budget: { resource: "vram", predicted_bytes: 5 * GIB, limit_bytes: 4 * GIB } } as const;
+const dialogOf = (s: Awaited<ReturnType<typeof load>>) =>
+    findIn({ props: { children: s.runtime.render(s.MainFunctionSwitch).props.children } }, node => node.type === "blocked-switch-dialog", "dialog");
 
 test("a switch that is off shows what turning it on would add under its tooltip's words, and is described by it", async () => {
     for (const [compact, words] of [[false, undefined], [true, "Chat reading (OCR)"]] as const) {
@@ -158,27 +168,48 @@ test("a switch that is off shows what turning it on would add under its tooltip'
 });
 
 test("a switch held off by safe mode shows the forecast under why; one held off for something missing does not", async () => {
-    const budget = { reason: "resource_budget", action: "advanced_settings", budget: { resource: "vram", predicted_bytes: 5 * GIB, limit_bytes: 4 * GIB } } as const;
-    const s = await load({ forecast, blocks: { ocr: budget, tts: { reason: "tts_model", action: "tts_models" } } });
+    const s = await load({ forecast: held, blocks: { ocr: hold, tts: { reason: "tts_model", action: "tts_models" } } });
     const switchOf = (id: string) => draw(findIn(draw(s.row(id)), node => node.type === s.SwitchContainer, "switch"));
     const ocr = switchOf("ocr");
-    assert.deepEqual(ocr.props.title, { words: s.row("ocr").props.blockedReason, forecast: saidOf("ocr") });
+    assert.deepEqual(ocr.props.title, { words: s.row("ocr").props.blockedReason, forecast: saidOf("ocr", held) });
     assert.equal(findIn(ocr, node => node.type === kitStandIns.Switch, "switch").props["aria-describedby"], "main_switch_ocr_reason main_switch_ocr_forecast");
     const tts = switchOf("tts");
     assert.equal(tts.props.title, english("main_page.switch_blocked.tts_model"));
-    // Pressed, the switch safe mode holds off opens its dialog with the same forecast.
+    // Pressed, the switch safe mode holds off opens its dialog with the same forecast, read no more.
     s.row("ocr").props.onBlockedPress();
-    const dialog = () => findIn({ props: { children: s.runtime.render(s.MainFunctionSwitch).props.children } }, node => node.type === "blocked-switch-dialog", "dialog");
-    assert.equal(dialog().props.forecast?.said, saidOf("ocr"));
+    assert.equal(dialogOf(s).props.forecast?.said, saidOf("ocr", held));
+    assert.equal(s.read.asked, 0);
     // A newer forecast while it is open (a switch turned off by its hotkey): the dialog keeps the
     // forecast of the press, which its reason's figures come from.
-    s.read.forecast = { ...forecast, in_use: { vram: 0, ram: GIB, measured: true } };
-    assert.notEqual(resourceForecast.forecastView(s.read.forecast, "ocr", english)?.said, saidOf("ocr"));
-    assert.equal(dialog().props.forecast?.said, saidOf("ocr"));
-    assert.equal(dialog().props.reason, s.row("ocr").props.blockedReason);
+    s.read.forecast = { ...held, in_use: { vram: 0, ram: GIB, measured: true } };
+    assert.notEqual(resourceForecast.forecastView(s.read.forecast, "ocr", english)?.said, saidOf("ocr", held));
+    assert.equal(dialogOf(s).props.forecast?.said, saidOf("ocr", held));
+    assert.equal(dialogOf(s).props.reason, s.row("ocr").props.blockedReason);
     s.row("tts").props.onBlockedPress();
-    const other = findIn({ props: { children: s.runtime.render(s.MainFunctionSwitch).props.children } }, node => node.type === "blocked-switch-dialog", "dialog");
-    assert.equal(other.props.forecast, null);
+    assert.equal(dialogOf(s).props.forecast, null);
+    assert.equal(s.read.asked, 0, "a hold for something missing has no forecast to wait for");
+});
+
+test("a forecast a moment behind safe mode's hold is not shown beside it; the dialog reads it again and keeps the first of the hold's moment", async () => {
+    // Voice changer has just turned on: the hold counts its 2 GiB, the forecast read before it does not.
+    const s = await load({ forecast: held, blocks: { ocr: { ...hold, budget: { ...hold.budget, predicted_bytes: 7 * GIB } } } });
+    const ocr = draw(findIn(draw(s.row("ocr")), node => node.type === s.SwitchContainer, "switch"));
+    // Why alone, in the tooltip and as the switch's description.
+    assert.equal(ocr.props.title, s.row("ocr").props.blockedReason);
+    assert.equal(findIn(ocr, node => node.type === kitStandIns.Switch, "switch").props["aria-describedby"], "main_switch_ocr_reason");
+    // Pressed: no forecast yet, and one read now.
+    s.row("ocr").props.onBlockedPress();
+    assert.equal(dialogOf(s).props.forecast, null);
+    assert.equal(s.read.asked, 1);
+    // A forecast of the hold's moment comes: drawn once, the dialog takes it; drawn again, it shows it.
+    const now: ResourceForecast = { ...held, in_use: { vram: 3 * GIB, ram: 2 * GIB, measured: true } };
+    s.read.forecast = now;
+    dialogOf(s);
+    assert.equal(dialogOf(s).props.forecast?.said, saidOf("ocr", now));
+    // Kept while the dialog is open, whatever is read after.
+    s.read.forecast = held;
+    assert.equal(dialogOf(s).props.forecast?.said, saidOf("ocr", now));
+    assert.equal(s.read.asked, 1);
 });
 
 test("a switch that says something of itself under its name is described by that alone, without a forecast", async () => {

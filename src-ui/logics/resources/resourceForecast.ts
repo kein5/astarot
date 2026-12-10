@@ -57,6 +57,18 @@ export const resourceForecastShape: Check = object({
 
 const forecastCodec = codec<ResourceForecast>(resourceForecastShape);
 
+// Whether the forecast is of the same moment as safe mode's hold of `id` (#1971): the hold's total
+// and limit are this forecast's for that memory. Both are the core's sums of the same predictions
+// (resource_budget.rs), but the hold is sent when it changes and the forecast is read every 2 s, so
+// for a moment after a switch turns on or off the two can say different things.
+export const forecastAgrees = (forecast: ResourceForecast | null | undefined, id: FeatureSwitchId,
+    hold: { resource: MemoryKind; predicted_bytes: number; limit_bytes: number }): boolean => {
+    if (forecast?.state !== "ready" || !forecast.in_use || !forecast.features) return false;
+    const memory = forecast[hold.resource], own = forecast.features[id];
+    return !!memory && !!own && memory.line === hold.limit_bytes
+        && forecast.in_use[hold.resource] + own.adds[hold.resource] === hold.predicted_bytes;
+};
+
 // The answer as the bars may trust it, or null when it is not one.
 export const readResourceForecast = (answer: unknown): ResourceForecast | null => {
     const decoded = forecastCodec.decode(answer);

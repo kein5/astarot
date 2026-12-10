@@ -3,7 +3,7 @@ import { test } from "vitest";
 import { FEATURE_SWITCH_IDS } from "../catalog/index.ts";
 import { localeAt, readLocale, textAt } from "../test/locales.ts";
 import {
-    CPU_LOADS, forecastSegments, forecastView, readResourceForecast, type FeatureForecast, type ResourceForecast,
+    CPU_LOADS, forecastAgrees, forecastSegments, forecastView, readResourceForecast, type FeatureForecast, type ResourceForecast,
 } from "./resourceForecast.ts";
 
 // #1925: what turning each main switch on is predicted to add, as /get/data/resource_forecast
@@ -51,6 +51,21 @@ test("an answer of the core's shape is taken as it is, and one of another shape 
     ]) {
         assert.equal(readResourceForecast(wrong), null, JSON.stringify(wrong));
     }
+});
+
+test("a forecast is of safe mode's hold's moment when the hold's total and limit are its own", () => {
+    // Text to speech adds 3055 MiB of VRAM to the 2 GiB the switches on use; the limit is 4 GiB.
+    const hold = { resource: "vram", predicted_bytes: 2 * GIB + 3055 * MIB, limit_bytes: 4 * GIB } as const;
+    assert.equal(forecastAgrees(ready(), "tts", hold), true);
+    // A moment apart: the voice changer turned on since, or the room left for VRChat changed.
+    assert.equal(forecastAgrees(ready(), "tts", { ...hold, predicted_bytes: hold.predicted_bytes + 1341 * MIB }), false);
+    assert.equal(forecastAgrees(ready(), "tts", { ...hold, limit_bytes: 6 * GIB }), false);
+    // The main memory's figures are the main memory's.
+    assert.equal(forecastAgrees(ready(), "tts", { resource: "ram", predicted_bytes: 2 * GIB + 190 * MIB, limit_bytes: 12 * GIB }), true);
+    // Nothing to be of the hold's moment.
+    assert.equal(forecastAgrees(null, "tts", hold), false);
+    assert.equal(forecastAgrees({ state: "measuring", vram: null, ram: null, in_use: null, features: null }, "tts", hold), false);
+    assert.equal(forecastAgrees({ ...ready(), vram: null }, "tts", hold), false);
 });
 
 test("a bar's pieces split what this switch adds at the limit and at the whole memory", () => {
