@@ -9,7 +9,7 @@
 mod common;
 
 use common::net::{closed, eventually, free_port, obs_get, port_free, read_text, websocket, websocket_status};
-use common::{Setup, Ui, error_code};
+use common::{Setup, TIMEOUT, Ui, error_code};
 use serde_json::{Value, json};
 use std::net::TcpListener;
 use std::time::Duration;
@@ -19,9 +19,15 @@ const LOCAL: &str = "127.0.0.1";
 const OTHER: &str = "127.0.0.2";
 const TOKEN: &str = "test-token";
 
+/// A run started from `saved`, once the endpoints that wait for start-up are open. The core sends
+/// `/run/initialization_complete` before it opens them, and a `/run/shutdown` that comes in
+/// between keeps them closed: a switch sent after that stop waits about 30 s for them and
+/// outlasts the test's own wait (#1073). Waiting here puts a test's stop after the opening, which
+/// the tests of a stop below assume.
 fn start(saved: Value) -> Ui {
     let ui = Ui::with(Setup { saved: Some(saved), ..Setup::default() });
     ui.ready();
+    assert!(ui.backend.wait_ready(TIMEOUT), "the endpoints that wait for start-up did not open");
     ui
 }
 
