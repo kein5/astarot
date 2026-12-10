@@ -33,6 +33,8 @@ pub struct VisibilityToggle {
     requested: bool,
     /// The window is minimized by this key: the next press brings it back.
     minimized_by_key: bool,
+    /// The window this key minimized has been seen minimized since.
+    seen_minimized: bool,
 }
 
 impl VisibilityToggle {
@@ -42,6 +44,7 @@ impl VisibilityToggle {
             // Nothing to minimize, and a request kept for the next frame would minimize the
             // window when the user brings it back.
             self.requested = false;
+            self.seen_minimized = false;
             return match std::mem::take(&mut self.minimized_by_key) {
                 true => VisibilityPress::Restore,
                 // Minimized by hand: the key leaves it to the user.
@@ -49,7 +52,7 @@ impl VisibilityToggle {
             };
         }
         // Shown: one this key minimized was brought back by the user.
-        self.minimized_by_key = false;
+        (self.minimized_by_key, self.seen_minimized) = (false, false);
         if std::mem::take(&mut self.requested) {
             // The second press before the frame: back to where the first one started.
             return VisibilityPress::Cancel;
@@ -67,8 +70,21 @@ impl VisibilityToggle {
     /// One frame of the window. Answers whether this frame minimizes the window.
     pub fn frame(&mut self) -> bool {
         let minimizes = std::mem::take(&mut self.requested);
-        self.minimized_by_key |= minimizes;
+        if minimizes {
+            (self.minimized_by_key, self.seen_minimized) = (true, false);
+        }
         minimizes
+    }
+
+    /// Whether the window is minimized, as CPUI tells at each turn of the app. A window this key
+    /// minimized that is seen shown after it was seen minimized was brought back by the user,
+    /// and is no longer this key's to bring back: minimized by hand later, the key leaves it.
+    pub fn observe(&mut self, minimized: bool) {
+        if minimized {
+            self.seen_minimized |= self.minimized_by_key;
+        } else if std::mem::take(&mut self.seen_minimized) {
+            self.minimized_by_key = false;
+        }
     }
 
     /// Whether a minimize waits for its frame.
@@ -158,6 +174,26 @@ mod tests {
         // The user restores it from the taskbar, and presses before any frame of it.
         assert_eq!(toggle.press(false), VisibilityPress::Minimize);
         assert!(toggle.frame(), "and the frame minimizes it");
+        assert_eq!(toggle.press(true), VisibilityPress::Restore);
+    }
+
+    #[test]
+    fn a_window_brought_back_and_minimized_again_by_hand_is_left_to_the_user() {
+        let mut toggle = VisibilityToggle::default();
+        toggle.press(false);
+        assert!(toggle.frame());
+        // Shown again on the frame that asked for the minimize: still this key's.
+        toggle.observe(false);
+        toggle.observe(true);
+        // The user restores it from the taskbar and minimizes it again, pressing nothing.
+        toggle.observe(false);
+        toggle.observe(true);
+        assert_eq!(toggle.press(true), VisibilityPress::Cancel, "not brought back by the key");
+
+        // Minimized by the key and not touched since: the key brings it back.
+        toggle.press(false);
+        assert!(toggle.frame());
+        toggle.observe(true);
         assert_eq!(toggle.press(true), VisibilityPress::Restore);
     }
 

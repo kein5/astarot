@@ -1496,6 +1496,11 @@ impl App for SettingsApp {
             return;
         }
 
+        // A window drawn again after it was minimized: the app's next turn reads that it is back.
+        // CPUI runs `update` on a wake, not when the window comes back.
+        if self.main_minimized {
+            ui.waker().wake();
+        }
         // The visibility hotkey minimizes here, where there is a window to ask.
         if self.visibility_hotkey.frame() {
             ui.minimize_window();
@@ -2061,6 +2066,7 @@ impl App for SettingsApp {
     fn update(&mut self, app: &mut AppControl<'_>) {
         // Asked here and not in `ui`: a minimized window draws no frame on Windows.
         self.main_minimized = app.is_window_minimized(Window::MAIN);
+        self.visibility_hotkey.observe(self.main_minimized);
         if !self.commands_waker_set {
             self.commands_waker_set = true;
             let waker = app.waker();
