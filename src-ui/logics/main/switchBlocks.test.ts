@@ -91,8 +91,10 @@ test("safe mode's hold keeps the memory, the predicted total and the limit, and 
     assert.deepEqual(blocks.rvc, { reason: "resource_budget", action: "advanced_settings", budget });
     const said: [string, Record<string, unknown> | undefined][] = [];
     const t = ((key: string, values?: Record<string, unknown>) => { said.push([key, values]); return key; }) as Parameters<typeof switchBlockText>[1];
-    switchBlockText(blocks.rvc!, t);
-    switchBlockText({ ...blocks.rvc!, budget: { ...budget, resource: "ram", limit_bytes: 512 * 1024 ** 2 } }, t);
+    const held = blocks.rvc;
+    assert.ok(held);
+    switchBlockText(held, t);
+    switchBlockText({ ...held, budget: { ...budget, resource: "ram", limit_bytes: 512 * 1024 ** 2 } }, t);
     switchBlockText({ reason: "resource_budget", action: "advanced_settings" }, t);
     assert.deepEqual(said, [
         ["main_page.switch_blocked.resource_budget_vram", { predicted: "5.5 GB", limit: "5.0 GB" }],
@@ -105,7 +107,7 @@ test("safe mode's hold keeps the memory, the predicted total and the limit, and 
         for (const key of ["resource_budget", "resource_budget_vram", "resource_budget_ram"]) {
             const text = localeAt(tree, `main_page.switch_blocked.${key}`);
             assert.equal(typeof text, "string", `${language}: ${key}`);
-            if (key !== "resource_budget") assert.match(String(text), /\{\{predicted\}\}[^]*\{\{limit\}\}/, `${language}: ${key}`);
+            if (key !== "resource_budget") assert.match(String(text), /\{\{predicted\}\}[\s\S]*\{\{limit\}\}/, `${language}: ${key}`);
         }
     }
 });
