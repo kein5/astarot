@@ -5,6 +5,7 @@ import { loadModule } from "../test/hookHarness.ts";
 import { receiverOf } from "../state/domainReceivers.ts";
 import * as ioFlow from "../flow/ioFlow.ts";
 import * as gpuMemory from "../flow/gpuMemory.ts";
+import * as resourceUsage from "../resources/resourceUsage.ts";
 
 // The hooks of the parts that take their answers on their own (#1326) still give the pages what
 // they read and send, and the functions they give are the ones registered for the answers.
@@ -41,6 +42,27 @@ test("the flow panel's hooks give its state, open and close it, and give the reg
     const gpus = runtime.render(memory.useGpuMemory);
     assert.equal(gpus.currentGpuMemory.data, null);
     assert.equal(receiverOf(runtime.store, "/get/data/gpu_memory")?.handler, gpus.updateGpuMemory);
+});
+
+// #1924: what the app uses of the PC, polled every few seconds. A reading that differs only in its
+// age, or an answer that is not one, leaves the atom as it is, so nothing draws again and the VR
+// panel is not sent it.
+test("the readout's hook takes what the app uses and sets it again only when a figure changes", async () => {
+    const { runtime, stores } = await loadBridgeStore();
+    const subject = await loadModule<typeof import("../resources/useResourceUsage.ts")>(new URL("../resources/useResourceUsage.ts", import.meta.url), runtime,
+        { "@store": stores, "./resourceUsage.ts": resourceUsage });
+    const hook = runtime.render(subject.useResourceUsage);
+    assert.equal(hook.currentResourceUsage.data, null);
+    assert.equal(receiverOf(runtime.store, "/get/data/resource_usage")?.handler, hook.updateResourceUsage);
+    const memory = { app: { speech: 0, conversion: 0, other: 1024 }, size: 4096, used: 2048, line: 3072 };
+    const answer = { state: "ready", age_ms: 100, ram: memory, vram: null, cpu: { speech: 0, conversion: 0, other: 1.5 }, level: "within" };
+    hook.updateResourceUsage(answer);
+    const kept = runtime.store.get(stores.Atom_ResourceUsage);
+    assert.deepEqual(kept, { state: "ok", data: answer });
+    for (const same of [{ ...answer, age_ms: 2100 }, { ...answer, state: "later" }, null, "ready"]) hook.updateResourceUsage(same);
+    assert.equal(runtime.store.get(stores.Atom_ResourceUsage), kept);
+    hook.updateResourceUsage({ ...answer, level: "over_line" });
+    assert.equal(runtime.store.get(stores.Atom_ResourceUsage).data?.level, "over_line");
 });
 
 test("a trace is kept in the flow panel's list, and an answer that is not one leaves the list as it is", async () => {

@@ -12,6 +12,7 @@ import { EngineReadout } from "./engine_readout/EngineReadout";
 import { LanguageSettings } from "./language_settings/LanguageSettings";
 import { LanguageReadout } from "./language_readout/LanguageReadout";
 import { OpenSettings } from "./open_settings/OpenSettings.tsx";
+import { ResourceReadout } from "./resource_readout/ResourceReadout";
 import { StopActions } from "../../others/stop_actions/StopActions";
 import { Button, Tooltip } from "astarot-segal";
 
@@ -84,6 +85,8 @@ export const SidebarSection = () => {
                 <MainFunctionSwitch />
                 {currentIsMainPageCompactMode.data ? <LanguageReadout /> : <LanguageSettings />}
             </div>
+            {/* What the app uses of the PC now (#1924), above the settings button. */}
+            <ResourceReadout />
             <OpenSettings />
         </div>
     );

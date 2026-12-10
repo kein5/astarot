@@ -9,7 +9,7 @@ import * as status from "../../logics/companion/status.ts";
 import * as hexagram from "../../logics/companion/hexagram.ts";
 import * as motion from "../../../packages/segal/src/motion.ts";
 import type { CompanionStatus } from "../../logics/companion/status.ts";
-import type { CompanionBridge, HandleLayout } from "../../logics/companion/bridge.ts";
+import type { CompanionBridge, CompanionResources, HandleLayout } from "../../logics/companion/bridge.ts";
 
 const off = { on: false, pending: false };
 // Turned three points (TRAY_COMPANION_ROTATION, #1502): at the right edge the voice changer,
@@ -25,7 +25,8 @@ const notYet = async (): Promise<void> => { throw new TypeError("the handle has 
 // How the test answers the hexagram's reads, when it holds them back itself, and its requests
 // and language changes, when it answers them itself.
 type Reads = { status?: () => Promise<unknown>; layout?: () => Promise<HandleLayout>;
-    request?: (action: string) => Promise<void>; changeLanguage?: (language: string) => Promise<void> };
+    request?: (action: string) => Promise<void>; changeLanguage?: (language: string) => Promise<void>;
+    resources?: () => Promise<CompanionResources | null> };
 
 // listen: the errors the shell refuses the hexagram's listeners with, each by what it follows.
 type Listen = { changed?: Error; layout?: Error };
@@ -33,7 +34,7 @@ type Listen = { changed?: Error; layout?: Error };
 async function setup(context: TestContext, { layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false }, current = ready, refuse = false, reads = {}, listen = {} }: { layout?: HandleLayout; current?: object; refuse?: boolean; reads?: Reads; listen?: Listen } = {}) {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: 1_000_000 });
     const runtime = hooks(), calls: string[][] = [];
-    const callbacks: { changed: () => unknown; layout: () => unknown } = { changed: notYet, layout: notYet };
+    const callbacks: { changed: () => unknown; layout: () => unknown; resources: () => unknown } = { changed: notYet, layout: notYet, resources: notYet };
     context.onTestFinished(() => runtime.unmount());
     const languages: string[] = [];
     const i18n = { language: "ja", changeLanguage: async (language: string) => {
@@ -69,6 +70,9 @@ async function setup(context: TestContext, { layout = { out: true, edge: "right"
             if (listen.layout) throw listen.layout;
             callbacks.layout = callback; return () => {};
         },
+        // None sent until a test says what the app uses (#1924).
+        resources: async () => (reads.resources ? reads.resources() : null),
+        onResources: async (callback: () => void) => { callbacks.resources = callback; return () => {}; },
     });
     const { CompanionHandle } = await loadModule<typeof import("./CompanionHandle.tsx")>(new URL("./CompanionHandle.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n }) },
@@ -535,6 +539,40 @@ test("resting on the hexagon in the middle docks out the common settings towards
     await s.rest(s.point("main_page.ocr"));
     assert.equal(s.menu(), null);
     assert.notEqual(s.dock(), null);
+});
+
+// #1924: the rings take the colour of how much the app uses of the PC, and the common settings
+// name the figure with the level in words, read again each time the main window says it changed.
+test("the rings take the level of what the app uses, and the common settings name its figure", async context => {
+    const sent = { now: null as CompanionResources | null };
+    const s = await setup(context, { reads: { resources: async () => sent.now } });
+    const rings = () => {
+        const found: TreeNode[] = [];
+        find(s.render(), node => { if (node.type === "circle" && node.props.className === "ring") found.push(node); return false; });
+        return found.map(node => node.props["data-level"]);
+    };
+    const figure = () => {
+        const card = s.menu();
+        const row = card && find(card, node => node.type === "p" && node.props.className === "resources");
+        return row ? { level: row.props["data-level"], said: nodesIn(row).flatMap(node => [node.props.children].flat())
+            .filter(child => typeof child === "string").join("") } : null;
+    };
+    // Nothing sent: the rings keep their colour and the card has no row for it.
+    assert.deepEqual(rings(), [undefined, undefined]);
+    await s.rest(s.core());
+    assert.equal(figure(), null);
+    sent.now = { value: "VRAM 5.1 GB", level: "over_line" };
+    await s.callbacks.resources();
+    await s.settle();
+    assert.deepEqual(rings(), ["over_line", "over_line"]);
+    assert.deepEqual(figure(), { level: "over_line",
+        said: "resource_usage.titleVRAM 5.1 GB · resource_usage.level.over_line" });
+    // While the first reading is under way there is no figure: no row, and the rings as they were.
+    sent.now = { value: "", level: null };
+    await s.callbacks.resources();
+    await s.settle();
+    assert.deepEqual(rings(), [undefined, undefined]);
+    assert.equal(figure(), null);
 });
 
 // #1500: it slides back behind its edge before its window hides, as it came out.

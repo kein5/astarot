@@ -141,6 +141,7 @@ const DOMAINS: readonly (readonly [string, string, DomainDependencies])[] = [
         "./ipcClient.ts": {} }],
     ["./flow/useIoFlow", "../flow/useIoFlow.ts", { "@store": {}, "./ioFlow.ts": {} }],
     ["./flow/useGpuMemory", "../flow/useGpuMemory.ts", { "@store": {}, "./gpuMemory.ts": {} }],
+    ["./resources/useResourceUsage", "../resources/useResourceUsage.ts", { "@store": {}, "./resourceUsage.ts": {} }],
     ["./common/useMessage", "../common/useMessage.ts", { "@store": {}, i18next: {}, "../transcription/useRealtimeASR": {},
         "../transcription/realtimeCaptionState": {}, "./messageLogLimit": {} }],
     ["./common/useVolume", "../common/useVolume.ts", { "@store": {} }],

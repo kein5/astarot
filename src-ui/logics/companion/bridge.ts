@@ -8,6 +8,11 @@ import type { CompanionAction, CompanionStatus } from "./status.ts";
 // from a shell that does not say it (#1522).
 export type HandleLayout = { out: boolean; edge: string; x: number; y: number; width: number; height: number; leaving: boolean; peek?: boolean };
 
+// What the app uses of the PC now, as the hexagram shows it (#1924): its one figure with its name
+// ("VRAM 3.2 GB"; empty while there is none), the level its rings are drawn in, and all of it in
+// words. The main window sends it while the hexagram is on (CompanionController).
+export type CompanionResources = { value: string; level: "within" | "over_line" | "nearly_full" | null };
+
 // The companion panel and the hexagram at the screen's edge. Events carry no data: both read the
 // state back through a command that checks their window label.
 export type CompanionBridge = {
@@ -24,6 +29,9 @@ export type CompanionBridge = {
     onLayout: (callback: () => void) => Promise<UnlistenFn>;
     onChanged: (callback: () => void) => Promise<UnlistenFn>;
     onOpened: (callback: () => void) => Promise<UnlistenFn>;
+    // The hexagram reads what the app uses again each time the main window says it changed.
+    resources: () => Promise<CompanionResources | null>;
+    onResources: (callback: () => void) => Promise<UnlistenFn>;
 };
 
 export const companionBridge: CompanionBridge = {
@@ -36,4 +44,6 @@ export const companionBridge: CompanionBridge = {
     onLayout: callback => listen("companion-handle-changed", () => callback()),
     onChanged: callback => listen("companion-changed", () => callback()),
     onOpened: callback => listen("companion-opened", () => callback()),
+    resources: () => invoke<CompanionResources | null>("companion_resources"),
+    onResources: callback => listen("companion-resources-changed", () => callback()),
 };

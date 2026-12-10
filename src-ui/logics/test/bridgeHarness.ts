@@ -36,6 +36,7 @@ import * as endpointPrivacy from "../common/endpointPrivacy.ts";
 import * as speakerNames from "../common/speakerNames.ts";
 import * as ioFlow from "../flow/ioFlow.ts";
 import * as gpuMemory from "../flow/gpuMemory.ts";
+import * as resourceUsageShapes from "../resources/resourceUsage.ts";
 import * as messageLogLimit from "../common/messageLogLimit.ts";
 import * as switchBlocksModule from "../main/switchBlocks.ts";
 import { TOGGLED_SWITCHES } from "../catalog/index.ts";
@@ -304,6 +305,8 @@ export const loadBridgeRoutes = async (
         ["./common/useSpeakerNames", { "./speakerNames.ts": speakerNames, "./ipcClient.ts": domainIpc, i18next: translator,
             "./useNotificationStatus.ts": outsideNotices }],
         ["./flow/useIoFlow", { "./ioFlow.ts": ioFlow }], ["./flow/useGpuMemory", { "./gpuMemory.ts": gpuMemory }],
+        // What the app uses of the PC now (#1924).
+        ["./resources/useResourceUsage", { "./resourceUsage.ts": resourceUsageShapes }],
         ["./common/useMessage", { i18next: translator, "../transcription/useRealtimeASR": realtime,
             "../transcription/realtimeCaptionState": realtimeCaptionStateModule, "./messageLogLimit": messageLogLimit }],
         ["./common/useVolume", {}],

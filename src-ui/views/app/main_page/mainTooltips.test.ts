@@ -54,6 +54,7 @@ test("the icons of the rail, the top bar, the composer and the title bar are nam
         new RegExp(`<Tooltip bare placement="${side}" title=\\{${words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\}>`), `${file}: ${words}`);
     // Beside the rail, so a bubble covers neither the switch above nor the one below.
     tooltip("./sidebar_section/open_settings/OpenSettings.tsx", "right", 't("studio.open_settings")');
+    tooltip("./sidebar_section/resource_readout/ResourceReadout.tsx", "right", 't("resource_usage.open")');
     tooltip("./sidebar_section/SidebarSection.tsx", "right", 't("studio.close_sidebar")');
     // A feature's icon sits at the start of its row: its tooltip opens beside the rail too, not over the switch's name.
     assert.match(read("./sidebar_section/main_function_switch/MainFunctionSwitch.tsx"),

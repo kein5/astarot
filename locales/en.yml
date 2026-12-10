@@ -4290,6 +4290,49 @@ talk_ai:
     errors_local:
         talk_unreachable: "Check that vLLM-Omni is running: nothing answered at the address. Then check the server address."
 
+# What the app uses of the PC now (#1924): the readout at the foot of the main window's rail and
+# its breakdown, the VR panel's window and the hexagram's common settings. The limit is a memory's
+# size less what is left for VRChat and the other apps (4 GB unless changed), safe mode's limit.
+resource_usage:
+    title: "ASTAROT's use of your PC"
+    # The readout's tooltip: what pressing it does.
+    open: "Show what ASTAROT uses, part by part"
+    vr_window: "PC usage"
+    # The short names of the figures in the readout and the hexagram.
+    short:
+        vram: "VRAM"
+        ram: "RAM"
+        cpu: "CPU"
+    # Between the figures when they are read out as one sentence.
+    separator: ", "
+    memory:
+        vram: "GPU memory (VRAM)"
+        ram: "Main memory (RAM)"
+    app: "ASTAROT uses {{amount}}"
+    # Each part of ASTAROT with what it uses: a size, or a share of the processor.
+    part:
+        speech: "Recognition and speech {{amount}}"
+        conversion: "Voice changer {{amount}}"
+        other: "The app itself, with translation and chat reading {{amount}}"
+    others: "Other apps {{amount}}"
+    whole: "Whole PC {{used}} / {{size}}"
+    line: "Limit {{line}}: leaves {{left}} for VRChat and other apps"
+    cpu:
+        title: "CPU (share of the whole processor)"
+        app: "ASTAROT uses {{amount}}"
+    level:
+        within: "Room to spare"
+        over_line: "Using VRChat's share"
+        nearly_full: "Memory nearly full"
+    level_note:
+        within: "ASTAROT stays below the limit that leaves room for VRChat."
+        over_line: "ASTAROT is using memory meant for VRChat. If VRChat slows down, turn off a feature or choose a lighter model."
+        nearly_full: "The PC's memory is nearly full. Apps may slow down or stop."
+    state:
+        measuring: "Measuring…"
+        unsupported: "Usage can't be measured on your PC."
+        failed: "Usage couldn't be measured."
+
 # The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
 cpui:

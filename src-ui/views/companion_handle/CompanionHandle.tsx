@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentType, type CSSProperties, type PointerEvent, type SVGProps, type WheelEvent } from "react";
 import { useI18n } from "@useI18n";
-import { companionBridge, type CompanionBridge, type HandleLayout } from "../../logics/companion/bridge.ts";
+import { companionBridge, type CompanionBridge, type CompanionResources, type HandleLayout } from "../../logics/companion/bridge.ts";
 import { actionFor, edgeAction, FEATURES, switchLabelKey, turnAction, WHEEL_HINT_SEEN, type CompanionStatus, type Feature } from "../../logics/companion/status.ts";
 import {
     angleOf, baseRotation, centroid, corridor, dockAt, dockPlacement, EDGES, facesInward, innerHexagon, insideConvex, inwardAngle, inwardSide,
@@ -41,6 +41,9 @@ import { MIC_MUTED_KEY } from "../../logics/voice/micMuted.ts";
 // keeps how far it was turned (TRAY_COMPANION_ROTATION). The two ends of the shown half of its
 // outer ring turn it a point when pressed, and carry a Lilac dot while a switch turned away on
 // their side is on. A mark in the middle says that pressing it opens the control panel (#1502).
+// Its two rings take the colour of how much the app uses of the PC, and the common settings name
+// the GPU memory it uses (#1924): amber once it is past the line left for VRChat, red once a
+// memory is nearly full, as the main window's readout says.
 
 // The hexagram's size (CSS px); the window around it is the app's (OUT_BESIDE, OUT_ALONG).
 export const OPEN_RADIUS = 58;
@@ -115,6 +118,7 @@ const GLYPH_GAP = 3.5;
 export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: CompanionBridge }) => {
     const { t, i18n } = useI18n();
     const [status, setStatus] = useState<CompanionStatus | null>(null);
+    const [resources, setResources] = useState<CompanionResources | null>(null);
     const [layout, setLayout] = useState<HandleLayout | null>(null);
     const [turns, setTurns] = useState(0);
     // The hexagram was turned here and its turns are still to be kept (#1502).
@@ -201,6 +205,12 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
         onError: error => console.warn("Companion hexagram could not listen for changes to the state", error) });
     useTauriListener(bridge.onLayout, place, { onReady: () => { void place(); },
         onError: error => console.warn("Companion hexagram could not listen for changes to its place", error) });
+    // What the app uses of the PC (#1924), sent apart from the state: it changes every few seconds.
+    const resourceReads = useLatestAsync();
+    const readResources = () => resourceReads.run(() => bridge.resources(), next => setResources(next),
+        error => console.warn("Companion hexagram could not read what the app uses", error));
+    useTauriListener(bridge.onResources, readResources, { onReady: () => { void readResources(); },
+        onError: error => console.warn("Companion hexagram could not listen for what the app uses", error) });
 
     // A press on a switch's label: the main window runs its own switch. Until it answers, the label
     // says that it is switching and cannot be pressed again; a request that could not be sent says so.
@@ -346,8 +356,8 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
                         <g className={styles.arrive}>
                             <circle className={styles.halo} r={PLATE_RADIUS * HALO_SCALE} fill={`url(#${HALO_ID})`} />
                             <circle className={styles.plate} r={PLATE_RADIUS} />
-                            <circle className={styles.ring} r={OPEN_RADIUS * 1.18} />
-                            <circle className={styles.ring} r={OPEN_RADIUS * 1.06} />
+                            <circle className={styles.ring} r={OPEN_RADIUS * 1.18} data-level={resources?.level ?? undefined} />
+                            <circle className={styles.ring} r={OPEN_RADIUS * 1.06} data-level={resources?.level ?? undefined} />
                             <g className={styles.star} style={{ transform: `rotate(${rotation}deg)` }}>
                                 {FEATURES.map((feature, index) => {
                                     const value = status?.[feature];
@@ -461,6 +471,16 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
                     style={{ left: `${layout.x + menu.at.x}px`, top: `${layout.y + menu.at.y}px`, ...slide(inwardAngle(edge)),
                         ...(menuRoom ? { maxWidth: `${Math.min(MENU_WIDTH, menuRoom.width)}px`, maxHeight: `${menuRoom.height}px` } : {}) } as CSSProperties}>
                     <p className={styles.menuTitle}>{t("companion.common.title")}</p>
+                    {/* What the app uses of the PC now (#1924): the figure, and the level in words as
+                        well as in the rings' colour. */}
+                    {resources && resources.value !== "" && (
+                        <p className={styles.resources} data-level={resources.level ?? undefined}>
+                            <span className={styles.menuLabel}>{t("resource_usage.title")}</span>
+                            <span className={styles.resourceFigure}>
+                                {resources.value}{resources.level && ` · ${t(`resource_usage.level.${resources.level}`)}`}
+                            </span>
+                        </p>
+                    )}
                     <div className={styles.menuRow} role="group" aria-label={t("companion.common.edge")}>
                         <span className={styles.menuLabel}>{t("companion.common.edge")}</span>
                         <span className={styles.edges}>

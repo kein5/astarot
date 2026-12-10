@@ -33,6 +33,7 @@ async function fixture(saved: boolean, context: TestContext) {
         "./engine_readout/EngineReadout": { EngineReadout: "engine-readout" },
         "./language_settings/LanguageSettings": { LanguageSettings: "languages" },
         "./language_readout/LanguageReadout": { LanguageReadout: "readout" },
+        "./resource_readout/ResourceReadout": { ResourceReadout: "resources" },
         "./open_settings/OpenSettings": { OpenSettings: "settings" },
         "../../others/stop_actions/StopActions": { StopActions: "stop-actions" },
     });

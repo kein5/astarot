@@ -30,3 +30,12 @@ export const StopSvg = (props: SVGProps<SVGSVGElement>) => (
         <rect x="5" y="5" width="14" height="14" rx="2.5" />
     </svg>
 );
+
+// What the app uses of the PC (#1924): three bars of a meter, rising.
+export const ResourcesSvg = (props: SVGProps<SVGSVGElement>) => (
+    <svg viewBox="0 0 24 24" {...props}>
+        <rect x="3" y="13" width="4.5" height="8" rx="1" />
+        <rect x="9.75" y="8" width="4.5" height="13" rx="1" />
+        <rect x="16.5" y="3" width="4.5" height="18" rx="1" />
+    </svg>
+);

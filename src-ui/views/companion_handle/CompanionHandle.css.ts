@@ -80,7 +80,20 @@ export const plate = style({ fill: PLATE });
 // is not covered for clicks the window does not take anyway.
 export const halo = style({ pointerEvents: "none" });
 
-export const ring = style({ fill: "none", stroke: LINE, strokeWidth: 1.6, opacity: 0.7 });
+// How much the app uses of the PC (#1924), in the app's state colours of its dark theme: the
+// hexagram keeps to its own palette whatever the app's theme (variables.css).
+const WARNING = "#d4a162";
+const FAILED = "#e4938e";
+
+// The rings stay in their light lilac while the app is within its lines, and take the warning
+// colour past the line left for VRChat, the failure colour once a memory is nearly full (#1924).
+export const ring = style({
+    fill: "none", stroke: LINE, strokeWidth: 1.6, opacity: 0.7, transition: "stroke .3s",
+    selectors: {
+        '&[data-level="over_line"]': { stroke: WARNING, opacity: 0.95 },
+        '&[data-level="nearly_full"]': { stroke: FAILED, opacity: 0.95 },
+    },
+});
 
 export const point = style({
     fill: "transparent", stroke: OFF_WHITE, strokeWidth: 2.4, strokeLinejoin: "round", cursor: "pointer",
@@ -271,6 +284,18 @@ export const menuTitle = style({ margin: 0, fontSize: "12px", fontWeight: 600, o
 export const menuRow = style({ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px 8px" });
 
 export const menuLabel = style({ whiteSpace: "nowrap" });
+
+// What the app uses (#1924): its name, then the figure and the level, which wrap under it in a
+// narrow card. Past the line or nearly full, they take the rings' colour.
+export const resources = style({ margin: 0, display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "2px 8px" });
+
+export const resourceFigure = style({
+    fontVariantNumeric: "tabular-nums",
+    selectors: {
+        [`${resources}[data-level="over_line"] &`]: { color: WARNING },
+        [`${resources}[data-level="nearly_full"] &`]: { color: FAILED },
+    },
+});
 
 export const edges = style({ display: "inline-flex", gap: "4px" });
 

@@ -6,6 +6,7 @@ import { ioFlowShape } from "./ioFlow.ts";
 import { languageList, tabNo, targetLanguages, translationEngines, yourLanguages } from "./languageSettings.ts";
 import { messageContent } from "./messages.ts";
 import { vrPanelLayoutShape } from "./vrPanelLayout.ts";
+import { resourceUsageShape } from "../../resources/resourceUsage.ts";
 
 // The messages the main window and the VR panel send each other through the shell, which passes
 // them on as they are (src-tauri/src/vr_panel_state.rs checks only who sends what, to whom). Each
@@ -52,6 +53,8 @@ const MIRRORED_DATA: Readonly<Record<string, Check>> = {
         // The output volumes (#1837), in percent.
         volumes: object({ tts: number, rvc: number }),
     }),
+    // What the app uses of the PC now (#1924), as the core answers it.
+    ResourceUsage: nullable(resourceUsageShape),
 };
 
 // The names whose data is checked, for the tests.

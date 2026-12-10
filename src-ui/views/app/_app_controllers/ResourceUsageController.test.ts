@@ -1,0 +1,135 @@
+import assert from "node:assert/strict";
+import { test, vi } from "vitest";
+import type { TestContext } from "vitest";
+import { hooks, loadModule, stubGlobals } from "../../../logics/test/hookHarness.ts";
+import { flush } from "../../../logics/test/bridgeHarness.ts";
+import * as resourceUsage from "../../../logics/resources/resourceUsage.ts";
+import { RESOURCE_POLL_HEXAGRAM_MS, RESOURCE_POLL_MS, type ResourceUsage } from "../../../logics/resources/resourceUsage.ts";
+
+// #1924: what the app uses of the PC is read only while something shows it: every 2 s while the
+// main window is in sight or the VR panel is on, every 5 s while only the hexagram is; never before
+// the core is ready, nor of a core that has stopped. While the hexagram is on it is sent its figure
+// and level each time they change, and none once it is off.
+
+const ROUTE = "/get/data/resource_usage";
+const t = (key: string, values?: Record<string, unknown>) => (values ? `${key}:${JSON.stringify(values)}` : key);
+const reading: ResourceUsage = { state: "ready", age_ms: 100, level: "within", cpu: null, vram: null,
+    ram: { app: { speech: 0, conversion: 0, other: 1024 ** 3 }, size: 16 * 1024 ** 3, used: 8 * 1024 ** 3, line: 12 * 1024 ** 3 } };
+
+async function controller(context: TestContext) {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const runtime = hooks(), sent: string[] = [], invoked: [string, unknown][] = [];
+    const state = { ready: true, stopped: false, hidden: false, vr: false, hexagram: false as boolean | undefined,
+        usage: null as ResourceUsage | null, refuse: false };
+    // The page's visibility, which the controller follows (document.visibilityState).
+    const listeners = new Map<string, () => void>();
+    const document = {
+        get visibilityState() { return state.hidden ? "hidden" : "visible"; },
+        addEventListener: (name: string, listener: () => void) => { listeners.set(name, listener); },
+        removeEventListener: (name: string) => { listeners.delete(name); },
+    };
+    stubGlobals(context, { document });
+    context.onTestFinished(() => runtime.unmount());
+    const { ResourceUsageController } = await loadModule<typeof import("./ResourceUsageController.tsx")>(new URL("./ResourceUsageController.tsx", import.meta.url), runtime, {
+        "@useI18n": { useI18n: () => ({ t }) },
+        "@store": { sessionRegistry: { get backend_stopped() { return state.stopped; } } },
+        "@tauri-apps/api/core": { invoke: async (command: string, args: unknown) => {
+            invoked.push([command, args]);
+            if (state.refuse) throw new Error("no shell");
+        } },
+        "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { state: "ok", data: state.ready } }) },
+        "@logics_configs": {
+            useVr: () => ({ currentIsEnabledOverlayVrPanel: { state: "ok", data: state.vr } }),
+            useTrayCompanion: () => ({ currentTrayCompanionHexagram: state.hexagram === undefined ? undefined : { state: "ok", data: state.hexagram } }),
+        },
+        "../../../logics/common/ipcClient.ts": { sendCommand: async (endpoint: string) => { sent.push(endpoint); return true; } },
+        "../../../logics/resources/useResourceUsage.ts": { useResourceUsage: () => ({ currentResourceUsage: { state: "ok", data: state.usage } }) },
+        "../../../logics/resources/resourceUsage.ts": resourceUsage,
+    });
+    // How many times it asks while it is drawn as it is now and the time passes.
+    const after = (ms: number) => {
+        sent.length = 0;
+        assert.equal(runtime.render(ResourceUsageController), null);
+        vi.advanceTimersByTime(ms);
+        assert.ok(sent.every(endpoint => endpoint === ROUTE), sent.join());
+        return sent.length;
+    };
+    const render = async () => { runtime.render(ResourceUsageController); await flush(); };
+    const turn = (visible: boolean) => { state.hidden = !visible; listeners.get("visibilitychange")?.(); };
+    return { state, after, render, turn, invoked, sent, unmount: () => runtime.unmount() };
+}
+
+test("in sight, the main window reads what the app uses every two seconds, and nothing once it is out of sight", async context => {
+    const s = await controller(context);
+    // At once when it is drawn, then at its pace; drawn again, it keeps its timer.
+    assert.equal(s.after(0), 1);
+    assert.equal(s.after(RESOURCE_POLL_MS * 3), 3);
+    assert.equal(s.after(RESOURCE_POLL_MS - 1), 0);
+    s.turn(false);
+    assert.equal(s.after(RESOURCE_POLL_MS * 5), 0, "put away in the tray or minimized");
+    s.turn(true);
+    assert.equal(s.after(0), 1);
+});
+
+test("out of sight, the VR panel keeps the two seconds and the hexagram alone five", async context => {
+    const s = await controller(context);
+    s.state.hidden = true;
+    s.state.vr = true;
+    assert.equal(s.after(RESOURCE_POLL_MS * 2), 3);
+    s.state.vr = false;
+    s.state.hexagram = true;
+    assert.equal(s.after(RESOURCE_POLL_HEXAGRAM_MS * 2), 3);
+    // The hexagram's setting not read yet: nothing shows it.
+    s.state.hexagram = undefined;
+    assert.equal(s.after(RESOURCE_POLL_HEXAGRAM_MS * 2), 0);
+    s.state.hexagram = true;
+    assert.equal(s.after(0), 1);
+    s.unmount();
+    s.sent.length = 0;
+    vi.advanceTimersByTime(RESOURCE_POLL_HEXAGRAM_MS * 2);
+    assert.deepEqual(s.sent, [], "put away, it reads nothing");
+});
+
+test("nothing is asked before the core is ready, nor of a core that has stopped", async context => {
+    const s = await controller(context);
+    s.state.ready = false;
+    assert.equal(s.after(RESOURCE_POLL_MS * 2), 0);
+    s.state.ready = true;
+    assert.equal(s.after(0), 1);
+    s.state.stopped = true;
+    assert.equal(s.after(RESOURCE_POLL_MS * 2), 0);
+    s.state.stopped = false;
+    assert.equal(s.after(RESOURCE_POLL_MS), 1);
+});
+
+test("the hexagram is sent its figure while it is on, each change once, and none once it is off", async context => {
+    const s = await controller(context);
+    const sentToHexagram = () => s.invoked.filter(([command]) => command === "companion_publish_resources").map(([, args]) => args);
+    // Never on: nothing is sent, as a browser has no shell to send to.
+    s.state.usage = reading;
+    await s.render();
+    assert.deepEqual(sentToHexagram(), []);
+    s.state.hexagram = true;
+    await s.render();
+    await s.render();
+    const figure = { value: "resource_usage.short.ram 1.0 GB", level: "within" };
+    assert.deepEqual(sentToHexagram(), [{ resources: figure }]);
+    s.state.usage = { ...reading, level: "over_line" };
+    await s.render();
+    assert.equal(sentToHexagram().length, 2);
+    s.state.hexagram = false;
+    await s.render();
+    await s.render();
+    assert.deepEqual(sentToHexagram().slice(2), [{ resources: null }]);
+});
+
+test("a figure the shell refuses is logged and the readout goes on", async context => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    context.onTestFinished(() => logged.mockRestore());
+    const s = await controller(context);
+    s.state.refuse = true;
+    s.state.hexagram = true;
+    await s.render();
+    assert.equal(logged.mock.calls[0]?.[0], "What the app uses could not be sent to the hexagram");
+    assert.equal(s.after(RESOURCE_POLL_MS), 1);
+});

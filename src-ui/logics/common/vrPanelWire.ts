@@ -193,6 +193,8 @@ export const VR_PANEL_STATE_ATOMS: readonly string[] = Object.freeze([
     "VrCustomTranslationModelNames",
     // The input and output view.
     "IoFlow", "IoTraces", "IsOpenedIoFlowPanel",
+    // What the app uses of the PC now (#1924).
+    "ResourceUsage",
 ]);
 
 // SETTINGS_ARRAY の1項目のうち、ここで読むもの
