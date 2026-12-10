@@ -5,6 +5,12 @@ name: "DIAG 1073 speech through a conversion (temporary, never merged)"
 # socket timeout (the TTS client's read until 2026-11-29) loses bytes on Windows.
 on:
   workflow_dispatch:
+    inputs:
+      part:
+        description: "speech: repeat the voice tests; read: the receive around the measured socket timeout"
+        type: choice
+        options: [speech, read]
+        default: speech
 permissions:
   contents: read
 env:
@@ -12,6 +18,7 @@ env:
   UV_PYTHON_DOWNLOADS: never
 jobs:
   speech-conversion:
+    if: inputs.part == 'speech'
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -82,3 +89,33 @@ jobs:
           path: diag/
           if-no-files-found: ignore
           retention-days: 14
+  read-around:
+    if: inputs.part == 'read'
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        threads: [8, 16]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: 2026.11.8
+          install_args: rust
+          cache_save: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: The old and the new receive, with gaps around the socket timeout Windows really waits
+        shell: bash
+        env:
+          DIAG_THREADS: ${{ matrix.threads }}
+          DIAG_AROUND_ITER: "40"
+          DIAG_AROUND_CHUNKS: "6"
+        run: |
+          for _ in 1 2; do
+            cargo test --locked --manifest-path native/tts/Cargo.toml --test diag_1073_read around -- --test-threads=1 --nocapture 2>&1 | grep -E "DIAG1073|test result|panicked"
+          done | tee -a "$GITHUB_STEP_SUMMARY"

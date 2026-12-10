@@ -30,14 +30,17 @@ enum Gaps {
     Jitter,
     /// 18 to 22 ms before each chunk: around the 20 ms receive timeout.
     Boundary,
+    /// Within 15 ms either side of the receive timeout this OS really waits for a 20 ms socket
+    /// timeout (measured first): a timeout and the next chunk then meet now and then.
+    Around(Duration),
 }
 
 fn env(name: &str, default: usize) -> usize {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
-fn expected() -> Vec<u8> {
-    let body: Vec<u8> = (0..CHUNKS * CHUNK).map(|i| (i % 251) as u8).collect();
+fn expected_with(chunks: usize) -> Vec<u8> {
+    let body: Vec<u8> = (0..chunks * CHUNK).map(|i| (i % 251) as u8).collect();
     let mut answer = b"HTTP/1.1 200 X\r\nContent-Type: audio/pcm\r\nTransfer-Encoding: chunked\r\nConnection: close\r\nX-Sample-Rate: 24000\r\n\r\n".to_vec();
     for chunk in body.chunks(CHUNK) {
         answer.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
@@ -49,7 +52,7 @@ fn expected() -> Vec<u8> {
 }
 
 /// A server that answers every connection the same way, with `gaps` before each chunk.
-fn serve(gaps: Gaps) -> u16 {
+fn serve(gaps: Gaps, chunks: usize) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let seed = Arc::new(AtomicU64::new(0x9e37_79b9_7f4a_7c15));
@@ -67,19 +70,20 @@ fn serve(gaps: Gaps) -> u16 {
                     }
                     request.push(byte[0]);
                 }
-                let answer = expected();
+                let answer = expected_with(chunks);
                 let head_end = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
                 if socket.write_all(&answer[..head_end]).is_err() {
                     return;
                 }
                 let mut at = head_end;
                 let piece = format!("{:x}\r\n", CHUNK).len() + CHUNK + 2;
-                for _ in 0..CHUNKS {
+                for _ in 0..chunks {
                     let r = seed.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed).wrapping_mul(0xbf58_476d_1ce4_e5b9) >> 40;
                     let gap = match gaps {
                         Gaps::Zero => Duration::ZERO,
                         Gaps::Jitter => Duration::from_micros(r % 25_001),
                         Gaps::Boundary => Duration::from_micros(18_000 + r % 4_001),
+                        Gaps::Around(timeout) => (timeout + Duration::from_micros(r % 30_001)).saturating_sub(Duration::from_millis(15)),
                     };
                     thread::sleep(gap);
                     if socket.write_all(&answer[at..at + piece]).is_err() {
@@ -139,9 +143,13 @@ fn new_read(port: u16) -> Result<(Vec<u8>, u64), String> {
 }
 
 fn run(name: &str, gaps: Gaps, read: fn(u16) -> Result<(Vec<u8>, u64), String>) {
-    let (iterations, threads) = (env("DIAG_ITER", 200), env("DIAG_THREADS", 8));
-    let port = serve(gaps);
-    let want = Arc::new(expected());
+    run_with(name, gaps, CHUNKS, env("DIAG_ITER", 200), read);
+}
+
+fn run_with(name: &str, gaps: Gaps, chunks: usize, iterations: usize, read: fn(u16) -> Result<(Vec<u8>, u64), String>) {
+    let threads = env("DIAG_THREADS", 8);
+    let port = serve(gaps, chunks);
+    let want = Arc::new(expected_with(chunks));
     let started = Instant::now();
     let results: Vec<(u64, u64, u64, Vec<String>)> = (0..threads)
         .map(|_| {
@@ -211,4 +219,36 @@ fn new_read_jitter() {
 #[test]
 fn new_read_boundary() {
     run("new_read", Gaps::Boundary, new_read);
+}
+
+/// How long a blocking receive with a 20 ms socket timeout really waits here, when no data comes
+/// (the median of 9).
+fn measured_timeout() -> Duration {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let _peer = listener.accept().unwrap();
+    let mut waits: Vec<Duration> = (0..9)
+        .map(|_| {
+            stream.set_read_timeout(Some(Duration::from_millis(20))).unwrap();
+            let started = Instant::now();
+            let error = (&stream).read(&mut [0u8; 16]).expect_err("nothing was sent");
+            assert!(matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut), "{error:?}");
+            started.elapsed()
+        })
+        .collect();
+    waits.sort();
+    eprintln!("DIAG1073 a 20 ms socket timeout waited {:?} (min {:?}, max {:?}) on {}", waits[4], waits[0], waits[8], std::env::consts::OS);
+    waits[4]
+}
+
+#[test]
+fn old_read_around_the_measured_timeout() {
+    let timeout = measured_timeout();
+    run_with("old_read", Gaps::Around(timeout), env("DIAG_AROUND_CHUNKS", 6), env("DIAG_AROUND_ITER", 40), old_read);
+}
+
+#[test]
+fn new_read_around_the_measured_timeout() {
+    let timeout = measured_timeout();
+    run_with("new_read", Gaps::Around(timeout), env("DIAG_AROUND_CHUNKS", 6), env("DIAG_AROUND_ITER", 40), new_read);
 }
