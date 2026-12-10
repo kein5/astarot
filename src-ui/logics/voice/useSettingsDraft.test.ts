@@ -474,8 +474,8 @@ test("a save asked before the draft is made writes nothing", async context => {
     assert.deepEqual([written, errors], [[], [null, "save_unconfirmed"]]);
 });
 
-// A form's `patch`, in place of `write`, is given only the draft's top-level fields that differ
-// from the saved value, for a setter that merges them, and the answer it waits for.
+// A form's `patch`, in place of `write`, is given only the draft's fields that differ from the
+// saved value, for a setter that merges them, and the answer it waits for.
 test("a form's patch is given only the changed fields", async context => {
     const runtime = hooks(), given: unknown[][] = [];
     context.onTestFinished(() => runtime.unmount());
@@ -492,6 +492,29 @@ test("a form's patch is given only the changed fields", async context => {
     render().commit();
     assert.deepEqual(given.map(([value, options]) => [value, withoutLate(options)]), [[{ model: "new" }, awaitAnswer]]);
     assert.equal(lateOf(given[0][1]), 5000);
+});
+
+// Down to the levels a setter merges field by field, a patch has only an object's changed fields
+// (AR-07 in docs/spec/atomicity.md): the setter keeps what another window saved in the others.
+// Below them, and for a list, a changed value is given whole.
+test("a patch looks into objects as deep as it is asked, and gives a list whole", async context => {
+    const runtime = hooks();
+    context.onTestFinished(() => runtime.unmount());
+    const { changedFields } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft }, "../common/ipcClient.ts": { AWAIT_ANSWER: {} },
+    });
+    const row = { model: "a.gguf", vad_model: "v.gguf", device: "auto" };
+    const saved = { version: 1, profiles: { japanese: row, asr: row }, profile_order: ["japanese", "asr"] };
+    const edited = { ...saved, profiles: { ...saved.profiles, asr: { ...row, model: "b.gguf", device: "cpu" } } };
+    assert.deepEqual(changedFields(saved, saved, 2), {});
+    assert.deepEqual(changedFields(edited, saved, 2), { profiles: { asr: { model: "b.gguf", device: "cpu" } } });
+    assert.deepEqual(changedFields(edited, saved, 1), { profiles: { asr: edited.profiles.asr } });
+    assert.deepEqual(changedFields(edited, saved), { profiles: edited.profiles }, "the top-level fields, unless asked");
+    // A list is one value: a changed list is given whole.
+    assert.deepEqual(changedFields({ ...saved, profile_order: ["asr"] }, saved, 2), { profile_order: ["asr"] });
+    // A field that is not an object in the saved value is given whole.
+    assert.deepEqual(changedFields({ profiles: { asr: row } }, { profiles: null }, 2), { profiles: { asr: row } });
+    assert.deepEqual(changedFields({ terms: ["a"] }, null, 2), { terms: ["a"] });
 });
 
 test("one save at a time, and a new save clears the page's error", async context => {

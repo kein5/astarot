@@ -247,7 +247,7 @@ test("the RVC page offers to use RVC while forwarding is saved, and switches onl
     tree = v.draw();
     assert.equal(buttonNamed(tree, "voice_ui.select_rvc").props.disabled, true, "waiting for the answer");
     await buttonNamed(tree, "voice_ui.select_rvc").props.onClick();
-    assert.deepEqual(v.sent, [["/set/data/direct_voice_settings", { ...rvcSaved, mode: "converted", engine: "rvc", rvc_pitch: 3 }]], "the saved settings, with RVC selected");
+    assert.deepEqual(v.sent, [["/set/data/direct_voice_settings", { mode: "converted", engine: "rvc" }]], "RVC selected; the core keeps the rest");
     answer({ status: 200 });
     await first;
     assert.equal(buttonNamed(v.draw(), "voice_ui.select_rvc").props.disabled, false);

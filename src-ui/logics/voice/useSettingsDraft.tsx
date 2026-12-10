@@ -18,7 +18,9 @@ export type DraftState<T> = T | null | undefined;
 // policy of a form that says its own refusal, #1328), which the form passes on to the setter, so the
 // setter gives the answer.
 export type DraftWrite<T> = (value: T, write: WriteOptions) => Promise<Answer> | Answer;
-// The draft's changed top-level fields, which a form's `patch` writes to a setter that merges them.
+// The draft's changed fields, which a form's `patch` writes to a setter that merges them
+// (changedFields): the setter keeps what another window saved in the fields the patch leaves out
+// (AR-07 in docs/spec/atomicity.md).
 export type DraftPatch = Readonly<Record<string, unknown>>;
 export type DraftPatchWrite = (value: DraftPatch, write: WriteOptions) => Promise<Answer> | Answer;
 
@@ -30,9 +32,11 @@ interface DraftOptions<T> {
 }
 
 // The form's own write: `write` of the whole draft, or `patch` of its changed fields only.
+// `patchDepth`: how many levels of objects the patch looks into, as deep as the setter merges
+// them (changedFields); 0, the top-level fields, unless given.
 export type SettingsDraftOptions<T> = DraftOptions<T> & (
-    | { write?: DraftWrite<T>; patch?: never }
-    | { patch: DraftPatchWrite; write?: never });
+    | { write?: DraftWrite<T>; patch?: never; patchDepth?: never }
+    | { patch: DraftPatchWrite; patchDepth?: number; write?: never });
 
 // A choice: it saves at once. A slider saves when it is let go.
 const choosesAtOnce = (target: unknown): boolean => isRecord(target) &&
@@ -96,22 +100,35 @@ function answeredValue(result: unknown, savedFromResponse?: (result: unknown) =>
     return savedFromResponse ? savedFromResponse(result) : result;
 }
 
+// A plain object, whose fields a patch may compare one by one; a list is one value.
+const isFields = (value: unknown): value is Readonly<Record<string, unknown>> => isRecord(value) && !Array.isArray(value);
+
+// The fields of `value` that differ from `saved`. Down to `depth` levels, a field that is an object
+// in both gives only its own fields that differ: the levels a setter merges field by field. Below
+// them an object is one value, given whole (a device the setter takes whole, for one).
+export function changedFields(value: object, saved: unknown, depth = 0): DraftPatch {
+    const changes: [string, unknown][] = [];
+    const fields: [string, unknown][] = Object.entries(value);
+    for (const [key, field] of fields) {
+        const before = isFields(saved) ? saved[key] : undefined;
+        if (JSON.stringify(field) === JSON.stringify(before)) continue;
+        changes.push([key, depth > 0 && isFields(field) && isFields(before) ? changedFields(field, before, depth - 1) : field]);
+    }
+    return Object.fromEntries(changes);
+}
+
 // The form's own write of a whole draft. With `patch` it passes the setter only the draft's fields
-// that differ from the saved value.
-function formWrite<T extends object>({ write, patch }: SettingsDraftOptions<T>, saved: T | null | undefined): DraftWrite<T> | undefined {
+// that differ from the saved value (changedFields).
+function formWrite<T extends object>({ write, patch, patchDepth = 0 }: SettingsDraftOptions<T>, saved: T | null | undefined): DraftWrite<T> | undefined {
     if (!patch) return write;
-    return (value, answer) => {
-        const fields: [string, unknown][] = Object.entries(value);
-        return patch(Object.fromEntries(fields.filter(([key, field]) =>
-            JSON.stringify(field) !== JSON.stringify(isRecord(saved) ? saved[key] : undefined))), answer);
-    };
+    return (value, answer) => patch(changedFields(value, saved, patchDepth), answer);
 }
 
 // A write is confirmed by its own response, including backend normalization.
 // `write` sends a draft when the form saves itself (#1111): a choice at once, typed text when focus
 // leaves the group or on Enter. `canSave` may be a function of the draft; a draft it refuses is
-// not sent. `patch`, in place of `write`, is given only the changed top-level fields, for setters
-// that merge them.
+// not sent. `patch`, in place of `write`, is given only the changed fields, for setters that merge
+// them.
 // `_error` is the caller's error state, which the draft does not read: it reports through updateError.
 // With a saved value that is always there the draft is too: the saved value until it is made.
 export function useSettingsDraft<T extends object>(saved: T, _error: unknown, updateError: (code: string | null) => void,

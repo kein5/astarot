@@ -78,7 +78,8 @@ export const SourceModels = () => {
     const busy = running || !!asked;
     const choose = (source: CaptionSource, value: string) => {
         if (source === "speaker" && value === SAME) {
-            void sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...profile, listening_model: "" } } });
+            // Only the field it changes: the core keeps the other saved settings (AR-07).
+            void sendSpeech("/set/data/speech_server_settings", { profiles: { asr: { listening_model: "" } } });
             return;
         }
         if (!catalog || !choice.choices.some(row => row.id === value)) return;

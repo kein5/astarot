@@ -355,7 +355,7 @@ interface Form { profiles?: SpeechProfile[]; devices?: { kind: string; name: str
 async function form({ profiles = ["japanese", "asr"], devices = [], devicesLoaded = true,
     builds = { cpu_build: "separate", gpu_build: "ready" }, device = "auto", draftAsr = {}, state = {}, error = null, words = [] }: Form = {}) {
     const runtime = hooks(), sent: unknown[][] = [], edits: unknown[] = [], commits: unknown[] = [];
-    let options: { write?: (value: unknown, write?: unknown) => unknown } = {};
+    let options: { patch?: (value: unknown, write?: unknown) => unknown } = {};
     const profile = { model: "m.gguf", voice_file: "", vad_model: "v.gguf", diarization_model: "", listening_model: "", device, low_latency: false };
     const settings = { profiles: { japanese: { ...profile }, asr: { ...profile } } };
     const draft = { profiles: { japanese: { ...profile }, asr: { ...profile, ...draftAsr } } };
@@ -395,7 +395,7 @@ async function form({ profiles = ["japanese", "asr"], devices = [], devicesLoade
         assert.equal(typeof edit, "function", "an edit is an update of the draft");
         return unchecked<(previous: unknown) => unknown>(edit)(draft);
     };
-    return { render, sent, edits, commits, applied, write: (value: unknown, write?: unknown) => options.write?.(value, write) };
+    return { render, sent, edits, commits, applied, write: (value: unknown, write?: unknown) => options.patch?.(value, write) };
 }
 
 // #1111: the form saves itself through the servers' settings write, and each field edits its own
