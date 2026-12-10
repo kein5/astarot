@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use astarot_core::dispatch::{Dispatcher, Output, Routes, canonical_lock_key};
+use astarot_core::dispatch::{Dispatcher, IMMEDIATE_ENDPOINTS, Output, Routes, canonical_lock_key};
 use astarot_core::protocol::{Incoming, Reply, ReplyTo, encode_data, parse_line, request_line, response_line_for};
 
 #[derive(Default)]
@@ -350,6 +350,45 @@ fn a_stop_request_skips_a_busy_queue() {
     let lines = lines.wait(1);
     assert_eq!(lines[0].1.as_deref(), Some("/run/stop_voice"));
     assert!(lines[0].3 - start < Duration::from_millis(250), "answered at once while every worker was busy");
+    dispatcher.stop(Duration::from_secs(3));
+}
+
+// CT-20 (docs/spec/contracts.md): every stop request, mute_voice and disable_tts among them and
+// not only stop_voice, is answered at once while other work holds every worker.
+#[test]
+fn every_stop_request_skips_a_busy_queue() {
+    for name in ["/run/stop_voice", "/run/mute_voice", "/run/disable_tts"] {
+        assert!(IMMEDIATE_ENDPOINTS.contains(&name), "{name} skips the queue");
+    }
+    let busy = ["/run/a", "/run/b", "/run/c", "/run/d"];
+    let mut routes = Routes::new();
+    for name in busy {
+        routes.add(name, false, |_| {
+            std::thread::sleep(Duration::from_millis(1500));
+            Reply::ok(json!(true))
+        });
+    }
+    for name in IMMEDIATE_ENDPOINTS {
+        routes.add(name, false, |_| Reply::ok(json!("stopped")));
+    }
+    let (dispatcher, lines) = dispatcher(routes);
+    for name in busy {
+        dispatcher.receive_line(&request_line(name, None));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    let start = Instant::now();
+    for name in IMMEDIATE_ENDPOINTS {
+        dispatcher.receive_line(&request_line(name, None));
+    }
+    let lines = lines.wait(IMMEDIATE_ENDPOINTS.len());
+    assert!(lines.len() >= IMMEDIATE_ENDPOINTS.len(), "not every stop was answered: {lines:?}");
+    let stops = &lines[..IMMEDIATE_ENDPOINTS.len()];
+    let answered: Vec<&str> = stops.iter().map(|line| line.1.as_deref().unwrap_or_default()).collect();
+    assert_eq!(answered, IMMEDIATE_ENDPOINTS, "every stop is answered before the busy work");
+    for line in stops {
+        assert_eq!(line.0, 200, "{:?}", line.1);
+        assert!(line.3 - start < Duration::from_millis(250), "{:?} answered at once while every worker was busy", line.1);
+    }
     dispatcher.stop(Duration::from_secs(3));
 }
 
