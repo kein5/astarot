@@ -19,6 +19,7 @@ use astarot_ui::about_page::AboutPage;
 use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::device_page::{DevicePage, Source};
+use astarot_ui::experimental_page::ExperimentalPage;
 use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::ocr_page::OcrPage;
 use astarot_ui::transcription_page::TranscriptionPage;
@@ -67,6 +68,7 @@ struct Host {
     translation: TranslationPage,
     transcription: TranscriptionPage,
     tts: TtsPage,
+    experimental: ExperimentalPage,
     /// The models of one's own, and the uses the catalog lets them have.
     user_models: astarot_ui::user_models::UserModels,
     uses: Vec<astarot_ui::user_models::Use>,
@@ -130,6 +132,7 @@ impl App for Host {
                     self.tts.show_engines(ui, &theme, page, &config, None);
                     self.opened.extend(self.tts.show_rest(ui, &theme, page, &config, None, &self.urls, Instant::now()));
                 }
+                PageId::ExperimentalFeatures => self.opened.extend(self.experimental.show(ui, &theme, page, &config, None)),
                 _ => page.pending(ui),
             });
         });
@@ -203,7 +206,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), user_models: astarot_ui::user_models::UserModels::new(), uses: Vec::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), experimental: ExperimentalPage::new(), user_models: astarot_ui::user_models::UserModels::new(), uses: Vec::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -1515,4 +1518,60 @@ fn the_models_of_ones_own_are_listed_with_their_files_and_the_form_names_the_fil
     // The form names where the use takes its files, and what the app has not checked.
     assert!(stage.says("Model file (.gguf)"));
     assert!(stage.says("This app has not checked where a registered model comes from or its license."));
+}
+// ------------------------------------------------------------------------- the Experimental page
+
+#[test]
+fn every_feature_is_off_until_turned_on_and_says_what_turning_it_on_changes() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        use astarot_i18n::keys::config_page::experimental_features as text;
+        let stage = Stage::on(PageId::ExperimentalFeatures);
+        assert!(stage.says(&text::NOTICE.to_string()), "{language}");
+        for (label, lead) in [
+            (text::items::saved_phrases::LABEL, text::items::saved_phrases::LEAD),
+            (text::items::talk_ai_proxy::LABEL, text::items::talk_ai_proxy::LEAD),
+            (text::items::avatar_parameters::LABEL, text::items::avatar_parameters::LEAD),
+        ] {
+            let switch = stage.node(Role::Switch, &label.to_string());
+            assert_eq!(switch.toggled(), Some(Toggled::False), "{language}: {label:?}");
+            assert!(switch.is_disabled(), "{language}: no core, no press");
+            assert!(stage.says(&lead.to_string()), "{language}: {lead:?}");
+        }
+        // Nothing under the switches while the features are off.
+        assert!(stage.find(Role::Switch, &text::items::avatar_parameters::state::LABEL.to_string()).is_none());
+        assert!(stage.find(Role::Button, &format!("{}: {}", text::items::saved_phrases::page::LABEL, astarot_i18n::keys::config_page::side_menu_labels::SAVED_PHRASES)).is_none());
+    }
+}
+
+#[test]
+fn the_features_turned_on_show_their_page_and_the_avatar_links_parts_and_names() {
+    let _language = astarot_i18n::testing::use_language("en");
+    use astarot_i18n::keys::config_page::experimental_features::items::avatar_parameters as avatar;
+    let mut stage = Stage::on(PageId::ExperimentalFeatures);
+    stage.app.config.set("EXPERIMENTAL_FEATURES", serde_json::json!({ "saved_phrases": true, "avatar_parameters": true })).expect("saved");
+    stage.app.config.set("AVATAR_PARAMETERS", serde_json::json!({ "state": true, "controls": false, "proxy": true, "names": { "rvc": "Mine/RVC" } })).expect("saved");
+    stage.frames(3);
+    // The page Saved phrases adds is led to from here.
+    stage.click(Role::Button, "Saved phrases page: Saved phrases");
+    assert_eq!(stage.app.opened, [PageId::SavedPhrases]);
+
+    for (label, on) in [(avatar::state::LABEL, true), (avatar::controls::LABEL, false), (avatar::proxy::LABEL, true)] {
+        let expected = if on { Toggled::True } else { Toggled::False };
+        assert_eq!(stage.node(Role::Switch, &label.to_string()).toggled(), Some(expected), "{label:?}");
+    }
+    // The names of the parts that are on, with what is saved; the controls' names are hidden.
+    let names = stage.labels(Role::TextInput);
+    for shown in [avatar::names::speaking::LABEL, avatar::names::rvc::LABEL, avatar::names::proxy::LABEL] {
+        assert!(names.contains(&shown.to_string()), "{shown:?}: {names:?}");
+    }
+    assert!(!names.contains(&avatar::names::toggle_tts::LABEL.to_string()), "{names:?}");
+    assert!(stage.nodes().iter().any(|(_, n)| n.role() == Role::TextInput && n.value() == Some("Mine/RVC")));
+    assert!(stage.nodes().iter().any(|(_, n)| n.role() == Role::TextInput && n.value() == Some("ASTAROT/Speaking")), "the default where nothing is saved");
+}
+
+#[test]
+fn the_search_finds_each_feature_on_the_experimental_page() {
+    let ids: Vec<&str> = SETTINGS.iter().filter(|entry| entry.page == PageId::ExperimentalFeatures).map(|entry| entry.id).collect();
+    assert_eq!(ids, ["experimental_features.saved_phrases", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters"]);
 }
