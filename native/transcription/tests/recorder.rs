@@ -16,7 +16,7 @@ use astarot_test_fakes::transcription_capture::{FakeCapture, quiet, speech};
 use astarot_transcription::Transcript;
 use astarot_transcription::capture::{Capture, CaptureError, CapturePlatform, OnAudio, OnError, Source, Target};
 use astarot_transcription::providers::{ApiError, AsrFailed, Candidate, Endpoints, Engine, Recognizer};
-use astarot_transcription::recorder::{Event, Failure, Recognize, Recorder, Settings};
+use astarot_transcription::recorder::{Event, Failure, Hold, Recognize, Recorder, Settings};
 use astarot_transcription::vad::{Cut, Noted, Segment, Segmenter, Segments, Vad, VadEngine};
 use astarot_translation::http::loopback_only;
 use common::{device, diagnostics, eventually_or};
@@ -123,7 +123,7 @@ fn volume_meter_mode_emits_energy_and_tracks_recent_level() {
         "level must reflect recent loud block inside 500ms window, got {}",
         recorder.level()
     );
-    assert!(!events.lock().unwrap().iter().any(|e| matches!(e, Event::Transcript(_) | Event::Failed(_))));
+    assert!(!events.lock().unwrap().iter().any(|e| matches!(e, Event::Transcript(..) | Event::Failed(_))));
 
     // After LEVEL_WINDOW (500 ms) of silence, level drops back to 0.
     eventually_or(
@@ -188,7 +188,7 @@ fn records_speech_converts_to_mono_and_delivers_transcript_through_fake_asr() {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|e| matches!(e, Event::Transcript(t) if t.text == "hello from cloud"))
+                .any(|e| matches!(e, Event::Transcript(t, _) if t.text == "hello from cloud"))
         },
         || format!("events={:?}", *events.lock().unwrap()),
     );
@@ -199,7 +199,7 @@ fn records_speech_converts_to_mono_and_delivers_transcript_through_fake_asr() {
     let transcript = evs
         .iter()
         .find_map(|e| match e {
-            Event::Transcript(t) => Some(t),
+            Event::Transcript(t, _) => Some(t),
             _ => None,
         })
         .unwrap();
@@ -342,7 +342,7 @@ fn pause_holds_back_events_while_keeping_level_and_resume_resets_utterance() {
         base_settings(),
         Some(recognize),
         true,
-        Some(Arc::clone(&paused)),
+        Some(Hold { paused: Arc::clone(&paused), ..Hold::default() }),
         on_event,
     )
     .unwrap();
@@ -380,7 +380,7 @@ fn pause_holds_back_events_while_keeping_level_and_resume_resets_utterance() {
     capture.hear(Source::Mic, &[speech(400), quiet(900)]);
     eventually_or(
         "post-resume transcript",
-        || events.lock().unwrap().iter().any(|e| matches!(e, Event::Transcript(t) if t.text == "heard-1")),
+        || events.lock().unwrap().iter().any(|e| matches!(e, Event::Transcript(t, _) if t.text == "heard-1")),
         || format!("events={:?}", *events.lock().unwrap()),
     );
     assert!(events.lock().unwrap().iter().any(|e| matches!(e, Event::Energy(_))));
@@ -439,7 +439,7 @@ fn stop_within_reports_in_flight_request_and_drops_late_result() {
         || !log.lock().unwrap().is_empty(),
         || format!("log={:?}", *log.lock().unwrap()),
     );
-    assert!(!events.lock().unwrap().iter().any(|e| matches!(e, Event::Transcript(_))));
+    assert!(!events.lock().unwrap().iter().any(|e| matches!(e, Event::Transcript(..))));
 }
 
 #[test]
@@ -674,7 +674,7 @@ fn vad_path_records_diagnostics_drops_oldest_on_queue_full_and_handles_format_ch
     );
 
     let transcript_count = || {
-        events.lock().unwrap().iter().filter(|e| matches!(e, Event::Transcript(_))).count()
+        events.lock().unwrap().iter().filter(|e| matches!(e, Event::Transcript(..))).count()
     };
 
     // Unblock recognizer and wait until all 21 transcripts (1 initial + 20 queued after dropping 2)
@@ -760,7 +760,7 @@ fn vad_path_records_diagnostics_drops_oldest_on_queue_full_and_handles_format_ch
             && l.contains("vad_wait_ms(n=2,samples=2,p50=0.0,p95=300.0,max=300.0)")),
         "expected exact VAD, queue drop, and timing summary: {lines:?}"
     );
-    assert!(events.lock().unwrap().iter().any(|e| matches!(e, Event::Transcript(_))));
+    assert!(events.lock().unwrap().iter().any(|e| matches!(e, Event::Transcript(..))));
 }
 
 #[test]
@@ -805,4 +805,106 @@ fn volume_meter_mode_does_not_queue_vad_segments() {
         !lines.iter().any(|l| l.contains("audio_queue is full") || l.contains("audio_drop=")),
         "volume-meter mode must not enqueue segments: {lines:?}"
     );
+}
+
+/// RR-02 (#1999): once the owner's delivery epoch moves, what was heard before it is neither
+/// asked about nor joined to what is heard after it, and each transcript carries the epoch its
+/// audio was heard in.
+#[test]
+fn a_revocation_drops_what_was_heard_before_it_and_transcripts_carry_their_epoch() {
+    let capture = FakeCapture::new();
+    capture.set_format(Source::Mic, 16000, 1);
+    let outputs = Arc::new(Mutex::new(VecDeque::new()));
+    let resets = Arc::new(AtomicUsize::new(0));
+    let vad = Vad(Arc::new(ScriptedVad {
+        outputs: Arc::clone(&outputs),
+        resets: Arc::clone(&resets),
+        created: Arc::new(Mutex::new(Vec::new())),
+    }));
+    // The VAD cuts `segments` at the next piece of audio. An empty batch after them tells when
+    // the listener has queued them and looked at the epoch again.
+    let cut = |segments: Vec<Segment>| {
+        {
+            let mut outputs = outputs.lock().unwrap();
+            outputs.push_back(Segments { energies: Vec::new(), segments, noted: Vec::new() });
+            outputs.push_back(Segments::default());
+        }
+        eventually_or(
+            "the listener took what the VAD cut",
+            || outputs.lock().unwrap().is_empty(),
+            || format!("outputs={}", outputs.lock().unwrap().len()),
+        );
+    };
+    let segment = |samples: usize, cut: Cut| Segment { samples: vec![1000; samples], cut };
+
+    // The first request holds its answer until the test lets it go.
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (answer, answered) = channel::<()>();
+    let recognize: Recognize = {
+        let asked = Arc::clone(&asked);
+        Box::new(move |samples, _| {
+            let count = {
+                let mut asked = asked.lock().unwrap();
+                asked.push(samples.len());
+                asked.len()
+            };
+            if count == 1 {
+                let _ = answered.recv_timeout(Duration::from_secs(10));
+            }
+            Ok(Some(Transcript { text: samples.len().to_string(), language: None, asr_ms: 1 }))
+        })
+    };
+    let hold = Hold::default();
+    let (on_event, events) = event_sink();
+    let transcripts = || -> Vec<(String, u64)> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|event| match event {
+                Event::Transcript(transcript, heard_in) => Some((transcript.text.clone(), *heard_in)),
+                _ => None,
+            })
+            .collect()
+    };
+    let mut recorder = Recorder::start(
+        &capture,
+        Source::Mic,
+        &[device("Mic", Some("{m}"))],
+        Settings { vad: Some(vad), ..base_settings() },
+        Some(recognize),
+        false,
+        Some(hold.clone()),
+        on_event,
+    )
+    .unwrap();
+
+    // A is asked about. B is heard while A's request runs, and then delivery is revoked.
+    cut(vec![segment(16000, Cut::Silence)]);
+    eventually_or("A was asked about", || asked.lock().unwrap().len() == 1, || format!("asked={:?}", *asked.lock().unwrap()));
+    cut(vec![segment(8000, Cut::Silence)]);
+    hold.epoch.fetch_add(1, Ordering::SeqCst);
+    cut(Vec::new());
+    answer.send(()).unwrap();
+    eventually_or("A's transcript", || transcripts().len() == 1, || format!("transcripts={:?}", transcripts()));
+
+    // C starts an utterance after the revocation, and its interim result is asked about. Then
+    // delivery is revoked again, and D ends the utterance.
+    cut(vec![segment(4800, Cut::Limit)]);
+    eventually_or("C's transcript", || transcripts().len() == 2, || format!("transcripts={:?}", transcripts()));
+    hold.epoch.fetch_add(1, Ordering::SeqCst);
+    cut(Vec::new());
+    cut(vec![segment(1600, Cut::Silence)]);
+    eventually_or("D's transcript", || transcripts().len() == 3, || format!("transcripts={:?}", transcripts()));
+    assert!(recorder.stop());
+
+    // Each request has 0.8 s of quiet (12800 samples) around what was heard. B (8000) is never
+    // asked about, and D is not joined to C (4800 + 1600).
+    assert_eq!(*asked.lock().unwrap(), [28800, 17600, 14400], "audio heard before a revocation was asked about");
+    assert_eq!(
+        transcripts(),
+        [("28800".to_string(), 0), ("17600".to_string(), 1), ("14400".to_string(), 2)],
+        "a transcript does not carry the epoch its audio was heard in"
+    );
+    assert_eq!(resets.load(Ordering::SeqCst), 2, "the VAD kept what it gathered across a revocation");
 }

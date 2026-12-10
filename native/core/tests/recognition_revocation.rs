@@ -14,7 +14,9 @@
 //! `realtime_mute_during_translation_revokes_every_late_output`,
 //! `mic_mute_does_not_revoke_other_sources`, `vrc_mute_sync_off_leaves_mic_delivery_unchanged`,
 //! `realtime_muted_captions_and_new_results_after_unmute`). Text admitted before a mute stays
-//! undelivered once the mute is lifted (decision 55 of `docs/internals/core-integration.md`).
+//! undelivered once the mute is lifted (decision 55 of `docs/internals/core-integration.md`), and
+//! so is what the recognition service is asked about, or what waits to be asked about, when the
+//! mute comes; what waits is not sent to the service at all (RR-02, #1999).
 //! The translation is DeepL on `FakeProviders`, held until the test releases it; recognition is
 //! `common::fake_asr` with the devices of `common::fake_capture`, and OSC is `common::fake_osc`.
 //!
@@ -107,6 +109,16 @@ fn start_with(platform: Platform, saved: Value, realtime_limits: RealtimeLimits)
     Run { ui, capture, asr, audio, providers, chatbox, osc: opened, release: Mutex::new(None) }
 }
 
+/// Waits up to 10 s for `condition`: a few seconds of audio play in real time, also on a slow
+/// runner.
+fn within(what: &str, mut condition: impl FnMut() -> bool, explain: impl Fn() -> String) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !condition() {
+        assert!(Instant::now() < deadline, "{what} did not happen within 10 s; {}", explain());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// The recognition switch of a source and the message it delivers.
 fn switch(source: Source) -> (&'static str, &'static str) {
     match source {
@@ -127,6 +139,46 @@ impl Run {
         let osc = self.osc.last();
         *osc.mute.lock().unwrap() = Some(muted);
         osc.vrchat_sends(PARAMETER_MUTE_SELF, vec![OscArg::Bool(muted)]);
+    }
+
+    /// VRChat unmutes the user, which OSCQuery confirms; returns once the microphone is heard
+    /// again. The volume meter must be on: it reports nothing while the microphone is held back.
+    fn vrchat_unmutes(&self) {
+        let osc = self.osc.last();
+        let asked = osc.mute_queries.load(std::sync::atomic::Ordering::SeqCst);
+        self.vrchat_mutes(false);
+        eventually("the unmute is confirmed", || osc.mute_queries.load(std::sync::atomic::Ordering::SeqCst) > asked);
+        // A level from a piece of audio heard before the mute can still be on its way; the
+        // second is heard after the unmute.
+        let mark = self.ui.lines().len();
+        eventually("the microphone is heard again", || self.ui.on(mark, "/run/check_mic_volume").len() >= 2);
+    }
+
+    /// Holds the recognition service's answer to the next request until the returned sender
+    /// sends.
+    fn hold_the_engine(&self) -> Sender<()> {
+        let (answer, gate) = channel();
+        *self.asr.behaviour.transcription_gate.lock().unwrap() = Some(gate);
+        answer
+    }
+
+    /// Waits until the recognition service has been asked `count` times in all.
+    fn engine_asked(&self, count: usize) {
+        within(
+            "the recognition service is asked",
+            || self.asr.fields.lock().unwrap().len() >= count,
+            || format!("asked {} times", self.asr.fields.lock().unwrap().len()),
+        );
+    }
+
+    /// Waits until the volume meter has reported, after `mark`, a sound after quiet twice.
+    fn meter_heard_two_sounds(&self, mark: usize) {
+        let levels = || -> Vec<u64> { self.ui.on(mark, "/run/check_mic_volume").iter().filter_map(|l| l["result"].as_u64()).collect() };
+        within(
+            "the volume meter reports both sounds",
+            || levels().windows(2).filter(|pair| pair[0] == 0 && pair[1] > 0).count() >= 2,
+            || format!("levels {:?}", levels()),
+        );
     }
 
     /// VRChat mutes and unmutes the user; returns once the unmute is confirmed and applied.
@@ -391,6 +443,81 @@ fn without_mute_sync_a_vrchat_mute_leaves_the_microphone_text() {
     run.vrchat_mutes(true);
     run.release();
     run.delivered(mark, Source::Mic);
+    run.ui.stop();
+}
+
+/// Mute sync on, Mic input and its volume meter on: the meter tells when the microphone is heard.
+fn listening_with_mute_sync() -> Run {
+    let run = start(Platform::Windows, json!({}));
+    run.mute_sync();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    assert_eq!(run.ui.ok("/set/enable/check_mic_threshold", None), true);
+    run
+}
+
+/// The microphone's next utterance after the unmute goes out. The transcription thread takes
+/// utterances in order, so whatever came before it has been handled by then.
+fn heard_after_the_unmute(run: &Run, mark: usize) {
+    *run.asr.behaviour.text.lock().unwrap() = "また話した".into();
+    run.capture.hear(Source::Mic, &[speech(900), quiet(1200)]);
+    let (_, message) = switch(Source::Mic);
+    run.ui.wait_from(mark, "the utterance after the unmute", |l| {
+        l["endpoint"] == message && l["result"]["original"]["message"] == "また話した"
+    });
+}
+
+/// What was heard before the mute reached neither the UI, the chat box nor the conversation log.
+fn nothing_from_before_the_mute_went_out(run: &Run, mark: usize) {
+    let (_, message) = switch(Source::Mic);
+    let delivered: Vec<Value> = run.ui.on(mark, message).iter().map(|l| l["result"]["original"]["message"].clone()).collect();
+    assert_eq!(delivered, [json!("また話した")], "what was heard before the mute went out");
+    let sent = run.chatbox_text(Duration::from_secs(5)).expect("the chat box got nothing");
+    assert!(sent.contains("また話した"), "the chat box got what was heard before the mute first: {sent}");
+    assert!(!run.conversation_log().contains("こんにちは"), "the conversation log got what was heard before the mute");
+}
+
+#[test]
+fn a_vrchat_mute_while_the_engine_is_asked_drops_what_it_answers() {
+    // RR-02 (#1999): VRChat mutes and unmutes the user while the recognition service is asked
+    // about what they said before. The answer comes after the unmute and goes nowhere: the
+    // transcript keeps the delivery epoch its audio was heard in, which the mute revoked. Before,
+    // its guard was made when the answer came, with the epoch after the mute.
+    let run = listening_with_mute_sync();
+    let answer = run.hold_the_engine();
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Mic, &[speech(900), quiet(1200)]);
+    run.engine_asked(1);
+    run.vrchat_mutes(true);
+    run.vrchat_unmutes();
+    answer.send(()).unwrap();
+    heard_after_the_unmute(&run, mark);
+    nothing_from_before_the_mute_went_out(&run, mark);
+    run.ui.stop();
+}
+
+#[test]
+fn what_the_microphone_heard_before_a_vrchat_mute_is_not_sent_to_the_engine() {
+    // RR-02 (#1999): while the recognition service is asked about one utterance, the user says a
+    // second one, which waits in the recorder's queue, and then VRChat mutes them. The second is
+    // not sent to the service, during the mute or after it. Before, it was sent as soon as the
+    // first answer came, during the mute.
+    let run = listening_with_mute_sync();
+    let answer = run.hold_the_engine();
+    let mark = run.ui.lines().len();
+    run.capture.hear(Source::Mic, &[speech(900), quiet(1200)]);
+    run.engine_asked(1);
+    // The second utterance, then a sound too short to be one: once the meter has reported that
+    // sound, the recorder has queued the second.
+    let heard = run.ui.lines().len();
+    run.capture.hear(Source::Mic, &[speech(900), quiet(1200), speech(100)]);
+    run.meter_heard_two_sounds(heard);
+    run.vrchat_mutes(true);
+    answer.send(()).unwrap();
+    run.vrchat_unmutes();
+    heard_after_the_unmute(&run, mark);
+    // Asked about: the first utterance and the one after the unmute.
+    assert_eq!(run.asr.fields.lock().unwrap().len(), 2, "the utterance queued before the mute was sent to the service");
+    nothing_from_before_the_mute_went_out(&run, mark);
     run.ui.stop();
 }
 
