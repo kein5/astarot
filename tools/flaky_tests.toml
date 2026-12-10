@@ -45,6 +45,12 @@ fixed = 2026-11-28
 pull_request = 1416
 
 [[tests]]
+test = "native/core/tests/translation_llama.rs::a_translation_llm_runs_on_the_server_it_starts_and_hands_other_models_back"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2047
+
+[[tests]]
 test = "native/core/tests/realtime_servers.rs::talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server"
 state = "fixed"
 fixed = 2026-12-09
