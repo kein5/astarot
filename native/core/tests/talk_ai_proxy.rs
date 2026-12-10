@@ -1060,7 +1060,9 @@ fn each_setting_and_each_end_ends_the_session_for_good_and_the_link_off_sends_no
         assert_eq!(run.status()["phase"], "idle", "{how}: the session came back");
         let resumed = ui.request("/set/data/talk_ai_proxy_resume", Some(json!({ "session_id": session_id })));
         assert_ne!(resumed["status"], 200, "{how}: Resume was taken: {resumed}");
-        assert_eq!((run.status()["phase"].clone(), run.status()["session_id"].clone()), (json!("idle"), Value::Null), "{how}");
+        // The status still names the session that started last, ended: no other session began.
+        let status = run.status();
+        assert_eq!((status["phase"].clone(), status["proxy_state"].clone(), &status["session_id"]), (json!("idle"), Value::Null, session_id), "{how}");
     };
 
     // Each of its settings, saved while a session is open. The local URL and the backend come
