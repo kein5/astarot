@@ -86,7 +86,7 @@ fn every_endpoint_is_specified_and_waits_as_specified() {
 /// keys of those requests, and keeps what it found as it comes: a key, a URL, a model or a server
 /// setting saved meanwhile was overwritten. So every request that writes under a service's lock
 /// key (`/lock/credential/<service>`) or the servers' (`/lock/obs_websocket_lifecycle`) waits for
-/// start-up to end. The reads still answer from the start.
+/// start-up to end. The reads keep the wait each had.
 #[test]
 fn the_writes_of_what_start_up_checks_wait_for_it_to_end() {
     let routes = routes();

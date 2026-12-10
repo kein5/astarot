@@ -526,7 +526,9 @@ fn a_saved_ollama_url_is_checked_at_start_up_and_a_public_one_is_dropped() {
 /// and start-up then put the old server's connection back under the new address (RV-14 in
 /// `docs/spec/atomicity.md`, #2056). The save now waits for start-up to end. The old server holds
 /// start-up's check here; the save is not answered while it holds, and then runs after start-up.
-/// The 0.5 s given to the save before letting the check go only decides whether a save that does
+/// A read of the model list sent after the save takes its turn after it: it answers the new
+/// server's list, not the empty one of the connection start-up had not put in yet. The 0.5 s
+/// given to the save before letting the check go only decides whether a save or a read that does
 /// not wait would be caught; one that waits is never answered meanwhile. Both stay within the 2 s
 /// the tests' transport waits for an answer.
 #[test]
@@ -541,14 +543,18 @@ fn a_new_address_saved_during_start_up_waits_for_it_and_stands() {
         old.wait_held("start-up's check");
         let (save, url) = (format!("/set/data/{name}_url"), fake.url_of(prefix));
         let mark = ui.send(&save, Some(json!(url)));
+        let list = format!("/get/data/selectable_{name}_model_list");
+        ui.send(&list, None);
         std::thread::sleep(Duration::from_millis(500));
         assert!(ui.on(mark, &save).is_empty(), "{name}: the save ran during start-up: {:?}", ui.on(mark, &save));
+        assert!(ui.on(mark, &list).is_empty(), "{name}: the read went before the save: {:?}", ui.on(mark, &list));
         old.release();
         ui.ready();
         let answer = ui.wait_endpoint(mark, &save);
         assert_eq!(answer["result"], json!(url), "{name}: {answer}");
+        assert_eq!(ui.wait_endpoint(mark, &list)["result"], json!([model]), "{name}: the read after the save");
         assert_eq!(ui.ok(&format!("/get/data/connected_{name}"), None), true, "{name}");
-        assert_eq!(ui.ok(&format!("/get/data/selectable_{name}_model_list"), None), json!([model]), "{name}: the new server's models");
+        assert_eq!(ui.ok(&list, None), json!([model]), "{name}: the new server's models");
         assert_eq!(ui.ok(&format!("/get/data/selected_{name}_model"), None), model, "{name}");
         let offered = ui.ok("/get/data/selectable_translation_engines", None);
         assert!(offered.as_array().unwrap().contains(&json!(engine)), "{name}: {offered}");
