@@ -33,8 +33,8 @@ fn installer_template() -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-// CT-03 (docs/spec/contracts.md): the app ID moved with a migration: the uninstaller also removes
-// the data of the old app ID.
+// CT-03 (docs/spec/contracts.md): the uninstaller's template names the old app ID and removes its
+// data folders too. The uninstaller is not run here.
 #[test]
 fn the_uninstaller_also_removes_the_data_of_the_old_app_id() {
     // ADR-014, 2.5: "delete the app data" takes the WebView folders of both app IDs.
@@ -49,8 +49,9 @@ fn the_uninstaller_also_removes_the_data_of_the_old_app_id() {
     }
 }
 
-// CT-03 (docs/spec/contracts.md): the installer finds an install recorded under the old name and
-// moves it.
+// CT-03 (docs/spec/contracts.md): the installer's template names the keys, folder and files of an
+// install under the old name, and the folder it moves to. Finding and moving such an install is
+// not run here; it is checked on a real Windows PC.
 #[test]
 fn the_installer_moves_the_install_between_the_names_written_here() {
     // ADR-014, 2.5: the keys and the default folder of 0.5.0 and earlier, the keys and the default
