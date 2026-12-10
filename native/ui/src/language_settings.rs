@@ -177,6 +177,9 @@ pub struct LanguageSettings {
     /// What the core refused of the last change, in words.
     refusal: Option<String>,
     was_ready: bool,
+    /// The choices are to be read again before they are used: [`Self::refresh`] was called and
+    /// not all of the reads sent after it are in.
+    stale: bool,
 }
 
 const READS: [&str; 6] = [
@@ -205,6 +208,22 @@ impl LanguageSettings {
 
     pub fn refusal(&self) -> Option<&str> {
         self.refusal.as_deref()
+    }
+
+    /// Reads every choice again at the next [`Self::poll`]: another screen may have changed the
+    /// preset in use since they were read. Until the new answers are in, [`Self::is_fresh`] is
+    /// false.
+    pub fn refresh(&mut self) {
+        for slot in &mut self.reads {
+            slot.cancel();
+        }
+        self.asked = None;
+        self.stale = true;
+    }
+
+    /// Whether the choices are read, and read again since [`Self::refresh`] was last called.
+    pub fn is_fresh(&self) -> bool {
+        self.is_loaded() && !self.stale && !self.write.is_pending()
     }
 
     /// Once a frame while the section is shown: reads the choices when they are due, and takes
@@ -252,6 +271,10 @@ impl LanguageSettings {
         } else if self.settling && self.asked.is_some() && self.reads.iter().all(|slot| !slot.is_pending()) {
             // Every read sent after the change is in.
             self.settling = false;
+        }
+        if self.stale && self.asked.is_some() && self.reads.iter().all(|slot| !slot.is_pending()) {
+            // Every read sent after the refresh is in.
+            self.stale = false;
         }
         // Not while a change is on its way: its answer is followed by a read of its own.
         if !self.write.is_pending() && self.asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY) {

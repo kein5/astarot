@@ -144,9 +144,15 @@ impl AvatarControls {
         }
     }
 
-    /// Drops every value that waits.
+    /// Drops every value that waits, and the languages asked for.
     pub fn forget(&mut self) {
         self.waiting = [None; 3];
+        self.languages.clear();
+    }
+
+    /// Whether a language waits to be chosen.
+    pub fn has_language(&self) -> bool {
+        !self.languages.is_empty()
     }
 
     /// The switches to press now, given each one as it is: the ones whose value waits and that
@@ -224,9 +230,11 @@ mod tests {
         // Settled off: pressed once, and then no more.
         assert_eq!(controls.presses(|_| SwitchNow { on: false, changing: false }), [Target::Translation]);
         assert!(controls.presses(|_| SwitchNow { on: false, changing: false }).is_empty());
-        // The avatar changed: what waited is dropped.
+        // The avatar changed: what waited is dropped, the languages asked for too.
         controls.waiting = [Some(true), Some(true), Some(true)];
+        controls.ask_language(true, "ja-JP");
+        assert!(controls.has_language());
         controls.forget();
-        assert!(!controls.is_waiting());
+        assert!(!controls.is_waiting() && !controls.has_language());
     }
 }
