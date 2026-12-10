@@ -5,7 +5,7 @@ era: rust-core
 validity: current
 implementation_status: partial
 implementation_checked: 2026-12-09
-implementation_note: CPUI のクレート（native/segal-cpui、native/platform、native/ui、native/ui-vr、native/overlay、native/i18n、native/app）は main にあり、cpui は 0.1.4 に固定している。配布しているのは Tauri のアプリで、CPUI のアプリ（astarot-app）は配布物に入れていない（Cargo.toml の default-members は src-tauri だけ）。どの画面まで移したかは、この ADR を書くときには確かめていない。
+implementation_note: CPUI のクレート（native/segal-cpui、native/platform、native/ui、native/ui-vr、native/overlay、native/i18n、native/app）は main にあり、cpui は 0.2.0 に固定している。配布しているのは Tauri のアプリで、CPUI のアプリ（astarot-app）は配布物に入れていない（Cargo.toml の default-members は src-tauri だけ）。どの画面まで移したかは、この ADR を書くときには確かめていない。
 evidence:
   - docs/adr/adr-021-native-ui-on-cpui.md
   - docs/adr/adr-010-frontend-stack.md
@@ -86,7 +86,7 @@ Gains
 
 Costs and risks
 
-- The React UI, its component kit and its tests are rewritten. Until the CPUI app ships, a feature that changes a screen may have to be built twice, and logic that both apps hold stays duplicated.
+- The React UI, its component kit and its tests are rewritten. Until the CPUI app ships, a feature that changes a screen may have to be built twice, and logic that both apps hold stays duplicated. Which components the CPUI kit, Segal for CPUI, has so far is kept in the [Segal component inventory](../design/components/segal-inventory.md).
 - CPUI is young. Its API can change between versions, and what it lacks has to be built in the app or proposed upstream. The Wayland caption overlay draws through the app's own layer-shell backend, and on 2026-12-06 the request for layer-shell support in CPUI was closed as not planned (Issue #1892).
 - Japanese input through the input methods of Windows and Linux has been checked by tests that feed input events (PR #1859). Whether it has been checked by hand on real PCs was not confirmed when this ADR was written. It needs those checks before the CPUI app ships.
 - The accessibility of the CPUI screens (keyboard operation, visible focus, screen readers, reduced motion, long Japanese text, narrow windows) is not inherited from the browser. It has to be built and checked screen by screen.
@@ -185,7 +185,7 @@ CPUI（crates.io の `cpui`、Apache-2.0）は、CPU で描く Rust の UI の�
 
 負担とリスク
 
-- React の UI、その部品のキット、その試験を書き直す。CPUI のアプリを配布するまでは、画面を変える機能を 2 回作ることがあり、両方のアプリが持つ処理は重複したままになる。
+- React の UI、その部品のキット、その試験を書き直す。CPUI のアプリを配布するまでは、画面を変える機能を 2 回作ることがあり、両方のアプリが持つ処理は重複したままになる。CPUI のキットである CPUI 版 Segal がどの部品を持っているかは、[Segal の部品の棚卸し](../design/components/segal-inventory.md#segal-の部品の棚卸し日本語版)に記録している。
 - CPUI は新しい。版の間で API が変わりうるし、足りないものはアプリの側で作るか、上流に提案することになる。Wayland の字幕オーバーレイは、アプリの自前の layer-shell のバックエンドで描いている。CPUI に layer-shell への対応を求めた要望は、2026-12-06 に「予定なし」で閉じられた（Issue #1892）。
 - Windows と Linux の入力方式を通した日本語の入力は、入力のイベントを流す試験で確かめてある（PR #1859）。実機で手で確かめたかどうかは、この ADR を書くときには確かめていない。CPUI のアプリを配布する前に、その確認が要る。
 - CPUI の画面のアクセシビリティ（キーボードでの操作、見えるフォーカス、スクリーンリーダー、動きを減らす設定、長い日本語、狭いウィンドウ）は、ブラウザーから引き継げない。画面ごとに作り、確かめる必要がある。

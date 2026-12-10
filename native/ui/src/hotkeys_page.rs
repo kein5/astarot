@@ -31,9 +31,10 @@ use crate::settings_frame::{PageUi, sections};
 
 /// The hotkey actions (the names in `HOTKEYS`) this app carries out. Only these are bound and
 /// shown: a key bound for nothing would be taken from every other program for no effect.
-pub const SERVED: [&str; 8] = [
+pub const SERVED: [&str; 9] = [
     "stop_voice",
     "toggle_voice_mute",
+    "open_quick_chat",
     "toggle_vrct_visibility",
     "toggle_translation",
     "toggle_transcription_send",
@@ -44,6 +45,8 @@ pub const SERVED: [&str; 8] = [
 
 /// The actions of the "Stop and mute" part, first on the page.
 const STOP: [&str; 2] = ["stop_voice", "toggle_voice_mute"];
+/// The action of the "Quick Chat" part, in the page's "More settings" fold.
+const QUICK_CHAT: &str = "open_quick_chat";
 /// The actions of the "Window and feature toggles" part, in the page's "More settings" fold.
 const TOGGLES: [&str; 6] = ["toggle_vrct_visibility", "toggle_translation", "toggle_transcription_send", "toggle_transcription_receive", "toggle_tts", "toggle_rvc"];
 
@@ -64,6 +67,7 @@ pub fn row_id(action: &str) -> &'static str {
     match action {
         "stop_voice" => "hotkeys.stop_voice",
         "toggle_voice_mute" => "hotkeys.toggle_voice_mute",
+        "open_quick_chat" => "hotkeys.open_quick_chat",
         "toggle_vrct_visibility" => "hotkeys.toggle_vrct_visibility",
         "toggle_translation" => "hotkeys.toggle_translation",
         "toggle_transcription_send" => "hotkeys.toggle_transcription_send",
@@ -79,6 +83,7 @@ pub fn action_label(action: &str) -> String {
     match action {
         "stop_voice" => text::stop_voice::LABEL.to_string(),
         "toggle_voice_mute" => text::toggle_voice_mute::LABEL.to_string(),
+        "open_quick_chat" => quick_chat::LABEL.to_string(),
         "toggle_vrct_visibility" => text::toggle_vrct_visibility::LABEL.to_string(),
         "toggle_translation" => tr!(text::toggle_translation::LABEL, translation = main_page::TRANSLATION.to_string()).to_string(),
         "toggle_transcription_send" => {
@@ -212,6 +217,8 @@ pub struct HotkeysPage {
     paused: bool,
     /// The actions whose saved keys could not be bound the last time, with the keys.
     unbound: Vec<(String, String)>,
+    /// The button that opens Quick Chat was pressed: its host opens the window.
+    open_quick_chat: bool,
 }
 
 impl HotkeysPage {
@@ -227,6 +234,11 @@ impl HotkeysPage {
     /// Whether the hotkeys are dropped for the page.
     pub fn is_paused(&self) -> bool {
         self.paused
+    }
+
+    /// Whether the button that opens Quick Chat was pressed since the last call.
+    pub fn take_open_quick_chat(&mut self) -> bool {
+        std::mem::take(&mut self.open_quick_chat)
     }
 
     /// Once a frame while the page is shown: takes the core's answers.
@@ -333,6 +345,18 @@ impl HotkeysPage {
             });
         });
         page.advanced(ui, |ui, page| {
+            page.section(ui, sections::HOTKEYS_QUICK_CHAT, |ui, page| {
+                setting_group(ui, theme, &text::SECTION_LABEL_QUICK_CHAT.to_string(), |ui| {
+                    self.row(ui, theme, page, QUICK_CHAT, &saved, link, hotkeys, ready, busy);
+                    // The window opens from here too, with or without a key: as its hotkey
+                    // opens it, while the hotkeys are paused for this page.
+                    let open = ui.button(quick_chat::OPEN.to_string()).small().outline().response();
+                    page.tab_stop(&open);
+                    if open.clicked() {
+                        self.open_quick_chat = true;
+                    }
+                });
+            });
             page.section(ui, sections::HOTKEYS_TOGGLES, |ui, page| {
                 setting_group(ui, theme, &text::SECTION_LABEL_TOGGLES.to_string(), |ui| {
                     for action in TOGGLES {
@@ -363,7 +387,9 @@ impl HotkeysPage {
         let id = row_id(action);
         let recording = self.recording == Some(action);
         let disabled = !ready || busy;
-        setting_row_with_focus(ui, theme, &label, None, |ui| {
+        // Quick Chat's row says that no key is set at first and that Esc keeps the draft.
+        let description = (action == QUICK_CHAT).then(|| quick_chat::SHORTCUT_HINT.to_string());
+        setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
             let mut focused = false;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
@@ -515,7 +541,9 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), SERVED.len());
         assert!(!ids.contains(&"hotkeys.other"));
-        assert_eq!(STOP.len() + TOGGLES.len(), SERVED.len());
+        assert_eq!(STOP.len() + 1 + TOGGLES.len(), SERVED.len());
+        assert!(SERVED.contains(&QUICK_CHAT));
+        assert_eq!(action_label(QUICK_CHAT), "Open quick chat");
         assert_eq!(action_label("toggle_translation"), "Toggle Translation");
         assert_eq!(action_label("toggle_rvc"), "Toggle Voice changer (RVC)");
     }

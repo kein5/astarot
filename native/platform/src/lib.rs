@@ -42,7 +42,7 @@ pub use tray::{
 };
 pub use updater::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode, UpdateService};
 pub use window_chrome::{
-    ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, NoopWindowChrome, WindowChrome, WindowRect,
+    ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, NoopWindowChrome, WindowChrome, WindowRect, WorkArea,
 };
 
 /// Aggregated handle to OS platform services injected into the CPUI application layer.

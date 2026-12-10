@@ -274,7 +274,10 @@ impl Ui {
         Value::Object(kept)
     }
 
-    /// Stops the run and waits for it, so that a test leaves no threads behind.
+    /// Stops the run (`Backend::kill`) and waits until it has told its end. The core's own stop
+    /// (`Core::shutdown`: the device monitor, the servers and the rest) runs on a thread of its own
+    /// and may still be going when this returns; `Backend::kill_and_wait` waits for it as well. A
+    /// run started next on the same stand-ins may meet what this one has not stopped yet.
     pub fn stop(self) -> Option<i32> {
         self.backend.kill();
         self.wait_exit(TIMEOUT)

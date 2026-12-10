@@ -107,12 +107,15 @@ export interface TtsModelVoice {
 }
 
 // What the model of a speech server takes (native/tts/src/model_options.rs): its name, the range of
-// a fixed seed when it takes one, whether it takes instructions, and its voices (none when the
+// a fixed seed when it takes one, whether it takes instructions, a voice described in words
+// (voice_caption) and tags in the text (Irodori-TTS v5, #1998), and its voices (none when the
 // server did not say).
 export interface TtsModelCapabilities {
     readonly model?: string | null;
     readonly seed?: { readonly minimum: number | string; readonly maximum: number | string } | null;
     readonly instructions?: boolean;
+    readonly voice_caption?: boolean;
+    readonly tags?: boolean;
     readonly voices?: readonly TtsModelVoice[];
 }
 

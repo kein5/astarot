@@ -10,6 +10,13 @@ pub struct SynthesisOptions {
     pub seed: Option<u64>,
     /// Blank means none.
     pub instructions: String,
+    /// The voice described in words (Irodori-TTS v5's `voice_caption`, #1998). Blank means none.
+    /// It describes the voice of `none` alone: speech.cpp refuses it with any other voice, so the
+    /// settings leave it out while another voice is chosen ([`crate::VoiceSettings::options_for_role`]).
+    pub voice_caption: String,
+    /// A free tag put before the text, as `[calm, measured narration]` (Irodori-TTS v5, #1998):
+    /// its words without the brackets. Blank means none.
+    pub style_tag: String,
 }
 
 /// The largest integer a JavaScript number holds exactly (2^53 - 1).
@@ -39,6 +46,12 @@ pub struct ModelOptions {
     pub model: String,
     pub seed: Option<SeedRange>,
     pub instructions: bool,
+    /// The model takes a voice described in words (`voice_caption`, a string option).
+    pub voice_caption: bool,
+    /// The model reads tags written in the text (#1998). speech.cpp has no option for the tags
+    /// themselves; a model that reads them takes the scale of their guidance, `cfg_scale_tag`
+    /// (Irodori-TTS v5). A model that does not, such as Irodori-TTS v4, reads a tag aloud.
+    pub tags: bool,
     pub voices: Vec<Voice>,
 }
 
@@ -114,7 +127,7 @@ pub fn parse_options(document: &Value) -> Result<ModelOptions, &'static str> {
         let (Some(id), Some(options)) = (id, options) else {
             return Err("invalid_options");
         };
-        let mut result = ModelOptions { model: id.to_owned(), seed: None, instructions: false, voices: voices(speech, options) };
+        let mut result = ModelOptions { model: id.to_owned(), seed: None, instructions: false, voice_caption: false, tags: false, voices: voices(speech, options) };
         let mut seen = std::collections::HashSet::new();
         for option in options {
             let option = option.as_object().ok_or("invalid_option")?;
@@ -136,6 +149,12 @@ pub fn parse_options(document: &Value) -> Result<ModelOptions, &'static str> {
             }
             if name == "instructions" && kind == Some("string") {
                 result.instructions = true;
+            }
+            if name == "voice_caption" && kind == Some("string") {
+                result.voice_caption = true;
+            }
+            if name == "cfg_scale_tag" {
+                result.tags = true;
             }
         }
         models.push(result);
@@ -167,6 +186,26 @@ mod tests {
         assert!(options.instructions);
         let none = parse_options(&card(json!([]))).unwrap();
         assert_eq!((none.seed, none.instructions), (None, false));
+    }
+
+    #[test]
+    fn reads_the_voice_caption_and_the_tags_of_irodori_tts_v5() {
+        // As speech.cpp 0.15.0 lists Irodori-TTS v5's options (shortened).
+        let v5 = parse_options(&card(json!([
+            {"name": "voice", "type": "string", "required": true, "steers": true, "choices": ["none"]},
+            {"name": "instructions", "type": "string", "required": false, "steers": true, "default": ""},
+            {"name": "voice_caption", "type": "string", "required": false, "steers": true, "default": ""},
+            {"name": "cfg_scale_voice_caption", "type": "float", "default": 3, "minimum": 0},
+            {"name": "cfg_scale_tag", "type": "float", "required": false, "steers": true, "default": 5, "minimum": 0},
+            {"name": "original_text", "type": "string", "required": false, "steers": true, "default": ""}
+        ])))
+        .unwrap();
+        assert_eq!((v5.instructions, v5.voice_caption, v5.tags), (true, true, true));
+        // Irodori-TTS v4 takes instructions alone, and reads a tag aloud.
+        let v4 = parse_options(&card(json!([{"name": "instructions", "type": "string"}, {"name": "cfg_scale_text", "type": "float"}]))).unwrap();
+        assert_eq!((v4.instructions, v4.voice_caption, v4.tags), (true, false, false));
+        // A voice caption of another type is not one.
+        assert!(!parse_options(&card(json!([{"name": "voice_caption", "type": "int"}]))).unwrap().voice_caption);
     }
 
     #[test]

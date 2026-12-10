@@ -75,3 +75,5 @@ ASTAROT_SPEECH_MODEL=<TTS モデルの .gguf> \
 ASTAROT_SPEECH_DEVICE=cpu \
 cargo test --manifest-path native/speech-server/Cargo.toml --test real --test devices -- --nocapture
 ```
+
+`ASTAROT_SPEECHCPP_BUNDLE` だけを指定しても、モデルの要らない確かめは動きます。#2006 の確かめはその1つで、speech.cpp が断るファイル（後の版が読むファイル、動かさない種類のモデル、途中で切れたファイル）の GGUF のヘッダーを試験の中で作り、アプリがそれぞれを別のコードで伝えることを確かめます。アプリは断りの種類を speech.cpp の行の言い回しから読むので、speech.cpp の版を上げたらこの確かめを流してください。言い回しが変わっていれば、ここで落ちます。

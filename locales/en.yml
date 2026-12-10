@@ -2053,6 +2053,9 @@ realtime_toggle:
   speech_server_exited: "The bundled ASR server stopped unexpectedly. Check its model files and inference device in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD, then turn this on again."
   # #517: speech.cpp could not read a model file (not GGUF, or cut short).
   speech_server_model_unreadable: "The bundled ASR server could not read one of its model files. The file may be damaged or incomplete. Download the model again, or choose another file in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD."
+  # #2006: a model file a later speech.cpp reads, or of a kind this one does not run. Not damaged, so no download again.
+  speech_server_model_too_new: "A model file of the bundled ASR server needs a newer version of ASTAROT. Update ASTAROT in Settings → Updater, or choose another file in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD."
+  speech_server_model_unsupported: "A model file of the bundled ASR server is a kind of model this version of ASTAROT cannot use. Choose another file in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD."
   # #1314 (M-3): kept through the switch's start, so the words say what fixes it.
   speech_bundle_missing_or_invalid: "The bundled speech recognition server (speech.cpp) is missing or damaged. Install ASTAROT again, then turn this on again."
   realtime_platform_unsupported: "Realtime captions are not available on this system."
@@ -2173,6 +2176,8 @@ speech_servers:
         speech_server_readiness: "The server started but did not answer its health check. Try again."
         speech_server_model_tasks: "This model does not fit this server's task (speech or recognition). Check the model files."
         speech_server_model_unreadable: "The server could not read one of its model files. The file may be damaged or incomplete. Download the model again from its card, or choose another file."
+        speech_server_model_too_new: "A model file of this server needs a newer version of ASTAROT. Update ASTAROT in Settings → Updater, or choose another file."
+        speech_server_model_unsupported: "A model file of this server is a kind of model this version of ASTAROT cannot use. Choose another file."
         speech_server_protocol: "The server answered in an unexpected way. Try again."
         speech_server_low_latency_requires_gpu_irodori: "Low-latency standby needs an Irodori-TTS model on the GPU. Turn standby off or choose the GPU."
         speech_server_cleanup_unconfirmed: "Stopping the previous server could not be confirmed. Restart ASTAROT."
@@ -2390,6 +2395,9 @@ voice_ui:
         speech_server_model_invalid: "The bundled TTS server for this language has no usable model. In Settings → Text to speech (TTS), enter an existing GGUF model file for Japanese TTS or Multilingual TTS, and turn on Text to speech (TTS) again."
         # #517: speech.cpp could not read a model file (not GGUF, or cut short).
         speech_server_model_unreadable: "The bundled TTS server could not read its model file. The file may be damaged or incomplete. Download the model again from its card in Settings → Text to speech (TTS), or choose another file, then turn on Text to speech (TTS) again."
+      # #2006: a model file a later speech.cpp reads, or of a kind this one does not run. Not damaged, so no download again.
+        speech_server_model_too_new: "The model file of the bundled TTS server needs a newer version of ASTAROT. Update ASTAROT in Settings → Updater, or choose another file in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
+        speech_server_model_unsupported: "The model file of the bundled TTS server is a kind of model this version of ASTAROT cannot use. Choose another file in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
         speech_server_start_failed: "The bundled TTS server could not start. Check its model files and inference device in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
         speech_server_vulkan_missing: "The GPU driver's Vulkan library (vulkan-1.dll) was not found. Install or update your GPU driver, then turn on Text to speech (TTS) again."
         speech_server_device_failed: "The selected inference device could not run the TTS model. Update your GPU driver, or choose another inference device or CPU in Settings → Text to speech (TTS), and turn on Text to speech (TTS) again."
@@ -2405,6 +2413,9 @@ voice_ui:
         tts_engine_query_failed: "The engine did not accept the text. Restart the engine and send again."
         tts_engine_synthesis_failed: "The engine could not make the voice. Restart the engine and send again."
         tts_engine_url_invalid: "Enter the engine URL in the form http://127.0.0.1:PORT."
+        # #1998: a voice description or a tag set for Irodori-TTS v5, with a model that does not take it.
+        tts_voice_caption_unsupported: "The TTS model does not take a voice description. Clear \"Voice description\" under Settings → \"Text to speech (TTS)\" → More settings, or use Irodori-TTS v5."
+        tts_tags_unsupported: "The TTS model does not read tags, and would read the tag aloud. Clear \"Tag before each text\" under Settings → \"Text to speech (TTS)\" → More settings, or use Irodori-TTS v5."
         VOICE_SETTINGS_INVALID: "The speech settings could not be saved. Choose an output and the server to use."
         voice_request_failed: "The speech request could not be finished. Try again."
         audio_devices_unavailable: "The audio devices could not be listed. Wait a moment and try again."
@@ -2436,14 +2447,26 @@ voice_ui:
     # What the field is for (the label's hint), and how many characters it holds (in view while typing).
     instruction_desc: "Voice direction only; not read aloud."
     instruction_count: "{{count}} / 4000 characters"
+    # Irodori-TTS v5 (#1998): the voice of "No reference recording" described in words, and a tag in
+    # square brackets put before each text. Shown where the model takes them, or where one is saved.
+    voice_caption: "Voice description"
+    voice_caption_desc: "The voice to speak in, described in words. Used while the voice is \"No reference recording\". Not read aloud."
+    voice_caption_count: "{{count}} / 500 characters"
+    voice_caption_example: "A calm, low-voiced middle-aged man"
+    voice_caption_unused: "Not used while a voice is chosen. To use it, choose \"No reference recording\" as the voice."
+    style_tag: "Tag before each text"
+    style_tag_desc: "A tag in square brackets put before each text read aloud, such as [calm, measured narration]. Describe the way of speaking in a few English words. Not read aloud."
+    # The model's tags are English words, so the example stays in English in every language.
+    style_tag_example: "calm, measured narration"
     not_confirmed: "Not confirmed"
     option_support: "Seed: {{seed}} · Instruction: {{instruction}}"
+    option_support_v5: "Voice description: {{caption}} · Tags: {{tags}}"
     supported: "Supported"
     not_supported: "Not supported"
     options_warning: "Values are kept. Custom options can be applied only after the selected model confirms support. Clear them to use basic TTS."
     seed_range: "This model accepts seeds from {{minimum}} to {{maximum}}."
     check_options: "Check model options"
-    invalid_options: "Use an integer seed from 0 to 9007199254740991. Instructions allow up to 4000 characters and no control characters except line breaks and tabs."
+    invalid_options: "Use an integer seed from 0 to 9007199254740991. Instructions allow up to 4000 characters and no control characters except line breaks and tabs, and a voice description up to 500 characters by the same rule. A tag is one line of up to 100 characters without [ ] or < >."
     # Said when Start is pressed while a direct input field is being edited or saved. The form saves by
     # itself (#1111), so the sentence says how to finish the value, not to save or discard it.
     save_direct_first: "A direct input setting is still being edited. Press Enter or leave the field, and start once it is saved."
@@ -4260,6 +4283,10 @@ cpui:
             changed: "Version {{version}} is out now, not the version on the button. Nothing was downloaded. Download it again to get {{version}}."
             # A notice, when the check at start finds a newer version.
             update_ready: "Version {{version}} is available. See Settings > Updater."
+        # The Voice changer (RVC) page (native/ui/src/rvc_page.rs): where its runtime and models
+        # are fetched.
+        rvc:
+            setup_pointer: "The runtime and the voice models are fetched on the Advanced settings page, after you check their license and size."
         # The About page (native/ui/src/about_page.rs).
         about:
             copy_link: "Copy the address"
@@ -4465,6 +4492,9 @@ cpui:
         prepare_lead: "Models are downloaded on each feature's page, after you check their license and size. Nothing starts until you press a button there."
         language_later: "The screen changes to this language after ASTAROT restarts."
         done_hint: "You can open First-run setup again on the Speech recognition page while speech recognition is not set up."
+    # The Quick Chat window (native/ui/src/quick_chat.rs).
+    quick_chat:
+        not_ready: "You can send once ASTAROT has finished starting. What you type is kept."
     # The state and the failures of the realtime voice route (native/ui/src/realtime.rs).
     realtime:
         phase_initializing: "Initializing"

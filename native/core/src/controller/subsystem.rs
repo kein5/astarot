@@ -275,6 +275,7 @@ impl Core {
             language_lock: _,
             credential_lock: _,
             vr_window_lock: _,
+            telemetry_lock: _,
             translation_available: _,
             speech,
             ops,

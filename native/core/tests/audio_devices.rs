@@ -265,15 +265,16 @@ fn choices_saved_by_the_python_backend_keep_resolving() {
     // 31 characters. The same device under WASAPI is chosen instead.
     let long = "Microphone (USB Audio Device Pro)";
     let cut: String = long.chars().take(31).collect();
-    let lists = || windows(&[("Mic A", "{a}"), (long, "{u}")], Some("{a}"), &[("Speakers", "{s}"), ("Headphones", "{p}")], Some("{s}"));
-    let fake = FakeAudio::with(lists());
+    // Each run has devices of its own: a run's stop goes on after `Ui::stop` returns, and the next
+    // run's change must reach the next run's device monitor.
+    let devices = || FakeAudio::with(windows(&[("Mic A", "{a}"), (long, "{u}")], Some("{a}"), &[("Speakers", "{s}"), ("Headphones", "{p}")], Some("{s}")));
     let usb = "mic:Windows WASAPI:{u}";
 
     let mut saved = manual();
     saved["SELECTED_MIC_HOST"] = json!("MME");
     saved["SELECTED_MIC_DEVICE"] = json!(cut);
     saved["SELECTED_MIC_DEVICE_ID"] = json!("");
-    let ui = start(&fake, saved);
+    let ui = start(&devices(), saved);
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/selected_mic_host"], "Windows WASAPI");
     assert_eq!(snapshot["/get/data/selected_mic_device"], long);
@@ -288,7 +289,7 @@ fn choices_saved_by_the_python_backend_keep_resolving() {
     saved["SELECTED_MIC_DEVICE_ID"] = json!("mic:Windows DirectSound:{u}");
     saved["SELECTED_SPEAKER_DEVICE"] = json!("Headphones [Loopback]");
     saved["SELECTED_SPEAKER_DEVICE_ID"] = json!("speaker:11:{p}");
-    let ui = start(&fake, saved);
+    let ui = start(&devices(), saved);
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/selected_mic_device_id"], usb);
     assert_eq!(snapshot["/get/data/selected_speaker_device_id"], P, "the endpoint ID decides");
@@ -301,7 +302,7 @@ fn choices_saved_by_the_python_backend_keep_resolving() {
     saved["SELECTED_MIC_DEVICE_ID"] = json!(usb);
     saved["SELECTED_SPEAKER_DEVICE"] = json!("Headphones [Loopback]");
     saved["SELECTED_SPEAKER_DEVICE_ID"] = json!(P);
-    let ui = start(&fake, saved);
+    let ui = start(&devices(), saved);
     let snapshot = ui.ready();
     assert_eq!((snapshot["/get/data/selected_mic_device_id"].clone(), snapshot["/get/data/selected_speaker_device_id"].clone()), (json!(usb), json!(P)));
     ui.stop();
@@ -312,6 +313,7 @@ fn choices_saved_by_the_python_backend_keep_resolving() {
     saved["SELECTED_MIC_HOST"] = json!("MME");
     saved["SELECTED_MIC_DEVICE"] = json!("Old Mic");
     saved["SELECTED_MIC_DEVICE_ID"] = json!("mic:MME:{old}");
+    let fake = devices();
     let ui = start(&fake, saved);
     let snapshot = ui.ready();
     assert_eq!(snapshot["/get/data/selected_mic_host"], "MME");

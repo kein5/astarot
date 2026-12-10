@@ -13,8 +13,10 @@
 //! - `...die...` exits with an error once `MODEL.die` exists.
 //!
 //! Whatever the stem, a model file of the command line whose content starts with `GGUF DAMAGED`
-//! makes it exit at once as speech.cpp 0.11.2 to 0.15.0 do for a file cut short (#517). A file that does not
-//! begin with `GGUF` never gets here: the settings' check refuses it first.
+//! makes it exit at once as speech.cpp 0.11.2 to 0.15.0 do for a file cut short (#517). One that
+//! starts with `GGUF NEWER` or `GGUF FOREIGN` makes it exit as speech.cpp 0.15.0 does for a file a
+//! later release reads and for a GGUF file of another program (#2006). A file that does not begin
+//! with `GGUF` never gets here: the settings' check refuses it first.
 //!
 //! Each `serve` leaves `MODEL.started` with its process id, so a test can tell that a server
 //! was launched and whether it is gone, and `MODEL.ran` with the name of the folder of the
@@ -246,8 +248,19 @@ fn main() {
     let device = args.iter().position(|arg| arg == "--device").and_then(|at| args.get(at + 1)).cloned().unwrap_or_default();
     let _ = std::fs::write(marker(&model, ".ran"), format!("{} {device}", folder.unwrap_or_default()));
     for file in args.iter().skip(2).take_while(|arg| !arg.starts_with("--")) {
-        if std::fs::read(file).is_ok_and(|bytes| bytes.starts_with(b"GGUF DAMAGED")) {
+        let content = std::fs::read(file).unwrap_or_default();
+        if content.starts_with(b"GGUF DAMAGED") {
             eprintln!("speech: model_file: cannot read the tensor encoder.2.weight of {file}; the file is shorter than its header says");
+            std::process::exit(1);
+        }
+        if content.starts_with(b"GGUF NEWER") {
+            eprintln!("speech: model_file: {file} has layout 99 of qwen3-asr, which speech.cpp 9.9.9 and later read; this is 0.15.0");
+            std::process::exit(1);
+        }
+        if content.starts_with(b"GGUF FOREIGN") {
+            eprintln!(
+                "speech: model_file: {file} is a file of llama and has no speech.layout: it was written for another program, and speech.cpp reads only its own files; use a model file for speech.cpp from its Hugging Face repository, or a voice file made with speech voice"
+            );
             std::process::exit(1);
         }
     }

@@ -1,0 +1,223 @@
+# Segal component inventory
+
+[日本語版](#segal-の部品の棚卸し日本語版)
+
+This document keeps the state of each component of Segal for CPUI (`native/segal-cpui`), compared with the usual components of shadcn/ui. It is stage 1 of the plan to grow Segal into a shadcn/ui for CPUI. Segal is grown for the components ASTAROT's screens need; covering every shadcn/ui component is not a goal.
+
+- Checked against: `main` at `afbad585c` (2026-12-10), with `cpui` pinned to `=0.1.4`. The tooltip row and the gaps in CPUI were brought up to `cpui` `=0.2.0` on `main` at `2299144f4` (2026-12-10)
+- What was checked: the code of `native/segal-cpui`, and the calls in the CPUI screens (`native/ui`, `native/app`, `native/ui-vr`)
+- Related documents: [ADR-021](../../adr/adr-021-native-ui-on-cpui.md) (the native UI on CPUI), [comparison of the Tauri app's components with shadcn/ui](shadcn-alignment.md) (Segal in `packages/segal/`, 2026-11-19), `DESIGN.md`
+
+**Keeping this table current.** When a later UI wave adds a component to Segal, starts using a Segal function on a screen, changes a state below, or moves `cpui` to another version, the same PR updates this table and the line "Checked against".
+
+## How Segal is split
+
+Segal keeps the split decided for the native UI. Interactive controls (text fields, switches, sliders, selects, buttons, lists, dialogs) are CPUI's own widgets. Segal gives them its look through the theme projection (`SegalTheme::to_cpui_theme`), or through a theme scoped to one widget in `widgets.rs`. Segal itself holds the tokens, the themes, the fonts, the window frame, and the layout parts that ASTAROT's screens share.
+
+## States
+
+| State | Meaning |
+|---|---|
+| Present | A screen can use it as it is, and it is drawn with Segal's tokens, by the projection or by a Segal function. |
+| Partial | Something exists, but Segal's side is not finished: no screen uses it yet so its look is unchecked, a screen builds it by hand, or part of it does not follow the tokens. The note says what is missing. |
+| Missing | Neither CPUI nor Segal has it, and ASTAROT is expected to need it. |
+| Not needed | No current screen needs it. The "CPUI" column says whether CPUI has it, for when a screen does. |
+
+In the tables, "projection" means the widget is drawn only through `to_cpui_theme`, with no Segal function of its own. "Tauri" says whether the Tauri app's Segal (`packages/segal/`) has the component; that is where the look comes from.
+
+## Foundation
+
+| Part | State | Segal | Used by | Notes |
+|---|---|---|---|---|
+| Tokens (colors, spacing, radii, type) | Present | `tokens.rs` | Every screen | |
+| Theme derivation (presets, the user's theme) | Present | `themes.rs` | Appearance page | Tested against the TypeScript derivation (`tests/data/theme_tokens.txt`) |
+| Theme projection | Partial | `SegalTheme::to_cpui_theme` | Every screen | UI scaling reaches the control heights, but not the sizes CPUI fixes in a widget. The switch stays 36 × 20 px at any scaling |
+| Fonts | Present | `fonts.rs` | Every window | Japanese-first stacks, with the font source swappable. See "Gaps in CPUI" below |
+| Motion | Partial | `SegalMotion` (`fast` 0.12 s, `normal` 0.22 s, reduced motion) | Every screen | The spring defaults of the plan (critically damped, parameters from the settle time) are not tokens yet |
+| Window frame and title bar | Present | `title_bar.rs` | Settings window (`native/ui/src/settings.rs`, `native/app/src/window_chrome.rs`) | Drawn without the system's decorations |
+
+## Components
+
+| Component | State | CPUI | Segal | Used by | Tauri | Notes |
+|---|---|---|---|---|---|---|
+| Button | Present | `button` | Projection | Most pages | Yes | |
+| Input | Present | `text_input` | Projection | Panel, settings search, message format, user models | Yes | |
+| Textarea | Partial | `textarea` | Projection | None | Yes | No screen uses a multi-line field yet |
+| Checkbox | Present | `checkbox` | Projection | Model downloads, runtime setup, settings frame, translation | — | |
+| Radio Group | Present | `radio` | Projection | Settings frame | — | The screen lays out the choices itself |
+| Switch | Partial | `switch` | Projection | Panel, settings pages | Yes | Its size is fixed in CPUI, so UI scaling does not change it or its hit area |
+| Slider | Present | `slider` | Projection | Settings rows, UI size | — | |
+| Select | Present | `select` | Projection | Panel, device, TTS, user models, settings rows | Yes | |
+| Combobox | Partial | `combobox` | `combobox` | None | Yes | The Segal function and its tests exist, but no screen calls it. The plan says scaling does not reach its hit area; this inventory did not check that |
+| Toggle | Present | `toggle` | Projection | Panel | Yes | |
+| Toggle Group | Partial | `toggle_group` | Projection | None | Yes | Look unchecked |
+| Tabs | Partial | `tabs` | `tabs`, `tab_panel` | None | — | The Segal functions and their tests exist, but no screen calls them |
+| Sidebar | Present | `sidebar_item` | `sidebar_entry`, `sidebar_action`, `sidebar_group`, `sidebar_group_rule`, `sidebar_width`, `sidebar_compact_width` | Settings frame | — | `sidebar` and `sidebar_item` are not called by any screen |
+| Dialog | Present | `dialog` | `dialog`, `focus_when_shown` | Model downloads, runtime setup, settings, servers, telemetry, translation, virtual mic | Yes | |
+| Alert Dialog | Partial | `alert_dialog` | `confirm_dialog` | None | — | No screen calls it |
+| Accordion, Collapsible | Present | `accordion`, `collapsible` | `fold` | About, message format, model downloads, settings frame, telemetry | — | |
+| Dropdown Menu | Present | `dropdown_menu`, `menu_item` | Projection | Panel, advanced page | — | |
+| Tooltip | Present | `Element::tooltip` | `setting_row_with_focus` | Panel, settings rows, settings frame | Yes | CPUI opens its tooltip on keyboard focus too. Segal adds one only for a settings row, whose tooltip belongs to its label and opens while the row's control has the keyboard |
+| Progress | Present | `progress` | `progress` | Model downloads, panel, runtime setup, updater, virtual mic | Yes | Segal adds the bar for work of unknown length |
+| Toast | Partial | `toast` | `toast`, `place_toasts` | Panel, settings | — | No screen calls `place_toasts`, so toasts show where CPUI puts them by default |
+| List | Present | `list` | Projection | Settings (developer tools' list of settings) | — | |
+| Scroll Area | Present | `scroll` | Projection | Panel, settings frame, settings | — | |
+| Separator | Present | `separator` | Projection | Model downloads, runtime setup, user models | — | |
+| Field, Label | Present | `field` (unused) | `setting_row`, `setting_row_with_focus`, `section_header` | Settings pages | Yes | Screens call `setting_row_with_focus`; plain `setting_row` is not called |
+| Card | Partial | `card` | `setting_group` | Settings pages | Yes | `setting_group` is the settings' card. There is no general card |
+| Badge | Partial | `badge` | Inside `restart_offer` only | Appearance and settings (restart offer) | Yes | No badge on its own |
+| Alert | Partial | `alert` | `status_readout` | Most pages | — | `status_readout` (a bar on the left in the tone's color) does the job of an inline alert. CPUI's alert is unused |
+| Popover | Partial | `popover`, `overlay` | — | Settings frame (search results, the widened rail) | Yes | The settings frame builds both with `overlay` |
+| Command | Partial | — | — | Settings frame (settings search) | — | The search is built in the screen, not as a shared component |
+| Skeleton | Partial | `skeleton` | Projection | None | — | Look unchecked |
+| Spinner | Partial | `spinner` | Projection | None | — | Look unchecked |
+| ChoiceCard | Missing | — | — | — | Yes | |
+| InlineConfirm | Missing | — | — | — | Yes | |
+| Kbd | Not needed | `kbd` | — | — | — | |
+| Sheet, Drawer | Not needed | `sheet`, `drawer` | — | — | — | |
+| Context Menu, Menubar | Not needed | `context_menu`, `menu_bar` | — | — | — | |
+| Table, Data Table | Not needed | `table` | — | — | — | |
+| Calendar, Date Picker | Not needed | `calendar`, `date_picker` | — | — | — | |
+| Hover Card | Not needed | `hover_card` | — | — | — | |
+| Avatar | Not needed | `avatar` | — | — | — | |
+| Empty | Not needed | `empty` | — | — | — | |
+| Resizable | Not needed | `resizable` | — | — | — | |
+| Breadcrumb | Not needed | — | — | — | — | |
+| Pagination | Not needed | — | — | — | — | |
+| Chart | Not needed | — (`canvas`) | — | — | — | |
+| Carousel | Not needed | — | — | — | — | |
+
+CPUI also has a number input, a color picker, a segmented control, a tree and a reorderable list. No screen uses them, and they are left out of the table until one does.
+
+## Components of ASTAROT's own
+
+| Component | State | Segal | Used by | Notes |
+|---|---|---|---|---|
+| Status readout | Present | `status_readout` | Most pages, VR routes panel | |
+| Restart offer | Present | `restart_offer` | Appearance, settings | |
+| Named group for assistive technology | Present | `group` | Panel | |
+| Level meter | Partial | — | Device page, virtual mic, panel | Each screen draws its own meter with `canvas` |
+| Predicted load bar, resource readout | Missing | — | — | Not on the CPUI screens yet |
+| Overlays | Partial | `SegalTheme`, `status_readout` | VR routes panel (`native/ui-vr`) | The caption overlay (`native/overlay`) uses neither CPUI nor Segal |
+
+## Gaps in CPUI that Segal works around
+
+| Upstream | State on 2026-12-10 | What Segal does meanwhile |
+|---|---|---|
+| [cpui#334](https://github.com/DEEIX-AI/cpui/issues/334) Same-frame relayout told apart from the first frame | Closed | `focus_when_shown` tells a widget's first frame by its rectangle still being empty |
+| [cpui#336](https://github.com/DEEIX-AI/cpui/issues/336) Accessible description on controls | Closed | The setting rows put the description in the accessible name and in a tooltip |
+| [cpui#326](https://github.com/DEEIX-AI/cpui/issues/326) Japanese text in Simplified Chinese glyph forms on Windows ([cpui#341](https://github.com/DEEIX-AI/cpui/pull/341)) | Closed, merged | `fonts.rs` sets Japanese-first font stacks |
+
+All three closed on 2026-12-08, and CPUI 0.2.0 was published after that. ASTAROT pins `cpui = "=0.2.0"` now. The update kept these three workarounds: none of them clashed with 0.2.0 in the tests, and taking them out is left to a later change.
+
+---
+
+# Segal の部品の棚卸し（日本語版）
+
+この文書は、CPUI 版 Segal（`native/segal-cpui`）の部品の状態を、shadcn/ui の定番の部品と並べて記録する。Segal を CPUI 版の shadcn/ui として育てる計画の、段1にあたる。Segal は ASTAROT の画面が必要とする部品に限って育てる。shadcn/ui の部品を網羅することは目指さない。
+
+- 確かめた版: `main` の `afbad585c`（2026-12-10）。`cpui` は `=0.1.4` に固定。ツールチップの行と CPUI 側の不足の節は、`main` の `2299144f4`（2026-12-10）で `cpui` を `=0.2.0` に上げたときに直した
+- 確かめたもの: `native/segal-cpui` のコードと、CPUI の画面（`native/ui`、`native/app`、`native/ui-vr`）からの呼び出し
+- 関連する文書: [ADR-021](../../adr/adr-021-native-ui-on-cpui.md)（CPUI によるネイティブ UI）、[Tauri のアプリの部品と shadcn/ui の照合](shadcn-alignment.md#部品の棚卸し-shadcnui-との照合日本語版)（`packages/segal/` の Segal、2026-11-19）、`DESIGN.md`
+
+**表の更新。** 以後の UI の波で Segal に部品を足したとき、Segal の関数を画面で使い始めたとき、下の状態が変わったとき、`cpui` の版を変えたときは、同じ PR でこの表と「確かめた版」の行を更新する。
+
+## Segal の分け方
+
+Segal は、ネイティブ UI で決めた二分割を保つ。対話する部品（文字の入力欄、スイッチ、スライダー、選択欄、ボタン、一覧、ダイアログ）は CPUI 本体の部品を使う。Segal はテーマ投影（`SegalTheme::to_cpui_theme`）か、`widgets.rs` で部品ごとに絞ったテーマで、それらに見た目を与える。Segal 自身は、トークン、テーマ、フォント、窓の枠と、ASTAROT の画面が共有するレイアウトの部品を持つ。
+
+## 状態の区分
+
+| 状態 | 意味 |
+|---|---|
+| ある | 画面でそのまま使え、テーマ投影か Segal の関数によって Segal のトークンで描かれる。 |
+| 部分的 | 何かはあるが、Segal 側の仕上げが足りない。どの画面も使っていないので見た目を確かめていない、画面の側で手作りしている、一部がトークンに従わない、のいずれか。足りない点を備考に書く。 |
+| 無い | CPUI 本体にも Segal にも無く、ASTAROT で要る見込みがある。 |
+| 不要 | 今の画面には要らない。画面で要るようになったときのために、CPUI 本体にあるかどうかを「CPUI」の列に示す。 |
+
+表の「投影」は、Segal に専用の関数が無く、`to_cpui_theme` だけで描かれることを指す。「Tauri」の列は、Tauri のアプリの Segal（`packages/segal/`）にその部品があるかどうかを示す。見た目の出どころはそちらにある。
+
+## 土台
+
+| 部分 | 状態 | Segal | 使っている画面 | 備考 |
+|---|---|---|---|---|
+| トークン（色、間隔、角丸、文字） | ある | `tokens.rs` | すべての画面 | |
+| テーマの導出（プリセット、利用者のテーマ） | ある | `themes.rs` | 外観のページ | TypeScript 版の導出結果（`tests/data/theme_tokens.txt`）との突き合わせ試験がある |
+| テーマ投影 | 部分的 | `SegalTheme::to_cpui_theme` | すべての画面 | UI の拡大縮小はコントロールの高さには届くが、CPUI が部品の中で固定している寸法には届かない。スイッチはどの倍率でも 36 × 20 px のまま |
+| フォント | ある | `fonts.rs` | すべてのウィンドウ | 日本語を優先するフォントの並びを持ち、フォントの供給元を差し替えられる。下の「CPUI 側の不足」も参照 |
+| 動き | 部分的 | `SegalMotion`（`fast` 0.12 秒、`normal` 0.22 秒、動きを減らす設定） | すべての画面 | 計画にあるばねの既定値（臨界減衰、収束までの時間から求めるパラメータ）は、まだトークンになっていない |
+| 窓の枠とタイトルバー | ある | `title_bar.rs` | 設定のウィンドウ（`native/ui/src/settings.rs`、`native/app/src/window_chrome.rs`） | OS の装飾を使わずに描く |
+
+## 部品
+
+| 部品 | 状態 | CPUI | Segal | 使っている画面 | Tauri | 備考 |
+|---|---|---|---|---|---|---|
+| Button | ある | `button` | 投影 | ほとんどのページ | あり | |
+| Input | ある | `text_input` | 投影 | パネル、設定の検索、メッセージの書式、ユーザーモデル | あり | |
+| Textarea | 部分的 | `textarea` | 投影 | なし | あり | 複数行の入力欄を使う画面はまだ無い |
+| Checkbox | ある | `checkbox` | 投影 | モデルの取得、ランタイムの準備、設定の枠、翻訳 | — | |
+| Radio Group | ある | `radio` | 投影 | 設定の枠 | — | 選択肢の並べ方は画面の側で組む |
+| Switch | 部分的 | `switch` | 投影 | パネル、設定の各ページ | あり | 寸法が CPUI の中で固定されていて、UI の拡大縮小で大きさも当たり判定も変わらない |
+| Slider | ある | `slider` | 投影 | 設定の行、UI の大きさ | — | |
+| Select | ある | `select` | 投影 | パネル、デバイス、TTS、ユーザーモデル、設定の行 | あり | |
+| Combobox | 部分的 | `combobox` | `combobox` | なし | あり | Segal の関数と試験はあるが、どの画面も呼んでいない。計画書は、当たり判定に拡大縮小が効かないとしている。この棚卸しでは確かめていない |
+| Toggle | ある | `toggle` | 投影 | パネル | あり | |
+| Toggle Group | 部分的 | `toggle_group` | 投影 | なし | あり | 見た目は未確認 |
+| Tabs | 部分的 | `tabs` | `tabs`、`tab_panel` | なし | — | Segal の関数と試験はあるが、どの画面も呼んでいない |
+| Sidebar | ある | `sidebar_item` | `sidebar_entry`、`sidebar_action`、`sidebar_group`、`sidebar_group_rule`、`sidebar_width`、`sidebar_compact_width` | 設定の枠 | — | `sidebar` と `sidebar_item` はどの画面も呼んでいない |
+| Dialog | ある | `dialog` | `dialog`、`focus_when_shown` | モデルの取得、ランタイムの準備、設定、サーバー、テレメトリー、翻訳、仮想マイク | あり | |
+| Alert Dialog | 部分的 | `alert_dialog` | `confirm_dialog` | なし | — | どの画面も呼んでいない |
+| Accordion、Collapsible | ある | `accordion`、`collapsible` | `fold` | このアプリについて、メッセージの書式、モデルの取得、設定の枠、テレメトリー | — | |
+| Dropdown Menu | ある | `dropdown_menu`、`menu_item` | 投影 | パネル、詳細設定のページ | — | |
+| Tooltip | ある | `Element::tooltip` | `setting_row_with_focus` | パネル、設定の行、設定の枠 | あり | CPUI のツールチップはキーボードのフォーカスでも開く。Segal が足すのは設定の行の分だけで、行のツールチップはラベルに付き、行のコントロールにキーボードがある間に開く |
+| Progress | ある | `progress` | `progress` | モデルの取得、パネル、ランタイムの準備、更新、仮想マイク | あり | 長さのわからない作業のバーを Segal が足す |
+| Toast | 部分的 | `toast` | `toast`、`place_toasts` | パネル、設定 | — | どの画面も `place_toasts` を呼ばないので、トーストは CPUI の既定の位置に出る |
+| List | ある | `list` | 投影 | 設定（開発者ツールの設定の一覧） | — | |
+| Scroll Area | ある | `scroll` | 投影 | パネル、設定の枠、設定 | — | |
+| Separator | ある | `separator` | 投影 | モデルの取得、ランタイムの準備、ユーザーモデル | — | |
+| Field、Label | ある | `field`（未使用） | `setting_row`、`setting_row_with_focus`、`section_header` | 設定の各ページ | あり | 画面が呼ぶのは `setting_row_with_focus`。素の `setting_row` は呼ばれていない |
+| Card | 部分的 | `card` | `setting_group` | 設定の各ページ | あり | `setting_group` が設定用のカードを担う。汎用のカードは無い |
+| Badge | 部分的 | `badge` | `restart_offer` の中だけ | 外観、設定（再起動の案内） | あり | 単独で使える Badge は無い |
+| Alert | 部分的 | `alert` | `status_readout` | ほとんどのページ | — | 左端に状態の色の帯が付く `status_readout` が、ページ内の注意書きを担う。CPUI の alert は使っていない |
+| Popover | 部分的 | `popover`、`overlay` | — | 設定の枠（検索の候補、広げたレール） | あり | 設定の枠がどちらも `overlay` で組んでいる |
+| Command | 部分的 | — | — | 設定の枠（設定の検索） | — | 検索は画面の中で組んでいて、共有の部品になっていない |
+| Skeleton | 部分的 | `skeleton` | 投影 | なし | — | 見た目は未確認 |
+| Spinner | 部分的 | `spinner` | 投影 | なし | — | 見た目は未確認 |
+| ChoiceCard | 無い | — | — | — | あり | |
+| InlineConfirm | 無い | — | — | — | あり | |
+| Kbd | 不要 | `kbd` | — | — | — | |
+| Sheet、Drawer | 不要 | `sheet`、`drawer` | — | — | — | |
+| Context Menu、Menubar | 不要 | `context_menu`、`menu_bar` | — | — | — | |
+| Table、Data Table | 不要 | `table` | — | — | — | |
+| Calendar、Date Picker | 不要 | `calendar`、`date_picker` | — | — | — | |
+| Hover Card | 不要 | `hover_card` | — | — | — | |
+| Avatar | 不要 | `avatar` | — | — | — | |
+| Empty | 不要 | `empty` | — | — | — | |
+| Resizable | 不要 | `resizable` | — | — | — | |
+| Breadcrumb | 不要 | — | — | — | — | |
+| Pagination | 不要 | — | — | — | — | |
+| Chart | 不要 | —（`canvas`） | — | — | — | |
+| Carousel | 不要 | — | — | — | — | |
+
+CPUI には、ほかに数値の入力欄、色の選択、セグメントのコントロール、木構造の表示、並べ替えのできる一覧もある。どの画面も使っていないので、使う画面ができるまで表には入れない。
+
+## ASTAROT 固有の部品
+
+| 部品 | 状態 | Segal | 使っている画面 | 備考 |
+|---|---|---|---|---|
+| 状態の表示 | ある | `status_readout` | ほとんどのページ、VR のルートのパネル | |
+| 再起動の案内 | ある | `restart_offer` | 外観、設定 | |
+| 支援技術向けの名前付きのまとまり | ある | `group` | パネル | |
+| レベルメーター | 部分的 | — | デバイスのページ、仮想マイク、パネル | 画面ごとに `canvas` で別々に描いている |
+| 予測負荷のバー、リソースの表示 | 無い | — | — | CPUI の画面にはまだ無い |
+| オーバーレイ | 部分的 | `SegalTheme`、`status_readout` | VR のルートのパネル（`native/ui-vr`） | 字幕のオーバーレイ（`native/overlay`）は CPUI も Segal も使っていない |
+
+## CPUI 側の不足と Segal の補い
+
+| 上流 | 2026-12-10 の状態 | それまで Segal がしていること |
+|---|---|---|
+| [cpui#334](https://github.com/DEEIX-AI/cpui/issues/334) 同じフレームでの再配置と、復元の直後の最初のフレームを見分ける | 閉じた | `focus_when_shown` が、部品の矩形がまだ空であることで最初のフレームを見分ける |
+| [cpui#336](https://github.com/DEEIX-AI/cpui/issues/336) コントロールに支援技術向けの説明を付ける | 閉じた | 設定の行が、説明をアクセシブルな名前とツールチップに入れる |
+| [cpui#326](https://github.com/DEEIX-AI/cpui/issues/326) Windows で日本語が簡体字の字形で出る（[cpui#341](https://github.com/DEEIX-AI/cpui/pull/341)） | 閉じた。修正はマージ済み | `fonts.rs` が日本語を優先するフォントの並びを指定する |
+
+3 件とも 2026-12-08 に閉じ、そのあとに CPUI 0.2.0 が公開された。ASTAROT はいま `cpui = "=0.2.0"` に固定している。版を上げたときに、この 3 つの補いは残した。どれも試験で 0.2.0 とぶつからなかったので、外すのはあとの変更に回した。

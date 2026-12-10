@@ -47,6 +47,10 @@ pub struct Behaviour {
     pub models: Mutex<Value>,
     /// `/v1/models` is held without an answer until the client goes or 10 s pass.
     pub models_silent: AtomicBool,
+    /// The next model list of a compatible service (Groq, OpenAI, a custom server) holds its
+    /// answer until this receives, or 10 s pass, so a test can change a setting while a key is
+    /// checked; the requests after it answer as usual.
+    pub compatible_models_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     /// Deepgram's speech models (`/deepgram/v1/models`, the `stt` rows).
     pub deepgram_models: Mutex<Value>,
     /// Realtime: audio blocks to receive before an utterance is announced (0: never).
@@ -220,6 +224,10 @@ impl FakeAsr {
                 Self::json(&mut stream, 200, models)
             }
             ("GET", p) if p.ends_with("/v1/models") && !p.starts_with("/deepgram") => {
+                let gate = self.behaviour.compatible_models_gate.lock().unwrap().take();
+                if let Some(gate) = gate {
+                    let _ = gate.recv_timeout(Duration::from_secs(10));
+                }
                 if !bearer {
                     return Self::json(&mut stream, 401, json!({ "error": "invalid key" }));
                 }

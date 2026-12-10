@@ -51,6 +51,28 @@ fn has_control(value: &str) -> bool {
     value.chars().any(|c| (c as u32) < 32)
 }
 
+/// The longest voice caption a role keeps, in characters (#1998). speech.cpp takes at most 256
+/// tokens of Irodori-TTS v5's caption, about 470 characters of Japanese, and refuses a longer
+/// one itself.
+pub const VOICE_CAPTION_MAX_CHARS: usize = 500;
+
+/// The longest tag a role puts before its text, in characters, without the brackets (#1998).
+pub const STYLE_TAG_MAX_CHARS: usize = 100;
+
+/// A voice caption: at most [`VOICE_CAPTION_MAX_CHARS`] characters without control characters
+/// other than line breaks and tabs, as the instructions. Blank is none.
+pub fn valid_voice_caption(caption: &str) -> bool {
+    caption.chars().count() <= VOICE_CAPTION_MAX_CHARS && !has_unsafe_control(caption)
+}
+
+/// The words of a free tag, which the text is sent after in square brackets
+/// (`[calm, measured narration]`): one line of at most [`STYLE_TAG_MAX_CHARS`] characters,
+/// without brackets, which would end it or open another, or the angle brackets of a scoped tag
+/// (`<whisper>`). Blank is none.
+pub fn valid_style_tag(tag: &str) -> bool {
+    tag.chars().count() <= STYLE_TAG_MAX_CHARS && !tag.chars().any(|c| (c as u32) < 32 || c as u32 == 127 || matches!(c, '[' | ']' | '<' | '>'))
+}
+
 /// Accept only a plain local HTTP server and return its canonical base URL,
 /// `http://127.0.0.1:PORT` or `http://[::1]:PORT`.
 ///
@@ -362,6 +384,12 @@ voice_settings! {
     multilingual_seed = "",
     japanese_instructions = "",
     multilingual_instructions = "",
+    // Irodori-TTS v5 (#1998): the voice of `none` described in words, and a tag put before each
+    // text, the words of `[...]` without the brackets. Empty is none.
+    japanese_voice_caption = "",
+    multilingual_voice_caption = "",
+    japanese_style_tag = "",
+    multilingual_style_tag = "",
     output_device = "",
     routing = "external",          // external | managed (Linux daemon-owned route)
     monitor = "off",               // off | on: an optional local copy of the speech
@@ -460,12 +488,21 @@ impl VoiceSettings {
     }
 
     fn validate(&self, platform: Platform) -> Result<(), SettingsError> {
-        for (seed, instruction) in [(&self.japanese_seed, &self.japanese_instructions), (&self.multilingual_seed, &self.multilingual_instructions)] {
+        for (seed, instruction, caption, tag) in [
+            (&self.japanese_seed, &self.japanese_instructions, &self.japanese_voice_caption, &self.japanese_style_tag),
+            (&self.multilingual_seed, &self.multilingual_instructions, &self.multilingual_voice_caption, &self.multilingual_style_tag),
+        ] {
             if !seed.is_empty() && (!(1..=16).contains(&seed.len()) || !seed.bytes().all(|b| b.is_ascii_digit()) || seed.parse::<u64>().map_or(true, |seed| seed > SAFE_SEED_MAX)) {
                 return Err(SettingsError("Invalid seed"));
             }
             if instruction.chars().count() > 4000 || has_unsafe_control(instruction) {
                 return Err(SettingsError("Invalid instructions"));
+            }
+            if !valid_voice_caption(caption) {
+                return Err(SettingsError("Invalid voice caption"));
+            }
+            if !valid_style_tag(tag) {
+                return Err(SettingsError("Invalid tag"));
             }
         }
         if !matches!(self.mode.as_str(), "off" | "original" | "translated") || !matches!(self.target_slot.as_str(), "1" | "2" | "3") {
@@ -639,18 +676,32 @@ impl VoiceSettings {
         }
     }
 
-    /// The seed and instructions for the server that speaks `language`.
+    /// The generation options for the server that speaks `language`.
     /// None for an installed engine: they are speech.cpp's.
     pub fn options_for(&self, language: &str) -> Result<SynthesisOptions, SettingsError> {
         let japanese = language_tag(language)? == "ja";
         if self.engine_for(language)? != SPEECHCPP {
             return Ok(SynthesisOptions::default());
         }
-        let (seed, instructions) = if japanese { (&self.japanese_seed, &self.japanese_instructions) } else { (&self.multilingual_seed, &self.multilingual_instructions) };
+        self.options_for_role(if japanese { "japanese" } else { "multilingual" })
+    }
+
+    /// The generation options of a speech.cpp role (`japanese` or `multilingual`): its seed,
+    /// instructions, voice caption and tag, blank ones left out. The voice caption describes the
+    /// voice of `none` alone (#1998), and speech.cpp refuses it with another voice: it stays saved
+    /// while the role speaks in another voice, and is not sent.
+    pub fn options_for_role(&self, role: &str) -> Result<SynthesisOptions, SettingsError> {
+        let (voice, seed, instructions, caption, tag) = if role == "japanese" {
+            (&self.japanese_voice, &self.japanese_seed, &self.japanese_instructions, &self.japanese_voice_caption, &self.japanese_style_tag)
+        } else {
+            (&self.multilingual_voice, &self.multilingual_seed, &self.multilingual_instructions, &self.multilingual_voice_caption, &self.multilingual_style_tag)
+        };
         Ok(SynthesisOptions {
             // Validated: at most 16 ASCII digits and not above SAFE_SEED_MAX.
             seed: if seed.is_empty() { None } else { Some(seed.parse().map_err(|_| SettingsError("Invalid seed"))?) },
             instructions: if is_blank(instructions) { String::new() } else { instructions.clone() },
+            voice_caption: if voice == "none" && !is_blank(caption) { caption.clone() } else { String::new() },
+            style_tag: tag.trim_matches(py_is_space).to_owned(),
         })
     }
 
@@ -982,8 +1033,8 @@ mod tests {
             "multilingual_instructions": "Speak clearly.",
         }));
         assert_eq!(settings(value.to_value()), value);
-        assert_eq!(value.options_for("Japanese").unwrap(), SynthesisOptions { seed: Some(0), instructions: "やさしく\n落ち着いて。".into() });
-        assert_eq!(value.options_for("en").unwrap(), SynthesisOptions { seed: Some(9007199254740991), instructions: "Speak clearly.".into() });
+        assert_eq!(value.options_for("Japanese").unwrap(), SynthesisOptions { seed: Some(0), instructions: "やさしく\n落ち着いて。".into(), ..SynthesisOptions::default() });
+        assert_eq!(value.options_for("en").unwrap(), SynthesisOptions { seed: Some(9007199254740991), instructions: "Speak clearly.".into(), ..SynthesisOptions::default() });
         assert_eq!(VoiceSettings::default().options_for("ja").unwrap(), SynthesisOptions::default());
         assert!(VoiceSettings::default().options_for("auto").is_err());
     }
@@ -1000,6 +1051,54 @@ mod tests {
         let value = "声\n".repeat(2000);
         assert_eq!(settings(json!({"japanese_instructions": value})).options_for("ja").unwrap().instructions, value);
         assert_eq!(settings(json!({"japanese_instructions": " \n"})).options_for("ja").unwrap().instructions, "");
+    }
+
+    #[test]
+    fn a_voice_caption_and_a_tag_go_with_their_role_and_the_caption_only_with_no_reference() {
+        let value = settings(json!({
+            "japanese_voice_caption": "落ち着いた低い声の中年男性",
+            "japanese_style_tag": "  calm, measured narration ",
+            "multilingual_voice_caption": "A bright young voice",
+        }));
+        assert_eq!(settings(value.to_value()), value);
+        let japanese = value.options_for("Japanese").unwrap();
+        assert_eq!((japanese.voice_caption.as_str(), japanese.style_tag.as_str()), ("落ち着いた低い声の中年男性", "calm, measured narration"));
+        // The multilingual voice is ryan, a voice of its own: the caption is kept, and not sent.
+        assert_eq!(value.multilingual_voice_caption, "A bright young voice");
+        assert_eq!(value.options_for("English").unwrap(), SynthesisOptions::default());
+        let none = settings(json!({"multilingual_voice": "none", "multilingual_voice_caption": "A bright young voice"}));
+        assert_eq!(none.options_for("en").unwrap().voice_caption, "A bright young voice");
+        // A reference voice for Japanese leaves its caption out too; blanks are none.
+        let reference = settings(json!({"japanese_voice": "me", "japanese_voice_caption": "低い声", "japanese_style_tag": "whispering"}));
+        assert_eq!(reference.options_for_role("japanese").unwrap(), SynthesisOptions { style_tag: "whispering".into(), ..SynthesisOptions::default() });
+        let blank = settings(json!({"japanese_voice_caption": " \n", "japanese_style_tag": " "}));
+        assert_eq!(blank.options_for("ja").unwrap(), SynthesisOptions::default());
+        // An installed engine reads Japanese: speech.cpp's options are not its.
+        let engine = settings(json!({"japanese_engine": "voicevox", "japanese_voice_caption": "低い声", "japanese_style_tag": "calm"}));
+        assert_eq!(engine.options_for("ja").unwrap(), SynthesisOptions::default());
+    }
+
+    #[test]
+    fn a_voice_caption_or_a_tag_out_of_its_bounds_is_refused() {
+        let caption = "声".repeat(VOICE_CAPTION_MAX_CHARS);
+        assert_eq!(settings(json!({"japanese_voice_caption": caption})).japanese_voice_caption, caption);
+        assert_eq!(settings(json!({"japanese_voice_caption": "低い声\n\tゆっくり"})).japanese_voice_caption, "低い声\n\tゆっくり");
+        let tag = "a".repeat(STYLE_TAG_MAX_CHARS);
+        assert_eq!(settings(json!({"multilingual_style_tag": tag})).multilingual_style_tag, tag);
+        for (field, bad) in [
+            ("japanese_voice_caption", json!("声".repeat(VOICE_CAPTION_MAX_CHARS + 1))),
+            ("multilingual_voice_caption", json!("a\u{1b}b")),
+            ("japanese_voice_caption", json!(1)),
+            ("japanese_style_tag", json!("a".repeat(STYLE_TAG_MAX_CHARS + 1))),
+            ("japanese_style_tag", json!("calm]今日は[whisper")),
+            ("japanese_style_tag", json!("[calm]")),
+            ("multilingual_style_tag", json!("<whisper>")),
+            ("japanese_style_tag", json!("calm\nslow")),
+            ("japanese_style_tag", json!("calm\tslow")),
+            ("japanese_style_tag", json!("\u{7f}")),
+        ] {
+            assert!(VoiceSettings::from_value_on(&json!({ field: bad }), Platform::Other).is_err(), "{field}: {bad}");
+        }
     }
 
     #[test]

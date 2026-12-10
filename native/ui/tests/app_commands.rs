@@ -138,14 +138,32 @@ fn the_visibility_hotkey_minimizes_in_the_next_frame_and_other_actions_are_left_
     assert_eq!(app.apply_command(hotkey("toggle_transcription_send")), CommandEffect::None);
     assert_eq!(app.apply_command(hotkey("toggle_rvc")), CommandEffect::None);
     // Actions this screen does not serve are never bound; one that arrives anyway does nothing.
-    assert_eq!(app.apply_command(hotkey("open_quick_chat")), CommandEffect::None);
+    assert_eq!(app.apply_command(hotkey("talk_ai_stop")), CommandEffect::None);
     assert_eq!(app.snapshot(), before);
 
     assert!(SettingsApp::SERVED_HOTKEYS.contains(&"toggle_vrct_visibility"));
     // The microphone's hotkey is served now that the control panel shows its switch, says why
     // it cannot turn on, and has the stop and the mute beside it.
     assert!(SettingsApp::SERVED_HOTKEYS.contains(&"toggle_transcription_send"));
-    assert!(!SettingsApp::SERVED_HOTKEYS.contains(&"open_quick_chat"), "the quick chat has no window yet");
+    config.close();
+}
+
+#[test]
+fn quick_chats_hotkey_and_the_hotkeys_pages_button_open_its_window_without_a_core() {
+    use astarot_platform::HotkeyId;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut app, config) = app_with(Platform::noop("0.8.0-cpui-test", false), dir.path());
+    // Bound as the other served keys are: its key works while a game has the keyboard.
+    assert!(SettingsApp::SERVED_HOTKEYS.contains(&"open_quick_chat"));
+    let before = app.snapshot();
+    // The window opens also before the core is ready: what is typed waits there until it is.
+    assert_eq!(app.apply_command(AppCommand::Hotkey(HotkeyId("open_quick_chat".into()))), CommandEffect::OpenQuickChat);
+    assert_eq!(app.apply_command(AppCommand::OpenQuickChat), CommandEffect::OpenQuickChat);
+    // Opening it changes no setting, sends nothing and shows no other window.
+    assert_eq!(app.snapshot(), before);
+    assert_eq!(app.quick_chat_draft(), "");
+    assert!(!app.quick_chat_sending());
     config.close();
 }
 

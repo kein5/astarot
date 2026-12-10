@@ -326,6 +326,8 @@ pub struct FeatureSwitches {
     /// The voice changer's start, in two steps: the microphone to convert, then the start.
     rvc_sources: RequestSlot,
     rvc_request: RequestSlot,
+    /// The input the voice changer's page chose.
+    rvc_source: Option<Value>,
     /// The microphone's captions, and what the recorder hears in their place.
     captions: Value,
     captions_read: RequestSlot,
@@ -506,9 +508,16 @@ impl FeatureSwitches {
 
     fn take_rvc_answers(&mut self, link: &CoreLink) {
         if let Some(reply) = self.rvc_sources.poll(link) {
+            // The input chosen on the voice changer's page, while the core lists it; else the
+            // one the core prefers.
+            let chosen = self.rvc_source.clone();
             let source = reply.outcome.ok().and_then(|sources| {
                 let failed = sources.get("error").is_some_and(|error| !error.is_null());
-                sources.get("preferred").filter(|preferred| !failed && !preferred.is_null()).cloned()
+                if failed {
+                    return None;
+                }
+                let listed = |id: &Value| sources.get("sources").and_then(Value::as_array).is_some_and(|list| list.iter().any(|source| source.get("id") == Some(id)));
+                chosen.filter(listed).or_else(|| sources.get("preferred").filter(|preferred| !preferred.is_null()).cloned())
             });
             match (source, self.direct.rvc_options()) {
                 (Some(source), Some(options)) => {
@@ -773,6 +782,12 @@ impl FeatureSwitches {
     /// The blocked switch whose reason is shown.
     pub fn explained(&self) -> Option<Feature> {
         self.explained
+    }
+
+    /// The input the voice changer's page chose, by its id; none leaves it to the one the core
+    /// prefers. The switch starts the conversion with it, as the page's Start does.
+    pub fn set_rvc_source(&mut self, source: Option<Value>) {
+        self.rvc_source = source;
     }
 
     /// How many of the six are on, for the panel's state line.

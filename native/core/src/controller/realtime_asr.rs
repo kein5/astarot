@@ -43,9 +43,10 @@ const QUIET_SOUND_MS: u32 = 300;
 const SETTINGS_KEY: Setting<RealtimeAsrSettings> = keys::REALTIME_ASR_SETTINGS;
 /// A started server enforces its own start timeout; this only bounds a switch's wait.
 const ASR_SERVER_WAIT: Duration = Duration::from_secs(120 + 5);
-const ASR_START_FAILURES: [SpeechCode; 6] = [SpeechCode::SpeechServerOutOfMemory, SpeechCode::SpeechServerStartTimeout,
+const ASR_START_FAILURES: [SpeechCode; 8] = [SpeechCode::SpeechServerOutOfMemory, SpeechCode::SpeechServerStartTimeout,
     SpeechCode::SpeechServerVulkanMissing, SpeechCode::SpeechServerDeviceFailed, SpeechCode::SpeechBundleMissingOrInvalid,
-    SpeechCode::SpeechServerModelUnreadable];
+    // #517 and #2006: the three codes of a model file speech.cpp refused, each with its own words.
+    SpeechCode::SpeechServerModelUnreadable, SpeechCode::SpeechServerModelTooNew, SpeechCode::SpeechServerModelUnsupported];
 
 /// How long realtime recognition waits ([`super::TranscriptionPorts::realtime_limits`]). The app keeps
 /// [`RealtimeLimits::default`], Python's values; tests shorten them (decision 81 in

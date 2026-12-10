@@ -992,10 +992,14 @@ fn instructions_are_saved_on_enter_or_on_leaving_the_field_and_escape_puts_them_
     let typed = type_text(&mut ctx, &mut target, &mut app, "短く訳す");
     assert!(typed.ends_with("短く訳す") && typed != SAVED, "{typed}");
     assert_eq!(saved(&config), SAVED);
-    // The frame that takes the key asks for the next one itself: without another input the
-    // text put back would otherwise not be drawn.
+    // The text put back is drawn without another input: by the frame that takes the key, or by
+    // the next one, which that frame then asks for itself.
     ctx.input.push_key(Key::Escape);
-    assert!(ctx.frame(&mut target, &mut app).repaint, "Escape asks for the frame that shows the saved text");
+    let repaint = ctx.frame(&mut target, &mut app).repaint;
+    let shown = ctx.accessibility().nodes.iter().any(|(_, n)| {
+        n.role() == cpui::accesskit::Role::TextInput && n.label() == Some("追加の指示") && n.value() == Some(SAVED)
+    });
+    assert!(repaint || shown, "Escape shows the saved text or asks for the frame that does");
     press(&mut ctx, &mut target, &mut app, Key::Escape);
     assert_eq!(app.snapshot().llm_instructions, SAVED);
     assert_eq!(saved(&config), SAVED);
@@ -1500,12 +1504,15 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     let _ = frame_at(&mut ctx, &mut target, &mut app, 40);
     assert_eq!(tooltip_text(&mut ctx), None);
 
-    // Hovering the compute-device label displays its exact description in a CPUI tooltip.
+    // Hovering the compute-device label displays its exact description in a CPUI tooltip. CPUI
+    // shows the next tooltip at once for a while after one was shown, as for the keyboard
+    // above: that while is over first.
+    let _ = frame_at(&mut ctx, &mut target, &mut app, 1000);
     ctx.input.pointer = Some(label_center("AI翻訳の処理デバイス"));
-    let _ = frame_at(&mut ctx, &mut target, &mut app, 48);
-    let _ = frame_at(&mut ctx, &mut target, &mut app, 64);
+    let _ = frame_at(&mut ctx, &mut target, &mut app, 1048);
+    let _ = frame_at(&mut ctx, &mut target, &mut app, 1064);
     assert_eq!(tooltip_text(&mut ctx), None, "tooltip should wait for hover delay");
-    let _ = frame_at(&mut ctx, &mut target, &mut app, 260);
+    let _ = frame_at(&mut ctx, &mut target, &mut app, 1260);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
         Some("翻訳の処理に使うデバイス")
@@ -1514,8 +1521,8 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
 
     // Moving to the page heading shows the section_header subtitle in a tooltip.
     ctx.input.pointer = Some(label_center(&astarot_ui::settings::PAGE_HEADING.to_string()));
-    let _ = frame_at(&mut ctx, &mut target, &mut app, 276);
-    let _ = frame_at(&mut ctx, &mut target, &mut app, 292);
+    let _ = frame_at(&mut ctx, &mut target, &mut app, 1276);
+    let _ = frame_at(&mut ctx, &mut target, &mut app, 1292);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
         Some("このページの変更はすぐに反映されます")

@@ -91,6 +91,18 @@ Why a virtual microphone is needed is in [How voice and text flow](../guide/how-
 
 While nothing is being spoken, it keeps running short calculations on the GPU so that speech can start right away. That uses more power and can compete with the game for the GPU.
 
+### Describe the voice and the way of speaking (Japanese, Irodori-TTS v5)
+
+With Irodori-TTS v5, you can describe the voice and the way of speaking in words. The fields are in "More settings" under Settings → "Text to speech (TTS)", in "Japanese TTS · Generation".
+
+| Field | What it does |
+|---|---|
+| "Instruction" | The way of speaking, such as "Speak calmly and a little slowly". Other models take it too, and Irodori-TTS v4 takes the voice from it as well |
+| "Voice description" | The voice itself, such as "A calm, low-voiced middle-aged man". It is used while the voice is "No reference recording". While another voice is chosen, it is kept and not used |
+| "Tag before each text" | A tag in square brackets put before every text read aloud, such as `calm, measured narration`. Write it in a few English words. A text without any tag tends to be read flatly |
+
+"Voice description" and "Tag before each text" appear once the running model takes them, or while one of them holds a value. Before you change to another model, clear them: a model that does not take them reads nothing, and says which field to clear.
+
 ### Stop
 
 There are three ways to stop, each with a different scope. "Stop speech" and "Mute ASTAROT's audio output" are always at the top of the main screen. When the window is too narrow for its name, the mute button shows only "Mute".

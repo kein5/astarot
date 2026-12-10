@@ -5,7 +5,7 @@ mod common;
 
 use common::{Setup, Ui};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use astarot_core::controller::Services;
@@ -13,21 +13,41 @@ use astarot_speech_server::server::Launch;
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-speech-core");
 
-/// A copy of the stand-in in a folder of its own with a `bundle.json` beside it, so that it lists
-/// a GPU (`Vulkan0`, "Fake GPU") and the CPU.
+/// A folder for one test, beside the stand-in on its file system, so that `place` can link it.
+/// Cargo does not make `CARGO_TARGET_TMPDIR` again once it was removed, so it is made here.
+fn folder() -> tempfile::TempDir {
+    let parent = env!("CARGO_TARGET_TMPDIR");
+    std::fs::create_dir_all(parent).unwrap();
+    tempfile::tempdir_in(parent).unwrap()
+}
+
+/// Puts the stand-in at `to`. On Unix as a hard link, never as a copy (#1073): a copy is open for
+/// writing while it is written, a stand-in another test of this process starts at that moment holds
+/// that descriptor until it runs its own program, and starting the copy then fails with "Text file
+/// busy" (ETXTBSY). Windows has no such failure, and a file a running stand-in was started from
+/// cannot be removed there under any of its names, so it is a copy there.
+fn place(to: &Path) {
+    #[cfg(unix)]
+    std::fs::hard_link(FAKE, to).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(FAKE, to).unwrap();
+}
+
+/// The stand-in in a folder of its own with a `bundle.json` beside it, so that it lists a GPU
+/// (`Vulkan0`, "Fake GPU") and the CPU.
 struct Bundle {
     dir: tempfile::TempDir,
 }
 
 impl Bundle {
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::copy(FAKE, Self::exe_in(dir.path())).unwrap();
+        let dir = folder();
+        place(&Self::exe_in(dir.path()));
         std::fs::write(dir.path().join("bundle.json"), b"{}").unwrap();
         Self { dir }
     }
 
-    fn exe_in(dir: &std::path::Path) -> PathBuf {
+    fn exe_in(dir: &Path) -> PathBuf {
         dir.join(if cfg!(windows) { "speech.exe" } else { "speech" })
     }
 
@@ -120,7 +140,7 @@ fn a_check_measures_each_device_and_reports_numbers_only() {
     // The text shown and sent is the report itself; it holds no path, text or name.
     let text = state["text"].as_str().unwrap();
     assert_eq!(serde_json::from_str::<Value>(text).unwrap(), *report);
-    for absent in ["someone", "ユーザー", "天気", "weather", ".gguf", ".wav", "vrct-gpu-check", std::env::temp_dir().to_str().unwrap()] {
+    for absent in ["someone", "ユーザー", "天気", "weather", ".gguf", ".wav", "vrct-gpu-check", std::env::temp_dir().to_str().unwrap(), bundle.dir.path().to_str().unwrap()] {
         assert!(!text.contains(absent), "the report holds {absent:?}: {text}");
     }
     // The temporary folder is removed at the end (the unit test `each_check_has_its_own_folder`).
