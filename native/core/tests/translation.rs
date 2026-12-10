@@ -285,6 +285,41 @@ fn a_new_server_address_replaces_the_connection_only_when_a_server_there_lists_a
     ui.stop();
 }
 
+/// A check of the saved address of LM Studio or Ollama and the saving of a new one take turns
+/// (#2020). The saved address here takes connections and never answers, so its check fails when
+/// the read gives up (0.2 s in the app, at least 2 s on the tests' transport,
+/// `http::loopback_only`). A new address sent right behind the check was saved and connected
+/// meanwhile on another worker, and the failing check then dropped that connection: the save
+/// had answered success, and nothing was connected. The save now waits for the check, and the
+/// connection it puts in stays.
+#[test]
+fn a_check_of_the_old_address_does_not_drop_the_connection_a_new_one_put_in() {
+    // Never accepted: a connection is taken by the system and never answered.
+    let silent = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let silent = format!("http://127.0.0.1:{}", silent.local_addr().unwrap().port());
+    let fake = FakeProviders::start();
+    fake.models("/lmstudio/v1", &["qwen"]).models("/ollama", &["phi4"]);
+    for (name, prefix, model) in [("lmstudio", "/lmstudio/v1", "qwen"), ("ollama", "/ollama", "phi4")] {
+        let (ui, _) = start(&fake, json!({ format!("{}_URL", name.to_uppercase()): format!("{silent}{prefix}") }));
+        assert_eq!(ui.ready()[format!("/get/data/connected_{name}")], false, "{name}");
+        let (check, save, url) = (format!("/run/{name}_connection"), format!("/set/data/{name}_url"), fake.url_of(prefix));
+        let mark = ui.send(&check, None);
+        ui.send(&save, Some(json!(url)));
+        let checked = ui.wait_endpoint(mark, &check);
+        let saved = ui.wait_endpoint(mark, &save);
+        let failed = format!("CONNECTION_{}_FAILED", name.to_uppercase());
+        assert_eq!((error_code(&checked), &checked["result"]["data"]), (failed.as_str(), &json!(false)), "{name}");
+        assert_eq!((&saved["status"], &saved["result"]), (&json!(200), &json!(url)), "{name}");
+        let answered = |endpoint: &str| ui.lines().iter().skip(mark).position(|l| l["endpoint"] == endpoint).expect("answered");
+        assert!(answered(&check) < answered(&save), "{name}: the save waits for the check");
+        assert_eq!(ui.ok(&format!("/get/data/connected_{name}"), None), true, "{name}: the new connection stays");
+        assert_eq!(ui.ok(&format!("/get/data/selected_{name}_model"), None), model, "{name}");
+        ui.ok("/run/shutdown", None);
+        assert_eq!(ui.saved()[format!("{}_URL", name.to_uppercase())], json!(url), "{name}");
+        ui.stop();
+    }
+}
+
 #[test]
 fn a_saved_ollama_url_is_checked_at_start_up_and_a_public_one_is_dropped() {
     let fake = FakeProviders::start();
