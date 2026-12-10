@@ -166,7 +166,9 @@ impl QuickChat {
             // Where that place can be told, the line break is taken out and the message sent;
             // where it cannot, nothing is guessed: the line break stays, and nothing is sent.
             let mut send = held;
-            if enter_sends && !held && field.focused() {
+            // While a message waits for its answer the field takes no edit, so there is no line
+            // break to take out.
+            if enter_sends && !held && !cx.sending() && field.focused() {
                 if let Some(sent) = without_enter(&before, draft, &typed) {
                     *draft = sent;
                     send = true;
@@ -218,8 +220,12 @@ impl QuickChat {
 /// the Enter's line break at its caret, in place of what was selected, if anything: `after` is a
 /// start of `before`, then `typed` and a line break, then an end of `before`. None when more than
 /// one place fits and the places give different texts (the caret cannot be read), or when `after`
-/// is not such a text. Every place is looked at, those that overlap too, in time that grows with
-/// the length of the text.
+/// is not such a text.
+///
+/// The text a place gives is `after` without the Enter's line break, which stands right after
+/// `typed`: two places give the same text exactly when every byte from one line break to the
+/// other is a line break. So the places are found with one search, and compared by where their
+/// line breaks are, in time that grows with the lengths of the texts.
 pub fn without_enter(before: &str, after: &str, typed: &str) -> Option<String> {
     let put = format!("{typed}\n");
     let rest = after.len().checked_sub(put.len())?;
@@ -233,28 +239,52 @@ pub fn without_enter(before: &str, after: &str, typed: &str) -> Option<String> {
     // after the line break an end of it (rest - at <= suffix).
     let low = rest.saturating_sub(suffix);
     let high = prefix.min(rest);
-    let mut first: Option<usize> = None;
-    let mut previous = 0;
-    for at in low..=high {
-        if !after.is_char_boundary(at) || !after[at..].starts_with(put.as_str()) {
-            continue;
-        }
-        if first.is_some() {
-            // Two places give the same text when the typed text followed by what comes between
-            // them reads as what comes between them followed by the typed text. Checked between
-            // neighbours, which carries to all.
-            let one = typed.bytes().chain(after.as_bytes()[previous + put.len()..at + put.len()].iter().copied());
-            let other = after.as_bytes()[previous..at].iter().copied().chain(typed.bytes());
-            if !one.eq(other) {
-                return None;
-            }
-        } else {
-            first = Some(at);
-        }
-        previous = at;
+    if low > high {
+        return None;
     }
-    let at = first?;
+    let places = occurrences(&after.as_bytes()[low..high + put.len()], put.as_bytes());
+    let (Some(&first), Some(&last)) = (places.first(), places.last()) else { return None };
+    // The line breaks the places would take out, and every byte between them.
+    let (from, to) = (low + first + typed.len(), low + last + typed.len());
+    if !after.as_bytes()[from..=to].iter().all(|byte| *byte == b'\n') {
+        return None;
+    }
+    let at = low + first;
     Some(format!("{}{typed}{}", &after[..at], &after[at + put.len()..]))
+}
+
+/// Where `needle` stands in `haystack`, overlapping places included, by the Knuth–Morris–Pratt
+/// search: in time that grows with the lengths of the two.
+fn occurrences(haystack: &[u8], needle: &[u8]) -> Vec<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return Vec::new();
+    }
+    let mut border = vec![0usize; needle.len()];
+    let mut k = 0;
+    for i in 1..needle.len() {
+        while k > 0 && needle[i] != needle[k] {
+            k = border[k - 1];
+        }
+        if needle[i] == needle[k] {
+            k += 1;
+        }
+        border[i] = k;
+    }
+    let mut found = Vec::new();
+    k = 0;
+    for (i, byte) in haystack.iter().enumerate() {
+        while k > 0 && *byte != needle[k] {
+            k = border[k - 1];
+        }
+        if *byte == needle[k] {
+            k += 1;
+        }
+        if k == needle.len() {
+            found.push(i + 1 - needle.len());
+            k = border[k - 1];
+        }
+    }
+    found
 }
 #[cfg(test)]
 mod tests {
@@ -290,6 +320,13 @@ mod tests {
         let after = format!("\n{before}");
         let started = std::time::Instant::now();
         assert_eq!(without_enter(&before, &after, "").as_deref(), Some(before.as_str()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
+        // Many line breaks typed in the frame of the Enter too.
+        let typed = "\n".repeat(100_000);
+        let before = format!("{}x", "\n".repeat(100_000));
+        let after = format!("{typed}\n{before}");
+        let started = std::time::Instant::now();
+        assert_eq!(without_enter(&before, &after, &typed), Some(format!("{typed}{before}")));
         assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
     }
 }

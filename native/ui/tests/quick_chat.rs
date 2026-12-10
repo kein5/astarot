@@ -322,3 +322,19 @@ fn where_the_enters_place_cannot_be_told_nothing_is_guessed_or_sent() {
     assert!(stage.take_asked().is_empty(), "not sent on a guess");
     assert_eq!(stage.app.draft, "a\na\nb", "what the field holds is left for the user to see");
 }
+#[test]
+fn enter_while_a_message_waits_leaves_the_text_as_it_is() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("a");
+    stage.shift_enter();
+    stage.type_text("b");
+    stage.app.shown = Shown::Sending;
+    stage.frames(2);
+    // "a" and Enter in one frame while the field takes no edit.
+    stage.ctx.input.text.push('a');
+    stage.ctx.input.keys.push(Key::Enter);
+    stage.frames(3);
+    assert!(stage.take_asked().is_empty());
+    assert_eq!(stage.app.draft, "a\nb", "its line break is kept");
+}
