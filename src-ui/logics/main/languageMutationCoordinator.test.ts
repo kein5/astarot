@@ -8,6 +8,7 @@ const snapshot = { tab: "1", your: { 1: "Japanese" }, target: { 1: "English" }, 
 const request = (requestId: string, source = "vr"): LanguageMutationWrite => ({ requestId, source, endpoint: "/set/data/selected_target_languages", expectedSnapshot: snapshot });
 const setup = () => createLanguageMutationCoordinator(() => {});
 
+// CT-42 (docs/spec/contracts.md): only the answer to the change completes it.
 test("push notifications and GETs cannot complete a language save", () => {
     const coordinator = setup();
     const write = request("vr-1");
@@ -20,6 +21,7 @@ test("push notifications and GETs cannot complete a language save", () => {
     assert.equal(coordinator.getState().lastVrResult?.kind, "success");
 });
 
+// CT-42 (docs/spec/contracts.md): each change is matched to its request.
 // #1327: the core repeats the write's requestId as request_id, so the answer to another write to
 // the same endpoint (the settings window's) does not end this one. A line without one is matched
 // by its endpoint, as before.

@@ -193,6 +193,11 @@ test("a code several fields share puts back only the field its endpoint names", 
     const reads = (endpoint: string) => planBackendError(report("VALIDATION_CONFIG_VALUE_INVALID", endpoint), context).reads;
     assert.deepEqual(reads("/set/data/mic_threshold"), ["/get/data/mic_threshold"]);
     for (const endpoint of ["/run/set/data/mic_threshold", "/set/data/mic_threshold-x"]) assert.deepEqual(reads(endpoint), [], endpoint);
+    // A change made against a list that is no longer saved reads the saved one, and warns.
+    const changed = (endpoint: string) => planBackendError(report("VALIDATION_CONFIG_VALUE_CHANGED", endpoint), context);
+    assert.deepEqual(changed("/set/data/usage_presets").reads, ["/get/data/usage_presets"]);
+    assert.equal(changed("/set/data/usage_presets").notice?.level, "warning");
+    assert.deepEqual(changed("/run/set/data/usage_presets").reads, []);
     assert.deepEqual(restoreOf("TRANSCRIPTION_API_AUTH_FAILED", "/set/data/groq_whisper_auth_key"), { engine: "GroqWhisper", field: "AuthKey", value: "kept" });
     assert.deepEqual(restoreOf("MODEL_TRANSCRIPTION_INVALID", "/set/data/selected_groq_whisper_model"), { engine: "GroqWhisper", field: "Model", value: "kept" });
     for (const endpoint of ["/run/set/data/groq_whisper_auth_key", "/set/data/groq_whisper_auth_key-x"]) {

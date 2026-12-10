@@ -384,11 +384,13 @@ fn check_platform(name: &str, platform: Platform) {
     assert!(moved > 0, "a case with saved keys moves them to the store");
 }
 
+// CT-03, CT-04 (docs/spec/contracts.md): settings keys keep their names, and bad values do not stop the start.
 #[test]
 fn windows_settings_carry_over_as_python_wrote_them() {
     check_platform("win32", Platform::Windows);
 }
 
+// CT-03, CT-04 (docs/spec/contracts.md): settings keys keep their names, and bad values do not stop the start.
 #[test]
 fn linux_settings_carry_over_as_python_wrote_them() {
     check_platform("linux", Platform::Linux);

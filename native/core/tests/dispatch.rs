@@ -51,6 +51,7 @@ fn dispatcher(routes: Routes) -> (Arc<Dispatcher>, Arc<Lines>) {
     (dispatcher, lines)
 }
 
+// CT-01 (docs/spec/contracts.md): what status 404 means.
 #[test]
 fn an_unknown_endpoint_answers_404() {
     let (dispatcher, lines) = dispatcher(Routes::new());
@@ -86,6 +87,7 @@ fn a_failed_typed_message_names_its_row_and_never_echoes_the_text() {
     dispatcher.stop(Duration::from_secs(1));
 }
 
+// CT-01 (docs/spec/contracts.md): the form of a request.
 #[test]
 fn data_is_decoded_and_bad_data_becomes_an_empty_object() {
     let mut routes = Routes::new();
@@ -301,6 +303,7 @@ fn a_read_behind_a_write_waiting_for_start_up_does_not_give_up_while_start_up_ru
     dispatcher.stop(Duration::from_secs(1));
 }
 
+// CT-01 (docs/spec/contracts.md): what status 423 means.
 #[test]
 fn a_request_kept_from_its_lock_too_long_answers_423_without_running() {
     let runs = Arc::new(AtomicUsize::new(0));
@@ -326,6 +329,7 @@ fn a_request_kept_from_its_lock_too_long_answers_423_without_running() {
     dispatcher.stop(Duration::from_secs(1));
 }
 
+// CT-20 (docs/spec/contracts.md): a stop is answered while other work holds every worker.
 #[test]
 fn a_stop_request_skips_a_busy_queue() {
     let mut routes = Routes::new();
@@ -448,6 +452,7 @@ fn only_a_short_string_is_taken_as_a_request_id() {
     assert_eq!(request_id(&format!(r#"{{"endpoint": "/x", "request_id": "{longest}a"}}"#)), None);
 }
 
+// CT-01 (docs/spec/contracts.md): the form of an answer line.
 #[test]
 fn an_answer_line_names_the_origin_and_request_id_only_when_the_request_had_them() {
     let line = |to: &ReplyTo| serde_json::from_str::<Value>(&response_line_for(200, Some("/x"), &json!(1), to)).unwrap();
@@ -492,6 +497,7 @@ fn the_settings_window_may_ask_for_anything_and_its_answers_name_it() {
     dispatcher.stop(Duration::from_secs(1));
 }
 
+// CT-01 (docs/spec/contracts.md): what status 500 means.
 #[test]
 fn a_failing_handler_answers_500_and_the_next_request_still_runs() {
     let mut routes = Routes::new();

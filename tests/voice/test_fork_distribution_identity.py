@@ -58,6 +58,8 @@ def test_build_metadata_and_launchers_agree_on_renamed_binaries():
     assert not (ROOT / "spec").exists(), "no PyInstaller build is left"
 
 
+# CT-03 (docs/spec/contracts.md): the installer script names the registry keys of the old name, and
+# its Install section has no 'Delete "$INSTDIR\config.json"' command.
 def test_windows_installer_identity_finds_previous_install_location():
     script = (ROOT / "src-tauri/nsis/template.nsi").read_text(encoding="utf-8")
     # ADR-014, 2.5: the keys moved to ASTAROT; an install recorded under VRCT-VOX is still found.

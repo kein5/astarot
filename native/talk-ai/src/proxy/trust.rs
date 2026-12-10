@@ -210,6 +210,7 @@ mod tests {
 
     const HINT: &str = "VRChat用語: インスタンス、アバター、ワールド、フレンド、ミュート";
 
+    // CT-34 (docs/spec/contracts.md): text with no words and sound too short are dropped.
     #[test]
     fn silence_and_noise_never_reach_the_proxy() {
         for blank in ["", "   ", "。", "、、、", "...", "!?", " ・ ", "♪"] {
@@ -232,6 +233,7 @@ mod tests {
         }
     }
 
+    // CT-34 (docs/spec/contracts.md): one character said over and over is dropped.
     #[test]
     fn a_recognition_loop_of_one_character_is_refused() {
         for looped in ["ああああああ", "ん、ん、ん、ん", "AAAA", "aaa", "ーーーー"] {
@@ -248,6 +250,7 @@ mod tests {
         }
     }
 
+    // CT-34 (docs/spec/contracts.md): the vocabulary hint written out is dropped.
     #[test]
     fn the_vocabulary_hint_written_out_for_silence_is_refused() {
         // #1508: Qwen3-ASR gave back its own hint when nobody spoke.
@@ -295,6 +298,7 @@ mod tests {
         assert_eq!(similarity("みお", ""), 0.0);
     }
 
+    // CT-34 (docs/spec/contracts.md): what arrives while it speaks or just after is dropped.
     #[test]
     fn nothing_heard_is_taken_while_an_answer_plays_and_just_after() {
         let mut guard = EchoGuard::new();
@@ -309,6 +313,7 @@ mod tests {
         assert_eq!(guard.check("anything at all", 5_000), Ok(()));
     }
 
+    // CT-34 (docs/spec/contracts.md): its own recent answers heard again are dropped.
     #[test]
     fn an_answer_coming_back_through_an_open_microphone_is_refused() {
         let mut guard = EchoGuard::new();

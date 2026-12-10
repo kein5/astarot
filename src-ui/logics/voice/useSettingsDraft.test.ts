@@ -214,6 +214,7 @@ for (const response of [false, { status: 400 }]) test(`a rejected draft remains 
     assert.equal(s.render().saveState, "saved");
 });
 
+// CT-43 (docs/spec/contracts.md): leaving is not guarded.
 // #1111, decided 4: a form saves by itself, so leaving the page or the app with an edit drops it
 // without asking first.
 test("a draft with an edit does not guard leaving the page or the app", async context => {
@@ -232,6 +233,7 @@ test("a draft with an edit does not guard leaving the page or the app", async co
     assert.deepEqual(window.added.filter(([type]) => type === "vrct:settings-leave" || type === "beforeunload"), []);
 });
 
+// CT-43 (docs/spec/contracts.md): a choice saves by itself, and a refused one is not sent.
 // #1111, decided 3: a group that saves by itself. A choice saves at once, focus leaving the group
 // saves it (not focus moving inside it), an edit made while a save waits is saved once that save
 // ends, a refused draft is not sent, and Escape in a text field puts the saved values back.
@@ -562,6 +564,33 @@ test("a patch after a save not answered in time leaves out a field that save did
         "the model, which the first save did not send, is left to the saved value");
 });
 
+// A field put back to its default after a save not answered in time, which the saved value does not
+// have, still goes as null: that save may yet be made.
+test("a field an unanswered save set and the draft then drops goes as null", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    const saved: { model: string; silence?: number } = { model: "a" };
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        requestClock(options);
+        return new Promise<Answer>(() => {});
+    };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); return runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); };
+    render().setDraft({ ...saved, silence: 600 });
+    render().commit();
+    vi.advanceTimersByTime(5000);
+    render(); render();
+    // The next save changes the model and puts the silence back to its default.
+    render().setDraft({ model: "b" });
+    render().commit();
+    assert.deepEqual(given, [{ silence: 600 }, { model: "b", silence: null }]);
+});
+
 // Two saves not answered in time: either may still be made, the first after the second (a 423 for
 // the second, which did not run). The next patch sends the fields of both as the draft holds them,
 // even a field whose value the second sent.
@@ -661,10 +690,80 @@ test("a patch with one field of a group gives the rest of the group", async cont
     assert.deepEqual(given.at(-1), { pitch: 2 }, "a field of no group goes alone");
 });
 
+// The core leaves out a realtime source's follow_devices where the device implies it, so the
+// answer to a save of the language has none. A device chosen while that save waited keeps the
+// follow_devices it came with, and the next patch gives it: without it, the core would keep the
+// source following the Device page beside the device.
+test("a field added while a save waits stays in the next patch though the answer leaves it out", async context => {
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    let saved: Record<string, unknown> = { mic: { language: "ja", endpoint: null, follow_default: true } };
+    const answers: ((answer: unknown) => void)[] = [];
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        const clock = requestClock(options);
+        return new Promise<Answer>(resolve => answers.push(answer => { clock.end(); resolve(unchecked<Answer>(answer)); }));
+    };
+    const options = { patch, patchDepth: 1, together: [["mic.endpoint", "mic.follow_default", "mic.follow_devices"]] as const };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, options)); return runtime.render(() => useSettingsDraft(saved, null, () => {}, options)); };
+    render().setDraft({ mic: { language: "en", endpoint: null, follow_default: true } });
+    render().commit();
+    assert.deepEqual(given, [{ mic: { language: "en" } }]);
+    render().setDraft({ mic: { language: "en", endpoint: "D", follow_default: false, follow_devices: false } });
+    saved = { mic: { language: "en", endpoint: null, follow_default: true } };
+    answers[0]({ status: 200, result: saved });
+    await flush();
+    render().commit();
+    assert.deepEqual(given.at(-1), { mic: { endpoint: "D", follow_default: false, follow_devices: false } });
+});
+
+// A source's input is one choice of three fields. A device pinned while a save of the language
+// waits keeps the whole choice when the answer comes, though another window made the source follow
+// the Device page meanwhile and the answer leaves out follow_devices: the false the device came
+// with is the same as when the save was sent, yet it goes with the device and not with the answer.
+test("a group the user changed while a save waits stays whole when the answer leaves one of its fields out", async context => {
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    let saved: Record<string, unknown> = { mic: { language: "ja", endpoint: null, follow_default: true, follow_devices: false } };
+    const answers: ((answer: unknown) => void)[] = [];
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        const clock = requestClock(options);
+        return new Promise<Answer>(resolve => answers.push(answer => { clock.end(); resolve(unchecked<Answer>(answer)); }));
+    };
+    const options = { patch, patchDepth: 1, together: [["mic.endpoint", "mic.follow_default", "mic.follow_devices"]] as const };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, options)); return runtime.render(() => useSettingsDraft(saved, null, () => {}, options)); };
+    render().setDraft({ mic: { language: "en", endpoint: null, follow_default: true, follow_devices: false } });
+    render().commit();
+    assert.deepEqual(given, [{ mic: { language: "en" } }]);
+    render().setDraft({ mic: { language: "en", endpoint: "D", follow_default: false, follow_devices: false } });
+    saved = { mic: { language: "en", endpoint: null, follow_default: true } };
+    answers[0]({ status: 200, result: saved });
+    await flush();
+    render().commit();
+    assert.deepEqual(given.at(-1), { mic: { endpoint: "D", follow_default: false, follow_devices: false } });
+    // A group the user did not change goes with the newer saved value.
+    saved = { mic: { language: "en", endpoint: "D", follow_default: false, follow_devices: false } };
+    answers[1]({ status: 200, result: saved });
+    await flush();
+    render().setDraft({ mic: { language: "fr", endpoint: "D", follow_default: false, follow_devices: false } });
+    saved = { mic: { language: "en", endpoint: null, follow_default: true } };
+    render(); render();
+    assert.deepEqual(render().draft, { mic: { language: "fr", endpoint: null, follow_default: true } });
+});
+
 // Down to the levels a setter merges field by field, a patch has only an object's changed fields
 // (AR-07 in docs/spec/atomicity.md): the setter keeps what another window saved in the others.
 // Below them, and for a list, a changed value is given whole.
-test("a patch looks into objects as deep as it is asked, and gives a list whole", async context => {
+test("a patch looks into objects as deep as it is asked, gives a list whole and a field left out as null", async context => {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
     const { changedFields } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
@@ -682,6 +781,14 @@ test("a patch looks into objects as deep as it is asked, and gives a list whole"
     // A field that is not an object in the saved value is given whole.
     assert.deepEqual(changedFields({ profiles: { asr: row } }, { profiles: null }, 2), { profiles: { asr: row } });
     assert.deepEqual(changedFields({ terms: ["a"] }, null, 2), { terms: ["a"] });
+    // A field the draft left out goes as null, which the setter takes for its default, in a row
+    // too; a field that is null or missing in the saved value is not sent.
+    const realtime = { server: "bundled", silence_duration_ms: 600, mic: { language: "ja", endpoint: null } };
+    const { silence_duration_ms: _, ...defaulted } = realtime;
+    assert.deepEqual(changedFields(defaulted, realtime, 1), { silence_duration_ms: null });
+    assert.deepEqual(changedFields({ ...realtime, mic: { endpoint: null } }, realtime, 1), { mic: { language: null } });
+    assert.deepEqual(changedFields({ ...defaulted, vad_threshold: undefined }, defaulted, 1), {});
+    assert.deepEqual(changedFields({ server: "bundled" }, { server: "bundled", model: null }), {});
 });
 
 test("one save at a time, and a new save clears the page's error", async context => {
