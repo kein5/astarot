@@ -21,6 +21,7 @@ use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::experimental_page::ExperimentalPage;
 use astarot_ui::hotkeys_page::HotkeysPage;
+use astarot_ui::rvc_page::RvcPage;
 use astarot_ui::ocr_page::OcrPage;
 use astarot_ui::transcription_page::TranscriptionPage;
 use astarot_ui::translation_page::{Server, TranslationPage};
@@ -68,6 +69,7 @@ struct Host {
     translation: TranslationPage,
     transcription: TranscriptionPage,
     tts: TtsPage,
+    rvc: RvcPage,
     experimental: ExperimentalPage,
     /// The models of one's own, and the uses the catalog lets them have.
     user_models: astarot_ui::user_models::UserModels,
@@ -133,6 +135,7 @@ impl App for Host {
                     self.opened.extend(self.tts.show_rest(ui, &theme, page, &config, None, &self.urls, Instant::now()));
                 }
                 PageId::ExperimentalFeatures => self.opened.extend(self.experimental.show(ui, &theme, page, &config, None)),
+                PageId::Rvc => self.opened.extend(self.rvc.show(ui, &theme, page, &config, None, &self.dialogs)),
                 _ => page.pending(ui),
             });
         });
@@ -206,7 +209,7 @@ impl Stage {
         let theme = SegalTheme::dark_studio().with_reduced_motion(true);
         let mut frame = SettingsFrame::new();
         frame.open_page(page);
-        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), experimental: ExperimentalPage::new(), user_models: astarot_ui::user_models::UserModels::new(), uses: Vec::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
+        let app = Host { frame, config, theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), about: AboutPage::new(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), hotkeys: HotkeysPage::new(), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), rvc: RvcPage::new(), experimental: ExperimentalPage::new(), user_models: astarot_ui::user_models::UserModels::new(), uses: Vec::new(), restart: false, dialogs: QueuedDialogs::new(), updater: Arc::new(FakeUpdater::installer()), urls: RecordingUrlOpener::default(), opened: Vec::new() };
         let mut ctx = Context::new(theme.to_cpui_theme());
         ctx.set_window_focused(true);
         let target = Offscreen::new(900.0, 2800.0, 1.0).expect("offscreen");
@@ -1574,4 +1577,33 @@ fn the_features_turned_on_show_their_page_and_the_avatar_links_parts_and_names()
 fn the_search_finds_each_feature_on_the_experimental_page() {
     let ids: Vec<&str> = SETTINGS.iter().filter(|entry| entry.page == PageId::ExperimentalFeatures).map(|entry| entry.id).collect();
     assert_eq!(ids, ["experimental_features.saved_phrases", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters"]);
+}
+// ------------------------------------------------------------------------- the Voice changer page
+
+#[test]
+fn the_voice_changer_page_says_what_it_does_and_what_start_waits_for() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        use astarot_i18n::keys::{voice, voice_ui};
+        let mut stage = Stage::on(PageId::Rvc);
+        // Nothing was read: the state is not confirmed, and RVC is chosen by a press of its own.
+        assert!(stage.says(&voice::INPUT_UNKNOWN.to_string()), "{language}");
+        assert!(stage.find(Role::Button, &voice_ui::SELECT_RVC.to_string()).is_some(), "{language}");
+        // The paths, the numbers and the input, each with its name.
+        for name in [voice::VC_RVC_RUNTIME, voice::VC_RVC_MODEL, voice::VC_RVC_INDEX, voice::VC_RVC_PITCH, voice::VC_RVC_INDEX_RATE] {
+            assert!(stage.find(Role::TextInput, &name.to_string()).is_some(), "{language}: {name:?}");
+        }
+        // Start waits, and says for what: here the virtual microphone, as no route is ready.
+        assert!(stage.node(Role::Button, &voice::INPUT_START.to_string()).is_disabled());
+        // A converting state, as the core would say it.
+        stage.app.rvc.set_for_test(
+            serde_json::json!({ "observation_id": "3", "active": true, "mode": "converted", "conversion_verified": true, "output_route": "device", "settings": { "mode": "converted", "engine": "rvc" } }),
+            Vec::new(),
+        );
+        stage.frames(3);
+        assert!(stage.says(&voice::VC_ACTIVE.to_string()), "{language}");
+        assert!(stage.find(Role::Button, &voice_ui::SELECT_RVC.to_string()).is_none(), "RVC is chosen");
+        // The worker's settings are in "More settings".
+        assert!(stage.find(Role::Switch, &voice::VC_RVC_HIGHPASS.to_string()).is_none());
+    }
 }

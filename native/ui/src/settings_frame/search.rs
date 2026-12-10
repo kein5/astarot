@@ -131,6 +131,10 @@ pub mod sections {
     pub const HOTKEYS_STOP: &str = "hotkeys_stop";
     /// The features being tried out, and the avatar link's parts and names.
     pub const EXPERIMENTAL_FEATURES: &str = "experimental_features";
+    /// The voice changer: its state, choosing RVC, its model, runtime and numbers, its input.
+    pub const RVC: &str = "rvc";
+    /// How the voice changer's worker converts: the device, the threads, the high-pass filter.
+    pub const RVC_WORKER: &str = "rvc_worker";
     /// The keys of the window and of the feature switches.
     pub const HOTKEYS_TOGGLES: &str = "hotkeys_toggles";
     /// What chat reading does, and the language it reads.
@@ -1033,7 +1037,15 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(config_page::experimental_features::items::avatar_parameters::DESC),
         &[config_page::experimental_features::SECTION_LABEL],
     ),
-    entry("appearance.ui_language", PageId::Appearance, sections::APPEARANCE_LOOK, config_page::appearance::ui_language::LABEL, None, &[]),
+    entry("rvc.rvc_runtime", PageId::Rvc, sections::RVC, voice::VC_RVC_RUNTIME, None, &[voice_ui::SETUP_RVC]),
+    entry("rvc.rvc_model", PageId::Rvc, sections::RVC, voice::VC_RVC_MODEL, None, &[voice_ui::SETUP_RVC]),
+    entry("rvc.rvc_index", PageId::Rvc, sections::RVC, voice::VC_RVC_INDEX, None, &[]),
+    entry("rvc.rvc_pitch", PageId::Rvc, sections::RVC, voice::VC_RVC_PITCH, None, &[]),
+    entry("rvc.rvc_index_rate", PageId::Rvc, sections::RVC, voice::VC_RVC_INDEX_RATE, None, &[]),
+    entry("rvc.source", PageId::Rvc, sections::RVC, voice::INPUT_SOURCE, Some(voice::INPUT_SELECTION_HINT), &[voice::INPUT_START]),
+    SettingEntry { advanced: true, ..entry("rvc.rvc_device", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_DEVICE, None, &[voice_ui::RVC_WORKER_TITLE]) },
+    SettingEntry { advanced: true, ..entry("rvc.rvc_threads", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_THREADS, None, &[voice_ui::RVC_WORKER_TITLE]) },
+    SettingEntry { advanced: true, ..entry("rvc.rvc_highpass", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_HIGHPASS, None, &[voice_ui::RVC_WORKER_TITLE]) },    entry("appearance.ui_language", PageId::Appearance, sections::APPEARANCE_LOOK, config_page::appearance::ui_language::LABEL, None, &[]),
     entry(
         "appearance.theme",
         PageId::Appearance,
