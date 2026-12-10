@@ -2293,10 +2293,15 @@ impl SettingsApp {
             self.press_queued_switch(&link, &inputs, now);
         }
         // The tray's Mic input that waited for the core's first answers is pressed once they are
-        // in, also with no window drawing; a blocked one opens the control panel then.
+        // in, also with no window drawing; a blocked one opens the control panel then. It asked
+        // for a start: when Mic input is on or on its way by then (its switch was pressed in the
+        // meantime), there is nothing left to do, and a press would stop it.
         if self.tray_mic_waiting && self.switches.is_known() {
             self.tray_mic_waiting = false;
-            if self.apply_command(AppCommand::ToggleMicInput) == CommandEffect::OpenControlPanel {
+            let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+            let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+            let view = self.switches.view(Feature::MicInput, &inputs, now);
+            if !view.on && !view.pending && self.apply_command(AppCommand::ToggleMicInput) == CommandEffect::OpenControlPanel {
                 self.platform.commands.send(AppCommand::OpenControlPanel);
             }
         }
@@ -2772,8 +2777,9 @@ impl SettingsApp {
                     self.switches.poll(&link, now, &inputs);
                     // Before the core has said what the switches miss, the press waits for it
                     // here, so that a blocked switch still opens the panel when it is answered.
+                    // A second press while it waits takes it back, as a waiting switch does.
                     if !self.switches.is_known() {
-                        self.tray_mic_waiting = true;
+                        self.tray_mic_waiting = !self.tray_mic_waiting;
                         return CommandEffect::None;
                     }
                     self.tray_mic_waiting = false;
