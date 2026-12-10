@@ -473,6 +473,36 @@ fn a_check_at_first_use_keeps_nothing_when_a_check_from_the_settings_ended_first
     }
 }
 
+/// Reading the model list of LM Studio or Ollama asks the live connection, and the model choice
+/// takes the list it gave as recent for 30 s. The read ran apart from a save of a new address, so
+/// the list of the old server, asked before the save and given after it, stood for the new one's,
+/// and a model of the new server was refused (the second path PR #2021 left). The read now takes
+/// turns with the save. The old server holds the read until the save answered, or for 0.5 s
+/// when the save waits for the read, within the 2 s the tests' transport waits for an answer.
+#[test]
+fn a_model_list_read_of_the_old_server_does_not_stand_for_a_new_one() {
+    let fake = FakeProviders::start();
+    for (name, _, prefix, model) in LOCAL_SERVERS {
+        fake.models(prefix, &[model]);
+        let old = Scripted::start(prefix, &[]);
+        let (ui, _) = start(&fake, json!({ format!("{}_URL", name.to_uppercase()): old.url.clone() }));
+        assert_eq!(ui.ready()[format!("/get/data/selected_{name}_model")], "old", "{name}");
+        old.then(&[Step::Hold { answers: true, for_at_most: Duration::from_millis(500) }]);
+        let list = format!("/get/data/selectable_{name}_model_list");
+        let mark = ui.send(&list, None);
+        old.wait_held("the model list's read");
+        let (save, url) = (format!("/set/data/{name}_url"), fake.url_of(prefix));
+        ui.send(&save, Some(json!(url)));
+        assert_eq!(ui.wait_endpoint(mark, &save)["result"], json!(url), "{name}");
+        old.release();
+        assert_eq!(ui.wait_endpoint(mark, &list)["result"], json!(["old"]), "{name}");
+        let answered = |endpoint: &str| ui.lines().iter().skip(mark).position(|l| l["endpoint"] == endpoint).expect("answered");
+        assert!(answered(&list) < answered(&save), "{name}: the save waits for the read");
+        assert_eq!(ui.ok(&format!("/set/data/selected_{name}_model"), Some(json!(model))), model, "{name}: the new server's model");
+        ui.stop();
+    }
+}
+
 #[test]
 fn a_saved_ollama_url_is_checked_at_start_up_and_a_public_one_is_dropped() {
     let fake = FakeProviders::start();

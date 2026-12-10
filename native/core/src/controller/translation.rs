@@ -912,6 +912,9 @@ impl Core {
         self.translation.connected(provider).store(answer.is_some(), Ordering::SeqCst);
     }
 
+    /// The models of the live session, asked again (the model list's read), which the model
+    /// choice then takes as recent. The read takes turns with a save and a check of the address
+    /// under the server's lock key, so the list an old server gave never stands for a new one's.
     fn local_server_models(&self, provider: Provider) -> Vec<String> {
         match self.translation.session(provider) {
             Some(session) => {
