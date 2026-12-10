@@ -181,10 +181,11 @@ enum Entry<'a> {
 /// since its colons cannot be told from a port's. A range is an address, `/` and digits up to the
 /// address's bits. Anything else is read as [`Url::parse`] reads a host and a port
 /// ([`host_and_port`]): a port is digits from 1 to 65535, brackets hold an IPv6 address and
-/// nothing else, and only `:` and the port may follow them. `:` alone is no port, as in a URL.
-/// `None` for an entry that names nothing, so that `example.com:+443`, `[2001:db8::1]:x` or
-/// `10.0.0.0/+8` is not read as some other entry; a request it would have left out then goes
-/// through the proxy.
+/// nothing else, and only `:` and the port may follow them. `None` for an entry that names
+/// nothing, so that `example.com:+443`, `[2001:db8::1]:x` or `10.0.0.0/+8` is not read as some
+/// other entry; a request it would have left out then goes through the proxy. So does an entry
+/// that ends in `:`, which requests matched with nothing: a URL reads it as giving no port, which
+/// here would leave out every port.
 fn read_entry(entry: &str) -> Option<Entry<'_>> {
     if entry == "*" {
         return Some(Entry::Everything);
@@ -200,6 +201,9 @@ fn read_entry(entry: &str) -> Option<Entry<'_>> {
         // Digits only: `u32` would also read a sign.
         let bits = Some(bits).filter(|bits| bits.bytes().all(|b| b.is_ascii_digit()))?.parse::<u32>().ok()?;
         return (bits <= if network.is_ipv4() { 32 } else { 128 }).then_some(Entry::Range(network, bits));
+    }
+    if entry.ends_with(':') {
+        return None;
     }
     // `host_and_port` never reads a port of 0, so 0 stands for none.
     let (host, port) = host_and_port(entry, 0).ok()?;
@@ -506,18 +510,17 @@ mod tests {
             ("2001:DB8::1", "2001:db8::1", 443),
             ("203.0.113.7:08443", "203.0.113.7", 8443),
             ("*.example.com:443", "api.example.com", 443),
-            // `:` alone is no port, as in a URL.
-            ("example.com:", "example.com", 8443),
             ("2001:db8::/32", "2001:db8:ffff::1", 443),
             ("2001:db8::/127", "2001:db8::1", 443),
             ("203.0.113.0/024", "203.0.113.9", 443),
         ] {
             assert!(environment_match(entry, host, port), "{entry} {host}:{port}");
         }
-        // The properties below catch each of these. They were read as port 443, as the address
-        // without its port (twice), as no match for its port, as the range /24, as addresses with
-        // a bracket missing or too many and an IPv4 address in brackets, and as the end of a
-        // name; the last was read with the space in it.
+        // None of these names the host and port. The properties below catch each of them. Before
+        // the entries were read as written, a signed port was read as the port, whatever came
+        // after `]:` (nothing too) as no port, a signed length as the length, brackets without
+        // their pair or around IPv4 as an address, an address as the end of a name, and a space
+        // as part of a name.
         for (entry, host, port) in [
             ("example.com:+443", "example.com", 443),
             ("[2001:db8::1]:8443", "2001:db8::1", 443),
@@ -530,6 +533,9 @@ mod tests {
             ("[203.0.113.7]", "203.0.113.7", 443),
             ("203.0.113.7", "x.203.0.113.7", 443),
             ("exa mple.com", "exa mple.com", 443),
+            ("[2001:db8::1]:", "2001:db8::1", 443),
+            ("example.com:", "example.com", 443),
+            ("203.0.113.7:", "203.0.113.7", 443),
             ("2001:db8::/32", "2001:db9::1", 443),
             ("2001:db8::/128", "2001:db8::1", 443),
             ("203.0.113.0/33", "203.0.113.9", 443),
@@ -1022,15 +1028,25 @@ mod tests {
             }
         }
 
+        /// What follows an address or a name in an entry: nothing, or `:` and a port of 1 to
+        /// 65535, at times with leading zeros.
+        fn entry_port() -> impl Strategy<Value = (String, Option<u16>)> {
+            let number = prop_oneof![1..=u16::MAX, select(vec![1, 80, 443, 8443, u16::MAX])];
+            prop_oneof![
+                Just((String::new(), None)),
+                (number, 0..3usize).prop_map(|(port, zeros)| (format!(":{}{port}", "0".repeat(zeros)), Some(port))),
+            ]
+        }
+
         /// An entry of `no_proxy` as written, in any case, and what it names: `*`; an IPv4
-        /// address, then nothing, `:` alone, or `:` and a port; an IPv6 address bare, or in
+        /// address, then nothing or `:` and a port; an IPv6 address bare, or in
         /// brackets with the same after it; a range of either family, its length at times with
         /// leading zeros; or a name after nothing, `.`, `*` or both, with the same after it as an
         /// IPv4 address.
         fn entry() -> impl Strategy<Value = (String, Named)> {
-            let v4 = (any::<Ipv4Addr>(), port())
+            let v4 = (any::<Ipv4Addr>(), entry_port())
                 .prop_map(|(address, (after, port))| (format!("{address}{after}"), Named::Address(IpAddr::V4(address), port)));
-            let v6 = (any::<Ipv6Addr>(), any::<bool>(), any::<u64>(), proptest::option::of(port())).prop_map(|(address, full, case, port)| {
+            let v6 = (any::<Ipv6Addr>(), any::<bool>(), any::<u64>(), proptest::option::of(entry_port())).prop_map(|(address, full, case, port)| {
                 let written = written_v6(address, full, case);
                 match port {
                     Some((after, port)) => (format!("[{written}]{after}"), Named::Address(IpAddr::V6(address), port)),
@@ -1045,7 +1061,7 @@ mod tests {
                 };
                 (format!("{written}/{}{length}", "0".repeat(zeros)), Named::Range(network, length))
             });
-            let name = (select(vec!["", ".", "*", "*.", "**."]), lower_name(), port(), any::<u64>())
+            let name = (select(vec!["", ".", "*", "*.", "**."]), lower_name(), entry_port(), any::<u64>())
                 .prop_map(|(lead, name, (after, port), case)| (mixed_case(&format!("{lead}{name}{after}"), case), Named::Name(name, port)));
             prop_oneof![1 => Just(("*".to_string(), Named::Everything)), 2 => v4, 3 => v6, 3 => range, 3 => name]
         }
@@ -1096,10 +1112,10 @@ mod tests {
         /// Fails unless `entry` names `host` and `port` as written: `*`; for an address, a range
         /// of its family whose length is digits up to the family's bits and whose first bits are
         /// the address's, the IPv6 address bare, or the address (an IPv6 one in brackets, an IPv4
-        /// one not) then nothing, `:` alone or `:` and the digits of `port`; for a name, `*` and
-        /// `.` before a name that is not an address and has no bracket, for that name or one
-        /// under it, then the same as after an address. The entry has no whitespace, control
-        /// character, backslash or `#`.
+        /// one not) then nothing or `:` and the digits of `port`; for a name, `*` and `.` before a
+        /// name that is not an address and has no bracket, for that name or one under it, then
+        /// the same as after an address. The entry has no whitespace, control character,
+        /// backslash or `#`.
         fn named_as_written(entry: &str, host: &str, port: u16) -> Result<(), TestCaseError> {
             let entry = entry.to_ascii_lowercase();
             if entry == "*" {
@@ -1108,7 +1124,7 @@ mod tests {
             prop_assert!(!entry.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\' || c == '#'), "{:?}", entry);
             let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
             let at_port = |after: &str| {
-                after.is_empty() || after == ":" || after.strip_prefix(':').is_some_and(|text| digits(text) && text.parse::<u32>() == Ok(u32::from(port)))
+                after.is_empty() || after.strip_prefix(':').is_some_and(|text| digits(text) && text.parse::<u32>() == Ok(u32::from(port)))
             };
             let (written, after) = entry.split_at(entry.find(':').unwrap_or(entry.len()));
             match host.parse::<IpAddr>() {
@@ -1140,7 +1156,7 @@ mod tests {
             /// (an IPv6 one bare or in brackets) that address and a range the addresses that
             /// share its first bits, never a name; a name, after any `*` and `.` before it, that
             /// name and the names under it, never an address; and with `:` and a port only that
-            /// port, with `:` alone any.
+            /// port.
             #[test]
             fn an_entry_names_what_it_says(
                 (written, named) in entry(),
@@ -1185,8 +1201,8 @@ mod tests {
                 prop_assert!(environment_match(&entry, &network.to_string(), 443), "{}", entry);
             }
 
-            /// An entry names nothing, whatever else it holds, for a port with a sign, of 0, above
-            /// 65535 or with anything but digits; a bracket around anything but an IPv6 address, a
+            /// An entry names nothing, whatever else it holds, for a `:` with no port after it or a
+            /// port with a sign, of 0, above 65535 or with anything but digits; a bracket around anything but an IPv6 address, a
             /// bracket without its pair, or anything but `:` and a port after one; a range whose
             /// length has a sign, is empty, holds anything but digits or is longer than its
             /// address, or a range in brackets or with a port; an IPv6 zone; or whitespace, a
@@ -1200,7 +1216,7 @@ mod tests {
                 name in lower_name(),
                 port in 1..=u16::MAX,
                 sign in select(vec!["+", "-"]),
-                bad_port in select(vec!["0", "00", "65536", "99999", "x", "8o", "0x50", "1e3", "80:90", "80]", "[80]", "80/8"]),
+                bad_port in select(vec!["", "0", "00", "65536", "99999", "x", "8o", "0x50", "1e3", "80:90", "80]", "[80]", "80/8"]),
                 bad_length in select(vec!["+8", "-8", "", "x", "8x", "0x8", "8/8", "8:443", "8]"]),
                 over in prop_oneof![1..4u32, 1..1000u32],
                 bracketed in select(vec![
