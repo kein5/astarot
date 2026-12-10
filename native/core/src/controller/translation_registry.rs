@@ -155,6 +155,17 @@ impl LocalTranslation for LocalTranslationRegistry {
         self.current().placement()
     }
 
+    fn try_loaded(&self) -> Option<Option<(LocalSetup, Option<Placement>)>> {
+        // Busy if any runtime is: the one that is may hold the model.
+        let mut found = None;
+        for backend in self.asked() {
+            if let Some(loaded) = backend.try_loaded()? {
+                found.get_or_insert(loaded);
+            }
+        }
+        Some(found)
+    }
+
     fn starts_on_cpu(&self, setup: &LocalSetup) -> Option<bool> {
         match self.runner(&setup.weight) {
             Some(place) => self.others[place].starts_on_cpu(setup),
