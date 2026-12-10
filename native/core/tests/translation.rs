@@ -1349,3 +1349,35 @@ fn the_tab_engines_and_languages_are_answered_field_by_field() {
     assert_eq!(send(target, Some(json!({ "2": { "3": german } }))), accepted(&json!({ "1": tab, "2": { "1": en, "2": off, "3": german }, "3": tab })));
     ui.stop();
 }
+
+/// Safe mode (#1971) counts the local model translation loaded from the moment the load ends:
+/// a runtime that cannot be read while it translates (here: one that never can) leaves the
+/// budget what the load recorded.
+#[test]
+fn safe_mode_counts_the_local_model_from_its_load() {
+    use astarot_core::controller::resource_budget::Machine;
+    const MIB: u64 = 1 << 20;
+    let fake = FakeProviders::start();
+    let local = Arc::new(FakeLocal::default());
+    // No separate GPU; the main memory less the default 4 GiB leaves 900 MiB.
+    let services = services(&fake, Arc::clone(&local)).with(|s| {
+        s.machine_memory = Arc::new(|| Machine { gpu: None, ram: Some((4 << 30) + 900 * MIB) });
+    });
+    // Text to speech reads Japanese with the in-app VOICEVOX, held in the main memory: 304 MiB.
+    let saved = json!({ "VOICE_SETTINGS": { "mode": "original", "routing": "external", "output_device": "Speakers", "japanese_engine": "voicevox_core" } });
+    let ui = Ui::with(Setup { saved: Some(saved), services, ..Setup::default() });
+    ui.ready();
+    let tts = |result: &Value| result["tts"].clone();
+    assert_ne!(tts(&ui.ok("/get/data/feature_readiness", None))["reason"], "resource_budget", "304 MiB fits");
+    // The local model (M2M100 418M, 674 MiB on the CPU) loads as translation turns on.
+    let mark = ui.send("/set/enable/translation", None);
+    let held = ui.wait_from(mark, "text to speech held by safe mode", |line| {
+        line["endpoint"] == "/get/data/feature_readiness" && line["result"]["tts"]["reason"] == "resource_budget"
+    });
+    assert_eq!(
+        held["result"]["tts"]["budget"],
+        json!({ "resource": "ram", "predicted_bytes": (674 + 304) * MIB, "limit_bytes": 900 * MIB })
+    );
+    assert_eq!(local.loaded().unwrap().weight, "m2m100_418M-ct2-int8");
+    ui.stop();
+}

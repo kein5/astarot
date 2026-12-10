@@ -691,6 +691,12 @@ impl VoiceEventBus {
         }
     }
 
+    /// Whether text to speech is on, read without counting as an observation of the status
+    /// (the resource budget reads it on every change, #1971).
+    pub fn tts_enabled(&self) -> bool {
+        self.inner.state().tts_enabled
+    }
+
     /// Whether the worker thread has been started (it starts on the first accepted message).
     pub fn worker_started(&self) -> bool {
         self.inner.state().worker.is_some()

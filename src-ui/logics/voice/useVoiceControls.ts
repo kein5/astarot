@@ -2,7 +2,7 @@ import { atom, getDefaultStore, useAtomValue } from "jotai";
 import type { Atom, Getter } from "jotai";
 import { selectAtom } from "jotai/utils";
 import i18next from "i18next";
-import { sessionRegistry } from "@store";
+import { sessionRegistry, Atom_SwitchBlocks } from "@store";
 import { notices } from "../common/useNotificationStatus.ts";
 import { voice, send, sourceKey } from "./useVoice.ts";
 import { voiceAudition } from "./useVoiceAudition.ts";
@@ -151,7 +151,19 @@ export const voiceControls = Object.freeze({ toggleTts, toggleRvc, pressStop, to
 // window's, with the state of the moment; nothing else.
 export type VrVoiceAction = "toggle_tts" | "stop";
 export const runVrVoiceAction = (action: unknown): boolean => {
-    if (action === "toggle_tts") { toggleTts(); return true; }
+    if (action === "toggle_tts") {
+        // Safe mode's hold (#1971) as the main window knows it: a press that would start text to
+        // speech is not sent while it holds the switch, also when the panel has not shown it yet.
+        // A stop, or taking back a start on its way, goes on as before.
+        const status = voice.get("status"), pending = voice.get("ttsPending");
+        const starts = !status.tts_enabled && !pending;
+        if (starts && store().get(Atom_SwitchBlocks).data?.tts?.reason === "resource_budget") {
+            notices.error(`${ttsName()}: ${t("main_page.switch_blocked.resource_budget")}`);
+            return true;
+        }
+        toggleTts();
+        return true;
+    }
     if (action === "stop") { pressStop(); return true; }
     return false;
 };

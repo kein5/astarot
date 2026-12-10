@@ -158,6 +158,14 @@ pub fn routes(core: &Arc<Core>) -> Routes {
 
     b.get("/get/data/telemetry", OPEN, keys::ENABLE_TELEMETRY);
     b.switch("auto_download_models", keys::AUTO_DOWNLOAD_MODELS, true);
+    // Safe mode and its budget line (#1971, #1925): the switches follow through
+    // /get/data/feature_readiness, which is sent again when either changes.
+    b.switch("safe_mode", keys::SAFE_MODE, true);
+    b.get("/get/data/resource_budget_deduction_gib", OPEN, keys::RESOURCE_BUDGET_DEDUCTION_GIB);
+    let deduction = integer(core, keys::RESOURCE_BUDGET_DEDUCTION_GIB, UiErrorCode::ValidationConfigValueInvalid, |v, _| {
+        (0..=crate::config::schema::MAX_BUDGET_DEDUCTION_GIB).contains(&v)
+    });
+    b.add("/set/data/resource_budget_deduction_gib", OPEN, deduction);
     b.with("/run/shutdown", OPEN, |core, _| {
         core.shutdown();
         ok_true()
