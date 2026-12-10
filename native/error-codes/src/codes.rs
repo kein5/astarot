@@ -366,6 +366,15 @@ codes! {
     RealtimeSettingsInvalid = "realtime_settings_invalid" => refusal(BadRequest),
     /// The dictionary to write out is not of the saved shape.
     RealtimeVocabularyInvalid = "realtime_vocabulary_invalid" => refusal(BadRequest),
+    // A dictionary read from a URL (`/run/fetch_vocabulary`, #2049).
+    /// The address is not one the dictionary may be read from: HTTPS, or HTTP on this PC and the LAN.
+    RealtimeVocabularyUrlInvalid = "realtime_vocabulary_url_invalid" => refusal(BadRequest),
+    /// Nothing usable came back: no connection, a time-out, or an answer other than success.
+    RealtimeVocabularyFetchFailed = "realtime_vocabulary_fetch_failed" => refusal(BadRequest),
+    /// The answer is larger than a dictionary file the settings page reads.
+    RealtimeVocabularyTooLarge = "realtime_vocabulary_too_large" => refusal(BadRequest),
+    /// The answer is not text in UTF-8, or is a web page.
+    RealtimeVocabularyUnreadable = "realtime_vocabulary_unreadable" => refusal(BadRequest),
     /// A request names no source realtime recognition has.
     RealtimeSourceInvalid = "realtime_source_invalid" => refusal(BadRequest),
     /// A start names no source or no generation the core can read.

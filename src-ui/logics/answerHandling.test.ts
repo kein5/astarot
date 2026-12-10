@@ -101,7 +101,7 @@ const FEATURE_REQUESTS = ["/run/start_vc_runtime_setup", "/get/data/vc_runtime_s
     "/get/data/talk_ai_proxy_readiness", "/get/data/talk_ai_proxy_transcript", "/run/start_gpu_check", "/get/data/gpu_check_state",
     "/run/start_voice_audition", "/run/start_realtime_asr", "/set/data/realtime_asr_settings", "/run/start_direct_voice",
     "/get/data/direct_voice_state", "/set/data/voice_settings", "/get/data/voice_status", "/run/stop_voice", "/run/mute_voice",
-    "/run/export_vocabulary", "/set/data/path_logs", "/set/data/speaker_names"];
+    "/run/export_vocabulary", "/run/fetch_vocabulary", "/set/data/path_logs", "/set/data/speaker_names"];
 // The answer to a waiting request whose caller says its refusal, named by its request_id.
 const answerOwn = (r: RecordedRoutes, endpoint: string, status: number, result: unknown, errorPolicy: "inline" | "silent" = "inline") => {
     const id = `${endpoint}-${status}-${r.calls.length}`;
