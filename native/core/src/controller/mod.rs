@@ -19,6 +19,7 @@ mod gpu_memory;
 pub mod ocr;
 pub mod readiness;
 pub mod resource_budget;
+pub mod resource_forecast;
 pub mod resource_usage;
 mod overlay;
 mod languages;

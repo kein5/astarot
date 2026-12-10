@@ -591,5 +591,6 @@ const AREAS: &[fn(&mut Builder<'_>)] = &[
     super::voice::add,
     super::gpu_memory::add,
     super::resource_usage::add,
+    super::resource_forecast::add,
     super::readiness::add,
 ];
