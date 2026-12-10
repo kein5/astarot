@@ -716,6 +716,15 @@ impl FeatureSwitches {
         self.queued.contains(&feature)
     }
 
+    /// Why `feature` cannot turn on, as its view would say with no press of it waiting: a press
+    /// that waits counts as on its way, and the view says no reason then.
+    pub fn block_unqueued(&mut self, feature: Feature, inputs: &SwitchInputs<'_>, now: Instant) -> Option<Block> {
+        let queued = std::mem::take(&mut self.queued);
+        let block = self.view(feature, inputs, now).block;
+        self.queued = queued;
+        block
+    }
+
     /// Takes back the press of `feature` that waits for the core's first answers: it was
     /// started or stopped another way since, and the press would undo that.
     pub fn forget_queued(&mut self, feature: Feature) {
@@ -981,6 +990,23 @@ mod tests {
         // A press that still waits was not sent: any switch takes it back.
         assert!(SwitchView { waiting: true, ..view(Feature::Listening, false, true, true) }.pressable());
         assert!(view(Feature::Listening, true, false, false).pressable());
+    }
+
+    #[test]
+    fn a_press_that_waits_hides_the_reason_but_the_reason_is_still_found() {
+        let now = Instant::now();
+        let mut switches = FeatureSwitches { queued: vec![Feature::MicInput], ..FeatureSwitches::default() };
+        let block = Block { reason: "transcription_model".into(), action: None, missing: Vec::new() };
+        switches.blocks.insert(Feature::MicInput.id().to_owned(), block.clone());
+        // The waiting press counts as on its way: the view says no reason.
+        let view = switches.view(Feature::MicInput, &no_inputs(), now);
+        assert!(view.waiting && view.pending && view.block.is_none());
+        // Without it, the switch is blocked, and the press still waits.
+        assert_eq!(switches.block_unqueued(Feature::MicInput, &no_inputs(), now), Some(block));
+        assert!(switches.is_queued(Feature::MicInput));
+        // Taken back, it is gone.
+        switches.forget_queued(Feature::MicInput);
+        assert!(!switches.is_queued(Feature::MicInput));
     }
 
     #[test]

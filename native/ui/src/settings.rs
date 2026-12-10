@@ -2332,8 +2332,9 @@ impl SettingsApp {
             }
             if self.tray_mic_asked && self.switches.is_known() {
                 self.tray_mic_asked = false;
-                let view = self.switches.view(Feature::MicInput, &inputs, now);
-                if !view.on && !view.pending && view.block.is_some() {
+                // The press that waits makes the switch look on its way: the reason is read as
+                // the switch would show it without that press.
+                if self.switches.block_unqueued(Feature::MicInput, &inputs, now).is_some() {
                     self.switches.forget_queued(Feature::MicInput);
                     self.switches.explain(Feature::MicInput);
                     self.platform.commands.send(AppCommand::OpenControlPanel);
