@@ -201,7 +201,7 @@ export const resourceGlance = (usage: ResourceUsage | null | undefined, t: Trans
 };
 
 // What the hexagram is sent (src-tauri/src/companion.rs, Resources): its one figure with its name,
-// the level and the words.
+// and the level, which colors its rings.
 export const companionResources = (usage: ResourceUsage | null | undefined, t: Translate): CompanionResources => {
     const glance = resourceGlance(usage, t);
     return { value: glance.main ? `${glance.main.label} ${glance.main.value}` : "", level: glance.level };

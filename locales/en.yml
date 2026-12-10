@@ -4330,8 +4330,8 @@ resource_usage:
         nearly_full: "The PC's memory is nearly full. Apps may slow down or stop."
     state:
         measuring: "Measuring…"
-        unsupported: "Usage can't be measured on your PC."
-        failed: "Usage couldn't be measured."
+        unsupported: "Usage cannot be measured on your PC."
+        failed: "Usage could not be measured."
 
 # The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
