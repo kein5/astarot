@@ -473,6 +473,37 @@ fn a_check_at_first_use_keeps_nothing_when_a_check_from_the_settings_ended_first
     }
 }
 
+/// A tab that chooses an engine whose key was saved but not checked at start-up checks the key
+/// first (#457), under the tabs' request, not under the key's lock key. A delete of the key
+/// meanwhile then lost: the check kept the session it had made with the deleted key, offered the
+/// engine again and kept the tab on it, which then sent its translations with that key (RV-03 (1)
+/// in `docs/spec/atomicity.md`, #2054). The check now keeps what it found only while the key it
+/// used is still the saved one. Groq's address here holds the check until the key is deleted.
+#[test]
+fn a_check_at_first_use_does_not_bring_back_a_key_deleted_meanwhile() {
+    let fake = FakeProviders::start();
+    let groq = Scripted::start("/groq/v1", &[Step::Hold { answers: true, for_at_most: common::TIMEOUT }]);
+    let key = format!("gsk{}", "q".repeat(40));
+    let mut services = services(&fake, Arc::new(FakeLocal::default()));
+    services.translation.endpoints.groq = groq.url.clone();
+    let ui = Ui::with(Setup { saved: Some(json!({ "AUTH_KEYS": { "Groq_API": key } })), services, ..Setup::default() });
+    let offered = ui.ready()["/get/data/selectable_translation_engines"].clone();
+    assert!(offered.as_array().unwrap().contains(&json!("Groq_API")), "{offered}");
+    let mark = choose_engine(&ui, "Groq_API");
+    groq.wait_held("the check at first use");
+    assert_eq!(ui.ok("/delete/data/groq_auth_key", None), Value::Null, "the delete does not wait for the check");
+    groq.release();
+    let chosen = ui.wait_endpoint(mark, "/set/data/selected_translation_engines");
+    assert_eq!(chosen["result"]["1"], "CTranslate2", "the tab falls back: {chosen}");
+    let offered = ui.ok("/get/data/selectable_translation_engines", None);
+    assert!(!offered.as_array().unwrap().contains(&json!("Groq_API")), "the deleted key's engine came back: {offered}");
+    assert_eq!(ui.ok("/get/data/selectable_groq_model_list", None), json!([]), "the check's models came back");
+    assert_eq!(ui.ok("/get/data/selected_groq_model", None), Value::Null);
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.kept_key("AUTH_KEYS", "Groq_API"), Value::Null);
+    ui.stop();
+}
+
 /// Reading the model list of LM Studio or Ollama asks the live connection, and the model choice
 /// takes the list it gave as recent for 30 s. The read ran apart from a save of a new address, so
 /// the list of the old server, asked before the save and given after it, stood for the new one's,

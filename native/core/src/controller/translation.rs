@@ -1454,6 +1454,18 @@ impl Checked {
     const NONE: Checked = Checked { available: false, models: None, connected: None, deferred: false };
 }
 
+/// What a check of an engine with a key connects with, read from the settings at one moment:
+/// the engine's key, the OpenAI-compatible endpoint's address, Papago's client ID and the chosen
+/// model. A check at first use connects with exactly these and keeps what it found only while the
+/// settings still hold them ([`Core::ensure_keyed_engine`]).
+#[derive(Clone, Debug, PartialEq)]
+struct KeyedBasis {
+    key: Option<String>,
+    url: String,
+    client_id: String,
+    selected: Value,
+}
+
 impl Core {
     /// The start-up check (`check_translation_engine` in `init`). The engines a tab uses, the
     /// local translation, and LM Studio or Ollama at a loopback address are checked at the same
@@ -1569,11 +1581,45 @@ impl Core {
         if provider.local() {
             return self.ensure_local_server(engine, provider);
         }
-        if !self.engine_status(engine) {
-            return false;
+        self.ensure_keyed_engine(engine, provider)
+    }
+
+    /// [`Core::ensure_translator`] for an engine with a key. It runs on a translation's thread or
+    /// under the tabs' request, not under the key's lock key, so the key may be saved again or
+    /// deleted while it connects (RV-03 in `docs/spec/atomicity.md`). It connects with the
+    /// settings read under the credential lock, apart from any live session, and keeps what it
+    /// found under that lock only while the settings are still those and no save has put in or
+    /// dropped a session since. Otherwise theirs stands: a deleted key does not come back.
+    fn ensure_keyed_engine(&self, engine: &str, provider: Provider) -> bool {
+        let read = || (self.keyed_basis(engine, provider, &self.config().read(keys::AUTH_KEYS)), self.translation.changes(provider));
+        let before = {
+            let _guard = self.credential_lock.lock().unwrap();
+            // A save may have put a session in since the caller looked.
+            if self.translation.session(provider).is_some() {
+                return true;
+            }
+            if !self.engine_status(engine) {
+                return false;
+            }
+            read()
+        };
+        let checked = self.check_keyed(provider, &before.0);
+        let _guard = self.credential_lock.lock().unwrap();
+        if read() != before {
+            return self.translation.session(provider).is_some();
         }
-        let checked = self.check_engine(engine, &self.config().read(keys::AUTH_KEYS), false);
         self.keep_checked(engine, provider, &checked)
+    }
+
+    /// The settings a check of `engine` connects with now ([`KeyedBasis`]).
+    fn keyed_basis(&self, engine: &str, provider: Provider, keys: &AuthKeys) -> KeyedBasis {
+        let config = self.config();
+        KeyedBasis {
+            key: keys.get(engine).filter(|k| !k.is_empty()).map(str::to_string),
+            url: if provider == Provider::OpenAiCompatible { config.read(keys::OPENAI_COMPATIBLE_URL) } else { String::new() },
+            client_id: if provider == Provider::Papago { config.read(keys::PAPAGO_CLIENT_ID) } else { String::new() },
+            selected: model_keys(provider).map_or(Value::Null, |(_, selected, _)| config.read_json(selected)),
+        }
     }
 
     /// Keeps what a check at first use found: the engine's status, the session, the models and
@@ -1629,37 +1675,42 @@ impl Core {
         // An engine without a client. The web translators Python let through (every request
         // failed) are not in the list any more (`languages::RETIRED_WEB_TRANSLATORS`).
         let Some(provider) = Provider::from_engine(engine) else { return none };
-        let config = self.config();
-        let key = keys.get(engine).filter(|k| !k.is_empty()).map(str::to_string);
-        let connected = match provider {
+        if provider.local() {
             // At start-up only: no request runs yet, so what the server answered is kept as it
             // comes. A check at first use is [`Core::ensure_local_server`].
-            Provider::LmStudio | Provider::Ollama => {
-                let url = config.read(url_key(provider).expect("a server the user runs"));
-                if url.is_empty() {
+            let url = self.config().read(url_key(provider).expect("a server the user runs"));
+            if url.is_empty() {
+                return none;
+            }
+            let answer = self.ask_local_server(provider, &url);
+            self.keep_local_server(provider, &url, answer.as_deref());
+            return answer.map_or(none, |models| self.local_server_checked(provider, models));
+        }
+        self.check_keyed(provider, &self.keyed_basis(engine, provider, keys))
+    }
+
+    /// Connects an engine with a key with the settings in `basis`, apart from any live session.
+    fn check_keyed(&self, provider: Provider, basis: &KeyedBasis) -> Checked {
+        let none = Checked::NONE;
+        let Some(key) = basis.key.as_deref() else { return none };
+        let selected = basis.selected.as_str();
+        let connected = match provider {
+            Provider::OpenAiCompatible => {
+                if basis.url.is_empty() {
                     return none;
                 }
-                let answer = self.ask_local_server(provider, &url);
-                self.keep_local_server(provider, &url, answer.as_deref());
-                return answer.map_or(none, |models| self.local_server_checked(provider, models));
-            }
-            Provider::OpenAiCompatible => {
-                let url = config.read(keys::OPENAI_COMPATIBLE_URL);
-                let Some(key) = key.filter(|_| !url.is_empty()) else { return none };
-                let selected = config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL);
-                self.connect(provider, &url, Some(&key), selected.as_str())
+                self.connect(provider, &basis.url, Some(key), selected)
             }
             Provider::Papago => {
-                let client_id = config.read(keys::PAPAGO_CLIENT_ID);
-                let Some(key) = key.filter(|_| !client_id.is_empty()) else { return none };
-                let base = fixed_url(&self.translation.endpoints, provider, &key);
-                self.translation.connect(provider, &base, Some(&key), Some(&client_id), None)
+                if basis.client_id.is_empty() {
+                    return none;
+                }
+                let base = fixed_url(&self.translation.endpoints, provider, key);
+                self.translation.connect(provider, &base, Some(key), Some(&basis.client_id), None)
             }
             _ => {
-                let Some(key) = key else { return none };
-                let selected = model_keys(provider).map(|(_, selected, _)| config.read_json(selected)).unwrap_or(Value::Null);
-                let base = fixed_url(&self.translation.endpoints, provider, &key);
-                self.connect(provider, &base, Some(&key), selected.as_str())
+                let base = fixed_url(&self.translation.endpoints, provider, key);
+                self.connect(provider, &base, Some(key), selected)
             }
         };
         match connected {
