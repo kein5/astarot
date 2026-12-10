@@ -118,7 +118,7 @@ A flow that meets one of these conditions need not keep AR-01 (AE-05 alone is an
 | AE-01 | There is one writer: one endpoint (whose requests run one at a time under its lock key) or one thread that owns the value writes it, and a comment next to the writer says so | The desktop caption settings (the calls of `store_object` in `routes.rs`) |
 | AE-02 | On a path that cannot hold a lock throughout, the generation or number read at the start is compared before each effect, and the work is dropped when it is old. The gap left between the comparison and the effect is listed, with what happens, in the tables (RO, RR) of [Realtime path: states and ordering](realtime-path.md) | The outputs of the realtime path (RR-09, RR-15) |
 | AE-03 | Start-up writes the value before any request or thread that writes the same value can run. If a request that writes the same value can run before start-up ends (`OPEN`), this exception does not apply | Moving the hand reach position in `make_overlay`, moving `managed` in `Voice::new` |
-| AE-04 | A derived value used for display, which the next check puts right, and the code says what puts it right and when. This exception does not apply if any of these can happen while the old value stands: sending data outside, starting to send, bringing back a deleted key or secret, changing a choice the user saved, opening the microphone, downloading a model, changing an audio route, or answering success about a state that is not there | None (not used now; whether to allow it is open) |
+| AE-04 | A derived value used for display, which the next check puts right, and the code says what puts it right and when. This exception does not apply if any of these can happen while the old value stands: sending data outside, starting to send, bringing back a deleted key or secret, changing a choice the user saved, opening the microphone, downloading a model, changing an audio route, or answering success about a state that is not there | None (not used now). Allowed by option (a) of decision 4 in PR #2044 (2026-12-10) |
 | AE-05 | Only the order of AR-05 is not kept. The destination does not change across the signal, and only the result of work accepted on the old side stays slightly off. A decision record says to keep it, after weighing the work of aligning it against the size of the gap | Saving a translation API key (RW-03, RW-04 and the OpenAI-compatible case of RW-05; option (b) of decision 2 in PR #2019). The speech recognition keys (`TRANSCRIPTION_AUTH_KEYS`) do not advance a generation, so this does not concern them |
 
 ## Inventory
@@ -185,7 +185,7 @@ The inventory found 15 rows. RV-01 and RV-02 (Issue #2020) were fixed by #2021 a
 |---|---|---|---|
 | RX-01 | The desktop caption settings and the flow display settings (`OVERLAY_DESKTOP_SETTINGS`, `OVERLAY_DESKTOP_PLACEMENT` and `IO_FLOW_OVERLAY_SETTINGS`, read and written with `store_object`) | AE-01 | Each is written only by its endpoint, and the comment in `routes.rs` says so. No other writer was found |
 | RX-02 | Moving the hand reach position in `make_overlay`, moving `managed` in `Voice::new` | AE-03 | They run while the endpoints are made, before the dispatcher takes requests |
-| RX-03 | The outputs of the realtime path (RR-09, RR-15) | AE-02 | The gap from comparing the generation to the effect is listed in [Risky orderings](realtime-path.md#risky-orderings). Whether to accept this as the exception is open |
+| RX-03 | The outputs of the realtime path (RR-09, RR-15) | AE-02 | The gap from comparing the generation to the effect is listed in [Risky orderings](realtime-path.md#risky-orderings). Accepted as this exception by option (a) of decision 5 in PR #2044 (2026-12-10) |
 | RX-04 | The order that saves a translation API key first and replaces the connection after it (RW-03, RW-04 and the OpenAI-compatible case of RW-05) | AE-05 | Decision 2 of PR #2019 chose to keep it (option (b), 2026-12-10). Aligning it with the rule needs a way back to the previous connection when the write to the secret store fails |
 
 ### Flows of the realtime path
@@ -349,7 +349,7 @@ PR #2019へのCodeRabbitの所見は、`set_server_url`が新しい接続を入�
 | AE-01 | 書き手が1つだけである。1つのエンドポイント（その要求はロックキーで1つずつ動く）か、その値を持つ1つのスレッドだけが書く。書き手の横のコメントにそう書いてある | デスクトップ字幕の設定（`routes.rs`の`store_object`の呼び出し） |
 | AE-02 | ロックを持ち続けられない経路で、始めに読んだ世代や番号を、それぞれの効果の前に比べ、古ければ捨てる。比べてから効果までに残る幅を、[リアルタイム経路の状態と順序](realtime-path.md#リアルタイム経路の状態と順序日本語版)の表（RO、RR）に、起きることと一緒に載せている | リアルタイム経路の出力（RR-09、RR-15） |
 | AE-03 | 起動の処理の中で、同じ値を書く要求もスレッドもまだ動けないうちに書く。同じ値を書く要求が開始前にも動ける（`OPEN`）なら、この例外にならない | `make_overlay`の手の届く位置への移し替え、`Voice::new`の`managed`の移し替え |
-| AE-04 | 表示に使う導かれた値で、次の確かめで正しい値に戻る。何がいつ戻すかをコードに書いてある。ただし、古い値の間に次のどれかが起きるなら、この例外にならない：データを外へ送る、送信を始める、消したキーや秘密を戻す、利用者が保存した選択を変える、マイクを開く、モデルを取る、音声の経路を変える、ない状態について成功と答える | なし（今は使っていない。認めるかは未決） |
+| AE-04 | 表示に使う導かれた値で、次の確かめで正しい値に戻る。何がいつ戻すかをコードに書いてある。ただし、古い値の間に次のどれかが起きるなら、この例外にならない：データを外へ送る、送信を始める、消したキーや秘密を戻す、利用者が保存した選択を変える、マイクを開く、モデルを取る、音声の経路を変える、ない状態について成功と答える | なし（今は使っていない）。PR #2044の判断4の（a）で認められた（2026-12-10） |
 | AE-05 | AR-05の順番だけを満たさない。合図の値の前後で送り先が変わらず、古い側で受け付けた処理の結果がずれて残るだけである。そろえる手間とずれの大きさを比べて、そのままにすると判断の記録で決まっている | 翻訳のAPIキーの保存（RW-03、RW-04、RW-05のOpenAI互換。PR #2019の判断2の（b））。音声認識のキー（`TRANSCRIPTION_AUTH_KEYS`）は世代を進めないので当たらない |
 
 ## 棚卸し
@@ -416,7 +416,7 @@ PR #2019へのCodeRabbitの所見は、`set_server_url`が新しい接続を入�
 |---|---|---|---|
 | RX-01 | デスクトップの字幕の設定と流れの表示の設定（`OVERLAY_DESKTOP_SETTINGS`、`OVERLAY_DESKTOP_PLACEMENT`、`IO_FLOW_OVERLAY_SETTINGS`を`store_object`で読んで書く） | AE-01 | 書き手はそれぞれのエンドポイントだけで、`routes.rs`のコメントがそう書く。ほかの書き手がないことを確かめた |
 | RX-02 | `make_overlay`の手の届く位置への移し替え、`Voice::new`の`managed`の移し替え | AE-03 | エンドポイントを作るときに動き、ディスパッチャーはまだ要求を受けない |
-| RX-03 | リアルタイム経路の出力（RR-09、RR-15） | AE-02 | 世代の比べから効果までの幅を[危うい順序](realtime-path.md#危うい順序)に載せている。この例外として認めるかは未決 |
+| RX-03 | リアルタイム経路の出力（RR-09、RR-15） | AE-02 | 世代の比べから効果までの幅を[危うい順序](realtime-path.md#危うい順序)に載せている。PR #2044の判断5の（a）で、この例外として認められた（2026-12-10） |
 | RX-04 | 翻訳のAPIキーを先に保存し、そのあとで接続を入れ替える順番（RW-03、RW-04、RW-05のOpenAI互換） | AE-05 | PR #2019の判断2で、そのままにすると決まった（（b）、2026-12-10）。決まりの順番にそろえるには、秘密の保管場所への書き込みが失敗したときに前の接続へ戻す処理が要る |
 
 ### リアルタイム経路の流れ
