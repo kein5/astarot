@@ -74,6 +74,22 @@ fn after_a_shutdown_neither_server_starts_again() {
     ui.stop();
 }
 
+/// A switch of a server saved as on answers that value after the stop, as it does whenever the
+/// server is on already, and still starts nothing (#2056).
+#[test]
+fn after_a_shutdown_a_switch_saved_as_on_answers_on_and_starts_nothing() {
+    let (port, obs) = (free_port(), free_port());
+    let ui = start(json!({
+        "WEBSOCKET_SERVER": true, "OBS_BROWSER_SOURCE": true, "WEBSOCKET_PORT": port, "OBS_BROWSER_SOURCE_PORT": obs
+    }));
+    assert_eq!(ui.ok("/run/shutdown", None), true);
+    assert!(port_free(LOCAL, port) && port_free(LOCAL, obs), "both servers stopped");
+    assert_eq!(ui.ok("/set/enable/websocket_server", None), true);
+    assert_eq!(ui.ok("/set/enable/obs_browser_source", None), true);
+    assert!(port_free(LOCAL, port) && port_free(LOCAL, obs), "no listener after the stop");
+    ui.stop();
+}
+
 #[test]
 fn the_switch_starts_and_stops_the_server_and_a_taken_port_is_reported() {
     let port = free_port();
