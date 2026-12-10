@@ -44,6 +44,10 @@ fn open_folder(path: &Path) -> std::io::Result<()> {
 const MAX_VOCABULARY_DOWNLOAD: usize = 256 * 1024;
 /// How many redirects a dictionary's URL may take (a shared file's link often redirects once).
 const MAX_VOCABULARY_REDIRECTS: usize = 3;
+/// The longest URL taken, a redirect's too: as long as the settings page's field lets the user type.
+/// It keeps the request's head to a few KB, which a new connection's send buffer takes at once, so
+/// that writing it never waits past the fetch's time (the timer cancels only reads and connects).
+const MAX_VOCABULARY_URL: usize = 2048;
 /// How long reading a dictionary from a URL may take, its redirects included.
 const VOCABULARY_FETCH_TIME: Duration = Duration::from_secs(20);
 
@@ -77,7 +81,7 @@ pub(crate) fn fetch_vocabulary_text(transport: &Transport, url: &str) -> Result<
 /// ([`astarot_translation::http::Cancel`]), so that neither the connection nor the endpoint's lock
 /// outlives it.
 fn fetch_vocabulary_within(transport: &Transport, url: &str, time: Duration) -> Result<String, UiErrorCode> {
-    if crate::net_policy::validate_api_url(url, false).is_err() {
+    if url.len() > MAX_VOCABULARY_URL || crate::net_policy::validate_api_url(url, false).is_err() {
         return Err(UiErrorCode::RealtimeVocabularyUrlInvalid);
     }
     let cancel = Cancel::new();
@@ -103,7 +107,7 @@ fn fetch_vocabulary_within(transport: &Transport, url: &str, time: Duration) -> 
             // A redirect the rule refuses is the server's doing, not the address the user gave.
             let next = response.header("location").and_then(|location| redirect_target(&url, location.trim()));
             url = next
-                .filter(|next| crate::net_policy::validate_api_url(next, false).is_ok())
+                .filter(|next| next.len() <= MAX_VOCABULARY_URL && crate::net_policy::validate_api_url(next, false).is_ok())
                 .ok_or(UiErrorCode::RealtimeVocabularyFetchFailed)?;
             continue;
         }
@@ -222,6 +226,9 @@ mod tests {
             "https://user:pw@example.com/terms.txt", "https://example.com/terms.txt?token=1"] {
             assert_eq!(fetch_vocabulary_text(&transport, url), Err(UiErrorCode::RealtimeVocabularyUrlInvalid), "{url}");
         }
+        // Longer than the settings page's field lets the user type.
+        let long = format!("https://example.com/{}", "a".repeat(MAX_VOCABULARY_URL));
+        assert_eq!(fetch_vocabulary_text(&transport, &long), Err(UiErrorCode::RealtimeVocabularyUrlInvalid));
         assert!(asked.lock().unwrap().is_empty());
     }
 
