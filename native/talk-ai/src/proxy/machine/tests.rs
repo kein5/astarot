@@ -144,6 +144,7 @@ fn a_speaker_who_goes_on_while_the_proxy_thinks_is_heard_out() {
     assert!(!machine.step(heard("lol", Some(B)), 2_600).iter().any(|e| matches!(e, Effect::CancelEvaluation { .. })));
 }
 
+// CT-25 (docs/spec/contracts.md): the user's speech and typing cancel the answer.
 #[test]
 fn the_user_stepping_in_cancels_everything_and_resumes_after_the_quiet() {
     let mut machine = listening(settings());
@@ -165,6 +166,7 @@ fn the_user_stepping_in_cancels_everything_and_resumes_after_the_quiet() {
     assert!(evaluations(&turn_at(&mut machine, "hello again", Some(A), 31_000)).is_empty());
 }
 
+// CT-25 (docs/spec/contracts.md): "Stop the answer" cuts it.
 #[test]
 fn stop_the_answer_cuts_it_and_resume_listens_at_once() {
     let mut machine = listening(settings());
@@ -178,6 +180,7 @@ fn stop_the_answer_cuts_it_and_resume_listens_at_once() {
     assert!(machine.step(Input::PlaybackEnded { turn: 1, completed: true }, 1_500).is_empty());
 }
 
+// CT-25 (docs/spec/contracts.md): a mute drops the answer, and nothing plays after unmute.
 #[test]
 fn mute_drops_what_is_under_way_and_nothing_bursts_out_on_unmute() {
     let mut machine = listening(settings());
@@ -235,6 +238,7 @@ fn terms_of_the_vocabulary_hint_are_not_a_turn() {
     assert_eq!(evaluations(&turn_at(&mut none, "Mio, ねこまる、インスタンス", Some(A), 0)).len(), 1, "no hint counted");
 }
 
+// CT-34 (docs/spec/contracts.md): a question after personal information gets the deferral, without the engine.
 #[test]
 fn a_question_after_personal_information_gets_the_deferral_without_the_engine() {
     let mut machine = listening(settings());
@@ -398,6 +402,7 @@ fn an_answer_plays_at_most_fifteen_seconds() {
     assert_eq!(machine.transcript().entries().last().unwrap().outcome, Some(Outcome::Interrupted));
 }
 
+// CT-34 (docs/spec/contracts.md): a refused answer is not spoken.
 #[test]
 fn an_answer_the_checks_refuse_is_kept_as_blocked_and_not_spoken() {
     let mut machine = listening(settings());
@@ -525,6 +530,7 @@ fn any_input() -> impl Strategy<Value = Input> {
 }
 
 proptest! {
+    // CT-25 (docs/spec/contracts.md): nothing is spoken while muted or after the end.
     /// Whatever happens and in whatever order: nothing comes out after the end; an answer is
     /// spoken only for the turn being decided, never while muted, never more than the budget
     /// allows and never longer than the limit with its notice; and a stale decision never speaks.

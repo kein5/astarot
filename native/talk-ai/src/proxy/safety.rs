@@ -259,6 +259,7 @@ mod tests {
         assert_eq!(check_reply("It is 3.5 metres. Yes.", &[]).unwrap(), "It is 3.5 metres. Yes.");
     }
 
+    // CT-34 (docs/spec/contracts.md): links, addresses, phone numbers and postal codes are refused.
     #[test]
     fn links_addresses_and_numbers_are_never_spoken() {
         for contact in [

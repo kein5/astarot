@@ -139,6 +139,7 @@ fn a_port_change_moves_the_running_server_or_keeps_the_old_port() {
     ui.stop();
 }
 
+// CT-32 (docs/spec/contracts.md): the host 0.0.0.0 is refused.
 #[test]
 fn a_host_is_checked_and_a_change_moves_both_servers_or_rolls_both_back() {
     let (port, obs) = (free_port(), free_port());
@@ -172,6 +173,7 @@ fn a_host_is_checked_and_a_change_moves_both_servers_or_rolls_both_back() {
     ui.stop();
 }
 
+// CT-30 (docs/spec/contracts.md): the WebSocket token stays out of the log.
 #[test]
 fn a_new_token_closes_old_connections_reaches_both_servers_and_stays_out_of_the_log() {
     let (port, obs) = (free_port(), free_port());

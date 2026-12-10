@@ -214,6 +214,7 @@ for (const response of [false, { status: 400 }]) test(`a rejected draft remains 
     assert.equal(s.render().saveState, "saved");
 });
 
+// CT-43 (docs/spec/contracts.md): leaving is not guarded.
 // #1111, decided 4: a form saves by itself, so leaving the page or the app with an edit drops it
 // without asking first.
 test("a draft with an edit does not guard leaving the page or the app", async context => {
@@ -232,6 +233,7 @@ test("a draft with an edit does not guard leaving the page or the app", async co
     assert.deepEqual(window.added.filter(([type]) => type === "vrct:settings-leave" || type === "beforeunload"), []);
 });
 
+// CT-43 (docs/spec/contracts.md): a choice saves by itself, and a refused one is not sent.
 // #1111, decided 3: a group that saves by itself. A choice saves at once, focus leaving the group
 // saves it (not focus moving inside it), an edit made while a save waits is saved once that save
 // ends, a refused draft is not sent, and Escape in a text field puts the saved values back.

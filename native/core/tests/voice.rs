@@ -269,6 +269,7 @@ fn a_dictionary_is_read_from_a_url_for_the_settings_page() {
     run.ui.stop();
 }
 
+// CT-21 (docs/spec/contracts.md): speech queued before a stop does not play later.
 #[test]
 fn a_stop_or_mute_cancels_speech_and_a_stale_stamp_is_refused() {
     let run = start(json!({}), Platform::Windows);
@@ -352,6 +353,7 @@ fn speech_starts_while_the_server_still_streams_and_messages_follow_in_order() {
     run.ui.stop();
 }
 
+// CT-21 (docs/spec/contracts.md): a stop cuts speech and its queue and keeps TTS on.
 #[test]
 fn a_stop_cuts_the_speech_and_empties_the_queue_and_the_next_message_speaks() {
     // #279: an interruption (`test_scheduler.py::test_bounded_queue_cancel_and_old_generation`,
@@ -409,6 +411,7 @@ fn saving_the_voice_settings_cuts_the_speech_but_keeps_the_switch() {
     run.ui.stop();
 }
 
+// CT-23 (docs/spec/contracts.md): the mute stays on after a restart.
 #[test]
 fn the_mute_survives_a_restart_and_a_broken_record_fails_closed() {
     let dir = tempfile::tempdir().unwrap();
@@ -1524,6 +1527,7 @@ fn a_linux_conversion_goes_into_the_managed_vc_input_and_leaves_mute_to_its_gate
     run.ui.stop();
 }
 
+// CT-23 (docs/spec/contracts.md): on the managed route a mute stops the monitor; a resume waits for the gate.
 #[test]
 fn a_linux_conversion_is_monitored_and_its_gate_holds_the_monitor_but_not_the_conversion() {
     // The managed route's cases of `test_monitor_vc.py` and `test_vc_monitor_mute.py` (decision
@@ -1636,6 +1640,8 @@ fn a_monitor_that_fails_or_stalls_never_stops_a_linux_conversion() {
     }
 }
 
+// CT-22, CT-23 (docs/spec/contracts.md): a stop or a mute leaves the conversion and the TTS
+// switch as they were, and a resume waits for the gate.
 #[test]
 fn a_resume_waits_for_the_gate_and_keeps_tts_and_the_conversion_on() {
     // `test_controller_waits_for_resume_confirmation_and_keeps_both_switches`: a conversion on
@@ -1918,6 +1924,7 @@ fn a_conversion_that_cannot_start_says_why_and_opens_nothing() {
     run.ui.stop();
 }
 
+// CT-23 (docs/spec/contracts.md): a mute stops the monitor and silences the converted voice.
 #[test]
 fn a_conversion_is_heard_on_the_monitor_only_while_it_is_on_and_not_muted() {
     // `test_monitor_vc.py`: the monitor gets the same converted blocks as the voice, nothing

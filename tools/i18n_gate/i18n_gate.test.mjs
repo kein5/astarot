@@ -18,12 +18,14 @@ test("matching locales pass", () => {
     assert.deepEqual(checkLocales(locales(en, ja)), []);
 });
 
+// CT-40 (docs/spec/contracts.md): a key missing from one language is reported.
 test("a key only one language has is reported on the other", () => {
     const problems = messages(checkLocales(locales('a:\n  b: "B"\n  c: "C"\n', 'a:\n  b: "ビー"\n  d: "ディー"\n')));
     assert.ok(problems.some((m) => m.startsWith("locales/ja.yml a.c: missing")));
     assert.ok(problems.some((m) => m.startsWith("locales/ja.yml a.d: not in locales/en.yml")));
 });
 
+// CT-40 (docs/spec/contracts.md): an empty value is reported.
 test("empty and non-text values are reported; whitespace separators are allowed", () => {
     const problems = messages(checkLocales(locales('a: ""\nb: ~\nc: "; "\n', 'a: "ア"\nb: "ビー"\nc: "　"\n')));
     assert.ok(problems.some((m) => m === "locales/en.yml a: value is empty"));
@@ -81,6 +83,7 @@ test("keys named in the code must exist", () => {
     );
 });
 
+// CT-40 (docs/spec/contracts.md): text written into the UI is reported.
 test("text written into JSX, user-facing attributes and option labels is found", () => {
     const { hardcoded } = scan(`
         const options = [{ id: "a", label: "First choice" }, { id: "b", label: t("main.title") }];

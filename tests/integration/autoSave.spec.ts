@@ -3,6 +3,7 @@
 // the field and never sent; Escape puts the saved name back.
 import { expect, test } from "./fixtures";
 
+// CT-43 (docs/spec/contracts.md): a value saves when focus leaves it, and a refused one is not saved.
 test("the window name saves when focus leaves it, and an empty one is refused under the field", async ({ app }) => {
     const page = app.page;
     await app.openSettings("Chat reading (OCR)");

@@ -103,6 +103,7 @@ fn openai_key() -> String {
     format!("sk-{}", "k".repeat(170))
 }
 
+// CT-30 (docs/spec/contracts.md): an accepted or a refused key stays out of the log.
 #[test]
 fn a_deepl_key_is_saved_only_when_deepl_accepts_it() {
     let fake = FakeProviders::start();
@@ -860,6 +861,7 @@ fn start_up_checks_each_saved_key_a_tab_uses_and_keeps_the_ones_it_cannot_confir
     ui.stop();
 }
 
+// CT-14 (docs/spec/contracts.md): a saved key alone contacts no service; a chosen engine is contacted.
 #[test]
 fn start_up_contacts_no_engine_that_no_tab_uses_and_checks_one_when_it_is_selected() {
     // #457: a saved key alone does not send anything at start-up.

@@ -54,6 +54,7 @@ def _inspect_payload(tmp_path, container, name, data):
     ("ocr_onnx/chatbox_yolox_tiny.onnx", "OCR"),
     ("voice/Mia2026.pth", "Private voice"),
 ])
+# CT-33 (docs/spec/contracts.md): a private voice is refused, also inside nested archives.
 def test_prefixed_nested_zip_is_inspected(tmp_path, container, name, reason, adjust_offsets):
     prefix = b"MZ executable preamble\n"
     payload = _zip_bytes(name, prefix=prefix) if adjust_offsets else prefix + _zip_bytes(name)
@@ -262,6 +263,7 @@ def test_non_ocr_notices_remain_allowed_and_a_vad_model_does_not(tmp_path):
         guard.check([tmp_path])
 
 
+# CT-33 (docs/spec/contracts.md): the installer refuses the same files.
 @pytest.mark.parametrize("entry", ["ocr_onnx/chatbox_yolox_tiny.onnx", "rapidocr/models/rec.onnx", "voice/Mia2026.pth"])
 def test_nsis_payload_listing_rejects_prohibited_assets(tmp_path, monkeypatch, entry):
     installer = tmp_path / "setup.exe"
