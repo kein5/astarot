@@ -117,11 +117,29 @@ export function changedFields(value: object, saved: unknown, depth = 0): DraftPa
     return Object.fromEntries(changes);
 }
 
+// Two patches of the same draft as one: every field either gives, and of an object both look
+// into, the fields of both.
+function unitePatches(one: DraftPatch, other: DraftPatch): DraftPatch {
+    const united: Record<string, unknown> = { ...one };
+    for (const [key, field] of Object.entries(other)) {
+        const mine = united[key];
+        united[key] = isFields(mine) && isFields(field) ? unitePatches(mine, field) : field;
+    }
+    return united;
+}
+
 // The form's own write of a whole draft. With `patch` it passes the setter only the draft's fields
-// that differ from the saved value (changedFields).
-function formWrite<T extends object>({ write, patch, patchDepth = 0 }: SettingsDraftOptions<T>, saved: T | null | undefined): DraftWrite<T> | undefined {
+// that differ from the saved value (changedFields). `uncertain`: the draft an earlier save sent
+// whose outcome is not known, which may still be saved before this one: the fields that differ
+// from it go too, so that an edit back to the saved value is not lost.
+function formWrite<T extends object>({ write, patch, patchDepth = 0 }: SettingsDraftOptions<T>, saved: T | null | undefined,
+    uncertain: () => T | null | undefined): DraftWrite<T> | undefined {
     if (!patch) return write;
-    return (value, answer) => patch(changedFields(value, saved, patchDepth), answer);
+    return (value, answer) => {
+        const changes = changedFields(value, saved, patchDepth);
+        const earlier = uncertain();
+        return patch(earlier == null ? changes : unitePatches(changes, changedFields(value, earlier, patchDepth)), answer);
+    };
 }
 
 // A write is confirmed by its own response, including backend normalization.
@@ -138,7 +156,11 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
 export function useSettingsDraft<T extends object>(saved: T | null | undefined, _error: unknown, updateError: (code: string | null) => void,
     options: SettingsDraftOptions<T> = {}): SettingsDraft<T> {
     const { canSave = true, savedFromResponse } = options;
-    const write = formWrite(options, saved);
+    // The draft of the last save whose outcome is not known (its answer did not come in time, or did
+    // not say what was saved): it may still be saved before the next save. Until a save is answered,
+    // a patch also sends what differs from it (formWrite).
+    const uncertain = useRef<T | null | undefined>(undefined);
+    const write = formWrite(options, saved, () => uncertain.current);
     const [draft, setDraft] = useState<DraftState<T>>(null);
     // #1111, decided 3. `committing`: a save started and not ended, even before a render shows
     // `saving`, so a second blur from an element around the first (or the same leave twice) waits
@@ -154,8 +176,9 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
     // Only this form's own write decides its save state (saveMachine.ts). `error` is shared with
     // other requests (mute, status polls) on the same page, so it never ends saving or marks a
     // failure (#458). A save not answered in time says so in the page's error.
-    const { machine, tracker } = useSaveMachine<DraftState<T>>((_next, event) => {
+    const { machine, tracker } = useSaveMachine<DraftState<T>>((next, event) => {
         if (event.type !== "timedOut") return;
+        uncertain.current = next.late?.value;
         updateError("save_unconfirmed");
         settled();
     });
@@ -177,6 +200,7 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
         previousSavedKey.current = savedKey;
         if (saved == null) {
             tracker.reset();
+            uncertain.current = undefined;
             committing.current = false;
             again.current = false;
             return;
@@ -194,6 +218,8 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
     // The save may or may not have been made: the write failed on its way, or the answer was not
     // of the saved shape. The form keeps the draft and says so.
     const unconfirmed = (id: number) => {
+        const sent = tracker.get().request ?? tracker.get().late;
+        if (sent?.id === id) uncertain.current = sent.value;
         tracker.unsent(id);
         updateError("save_unconfirmed");
         settled();
@@ -221,11 +247,14 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
                 }
                 setDraft(value => rebaseDraft(sent, value, canonical));
                 previousSavedKey.current = JSON.stringify(canonical);
+                // The core answers in order: a save sent before this one has been made, or not.
+                uncertain.current = undefined;
                 tracker.answered(id, true);
                 updateError(null);
                 settled();
             } else if (response === false || reply?.status) {
                 // Keep failed writes dirty even if a refresh has the same value.
+                if (reply?.status) uncertain.current = undefined;
                 tracker.answered(id, false, reply?.result);
                 settled();
             } else {
