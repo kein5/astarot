@@ -124,6 +124,7 @@ const NOTICE_KEYS: Readonly<Record<string, string>> = {
     VALIDATION_SPEAKER_PHRASE_TIMEOUT: "common_error.invalid_value_speaker_phrase_timeout",
     VALIDATION_SPEAKER_MAX_PHRASES: "common_error.invalid_value_speaker_max_phrase",
     VALIDATION_CONFIG_VALUE_INVALID: "common_error.invalid_config_value",
+    VALIDATION_CONFIG_VALUE_CHANGED: "common_error.config_value_changed",
     MODEL_TRANSCRIPTION_INVALID: "common_error.transcription_model_invalid",
     OBS_BROWSER_SOURCE_FONT_COLOR_INVALID: "common_error.invalid_hex_color",
     OBS_BROWSER_SOURCE_FONT_OUTLINE_COLOR_INVALID: "common_error.invalid_hex_color",
