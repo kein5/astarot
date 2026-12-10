@@ -21,6 +21,12 @@
 # - `owner` ("rust", "ts" or "python") is needed only when it is not the side the file is on.
 
 [[tests]]
+test = "tests/platform/test_native_driver_teardown.py::test_teardown_stops_owned_child_even_when_driver_exits_first"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2075
+
+[[tests]]
 test = "native/ops/src/lib.rs::downloads::manager::tests::a_damaged_cache_holding_anything_else_is_kept_and_fails"
 state = "fixed"
 fixed = 2026-12-10
