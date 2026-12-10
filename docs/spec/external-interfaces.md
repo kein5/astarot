@@ -305,6 +305,7 @@ The generation options of each language's speech.cpp server are in `VOICE_SETTIN
 - On Irodori-TTS v5, `instructions` describes the way of speaking, and `voice_caption` the voice. The voice caption describes the voice of `none` alone, and speech.cpp refuses it with another voice: while another voice is chosen, it stays saved and is not sent. It is up to 500 characters, without control characters other than line breaks and tabs. speech.cpp refuses a caption of more than 256 tokens.
 - The tag holds the words of a free tag, without its square brackets: one line of up to 100 characters, without `[`, `]`, `<` or `>`. It goes before the text as `[calm, measured narration]明日は晴れです。`. The app puts no other tag in the text. A tag the user writes in a message, such as `<whisper>`, is part of its text, and also goes to the chatbox and the translation.
 - A voice audition sends the same options. The app does not use speech.cpp's continuation (`original_text` and `original_audio`).
+- speech.cpp also refuses, with a 400 whose `error.param` names the field, a voice caption, instructions or a text longer than the model takes in tokens: Irodori-TTS v5 takes 256 tokens of a caption or instructions and 1024 of a text, and 500 characters of kanji can be 389 tokens. The client reads only `error.param` of such an answer, at most 8 KiB of it, and the speech fails with `tts_voice_caption_refused` (`voice_caption`), `tts_instructions_refused` (`instructions`) or `tts_text_refused` (`input`). Any other refusal stays `http_<status>`, and the server's message is not kept, since it can quote the text.
 
 The bundled ASR server also matches the identifier of each launch with the capture generation of the microphone and of the speaker. Only a capture that uses the run that ended is stopped, and the same exit notification is not processed twice. A notification from an old run does not stop a new capture. When a capture stopped because of a crash, the cause is reported as before.
 
@@ -809,6 +810,7 @@ Plamo、Gemini、OpenAI、Groq、OpenRouter、OpenAI互換、LM Studio、Ollama�
 - Irodori-TTS v5では、`instructions`は話し方を、`voice_caption`は声を言葉で指定する。声の説明は`none`の声だけを指定するもので、speech.cppはほかの声と一緒だと断る。ほかの声を選んでいる間は、保存したまま送らない。500文字までで、改行とタブのほかの制御文字を含まない。256トークンを超える説明は、speech.cppが断る。
 - タグは、角かっこを除いた自由なタグの言葉を持つ。1行100文字までで、`[`、`]`、`<`、`>`を含まない。文の前に`[calm, measured narration]明日は晴れです。`の形で付ける。アプリはほかのタグを文に入れない。利用者がメッセージに書いた`<whisper>`などのタグは文の一部で、チャットボックスと翻訳にもそのまま渡る。
 - 試聴でも同じ指定を送る。speech.cppの続き読み（`original_text`と`original_audio`）は使わない。
+- speech.cppは、モデルが受け付けるトークンの数より長い声の説明、指示、文も、`error.param`でその欄を示す400で断る。Irodori-TTS v5は、説明と指示を256トークン、文を1024トークンまで受け付け、漢字500文字は389トークンになることがある。クライアントはこの答えの`error.param`だけを、8 KiBまで読み、読み上げは`tts_voice_caption_refused`（`voice_caption`）、`tts_instructions_refused`（`instructions`）、`tts_text_refused`（`input`）のどれかで失敗する。ほかの断りは`http_<状態>`のままで、文を引用しうるサーバーのメッセージは残さない。
 
 同梱ASRサーバーも、起動ごとの識別子とマイク・スピーカーそれぞれの収録世代を照合する。終了した実行を使う収録だけを停止し、同じ終了通知を重ねて処理しない。古い実行の通知で新しい収録を止めない。異常終了で停止した場合は、従来どおり原因を通知する。
 

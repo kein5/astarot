@@ -52,8 +52,9 @@ fn has_control(value: &str) -> bool {
 }
 
 /// The longest voice caption a role keeps, in characters (#1998). speech.cpp takes at most 256
-/// tokens of Irodori-TTS v5's caption, about 470 characters of Japanese, and refuses a longer
-/// one itself.
+/// tokens of Irodori-TTS v5's caption and refuses a longer one itself
+/// ([`crate::Code::TtsVoiceCaptionRefused`]). How many characters that is depends on the script:
+/// about 470 of Japanese in kana and kanji, while 500 kanji alone are 389 tokens and 500 digits 504.
 pub const VOICE_CAPTION_MAX_CHARS: usize = 500;
 
 /// The longest tag a role puts before its text, in characters, without the brackets (#1998).

@@ -179,6 +179,62 @@ fn japanese_speech_reads_the_terms_with_their_readings() {
     run.ui.stop();
 }
 
+#[test]
+fn the_tags_typed_in_a_message_reach_speech_as_they_were_typed() {
+    // #1998: Irodori-TTS v5 reads tags written in the text. The readings of the terms change the
+    // words spoken, never the words of a tag, which the built-in "Public" would otherwise be.
+    let saved = json!({ "REALTIME_ASR_SETTINGS": { "vocabulary": { "builtin": true, "terms": [] } } });
+    let run = start(saved, Platform::Windows);
+    let server = FakeTts::speechcpp(0.2);
+    speaking(&run, &server);
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "m-1", "message": "[public speech]VRChatで<whisper>Publicの</whisper>話" })));
+    eventually("the speech is asked for", || !server.requests().is_empty());
+    assert_eq!(spoken_inputs(&server)[0], "[public speech]ブイアールチャットで<whisper>パブリックの</whisper>話");
+    run.ui.stop();
+}
+
+/// A typed message through the core to a real `speech serve` of Irodori-TTS v5 (#1998), with the
+/// voice described in words, a tag before each text, tags typed in the message and a term: the
+/// speech plays. Then a description of kanji, within the 500 characters the settings take but past
+/// the 256 tokens v5 takes, fails by its field. Ignored by default: the model is a download under its
+/// own terms, never part of the repository or CI.
+///
+/// ```text
+/// speech serve irodori-tts-v5 --port 18531
+/// ASTAROT_SPEECHCPP_V5_URL=http://127.0.0.1:18531 cargo test -p astarot-core --test voice -- --ignored irodori_tts_v5
+/// ```
+#[test]
+#[ignore = "needs speech serve with Irodori-TTS v5"]
+fn a_message_is_spoken_by_a_real_irodori_tts_v5_with_its_description_and_tags() {
+    let url = std::env::var("ASTAROT_SPEECHCPP_V5_URL").expect("set ASTAROT_SPEECHCPP_V5_URL to run this test");
+    // A model's first request can take longer than the fakes' 5 s.
+    let wait = |what: &str, condition: &dyn Fn() -> bool, run: &Run| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while !condition() {
+            assert!(std::time::Instant::now() < deadline, "{what} did not happen within 60 s; voice status {}", run.status());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let run = start(json!({ "REALTIME_ASR_SETTINGS": { "vocabulary": { "builtin": true, "terms": [] } } }), Platform::Windows);
+    let answer = run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_url": url, "japanese_voice": "none", "japanese_seed": "1",
+        "japanese_voice_caption": "落ち着いた低い声の中年男性", "japanese_style_tag": "calm, measured narration" }));
+    assert_eq!(answer["status"], 200, "{answer}");
+    assert_eq!(run.enable()["result"]["tts_enabled"], true);
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "v5-1", "message": "[public speech]VRChatで<whisper>ここだけの話ですが、</whisper>午後は晴れます。" })));
+    wait("the speech completes", &|| run.status()["completed"] == 1, &run);
+    let played = run.voice.played().into_iter().find(|p| p.device == OUTPUT).unwrap();
+    let seconds = played.bytes.len() as f64 / 2.0 / f64::from(played.channels) / f64::from(played.rate);
+    eprintln!("{seconds:.2} s of speech at {} Hz", played.rate);
+    assert!(seconds > 1.0, "at least a second of speech");
+
+    let kanji: String = "低音域豊潤渋味深淵声質重厚感溢中年紳士穏和落着朗読調".chars().cycle().take(500).collect();
+    let answer = run.settings(json!({ "japanese_voice_caption": kanji }));
+    assert_eq!(answer["status"], 200, "{answer}");
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "v5-2", "message": "明日は晴れです。" })));
+    wait("the speech fails by its field", &|| run.status()["last_error"] == "tts_voice_caption_refused", &run);
+    run.ui.stop();
+}
+
 // #792: a built-in term the user took out is no longer read with its reading, and one whose readings
 // they changed is read with theirs. The settings page lists the built-in terms it can change.
 #[test]
