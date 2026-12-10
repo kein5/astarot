@@ -400,6 +400,9 @@ class DeveloperCLITests(unittest.TestCase):
         self.assertEqual(rustdoc_environment({"CARGO_ENCODED_RUSTDOCFLAGS": "--cfg\x1fprobe", "RUSTDOCFLAGS": "x"}),
                          {"CARGO_ENCODED_RUSTDOCFLAGS": f"--cfg\x1fprobe\x1f{encoded}"})
         self.assertEqual(rustdoc_environment({"CARGO_ENCODED_RUSTDOCFLAGS": ""}), {"CARGO_ENCODED_RUSTDOCFLAGS": encoded})
+        # An empty field is an empty value (here of --crate-version): it stays, or -D would take its place.
+        self.assertEqual(rustdoc_environment({"CARGO_ENCODED_RUSTDOCFLAGS": "--crate-version\x1f"}),
+                         {"CARGO_ENCODED_RUSTDOCFLAGS": f"--crate-version\x1f\x1f{encoded}"})
         # The step's command gets them on top of the usual environment.
         with patch.dict(os.environ, {"RUSTDOCFLAGS": "--cfg probe"}), \
                 patch.object(self.dev.shutil, "which", return_value=sys.executable), \

@@ -127,12 +127,17 @@ def child_environment():
 def rustdoc_environment(environ):
     """The rustdoc flags of `environ` with RUSTDOC_DENY_FLAGS added, as the variables Cargo reads.
     Cargo takes CARGO_ENCODED_RUSTDOCFLAGS if it is set (even empty), else RUSTDOCFLAGS, and only
-    without either the build.rustdocflags of --config; so the flag goes into the one that is set."""
+    without either the build.rustdocflags of --config; so the flag goes into the one that is set.
+    The flags are split as Cargo splits them: an encoded value that is empty has none, and any
+    other keeps its empty fields (an empty value of the flag before them); RUSTDOCFLAGS is split at
+    spaces and loses its empty words."""
     if "CARGO_ENCODED_RUSTDOCFLAGS" in environ:
-        flags = [flag for flag in environ["CARGO_ENCODED_RUSTDOCFLAGS"].split("\x1f") if flag]
+        encoded = environ["CARGO_ENCODED_RUSTDOCFLAGS"]
+        flags = encoded.split("\x1f") if encoded else []
         return {"CARGO_ENCODED_RUSTDOCFLAGS": "\x1f".join([*flags, *RUSTDOC_DENY_FLAGS])}
     if "RUSTDOCFLAGS" in environ:
-        return {"RUSTDOCFLAGS": " ".join([*environ["RUSTDOCFLAGS"].split(), *RUSTDOC_DENY_FLAGS])}
+        words = [word.strip() for word in environ["RUSTDOCFLAGS"].split(" ")]
+        return {"RUSTDOCFLAGS": " ".join([*(word for word in words if word), *RUSTDOC_DENY_FLAGS])}
     return {}
 
 
