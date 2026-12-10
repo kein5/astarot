@@ -153,9 +153,11 @@ export const MainFunctionSwitch = () => {
     // A greyed switch that is pressed opens why and the step that fixes it (#1314, M-1).
     const [blockedPress, setBlockedPress] = useState<{ id: SwitchBlockId; name: string; block: SwitchBlock } | null>(null);
     // The forecast of a switch that is off and waits for nothing, which can be turned on or is held
-    // off only by safe mode (#1971): for another hold, what is missing comes first.
-    const forecastOf = (id: SwitchBlockId, block: SwitchBlock | undefined, state: SwitchState | undefined): ForecastView | null =>
-        state?.data !== true && state?.state !== "pending" && (!block || block.reason === "resource_budget")
+    // off only by safe mode (#1971): for another hold, what is missing comes first. A switch that says
+    // something of itself under its name (its server starting, its captions stopped on an error) is
+    // described by that alone, as before (#1366): what it says comes first.
+    const forecastOf = (id: SwitchBlockId, block: SwitchBlock | undefined, state: SwitchState | undefined, said: string | null = null): ForecastView | null =>
+        state?.data !== true && state?.state !== "pending" && !said && (!block || block.reason === "resource_budget")
             ? forecastView(currentResourceForecast.data, id, t) : null;
     const inSight = (item: SwitchItem) => isSwitchShown(picked, item.switch_id,
         item.currentState?.data === true || item.currentState?.state === "pending" || leads.includes(item.switch_id));
@@ -178,7 +180,7 @@ export const MainFunctionSwitch = () => {
                 // translator list for translation, the feature's page for the others (the catalog,
                 // logics/catalog/features.ts).
                 const destination: SwitchBlockAction = block?.action ?? featureSwitch(item.switch_id).settings;
-                const forecast = ready && !item.disabled ? forecastOf(item.switch_id, block, item.currentState) : null;
+                const forecast = ready && !item.disabled ? forecastOf(item.switch_id, block, item.currentState, item.statusText) : null;
                 return <SwitchRow
                     key={item.switch_id}
                     switch_id={item.switch_id}

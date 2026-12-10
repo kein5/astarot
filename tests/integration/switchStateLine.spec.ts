@@ -72,7 +72,9 @@ test.describe("a main switch's state line", () => {
         const line = (control: typeof mic) => row(control).getByRole("status");
         await expect(line(mic)).toHaveCount(1);
         await expect(line(listening)).toHaveCount(1);
-        await expect(mic).not.toHaveAttribute("aria-describedby");
+        // The empty line does not describe the switch. An off switch that says nothing of itself is
+        // described by what turning it on would add (#1925) once that has come.
+        await expect(mic).not.toHaveAttribute("aria-describedby", /_status/);
         expect(await line(mic).ariaSnapshot()).toBe("- status");
 
         await coreLine(page, "/set/enable/transcription_send", true);

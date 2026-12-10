@@ -35,10 +35,12 @@ interface Setup {
     forecast?: ResourceForecast | null;
     // The switches' states by id, all off by default.
     statuses?: Record<string, { data: unknown; state: string }>;
+    // The caption sessions as /get/data/realtime_asr_state reports them, none by default.
+    realtime?: Record<string, unknown>;
 }
 
 // The switches, every one in sight and off; the icon buttons' destinations are kept.
-const load = async ({ t = english, compact = false, ready = true, blocks = {}, forecast = null, statuses = {} }: Setup = {}) => {
+const load = async ({ t = english, compact = false, ready = true, blocks = {}, forecast = null, statuses = {}, realtime = {} }: Setup = {}) => {
     const runtime = hooks(), prepared: unknown[] = [];
     const module = await loadModule<SwitchModule>(new URL("./MainFunctionSwitch.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) },
@@ -51,7 +53,7 @@ const load = async ({ t = english, compact = false, ready = true, blocks = {}, f
         },
         "../../../../../logics/voice/useVoiceControls.ts": { useVoiceControls: () => ({ tts: { known: true, on: false, pending: false, serverStarting: false },
             rvc: { known: true, on: false, pending: false }, toggleTts() {}, toggleRvc() {} }) },
-        "../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ state: {} }) },
+        "../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ state: realtime }) },
         "../../../../../logics/transcription/realtimeCaptionState": captionState,
         "../../../../../logics/common/featureLabel.ts": featureLabel,
         "../../../../../logics/main/switchBlocks": switchBlocks,
@@ -169,6 +171,16 @@ test("a switch held off by safe mode shows the forecast under why; one held off 
     s.row("tts").props.onBlockedPress();
     const other = findIn({ props: { children: s.runtime.render(s.MainFunctionSwitch).props.children } }, node => node.type === "blocked-switch-dialog", "dialog");
     assert.equal(other.props.forecast, null);
+});
+
+test("a switch that says something of itself under its name is described by that alone, without a forecast", async () => {
+    // Listening is off, its captions stopped on an error; Mic input waits for its server.
+    const s = await load({ forecast, realtime: { speaker: { state: "failed" }, mic: { state: "idle", server_stage: "launching" } } });
+    for (const id of ["transcription_receive", "transcription_send"]) {
+        assert.ok(s.row(id).props.statusText, id);
+        assert.equal(s.row(id).props.forecast, null, id);
+    }
+    assert.equal(s.row("ocr").props.forecast?.said, saidOf("ocr"));
 });
 
 test("no forecast is shown while the engine is gone, nor before it is answered", async () => {

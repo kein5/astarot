@@ -77,8 +77,9 @@ test.describe("a main switch that waits for its server", () => {
         await mic.click();
         await expect.poll(async () => (await sent(page)).filter(request => request.data !== undefined || !statusReads.has(request.endpoint)))
             .toEqual([{ endpoint: "/run/stop_realtime_asr", data: { source: "mic" } }]);
-        // The core's answer says nothing waits any more: the line is empty again.
-        await expect(mic).not.toHaveAttribute("aria-describedby");
+        // The core's answer says nothing waits any more: the line is empty again, and describes the
+        // switch no more. The off switch is described by what turning it on would add (#1925).
+        await expect(mic).not.toHaveAttribute("aria-describedby", /_status/);
         await expect(mic).toHaveAttribute("aria-checked", "false");
     });
 });
