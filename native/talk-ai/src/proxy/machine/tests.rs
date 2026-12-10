@@ -144,7 +144,7 @@ fn a_speaker_who_goes_on_while_the_proxy_thinks_is_heard_out() {
     assert!(!machine.step(heard("lol", Some(B)), 2_600).iter().any(|e| matches!(e, Effect::CancelEvaluation { .. })));
 }
 
-// CT-25 (docs/spec/contracts.md): the user's speech and typing cancel the answer.
+// CT-25 (docs/spec/contracts.md): the user's speech cancels the answer and its speech.
 #[test]
 fn the_user_stepping_in_cancels_everything_and_resumes_after_the_quiet() {
     let mut machine = listening(settings());
@@ -164,6 +164,18 @@ fn the_user_stepping_in_cancels_everything_and_resumes_after_the_quiet() {
     assert_eq!(machine.state(), State::Listening);
     // From cold: the name is needed again.
     assert!(evaluations(&turn_at(&mut machine, "hello again", Some(A), 31_000)).is_empty());
+}
+
+// CT-25 (docs/spec/contracts.md): typing while the answer plays cancels it as speech does.
+#[test]
+fn the_user_typing_while_the_answer_plays_cancels_it() {
+    let mut machine = listening(settings());
+    turn_at(&mut machine, "Mio?", Some(A), 0);
+    machine.step(reply(1, "Mio is away."), 1_200);
+    let effects = machine.step(Input::UserTyped, 1_500);
+    assert!(effects.contains(&Effect::CancelSpeech { turn: 1 }));
+    assert!(effects.contains(&Effect::State(State::Yielded)));
+    assert_eq!(machine.transcript().entries().last().unwrap().outcome, Some(Outcome::Yielded));
 }
 
 // CT-25 (docs/spec/contracts.md): "Stop the answer" cuts it.

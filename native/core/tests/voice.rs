@@ -1924,7 +1924,7 @@ fn a_conversion_that_cannot_start_says_why_and_opens_nothing() {
     run.ui.stop();
 }
 
-// CT-23 (docs/spec/contracts.md): a mute stops the monitor and silences the converted voice.
+// CT-23 (docs/spec/contracts.md): a mute stops the monitor while the conversion goes on.
 #[test]
 fn a_conversion_is_heard_on_the_monitor_only_while_it_is_on_and_not_muted() {
     // `test_monitor_vc.py`: the monitor gets the same converted blocks as the voice, nothing
