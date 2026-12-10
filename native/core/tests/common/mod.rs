@@ -274,13 +274,18 @@ impl Ui {
         Value::Object(kept)
     }
 
-    /// Stops the run (`Backend::kill`) and waits until it has told its end. The core's own stop
-    /// (`Core::shutdown`: the device monitor, the servers and the rest) runs on a thread of its own
-    /// and may still be going when this returns; `Backend::kill_and_wait` waits for it as well. A
-    /// run started next on the same stand-ins may meet what this one has not stopped yet.
+    /// Stops the run (`Backend::kill`), waits until it has told its end, and then waits for the
+    /// core's own stop (`Core::shutdown`: the device monitor, the servers, the last save of the
+    /// settings and the rest), which runs on a thread of its own (`Backend::kill_and_wait`). Only
+    /// then does the settings folder go with `self`: a save still running wrote into a folder
+    /// already removed and told `/run/config_save_failed` after the end (#1073). A stop that takes
+    /// longer than [`TIMEOUT`] is not waited for further, and a run started next on the same
+    /// stand-ins may then meet what it has not stopped yet.
     pub fn stop(self) -> Option<i32> {
         self.backend.kill();
-        self.wait_exit(TIMEOUT)
+        let code = self.wait_exit(TIMEOUT);
+        self.backend.kill_and_wait(TIMEOUT);
+        code
     }
 }
 
