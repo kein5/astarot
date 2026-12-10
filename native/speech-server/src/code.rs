@@ -32,6 +32,16 @@ astarot_error_codes::code_table! {
         /// it was is [`crate::Health::unreadable`]; a download of the file again is the fix when
         /// it came from the catalog.
         SpeechServerModelUnreadable = "speech_server_model_unreadable";
+        /// A `model_file` failure for a file that a later release of speech.cpp reads ("which
+        /// speech.cpp 0.16.0 and later read"): a model for a newer version of the app, not a
+        /// damaged file (#2006). A download of it again does not help; a newer version of the
+        /// app or another file does. It names no file, and no download is marked for it.
+        SpeechServerModelTooNew = "speech_server_model_too_new";
+        /// A `model_file` failure for a kind of model this speech.cpp does not run: a model
+        /// family this build does not have ("which this build of speech.cpp does not run"), or a
+        /// GGUF file of another program ("speech.cpp reads only its own files") (#2006). Another
+        /// file is the fix. It names no file, and no download is marked for it.
+        SpeechServerModelUnsupported = "speech_server_model_unsupported";
         SpeechServerProtocol = "speech_server_protocol";
 
         // A server that ends or cannot run: it exits, runs out of memory, cannot use its device

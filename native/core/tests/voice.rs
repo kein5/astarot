@@ -500,6 +500,28 @@ fn speech_servers_the_switch_starts_are_its_own_and_go_with_it() {
     run.ui.stop();
 }
 
+// #2006: a TTS model file that a later speech.cpp reads, or of a kind this one does not run, is told
+// by its own code when the switch starts its server, not as the general failure or as a damaged file.
+// (The stand-in reads a file that begins with "GGUF NEWER" or "GGUF FOREIGN" as speech.cpp 0.15.0
+// reads such files.)
+#[test]
+fn a_tts_model_file_for_another_speech_cpp_is_told_by_its_own_code() {
+    for (content, code) in [(&b"GGUF NEWER"[..], "speech_server_model_too_new"), (b"GGUF FOREIGN", "speech_server_model_unsupported")] {
+        let models = tempfile::tempdir().unwrap();
+        let model = models.path().join("tts.gguf");
+        std::fs::write(&model, content).unwrap();
+        let row = |model: &str| json!({ "model": model, "vad_model": "", "diarization_model": "", "voice_file": "", "device": "auto", "low_latency": false });
+        let speech = json!({ "version": 1, "profiles": { "japanese": row(model.canonicalize().unwrap().to_str().unwrap()), "multilingual": row(""), "asr": row("") } });
+        let saved = json!({ "SPEECH_SERVER_SETTINGS": speech, "VOICE_SETTINGS": { "mode": "original", "output_device": OUTPUT, "japanese_server": "bundled" } });
+        let run = start_with(saved, Platform::Windows, FakeVoice::new(), FakeAudio::new(), true);
+        let answer = run.enable();
+        assert_eq!(answer["status"], 409, "{answer}");
+        assert_eq!(error_code(&answer), code, "{answer}");
+        assert_eq!(run.ui.ok("/get/data/speech_server_state", None)["japanese"]["error_code"], code);
+        run.ui.stop();
+    }
+}
+
 // #1154 ("B" of the model decided on 2026-11-28): with the choice on, the launch starts the bundled
 // server TTS would start and leaves TTS off. The switch takes that server over: ON uses it without a
 // second start, and OFF stops it, as one the switch started. A server TTS would not use (another

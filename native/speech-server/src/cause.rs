@@ -55,7 +55,8 @@ astarot_error_codes::code_table! {
 impl EngineCode {
     /// The server's code for a failure of this kind, for the three that have a next step of their
     /// own for the user; a server that fails with another ends as [`Code::SpeechServerExited`].
-    /// `model_file` is a model file it cannot read, which a download again fixes (#517).
+    /// `model_file` is a model file it cannot read, which a download again fixes (#517); what the
+    /// line says of the file may make it another code ([`model_file_code`], #2006).
     pub fn code(self) -> Option<Code> {
         match self {
             EngineCode::OutOfMemory => Some(Code::SpeechServerOutOfMemory),
@@ -75,6 +76,44 @@ impl EngineCode {
             return None;
         }
         EngineCode::from_wire(std::str::from_utf8(category).ok()?)
+    }
+}
+
+/// The code of a `model_file` failure, from what its line says of the file (#2006). speech.cpp
+/// prints the same category for a file that a later release reads, for one of a kind it does not
+/// run and for a damaged one, and a download again fixes only the last:
+///
+/// - [`Code::SpeechServerModelTooNew`]: a later release reads the file. "<path> has layout 4 of
+///   irodori-tts, which speech.cpp 0.15.0 and later read; this is 0.11.4" for a newer layout, and
+///   "...; speech.cpp 0.16.0 and later read it, and this is 0.15.0" for a tensor of a type a later
+///   release stores.
+/// - [`Code::SpeechServerModelUnsupported`]: no model of the file's kind runs here. "<path> is a
+///   model of cohere-transcribe, which this build of speech.cpp does not run; it runs ..." for a
+///   family the build lacks, and "<path> is a file of llama and has no speech.layout: it was
+///   written for another program, and speech.cpp reads only its own files; ..." for another
+///   program's GGUF file.
+/// - [`Code::SpeechServerModelUnreadable`]: any other line, as a file that is not GGUF or is cut
+///   short.
+///
+/// These are the words of speech.cpp 0.11.4 and 0.15.0 (`src/common/model-file.cpp` and
+/// `src/api/speech.cpp`). A release that words them otherwise falls back to the last code, as
+/// every `model_file` failure was told before #2006. Nothing of the line leaves but the code.
+pub(crate) fn model_file_code(line: &[u8]) -> Code {
+    const LATER: (&[u8], &[u8]) = (b"speech.cpp ", b" and later read");
+    const NOT_RUN: [&[u8]; 2] = [b"which this build of speech.cpp does not run", b"speech.cpp reads only its own files"];
+    let holds = |mark: &[u8]| line.windows(mark.len()).any(|window| window == mark);
+    // "speech.cpp <release> and later read", where the release is one word that starts with a digit.
+    let later = line.windows(LATER.0.len()).enumerate().filter(|(_, window)| *window == LATER.0).any(|(at, _)| {
+        let rest = &line[at + LATER.0.len()..];
+        let release = rest.iter().take_while(|byte| !byte.is_ascii_whitespace()).count();
+        rest.first().is_some_and(u8::is_ascii_digit) && rest[release..].starts_with(LATER.1)
+    });
+    if later {
+        Code::SpeechServerModelTooNew
+    } else if NOT_RUN.into_iter().any(holds) {
+        Code::SpeechServerModelUnsupported
+    } else {
+        Code::SpeechServerModelUnreadable
     }
 }
 
@@ -106,6 +145,46 @@ mod tests {
         assert_eq!(EngineCode::of_line(b"speech: error while loading shared libraries: libvulkan.so.1"), None);
         assert_eq!(EngineCode::of_line(b"note speech: io: x"), None);
         assert_eq!(EngineCode::of_line(b""), None);
+    }
+
+    #[test]
+    fn a_model_file_line_says_whether_a_later_release_reads_the_file_or_none_runs_its_kind() {
+        let code = |line: &str| model_file_code(line.as_bytes());
+        // A later release reads it (#2006): a newer layout, as 0.11.4 refuses Irodori-TTS v5, and a
+        // tensor of a type a later release stores.
+        assert_eq!(
+            code("speech: model_file: /m/v5.gguf has layout 4 of irodori-tts, which speech.cpp 0.15.0 and later read; this is 0.11.4"),
+            Code::SpeechServerModelTooNew
+        );
+        assert_eq!(
+            code("speech: model_file: the tensor x of /m/a.gguf has the type q9_9, where layout 3 of qwen3-asr stores it in q8_0, f16; speech.cpp 0.16.0-rc.1 and later read it, and this is 0.15.0"),
+            Code::SpeechServerModelTooNew
+        );
+        // No model of its kind runs here: a family the build lacks, as 0.11.4 refuses Cohere
+        // Transcribe 2.0, and a GGUF file of another program.
+        assert_eq!(
+            code("speech: model_file: /m/c.gguf is a model of cohere-transcribe, which this build of speech.cpp does not run; it runs qwen3-tts, irodori-tts"),
+            Code::SpeechServerModelUnsupported
+        );
+        assert_eq!(
+            code("speech: model_file: /m/l.gguf is a file of llama and has no speech.layout: it was written for another program, and speech.cpp reads only its own files; use a model file for speech.cpp"),
+            Code::SpeechServerModelUnsupported
+        );
+        // The rest is a file it cannot read: not GGUF, cut short, a layout no release writes, a file
+        // of a release before layouts, or a file of another family than the slot's.
+        for line in [
+            "speech: model_file: cannot read /m/a.gguf as a GGUF file; check that it is a model file and that the download is complete",
+            "speech: model_file: cannot read the tensor encoder.2.weight of /m/vad.gguf; the file is shorter than its header says",
+            "speech: model_file: /m/a.gguf has layout 0 of qwen3-asr, which no release of speech.cpp writes; download it again from its Hugging Face repository",
+            "speech: model_file: /m/a.gguf has no speech.layout: it was written for a release of speech.cpp before 0.7.0, which this release does not read; download it again",
+            "speech: model_file: /m/a.gguf is a file of qwen3-asr, where a file of silero-vad is expected",
+            // Neither a release that is not a number nor the words without one say "a later release".
+            "speech: model_file: /m/a.gguf has layout 9 of x, which speech.cpp later and later read",
+            "speech: model_file: /m/a.gguf and later read",
+            "",
+        ] {
+            assert_eq!(code(line), Code::SpeechServerModelUnreadable, "{line}");
+        }
     }
 
     #[test]

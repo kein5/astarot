@@ -653,6 +653,10 @@ fn a_model_file_the_engine_cannot_read_is_named_by_its_field() {
     assert_eq!(failed(Profile::AsrListening, listening), (Some(Code::SpeechServerModelUnreadable), Some("model")));
     // Another exit names no file.
     assert_eq!(failed(Profile::Asr, options(&folder, "crash", Profile::Asr, None)), (Some(Code::SpeechServerExited), None));
+    // #2006: a file a later speech.cpp reads, or of a kind this one does not run, is not damaged.
+    // It has a code of its own, and names no file, so that no download is marked for it.
+    assert_eq!(failed(Profile::Asr, options(&folder, "too_new", Profile::Asr, None)), (Some(Code::SpeechServerModelTooNew), None));
+    assert_eq!(failed(Profile::Japanese, options(&folder, "unsupported", Profile::Japanese, None)), (Some(Code::SpeechServerModelUnsupported), None));
 }
 
 // #517: the hub hands the owner the file of the failed run's own options, and of that run only.
