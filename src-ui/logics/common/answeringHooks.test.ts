@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { loadBridgeStore } from "../test/bridgeHarness.ts";
 import { loadModule } from "../test/hookHarness.ts";
 import { receiverOf } from "../state/domainReceivers.ts";
@@ -63,6 +63,34 @@ test("the readout's hook takes what the app uses and sets it again only when a f
     assert.equal(runtime.store.get(stores.Atom_ResourceUsage), kept);
     hook.updateResourceUsage({ ...answer, level: "over_line" });
     assert.equal(runtime.store.get(stores.Atom_ResourceUsage).data?.level, "over_line");
+});
+
+// #1924: a reading the core stops answering after turns to measuring once it is 12 s old, as an
+// answer that old would; each answer, the same reading or not, puts that off.
+test("the readout's reading turns to measuring once no answer has come for as long as it may be shown", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+        const { runtime, stores } = await loadBridgeStore();
+        const subject = await loadModule<typeof import("../resources/useResourceUsage.ts")>(new URL("../resources/useResourceUsage.ts", import.meta.url), runtime,
+            { "@store": stores, "./resourceUsage.ts": resourceUsage });
+        const hook = runtime.render(subject.useResourceUsage);
+        const memory = { app: { speech: 0, conversion: 0, other: 1024 }, size: 4096, used: 2048, line: 3072 };
+        const answer = { state: "ready", age_ms: 2000, ram: memory, vram: null, cpu: null, level: "within" };
+        hook.updateResourceUsage(answer);
+        vi.advanceTimersByTime(9000);
+        // The same reading again, 1 s old: shown 11 s more.
+        hook.updateResourceUsage({ ...answer, age_ms: 1000 });
+        vi.advanceTimersByTime(10_900);
+        assert.equal(runtime.store.get(stores.Atom_ResourceUsage).data?.state, "ready");
+        vi.advanceTimersByTime(100);
+        assert.deepEqual(runtime.store.get(stores.Atom_ResourceUsage).data,
+            { state: "measuring", age_ms: null, ram: null, vram: null, cpu: null, level: null });
+        // A reading that is not ready waits for no time.
+        hook.updateResourceUsage({ ...answer, state: "failed", ram: null, level: null });
+        assert.equal(vi.getTimerCount(), 0);
+    } finally {
+        vi.useRealTimers();
+    }
 });
 
 test("a trace is kept in the flow panel's list, and an answer that is not one leaves the list as it is", async () => {

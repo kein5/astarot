@@ -90,8 +90,8 @@ const FAILED = "#e4938e";
 export const ring = style({
     fill: "none", stroke: LINE, strokeWidth: 1.6, opacity: 0.7, transition: "stroke .3s",
     selectors: {
-        '&[data-level="over_line"]': { stroke: WARNING, opacity: 0.95 },
-        '&[data-level="nearly_full"]': { stroke: FAILED, opacity: 0.95 },
+        '&[data-usage-level="over_line"]': { stroke: WARNING, opacity: 0.95 },
+        '&[data-usage-level="nearly_full"]': { stroke: FAILED, opacity: 0.95 },
     },
 });
 
@@ -292,8 +292,8 @@ export const resources = style({ margin: 0, display: "flex", flexWrap: "wrap", a
 export const resourceFigure = style({
     fontVariantNumeric: "tabular-nums",
     selectors: {
-        [`${resources}[data-level="over_line"] &`]: { color: WARNING },
-        [`${resources}[data-level="nearly_full"] &`]: { color: FAILED },
+        [`${resources}[data-usage-level="over_line"] &`]: { color: WARNING },
+        [`${resources}[data-usage-level="nearly_full"] &`]: { color: FAILED },
     },
 });
 

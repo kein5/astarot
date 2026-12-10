@@ -35,7 +35,7 @@ async function readout({ ready = true, compact = false, usage = reading() as Res
 test("the wide rail names each figure, with a stripe in the level's colour", async () => {
     const { button, words } = await readout();
     assert.ok(button);
-    assert.equal(button.props["data-level"], "within");
+    assert.equal(button.props["data-usage-level"], "within");
     assert.deepEqual(words(button), ["resource_usage.short.vram", "3.0 GB", "resource_usage.short.ram", "1.0 GB", "resource_usage.short.cpu", "12%"]);
     // Its name says every figure and the level, the words a screen reader reads for it.
     assert.match(button.props["aria-label"], /^resource_usage\.title: resource_usage\.short\.vram 3\.0 GB.*resource_usage\.level\.within$/);
@@ -44,7 +44,7 @@ test("the wide rail names each figure, with a stripe in the level's colour", asy
 test("past the line or with a memory nearly full, the wide rail says so in words as well", async () => {
     for (const level of ["over_line", "nearly_full"] as const) {
         const { button, words } = await readout({ usage: reading(level) });
-        assert.equal(button?.props["data-level"], level);
+        assert.equal(button?.props["data-usage-level"], level);
         assert.equal(words(button).at(-1), `resource_usage.level.${level}`);
     }
     const { button, words } = await readout({ usage: reading("within") });
@@ -62,7 +62,7 @@ test("the icon rail shows the one figure the hexagram shows", async () => {
 test("before the first reading it says that it is measuring, and nothing is drawn while the engine is gone", async () => {
     const wide = await readout({ usage: null });
     assert.deepEqual(wide.words(wide.button), ["resource_usage.state.measuring"]);
-    assert.equal(wide.button?.props["data-level"], undefined);
+    assert.equal(wide.button?.props["data-usage-level"], undefined);
     const failed = await readout({ usage: { state: "failed", age_ms: 5, ram: null, vram: null, cpu: null, level: null } });
     assert.deepEqual(failed.words(failed.button), ["resource_usage.state.failed"]);
     const compact = await readout({ usage: null, compact: true });

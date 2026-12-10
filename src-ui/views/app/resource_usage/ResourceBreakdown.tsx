@@ -9,13 +9,14 @@ import * as bar from "./UsageBar.css.ts";
 // the main memory and the processor. Each memory has a bar as wide as its size, the app's parts and
 // the other programs' use in it, and the line that leaves room for VRChat; the words under it say
 // every figure. The main window opens it from the readout at the foot of its rail; the VR panel
-// shows it in a window of its own.
+// shows it in a window of its own. A screen reader is told when the level changes, politely, and
+// not the figures, which change at every reading.
 export const ResourceBreakdown = ({ usage }: { usage: ResourceUsage | null | undefined }) => {
     const { t } = useI18n();
     const view = resourceView(usage, t);
     if (view.state !== "ready") return <p className={styles.state} role="status">{t(`resource_usage.state.${view.state}`)}</p>;
     return <div className={styles.body}>
-        {view.level && <div className={styles.level} data-level={view.level}>
+        {view.level && <div className={styles.level} data-usage-level={view.level} role="status">
             <p className={styles.level_word}><span className={styles.dot} aria-hidden="true" />{t(`resource_usage.level.${view.level}`)}</p>
             <p className={styles.level_note}>{t(`resource_usage.level_note.${view.level}`)}</p>
         </div>}

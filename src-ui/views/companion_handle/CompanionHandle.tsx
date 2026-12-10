@@ -356,8 +356,8 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
                         <g className={styles.arrive}>
                             <circle className={styles.halo} r={PLATE_RADIUS * HALO_SCALE} fill={`url(#${HALO_ID})`} />
                             <circle className={styles.plate} r={PLATE_RADIUS} />
-                            <circle className={styles.ring} r={OPEN_RADIUS * 1.18} data-level={resources?.level ?? undefined} />
-                            <circle className={styles.ring} r={OPEN_RADIUS * 1.06} data-level={resources?.level ?? undefined} />
+                            <circle className={styles.ring} r={OPEN_RADIUS * 1.18} data-usage-level={resources?.level ?? undefined} />
+                            <circle className={styles.ring} r={OPEN_RADIUS * 1.06} data-usage-level={resources?.level ?? undefined} />
                             <g className={styles.star} style={{ transform: `rotate(${rotation}deg)` }}>
                                 {FEATURES.map((feature, index) => {
                                     const value = status?.[feature];
@@ -474,7 +474,7 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
                     {/* What the app uses of the PC now (#1924): the figure, and the level in words as
                         well as in the rings' colour. */}
                     {resources && resources.value !== "" && (
-                        <p className={styles.resources} data-level={resources.level ?? undefined}>
+                        <p className={styles.resources} data-usage-level={resources.level ?? undefined}>
                             <span className={styles.menuLabel}>{t("resource_usage.title")}</span>
                             <span className={styles.resourceFigure}>
                                 {resources.value}{resources.level && ` · ${t(`resource_usage.level.${resources.level}`)}`}

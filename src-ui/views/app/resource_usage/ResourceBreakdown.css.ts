@@ -13,12 +13,12 @@ export const level_word = style({ display: "flex", alignItems: "center", gap: ".
 export const dot = style({
     flexShrink: 0, width: ".9rem", height: ".9rem", borderRadius: "50%", background: vars.vox_state_active,
     selectors: {
-        [`${level}[data-level="over_line"] &`]: { background: vars.vox_state_warning },
-        [`${level}[data-level="nearly_full"] &`]: { background: vars.vox_state_failed },
+        [`${level}[data-usage-level="over_line"] &`]: { background: vars.vox_state_warning },
+        [`${level}[data-usage-level="nearly_full"] &`]: { background: vars.vox_state_failed },
     },
 });
-globalStyle(`${level}[data-level="over_line"] ${level_word}`, { color: vars.vox_state_warning });
-globalStyle(`${level}[data-level="nearly_full"] ${level_word}`, { color: vars.vox_state_failed });
+globalStyle(`${level}[data-usage-level="over_line"] ${level_word}`, { color: vars.vox_state_warning });
+globalStyle(`${level}[data-usage-level="nearly_full"] ${level_word}`, { color: vars.vox_state_failed });
 export const level_note = style({ margin: 0, fontSize: "1.2rem", color: vars.vox_secondary_text, overflowWrap: "anywhere" });
 
 export const rows = style({ display: "grid", gap: "1.2rem", margin: 0, padding: 0, listStyle: "none" });

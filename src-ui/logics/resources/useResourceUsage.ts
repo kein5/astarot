@@ -1,7 +1,22 @@
 import { getDefaultStore } from "jotai";
 import { Atom_ResourceUsage, useStore_ResourceUsage } from "@store";
-import { readResourceUsage, sameReading } from "./resourceUsage.ts";
+import { RESOURCE_STALE_MS, readResourceUsage, sameReading, staleReading, type ResourceUsage } from "./resourceUsage.ts";
 import { registerReceivers } from "../state/domainReceivers.ts";
+
+// A reading is shown until it is as old as an answer the readout no longer shows: with no answer
+// after it (the core has stopped answering, or nothing asks any more), it turns to measuring then,
+// and the hexagram is sent that it has no figure. Each answer puts the time off again, the same
+// reading or not.
+let expiry: ReturnType<typeof setTimeout> | null = null;
+const expireLater = (usage: ResourceUsage) => {
+    if (expiry !== null) clearTimeout(expiry);
+    expiry = null;
+    if (usage.state !== "ready") return;
+    expiry = setTimeout(() => {
+        expiry = null;
+        getDefaultStore().set(Atom_ResourceUsage, { state: "ok", data: staleReading(null) });
+    }, Math.max(0, RESOURCE_STALE_MS - (usage.age_ms ?? 0)));
+};
 
 // What the app uses of the PC now (#1924), registered for the readout (domainReceivers.ts, #1326).
 const resourceUsage = {
@@ -11,6 +26,7 @@ const resourceUsage = {
     updateResourceUsage: (result: unknown) => {
         const usage = readResourceUsage(result);
         if (!usage) return;
+        expireLater(usage);
         const atoms = getDefaultStore();
         const previous = atoms.get(Atom_ResourceUsage);
         if (previous.state === "ok" && sameReading(previous.data, usage)) return;

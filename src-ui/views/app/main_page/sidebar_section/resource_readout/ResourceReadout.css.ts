@@ -27,25 +27,36 @@ export const button = style({
     fontWeight: 400,
     textAlign: "start",
     selectors: {
-        '&[data-level="within"]': { borderLeftColor: vars.vox_state_active },
-        '&[data-level="over_line"]': { borderLeftColor: vars.vox_state_warning },
-        '&[data-level="nearly_full"]': { borderLeftColor: vars.vox_state_failed },
+        '&[data-usage-level="within"]': { borderLeftColor: vars.vox_state_active },
+        '&[data-usage-level="over_line"]': { borderLeftColor: vars.vox_state_warning },
+        '&[data-usage-level="nearly_full"]': { borderLeftColor: vars.vox_state_failed },
         '&[data-compact="true"]': { padding: ".4rem .4rem .4rem .5rem", alignItems: "center", textAlign: "center" },
     },
 });
 
+// A figure is two lines, its short name over its value. The words of a state (measuring, or not
+// measured) keep that room, and the wide rail keeps a column for each of the three figures, so the
+// figures coming in after the app starts move nothing on the main window (#1364): the core has the
+// memories at its second reading and the processor's share only at its third.
+const LINE = "1.6rem";
+
 // Each figure under its short name, side by side; in the icon rail, the one figure.
-export const figures = style({ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(0, 1fr))", gap: ".6rem", minWidth: 0 });
+export const figures = style({
+    display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: ".6rem", minWidth: 0,
+    selectors: { [`${button}[data-compact="true"] &`]: { gridTemplateColumns: "minmax(0, 1fr)" } },
+});
 export const figure = style({ display: "grid", gap: 0, minWidth: 0 });
 // The short names in the smallest step, told from the figures by their colour.
-export const label = style({ fontSize: "1.2rem", color: vars.vox_secondary_text, letterSpacing: ".02em" });
-export const value = style({ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", color: vars.dark_200_color });
-export const state = style({ color: vars.vox_secondary_text });
+export const label = style({ fontSize: "1.2rem", lineHeight: LINE, color: vars.vox_secondary_text, letterSpacing: ".02em" });
+export const value = style({ lineHeight: LINE, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", color: vars.dark_200_color });
+export const state = style({
+    display: "flex", alignItems: "center", minHeight: `calc(2 * ${LINE})`, lineHeight: LINE, color: vars.vox_secondary_text,
+});
 
 // Past the line or nearly full, the level's words under the figures, in its colour.
 export const level = style({ fontWeight: 600, overflowWrap: "anywhere" });
-globalStyle(`${button}[data-level="over_line"] ${level}`, { color: vars.vox_state_warning });
-globalStyle(`${button}[data-level="nearly_full"] ${level}`, { color: vars.vox_state_failed });
+globalStyle(`${button}[data-usage-level="over_line"] ${level}`, { color: vars.vox_state_warning });
+globalStyle(`${button}[data-usage-level="nearly_full"] ${level}`, { color: vars.vox_state_failed });
 
 // The breakdown beside the rail: as wide as it needs up to a column of text, never wider than the
 // window.

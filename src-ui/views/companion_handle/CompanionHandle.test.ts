@@ -549,12 +549,12 @@ test("the rings take the level of what the app uses, and the common settings nam
     const rings = () => {
         const found: TreeNode[] = [];
         find(s.render(), node => { if (node.type === "circle" && node.props.className === "ring") found.push(node); return false; });
-        return found.map(node => node.props["data-level"]);
+        return found.map(node => node.props["data-usage-level"]);
     };
     const figure = () => {
         const card = s.menu();
         const row = card && find(card, node => node.type === "p" && node.props.className === "resources");
-        return row ? { level: row.props["data-level"], said: nodesIn(row).flatMap(node => [node.props.children].flat())
+        return row ? { level: row.props["data-usage-level"], said: nodesIn(row).flatMap(node => [node.props.children].flat())
             .filter(child => typeof child === "string").join("") } : null;
     };
     // Nothing sent: the rings keep their colour and the card has no row for it.

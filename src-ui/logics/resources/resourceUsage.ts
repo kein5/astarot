@@ -37,9 +37,10 @@ export interface ResourceUsage {
 // hexagram does. The core reads at most once every 1.5 s, whoever asks.
 export const RESOURCE_POLL_MS = 2000;
 export const RESOURCE_POLL_HEXAGRAM_MS = 5000;
-// An older reading was taken before the readout was shown again: it is not shown, and the new one
-// follows within a poll. Longer than the hexagram's poll, whose answers are always that old.
-const STALE_MS = 12000;
+// An older reading was taken before the readout was shown again, or the core stopped answering: it
+// is not shown, and the readout says it is measuring until a new one comes. Longer than the
+// hexagram's poll, whose answers are always that old.
+export const RESOURCE_STALE_MS = 12000;
 
 export const PARTS: readonly AppPart[] = ["speech", "conversion", "other"];
 const STATES: readonly ResourceState[] = ["measuring", "ready", "unsupported", "failed"];
@@ -61,16 +62,17 @@ export const resourceUsageShape: Check = object({
 
 const usage = codec<ResourceUsage>(resourceUsageShape);
 
+// A reading too old to show: measuring, without a figure.
+export const staleReading = (age_ms: number | null): ResourceUsage =>
+    ({ state: "measuring", age_ms, ram: null, vram: null, cpu: null, level: null });
+
 // The answer as the readout may trust it, or null when it is not one. A reading left from the last
 // time the readout was shown says that it is measuring.
 export const readResourceUsage = (answer: unknown): ResourceUsage | null => {
     const decoded = usage.decode(answer);
     if (!decoded.ok) return null;
     const value = decoded.value;
-    if (value.age_ms !== null && value.age_ms > STALE_MS) {
-        return { state: "measuring", age_ms: value.age_ms, ram: null, vram: null, cpu: null, level: null };
-    }
-    return value;
+    return value.age_ms !== null && value.age_ms > RESOURCE_STALE_MS ? staleReading(value.age_ms) : value;
 };
 
 // The same reading, whatever its age: the readout is drawn again only when what it shows changes.

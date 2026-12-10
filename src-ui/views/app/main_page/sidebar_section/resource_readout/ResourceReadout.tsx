@@ -33,7 +33,7 @@ export const ResourceReadout = () => {
                 {/* The breakdown it opens is named by aria-controls; it is not announced as a dialog
                     (Radix's trigger says aria-haspopup="dialog"). */}
                 <PopoverTrigger asChild aria-haspopup="false" aria-expanded={open} aria-controls={panel}>
-                    <Button className={styles.button} data-level={glance.level ?? undefined} data-compact={compact}
+                    <Button className={styles.button} data-usage-level={glance.level ?? undefined} data-compact={compact}
                         aria-label={glance.label}>
                         {figures.length === 0
                             ? <span className={styles.state}>{compact ? "…" : t(`resource_usage.state.${usage?.state ?? "measuring"}`)}</span>

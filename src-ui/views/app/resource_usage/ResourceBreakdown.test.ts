@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { find, hooks, loadModule, nodesIn } from "../../../logics/test/hookHarness.ts";
-import type { TreeNode } from "../../../logics/test/hookHarness.ts";
+import { componentName, draw, find, findIn, hooks, loadModule, nodesIn, treeNode } from "../../../logics/test/hookHarness.ts";
 import * as resourceUsage from "../../../logics/resources/resourceUsage.ts";
 import type { ResourceUsage } from "../../../logics/resources/resourceUsage.ts";
 
@@ -26,23 +25,22 @@ async function breakdown(usage: ResourceUsage | null) {
 }
 
 // The breakdown's own rows drawn out, as React would draw them: their hook gives the same words.
-const drawn = (node: TreeNode): TreeNode => {
-    const expand = (value: unknown): unknown => {
-        if (Array.isArray(value)) return value.map(expand);
-        if (!value || typeof value !== "object" || !("props" in value)) return value;
-        const element = value as TreeNode;
-        if (typeof element.type === "function" && element.type.name === "MemoryItem") return expand((element.type as (props: unknown) => unknown)(element.props));
-        return element.props.children === undefined ? element : { ...element, props: { ...element.props, children: expand(element.props.children) } };
-    };
-    return expand(node) as TreeNode;
+const drawn = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(drawn);
+    const element = value && typeof value === "object" && "props" in value ? treeNode(value) : null;
+    if (!element) return value;
+    if (componentName(element) === "MemoryItem") return drawn(draw(element));
+    return element.props.children === undefined ? element : { ...element, props: { ...element.props, children: drawn(element.props.children) } };
 };
-const words = (node: TreeNode) => nodesIn(node).flatMap(child => [child.props?.children].flat()).filter(child => typeof child === "string");
+const words = (node: unknown) => nodesIn(node).flatMap(child => [child.props?.children].flat()).filter(child => typeof child === "string");
 
 test("it says the level in words with what it means, then each memory and the processor", async () => {
     const { tree, UsageBar } = await breakdown(reading);
-    const level = find(tree, node => node.props?.["data-level"] !== undefined);
-    assert.deepEqual([level?.props["data-level"], ...words(level as TreeNode)],
-        ["over_line", "resource_usage.level.over_line", "resource_usage.level_note.over_line"]);
+    // A change of level is told to a screen reader, politely; the figures are not.
+    const level = findIn(tree, node => node.props?.["data-usage-level"] !== undefined, "level");
+    assert.deepEqual([level.props["data-usage-level"], level.props.role, ...words(level)],
+        ["over_line", "status", "resource_usage.level.over_line", "resource_usage.level_note.over_line"]);
+    assert.deepEqual(nodesIn(tree).filter(node => node.props?.role === "status" || node.props?.["aria-live"] !== undefined), [level]);
     const rows = nodesIn(tree).filter(node => node.type === "li" && node.props["data-kind"] !== undefined);
     assert.deepEqual(rows.map(row => row.props["data-kind"]), ["vram", "ram"]);
     assert.deepEqual(words(rows[0]), ["resource_usage.memory.vram", "Test GPU", "resource_usage.app:5.0 GB",
@@ -61,7 +59,7 @@ test("it says the level in words with what it means, then each memory and the pr
 
 test("without numbers it says the state only, as a status", async () => {
     for (const [usage, state] of [[null, "measuring"], [{ ...reading, state: "unsupported", ram: null, vram: null, cpu: null, level: null }, "unsupported"]] as const) {
-        const { tree } = await breakdown(usage);
-        assert.deepEqual([tree.type, tree.props.role, tree.props.children], ["p", "status", `resource_usage.state.${state}`]);
+        const tree = treeNode((await breakdown(usage)).tree);
+        assert.deepEqual([tree?.type, tree?.props.role, tree?.props.children], ["p", "status", `resource_usage.state.${state}`]);
     }
 });
