@@ -43,11 +43,19 @@ fn sample(cpu: Duration) -> Sample {
 }
 
 fn start(processes: Reader, gpus: astarot_core::gpu_memory::Reader) -> Ui {
+    start_every(processes, gpus, None)
+}
+
+/// As [`start`], with the processes read again only once the latest reading is `every` old.
+fn start_every(processes: Reader, gpus: astarot_core::gpu_memory::Reader, every: Option<Duration>) -> Ui {
     let setup = Setup::default();
     Ui::with(Setup {
         services: setup.services.with(|s| {
             s.process_usage = processes;
             s.gpu_memory = gpus;
+            if let Some(every) = every {
+                s.resource_usage_refresh = every;
+            }
         }),
         ..Setup::default()
     })
@@ -71,13 +79,16 @@ fn nothing_is_read_until_asked_and_the_answer_gives_each_memory_with_its_line() 
     let gate = Arc::new(Mutex::new(()));
     let held = gate.lock().unwrap();
     let (counted, waiting) = (calls.clone(), gate.clone());
-    let ui = start(
+    // No reading grows old while the test looks, however slow the runner: the requests below
+    // start no second one. Reading again once it is old is the next test's.
+    let ui = start_every(
         Arc::new(move || {
             counted.fetch_add(1, Ordering::SeqCst);
             drop(waiting.lock().unwrap());
             Ok(sample(Duration::from_secs(1)))
         }),
         Arc::new(|| Ok(gpus(3 * GIB, GIB))),
+        Some(Duration::from_secs(3600)),
     );
     let snapshot = ui.ready();
     assert!(snapshot.get("/get/data/resource_usage").is_none(), "not in the start-up snapshot");

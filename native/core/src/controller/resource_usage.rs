@@ -3,7 +3,8 @@
 //!
 //! Nothing is read until a window asks, and nothing is read on a timer: each request answers the
 //! latest reading at once and starts a new one when that reading is older than
-//! [`super::gpu_memory::REFRESH`] and none is running, as the flow panel's GPU memory is read.
+//! [`super::gpu_memory::REFRESH`] (the services' `resource_usage_refresh`) and none is running, as
+//! the flow panel's GPU memory is read.
 //! The GPU memory is that same reading (one reading serves both); the main memory and the
 //! processor time are read from the app's processes ([`crate::process_usage`]). Nothing is
 //! logged.
@@ -15,7 +16,6 @@
 //! memory, the one safe mode watches. Its `level` says, for all of it, whether the app stays
 //! within the lines ([`Level`]).
 
-use super::gpu_memory::REFRESH;
 use super::resource_budget::{Budget, Machine};
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
@@ -26,7 +26,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// A memory whose whole use has reached this share of its size (19 in 20: 95%) is nearly full,
 /// whoever uses it.
@@ -111,9 +111,9 @@ fn tenth(percent: f64) -> f64 {
 }
 
 impl ResourceUsage {
-    /// Starts the next reading of the processes when it is due.
-    fn refresh(&self, reader: &Reader) {
-        let due = self.state.lock().unwrap().measured.is_none_or(|at| at.elapsed() >= REFRESH);
+    /// Starts the next reading of the processes when the latest is `every` old.
+    fn refresh(&self, reader: &Reader, every: Duration) {
+        let due = self.state.lock().unwrap().measured.is_none_or(|at| at.elapsed() >= every);
         if !due || self.running.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -144,12 +144,12 @@ impl ResourceUsage {
 
     /// The latest reading with the GPUs' (`gpus`, when their reading ended, `None` while they are
     /// not read), the budget lines drawn `deduction_gib` below each size, starting the next
-    /// reading when it is due. `state` is `measuring` until the first reading ends, then `ready`,
+    /// reading when the latest is `every` old. `state` is `measuring` until the first reading ends, then `ready`,
     /// `unsupported` or `failed`. `age_ms` is the age of the older of the two readings it shows:
     /// GPU memory read before the windows stopped asking is not passed off as new by a newer
     /// reading of the processes.
-    fn answer(&self, reader: &Reader, gpus: Option<(Instant, &[Gpu])>, deduction_gib: i64) -> Value {
-        self.refresh(reader);
+    fn answer(&self, reader: &Reader, every: Duration, gpus: Option<(Instant, &[Gpu])>, deduction_gib: i64) -> Value {
+        self.refresh(reader, every);
         let state = self.state.lock().unwrap();
         let phase = match (state.measured, state.error) {
             (None, _) => "measuring",
@@ -185,7 +185,8 @@ impl Core {
         let services = self.services();
         let gpus = self.gpu_memory.latest_gpus(&services.gpu_memory);
         let deduction = self.config().read(keys::RESOURCE_BUDGET_DEDUCTION_GIB);
-        self.resource_usage.answer(&services.process_usage, gpus.as_ref().map(|(at, gpus)| (*at, gpus.as_slice())), deduction)
+        let every = services.resource_usage_refresh;
+        self.resource_usage.answer(&services.process_usage, every, gpus.as_ref().map(|(at, gpus)| (*at, gpus.as_slice())), deduction)
     }
 }
 
