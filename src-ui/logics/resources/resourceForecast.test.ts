@@ -46,7 +46,8 @@ test("an answer of the core's shape is taken as it is, and one of another shape 
     for (const wrong of [
         null, "ready", { ...ready(), state: "done" }, { ...ready(), ram: { size: -1, line: 0 } },
         { ...ready(), in_use: { vram: 0, ram: 0 } }, { ...ready(), features: fewer },
-        withFeature("ocr", { cpu: "high" as never }), withFeature("tts", { adds: { vram: 1 } as never }),
+        { ...ready(), features: { ...features(), ocr: { ...feature(), cpu: "high" } } },
+        { ...ready(), features: { ...features(), tts: { ...feature(), adds: { vram: 1 } } } },
     ]) {
         assert.equal(readResourceForecast(wrong), null, JSON.stringify(wrong));
     }

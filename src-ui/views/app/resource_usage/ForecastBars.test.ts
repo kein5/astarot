@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { find, hooks, loadModule, nodesIn } from "../../../logics/test/hookHarness.ts";
-import type { TreeNode } from "../../../logics/test/hookHarness.ts";
+import { draw, find, findIn, hooks, loadModule, nodesIn, treeNode } from "../../../logics/test/hookHarness.ts";
 import { forecastView, type ForecastView, type ResourceForecast } from "../../../logics/resources/resourceForecast.ts";
 
 // #1925: the bars of what turning a switch on would add, in its tooltip and in safe mode's dialog.
@@ -16,10 +15,15 @@ const forecast: ResourceForecast = {
         ocr: { ...feature, adds: { vram: 0, ram: GIB }, cpu: "medium", with_chat_reading: true },
         tts: { ...feature, adds: { vram: 7 * GIB, ram: GIB } } },
 };
-const viewOf = (id: "ocr" | "tts") => forecastView(forecast, id, t) as ForecastView;
+const viewOf = (id: "ocr" | "tts"): ForecastView => {
+    const view = forecastView(forecast, id, t);
+    assert.ok(view, `${id} has a forecast`);
+    return view;
+};
 
+// The bar itself stands in by its type.
+const UsageBar = () => null;
 async function bars(view: ForecastView) {
-    const UsageBar = () => null;
     const module = await loadModule<typeof import("./ForecastBars.tsx")>(new URL("./ForecastBars.tsx", import.meta.url), hooks(), {
         "./UsageBar": { UsageBar },
     });
@@ -27,17 +31,14 @@ async function bars(view: ForecastView) {
 }
 
 // The rows drawn out, as React would draw them.
-const drawn = (node: TreeNode): TreeNode => {
-    const expand = (value: unknown): unknown => {
-        if (Array.isArray(value)) return value.map(expand);
-        if (!value || typeof value !== "object" || !("props" in value)) return value;
-        const element = value as TreeNode;
-        if (typeof element.type === "function" && element.type.name === "ForecastRow") return expand((element.type as (props: unknown) => unknown)(element.props));
-        return element.props.children === undefined ? element : { ...element, props: { ...element.props, children: expand(element.props.children) } };
-    };
-    return expand(node) as TreeNode;
+const drawn = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(drawn);
+    const element = treeNode(value);
+    if (!element) return value;
+    if (typeof element.type === "function" && element.type.name === "ForecastRow") return drawn(draw(element));
+    return element.props.children === undefined ? element : { ...element, props: { ...element.props, children: drawn(element.props.children) } };
 };
-const words = (node: TreeNode) => nodesIn(node).flatMap(child => [child.props?.children].flat()).filter(child => typeof child === "string");
+const words = (tree: unknown) => nodesIn(tree).flatMap(child => [child.props?.children].flat()).filter(child => typeof child === "string");
 
 test("each memory has its bar with the limit and the whole memory, and every figure in words under it", async () => {
     const { tree, UsageBar } = await bars(viewOf("tts"));
@@ -58,8 +59,8 @@ test("each memory has its bar with the limit and the whole memory, and every fig
 
 test("a switch that adds nothing to a memory has no swatch for it and no total, and beside chat reading it warns", async () => {
     const { tree } = await bars(viewOf("ocr"));
-    const vram = nodesIn(tree).find(node => node.props?.["data-kind"] === "vram") as TreeNode;
-    const adds = nodesIn(vram).find(node => node.type === "li" && [node.props.children].flat().includes("resource_forecast.adds_none")) as TreeNode;
+    const vram = findIn(tree, node => node.props?.["data-kind"] === "vram", "VRAM's row");
+    const adds = findIn(vram, node => node.type === "li" && [node.props.children].flat().includes("resource_forecast.adds_none"), "what it adds");
     assert.deepEqual([adds.props.children].flat().filter(Boolean), ["resource_forecast.adds_none"]);
     assert.ok(!words(vram).some(text => text.startsWith("resource_forecast.total")));
     assert.equal(words(tree).at(-1), "resource_forecast.with_chat_reading");
@@ -67,9 +68,9 @@ test("a switch that adds nothing to a memory has no swatch for it and no total, 
 
 test("in a tooltip the switch's other words stand above the bars", async () => {
     const { module } = await bars(viewOf("ocr"));
-    const tip = module.forecastTooltip("Chat reading (OCR)", viewOf("ocr")) as TreeNode;
-    const [words, forecastBars] = tip.props.children as TreeNode[];
-    assert.equal(words.props.children, "Chat reading (OCR)");
-    assert.equal(forecastBars.props.view.said, viewOf("ocr").said);
-    assert.equal((module.forecastTooltip(undefined, viewOf("ocr")) as TreeNode).props.children[0], undefined);
+    const tip = treeNode(module.forecastTooltip("Chat reading (OCR)", viewOf("ocr")));
+    const [words, forecastBars] = [tip?.props.children].flat().map(treeNode);
+    assert.equal(words?.props.children, "Chat reading (OCR)");
+    assert.equal(forecastBars?.props.view.said, viewOf("ocr").said);
+    assert.equal([treeNode(module.forecastTooltip(undefined, viewOf("ocr")))?.props.children].flat()[0], undefined);
 });
