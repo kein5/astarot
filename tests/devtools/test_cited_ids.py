@@ -81,11 +81,13 @@ class CitedIdTests(unittest.TestCase):
         self.assertTrue(ids and adrs, "no IDs or ADRs found: the documents moved?")
         unknown = []
         for name in tracked_code():
-            if name == SELF:
+            # A link Git tracks to a folder (`.claude/skills`) is a folder in the checkout, and
+            # Windows refuses to open one as a file with PermissionError.
+            if name == SELF or not (ROOT / name).is_file():
                 continue
             try:
                 text = (ROOT / name).read_text(encoding="utf-8")
-            except (UnicodeDecodeError, FileNotFoundError, IsADirectoryError):
+            except UnicodeDecodeError:
                 continue
             unknown.extend(unknown_citations(name, text, ids, adrs))
         self.assertEqual(unknown, [], "fix the ID in the comment, or say where the row went")
