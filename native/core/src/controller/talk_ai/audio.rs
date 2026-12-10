@@ -388,6 +388,29 @@ fn run(
     result
 }
 
+/// Tells the windows that the voice is sent (RR-16, #1999). `sending` rises in the capture
+/// callback, on the capture thread, which takes no lock and sends nothing; this thread sees it on
+/// the next turn of its playback loop, which waits up to 20 ms for the answer's audio, and sends
+/// the status once, while `audio` is still the open conversation's. The status is read and sent under the session's lock and the
+/// state's, which a stop takes to stop the audio, so what a stop says comes after this notice,
+/// and none follows a stop. Nothing orders it against the answer of `/set/enable/talk_ai_audio`
+/// (RO-02, RO-23).
+fn tell_sending(core: &Weak<Core>, audio: &Audio) {
+    let Some(core) = core.upgrade() else {
+        return;
+    };
+    let session = core.talk_ai.lock().unwrap();
+    let Some(state) = &session.state else {
+        return;
+    };
+    let state = state.lock().unwrap();
+    // A stop takes the audio out of its state and stops it under these locks, and an audio that
+    // stops on its own stays in it: an audio that still sends is the open conversation's.
+    if audio.sending() {
+        core.notify("talk_ai_status", state.status());
+    }
+}
+
 fn play(
     core: &Weak<Core>,
     talk: &Weak<Talk>,
@@ -400,9 +423,14 @@ fn play(
     let mut item = String::new();
     let mut bytes = 0_u64;
     let mut current_generation = 0;
+    let mut told_sending = false;
     while !audio.stopped.load(Ordering::Acquire) {
         if mic_fault.load(Ordering::Acquire) {
             return Err(UiErrorCode::TalkMicrophoneFailed.as_str());
+        }
+        if !told_sending && audio.sending.load(Ordering::Acquire) {
+            told_sending = true;
+            tell_sending(core, audio);
         }
         let (token, generation) = {
             let playback = audio.playback.lock().unwrap();
