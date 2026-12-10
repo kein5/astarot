@@ -85,6 +85,11 @@ export const ASK_MS = 4000;
 export const FAILED_MS = 3000;
 // How long the hexagram says, the first time it comes out, that the wheel turns it.
 export const HINT_MS = 5000;
+// After a failed read of what the app uses, how long until it reads again, at most so many times in
+// a row: the main window tells it only when the figure or the level changes, which can be minutes
+// (#1924), so a read that failed would leave the figure and the rings' colour as they were.
+export const RESOURCES_RETRY_MS = 2000;
+export const RESOURCES_RETRIES = 5;
 
 // What is docked out: one of the six switches, or the common settings of the middle.
 type Docked = Feature | "common";
@@ -206,9 +211,17 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
     useTauriListener(bridge.onLayout, place, { onReady: () => { void place(); },
         onError: error => console.warn("Companion hexagram could not listen for changes to its place", error) });
     // What the app uses of the PC (#1924), sent apart from the state: it changes every few seconds.
+    // A read that fails is tried again a few times (RESOURCES_RETRY_MS).
     const resourceReads = useLatestAsync();
-    const readResources = () => resourceReads.run(() => bridge.resources(), next => setResources(next),
-        error => console.warn("Companion hexagram could not read what the app uses", error));
+    const resourceFailures = useRef(0);
+    const readResources = (): Promise<void> => resourceReads.run(() => bridge.resources(), next => {
+        resourceFailures.current = 0;
+        setResources(next);
+    }, error => {
+        console.warn("Companion hexagram could not read what the app uses", error);
+        resourceFailures.current += 1;
+        if (resourceFailures.current <= RESOURCES_RETRIES) later(RESOURCES_RETRY_MS, () => { void readResources(); });
+    });
     useTauriListener(bridge.onResources, readResources, { onReady: () => { void readResources(); },
         onError: error => console.warn("Companion hexagram could not listen for what the app uses", error) });
 
