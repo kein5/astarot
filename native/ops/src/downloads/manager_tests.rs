@@ -73,7 +73,11 @@ fn start(m: &Downloads) -> Result<Json, Error> {
 }
 
 fn job(m: &Downloads) -> Json {
-    m.state().get("jobs").and_then(|j| j.get("test-model")).cloned().unwrap_or(Json::Null)
+    job_in(&m.state())
+}
+
+fn job_in(state: &Json) -> Json {
+    state.get("jobs").and_then(|j| j.get("test-model")).cloned().unwrap_or(Json::Null)
 }
 
 fn phase(job: &Json) -> &str {
@@ -95,14 +99,16 @@ const STUCK: Duration = Duration::from_secs(60);
 fn finish(m: &Downloads) -> Json {
     let began = Instant::now();
     loop {
-        // Looked at once more after the limit, so a job that ends while this thread is not
-        // running is not reported as stuck.
-        let job = job(m);
+        // The limit is looked at before the job, so the look that calls a job stuck is taken
+        // after the limit: a job that ends while this thread is not running is not reported.
+        let late = began.elapsed() >= STUCK;
+        let state = m.state();
+        let job = job_in(&state);
         if ["ready", "verified", "failed", "cancelled", "applied"].contains(&phase(&job)) {
             return job;
         }
-        if began.elapsed() >= STUCK {
-            panic!("job did not finish within {STUCK:?}: {:?}", m.state());
+        if late {
+            panic!("job did not finish within {STUCK:?}: {state:?}");
         }
         thread::sleep(Duration::from_millis(5));
     }
