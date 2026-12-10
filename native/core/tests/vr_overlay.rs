@@ -178,7 +178,9 @@ fn the_vr_panel_shows_the_page_and_follows_its_requests() {
     let ui = with_vr(Arc::new(fake.clone()), true, None);
     ui.ready();
     assert_eq!(ui.ok("/set/enable/overlay_vr_panel", None), true);
-    wait("connected", || fake.handle("ASTAROT2").is_some());
+    // The engine makes the overlays one after another: the launcher's may not be there yet when
+    // the panel's is (#1073).
+    wait("connected", || fake.handle("ASTAROT2").is_some() && fake.handle("ASTAROT3").is_some());
     let (panel, launcher) = (fake.handle("ASTAROT2").unwrap(), fake.handle("ASTAROT3").unwrap());
     // The launcher shows once the page was captured, with its opening animation.
     wait("launcher shown", || fake.with(|s| s.visible.contains(&launcher)));

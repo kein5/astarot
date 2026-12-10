@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (602: get 265, set 153, delete 13, enable 54, disable 57, run 60)
+## Requests (603: get 265, set 153, delete 13, enable 54, disable 57, run 61)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -39,17 +39,17 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/selected_transcription_engine` | set | waits | useTranscription.setSuccessSelectedTranscriptionEngine |  |
 | `/get/data/selectable_groq_whisper_model_list` | get | accepted | useTranscription.updateFromBackendSelectableGroqWhisperModelList |  |
 | `/get/data/selected_groq_whisper_model` | get | accepted | useTranscription.updateFromBackendSelectedGroqWhisperModel |  |
-| `/set/data/selected_groq_whisper_model` | set | accepted | useTranscription.setSuccessSelectedGroqWhisperModel |  |
+| `/set/data/selected_groq_whisper_model` | set | waits | useTranscription.setSuccessSelectedGroqWhisperModel |  |
 | `/get/data/selectable_openai_whisper_model_list` | get | accepted | useTranscription.updateFromBackendSelectableOpenAIWhisperModelList |  |
 | `/get/data/selected_openai_whisper_model` | get | accepted | useTranscription.updateFromBackendSelectedOpenAIWhisperModel |  |
-| `/set/data/selected_openai_whisper_model` | set | accepted | useTranscription.setSuccessSelectedOpenAIWhisperModel |  |
+| `/set/data/selected_openai_whisper_model` | set | waits | useTranscription.setSuccessSelectedOpenAIWhisperModel |  |
 | `/get/data/custom_whisper_url` | get | accepted | useTranscription.updateFromBackendCustomWhisperURL |  |
 | `/get/data/selectable_custom_whisper_model_list` | get | accepted | useTranscription.updateFromBackendSelectableCustomWhisperModelList |  |
 | `/get/data/selected_custom_whisper_model` | get | accepted | useTranscription.updateFromBackendSelectedCustomWhisperModel |  |
-| `/set/data/selected_custom_whisper_model` | set | accepted | useTranscription.setSuccessSelectedCustomWhisperModel |  |
+| `/set/data/selected_custom_whisper_model` | set | waits | useTranscription.setSuccessSelectedCustomWhisperModel |  |
 | `/get/data/selectable_deepgram_model_list` | get | accepted | useTranscription.updateFromBackendSelectableDeepgramModelList |  |
 | `/get/data/selected_deepgram_model` | get | accepted | useTranscription.updateFromBackendSelectedDeepgramModel |  |
-| `/set/data/selected_deepgram_model` | set | accepted | useTranscription.setSuccessSelectedDeepgramModel |  |
+| `/set/data/selected_deepgram_model` | set | waits | useTranscription.setSuccessSelectedDeepgramModel |  |
 | `/get/data/selectable_release_channels` | get | accepted | (receive only) |  |
 | `/get/data/release_channel` | get | accepted | useOthers.updateFromBackendReleaseChannel |  |
 | `/set/data/release_channel` | set | accepted | useOthers.setSuccessReleaseChannel |  |
@@ -323,15 +323,15 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/osc_port` | set | accepted | useAdvancedSettings.setSuccessOscPort |  |
 | `/set/enable/osc_query` | enable | accepted | useAdvancedSettings.setSuccessEnableOscQuery |  |
 | `/set/disable/osc_query` | disable | accepted | useAdvancedSettings.setSuccessEnableOscQuery |  |
-| `/set/data/websocket_host` | set | accepted | useAdvancedSettings.setSuccessWebsocketHost |  |
-| `/set/data/websocket_port` | set | accepted | useAdvancedSettings.setSuccessWebsocketPort |  |
-| `/run/regenerate_websocket_auth_token` | run | accepted | useAdvancedSettings.updateFromBackendWebsocketAuthToken | masked in the log |
-| `/set/data/websocket_tls` | set | accepted | useAdvancedSettings.setSuccessWebsocketTls |  |
-| `/set/enable/websocket_server` | enable | accepted | useAdvancedSettings.setSuccessEnableWebsocket |  |
-| `/set/disable/websocket_server` | disable | accepted | useAdvancedSettings.setSuccessEnableWebsocket |  |
-| `/set/enable/obs_browser_source` | enable | accepted | useAdvancedSettings.setSuccessEnableObsBrowserSource |  |
-| `/set/disable/obs_browser_source` | disable | accepted | useAdvancedSettings.setSuccessEnableObsBrowserSource |  |
-| `/set/data/obs_browser_source_port` | set | accepted | useAdvancedSettings.setSuccessObsBrowserSourcePort |  |
+| `/set/data/websocket_host` | set | waits | useAdvancedSettings.setSuccessWebsocketHost |  |
+| `/set/data/websocket_port` | set | waits | useAdvancedSettings.setSuccessWebsocketPort |  |
+| `/run/regenerate_websocket_auth_token` | run | waits | useAdvancedSettings.updateFromBackendWebsocketAuthToken | masked in the log |
+| `/set/data/websocket_tls` | set | waits | useAdvancedSettings.setSuccessWebsocketTls |  |
+| `/set/enable/websocket_server` | enable | waits | useAdvancedSettings.setSuccessEnableWebsocket |  |
+| `/set/disable/websocket_server` | disable | waits | useAdvancedSettings.setSuccessEnableWebsocket |  |
+| `/set/enable/obs_browser_source` | enable | waits | useAdvancedSettings.setSuccessEnableObsBrowserSource |  |
+| `/set/disable/obs_browser_source` | disable | waits | useAdvancedSettings.setSuccessEnableObsBrowserSource |  |
+| `/set/data/obs_browser_source_port` | set | waits | useAdvancedSettings.setSuccessObsBrowserSourcePort |  |
 | `/set/data/obs_browser_source_max_messages` | set | accepted | useAdvancedSettings.setSuccessObsBrowserSourceMaxMessages |  |
 | `/set/data/obs_browser_source_display_duration` | set | accepted | useAdvancedSettings.setSuccessObsBrowserSourceDisplayDuration |  |
 | `/set/data/obs_browser_source_fadeout_duration` | set | accepted | useAdvancedSettings.setSuccessObsBrowserSourceFadeoutDuration |  |
@@ -346,25 +346,25 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/selectable_plamo_model_list` | get | waits | useTranslation.updateFromBackendSelectablePlamoModelList |  |
 | `/get/data/selected_plamo_model` | get | waits | useTranslation.updateFromBackendSelectedPlamoModel |  |
 | `/get/data/gemini_auth_key` | get | accepted | useTranslation.updateFromBackendGeminiAuthKey | masked in the log |
-| `/delete/data/gemini_auth_key` | delete | accepted | useTranslation.deleteSuccessGeminiAuthKey | masked in the log |
+| `/delete/data/gemini_auth_key` | delete | waits | useTranslation.deleteSuccessGeminiAuthKey | masked in the log |
 | `/get/data/selectable_gemini_model_list` | get | accepted | useTranslation.updateFromBackendSelectableGeminiModelList |  |
 | `/get/data/selected_gemini_model` | get | accepted | useTranslation.updateFromBackendSelectedGeminiModel |  |
 | `/get/data/openai_auth_key` | get | accepted | useTranslation.updateFromBackendOpenAIAuthKey | masked in the log |
-| `/delete/data/openai_auth_key` | delete | accepted | useTranslation.deleteSuccessOpenAIAuthKey | masked in the log |
+| `/delete/data/openai_auth_key` | delete | waits | useTranslation.deleteSuccessOpenAIAuthKey | masked in the log |
 | `/get/data/selectable_openai_model_list` | get | accepted | useTranslation.updateFromBackendSelectableOpenAIModelList |  |
 | `/get/data/selected_openai_model` | get | accepted | useTranslation.updateFromBackendSelectedOpenAIModel |  |
 | `/get/data/groq_auth_key` | get | accepted | useTranslation.updateFromBackendGroqAuthKey | masked in the log |
-| `/delete/data/groq_auth_key` | delete | accepted | useTranslation.deleteSuccessGroqAuthKey | masked in the log |
+| `/delete/data/groq_auth_key` | delete | waits | useTranslation.deleteSuccessGroqAuthKey | masked in the log |
 | `/get/data/selectable_groq_model_list` | get | accepted | useTranslation.updateFromBackendSelectableGroqModelList |  |
 | `/get/data/selected_groq_model` | get | accepted | useTranslation.updateFromBackendSelectedGroqModel |  |
 | `/get/data/openrouter_auth_key` | get | accepted | useTranslation.updateFromBackendOpenRouterAuthKey | masked in the log |
-| `/delete/data/openrouter_auth_key` | delete | accepted | useTranslation.deleteSuccessOpenRouterAuthKey | masked in the log |
+| `/delete/data/openrouter_auth_key` | delete | waits | useTranslation.deleteSuccessOpenRouterAuthKey | masked in the log |
 | `/get/data/selectable_openrouter_model_list` | get | accepted | useTranslation.updateFromBackendSelectableOpenRouterModelList |  |
 | `/get/data/selected_openrouter_model` | get | accepted | useTranslation.updateFromBackendSelectedOpenRouterModel |  |
 | `/get/data/openai_compatible_auth_key` | get | accepted | useTranslation.updateFromBackendOpenAICompatibleAuthKey | masked in the log |
-| `/delete/data/openai_compatible_auth_key` | delete | accepted | useTranslation.deleteSuccessOpenAICompatibleAuthKey | masked in the log |
+| `/delete/data/openai_compatible_auth_key` | delete | waits | useTranslation.deleteSuccessOpenAICompatibleAuthKey | masked in the log |
 | `/get/data/openai_compatible_url` | get | accepted | useTranslation.updateFromBackendOpenAICompatibleURL |  |
-| `/set/data/openai_compatible_url` | set | accepted | useTranslation.setSuccessOpenAICompatibleURL |  |
+| `/set/data/openai_compatible_url` | set | waits | useTranslation.setSuccessOpenAICompatibleURL |  |
 | `/get/data/selectable_openai_compatible_model_list` | get | accepted | useTranslation.updateFromBackendSelectableOpenAICompatibleModelList |  |
 | `/get/data/selected_openai_compatible_model` | get | accepted | useTranslation.updateFromBackendSelectedOpenAICompatibleModel |  |
 | `/get/data/lmstudio_url` | get | accepted | useTranslation.updateFromBackendLMStudioURL |  |
@@ -372,19 +372,19 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/selected_ollama_model` | get | accepted | useTranslation.updateFromBackendSelectedOllamaModel |  |
 | `/get/data/ollama_url` | get | accepted | useTranslation.updateFromBackendOllamaURL |  |
 | `/get/data/google_cloud_auth_key` | get | accepted | useTranslation.updateFromBackendGoogleCloudAuthKey | masked in the log |
-| `/delete/data/google_cloud_auth_key` | delete | accepted | useTranslation.deleteSuccessGoogleCloudAuthKey | masked in the log |
+| `/delete/data/google_cloud_auth_key` | delete | waits | useTranslation.deleteSuccessGoogleCloudAuthKey | masked in the log |
 | `/get/data/papago_client_id` | get | accepted | useTranslation.updateFromBackendPapagoClientID | masked in the log |
 | `/get/data/papago_auth_key` | get | accepted | useTranslation.updateFromBackendPapagoAuthKey | masked in the log |
-| `/delete/data/papago_auth_key` | delete | accepted | useTranslation.deleteSuccessPapagoAuthKey | masked in the log |
+| `/delete/data/papago_auth_key` | delete | waits | useTranslation.deleteSuccessPapagoAuthKey | masked in the log |
 | `/get/data/groq_whisper_auth_key` | get | accepted | useTranscription.updateFromBackendGroqWhisperAuthKey | masked in the log |
-| `/delete/data/groq_whisper_auth_key` | delete | accepted | useTranscription.deleteSuccessGroqWhisperAuthKey | masked in the log |
+| `/delete/data/groq_whisper_auth_key` | delete | waits | useTranscription.deleteSuccessGroqWhisperAuthKey | masked in the log |
 | `/get/data/openai_whisper_auth_key` | get | accepted | useTranscription.updateFromBackendOpenAIWhisperAuthKey | masked in the log |
-| `/delete/data/openai_whisper_auth_key` | delete | accepted | useTranscription.deleteSuccessOpenAIWhisperAuthKey | masked in the log |
+| `/delete/data/openai_whisper_auth_key` | delete | waits | useTranscription.deleteSuccessOpenAIWhisperAuthKey | masked in the log |
 | `/get/data/custom_whisper_auth_key` | get | accepted | useTranscription.updateFromBackendCustomWhisperAuthKey | masked in the log |
-| `/delete/data/custom_whisper_auth_key` | delete | accepted | useTranscription.deleteSuccessCustomWhisperAuthKey | masked in the log |
+| `/delete/data/custom_whisper_auth_key` | delete | waits | useTranscription.deleteSuccessCustomWhisperAuthKey | masked in the log |
 | `/get/data/deepgram_auth_key` | get | accepted | useTranscription.updateFromBackendDeepgramAuthKey | masked in the log |
-| `/delete/data/deepgram_auth_key` | delete | accepted | useTranscription.deleteSuccessDeepgramAuthKey | masked in the log |
-| `/set/data/custom_whisper_url` | set | accepted | useTranscription.setSuccessCustomWhisperURL |  |
+| `/delete/data/deepgram_auth_key` | delete | waits | useTranscription.deleteSuccessDeepgramAuthKey | masked in the log |
+| `/set/data/custom_whisper_url` | set | waits | useTranscription.setSuccessCustomWhisperURL |  |
 | `/get/data/talk_ai_catalog` | get | accepted | useTalkAiSession.updateCatalog |  |
 | `/get/data/talk_ai_provider` | get | accepted | useTalkAi.updateFromBackendTalkAiProvider |  |
 | `/get/data/talk_ai_local_url` | get | accepted | useTalkAi.updateFromBackendTalkAiLocalUrl |  |
@@ -499,6 +499,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/run/open_filepath_config_file` | run | accepted | useOpenFolder.openedFolder_ConfigFile |  |
 | `/run/open_filepath_logs` | run | accepted | useOpenFolder.openedFolder_MessageLogs |  |
 | `/run/export_vocabulary` | run | accepted | (receive only) | masked in the log |
+| `/run/fetch_vocabulary` | run | accepted | (receive only) | masked in the log |
 | `/run/open_filepath_vocabulary_exports` | run | accepted | useOpenFolder.openedFolder_VocabularyExports | masked in the log |
 | `/get/data/gpu_check_state` | get | accepted | useGpuCheck.updateState |  |
 | `/run/start_gpu_check` | run | accepted | useGpuCheck.updateAnswer |  |
@@ -506,30 +507,30 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/data/deepl_auth_key` | set | waits | useTranslation.setSuccessDeepLAuthKey | masked in the log |
 | `/set/data/plamo_auth_key` | set | waits | useTranslation.setSuccessPlamoAuthKey | masked in the log |
 | `/set/data/selected_plamo_model` | set | waits | useTranslation.setSuccessSelectedPlamoModel |  |
-| `/set/data/gemini_auth_key` | set | accepted | useTranslation.setSuccessGeminiAuthKey | masked in the log |
-| `/set/data/selected_gemini_model` | set | accepted | useTranslation.setSuccessSelectedGeminiModel |  |
-| `/set/data/openai_auth_key` | set | accepted | useTranslation.setSuccessOpenAIAuthKey | masked in the log |
-| `/set/data/selected_openai_model` | set | accepted | useTranslation.setSuccessSelectedOpenAIModel |  |
-| `/set/data/groq_auth_key` | set | accepted | useTranslation.setSuccessGroqAuthKey | masked in the log |
-| `/set/data/selected_groq_model` | set | accepted | useTranslation.setSuccessSelectedGroqModel |  |
-| `/set/data/openrouter_auth_key` | set | accepted | useTranslation.setSuccessOpenRouterAuthKey | masked in the log |
-| `/set/data/selected_openrouter_model` | set | accepted | useTranslation.setSuccessSelectedOpenRouterModel |  |
-| `/set/data/google_cloud_auth_key` | set | accepted | useTranslation.setSuccessGoogleCloudAuthKey | masked in the log |
-| `/set/data/papago_client_id` | set | accepted | useTranslation.setSuccessPapagoClientID | masked in the log |
-| `/set/data/papago_auth_key` | set | accepted | useTranslation.setSuccessPapagoAuthKey | masked in the log |
+| `/set/data/gemini_auth_key` | set | waits | useTranslation.setSuccessGeminiAuthKey | masked in the log |
+| `/set/data/selected_gemini_model` | set | waits | useTranslation.setSuccessSelectedGeminiModel |  |
+| `/set/data/openai_auth_key` | set | waits | useTranslation.setSuccessOpenAIAuthKey | masked in the log |
+| `/set/data/selected_openai_model` | set | waits | useTranslation.setSuccessSelectedOpenAIModel |  |
+| `/set/data/groq_auth_key` | set | waits | useTranslation.setSuccessGroqAuthKey | masked in the log |
+| `/set/data/selected_groq_model` | set | waits | useTranslation.setSuccessSelectedGroqModel |  |
+| `/set/data/openrouter_auth_key` | set | waits | useTranslation.setSuccessOpenRouterAuthKey | masked in the log |
+| `/set/data/selected_openrouter_model` | set | waits | useTranslation.setSuccessSelectedOpenRouterModel |  |
+| `/set/data/google_cloud_auth_key` | set | waits | useTranslation.setSuccessGoogleCloudAuthKey | masked in the log |
+| `/set/data/papago_client_id` | set | waits | useTranslation.setSuccessPapagoClientID | masked in the log |
+| `/set/data/papago_auth_key` | set | waits | useTranslation.setSuccessPapagoAuthKey | masked in the log |
 | `/get/data/connected_lmstudio` | get | accepted | useLLMConnection.setConnectionStatus_LMStudio |  |
-| `/run/lmstudio_connection` | run | accepted | useLLMConnection.setConnectionStatus_LMStudio |  |
+| `/run/lmstudio_connection` | run | waits | useLLMConnection.setConnectionStatus_LMStudio |  |
 | `/get/data/selectable_lmstudio_model_list` | get | accepted | useTranslation.updateFromBackendSelectableLMStudioModelList |  |
-| `/set/data/selected_lmstudio_model` | set | accepted | useTranslation.setSuccessSelectedLMStudioModel |  |
-| `/set/data/lmstudio_url` | set | accepted | useTranslation.setSuccessLMStudioURL |  |
-| `/set/data/openai_compatible_auth_key` | set | accepted | useTranslation.setSuccessOpenAICompatibleAuthKey | masked in the log |
-| `/set/data/openai_compatible_auth_key_and_url` | set | accepted | useTranslation.setSuccessOpenAICompatibleAuthKey | masked in the log |
-| `/set/data/selected_openai_compatible_model` | set | accepted | useTranslation.setSuccessSelectedOpenAICompatibleModel |  |
+| `/set/data/selected_lmstudio_model` | set | waits | useTranslation.setSuccessSelectedLMStudioModel |  |
+| `/set/data/lmstudio_url` | set | waits | useTranslation.setSuccessLMStudioURL |  |
+| `/set/data/openai_compatible_auth_key` | set | waits | useTranslation.setSuccessOpenAICompatibleAuthKey | masked in the log |
+| `/set/data/openai_compatible_auth_key_and_url` | set | waits | useTranslation.setSuccessOpenAICompatibleAuthKey | masked in the log |
+| `/set/data/selected_openai_compatible_model` | set | waits | useTranslation.setSuccessSelectedOpenAICompatibleModel |  |
 | `/get/data/connected_ollama` | get | accepted | useLLMConnection.setConnectionStatus_Ollama |  |
-| `/run/ollama_connection` | run | accepted | useLLMConnection.setConnectionStatus_Ollama |  |
+| `/run/ollama_connection` | run | waits | useLLMConnection.setConnectionStatus_Ollama |  |
 | `/get/data/selectable_ollama_model_list` | get | accepted | useTranslation.updateFromBackendSelectableOllamaModelList |  |
-| `/set/data/selected_ollama_model` | set | accepted | useTranslation.setSuccessSelectedOllamaModel |  |
-| `/set/data/ollama_url` | set | accepted | useTranslation.setSuccessOllamaURL |  |
+| `/set/data/selected_ollama_model` | set | waits | useTranslation.setSuccessSelectedOllamaModel |  |
+| `/set/data/ollama_url` | set | waits | useTranslation.setSuccessOllamaURL |  |
 | `/set/data/selected_ctranslate2_weight_type` | set | accepted | useTranslation.setSuccessSelectedCTranslate2WeightType |  |
 | `/set/enable/translation` | enable | waits | useMainFunction.updateTranslationStatus |  |
 | `/get/data/translation_catalog` | get | accepted | useTranslationCatalog.updateCatalog | masked in the log |
@@ -580,11 +581,11 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/set/enable/check_speaker_threshold` | enable | accepted | useVolume.updateSpeakerThresholdCheckStatus |  |
 | `/set/disable/check_speaker_threshold` | disable | accepted | useVolume.updateSpeakerThresholdCheckStatus |  |
 | `/get/data/recorder_level` | get | accepted | useRealtimeASR.updateRecorderLevel |  |
-| `/set/data/groq_whisper_auth_key` | set | accepted | useTranscription.setSuccessGroqWhisperAuthKey | masked in the log |
-| `/set/data/openai_whisper_auth_key` | set | accepted | useTranscription.setSuccessOpenAIWhisperAuthKey | masked in the log |
-| `/set/data/custom_whisper_auth_key` | set | accepted | useTranscription.setSuccessCustomWhisperAuthKey | masked in the log |
-| `/set/data/custom_whisper_auth_key_and_url` | set | accepted | useTranscription.setSuccessCustomWhisperAuthKey | masked in the log |
-| `/set/data/deepgram_auth_key` | set | accepted | useTranscription.setSuccessDeepgramAuthKey | masked in the log |
+| `/set/data/groq_whisper_auth_key` | set | waits | useTranscription.setSuccessGroqWhisperAuthKey | masked in the log |
+| `/set/data/openai_whisper_auth_key` | set | waits | useTranscription.setSuccessOpenAIWhisperAuthKey | masked in the log |
+| `/set/data/custom_whisper_auth_key` | set | waits | useTranscription.setSuccessCustomWhisperAuthKey | masked in the log |
+| `/set/data/custom_whisper_auth_key_and_url` | set | waits | useTranscription.setSuccessCustomWhisperAuthKey | masked in the log |
+| `/set/data/deepgram_auth_key` | set | waits | useTranscription.setSuccessDeepgramAuthKey | masked in the log |
 | `/get/data/realtime_asr_settings` | get | accepted | useRealtimeASR.updateSettings |  |
 | `/set/data/realtime_asr_settings` | set | accepted | useRealtimeASR.updateSettings |  |
 | `/get/data/realtime_asr_endpoints` | get | accepted | useRealtimeASR.updateEndpoints |  |
@@ -826,7 +827,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（602件: 取得 265、設定 153、削除 13、有効化 54、無効化 57、実行 60）
+## 要求（603件: 取得 265、設定 153、削除 13、有効化 54、無効化 57、実行 61）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -853,17 +854,17 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/selected_transcription_engine` | 設定 | 待つ | useTranscription.setSuccessSelectedTranscriptionEngine |  |
 | `/get/data/selectable_groq_whisper_model_list` | 取得 | 可 | useTranscription.updateFromBackendSelectableGroqWhisperModelList |  |
 | `/get/data/selected_groq_whisper_model` | 取得 | 可 | useTranscription.updateFromBackendSelectedGroqWhisperModel |  |
-| `/set/data/selected_groq_whisper_model` | 設定 | 可 | useTranscription.setSuccessSelectedGroqWhisperModel |  |
+| `/set/data/selected_groq_whisper_model` | 設定 | 待つ | useTranscription.setSuccessSelectedGroqWhisperModel |  |
 | `/get/data/selectable_openai_whisper_model_list` | 取得 | 可 | useTranscription.updateFromBackendSelectableOpenAIWhisperModelList |  |
 | `/get/data/selected_openai_whisper_model` | 取得 | 可 | useTranscription.updateFromBackendSelectedOpenAIWhisperModel |  |
-| `/set/data/selected_openai_whisper_model` | 設定 | 可 | useTranscription.setSuccessSelectedOpenAIWhisperModel |  |
+| `/set/data/selected_openai_whisper_model` | 設定 | 待つ | useTranscription.setSuccessSelectedOpenAIWhisperModel |  |
 | `/get/data/custom_whisper_url` | 取得 | 可 | useTranscription.updateFromBackendCustomWhisperURL |  |
 | `/get/data/selectable_custom_whisper_model_list` | 取得 | 可 | useTranscription.updateFromBackendSelectableCustomWhisperModelList |  |
 | `/get/data/selected_custom_whisper_model` | 取得 | 可 | useTranscription.updateFromBackendSelectedCustomWhisperModel |  |
-| `/set/data/selected_custom_whisper_model` | 設定 | 可 | useTranscription.setSuccessSelectedCustomWhisperModel |  |
+| `/set/data/selected_custom_whisper_model` | 設定 | 待つ | useTranscription.setSuccessSelectedCustomWhisperModel |  |
 | `/get/data/selectable_deepgram_model_list` | 取得 | 可 | useTranscription.updateFromBackendSelectableDeepgramModelList |  |
 | `/get/data/selected_deepgram_model` | 取得 | 可 | useTranscription.updateFromBackendSelectedDeepgramModel |  |
-| `/set/data/selected_deepgram_model` | 設定 | 可 | useTranscription.setSuccessSelectedDeepgramModel |  |
+| `/set/data/selected_deepgram_model` | 設定 | 待つ | useTranscription.setSuccessSelectedDeepgramModel |  |
 | `/get/data/selectable_release_channels` | 取得 | 可 | （受け取るだけ） |  |
 | `/get/data/release_channel` | 取得 | 可 | useOthers.updateFromBackendReleaseChannel |  |
 | `/set/data/release_channel` | 設定 | 可 | useOthers.setSuccessReleaseChannel |  |
@@ -1137,15 +1138,15 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/osc_port` | 設定 | 可 | useAdvancedSettings.setSuccessOscPort |  |
 | `/set/enable/osc_query` | 有効化 | 可 | useAdvancedSettings.setSuccessEnableOscQuery |  |
 | `/set/disable/osc_query` | 無効化 | 可 | useAdvancedSettings.setSuccessEnableOscQuery |  |
-| `/set/data/websocket_host` | 設定 | 可 | useAdvancedSettings.setSuccessWebsocketHost |  |
-| `/set/data/websocket_port` | 設定 | 可 | useAdvancedSettings.setSuccessWebsocketPort |  |
-| `/run/regenerate_websocket_auth_token` | 実行 | 可 | useAdvancedSettings.updateFromBackendWebsocketAuthToken | ログで伏せる |
-| `/set/data/websocket_tls` | 設定 | 可 | useAdvancedSettings.setSuccessWebsocketTls |  |
-| `/set/enable/websocket_server` | 有効化 | 可 | useAdvancedSettings.setSuccessEnableWebsocket |  |
-| `/set/disable/websocket_server` | 無効化 | 可 | useAdvancedSettings.setSuccessEnableWebsocket |  |
-| `/set/enable/obs_browser_source` | 有効化 | 可 | useAdvancedSettings.setSuccessEnableObsBrowserSource |  |
-| `/set/disable/obs_browser_source` | 無効化 | 可 | useAdvancedSettings.setSuccessEnableObsBrowserSource |  |
-| `/set/data/obs_browser_source_port` | 設定 | 可 | useAdvancedSettings.setSuccessObsBrowserSourcePort |  |
+| `/set/data/websocket_host` | 設定 | 待つ | useAdvancedSettings.setSuccessWebsocketHost |  |
+| `/set/data/websocket_port` | 設定 | 待つ | useAdvancedSettings.setSuccessWebsocketPort |  |
+| `/run/regenerate_websocket_auth_token` | 実行 | 待つ | useAdvancedSettings.updateFromBackendWebsocketAuthToken | ログで伏せる |
+| `/set/data/websocket_tls` | 設定 | 待つ | useAdvancedSettings.setSuccessWebsocketTls |  |
+| `/set/enable/websocket_server` | 有効化 | 待つ | useAdvancedSettings.setSuccessEnableWebsocket |  |
+| `/set/disable/websocket_server` | 無効化 | 待つ | useAdvancedSettings.setSuccessEnableWebsocket |  |
+| `/set/enable/obs_browser_source` | 有効化 | 待つ | useAdvancedSettings.setSuccessEnableObsBrowserSource |  |
+| `/set/disable/obs_browser_source` | 無効化 | 待つ | useAdvancedSettings.setSuccessEnableObsBrowserSource |  |
+| `/set/data/obs_browser_source_port` | 設定 | 待つ | useAdvancedSettings.setSuccessObsBrowserSourcePort |  |
 | `/set/data/obs_browser_source_max_messages` | 設定 | 可 | useAdvancedSettings.setSuccessObsBrowserSourceMaxMessages |  |
 | `/set/data/obs_browser_source_display_duration` | 設定 | 可 | useAdvancedSettings.setSuccessObsBrowserSourceDisplayDuration |  |
 | `/set/data/obs_browser_source_fadeout_duration` | 設定 | 可 | useAdvancedSettings.setSuccessObsBrowserSourceFadeoutDuration |  |
@@ -1160,25 +1161,25 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/selectable_plamo_model_list` | 取得 | 待つ | useTranslation.updateFromBackendSelectablePlamoModelList |  |
 | `/get/data/selected_plamo_model` | 取得 | 待つ | useTranslation.updateFromBackendSelectedPlamoModel |  |
 | `/get/data/gemini_auth_key` | 取得 | 可 | useTranslation.updateFromBackendGeminiAuthKey | ログで伏せる |
-| `/delete/data/gemini_auth_key` | 削除 | 可 | useTranslation.deleteSuccessGeminiAuthKey | ログで伏せる |
+| `/delete/data/gemini_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessGeminiAuthKey | ログで伏せる |
 | `/get/data/selectable_gemini_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableGeminiModelList |  |
 | `/get/data/selected_gemini_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedGeminiModel |  |
 | `/get/data/openai_auth_key` | 取得 | 可 | useTranslation.updateFromBackendOpenAIAuthKey | ログで伏せる |
-| `/delete/data/openai_auth_key` | 削除 | 可 | useTranslation.deleteSuccessOpenAIAuthKey | ログで伏せる |
+| `/delete/data/openai_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessOpenAIAuthKey | ログで伏せる |
 | `/get/data/selectable_openai_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableOpenAIModelList |  |
 | `/get/data/selected_openai_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedOpenAIModel |  |
 | `/get/data/groq_auth_key` | 取得 | 可 | useTranslation.updateFromBackendGroqAuthKey | ログで伏せる |
-| `/delete/data/groq_auth_key` | 削除 | 可 | useTranslation.deleteSuccessGroqAuthKey | ログで伏せる |
+| `/delete/data/groq_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessGroqAuthKey | ログで伏せる |
 | `/get/data/selectable_groq_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableGroqModelList |  |
 | `/get/data/selected_groq_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedGroqModel |  |
 | `/get/data/openrouter_auth_key` | 取得 | 可 | useTranslation.updateFromBackendOpenRouterAuthKey | ログで伏せる |
-| `/delete/data/openrouter_auth_key` | 削除 | 可 | useTranslation.deleteSuccessOpenRouterAuthKey | ログで伏せる |
+| `/delete/data/openrouter_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessOpenRouterAuthKey | ログで伏せる |
 | `/get/data/selectable_openrouter_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableOpenRouterModelList |  |
 | `/get/data/selected_openrouter_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedOpenRouterModel |  |
 | `/get/data/openai_compatible_auth_key` | 取得 | 可 | useTranslation.updateFromBackendOpenAICompatibleAuthKey | ログで伏せる |
-| `/delete/data/openai_compatible_auth_key` | 削除 | 可 | useTranslation.deleteSuccessOpenAICompatibleAuthKey | ログで伏せる |
+| `/delete/data/openai_compatible_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessOpenAICompatibleAuthKey | ログで伏せる |
 | `/get/data/openai_compatible_url` | 取得 | 可 | useTranslation.updateFromBackendOpenAICompatibleURL |  |
-| `/set/data/openai_compatible_url` | 設定 | 可 | useTranslation.setSuccessOpenAICompatibleURL |  |
+| `/set/data/openai_compatible_url` | 設定 | 待つ | useTranslation.setSuccessOpenAICompatibleURL |  |
 | `/get/data/selectable_openai_compatible_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableOpenAICompatibleModelList |  |
 | `/get/data/selected_openai_compatible_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedOpenAICompatibleModel |  |
 | `/get/data/lmstudio_url` | 取得 | 可 | useTranslation.updateFromBackendLMStudioURL |  |
@@ -1186,19 +1187,19 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/selected_ollama_model` | 取得 | 可 | useTranslation.updateFromBackendSelectedOllamaModel |  |
 | `/get/data/ollama_url` | 取得 | 可 | useTranslation.updateFromBackendOllamaURL |  |
 | `/get/data/google_cloud_auth_key` | 取得 | 可 | useTranslation.updateFromBackendGoogleCloudAuthKey | ログで伏せる |
-| `/delete/data/google_cloud_auth_key` | 削除 | 可 | useTranslation.deleteSuccessGoogleCloudAuthKey | ログで伏せる |
+| `/delete/data/google_cloud_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessGoogleCloudAuthKey | ログで伏せる |
 | `/get/data/papago_client_id` | 取得 | 可 | useTranslation.updateFromBackendPapagoClientID | ログで伏せる |
 | `/get/data/papago_auth_key` | 取得 | 可 | useTranslation.updateFromBackendPapagoAuthKey | ログで伏せる |
-| `/delete/data/papago_auth_key` | 削除 | 可 | useTranslation.deleteSuccessPapagoAuthKey | ログで伏せる |
+| `/delete/data/papago_auth_key` | 削除 | 待つ | useTranslation.deleteSuccessPapagoAuthKey | ログで伏せる |
 | `/get/data/groq_whisper_auth_key` | 取得 | 可 | useTranscription.updateFromBackendGroqWhisperAuthKey | ログで伏せる |
-| `/delete/data/groq_whisper_auth_key` | 削除 | 可 | useTranscription.deleteSuccessGroqWhisperAuthKey | ログで伏せる |
+| `/delete/data/groq_whisper_auth_key` | 削除 | 待つ | useTranscription.deleteSuccessGroqWhisperAuthKey | ログで伏せる |
 | `/get/data/openai_whisper_auth_key` | 取得 | 可 | useTranscription.updateFromBackendOpenAIWhisperAuthKey | ログで伏せる |
-| `/delete/data/openai_whisper_auth_key` | 削除 | 可 | useTranscription.deleteSuccessOpenAIWhisperAuthKey | ログで伏せる |
+| `/delete/data/openai_whisper_auth_key` | 削除 | 待つ | useTranscription.deleteSuccessOpenAIWhisperAuthKey | ログで伏せる |
 | `/get/data/custom_whisper_auth_key` | 取得 | 可 | useTranscription.updateFromBackendCustomWhisperAuthKey | ログで伏せる |
-| `/delete/data/custom_whisper_auth_key` | 削除 | 可 | useTranscription.deleteSuccessCustomWhisperAuthKey | ログで伏せる |
+| `/delete/data/custom_whisper_auth_key` | 削除 | 待つ | useTranscription.deleteSuccessCustomWhisperAuthKey | ログで伏せる |
 | `/get/data/deepgram_auth_key` | 取得 | 可 | useTranscription.updateFromBackendDeepgramAuthKey | ログで伏せる |
-| `/delete/data/deepgram_auth_key` | 削除 | 可 | useTranscription.deleteSuccessDeepgramAuthKey | ログで伏せる |
-| `/set/data/custom_whisper_url` | 設定 | 可 | useTranscription.setSuccessCustomWhisperURL |  |
+| `/delete/data/deepgram_auth_key` | 削除 | 待つ | useTranscription.deleteSuccessDeepgramAuthKey | ログで伏せる |
+| `/set/data/custom_whisper_url` | 設定 | 待つ | useTranscription.setSuccessCustomWhisperURL |  |
 | `/get/data/talk_ai_catalog` | 取得 | 可 | useTalkAiSession.updateCatalog |  |
 | `/get/data/talk_ai_provider` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiProvider |  |
 | `/get/data/talk_ai_local_url` | 取得 | 可 | useTalkAi.updateFromBackendTalkAiLocalUrl |  |
@@ -1313,6 +1314,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/open_filepath_config_file` | 実行 | 可 | useOpenFolder.openedFolder_ConfigFile |  |
 | `/run/open_filepath_logs` | 実行 | 可 | useOpenFolder.openedFolder_MessageLogs |  |
 | `/run/export_vocabulary` | 実行 | 可 | （受け取るだけ） | ログで伏せる |
+| `/run/fetch_vocabulary` | 実行 | 可 | （受け取るだけ） | ログで伏せる |
 | `/run/open_filepath_vocabulary_exports` | 実行 | 可 | useOpenFolder.openedFolder_VocabularyExports | ログで伏せる |
 | `/get/data/gpu_check_state` | 取得 | 可 | useGpuCheck.updateState |  |
 | `/run/start_gpu_check` | 実行 | 可 | useGpuCheck.updateAnswer |  |
@@ -1320,30 +1322,30 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/data/deepl_auth_key` | 設定 | 待つ | useTranslation.setSuccessDeepLAuthKey | ログで伏せる |
 | `/set/data/plamo_auth_key` | 設定 | 待つ | useTranslation.setSuccessPlamoAuthKey | ログで伏せる |
 | `/set/data/selected_plamo_model` | 設定 | 待つ | useTranslation.setSuccessSelectedPlamoModel |  |
-| `/set/data/gemini_auth_key` | 設定 | 可 | useTranslation.setSuccessGeminiAuthKey | ログで伏せる |
-| `/set/data/selected_gemini_model` | 設定 | 可 | useTranslation.setSuccessSelectedGeminiModel |  |
-| `/set/data/openai_auth_key` | 設定 | 可 | useTranslation.setSuccessOpenAIAuthKey | ログで伏せる |
-| `/set/data/selected_openai_model` | 設定 | 可 | useTranslation.setSuccessSelectedOpenAIModel |  |
-| `/set/data/groq_auth_key` | 設定 | 可 | useTranslation.setSuccessGroqAuthKey | ログで伏せる |
-| `/set/data/selected_groq_model` | 設定 | 可 | useTranslation.setSuccessSelectedGroqModel |  |
-| `/set/data/openrouter_auth_key` | 設定 | 可 | useTranslation.setSuccessOpenRouterAuthKey | ログで伏せる |
-| `/set/data/selected_openrouter_model` | 設定 | 可 | useTranslation.setSuccessSelectedOpenRouterModel |  |
-| `/set/data/google_cloud_auth_key` | 設定 | 可 | useTranslation.setSuccessGoogleCloudAuthKey | ログで伏せる |
-| `/set/data/papago_client_id` | 設定 | 可 | useTranslation.setSuccessPapagoClientID | ログで伏せる |
-| `/set/data/papago_auth_key` | 設定 | 可 | useTranslation.setSuccessPapagoAuthKey | ログで伏せる |
+| `/set/data/gemini_auth_key` | 設定 | 待つ | useTranslation.setSuccessGeminiAuthKey | ログで伏せる |
+| `/set/data/selected_gemini_model` | 設定 | 待つ | useTranslation.setSuccessSelectedGeminiModel |  |
+| `/set/data/openai_auth_key` | 設定 | 待つ | useTranslation.setSuccessOpenAIAuthKey | ログで伏せる |
+| `/set/data/selected_openai_model` | 設定 | 待つ | useTranslation.setSuccessSelectedOpenAIModel |  |
+| `/set/data/groq_auth_key` | 設定 | 待つ | useTranslation.setSuccessGroqAuthKey | ログで伏せる |
+| `/set/data/selected_groq_model` | 設定 | 待つ | useTranslation.setSuccessSelectedGroqModel |  |
+| `/set/data/openrouter_auth_key` | 設定 | 待つ | useTranslation.setSuccessOpenRouterAuthKey | ログで伏せる |
+| `/set/data/selected_openrouter_model` | 設定 | 待つ | useTranslation.setSuccessSelectedOpenRouterModel |  |
+| `/set/data/google_cloud_auth_key` | 設定 | 待つ | useTranslation.setSuccessGoogleCloudAuthKey | ログで伏せる |
+| `/set/data/papago_client_id` | 設定 | 待つ | useTranslation.setSuccessPapagoClientID | ログで伏せる |
+| `/set/data/papago_auth_key` | 設定 | 待つ | useTranslation.setSuccessPapagoAuthKey | ログで伏せる |
 | `/get/data/connected_lmstudio` | 取得 | 可 | useLLMConnection.setConnectionStatus_LMStudio |  |
-| `/run/lmstudio_connection` | 実行 | 可 | useLLMConnection.setConnectionStatus_LMStudio |  |
+| `/run/lmstudio_connection` | 実行 | 待つ | useLLMConnection.setConnectionStatus_LMStudio |  |
 | `/get/data/selectable_lmstudio_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableLMStudioModelList |  |
-| `/set/data/selected_lmstudio_model` | 設定 | 可 | useTranslation.setSuccessSelectedLMStudioModel |  |
-| `/set/data/lmstudio_url` | 設定 | 可 | useTranslation.setSuccessLMStudioURL |  |
-| `/set/data/openai_compatible_auth_key` | 設定 | 可 | useTranslation.setSuccessOpenAICompatibleAuthKey | ログで伏せる |
-| `/set/data/openai_compatible_auth_key_and_url` | 設定 | 可 | useTranslation.setSuccessOpenAICompatibleAuthKey | ログで伏せる |
-| `/set/data/selected_openai_compatible_model` | 設定 | 可 | useTranslation.setSuccessSelectedOpenAICompatibleModel |  |
+| `/set/data/selected_lmstudio_model` | 設定 | 待つ | useTranslation.setSuccessSelectedLMStudioModel |  |
+| `/set/data/lmstudio_url` | 設定 | 待つ | useTranslation.setSuccessLMStudioURL |  |
+| `/set/data/openai_compatible_auth_key` | 設定 | 待つ | useTranslation.setSuccessOpenAICompatibleAuthKey | ログで伏せる |
+| `/set/data/openai_compatible_auth_key_and_url` | 設定 | 待つ | useTranslation.setSuccessOpenAICompatibleAuthKey | ログで伏せる |
+| `/set/data/selected_openai_compatible_model` | 設定 | 待つ | useTranslation.setSuccessSelectedOpenAICompatibleModel |  |
 | `/get/data/connected_ollama` | 取得 | 可 | useLLMConnection.setConnectionStatus_Ollama |  |
-| `/run/ollama_connection` | 実行 | 可 | useLLMConnection.setConnectionStatus_Ollama |  |
+| `/run/ollama_connection` | 実行 | 待つ | useLLMConnection.setConnectionStatus_Ollama |  |
 | `/get/data/selectable_ollama_model_list` | 取得 | 可 | useTranslation.updateFromBackendSelectableOllamaModelList |  |
-| `/set/data/selected_ollama_model` | 設定 | 可 | useTranslation.setSuccessSelectedOllamaModel |  |
-| `/set/data/ollama_url` | 設定 | 可 | useTranslation.setSuccessOllamaURL |  |
+| `/set/data/selected_ollama_model` | 設定 | 待つ | useTranslation.setSuccessSelectedOllamaModel |  |
+| `/set/data/ollama_url` | 設定 | 待つ | useTranslation.setSuccessOllamaURL |  |
 | `/set/data/selected_ctranslate2_weight_type` | 設定 | 可 | useTranslation.setSuccessSelectedCTranslate2WeightType |  |
 | `/set/enable/translation` | 有効化 | 待つ | useMainFunction.updateTranslationStatus |  |
 | `/get/data/translation_catalog` | 取得 | 可 | useTranslationCatalog.updateCatalog | ログで伏せる |
@@ -1394,11 +1396,11 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/set/enable/check_speaker_threshold` | 有効化 | 可 | useVolume.updateSpeakerThresholdCheckStatus |  |
 | `/set/disable/check_speaker_threshold` | 無効化 | 可 | useVolume.updateSpeakerThresholdCheckStatus |  |
 | `/get/data/recorder_level` | 取得 | 可 | useRealtimeASR.updateRecorderLevel |  |
-| `/set/data/groq_whisper_auth_key` | 設定 | 可 | useTranscription.setSuccessGroqWhisperAuthKey | ログで伏せる |
-| `/set/data/openai_whisper_auth_key` | 設定 | 可 | useTranscription.setSuccessOpenAIWhisperAuthKey | ログで伏せる |
-| `/set/data/custom_whisper_auth_key` | 設定 | 可 | useTranscription.setSuccessCustomWhisperAuthKey | ログで伏せる |
-| `/set/data/custom_whisper_auth_key_and_url` | 設定 | 可 | useTranscription.setSuccessCustomWhisperAuthKey | ログで伏せる |
-| `/set/data/deepgram_auth_key` | 設定 | 可 | useTranscription.setSuccessDeepgramAuthKey | ログで伏せる |
+| `/set/data/groq_whisper_auth_key` | 設定 | 待つ | useTranscription.setSuccessGroqWhisperAuthKey | ログで伏せる |
+| `/set/data/openai_whisper_auth_key` | 設定 | 待つ | useTranscription.setSuccessOpenAIWhisperAuthKey | ログで伏せる |
+| `/set/data/custom_whisper_auth_key` | 設定 | 待つ | useTranscription.setSuccessCustomWhisperAuthKey | ログで伏せる |
+| `/set/data/custom_whisper_auth_key_and_url` | 設定 | 待つ | useTranscription.setSuccessCustomWhisperAuthKey | ログで伏せる |
+| `/set/data/deepgram_auth_key` | 設定 | 待つ | useTranscription.setSuccessDeepgramAuthKey | ログで伏せる |
 | `/get/data/realtime_asr_settings` | 取得 | 可 | useRealtimeASR.updateSettings |  |
 | `/set/data/realtime_asr_settings` | 設定 | 可 | useRealtimeASR.updateSettings |  |
 | `/get/data/realtime_asr_endpoints` | 取得 | 可 | useRealtimeASR.updateEndpoints |  |

@@ -9,7 +9,9 @@
 //!   groups (typing, one provider's credentials or LM Studio's or Ollama's connection, the OBS
 //!   and WebSocket servers).
 //! - A request whose lock is busy stays at the head of its lock's line without holding a worker.
-//!   If it waits about 20 s it is answered 423 without running.
+//!   If it waits about 20 s it is answered 423 without running. Each request counts its own 20 s
+//!   from when it is the next under its lock; the moments a request waiting for start-up holds
+//!   the lock, only to find that start-up has not ended, do not count.
 //! - Before start-up ends, endpoints marked "wait" answer 423 inside; the request is tried again
 //!   every 0.1 s, still at the head of its line, and after 300 tries (about 30 s) answered 423.
 //! - The stop requests of the voice features skip the queue, and `/run/feed_watchdog` has its own
@@ -105,19 +107,25 @@ pub fn canonical_lock_key(endpoint: &str) -> String {
         return "/lock/typing_message_box".into();
     }
     for provider in [
-        "deepl", "plamo", "gemini", "openai", "groq", "openrouter", "openai_compatible",
+        "deepl", "google_cloud", "papago", "plamo", "gemini", "openai", "groq", "openrouter", "openai_compatible",
         "groq_whisper", "openai_whisper", "custom_whisper", "deepgram", "lmstudio", "ollama",
     ] {
+        // Papago's secret is checked with its Client ID, as the compatible endpoint's key is with
+        // its URL: the ID changes in turn with the secret's save and delete.
         let credential = endpoint == format!("/set/data/{provider}_auth_key")
             || endpoint == format!("/delete/data/{provider}_auth_key")
-            || endpoint == format!("/set/data/selected_{provider}_model");
+            || endpoint == format!("/set/data/selected_{provider}_model")
+            || (provider == "papago" && endpoint == "/set/data/papago_client_id");
         let url = matches!(provider, "openai_compatible" | "custom_whisper")
             && (endpoint == format!("/set/data/{provider}_url") || endpoint == format!("/set/data/{provider}_auth_key_and_url"));
-        // LM Studio and Ollama have no key: saving the address, checking the saved one and
-        // choosing a model each replace or read the one connection, so they take turns too
-        // (#2020). A check of the old address no longer drops the connection a new one put in.
+        // LM Studio and Ollama have no key: saving the address, checking the saved one, reading
+        // the model list and choosing a model each replace or read the one connection, so they
+        // take turns too (#2020). A check of the old address no longer drops the connection a new
+        // one put in, and the list an old server gave no longer stands for a new one's.
         let server = matches!(provider, "lmstudio" | "ollama")
-            && (endpoint == format!("/set/data/{provider}_url") || endpoint == format!("/run/{provider}_connection"));
+            && (endpoint == format!("/set/data/{provider}_url")
+                || endpoint == format!("/run/{provider}_connection")
+                || endpoint == format!("/get/data/selectable_{provider}_model_list"));
         if credential || url || server {
             return format!("/lock/credential/{provider}");
         }
@@ -434,6 +442,17 @@ impl Dispatcher {
             request.ready_at = Instant::now() + ENDPOINT_LOCKED_RETRY_INTERVAL;
             request.busy_until = None;
             queue.pending.push_front(request);
+            // The lock was taken only to find that start-up has not ended. What waits behind it
+            // has not waited for a request that runs, so its 20 s start when the lock is next
+            // taken (#2056): otherwise a read behind a write that waits for start-up would give
+            // up while start-up runs.
+            if let Some(lock) = &lock {
+                for waiting in queue.pending.iter_mut().skip(1) {
+                    if self.lock_key(waiting.endpoint.as_deref()).as_ref() == Some(lock) {
+                        waiting.busy_until = None;
+                    }
+                }
+            }
         }
         if let Some(lock) = lock {
             queue.busy.remove(&lock);

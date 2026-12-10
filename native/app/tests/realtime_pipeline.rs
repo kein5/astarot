@@ -1178,7 +1178,7 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         assert!(ctx.frame(&mut target, &mut app).drawn);
         let _ = ctx.frame(&mut target, &mut app);
         let nodes = ctx.accessibility().nodes;
-        let texts: Vec<&str> = nodes.iter().flat_map(|(_, n)| [n.label(), n.value()]).flatten().collect();
+        let texts: Vec<&str> = nodes.iter().flat_map(|(_, n)| [n.label(), n.value(), n.description()]).flatten().collect();
         for words in expected {
             assert!(texts.iter().any(|text| text.starts_with(words)), "{language}: {words} in {texts:?}");
         }

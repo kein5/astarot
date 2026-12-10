@@ -19,7 +19,7 @@ use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Rect, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, ToastTone, focus_tooltip, group, progress, status_readout, toast};
+use segal_cpui::{ReadoutTone, SegalTheme, ToastTone, group, progress, status_readout, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
 use crate::language_settings::LanguageView;
@@ -74,6 +74,8 @@ pub enum PanelAction {
     SendMessage,
     /// The message box's text was edited.
     MessageEdited,
+    /// Send a saved phrase, by its slot.
+    SendPhrase(&'static str),
     /// The keyboard left the message box.
     MessageLeft,
     OpenSettings,
@@ -113,6 +115,18 @@ pub struct PanelContext<'a> {
     /// Where the voice and the chat go and how long the latest took; none where the host has
     /// no core to read them from.
     pub flow: Option<&'a FlowView>,
+    /// The saved phrases with words or audio, while their feature is on.
+    pub phrases: &'a [PhraseButton],
+}
+
+/// A saved phrase's button on the panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhraseButton {
+    pub slot: &'static str,
+    /// Its words, on one line and cut ([`crate::saved_phrases_page::label_of`]).
+    pub label: String,
+    /// Whether its audio plays in place of reading it aloud.
+    pub audio: bool,
 }
 
 /// What the message box is drawn from, beside its text.
@@ -159,6 +173,7 @@ impl ControlPanel {
     pub fn show(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, draft: &mut String) -> Vec<PanelAction> {
         let theme = cx.theme;
         let mut actions = Vec::new();
+        let box_had_keyboard = self.message_focused;
         self.stops.begin();
         // A panel high enough keeps the stop, the mute and the foot in place while the switches
         // scroll between them. A lower one scrolls as a whole, so that no part of it is left
@@ -171,10 +186,18 @@ impl ControlPanel {
             self.header(ui, cx);
             self.startup(ui, cx);
             self.voice_actions(ui, cx, &mut actions);
+            // The saved phrases scroll with the switches, so that the message box and the foot
+            // stay in reach however many there are.
             if whole {
                 self.switches(ui, cx, &mut actions);
+                self.phrases(ui, cx, &mut actions);
             } else {
-                ui.scroll().fill().children(|ui| self.switches(ui, cx, &mut actions));
+                ui.scroll().fill().children(|ui| {
+                    ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
+                        self.switches(ui, cx, &mut actions);
+                        self.phrases(ui, cx, &mut actions);
+                    });
+                });
             }
             self.message_box(ui, cx, draft, &mut actions);
             self.footer(ui, cx, &mut actions);
@@ -182,8 +205,9 @@ impl ControlPanel {
         // Tab goes through every control, also the ones scrolled out of view.
         self.stops.end(ui);
         // Escape closes the panel, as in the shipping app. In the message box it is the
-        // field's own key.
-        if ui.key_pressed(Key::Escape) && !self.message_focused {
+        // field's own key: CPUI takes the keyboard out of the field on it, and the box had it
+        // in the frame before.
+        if ui.key_pressed(Key::Escape) && !self.message_focused && !box_had_keyboard {
             actions.push(PanelAction::Close);
         }
         actions
@@ -253,7 +277,7 @@ impl ControlPanel {
         group(ui, style, &group_name, |ui| {
             // Stop speech keeps its place while there is nothing to stop: it stays in the Tab
             // order, a press then does nothing, and its tooltip says when it can be pressed.
-            // The tooltips open on the pointer and on the keyboard's focus alike.
+            // CPUI's tooltips open on the pointer and on the keyboard's focus alike.
             let can_stop = cx.ready && voice.can_stop();
             let stop_scope = voice.stop_scope().to_string();
             // With nothing to stop, assistive technology reads when it can be pressed after its
@@ -269,7 +293,6 @@ impl ControlPanel {
                 .when(idle, |button| button.aria_value(&stop_scope))
                 .tooltip(&stop_scope)
                 .response();
-            focus_tooltip(ui, &stop, &stop_scope, theme.spacing.medium);
             self.stops.add(&stop);
             if stop.clicked() && can_stop {
                 actions.push(PanelAction::StopSpeech);
@@ -289,7 +312,6 @@ impl ControlPanel {
                 .aria_label(&name)
                 .tooltip(&mute_scope)
                 .response();
-            focus_tooltip(ui, &mute, &mute_scope, theme.spacing.medium);
             if cx.ready && !voice.resume_blocked() {
                 self.stops.add(&mute);
             }
@@ -350,7 +372,6 @@ impl ControlPanel {
             .self_stretch()
             .tooltip(tr!(flow_text::OPEN_HINT))
             .response();
-        focus_tooltip(ui, &opener, &flow_text::OPEN_HINT.to_string(), theme.spacing.medium);
         self.stops.add(&opener);
         if !self.flow_open {
             return;
@@ -655,6 +676,50 @@ impl ControlPanel {
                     actions.push(PanelAction::SendMessage);
                 }
             });
+            });
+        });
+    }
+
+    /// The saved phrases, each a button that sends it: its slot's number and its words. Its name
+    /// says what a press does, with the whole label, and whether its audio plays.
+    fn phrases(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, actions: &mut Vec<PanelAction>) {
+        if cx.phrases.is_empty() {
+            return;
+        }
+        let theme = cx.theme;
+        ui.key("panel-phrases", |ui| {
+            let heading = companion::SAVED_PHRASES.to_string();
+            group(ui, Style::default().w_fill().gap(theme.spacing.xsmall), &heading, |ui| {
+                ui.text(&heading).text_size(theme.typography.body).font_weight(FontWeight::SEMIBOLD);
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    for phrase in cx.phrases {
+                        let number = crate::saved_phrases_page::slot_number(phrase.slot).unwrap_or(0);
+                        let name = if phrase.audio {
+                            tr!(companion::SAVED_PHRASE_SEND_AUDIO, number = number, text = phrase.label.as_str())
+                        } else {
+                            tr!(companion::SAVED_PHRASE_SEND, number = number, text = phrase.label.as_str())
+                        }
+                        .to_string();
+                        // Keyed by its slot: a slot that comes or goes before it does not move the
+                        // keyboard to another phrase.
+                        ui.key(phrase.slot, |ui| {
+                            let button = ui
+                                .button(format!("{number}  {}", phrase.label))
+                                .small()
+                                .outline()
+                                .w_fill()
+                                .disabled(!cx.ready)
+                                .aria_label(&name)
+                                .response();
+                            if cx.ready {
+                                self.stops.add(&button);
+                            }
+                            if button.clicked() && cx.ready {
+                                actions.push(PanelAction::SendPhrase(phrase.slot));
+                            }
+                        });
+                    }
+                });
             });
         });
     }

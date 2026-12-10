@@ -927,6 +927,189 @@ fn a_controller_whose_core_holds_other_settings_than_the_screen_is_not_attached(
     realtime.shutdown();
 }
 
+/// A tray that keeps what it was last told of the voice and Mic input.
+#[derive(Default)]
+struct TellingTray(Mutex<Option<astarot_platform::TrayVoice>>);
+
+impl astarot_platform::TrayService for TellingTray {
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn set_state(&self, _: astarot_platform::TrayState) {}
+    fn set_tooltip(&self, _: &str) {}
+    fn set_visible(&self, _: bool) {}
+    fn set_voice(&self, voice: Option<astarot_platform::TrayVoice>) {
+        *self.0.lock().unwrap() = voice;
+    }
+}
+
+#[test]
+fn the_tray_menu_is_told_whether_mic_input_is_on_once_the_core_is_ready() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    save(dir.path(), json!({}));
+    let mut options = Options::new(environment(dir.path()));
+    options.watchdog = None;
+    options.services = services();
+    let realtime = RealtimeController::start(options, Err(OverlayError::Unsupported("headless test")));
+    assert!(realtime.wait_ready(Duration::from_secs(60)));
+    let link = Arc::clone(realtime.link());
+    eventually("the link hears that the core is ready", || link.is_ready(), String::new);
+    let tray = Arc::new(TellingTray::default());
+    let mut platform = Platform::noop("0.8.0-cpui-test", true);
+    platform.tray = tray.clone();
+    let commands = Arc::clone(&platform.commands);
+    let mut app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_bench_disabled();
+    app.sync_voice();
+    let told = tray.0.lock().unwrap().expect("the tray was told");
+    assert_eq!(told.mic_input, Some(false), "off, and pressable");
+    // What the core says Mic input misses on this PC, read as the panel reads it.
+    let mut switches = astarot_ui::FeatureSwitches::new();
+    let none = astarot_ui::SwitchInputs { realtime: None, muted: false };
+    eventually("the core's answers are read", || {
+        switches.poll(&link, Instant::now(), &none);
+        switches.is_known()
+    }, String::new);
+    let blocked = switches.view(astarot_ui::Feature::MicInput, &none, Instant::now()).block.is_some();
+    // Nothing has asked the microphone to start yet.
+    let before = realtime.snapshot();
+    assert!(!before.mic_active && !before.mic_request_pending && before.phase != astarot_ui::RealtimePhase::Starting);
+    assert_eq!(before.last_error, None, "no start has failed yet");
+    // Pressed once from the tray, before the screen has read the switches: the press waits for
+    // the core's answers, and is carried out once they are in, with no other press.
+    let first = app.apply_command(astarot_platform::AppCommand::ToggleMicInput);
+    let mut opened = first == astarot_ui::settings::CommandEffect::OpenControlPanel;
+    // A start that was sent shows as asked, starting or on; one the core refused (no audio device
+    // on a test machine) shows as an error. A press that was lost shows as none of these.
+    let start_asked = |snap: &astarot_ui::RealtimeSnapshot| {
+        snap.mic_request_pending || snap.mic_active || snap.phase == astarot_ui::RealtimePhase::Starting || snap.last_error.is_some()
+    };
+    eventually("the press is carried out", || {
+        app.sync_voice();
+        opened |= commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel);
+        opened || start_asked(&realtime.snapshot())
+    }, || format!("{:?}", realtime.snapshot().phase));
+    if blocked {
+        // Nothing starts, and the control panel opens with why, as nothing else would show it.
+        assert!(opened, "the panel opens for the one press");
+        // Pressed again, the reason stays shown: the panel is opened again, not closed.
+        assert_eq!(app.apply_command(astarot_platform::AppCommand::ToggleMicInput), astarot_ui::settings::CommandEffect::OpenControlPanel);
+        assert!(!realtime.snapshot().mic_active);
+    } else {
+        // The switch's own press, which asks for no window, and the start was asked of the core.
+        assert!(!opened);
+        assert!(start_asked(&realtime.snapshot()), "the start was sent");
+    }
+    realtime.shutdown();
+}
+
+#[test]
+fn a_second_tray_press_while_the_core_answers_takes_the_first_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    save(dir.path(), json!({}));
+    let mut options = Options::new(environment(dir.path()));
+    options.watchdog = None;
+    options.services = services();
+    let realtime = RealtimeController::start(options, Err(OverlayError::Unsupported("headless test")));
+    assert!(realtime.wait_ready(Duration::from_secs(60)));
+    let link = Arc::clone(realtime.link());
+    eventually("the link hears that the core is ready", || link.is_ready(), String::new);
+    let platform = Platform::noop("0.8.0-cpui-test", true);
+    let commands = Arc::clone(&platform.commands);
+    let mut app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_bench_disabled();
+    // Pressed twice from the tray before the switches are read: the second press takes the
+    // first back, so nothing is asked of the core and no window opens once the answers are in.
+    let first = app.apply_command(astarot_platform::AppCommand::ToggleMicInput);
+    let second = app.apply_command(astarot_platform::AppCommand::ToggleMicInput);
+    assert_eq!(first, astarot_ui::settings::CommandEffect::None);
+    assert_eq!(second, astarot_ui::settings::CommandEffect::None);
+    let mut switches = astarot_ui::FeatureSwitches::new();
+    let none = astarot_ui::SwitchInputs { realtime: None, muted: false };
+    eventually("the core's answers are read", || {
+        switches.poll(&link, Instant::now(), &none);
+        app.sync_voice();
+        switches.is_known()
+    }, String::new);
+    for _ in 0..20 {
+        app.sync_voice();
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let snap = realtime.snapshot();
+    assert!(!snap.mic_active && !snap.mic_request_pending && snap.phase != astarot_ui::RealtimePhase::Starting);
+    assert_eq!(snap.last_error, None, "no start was asked");
+    assert!(!commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel));
+
+    // The same with the core's answers in between the two presses: a screen that has not read
+    // the switches yet waits on the first press, and the second, which reads the answers, still
+    // takes it back.
+    let platform = Platform::noop("0.8.0-cpui-test", true);
+    let commands = Arc::clone(&platform.commands);
+    let mut app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_bench_disabled();
+    assert_eq!(app.apply_command(astarot_platform::AppCommand::ToggleMicInput), astarot_ui::settings::CommandEffect::None);
+    // The core answers the first press's read; another reader's answers say when it has.
+    let mut switches = astarot_ui::FeatureSwitches::new();
+    eventually("the core's answers are read", || {
+        switches.poll(&link, Instant::now(), &none);
+        switches.is_known()
+    }, String::new);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(app.apply_command(astarot_platform::AppCommand::ToggleMicInput), astarot_ui::settings::CommandEffect::None);
+    for _ in 0..20 {
+        app.sync_voice();
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let snap = realtime.snapshot();
+    assert!(!snap.mic_active && !snap.mic_request_pending && snap.phase != astarot_ui::RealtimePhase::Starting);
+    assert_eq!(snap.last_error, None, "no start was asked");
+    assert!(!commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel));
+
+    // The tray, then the switch's hotkey: the same switch, so the second press takes the first
+    // back, whichever way each came.
+    let platform = Platform::noop("0.8.0-cpui-test", true);
+    let commands = Arc::clone(&platform.commands);
+    let mut app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_bench_disabled();
+    assert_eq!(app.apply_command(astarot_platform::AppCommand::ToggleMicInput), astarot_ui::settings::CommandEffect::None);
+    let hotkey = astarot_platform::AppCommand::Hotkey(astarot_platform::HotkeyId("toggle_transcription_send".to_owned()));
+    assert_eq!(app.apply_command(hotkey), astarot_ui::settings::CommandEffect::None);
+    for _ in 0..20 {
+        app.sync_voice();
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let snap = realtime.snapshot();
+    assert!(!snap.mic_active && !snap.mic_request_pending && snap.phase != astarot_ui::RealtimePhase::Starting);
+    assert_eq!(snap.last_error, None, "no start was asked");
+    assert!(!commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel));
+
+    // The answers came while the tray's start waited, and the inbox holds Mute, then the tray
+    // again: Mute reads the voice and makes no press, and the tray's second press takes the
+    // start back before anything is sent.
+    let platform = Platform::noop("0.8.0-cpui-test", true);
+    let mut app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_bench_disabled();
+    assert_eq!(app.apply_command(astarot_platform::AppCommand::ToggleMicInput), astarot_ui::settings::CommandEffect::None);
+    std::thread::sleep(Duration::from_millis(200));
+    app.apply_command(astarot_platform::AppCommand::ToggleMute);
+    let snap = realtime.snapshot();
+    assert!(!snap.mic_active && !snap.mic_request_pending && snap.phase != astarot_ui::RealtimePhase::Starting, "Mute made no press");
+    assert_eq!(app.apply_command(astarot_platform::AppCommand::ToggleMicInput), astarot_ui::settings::CommandEffect::None);
+    for _ in 0..20 {
+        app.sync_voice();
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let snap = realtime.snapshot();
+    assert!(!snap.mic_active && !snap.mic_request_pending && snap.phase != astarot_ui::RealtimePhase::Starting);
+    assert_eq!(snap.last_error, None, "no start was asked");
+    realtime.shutdown();
+}
+
 #[test]
 fn a_setting_changed_while_the_core_ends_is_saved_when_the_screen_closes() {
     let dir = tempfile::tempdir().expect("tempdir");

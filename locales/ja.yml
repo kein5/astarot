@@ -2007,7 +2007,7 @@ realtime:
   vocabulary_export_open: "書き出したフォルダーを開く"
   vocabulary_export_done: "「{{file}}」に書き出しました。"
   vocabulary_export_failed: "書き出せませんでした。もう一度試してください。"
-  vocabulary_import_done: "辞書をファイルの内容に置き換えました。保存すると使われます。"
+  vocabulary_import_done: "辞書をファイルの内容に置き換えました。"
   vocabulary_import_counts: "自分で追加した用語 {{own}}、読みを変えた内蔵の用語 {{changed}}、外した内蔵の用語 {{removed}}"
   vocabulary_import_nothing: "読み込みました。辞書はファイルの内容と同じでした。"
   vocabulary_import_empty: "ファイルに用語がありませんでした。辞書は変えていません。"
@@ -2021,6 +2021,16 @@ realtime:
   vocabulary_import_over_other: "上限の100語を超えた{{count}}行"
   vocabulary_import_unreadable: "ファイルを読めませんでした。文字のファイル（.txt）を選んでください。"
   vocabulary_import_too_large: "ファイルが大きすぎます。256 KBまでのファイルを選んでください。"
+  vocabulary_url: "辞書ファイルのURL"
+  vocabulary_url_import: "URLから読み込む"
+  vocabulary_url_fetching: "URLのファイルを取得しています…"
+  vocabulary_url_done: "辞書をURLのファイルの内容に置き換えました。"
+  vocabulary_url_nothing: "読み込みました。辞書はURLのファイルの内容と同じでした。"
+  vocabulary_url_empty: "URLのファイルに用語がありませんでした。辞書は変えていません。"
+  vocabulary_url_invalid: "このURLからは読み込めません。「https://」で始まり、ユーザー名やパスワード、トークンなどの秘密の情報を含まないURLを入れてください。"
+  vocabulary_url_failed: "URLのファイルを取得できませんでした。URLが合っているか、ネットにつながっているかを確かめてください。"
+  vocabulary_url_too_large: "URLのファイルが大きすぎます。256 KBまでのファイルにしてください。"
+  vocabulary_url_unreadable: "URLの中身を辞書として読めませんでした。Webページではなく、文字のファイル（.txt）そのもののURLを入れてください。"
   vocabulary_no_reading: "読みなし"
   vocabulary_change_readings: "読みを変える"
   vocabulary_change_readings_of: "{{term}}の読みを変える"
@@ -2064,6 +2074,9 @@ realtime_toggle:
   speech_server_model_invalid: "同梱ASRサーバーのモデルファイルが見つからないか、GGUFではありません。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADでモデルとVADのパスを確認してください。"
   # #517: speech.cpp could not read a model file (not GGUF, or cut short).
   speech_server_model_unreadable: "同梱ASRサーバーがモデルファイルを読めませんでした。ファイルが壊れているか、途中までしかない可能性があります。モデルをもう一度取得するか、設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADで別のファイルを選んでください。"
+  # #2006: a model file a later speech.cpp reads, or of a kind this one does not run. Not damaged, so no download again.
+  speech_server_model_too_new: "同梱ASRサーバーのモデルファイルには、新しい版のASTAROTが必要です。設定 → アップデートでASTAROTを更新するか、設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADで別のファイルを選んでください。"
+  speech_server_model_unsupported: "同梱ASRサーバーのモデルファイルは、この版のASTAROTでは使えない種類のモデルです。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADで別のファイルを選んでください。"
   speech_server_busy: "ASRサーバーが停止処理中です。少し待ってからもう一度オンにしてください。"
   speech_server_start_failed: "同梱ASRサーバーを起動できませんでした。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADでモデルファイルと推論デバイスを確認し、もう一度オンにしてください。"
   speech_server_exited: "同梱ASRサーバーが予期せず停止しました。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADでモデルファイルと推論デバイスを確認し、もう一度オンにしてください。"
@@ -2187,6 +2200,8 @@ speech_servers:
         speech_server_readiness: "サーバーが起動しましたが、応答を確認できませんでした。もう一度試してください。"
         speech_server_model_tasks: "このモデルはこのサーバーの用途（読み上げ・認識）に合いません。モデルファイルを確認してください。"
         speech_server_model_unreadable: "サーバーがモデルファイルを読めませんでした。ファイルが壊れているか、途中までしかない可能性があります。モデルのカードからもう一度取得するか、別のファイルを選んでください。"
+        speech_server_model_too_new: "このサーバーのモデルファイルには、新しい版のASTAROTが必要です。設定 → アップデートでASTAROTを更新するか、別のファイルを選んでください。"
+        speech_server_model_unsupported: "このサーバーのモデルファイルは、この版のASTAROTでは使えない種類のモデルです。別のファイルを選んでください。"
         speech_server_protocol: "サーバーから想定外の応答がありました。もう一度試してください。"
         speech_server_low_latency_requires_gpu_irodori: "「低遅延待機」にはGPUで動くIrodori-TTSのモデルが必要です。低遅延待機を外すか、推論デバイスをGPUにしてください。"
         speech_server_cleanup_unconfirmed: "前回のサーバーの停止を確認できません。ASTAROTを再起動してください。"
@@ -2403,6 +2418,9 @@ voice_ui:
         speech_server_model_invalid: "この言語の同梱TTSサーバーに使えるモデルがありません。設定の「テキスト読み上げ（TTS）」で「日本語TTS」または「多言語TTS」に既存のGGUFモデルファイルを指定し、「テキスト読み上げ（TTS）」をオンにしてください。"
         # #517: speech.cpp could not read a model file (not GGUF, or cut short).
         speech_server_model_unreadable: "同梱TTSサーバーがモデルファイルを読めませんでした。ファイルが壊れているか、途中までしかない可能性があります。設定の「テキスト読み上げ（TTS）」のモデルのカードからもう一度取得するか、別のファイルを選んでから、「テキスト読み上げ（TTS）」をオンにしてください。"
+      # #2006: a model file a later speech.cpp reads, or of a kind this one does not run. Not damaged, so no download again.
+        speech_server_model_too_new: "同梱TTSサーバーのモデルファイルには、新しい版のASTAROTが必要です。設定の「アップデート」でASTAROTを更新するか、設定の「テキスト読み上げ（TTS）」で別のファイルを選んでから、「テキスト読み上げ（TTS）」をオンにしてください。"
+        speech_server_model_unsupported: "同梱TTSサーバーのモデルファイルは、この版のASTAROTでは使えない種類のモデルです。設定の「テキスト読み上げ（TTS）」で別のファイルを選んでから、「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_start_failed: "同梱TTSサーバーを起動できませんでした。設定の「テキスト読み上げ（TTS）」でモデルファイルと「推論デバイス」を確認してから、「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_out_of_memory: "TTSモデルを読み込むメモリが不足しています。他のGPUアプリを停止するか、設定の「テキスト読み上げ（TTS）」でCPUを選び、「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_vulkan_missing: "GPUドライバーのVulkanライブラリ（vulkan-1.dll）が見つかりません。GPUドライバーを入れるか更新してから「テキスト読み上げ（TTS）」をオンにしてください。"
@@ -2418,6 +2436,9 @@ voice_ui:
         tts_engine_query_failed: "エンジンが文を受け付けませんでした。エンジンを起動し直してから、もう一度送ってください。"
         tts_engine_synthesis_failed: "エンジンが声を作れませんでした。エンジンを起動し直してから、もう一度送ってください。"
         tts_engine_url_invalid: "エンジンのURLは http://127.0.0.1:ポート番号 の形で入れてください。"
+        # #1998: Irodori-TTS v5 のために入れた声の説明かタグを、受け付けないモデルで使ったとき。
+        tts_voice_caption_unsupported: "この読み上げのモデルは声の説明を受け付けません。設定の「テキスト読み上げ（TTS）」の「詳細設定」で「声の説明」を空にするか、Irodori-TTS v5を使ってください。"
+        tts_tags_unsupported: "この読み上げのモデルはタグを読めず、タグをそのまま読み上げてしまいます。設定の「テキスト読み上げ（TTS）」の「詳細設定」で「文の前に付けるタグ」を空にするか、Irodori-TTS v5を使ってください。"
         VOICE_SETTINGS_INVALID: "読み上げの設定を保存できませんでした。出力先と使うサーバーを選んでください。"
         voice_request_failed: "読み上げの操作を完了できませんでした。もう一度操作してください。"
         audio_devices_unavailable: "音声デバイスの一覧を読めませんでした。少し待ってからもう一度試してください。"
@@ -2449,14 +2470,25 @@ voice_ui:
     # What the field is for (the label's hint), and how many characters it holds (in view while typing).
     instruction_desc: "声の出し方の指示です。本文として読み上げません。"
     instruction_count: "{{count}} / 4000文字"
+    # Irodori-TTS v5（#1998）。「参照の録音なし」の声を言葉で指定する説明と、読み上げる文の前に「[ ]」で付けるタグ。モデルが受け付けるとき、または保存した値があるときに出す。
+    voice_caption: "声の説明"
+    voice_caption_desc: "読み上げる声を言葉で指定します。声が「参照の録音なし」のときに使います。本文として読み上げません。"
+    voice_caption_count: "{{count}} / 500文字"
+    voice_caption_example: "落ち着いた低い声の中年男性"
+    voice_caption_unused: "声を選んでいるので、いまは使いません。使うには、声を「参照の録音なし」にしてください。"
+    style_tag: "文の前に付けるタグ"
+    style_tag_desc: "読み上げる文の前に「[ ]」で付けるタグです。「[calm, measured narration]」のように、話し方を英語の短い言葉で書きます。本文として読み上げません。"
+    # モデルのタグは英語の言葉なので、例はどの言語でも英語のまま。
+    style_tag_example: "calm, measured narration"
     not_confirmed: "未確認"
     option_support: "シード: {{seed}} · 話し方の指示: {{instruction}}"
+    option_support_v5: "声の説明: {{caption}} · タグ: {{tags}}"
     supported: "対応"
     not_supported: "非対応"
     options_warning: "入力値は保持します。指定したモデルの対応を確認してから適用します。通常のTTSを使う場合は空欄にしてください。"
     seed_range: "このモデルのシード範囲は{{minimum}}〜{{maximum}}です。"
     check_options: "モデルの対応を確認"
-    invalid_options: "シードは0〜9007199254740991の整数で指定してください。話し方の指示は4000文字までで、改行・タブ以外の制御文字は使えません。"
+    invalid_options: "シードは0〜9007199254740991の整数で指定してください。話し方の指示は4000文字まで、声の説明は500文字までで、どちらも改行・タブ以外の制御文字は使えません。タグは1行100文字までで、「[ ]」と「< >」は使えません。"
     # 直接入力の欄を編集中か保存中に開始を押したときの文。フォームは自分で保存する（#1111）ので、保存か破棄を求めず、値の確定のしかたを言う。
     save_direct_first: "直接入力の設定に編集中の値があります。Enterを押すか欄を離れて値を確定し、保存が終わってから開始してください。"
     invalid_rvc_numbers: "ピッチは−24〜24の整数、検索結果の混合率は0〜1の数値、CPUのスレッド数は0〜64の整数で指定してください。"
@@ -4264,6 +4296,10 @@ cpui:
             changed: "いま公開されているのは、ボタンの版ではなくバージョン{{version}}です。何もダウンロードしていません。{{version}}を入手するには、もう一度ダウンロードしてください。"
             # A notice, when the check at start finds a newer version.
             update_ready: "バージョン{{version}}が公開されています。設定の「アップデート」で確認できます。"
+        # The Voice changer (RVC) page (native/ui/src/rvc_page.rs): where its runtime and models
+        # are fetched.
+        rvc:
+            setup_pointer: "ランタイムと声のモデルは「高度な設定」のページで、ライセンスとサイズを確かめてから取得します。"
         # The About page (native/ui/src/about_page.rs).
         about:
             copy_link: "アドレスをコピー"
@@ -4467,6 +4503,9 @@ cpui:
         prepare_lead: "モデルは、各機能のページでライセンスとサイズを確かめてから取得します。そのページでボタンを押すまで、何も始まりません。"
         language_later: "画面は、ASTAROT を再起動すると、この言語に変わります。"
         done_hint: "音声認識の準備ができていない間は、音声認識のページから初回の準備をもう一度開けます。"
+    # 入力の小窓（native/ui/src/quick_chat.rs）。
+    quick_chat:
+        not_ready: "ASTAROT の起動が終わると送信できます。入力した文は残ります。"
     # リアルタイム音声経路の状態と失敗（native/ui/src/realtime.rs）。
     realtime:
         phase_initializing: "初期化中"

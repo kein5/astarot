@@ -131,7 +131,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         b.get(&format!("/get/data/selectable_{provider}_model_list"), OPEN, list);
         b.get(&format!("/get/data/selected_{provider}_model"), OPEN, key);
         let set = transcription_model(core, list, key);
-        b.add(&format!("/set/data/selected_{provider}_model"), OPEN, set);
+        // Start-up keeps the models it found without the credential lock, so a choice waits for
+        // it to end (RV-14 in `docs/spec/atomicity.md`, #2056).
+        b.add(&format!("/set/data/selected_{provider}_model"), WAIT, set);
     }
 
     b.get("/get/data/selectable_release_channels", OPEN, keys::SELECTABLE_RELEASE_CHANNEL_LIST);
@@ -470,7 +472,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
     // Captions over the desktop (drawn by the UI in its own window)
     b.switch("overlay_desktop", keys::OVERLAY_DESKTOP, true);
     b.get("/get/data/overlay_desktop_settings", OPEN, keys::OVERLAY_DESKTOP_SETTINGS);
-    // Each of these objects has one writer, its endpoint, whose requests run one at a time.
+    // Each of these objects has one writer in the core, its endpoint, whose requests run one at a
+    // time. The UI sends the desktop captions' settings from two windows; each request gives the
+    // fields it changes and null for the others, which keep their saved values (AR-07, RX-01).
     b.command("/set/data/overlay_desktop_settings", OPEN, |core, settings: Option<DesktopCaptions>| {
         store_object(core, keys::OVERLAY_DESKTOP_SETTINGS, settings)
     });

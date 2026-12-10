@@ -260,7 +260,6 @@ pub fn refused_models(env: &crate::config::Environment) -> Vec<(String, &'static
 struct KeySpec {
     provider: Provider,
     name: &'static str,
-    wait: bool,
     /// `auth_validate`: a prefix and a minimum length in characters.
     prefix: &'static str,
     min_length: usize,
@@ -275,7 +274,6 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
     KeySpec {
         provider: Provider::Plamo,
         name: "plamo",
-        wait: WAIT,
         prefix: "",
         min_length: 72,
         invalid: UiErrorCode::AuthPlamoLength,
@@ -287,7 +285,6 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
     KeySpec {
         provider: Provider::Gemini,
         name: "gemini",
-        wait: OPEN,
         prefix: "",
         min_length: 39,
         invalid: UiErrorCode::AuthGeminiLength,
@@ -299,7 +296,6 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
     KeySpec {
         provider: Provider::OpenAi,
         name: "openai",
-        wait: OPEN,
         prefix: "sk-",
         min_length: 164,
         invalid: UiErrorCode::AuthOpenaiInvalid,
@@ -311,7 +307,6 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
     KeySpec {
         provider: Provider::Groq,
         name: "groq",
-        wait: OPEN,
         prefix: "gsk",
         min_length: 40,
         invalid: UiErrorCode::AuthGroqInvalid,
@@ -323,7 +318,6 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
     KeySpec {
         provider: Provider::OpenRouter,
         name: "openrouter",
-        wait: OPEN,
         prefix: "",
         min_length: 20,
         invalid: UiErrorCode::AuthOpenrouterInvalid,
@@ -381,8 +375,9 @@ fn fixed_url(endpoints: &Endpoints, provider: Provider, key: &str) -> String {
 /// How long a listed model list is used again instead of asking (`_RECENT_SEC`).
 const RECENT: Duration = Duration::from_secs(30);
 /// How long the end of the run waits for the local model to stop ([`Core::close_local_translation`]):
-/// llama.cpp's server is given 3 s to end.
-const LOCAL_STOP_WAIT: Duration = Duration::from_secs(5);
+/// llama.cpp's server is given 3 s to end. The app keeps it; tests shorten
+/// [`super::TranslationPorts::local_stop_wait`].
+pub(crate) const LOCAL_STOP_WAIT: Duration = Duration::from_secs(5);
 /// The history kept for the chat providers (`translation_history_max_items`).
 const HISTORY_ITEMS: usize = 20;
 
@@ -468,6 +463,10 @@ pub(crate) struct Translators {
     transport: Transport,
     endpoints: Endpoints,
     clients: Mutex<HashMap<Provider, Session>>,
+    /// How many times each provider's session was put in or dropped ([`Translators::commit`],
+    /// [`Translators::forget`]). A check that read the saved address before it asked keeps what
+    /// it found only when this has not moved meanwhile ([`Core::ensure_local_server`]).
+    changes: Mutex<HashMap<Provider, u64>>,
     recent: Mutex<HashMap<Provider, (Instant, Vec<String>)>>,
     lmstudio_connected: AtomicBool,
     ollama_connected: AtomicBool,
@@ -487,6 +486,7 @@ impl Translators {
             transport: ports.transport.clone(),
             endpoints: ports.endpoints.clone(),
             clients: Mutex::new(HashMap::new()),
+            changes: Mutex::new(HashMap::new()),
             recent: Mutex::new(HashMap::new()),
             lmstudio_connected: AtomicBool::new(false),
             ollama_connected: AtomicBool::new(false),
@@ -583,11 +583,21 @@ impl Translators {
         if !connected.models.is_empty() {
             self.recent.lock().unwrap().insert(provider, (Instant::now(), connected.models.clone()));
         }
+        self.changed(provider);
     }
 
     fn forget(&self, provider: Provider) {
         self.clients.lock().unwrap().remove(&provider);
         self.recent.lock().unwrap().remove(&provider);
+        self.changed(provider);
+    }
+
+    fn changed(&self, provider: Provider) {
+        *self.changes.lock().unwrap().entry(provider).or_default() += 1;
+    }
+
+    fn changes(&self, provider: Provider) -> u64 {
+        self.changes.lock().unwrap().get(&provider).copied().unwrap_or_default()
     }
 
     fn connected(&self, provider: Provider) -> &AtomicBool {
@@ -608,13 +618,10 @@ impl Translators {
 }
 
 impl Core {
-    /// Sets an engine's entry of `SELECTABLE_TRANSLATION_ENGINE_STATUS`.
+    /// Sets an engine's entry of `SELECTABLE_TRANSLATION_ENGINE_STATUS`, leaving the others as
+    /// they are now ([`Core::set_status_entry`]).
     pub(crate) fn set_engine_status(&self, engine: &str, available: bool) {
-        let mut status = self.config().read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS);
-        if let Some(map) = status.as_object_mut() {
-            map.insert(engine.to_string(), json!(available));
-        }
-        self.config().store_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS, status);
+        self.set_status_entry(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS, engine, available);
     }
 
     fn engine_status(&self, engine: &str) -> bool {
@@ -767,14 +774,25 @@ impl Core {
         ok(json!(key))
     }
 
-    /// `_setTranslationEngineModel` (and `setOpenAICompatibleModel`).
+    /// `_setTranslationEngineModel` (and `setOpenAICompatibleModel`). The model must be one the
+    /// live session lists, which may be asked again, so the session is read under the credential
+    /// lock and put back under it only while no save or delete has put in or dropped a session
+    /// since. Otherwise theirs stands: a deleted key's session does not come back (#2054). The
+    /// catalog's use of an entry chooses the model outside the key's lock key.
     pub(super) fn set_model(&self, provider: Provider, Text(model): Text) -> Reply {
         let (_, selected, invalid) = model_keys(provider).expect("a provider with models");
-        let Some(mut session) = self.translation.session(provider) else {
-            return error(invalid, self.config().read_json(selected));
+        let refused = || error(invalid, self.config().read_json(selected));
+        let (session, before) = {
+            let _guard = self.credential_lock.lock().unwrap();
+            (self.translation.session(provider), self.translation.changes(provider))
         };
+        let Some(mut session) = session else { return refused() };
         if !self.translation.models_of(provider, &session).contains(&model) {
-            return error(invalid, self.config().read_json(selected));
+            return refused();
+        }
+        let _guard = self.credential_lock.lock().unwrap();
+        if self.translation.changes(provider) != before {
+            return refused();
         }
         session.model = Some(model.clone());
         self.config().store_json(selected, json!(model));
@@ -882,8 +900,8 @@ impl Core {
             }
         }
         if key.is_none() {
-            // `delOpenAICompatibleAuthKey`, which takes the credential lock itself.
-            self.translation.forget(Provider::OpenAiCompatible);
+            // `delOpenAICompatibleAuthKey`, which takes the credential lock itself and drops the
+            // session.
             self.delete_translation_key(
                 engine,
                 Some((keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, keys::SELECTED_OPENAI_COMPATIBLE_MODEL)),
@@ -894,20 +912,33 @@ impl Core {
 
     // ------------------------------------------------------------ LM Studio and Ollama
 
-    /// `setLMStudioClientURL` / `checkOllamaClient`: a session for the server, kept only when it
-    /// answers.
-    fn connect_local_server(&self, provider: Provider, base: &str) -> bool {
-        let answered = self.translation.server_answers(provider, base);
-        if answered {
-            let session = Session { base: base.to_string(), key: None, client_id: None, model: None };
-            self.translation.clients.lock().unwrap().insert(provider, session);
-        } else {
-            self.translation.forget(provider);
+    /// What LM Studio or Ollama answers at an address, asked apart from the live session: `None`
+    /// when no server answers there, else the models it lists (perhaps none).
+    fn ask_local_server(&self, provider: Provider, base: &str) -> Option<Vec<String>> {
+        if !self.translation.server_answers(provider, base) {
+            return None;
         }
-        self.translation.connected(provider).store(answered, Ordering::SeqCst);
-        answered
+        Some(self.translation.models(provider, &Session { base: base.to_string(), key: None, client_id: None, model: None }))
     }
 
+    /// `setLMStudioClientURL` / `checkOllamaClient`: keeps what [`Core::ask_local_server`] found
+    /// at `base`, a session there when a server answered, else none. It runs under the credential
+    /// lock, except at start-up, before the requests that save or check the address run (they
+    /// wait for start-up to end).
+    fn keep_local_server(&self, provider: Provider, base: &str, answer: Option<&[String]>) {
+        match answer {
+            Some(models) => {
+                let session = Session { base: base.to_string(), key: None, client_id: None, model: None };
+                self.translation.commit(provider, &Connected { session, models: models.to_vec() });
+            }
+            None => self.translation.forget(provider),
+        }
+        self.translation.connected(provider).store(answer.is_some(), Ordering::SeqCst);
+    }
+
+    /// The models of the live session, asked again (the model list's read), which the model
+    /// choice then takes as recent. The read takes turns with a save and a check of the address
+    /// under the server's lock key, so the list an old server gave never stands for a new one's.
     fn local_server_models(&self, provider: Provider) -> Vec<String> {
         match self.translation.session(provider) {
             Some(session) => {
@@ -941,13 +972,6 @@ impl Core {
         choice
     }
 
-    /// After a server answered: its models, a selection, the engine list. `false` when it has
-    /// no model.
-    fn local_server_connected(&self, provider: Provider) -> bool {
-        let models = self.local_server_models(provider);
-        self.local_server_ready(provider, &models)
-    }
-
     /// The models a server listed, a selection and the engine list, for the live session.
     /// `false` when it listed no model.
     fn local_server_ready(&self, provider: Provider, models: &[String]) -> bool {
@@ -970,7 +994,13 @@ impl Core {
         let code =
             if provider == Provider::LmStudio { UiErrorCode::ConnectionLmstudioFailed } else { UiErrorCode::ConnectionOllamaFailed };
         let base = self.config().read(url_key(provider).expect("a server the user runs"));
-        if self.connect_local_server(provider, &base) && self.local_server_connected(provider) {
+        let answer = self.ask_local_server(provider, &base);
+        // Kept under the credential lock, as a check at first use keeps its own
+        // ([`Core::ensure_local_server`]). The saved address is still `base`: saving another
+        // takes turns with this check (#2020).
+        let _guard = self.credential_lock.lock().unwrap();
+        self.keep_local_server(provider, &base, answer.as_deref());
+        if answer.is_some_and(|models| self.local_server_ready(provider, &models)) {
             return ok(json!(true));
         }
         self.local_server_failed(provider);
@@ -1049,8 +1079,9 @@ impl Core {
     /// Stops the local model at the end of the run (#1341), on every registered runtime: the
     /// llama.cpp server of a translation LLM ([`super::translation_llama::LlamaTranslation`]),
     /// which otherwise runs until the last `Arc<Core>` is dropped, and the ONNX model. A translation that runs keeps the model until it ends (one
-    /// request may take two minutes), so the end of the run waits [`LOCAL_STOP_WAIT`] at most and
-    /// the stop finishes on its own thread after that.
+    /// request may take two minutes), so the end of the run waits
+    /// [`super::TranslationPorts::local_stop_wait`] ([`LOCAL_STOP_WAIT`]) at most and the stop
+    /// finishes on its own thread after that.
     pub(crate) fn close_local_translation(&self) {
         let local = Arc::clone(&self.translation.local);
         let (done, stopped) = std::sync::mpsc::channel();
@@ -1058,7 +1089,7 @@ impl Core {
             local.unload();
             let _ = done.send(());
         });
-        if spawned.is_err() || stopped.recv_timeout(LOCAL_STOP_WAIT).is_err() {
+        if spawned.is_err() || stopped.recv_timeout(self.services().translation.local_stop_wait).is_err() {
             self.step("shutdown: the local translation did not stop in time");
         }
     }
@@ -1463,6 +1494,18 @@ impl Checked {
     const NONE: Checked = Checked { available: false, models: None, connected: None, deferred: false };
 }
 
+/// What a check of an engine with a key connects with, read from the settings at one moment:
+/// the engine's key, the OpenAI-compatible endpoint's address, Papago's client ID and the chosen
+/// model. A check at first use connects with exactly these and keeps what it found only while the
+/// settings still hold them ([`Core::ensure_keyed_engine`]).
+#[derive(Clone, Debug, PartialEq)]
+struct KeyedBasis {
+    key: Option<String>,
+    url: String,
+    client_id: String,
+    selected: Value,
+}
+
 impl Core {
     /// The start-up check (`check_translation_engine` in `init`). The engines a tab uses, the
     /// local translation, and LM Studio or Ollama at a loopback address are checked at the same
@@ -1575,17 +1618,102 @@ impl Core {
         if self.translation.session(provider).is_some() {
             return true;
         }
-        if !self.engine_status(engine) && !provider.local() {
-            return false;
+        if provider.local() {
+            return self.ensure_local_server(engine, provider);
         }
-        let checked = self.check_engine(engine, &self.config().read(keys::AUTH_KEYS), false);
+        self.ensure_keyed_engine(engine, provider)
+    }
+
+    /// [`Core::ensure_translator`] for an engine with a key. It runs on a translation's thread or
+    /// under the tabs' request, not under the key's lock key, so the key may be saved again or
+    /// deleted while it connects (RV-03 in `docs/spec/atomicity.md`). It connects with the
+    /// settings read under the credential lock, apart from any live session, and keeps what it
+    /// found under that lock only while the settings are still those and no save has put in or
+    /// dropped a session since. Otherwise theirs stands: a deleted key does not come back. The
+    /// session there then is one a save made with the saved key, as a delete drops the session
+    /// with the key, even one another check of the engine put in meanwhile.
+    fn ensure_keyed_engine(&self, engine: &str, provider: Provider) -> bool {
+        let read = || (self.keyed_basis(engine, provider, &self.config().read(keys::AUTH_KEYS)), self.translation.changes(provider));
+        let before = {
+            let _guard = self.credential_lock.lock().unwrap();
+            // A save may have put a session in since the caller looked.
+            if self.translation.session(provider).is_some() {
+                return true;
+            }
+            if !self.engine_status(engine) {
+                return false;
+            }
+            read()
+        };
+        let checked = self.check_keyed(provider, &before.0);
+        let _guard = self.credential_lock.lock().unwrap();
+        if read() != before {
+            return self.translation.session(provider).is_some();
+        }
+        self.keep_checked(engine, provider, &checked)
+    }
+
+    /// Drops the session of an engine whose key was deleted ([`Core::delete_translation_key`]).
+    pub(super) fn forget_translator(&self, engine: &str) {
+        if let Some(provider) = Provider::from_engine(engine) {
+            self.translation.forget(provider);
+        }
+    }
+
+    /// The settings a check of `engine` connects with now ([`KeyedBasis`]).
+    fn keyed_basis(&self, engine: &str, provider: Provider, keys: &AuthKeys) -> KeyedBasis {
+        let config = self.config();
+        KeyedBasis {
+            key: keys.get(engine).filter(|k| !k.is_empty()).map(str::to_string),
+            url: if provider == Provider::OpenAiCompatible { config.read(keys::OPENAI_COMPATIBLE_URL) } else { String::new() },
+            client_id: if provider == Provider::Papago { config.read(keys::PAPAGO_CLIENT_ID) } else { String::new() },
+            selected: model_keys(provider).map_or(Value::Null, |(_, selected, _)| config.read_json(selected)),
+        }
+    }
+
+    /// Keeps what a check at first use found: the engine's status, the session, the models and
+    /// the selection, which the UI is told. Whether the engine can be used.
+    fn keep_checked(&self, engine: &str, provider: Provider, checked: &Checked) -> bool {
         self.set_engine_status(engine, checked.available);
-        self.apply_checked(engine, Some(&checked));
+        self.apply_checked(engine, Some(checked));
         if let Some((list, selected, _)) = model_keys(provider) {
             self.notify(&list.name().to_lowercase(), self.config().read_json(list));
             self.notify(&selected.name().to_lowercase(), self.config().read_json(selected));
         }
         checked.available
+    }
+
+    /// [`Core::ensure_translator`] for LM Studio or Ollama. It runs on a translation's thread or
+    /// under the tabs' request, not under the server's lock key, so a new address may be saved,
+    /// or the saved one checked, meanwhile (#2020). The saved address is asked apart from the
+    /// live session, and what the server answered is kept under the credential lock only while
+    /// that address is still the saved one and no save or check has put in or dropped a session
+    /// since. Otherwise theirs stands, with what they told the UI.
+    fn ensure_local_server(&self, engine: &str, provider: Provider) -> bool {
+        let key = url_key(provider).expect("a server the user runs");
+        let saved = || (self.config().read(key), self.translation.changes(provider));
+        let before = {
+            let _guard = self.credential_lock.lock().unwrap();
+            // A save may have put a session in since the caller looked.
+            if self.translation.session(provider).is_some() {
+                return true;
+            }
+            saved()
+        };
+        let base = before.0.as_str();
+        let answer = if base.is_empty() { None } else { self.ask_local_server(provider, base) };
+        let _guard = self.credential_lock.lock().unwrap();
+        if saved() != before {
+            return self.translation.session(provider).is_some();
+        }
+        let checked = if base.is_empty() {
+            // No address: nothing was asked, and there is no session to drop.
+            Checked::NONE
+        } else {
+            self.keep_local_server(provider, base, answer.as_deref());
+            answer.map_or(Checked::NONE, |models| self.local_server_checked(provider, models))
+        };
+        self.keep_checked(engine, provider, &checked)
     }
 
     fn check_engine(&self, engine: &str, keys: &AuthKeys, local_available: bool) -> Checked {
@@ -1596,33 +1724,43 @@ impl Core {
         // An engine without a client. The web translators Python let through (every request
         // failed) are not in the list any more (`languages::RETIRED_WEB_TRANSLATORS`).
         let Some(provider) = Provider::from_engine(engine) else { return none };
-        let config = self.config();
-        let key = keys.get(engine).filter(|k| !k.is_empty()).map(str::to_string);
+        if provider.local() {
+            // At start-up only: the requests that save or check the address wait for start-up to
+            // end, so what the server answered is kept as it comes. A check at first use is
+            // [`Core::ensure_local_server`].
+            let url = self.config().read(url_key(provider).expect("a server the user runs"));
+            if url.is_empty() {
+                return none;
+            }
+            let answer = self.ask_local_server(provider, &url);
+            self.keep_local_server(provider, &url, answer.as_deref());
+            return answer.map_or(none, |models| self.local_server_checked(provider, models));
+        }
+        self.check_keyed(provider, &self.keyed_basis(engine, provider, keys))
+    }
+
+    /// Connects an engine with a key with the settings in `basis`, apart from any live session.
+    fn check_keyed(&self, provider: Provider, basis: &KeyedBasis) -> Checked {
+        let none = Checked::NONE;
+        let Some(key) = basis.key.as_deref() else { return none };
+        let selected = basis.selected.as_str();
         let connected = match provider {
-            Provider::LmStudio | Provider::Ollama => {
-                let url = config.read(url_key(provider).expect("a server the user runs"));
-                if url.is_empty() || !self.connect_local_server(provider, &url) {
+            Provider::OpenAiCompatible => {
+                if basis.url.is_empty() {
                     return none;
                 }
-                return self.local_server_checked(provider);
-            }
-            Provider::OpenAiCompatible => {
-                let url = config.read(keys::OPENAI_COMPATIBLE_URL);
-                let Some(key) = key.filter(|_| !url.is_empty()) else { return none };
-                let selected = config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL);
-                self.connect(provider, &url, Some(&key), selected.as_str())
+                self.connect(provider, &basis.url, Some(key), selected)
             }
             Provider::Papago => {
-                let client_id = config.read(keys::PAPAGO_CLIENT_ID);
-                let Some(key) = key.filter(|_| !client_id.is_empty()) else { return none };
-                let base = fixed_url(&self.translation.endpoints, provider, &key);
-                self.translation.connect(provider, &base, Some(&key), Some(&client_id), None)
+                if basis.client_id.is_empty() {
+                    return none;
+                }
+                let base = fixed_url(&self.translation.endpoints, provider, key);
+                self.translation.connect(provider, &base, Some(key), Some(&basis.client_id), None)
             }
             _ => {
-                let Some(key) = key else { return none };
-                let selected = model_keys(provider).map(|(_, selected, _)| config.read_json(selected)).unwrap_or(Value::Null);
-                let base = fixed_url(&self.translation.endpoints, provider, &key);
-                self.connect(provider, &base, Some(&key), selected.as_str())
+                let base = fixed_url(&self.translation.endpoints, provider, key);
+                self.connect(provider, &base, Some(key), selected)
             }
         };
         match connected {
@@ -1638,9 +1776,9 @@ impl Core {
         }
     }
 
-    /// LM Studio or Ollama answered at start-up: usable only with a model.
-    fn local_server_checked(&self, provider: Provider) -> Checked {
-        let models = self.local_server_models(provider);
+    /// LM Studio or Ollama answered with `models` at start-up or at first use, and its session is
+    /// kept: usable only with a model.
+    fn local_server_checked(&self, provider: Provider, models: Vec<String>) -> Checked {
         if models.is_empty() {
             return Checked::NONE;
         }
@@ -1651,47 +1789,52 @@ impl Core {
 
 // ------------------------------------------------------------------------- endpoints
 
+/// Every request that saves or deletes a key, a URL or a model choice of a translation service,
+/// or checks LM Studio or Ollama, waits for start-up to end (`WAIT`). Start-up checks the engines
+/// with the settings it read first and keeps what it found without the credential lock, so a
+/// save that ran meanwhile was overwritten (RV-14 in `docs/spec/atomicity.md`, #2056). The reads
+/// answer from the start.
 pub(crate) fn add(b: &mut Builder<'_>) {
     b.command("/set/data/deepl_auth_key", WAIT, |core, key| core.set_deepl_key(key));
     for (index, spec) in KEY_PROVIDERS.iter().enumerate() {
-        b.command(&format!("/set/data/{}_auth_key", spec.name), spec.wait, move |core, key| {
+        b.command(&format!("/set/data/{}_auth_key", spec.name), WAIT, move |core, key| {
             core.set_registry_key(&KEY_PROVIDERS[index], key)
         });
         let provider = spec.provider;
-        b.command(&format!("/set/data/selected_{}_model", spec.name), spec.wait, move |core, model| {
+        b.command(&format!("/set/data/selected_{}_model", spec.name), WAIT, move |core, model| {
             core.set_model(provider, model)
         });
     }
 
     // The official machine translation APIs (core only, #277).
-    b.command("/set/data/google_cloud_auth_key", OPEN, |core, key| core.set_google_cloud_key(key));
-    b.with("/set/data/papago_client_id", OPEN, |core, data| core.set_papago_client_id(data));
-    b.command("/set/data/papago_auth_key", OPEN, |core, secret| core.set_papago_key(secret));
+    b.command("/set/data/google_cloud_auth_key", WAIT, |core, key| core.set_google_cloud_key(key));
+    b.with("/set/data/papago_client_id", WAIT, |core, data| core.set_papago_client_id(data));
+    b.command("/set/data/papago_auth_key", WAIT, |core, secret| core.set_papago_key(secret));
 
     b.with("/get/data/connected_lmstudio", OPEN, |core, _| {
         ok(json!(core.translation.lmstudio_connected.load(Ordering::SeqCst)))
     });
-    b.with("/run/lmstudio_connection", OPEN, |core, _| core.check_local_server(Provider::LmStudio));
+    b.with("/run/lmstudio_connection", WAIT, |core, _| core.check_local_server(Provider::LmStudio));
     b.with("/get/data/selectable_lmstudio_model_list", OPEN, |core, _| {
         ok(json!(core.local_server_models(Provider::LmStudio)))
     });
-    b.command("/set/data/selected_lmstudio_model", OPEN, |core, model| core.set_model(Provider::LmStudio, model));
-    b.with("/set/data/lmstudio_url", OPEN, |core, data| core.set_server_url(Provider::LmStudio, data));
+    b.command("/set/data/selected_lmstudio_model", WAIT, |core, model| core.set_model(Provider::LmStudio, model));
+    b.with("/set/data/lmstudio_url", WAIT, |core, data| core.set_server_url(Provider::LmStudio, data));
 
-    b.command("/set/data/openai_compatible_auth_key", OPEN, |core, key| core.set_compatible_key(key));
-    b.with("/set/data/openai_compatible_auth_key_and_url", OPEN, |core, data| core.set_compatible_key_and_url(data));
-    b.command("/set/data/selected_openai_compatible_model", OPEN, |core, model| core.set_model(Provider::OpenAiCompatible, model));
+    b.command("/set/data/openai_compatible_auth_key", WAIT, |core, key| core.set_compatible_key(key));
+    b.with("/set/data/openai_compatible_auth_key_and_url", WAIT, |core, data| core.set_compatible_key_and_url(data));
+    b.command("/set/data/selected_openai_compatible_model", WAIT, |core, model| core.set_model(Provider::OpenAiCompatible, model));
 
     b.with("/get/data/connected_ollama", OPEN, |core, _| {
         ok(json!(core.translation.ollama_connected.load(Ordering::SeqCst)))
     });
-    b.with("/run/ollama_connection", OPEN, |core, _| core.check_local_server(Provider::Ollama));
+    b.with("/run/ollama_connection", WAIT, |core, _| core.check_local_server(Provider::Ollama));
     b.with("/get/data/selectable_ollama_model_list", OPEN, |core, _| {
         ok(json!(core.local_server_models(Provider::Ollama)))
     });
-    b.command("/set/data/selected_ollama_model", OPEN, |core, model| core.set_model(Provider::Ollama, model));
+    b.command("/set/data/selected_ollama_model", WAIT, |core, model| core.set_model(Provider::Ollama, model));
     // Core only: where Ollama runs (Python always used localhost:11434).
-    b.with("/set/data/ollama_url", OPEN, |core, data| core.set_server_url(Provider::Ollama, data));
+    b.with("/set/data/ollama_url", WAIT, |core, data| core.set_server_url(Provider::Ollama, data));
 
     b.command("/set/data/selected_ctranslate2_weight_type", OPEN, |core, choice| core.set_weight_type(choice));
     b.with("/set/enable/translation", WAIT, |core, _| core.enable_translation());
@@ -1702,6 +1845,53 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // RV-03 (1) in `docs/spec/atomicity.md`, #2054: choosing a model put back the session it had
+    // read once the model was checked, even when the key was deleted meanwhile, and the deleted
+    // key's session came back for the translations. The catalog's use of an entry chooses the
+    // model outside the key's lock key, so a delete can run between. The session here has no
+    // recent model list, so the choice asks the endpoint, which holds it until the key is gone.
+    #[test]
+    fn choosing_a_model_does_not_bring_back_a_session_whose_key_was_deleted() {
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let services = super::super::Services::default().with(|s| s.translation.transport = astarot_translation::http::loopback_only());
+        let core = super::super::test_support::core(dir.path(), services);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let base = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+        let (provider, engine) = (Provider::OpenAiCompatible, Provider::OpenAiCompatible.engine());
+        core.config().update_key(keys::AUTH_KEYS, engine, Some("k")).unwrap();
+        let session = Session { base, key: Some("k".into()), client_id: None, model: None };
+        core.translation.commit(provider, &Connected { session, models: Vec::new() });
+        let reply = std::thread::scope(|scope| {
+            let choice = scope.spawn(|| core.set_model(provider, Text("m".into())));
+            // The choice asks the endpoint for its models: held here until the key is deleted.
+            listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                    Err(error) => panic!("the choice did not ask for the models: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                head.push(byte[0]);
+            }
+            let models = (keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, keys::SELECTED_OPENAI_COMPATIBLE_MODEL);
+            assert_eq!(core.delete_translation_key(engine, Some(models)).status, 200);
+            let body = r#"{"data":[{"id":"m"}]}"#;
+            let answer = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            stream.write_all(answer.as_bytes()).unwrap();
+            choice.join().unwrap()
+        });
+        assert_ne!(reply.status, 200, "the model was chosen for the deleted key's session");
+        assert!(core.translation.session(provider).is_none(), "the deleted key's session came back");
+        assert_eq!(core.config().read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL), Value::Null);
+    }
 
     #[test]
     fn a_provider_s_failure_is_logged_by_its_fixed_code_and_status_only() {

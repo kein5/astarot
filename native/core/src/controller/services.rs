@@ -97,6 +97,9 @@ pub struct TranslationPorts {
     pub endpoints: astarot_translation::providers::Endpoints,
     /// The local translation model ([`translation::default_local_translation`]).
     pub local: translation::LocalTranslationSource,
+    /// How long the end of the run waits for the local model to stop
+    /// ([`translation::LOCAL_STOP_WAIT`], 5 s); tests shorten it.
+    pub local_stop_wait: Duration,
 }
 
 /// Speech recognition: the captures, the cloud engines and the waits ([`super::transcription`]).
@@ -234,6 +237,7 @@ impl Default for Services {
                 transport: astarot_translation::http::system_proxy(),
                 endpoints: astarot_translation::providers::Endpoints::default(),
                 local: Arc::new(translation::default_local_translation),
+                local_stop_wait: translation::LOCAL_STOP_WAIT,
             },
             transcription: TranscriptionPorts {
                 capture: Arc::new(default_transcription_capture),

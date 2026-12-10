@@ -130,14 +130,20 @@ fn requests_under_one_lock_run_in_order_and_others_run_beside_them() {
     dispatcher.stop(Duration::from_secs(1));
 }
 
-/// LM Studio and Ollama have no key, but saving the address, checking the saved one and choosing
-/// a model each replace or read the server's one connection: they take turns under the server's
-/// own lock, as a provider's key requests do (#2020). The other server does not wait for them.
+/// LM Studio and Ollama have no key, but saving the address, checking the saved one, reading the
+/// model list and choosing a model each replace or read the server's one connection: they take
+/// turns under the server's own lock, as a provider's key requests do (#2020). The other server
+/// does not wait for them.
 #[test]
 fn a_local_server_s_address_its_check_and_its_model_choice_take_turns() {
     for name in ["lmstudio", "ollama"] {
         let lock = format!("/lock/credential/{name}");
-        for endpoint in [format!("/set/data/{name}_url"), format!("/run/{name}_connection"), format!("/set/data/selected_{name}_model")] {
+        for endpoint in [
+            format!("/set/data/{name}_url"),
+            format!("/run/{name}_connection"),
+            format!("/get/data/selectable_{name}_model_list"),
+            format!("/set/data/selected_{name}_model"),
+        ] {
             assert_eq!(canonical_lock_key(&endpoint), lock, "{endpoint}");
         }
         let read = format!("/get/data/connected_{name}");
@@ -148,14 +154,15 @@ fn a_local_server_s_address_its_check_and_its_model_choice_take_turns() {
     let (release, held) = std::sync::mpsc::channel::<()>();
     let held = Arc::new(Mutex::new(held));
     let mut routes = Routes::new();
-    let ollama = ["/run/ollama_connection", "/set/data/ollama_url", "/set/data/selected_ollama_model"];
+    let ollama =
+        ["/run/ollama_connection", "/set/data/ollama_url", "/get/data/selectable_ollama_model_list", "/set/data/selected_ollama_model"];
     for endpoint in ollama.into_iter().chain(["/run/lmstudio_connection"]) {
         let (order, held) = (Arc::clone(&order), Arc::clone(&held));
         routes.add(endpoint, false, move |_| {
             order.lock().unwrap().push((endpoint, "starts"));
             if endpoint == "/run/ollama_connection" {
                 // A check that takes its time: it ends only when the test lets it, after the other
-                // server has answered. The save and the choice on other workers wait for it.
+                // server has answered. The save, the list and the choice wait for it.
                 let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(10));
             }
             order.lock().unwrap().push((endpoint, "ends"));
@@ -167,13 +174,38 @@ fn a_local_server_s_address_its_check_and_its_model_choice_take_turns() {
         dispatcher.receive_line(&request_line(endpoint, None));
     }
     let answered: Vec<_> = lines.wait_for("/run/lmstudio_connection").into_iter().map(|line| line.1).collect();
-    assert_eq!(answered, [Some("/run/lmstudio_connection".to_string())], "the other server does not wait, and the save and the choice wait for the check");
+    assert_eq!(
+        answered,
+        [Some("/run/lmstudio_connection".to_string())],
+        "the other server does not wait, and the save, the list and the choice wait for the check"
+    );
     release.send(()).unwrap();
-    lines.wait(4);
+    lines.wait(5);
     let ran: Vec<_> = order.lock().unwrap().iter().copied().filter(|(endpoint, _)| endpoint.contains("ollama")).collect();
     let in_turn: Vec<_> = ollama.into_iter().flat_map(|endpoint| [(endpoint, "starts"), (endpoint, "ends")]).collect();
     assert_eq!(ran, in_turn, "one at a time, in the order they came");
     dispatcher.stop(Duration::from_secs(1));
+}
+
+/// Google Cloud's key and Papago's Client ID and secret take turns as the other providers' keys
+/// do (`docs/spec/ipc-protocol.md`, "Concurrency and locks"). A save checks the key with the
+/// service before it takes the shared credential lock, so a delete sent right behind it ran
+/// meanwhile, and the save then put the deleted key back (`docs/spec/atomicity.md`, RV-05). The
+/// delete now waits for the save.
+#[test]
+fn google_cloud_and_papago_keys_take_turns_as_the_other_keys_do() {
+    for (name, endpoints) in [
+        ("google_cloud", &["/set/data/google_cloud_auth_key", "/delete/data/google_cloud_auth_key"][..]),
+        ("papago", &["/set/data/papago_auth_key", "/delete/data/papago_auth_key", "/set/data/papago_client_id"][..]),
+    ] {
+        let lock = format!("/lock/credential/{name}");
+        for endpoint in endpoints {
+            assert_eq!(canonical_lock_key(endpoint), lock, "{endpoint}");
+        }
+    }
+    for read in ["/get/data/google_cloud_auth_key", "/get/data/papago_auth_key", "/get/data/papago_client_id"] {
+        assert_eq!(canonical_lock_key(read), read, "what only reads keeps its own lock");
+    }
 }
 
 #[test]
@@ -240,6 +272,32 @@ fn a_request_that_waits_for_start_up_too_long_answers_423() {
     assert_eq!((lines[0].0, lines[0].2.clone()), (423, json!("Locked endpoint")));
     let waited = lines[0].3 - start;
     assert!(waited >= Duration::from_secs(29) && waited < Duration::from_secs(36), "about 30 s: {waited:?}");
+    dispatcher.stop(Duration::from_secs(1));
+}
+
+/// A read under the lock of a write that waits for start-up stays behind it however long start-up
+/// takes. The write takes the lock for a moment on each try, only to find that start-up has not
+/// ended, and those moments do not start the read's 20 s (#2056).
+#[test]
+fn a_read_behind_a_write_waiting_for_start_up_does_not_give_up_while_start_up_runs() {
+    let mut routes = Routes::new();
+    routes.add("/set/data/ollama_url", true, |_| Reply::ok(json!("saved")));
+    routes.add("/get/data/selectable_ollama_model_list", false, |_| Reply::ok(json!(["model"])));
+    let (dispatcher, lines) = dispatcher(routes);
+    dispatcher.receive_line(&request_line("/set/data/ollama_url", Some(&json!("http://127.0.0.1:11434"))));
+    dispatcher.receive_line(&request_line("/get/data/selectable_ollama_model_list", None));
+    std::thread::sleep(Duration::from_secs(22));
+    let early = lines.0.lock().unwrap().clone();
+    assert!(early.is_empty(), "answered while start-up ran: {early:?}");
+    dispatcher.open();
+    let answers: Vec<_> = lines.wait(2).into_iter().map(|line| (line.0, line.1, line.2)).collect();
+    assert_eq!(
+        answers,
+        vec![
+            (200, Some("/set/data/ollama_url".to_string()), json!("saved")),
+            (200, Some("/get/data/selectable_ollama_model_list".to_string()), json!(["model"])),
+        ]
+    );
     dispatcher.stop(Duration::from_secs(1));
 }
 

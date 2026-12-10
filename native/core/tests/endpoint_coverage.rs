@@ -8,7 +8,7 @@ mod common;
 
 use std::collections::BTreeSet;
 use astarot_core::controller::{Core, Services};
-use astarot_core::dispatch::{IMMEDIATE_ENDPOINTS, Routes};
+use astarot_core::dispatch::{IMMEDIATE_ENDPOINTS, Routes, canonical_lock_key};
 
 struct Spec {
     endpoint: String,
@@ -78,6 +78,28 @@ fn every_endpoint_is_specified_and_waits_as_specified() {
     for entry in spec.iter().filter(|s| s.immediate) {
         assert!(IMMEDIATE_ENDPOINTS.contains(&entry.endpoint.as_str()), "{} skips the queue", entry.endpoint);
     }
+}
+
+/// What start-up checks or starts is written only after it (RV-14 in `docs/spec/atomicity.md`,
+/// #2056). Start-up checks the translation and recognition engines with the keys, URLs and models
+/// it read first and starts the WebSocket and OBS servers with their settings, without the lock
+/// keys of those requests, and keeps what it found as it comes: a key, a URL, a model or a server
+/// setting saved meanwhile was overwritten. So every request that writes under a service's lock
+/// key (`/lock/credential/<service>`) or the servers' (`/lock/obs_websocket_lifecycle`) waits for
+/// start-up to end. The reads keep the wait each had.
+#[test]
+fn the_writes_of_what_start_up_checks_wait_for_it_to_end() {
+    let routes = routes();
+    let mut writers = Vec::new();
+    for endpoint in routes.endpoints() {
+        let lock = canonical_lock_key(endpoint);
+        if endpoint.starts_with("/get/") || !(lock.starts_with("/lock/credential/") || lock == "/lock/obs_websocket_lifecycle") {
+            continue;
+        }
+        assert!(routes.get(endpoint).unwrap().wait_for_init, "{endpoint} runs during start-up");
+        writers.push(endpoint);
+    }
+    assert!(writers.len() > 40, "the writers are found by their lock keys: {writers:?}");
 }
 
 /// `VR_PANEL_RELAY_PATHS` as the UI writes it (`src-ui/logics/common/vrPanelWire.ts`): path

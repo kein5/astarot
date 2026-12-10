@@ -353,6 +353,7 @@ impl Recognizer {
             ],
             body: Some(multipart(&boundary, &fields, &wav)),
             cancel: None,
+            max_body: None,
         };
         // The SDK tried twice more after a broken connection, 408, 409, 429 or 5xx.
         let mut tries = 0;
@@ -430,6 +431,7 @@ impl Recognizer {
             headers: vec![("Authorization", format!("Token {key}")), ("Content-Type", "audio/wav".to_string())],
             body: Some(wav),
             cancel: None,
+            max_body: None,
         };
         let response = self.send(&request, UPLOAD).map_err(ApiError::of_http)?;
         if response.status != 200 {

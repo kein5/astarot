@@ -1,9 +1,10 @@
 //! Boundary for the window work a custom title bar needs from the OS.
 //!
-//! CPUI draws the title bar; this is what CPUI 0.1.4 cannot do for it: hit testing that lets the
-//! OS move, resize and snap the window, hiding the window, and a close request that takes the
-//! same path as Alt+F4. The Windows implementation lives in `astarot-app`. When CPUI grows these,
-//! the implementation can go and the callers stay.
+//! CPUI draws the title bar, and since 0.2.0 closes the window through `App::close_requested`,
+//! opens the window menu and answers Alt+Space. This is what is left to the OS work: hit testing
+//! that lets the OS move, resize and snap the window, the window menu on a right click on a
+//! caption claimed by that hit testing, and hiding the window. The Windows implementation lives in
+//! `astarot-app`. When CPUI grows these, the implementation can go and the callers stay.
 
 use std::sync::Arc;
 
@@ -42,7 +43,7 @@ pub struct WindowRect {
 }
 
 /// What the pointer does on the window buttons, as the OS reports it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChromeInput {
     /// Whether the OS, not CPUI, delivers the pointer on the title bar: the title bar then draws
     /// hover and press from here.
@@ -56,6 +57,9 @@ pub struct ChromeInput {
     /// Where the window is now, when it was moved or resized since the last call. Not reported
     /// while the window is minimized, nor for the place it was opened at.
     pub moved_to: Option<WindowRect>,
+    /// Where a right click on the caption asked for the window menu, in logical pixels of the
+    /// window: the title bar opens it with `Ui::show_window_menu`.
+    pub window_menu: Option<(f32, f32)>,
 }
 
 /// Asks for a frame from any thread, when what [`WindowChrome::sync`] returns has changed.
@@ -66,9 +70,6 @@ pub trait WindowChrome: Send + Sync {
     /// Called once a frame from the UI thread: tells where the title bar is and returns what the
     /// pointer did on its buttons.
     fn sync(&self, metrics: ChromeMetrics, waker: &ChromeWaker) -> ChromeInput;
-    /// Asks the window to close as Alt+F4 does, so that `App::close_requested` decides. Returns
-    /// `false` when there is no such path here: the caller then asks `close_requested` itself.
-    fn request_close(&self) -> bool;
     /// Hides the window and keeps it alive. Returns whether it is hidden.
     fn hide_window(&self) -> bool;
     /// Asks a hidden or minimized window to show itself again and come to the front. Returns
@@ -79,19 +80,54 @@ pub trait WindowChrome: Send + Sync {
     fn is_minimized(&self) -> Option<bool> {
         None
     }
+    /// The primary monitor's work area (the screen less the taskbar), for a small window that
+    /// opens in its middle or at its edge. `None` where this cannot be told: the system then
+    /// places the window.
+    fn work_area(&self) -> Option<WorkArea> {
+        None
+    }
 }
 
-/// No OS work: CPUI's own pointer drives the title bar, and closing quits.
+/// A monitor's work area in physical pixels, with the monitor's scale (physical pixels per
+/// logical pixel).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorkArea {
+    pub rect: WindowRect,
+    pub scale: f64,
+}
+
+impl WorkArea {
+    /// Where a window of `size` logical pixels stands in the middle of the area, in logical
+    /// pixels of the area's monitor. A window larger than the area starts at its top left.
+    pub fn centre(&self, size: (f32, f32)) -> (f32, f32) {
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        let (x, y) = (f64::from(self.rect.x) / scale, f64::from(self.rect.y) / scale);
+        let (width, height) = (f64::from(self.rect.width) / scale, f64::from(self.rect.height) / scale);
+        let left = x + ((width - f64::from(size.0)) / 2.0).max(0.0);
+        let top = y + ((height - f64::from(size.1)) / 2.0).max(0.0);
+        (left as f32, top as f32)
+    }
+
+    /// Where a window of `size` logical pixels stands in the area's bottom right corner, `gap`
+    /// logical pixels in from both edges: beside the tray on Windows' usual taskbar. A window
+    /// larger than the area starts at its top left.
+    pub fn bottom_right(&self, size: (f32, f32), gap: (f32, f32)) -> (f32, f32) {
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        let (x, y) = (f64::from(self.rect.x) / scale, f64::from(self.rect.y) / scale);
+        let (width, height) = (f64::from(self.rect.width) / scale, f64::from(self.rect.height) / scale);
+        let left = x + (width - f64::from(size.0) - f64::from(gap.0)).max(0.0);
+        let top = y + (height - f64::from(size.1) - f64::from(gap.1)).max(0.0);
+        (left as f32, top as f32)
+    }
+}
+
+/// No OS work: CPUI's own pointer drives the title bar.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopWindowChrome;
 
 impl WindowChrome for NoopWindowChrome {
     fn sync(&self, _metrics: ChromeMetrics, _waker: &ChromeWaker) -> ChromeInput {
         ChromeInput::default()
-    }
-
-    fn request_close(&self) -> bool {
-        false
     }
 
     fn hide_window(&self) -> bool {
@@ -119,8 +155,28 @@ mod tests {
             frame_color: 0x4e3d5d,
         };
         assert_eq!(chrome.sync(metrics, &waker), ChromeInput::default());
-        assert!(!chrome.request_close());
         assert!(!chrome.hide_window());
         assert!(!chrome.show_window());
+        assert_eq!(chrome.work_area(), None);
+    }
+
+    #[test]
+    fn a_window_stands_in_the_middle_of_the_work_area_in_logical_pixels() {
+        let area = WorkArea { rect: WindowRect { x: 0, y: 0, width: 1920, height: 1040 }, scale: 1.0 };
+        assert_eq!(area.centre((480.0, 160.0)), (720.0, 440.0));
+        // A monitor to the right at 125%: its own logical pixels.
+        let right = WorkArea { rect: WindowRect { x: 1920, y: 0, width: 2560, height: 1520 }, scale: 1.25 };
+        assert_eq!(right.centre((480.0, 160.0)), (1536.0 + 784.0, 528.0));
+        // Larger than the area: at its top left, not off it.
+        assert_eq!(area.centre((4000.0, 3000.0)), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_window_stands_in_the_bottom_right_corner_of_the_work_area() {
+        let area = WorkArea { rect: WindowRect { x: 0, y: 0, width: 1920, height: 1040 }, scale: 1.0 };
+        assert_eq!(area.bottom_right((340.0, 420.0), (12.0, 52.0)), (1568.0, 568.0));
+        let right = WorkArea { rect: WindowRect { x: 1920, y: 0, width: 2560, height: 1520 }, scale: 1.25 };
+        assert_eq!(right.bottom_right((340.0, 420.0), (12.0, 52.0)), (1536.0 + 1696.0, 744.0));
+        assert_eq!(area.bottom_right((4000.0, 3000.0), (12.0, 52.0)), (0.0, 0.0));
     }
 }

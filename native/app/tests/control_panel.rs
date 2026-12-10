@@ -477,6 +477,45 @@ fn a_message_is_sent_once_by_a_submit_and_blank_text_sends_nothing() {
 
     assert!(link.shutdown(TIMEOUT));
 }
+
+/// Quick Chat sends as the control panel's box does, and keeps the text until the core has taken
+/// the message: the answer says whether it did, in the one poll it comes in.
+#[test]
+fn quick_chat_keeps_its_text_until_the_core_takes_the_message() {
+    let run = Run::start();
+    let link = &run.link;
+    let mut message = MessageBox::new();
+    let keep = SendRules { clear_on_send: false, ..SendRules::default() };
+
+    // Before the core is ready, nothing is sent and the text stays.
+    message.text = "まだ".into();
+    if !link.is_ready() {
+        assert!(!message.submit(link, keep));
+        assert_eq!(message.text, "まだ");
+        assert_eq!(message.poll(link), None);
+    }
+    run.ready();
+
+    message.text = "クイックチャット".into();
+    assert!(message.submit(link, keep));
+    assert_eq!(message.text, "クイックチャット", "kept while the message is on its way");
+    let mut answer = None;
+    eventually("the core answers the message", || {
+        answer = message.poll(link);
+        answer.is_some()
+    });
+    assert_eq!(answer, Some(true), "the core took the message");
+    assert_eq!(message.poll(link), None, "the answer is told once");
+    assert!(!message.is_sending());
+
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    let received = received(&run);
+    assert_eq!(received.iter().filter(|line| line.as_str() == "/run/send_message_box").count(), 1, "{received:?}");
+    // Quick Chat shows no typing indicator, as in the shipping app.
+    assert!(!received.iter().any(|line| line.contains("typing_message_box")), "{received:?}");
+
+    assert!(link.shutdown(TIMEOUT));
+}
 #[test]
 fn a_switch_turned_on_before_the_cores_first_answers_waits_for_them() {
     let run = Run::start();
@@ -702,5 +741,45 @@ fn the_language_settings_change_one_thing_at_a_time_through_the_core() {
     let third = settle(&mut languages, "the preset is changed");
     assert_eq!(third.preset, 2);
     assert_eq!(run.read("selected_tab_no"), json!("3"));
+    assert!(link.shutdown(TIMEOUT));
+}
+/// A saved phrase's hotkey sends the phrase as typed text, and nothing while the feature is off
+/// or the slot is empty.
+#[test]
+fn a_saved_phrases_hotkey_sends_it_as_typed_text_only_while_the_feature_is_on() {
+    let run = Run::start();
+    run.ready();
+    let tray = Arc::new(RecordingTray::default());
+    let mut app = app_on(&run, &tray);
+    let link = &run.link;
+    let config = link.backend().core().config();
+    let ask = |endpoint: &str, data: Value| {
+        let id = link.request(endpoint, Some(&data));
+        let mut reply = None;
+        eventually("the core answers", || {
+            reply = link.take_reply(id);
+            reply.is_some()
+        });
+        assert!(reply.expect("answered").outcome.is_ok(), "{endpoint}");
+    };
+    let hotkey = |action: &str| AppCommand::Hotkey(HotkeyId(action.into()));
+    let sent = |run: &Run| received(run).iter().filter(|line| line.as_str() == "/run/send_message_box").count();
+
+    // Off: not bound, and a press that arrives anyway sends nothing.
+    assert!(!astarot_ui::hotkeys_page::served_actions(config).contains(&"saved_phrase_1"));
+    assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None);
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(sent(&run), 0);
+
+    ask(&endpoint::set_data("experimental_features"), json!({ "saved_phrases": true }));
+    ask(&endpoint::set_data("saved_phrases"), json!({ "saved_phrase_1": { "text": "よろしくお願いします" } }));
+    assert!(astarot_ui::hotkeys_page::served_actions(config).contains(&"saved_phrase_8"), "bound while on");
+
+    assert_eq!(app.apply_command(hotkey("saved_phrase_1")), CommandEffect::None, "no window is asked for");
+    eventually("the phrase reaches the core", || sent(&run) == 1);
+    // An empty slot sends nothing.
+    assert_eq!(app.apply_command(hotkey("saved_phrase_2")), CommandEffect::None);
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert_eq!(sent(&run), 1);
     assert!(link.shutdown(TIMEOUT));
 }

@@ -13,7 +13,7 @@ use astarot_ui::voice_controls::{STOPPED_FOR, VoiceAction, VoiceState};
 use astarot_ui::feature_switches::Block;
 use astarot_ui::settings_frame::PageId;
 use astarot_ui::message_box::SendRules;
-use astarot_ui::panel::MessageView;
+use astarot_ui::panel::{MessageView, PhraseButton};
 use astarot_ui::io_flow::{FlowView, IoFlow};
 use astarot_ui::language_settings::{EngineChoice, LanguageView};
 use astarot_ui::quick_settings::QuickView;
@@ -37,6 +37,7 @@ struct Host {
     quick: Option<QuickView>,
     languages: Option<LanguageView>,
     flow: Option<FlowView>,
+    phrases: Vec<PhraseButton>,
     draft: String,
     /// Everything the panel asked for, in order.
     asked: Vec<PanelAction>,
@@ -62,6 +63,7 @@ impl App for Host {
                 quick: self.quick,
                 quick_refusal: None,
                 flow: self.flow.as_ref(),
+                phrases: &self.phrases,
             },
             &mut self.draft,
         );
@@ -98,6 +100,7 @@ impl Stage {
             quick: None,
             languages: None,
             flow: None,
+            phrases: Vec::new(),
             draft: String::new(),
             asked: Vec::new(),
         };
@@ -120,6 +123,16 @@ impl Stage {
     fn key(&mut self, key: Key) {
         self.ctx.input.keys.push(key);
         self.frames(3);
+    }
+
+    /// Tab and back: the keyboard leaves the widget it is on and comes back to it.
+    fn tab_away_and_back(&mut self) {
+        self.key(Key::Tab);
+        self.ctx.input.shift = true;
+        self.ctx.input.keys.push(Key::Tab);
+        self.frames(1);
+        self.ctx.input.shift = false;
+        self.frames(2);
     }
 
     fn click(&mut self, role: Role, label: &str) {
@@ -156,12 +169,15 @@ impl Stage {
     }
 
     fn says(&self, words: &str) -> bool {
-        self.nodes().iter().any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|text| text.contains(words)))
+        self.nodes().iter().any(|(_, n)| [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains(words)))
     }
 
-    /// The words of the tooltip that is open, if one is.
+    /// The words of the tooltip that is open, if one is: CPUI's tooltip holds them as its text.
     fn tooltip(&self) -> Option<String> {
-        self.nodes().into_iter().find(|(_, n)| n.role() == Role::Tooltip).and_then(|(_, n)| n.value().map(str::to_owned))
+        let nodes = self.nodes();
+        let (_, tip) = nodes.iter().find(|(_, n)| n.role() == Role::Tooltip)?;
+        let words = |n: &Node| n.value().or(n.label()).map(str::to_owned);
+        words(tip).or_else(|| nodes.iter().filter(|(id, _)| tip.children().contains(id)).find_map(|(_, n)| words(n)))
     }
 
     fn focused(&self) -> Option<(Role, String)> {
@@ -246,7 +262,9 @@ fn stop_is_asked_for_once_while_speech_plays_or_waits() {
     stage.click(Role::Button, name);
     assert_eq!(stage.take_asked(), [PanelAction::StopSpeech]);
 
-    // By the keyboard too, where its tooltip says what a press stops.
+    // By the keyboard too, where its tooltip says what a press stops. The press left the focus
+    // on it, where no tooltip opens: the keyboard comes to it.
+    stage.tab_away_and_back();
     stage.tab_to(Role::Button, name);
     assert_eq!(stage.tooltip(), Some(voice::STOP.to_string()));
     stage.key(Key::Enter);
@@ -308,6 +326,8 @@ fn mute_shows_the_reported_mute_and_asks_for_the_toggle() {
     stage.app.voice = muted("muted");
     stage.frames(3);
     assert_eq!(stage.node(Role::Button, &mute_name()).toggled(), Some(Toggled::True));
+    // The press left the focus on it, where no tooltip opens: the keyboard comes to it.
+    stage.tab_away_and_back();
     stage.tab_to(Role::Button, &mute_name());
     // With the keyboard on it, its tooltip says what it silences and that recognition goes on.
     assert_eq!(stage.tooltip(), Some(voice::MUTE_SCOPE_EXTERNAL.to_string()));
@@ -931,4 +951,63 @@ fn while_a_language_change_is_on_its_way_the_controls_take_no_other() {
     }
     stage.click(Role::Button, &main_page_text::SWAP_BUTTON_LABEL.to_string());
     assert_eq!(stage.take_asked(), []);
+}
+#[test]
+fn the_saved_phrases_are_buttons_named_by_what_a_press_sends() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
+        // None while there is none: the panel has no heading for them.
+        assert!(stage.find(Role::Group, &companion::SAVED_PHRASES.to_string()).is_none());
+        stage.app.phrases = vec![
+            PhraseButton { slot: "saved_phrase_1", label: "よろしくお願いします".into(), audio: false },
+            PhraseButton { slot: "saved_phrase_3", label: "ありがとう".into(), audio: true },
+        ];
+        stage.frames(3);
+        assert!(stage.find(Role::Group, &companion::SAVED_PHRASES.to_string()).is_some(), "{language}");
+        let first = astarot_i18n::tr!(companion::SAVED_PHRASE_SEND, number = 1, text = "よろしくお願いします").to_string();
+        let third = astarot_i18n::tr!(companion::SAVED_PHRASE_SEND_AUDIO, number = 3, text = "ありがとう").to_string();
+        stage.take_asked();
+        stage.click(Role::Button, &third);
+        assert_eq!(stage.take_asked(), [PanelAction::SendPhrase("saved_phrase_3")], "{language}");
+        // By the keyboard too.
+        stage.tab_to(Role::Button, &first);
+        stage.key(Key::Enter);
+        assert!(stage.take_asked().contains(&PanelAction::SendPhrase("saved_phrase_1")), "{language}");
+        // Before the core is ready nothing is sent.
+        stage.app.ready = false;
+        stage.frames(3);
+        assert!(stage.node(Role::Button, &first).is_disabled());
+    }
+}
+#[test]
+fn eight_phrases_scroll_with_the_switches_and_the_foot_stays_in_reach() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 420.0, 100);
+    stage.app.phrases = (1..=8)
+        .map(|number| PhraseButton { slot: ["saved_phrase_1", "saved_phrase_2", "saved_phrase_3", "saved_phrase_4", "saved_phrase_5", "saved_phrase_6", "saved_phrase_7", "saved_phrase_8"][number - 1], label: format!("Phrase {number}"), audio: false })
+        .collect();
+    stage.frames(3);
+    // The foot is inside the window, under the phrases.
+    let quit = stage.rect(Role::Button, &companion::QUIT.to_string());
+    assert!(quit.y + quit.h <= 420.0, "{quit:?}");
+    // And Tab reaches it.
+    stage.tab_to(Role::Button, &companion::QUIT.to_string());
+}
+
+#[test]
+fn the_keyboard_stays_on_its_phrase_when_one_before_it_goes() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
+    let phrase = |slot: &'static str, label: &str| PhraseButton { slot, label: label.into(), audio: false };
+    stage.app.phrases = vec![phrase("saved_phrase_1", "One"), phrase("saved_phrase_2", "Two"), phrase("saved_phrase_3", "Three")];
+    stage.frames(3);
+    let two = astarot_i18n::tr!(companion::SAVED_PHRASE_SEND, number = 2, text = "Two").to_string();
+    stage.tab_to(Role::Button, &two);
+    // Phrase 1 is emptied in the settings: it leaves the panel.
+    stage.app.phrases.remove(0);
+    stage.frames(3);
+    stage.take_asked();
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [PanelAction::SendPhrase("saved_phrase_2")]);
 }

@@ -299,6 +299,7 @@
     "/run/enable_tts": "useVoice.updateStatus",
     "/run/export_vocabulary": null,
     "/run/feed_watchdog": null,
+    "/run/fetch_vocabulary": null,
     "/run/import_saved_phrases_audio": "useSavedPhrases.updateFromBackendSavedPhrases",
     "/run/initialization_progress": "useInitProgress.updateInitProgress",
     "/run/io_trace": "useIoFlow.addIoTrace",

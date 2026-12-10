@@ -409,6 +409,15 @@ impl SettingsFrame {
                 .response()
         });
         let focused = response.focused();
+        let listed = self.results_open && !self.query.trim().is_empty();
+        if listed && response.lost_focus() && ui.input().keys.contains(&Key::Escape) {
+            // CPUI takes the keyboard out of the field on Escape. The results go away and the
+            // keyboard stays in the field.
+            self.results_open = false;
+            ui.focus(&response);
+            ui.request_repaint();
+            return (region.rect(), None);
+        }
         if response.changed() {
             self.selected = None;
             self.results_open = true;
@@ -459,13 +468,6 @@ impl SettingsFrame {
                     return (region.rect(), None);
                 }
                 self.selected = None;
-            }
-            if pressed(Key::Escape) {
-                // The results go away and the keyboard stays in the field.
-                self.results_open = false;
-                ui.focus(&response);
-                ui.request_repaint();
-                return (region.rect(), None);
             }
         }
         if self.selected.is_some_and(|id| !results.iter().any(|entry| entry.id == id)) {

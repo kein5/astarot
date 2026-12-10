@@ -3,7 +3,7 @@
 //! real device.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_audio_routing::Error;
@@ -25,8 +25,12 @@ type Handler = Arc<dyn Fn(Topology) + Send + Sync>;
 #[derive(Default)]
 struct Inner {
     lists: Mutex<Option<RawLists>>,
-    handler: Mutex<Option<Handler>>,
-    watching: AtomicBool,
+    /// The device monitor that registered last, with its number. A registration that lets go
+    /// removes only itself: the stop of a run goes on after `Ui::stop` returns, and its monitor
+    /// must not take away the registration of the next run on the same devices.
+    handler: Mutex<Option<(u64, Handler)>>,
+    /// How many device monitors have registered.
+    registrations: AtomicU64,
     /// How many times the devices were listed: once per pass of the device monitor.
     listed: AtomicU64,
     /// The cables offered; `None`: the check is not offered (Linux).
@@ -79,9 +83,9 @@ impl FakeAudio {
         *self.0.cables.lock().unwrap() = cables;
     }
 
-    /// Whether the device monitor has registered for changes (and not let go).
+    /// Whether a device monitor has registered for changes (and not let go).
     pub fn watching(&self) -> bool {
-        self.0.watching.load(Ordering::SeqCst)
+        self.0.handler.lock().unwrap().is_some()
     }
 
     pub fn wait_watching(&self) {
@@ -92,10 +96,10 @@ impl FakeAudio {
         }
     }
 
-    /// An OS change notification.
+    /// An OS change notification, to the device monitor that registered last.
     pub fn event(&self, topology: Topology) {
         self.wait_watching();
-        let handler = self.0.handler.lock().unwrap().clone().expect("watching");
+        let handler = self.0.handler.lock().unwrap().as_ref().map(|(_, handler)| Arc::clone(handler)).expect("watching");
         handler(topology);
     }
 
@@ -160,14 +164,17 @@ pub fn wasapi_id(name: &str) -> String {
     output_identity(WASAPI, name)
 }
 
-struct Registered(Arc<Inner>);
+/// A device monitor's registration and its number.
+struct Registered(Arc<Inner>, u64);
 
 impl Watch for Registered {}
 
 impl Drop for Registered {
     fn drop(&mut self) {
-        self.0.watching.store(false, Ordering::SeqCst);
-        *self.0.handler.lock().unwrap() = None;
+        let mut handler = self.0.handler.lock().unwrap();
+        if handler.as_ref().is_some_and(|(number, _)| *number == self.1) {
+            *handler = None;
+        }
     }
 }
 
@@ -194,9 +201,9 @@ impl DeviceBackend for FakeAudio {
     }
 
     fn watch(&self, notify: Arc<dyn Fn(Topology) + Send + Sync>) -> Option<Box<dyn Watch>> {
-        *self.0.handler.lock().unwrap() = Some(notify);
-        self.0.watching.store(true, Ordering::SeqCst);
-        Some(Box::new(Registered(Arc::clone(&self.0))))
+        let number = self.0.registrations.fetch_add(1, Ordering::SeqCst) + 1;
+        *self.0.handler.lock().unwrap() = Some((number, notify));
+        Some(Box::new(Registered(Arc::clone(&self.0), number)))
     }
 
     fn meters(&self) -> Arc<dyn MeterFactory> {

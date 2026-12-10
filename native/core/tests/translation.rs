@@ -14,7 +14,11 @@ mod common;
 
 use common::{error_code, Setup, Ui};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
 use astarot_core::controller::Services;
 use astarot_translation::fake::FakeProviders;
@@ -320,6 +324,270 @@ fn a_check_of_the_old_address_does_not_drop_the_connection_a_new_one_put_in() {
     }
 }
 
+/// What [`Scripted`] does with one connection.
+#[derive(Clone, Copy)]
+enum Step {
+    /// Closes it without answering: the request fails at once.
+    Close,
+    /// Tells the test that it came, then waits until the test lets it go, at most `for_at_most`,
+    /// and answers, or closes it without answering when `answers` is false.
+    Hold { answers: bool, for_at_most: Duration },
+}
+
+/// A stand-in LM Studio and Ollama on a loopback port, which does with each connection, in the
+/// order they come, the next step the test scripted, and answers when none is left. Every
+/// answer lists one model, `old`: `data[].id` for LM Studio's `/models`, `models[].name` for
+/// Ollama's `/api/tags`, and Ollama's root needs only the 200.
+struct Scripted {
+    url: String,
+    steps: Arc<Mutex<VecDeque<Step>>>,
+    came: mpsc::Receiver<()>,
+    /// What lets each held connection go on, in the order they came.
+    held: Arc<Mutex<VecDeque<mpsc::Sender<()>>>>,
+    /// The connections that came.
+    connections: Arc<AtomicUsize>,
+}
+
+impl Scripted {
+    fn start(prefix: &str, steps: &[Step]) -> Scripted {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://127.0.0.1:{}{prefix}", listener.local_addr().unwrap().port());
+        let steps = Arc::new(Mutex::new(steps.iter().copied().collect::<VecDeque<_>>()));
+        let (came_tx, came) = mpsc::channel();
+        let held = Arc::new(Mutex::new(VecDeque::new()));
+        let (script, queue) = (Arc::clone(&steps), Arc::clone(&held));
+        let connections = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&connections);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                counted.fetch_add(1, Ordering::SeqCst);
+                let step = script.lock().unwrap().pop_front();
+                // Queued here, as the connections come, so that they go on in that order.
+                let released = matches!(step, Some(Step::Hold { .. })).then(|| {
+                    let (release, released) = mpsc::channel::<()>();
+                    queue.lock().unwrap().push_back(release);
+                    released
+                });
+                let came_tx = came_tx.clone();
+                std::thread::spawn(move || {
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                        head.push(byte[0]);
+                    }
+                    let answers = match step {
+                        None => true,
+                        Some(Step::Close) => false,
+                        Some(Step::Hold { answers, for_at_most }) => {
+                            let _ = came_tx.send(());
+                            let _ = released.expect("queued when it came").recv_timeout(for_at_most);
+                            answers
+                        }
+                    };
+                    if answers {
+                        let body = r#"{"data":[{"id":"old"}],"models":[{"name":"old"}]}"#;
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body.as_bytes()));
+                    }
+                });
+            }
+        });
+        Scripted { url, steps, came, held, connections }
+    }
+
+    /// Scripts the next connections.
+    fn then(&self, steps: &[Step]) {
+        self.steps.lock().unwrap().extend(steps.iter().copied());
+    }
+
+    /// Waits until a held connection came.
+    fn wait_held(&self, what: &str) {
+        self.came.recv_timeout(common::TIMEOUT).unwrap_or_else(|_| panic!("{what} did not reach the server"));
+    }
+
+    /// Lets the held connection that came first go on, past any that stopped waiting.
+    fn release(&self) {
+        while let Some(release) = self.held.lock().unwrap().pop_front() {
+            if release.send(()).is_ok() {
+                return;
+            }
+        }
+    }
+
+    /// How many connections came.
+    fn connections(&self) -> usize {
+        self.connections.load(Ordering::SeqCst)
+    }
+}
+
+/// The servers that can be checked at first use, with the stand-in's models and its prefix.
+const LOCAL_SERVERS: [(&str, &str, &str, &str); 2] =
+    [("lmstudio", "LMStudio", "/lmstudio/v1", "qwen"), ("ollama", "Ollama", "/ollama", "phi4")];
+
+/// A tab's engine, chosen: the request is sent, not waited for.
+fn choose_engine(ui: &Ui, engine: &str) -> usize {
+    let mut engines = ui.ok("/get/data/selected_translation_engines", None);
+    engines["1"] = json!(engine);
+    ui.send("/set/data/selected_translation_engines", Some(engines))
+}
+
+/// A tab that chooses LM Studio or Ollama checks the saved address first (#457), under the
+/// tabs' request, not under the server's lock key. A new address saved meanwhile was connected,
+/// and the check of the old one then dropped that connection and its model on failing: the save
+/// had answered success, and the tab fell back as if the server could not be used (#2020, the
+/// first of the two paths PR #2021 left). The check now keeps what it found only while the
+/// address it asked is still the saved one. The old address here takes the check and is held
+/// until the new one is saved, then closed: the order does not hang on timing.
+#[test]
+fn a_check_at_first_use_does_not_drop_the_connection_a_new_address_put_in() {
+    let fake = FakeProviders::start();
+    for (name, engine, prefix, model) in LOCAL_SERVERS {
+        fake.models(prefix, &[model]);
+        // The start-up check fails at once, so that the tab's choice checks the address again.
+        let old = Scripted::start(prefix, &[Step::Close]);
+        let (ui, _) = start(&fake, json!({ format!("{}_URL", name.to_uppercase()): old.url.clone() }));
+        assert_eq!(ui.ready()[format!("/get/data/connected_{name}")], false, "{name}");
+        old.then(&[Step::Hold { answers: false, for_at_most: common::TIMEOUT }]);
+        let mark = choose_engine(&ui, engine);
+        old.wait_held("the check at first use");
+        let (save, url) = (format!("/set/data/{name}_url"), fake.url_of(prefix));
+        assert_eq!(ui.ok(&save, Some(json!(url))), json!(url), "{name}: the save does not wait for the check");
+        old.release();
+        let chosen = ui.wait_endpoint(mark, "/set/data/selected_translation_engines");
+        assert_eq!(chosen["result"]["1"], engine, "{name}: the tab keeps the server: {chosen}");
+        assert_eq!(ui.ok(&format!("/get/data/connected_{name}"), None), true, "{name}: the new connection stays");
+        assert_eq!(ui.ok(&format!("/get/data/selected_{name}_model"), None), model, "{name}");
+        assert_eq!(ui.ok(&format!("/get/data/selectable_{name}_model_list"), None), json!([model]), "{name}");
+        ui.ok("/run/shutdown", None);
+        assert_eq!(ui.saved()[format!("{}_URL", name.to_uppercase())], json!(url), "{name}");
+        ui.stop();
+    }
+}
+
+/// A check at first use that began before a check of the same address keeps nothing when that
+/// check ended first: the later answer stands. Here the server answers the check at first use
+/// only after it went away for the check from the settings, which answered that it failed; the
+/// check at first use must not put the connection back behind that answer.
+#[test]
+fn a_check_at_first_use_keeps_nothing_when_a_check_from_the_settings_ended_first() {
+    let fake = FakeProviders::start();
+    for (name, engine, prefix, _) in LOCAL_SERVERS {
+        let server = Scripted::start(prefix, &[Step::Close]);
+        let (ui, _) = start(&fake, json!({ format!("{}_URL", name.to_uppercase()): server.url.clone() }));
+        assert_eq!(ui.ready()[format!("/get/data/connected_{name}")], false, "{name}");
+        server.then(&[Step::Hold { answers: true, for_at_most: common::TIMEOUT }, Step::Close]);
+        let mark = choose_engine(&ui, engine);
+        server.wait_held("the check at first use");
+        let check = format!("/run/{name}_connection");
+        let failed = format!("CONNECTION_{}_FAILED", name.to_uppercase());
+        assert_eq!(refused(&ui, &check, Value::Null), (failed, json!(false)), "{name}");
+        server.release();
+        let chosen = ui.wait_endpoint(mark, "/set/data/selected_translation_engines");
+        assert_eq!(chosen["result"]["1"], "CTranslate2", "{name}: the tab falls back as the check said: {chosen}");
+        assert_eq!(ui.ok(&format!("/get/data/connected_{name}"), None), false, "{name}: the connection stays dropped");
+        assert_eq!(ui.ok(&format!("/get/data/selected_{name}_model"), None), Value::Null, "{name}");
+        ui.stop();
+    }
+}
+
+/// A tab that chooses an engine whose key was saved but not checked at start-up checks the key
+/// first (#457), under the tabs' request, not under the key's lock key. A delete of the key
+/// meanwhile then lost: the check kept the session it had made with the deleted key, offered the
+/// engine again and kept the tab on it, which then sent its translations with that key (RV-03 (1)
+/// in `docs/spec/atomicity.md`, #2054). The check now keeps what it found only while the key it
+/// used is still the saved one. Groq's address here holds the check until the key is deleted.
+#[test]
+fn a_check_at_first_use_does_not_bring_back_a_key_deleted_meanwhile() {
+    let fake = FakeProviders::start();
+    let groq = Scripted::start("/groq/v1", &[Step::Hold { answers: true, for_at_most: common::TIMEOUT }]);
+    let key = format!("gsk{}", "q".repeat(40));
+    let mut services = services(&fake, Arc::new(FakeLocal::default()));
+    services.translation.endpoints.groq = groq.url.clone();
+    let ui = Ui::with(Setup { saved: Some(json!({ "AUTH_KEYS": { "Groq_API": key } })), services, ..Setup::default() });
+    let offered = ui.ready()["/get/data/selectable_translation_engines"].clone();
+    assert!(offered.as_array().unwrap().contains(&json!("Groq_API")), "{offered}");
+    let mark = choose_engine(&ui, "Groq_API");
+    groq.wait_held("the check at first use");
+    assert_eq!(ui.ok("/delete/data/groq_auth_key", None), Value::Null, "the delete does not wait for the check");
+    groq.release();
+    let chosen = ui.wait_endpoint(mark, "/set/data/selected_translation_engines");
+    assert_eq!(chosen["result"]["1"], "CTranslate2", "the tab falls back: {chosen}");
+    let offered = ui.ok("/get/data/selectable_translation_engines", None);
+    assert!(!offered.as_array().unwrap().contains(&json!("Groq_API")), "the deleted key's engine came back: {offered}");
+    assert_eq!(ui.ok("/get/data/selectable_groq_model_list", None), json!([]), "the check's models came back");
+    assert_eq!(ui.ok("/get/data/selected_groq_model", None), Value::Null);
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.kept_key("AUTH_KEYS", "Groq_API"), Value::Null);
+    ui.stop();
+}
+
+/// Two checks of an engine at first use can run at once: the tab's that chose it, and a message's
+/// that needs it before that one ended. The tab's kept its session, the key was deleted, and the
+/// message's check, which then found its key gone, answered that the engine was ready because a
+/// session was there: the delete had kept the session made with the deleted key, and the message
+/// sent its translation with that key (#2054). The delete now drops the session with the key.
+/// Groq's address here holds both checks, the tab's until the test lets it go, then the
+/// message's until the key is deleted; nothing may reach Groq after them.
+#[test]
+fn a_message_s_check_does_not_send_with_a_key_deleted_after_another_check_kept_it() {
+    let fake = FakeProviders::start();
+    let hold = Step::Hold { answers: true, for_at_most: common::TIMEOUT };
+    let groq = Scripted::start("/groq/v1", &[hold, hold]);
+    let key = format!("gsk{}", "q".repeat(40));
+    let mut services = services(&fake, Arc::new(FakeLocal::default()));
+    services.translation.endpoints.groq = groq.url.clone();
+    let ui = Ui::with(Setup { saved: Some(json!({ "AUTH_KEYS": { "Groq_API": key } })), services, ..Setup::default() });
+    ui.ready();
+    assert_eq!(ui.ok("/set/enable/translation", None), true);
+    let chosen = choose_engine(&ui, "Groq_API");
+    groq.wait_held("the tab's check");
+    let sent = ui.send("/run/send_message_box", Some(json!({ "id": "m1", "message": "hello" })));
+    groq.wait_held("the message's check");
+    groq.release();
+    assert_eq!(ui.wait_endpoint(chosen, "/set/data/selected_translation_engines")["result"]["1"], "Groq_API");
+    assert_eq!(ui.ok("/delete/data/groq_auth_key", None), Value::Null);
+    groq.release();
+    ui.wait_endpoint(sent, "/run/send_message_box");
+    assert_eq!(groq.connections(), 2, "a translation went to Groq with the deleted key");
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.kept_key("AUTH_KEYS", "Groq_API"), Value::Null);
+    ui.stop();
+}
+
+/// Reading the model list of LM Studio or Ollama asks the live connection, and the model choice
+/// takes the list it gave as recent for 30 s. The read ran apart from a save of a new address, so
+/// the list of the old server, asked before the save and given after it, stood for the new one's,
+/// and a model of the new server was refused (the second path PR #2021 left). The read now takes
+/// turns with the save. The old server holds the read until the save answered, or for 0.5 s
+/// when the save waits for the read, within the 2 s the tests' transport waits for an answer.
+#[test]
+fn a_model_list_read_of_the_old_server_does_not_stand_for_a_new_one() {
+    let fake = FakeProviders::start();
+    for (name, _, prefix, model) in LOCAL_SERVERS {
+        fake.models(prefix, &[model]);
+        let old = Scripted::start(prefix, &[]);
+        let (ui, _) = start(&fake, json!({ format!("{}_URL", name.to_uppercase()): old.url.clone() }));
+        assert_eq!(ui.ready()[format!("/get/data/selected_{name}_model")], "old", "{name}");
+        old.then(&[Step::Hold { answers: true, for_at_most: Duration::from_millis(500) }]);
+        let list = format!("/get/data/selectable_{name}_model_list");
+        let mark = ui.send(&list, None);
+        old.wait_held("the model list's read");
+        let (save, url) = (format!("/set/data/{name}_url"), fake.url_of(prefix));
+        ui.send(&save, Some(json!(url)));
+        assert_eq!(ui.wait_endpoint(mark, &save)["result"], json!(url), "{name}");
+        old.release();
+        assert_eq!(ui.wait_endpoint(mark, &list)["result"], json!(["old"]), "{name}");
+        let answered = |endpoint: &str| ui.lines().iter().skip(mark).position(|l| l["endpoint"] == endpoint).expect("answered");
+        assert!(answered(&list) < answered(&save), "{name}: the save waits for the read");
+        assert_eq!(ui.ok(&format!("/set/data/selected_{name}_model"), Some(json!(model))), model, "{name}: the new server's model");
+        ui.stop();
+    }
+}
+
 #[test]
 fn a_saved_ollama_url_is_checked_at_start_up_and_a_public_one_is_dropped() {
     let fake = FakeProviders::start();
@@ -336,6 +604,49 @@ fn a_saved_ollama_url_is_checked_at_start_up_and_a_public_one_is_dropped() {
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["OLLAMA_URL"], "");
     ui.stop();
+}
+
+/// Start-up checks LM Studio and Ollama at the saved address without the server's lock key and
+/// keeps what it found as it comes. A new address saved while it asked the old one was connected,
+/// and start-up then put the old server's connection back under the new address (RV-14 in
+/// `docs/spec/atomicity.md`, #2056). The save now waits for start-up to end. The old server holds
+/// start-up's check here; the save is not answered while it holds, and then runs after start-up.
+/// A read of the model list sent after the save takes its turn after it: it answers the new
+/// server's list, not the empty one of the connection start-up had not put in yet. The 0.5 s
+/// given to the save before letting the check go only decides whether a save or a read that does
+/// not wait would be caught; one that waits is never answered meanwhile. Both stay within the 2 s
+/// the tests' transport waits for an answer.
+#[test]
+fn a_new_address_saved_during_start_up_waits_for_it_and_stands() {
+    let fake = FakeProviders::start();
+    for (name, engine, prefix, model) in LOCAL_SERVERS {
+        fake.models(prefix, &[model]);
+        let old = Scripted::start(prefix, &[Step::Hold { answers: true, for_at_most: common::TIMEOUT }]);
+        let local = Arc::new(FakeLocal::default());
+        let saved = json!({ format!("{}_URL", name.to_uppercase()): old.url.clone() });
+        let ui = Ui::with(Setup { saved: Some(saved), services: services(&fake, local), ..Setup::default() });
+        old.wait_held("start-up's check");
+        let (save, url) = (format!("/set/data/{name}_url"), fake.url_of(prefix));
+        let mark = ui.send(&save, Some(json!(url)));
+        let list = format!("/get/data/selectable_{name}_model_list");
+        ui.send(&list, None);
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(ui.on(mark, &save).is_empty(), "{name}: the save ran during start-up: {:?}", ui.on(mark, &save));
+        assert!(ui.on(mark, &list).is_empty(), "{name}: the read went before the save: {:?}", ui.on(mark, &list));
+        old.release();
+        ui.ready();
+        let answer = ui.wait_endpoint(mark, &save);
+        assert_eq!(answer["result"], json!(url), "{name}: {answer}");
+        assert_eq!(ui.wait_endpoint(mark, &list)["result"], json!([model]), "{name}: the read after the save");
+        assert_eq!(ui.ok(&format!("/get/data/connected_{name}"), None), true, "{name}");
+        assert_eq!(ui.ok(&list, None), json!([model]), "{name}: the new server's models");
+        assert_eq!(ui.ok(&format!("/get/data/selected_{name}_model"), None), model, "{name}");
+        let offered = ui.ok("/get/data/selectable_translation_engines", None);
+        assert!(offered.as_array().unwrap().contains(&json!(engine)), "{name}: {offered}");
+        ui.ok("/run/shutdown", None);
+        assert_eq!(ui.saved()[format!("{}_URL", name.to_uppercase())], json!(url), "{name}");
+        ui.stop();
+    }
 }
 
 /// The URLs the HTTP client cannot read as written (PR #2015): brackets around a host that is not
@@ -359,6 +670,10 @@ fn a_url_the_client_cannot_read_is_refused_when_saved_and_the_connection_stays()
         format!("http://[::1]{port}/ollama"),
         "http://[::1]x/ollama".to_string(),
         format!("https://[example.com]:{port}/ollama"),
+        format!("http://127.0.0.1:{port}/ollama#"),
+        format!("http://127.0.0.1:{port}/ollama\u{7f}"),
+        format!("http://127.0.0.1:{port}/\u{80}ollama"),
+        format!("http://\u{212a}.local:{port}/ollama"),
     ];
     let compatible = ui.ok("/get/data/openai_compatible_url", None);
     for bad in &unreadable {
@@ -376,13 +691,17 @@ fn a_url_the_client_cannot_read_is_refused_when_saved_and_the_connection_stays()
     assert_eq!(ui.saved()["OLLAMA_URL"], json!(url));
     ui.stop();
 
-    let (ui, _) = start(&fake, json!({ "OLLAMA_URL": unreadable[0] }));
-    assert_eq!(ui.ready()["/get/data/ollama_url"], "");
-    let notice = ui.wait_endpoint(0, "/set/data/ollama_url");
-    assert_eq!((notice["status"].clone(), error_code(&notice)), (json!(400), "CONNECTION_OLLAMA_URL_INVALID"));
-    ui.ok("/run/shutdown", None);
-    assert_eq!(ui.saved()["OLLAMA_URL"], "");
-    ui.stop();
+    // One saved before the check refused it is emptied at the start, and the user is asked to set
+    // it again: a bracket form, and an empty fragment, which Python saved as well.
+    for saved in [&unreadable[0], &unreadable[4]] {
+        let (ui, _) = start(&fake, json!({ "OLLAMA_URL": saved }));
+        assert_eq!(ui.ready()["/get/data/ollama_url"], "", "{saved}");
+        let notice = ui.wait_endpoint(0, "/set/data/ollama_url");
+        assert_eq!((notice["status"].clone(), error_code(&notice)), (json!(400), "CONNECTION_OLLAMA_URL_INVALID"), "{saved}");
+        ui.ok("/run/shutdown", None);
+        assert_eq!(ui.saved()["OLLAMA_URL"], "", "{saved}");
+        ui.stop();
+    }
 }
 
 #[test]

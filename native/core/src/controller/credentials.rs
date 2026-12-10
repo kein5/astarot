@@ -29,7 +29,8 @@ struct Translation {
     engine: &'static str,
     list: Setting<Vec<Value>>,
     selected: Setting<Option<String>>,
-    /// Whether the endpoints wait for start-up (`"status": False` in Python's `mapping`).
+    /// Whether the reads wait for start-up (`"status": False` in Python's `mapping`). The delete
+    /// always waits (#2056).
     wait: bool,
 }
 
@@ -83,13 +84,26 @@ fn notification<T>(key: Setting<T>) -> String {
 }
 
 impl Core {
+    /// Sets one engine's entry of a status map (`SELECTABLE_TRANSLATION_ENGINE_STATUS`,
+    /// `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS`) in the map as it is now. Requests, the messages'
+    /// threads and the checks each write their own engine's entry, some under the credential lock
+    /// and some under none: a map read, changed and stored back put another engine's entry
+    /// written meanwhile back to what it was (`docs/spec/atomicity.md`, AR-04, RV-04).
+    pub(crate) fn set_status_entry(&self, status_key: Setting<Value>, engine: &str, available: bool) {
+        self.config().update(status_key.name(), |status| match status {
+            Value::Object(map) => {
+                let mut map = map.clone();
+                map.insert(engine.to_string(), json!(available));
+                Value::Object(map)
+            }
+            Value::Null => json!({ engine: available }),
+            other => other.clone(),
+        });
+    }
+
     /// Marks an engine unavailable in one of the status maps.
     fn mark_unavailable(&self, status_key: Setting<Value>, engine: &str) {
-        let mut status = self.config().read(status_key);
-        if let Some(map) = status.as_object_mut() {
-            map.insert(engine.to_string(), json!(false));
-        }
-        self.config().store_json(status_key, status);
+        self.set_status_entry(status_key, engine, false);
     }
 
     /// Empties a model list and its choice, and tells the UI (`setattr(config, ..., [])`, `None`).
@@ -100,12 +114,14 @@ impl Core {
         self.notify(&notification(selected), self.config().read_json(selected));
     }
 
-    /// `_delTranslationEngineAuthKey` (and `delDeeplAuthKey`, which has no models).
+    /// `_delTranslationEngineAuthKey` (and `delDeeplAuthKey`, which has no models). The session
+    /// made with the key goes with it, so no translation or check takes it up again (#2054).
     pub(crate) fn delete_translation_key(&self, engine: &str, models: Option<(Setting<Vec<Value>>, Setting<Option<String>>)>) -> Reply {
         let _guard = self.credential_lock.lock().unwrap();
         if self.config().update_key(keys::AUTH_KEYS, engine, None).is_err() {
             return Reply::status(500, "Internal error");
         }
+        self.forget_translator(engine);
         if let Some((list, selected)) = models {
             self.forget_models(list, selected);
         }
@@ -172,7 +188,8 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     for provider in TRANSLATION {
         let Translation { name, engine, list, selected, wait } = provider;
         b.add(&format!("/get/data/{name}_auth_key"), wait, read(b.core, keys::AUTH_KEYS, engine));
-        b.with(&format!("/delete/data/{name}_auth_key"), wait, move |core, _| {
+        // The deletes wait for start-up, as the saves do (`translation::add`, #2056).
+        b.with(&format!("/delete/data/{name}_auth_key"), WAIT, move |core, _| {
             core.delete_translation_key(engine, Some((list, selected)))
         });
         b.get(&format!("/get/data/selectable_{name}_model_list"), wait, list);
@@ -180,14 +197,14 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     }
 
     b.add("/get/data/openai_compatible_auth_key", OPEN, read(b.core, keys::AUTH_KEYS, "OpenAI_Compatible"));
-    b.with("/delete/data/openai_compatible_auth_key", OPEN, |core, _| {
+    b.with("/delete/data/openai_compatible_auth_key", WAIT, |core, _| {
         core.delete_translation_key(
             "OpenAI_Compatible",
             Some((keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, keys::SELECTED_OPENAI_COMPATIBLE_MODEL)),
         )
     });
     b.get("/get/data/openai_compatible_url", OPEN, keys::OPENAI_COMPATIBLE_URL);
-    b.with("/set/data/openai_compatible_url", OPEN, |core, data| {
+    b.with("/set/data/openai_compatible_url", WAIT, |core, data| {
         let key_saved = |config: &Config| config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
         core.set_endpoint_url(keys::OPENAI_COMPATIBLE_URL, key_saved, UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, data)
     });
@@ -199,19 +216,75 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     // Core only (#277): the Ollama URL and the official machine translation APIs.
     b.get("/get/data/ollama_url", OPEN, keys::OLLAMA_URL);
     b.add("/get/data/google_cloud_auth_key", OPEN, read(b.core, keys::AUTH_KEYS, "Google_Cloud_API"));
-    b.with("/delete/data/google_cloud_auth_key", OPEN, |core, _| core.delete_translation_key("Google_Cloud_API", None));
+    b.with("/delete/data/google_cloud_auth_key", WAIT, |core, _| core.delete_translation_key("Google_Cloud_API", None));
     b.get("/get/data/papago_client_id", OPEN, keys::PAPAGO_CLIENT_ID);
     b.add("/get/data/papago_auth_key", OPEN, read(b.core, keys::AUTH_KEYS, "Papago_API"));
-    b.with("/delete/data/papago_auth_key", OPEN, |core, _| core.delete_translation_key("Papago_API", None));
+    b.with("/delete/data/papago_auth_key", WAIT, |core, _| core.delete_translation_key("Papago_API", None));
 
     // Recognition
     for service in TRANSCRIPTION {
         let name = service.name;
         b.add(&format!("/get/data/{name}_auth_key"), OPEN, read(b.core, keys::TRANSCRIPTION_AUTH_KEYS, service.engine));
-        b.with(&format!("/delete/data/{name}_auth_key"), OPEN, move |core, _| core.delete_transcription_key(&service));
+        b.with(&format!("/delete/data/{name}_auth_key"), WAIT, move |core, _| core.delete_transcription_key(&service));
     }
-    b.with("/set/data/custom_whisper_url", OPEN, |core, data| {
+    b.with("/set/data/custom_whisper_url", WAIT, |core, data| {
         let key_saved = |config: &Config| config.read(keys::TRANSCRIPTION_AUTH_KEYS).has("Custom_Whisper");
         core.set_endpoint_url(keys::TRANSCRIPTION_CUSTOM_URL, key_saved, UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, data)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::keys;
+    use crate::controller::{Core, Services};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    /// A core that is made and never started, with its settings in `dir`.
+    fn core(dir: &std::path::Path) -> Arc<Core> {
+        crate::controller::test_support::core(dir, Services::default())
+    }
+
+    // RV-04 (`docs/spec/atomicity.md`): each writer of an engine status map read the whole map,
+    // set its own engine's entry and stored the map back. Two writers of two engines at once,
+    // say a key accepted under the credential lock and a provider failing on a message's thread,
+    // put the other's entry back to what it was. Nothing outside can stop a writer between its
+    // read and its store, so the test lets many writers of different engines run together: each
+    // engine's last write must be what its entry says at the end, whatever ran meanwhile.
+    #[test]
+    fn an_engine_s_status_never_puts_back_another_engine_s_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let engines: Vec<String> = (0..8).map(|i| format!("Engine_{i}")).collect();
+        for status in [keys::SELECTABLE_TRANSLATION_ENGINE_STATUS, keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS] {
+            core.config().store_json(status, json!({}));
+            std::thread::scope(|scope| {
+                for engine in &engines {
+                    let core = &core;
+                    scope.spawn(move || {
+                        for round in 0..200 {
+                            core.set_status_entry(status, engine, round % 2 == 1);
+                        }
+                    });
+                }
+            });
+            let entries = core.config().read_json(status);
+            for engine in &engines {
+                assert_eq!(entries[engine.as_str()], json!(true), "{}: {engine} lost its last write: {entries}", status.name());
+            }
+        }
+    }
+
+    #[test]
+    fn a_status_entry_keeps_the_others_and_starts_a_map_that_is_not_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let status = keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS;
+        core.config().store_json(status, json!({ "Deepgram": true, "OpenAI_Whisper": false }));
+        core.set_status_entry(status, "OpenAI_Whisper", true);
+        assert_eq!(core.config().read_json(status), json!({ "Deepgram": true, "OpenAI_Whisper": true }));
+        core.config().store_json(status, Value::Null);
+        core.set_status_entry(status, "Deepgram", false);
+        assert_eq!(core.config().read_json(status), json!({ "Deepgram": false }));
+    }
 }

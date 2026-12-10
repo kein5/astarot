@@ -8,7 +8,8 @@ import type { Vocabulary } from "../../../../../../logics/transcription/vocabula
 // and read back from a file the user picks into the draft.
 const BUILTIN = ["VRChat=ブイアールチャット,ブイチャ", "Quest=クエスト"];
 
-async function setup(reply: unknown = { status: 200, result: { file: "vocabulary-20261120-153000.txt" } }, builtin: readonly string[] | null = BUILTIN) {
+async function setup(reply: unknown = { status: 200, result: { file: "vocabulary-20261120-153000.txt" } }, builtin: readonly string[] | null = BUILTIN,
+    answer: (endpoint: string) => Promise<unknown> | unknown = () => reply) {
     const runtime = hooks(), given: Vocabulary[] = [], sent: [string, unknown][] = [];
     const { VocabularyFiles } = await loadModule<typeof import("./VocabularyFiles.tsx")>(new URL("./VocabularyFiles.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string, options?: object) => options ? `${key}:${JSON.stringify(options)}` : key }) },
@@ -17,7 +18,7 @@ async function setup(reply: unknown = { status: 200, result: { file: "vocabulary
     const vocabulary: Vocabulary = { builtin: true, terms: ["猫丸=ねこまる"] };
     const props = { builtin, vocabulary, disabled: false,
         onVocabulary: (next: Vocabulary) => { given.push(next); props.vocabulary = { builtin: true, ...next }; },
-        send: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return reply; } };
+        send: async (endpoint: string, data?: unknown) => { sent.push([endpoint, data]); return answer(endpoint); } };
     const render = () => runtime.render(VocabularyFiles, props);
     const button = (label: string) => findIn(render(), node => node.type === kitStandIns.Button && node.props.children === label).props;
     const lines = () => nodesIn(findIn(render(), node => node.props?.role === "status")).filter(node => node.type === "p").map(node => node.props.children);
@@ -29,8 +30,101 @@ async function setup(reply: unknown = { status: 200, result: { file: "vocabulary
         await settle();
         assert.equal(target.value, "", "the same file can be picked again");
     };
-    return { render, button, lines, pick, settle, props, given, sent };
+    const field = () => findIn(render(), node => node.type === kitStandIns.TextField).props;
+    const type = (url: string) => field().onChange({ target: { value: url } });
+    return { render, button, lines, pick, settle, props, given, sent, field, type };
 }
+
+// #2049: a dictionary file shared by its URL. The core fetches it (the page reaches only the core)
+// and the text goes the way of a file the user picked.
+const fetched = (text: string) => ({ status: 200, result: { text } });
+
+test("a file at a URL becomes the draft's dictionary as a picked file does", async () => {
+    const s = await setup(fetched("猫丸=ねこ\nMidnight Rooftop\nVRChat=ブイアールチャット,ブイチャ\nx,y\n"));
+    assert.equal(s.button("realtime.vocabulary_url_import").disabled, true, "nothing to fetch before a URL is typed");
+    assert.deepEqual([s.field().type, s.field().spellCheck], ["url", false]);
+    s.type("  https://example.com/vocabulary.txt ");
+    s.button("realtime.vocabulary_url_import").onClick();
+    // While it is fetched, the page says so and the button waits.
+    assert.deepEqual(s.lines(), ["realtime.vocabulary_url_fetching"]);
+    assert.equal(s.button("realtime.vocabulary_url_import").disabled, true);
+    await s.settle();
+    assert.deepEqual(s.sent, [["/run/fetch_vocabulary", { url: "https://example.com/vocabulary.txt" }]]);
+    assert.deepEqual(s.given, [{ builtin: true, terms: ["猫丸=ねこ", "Midnight Rooftop"], removed: ["Quest"] }]);
+    assert.deepEqual(s.lines(), ["realtime.vocabulary_url_done", "realtime.vocabulary_import_counts:{\"own\":2,\"changed\":0,\"removed\":1}",
+        "realtime.vocabulary_import_skipped:{\"parts\":\"realtime.vocabulary_import_invalid:{\\\"count\\\":1}\"}"]);
+    assert.equal(s.button("realtime.vocabulary_url_import").disabled, false);
+    // The same file again leaves the draft as it is.
+    s.field().onKeyDown({ key: "Enter", nativeEvent: { isComposing: false }, preventDefault() {} });
+    await s.settle();
+    assert.equal(s.given.length, 1);
+    assert.equal(s.lines()[0], "realtime.vocabulary_url_nothing");
+});
+
+test("a file at a URL without a term changes nothing and says so", async () => {
+    const s = await setup(fetched("# notes only\n"));
+    s.type("https://example.com/vocabulary.txt");
+    s.button("realtime.vocabulary_url_import").onClick();
+    await s.settle();
+    assert.deepEqual([s.given, s.lines()], [[], ["realtime.vocabulary_url_empty"]]);
+    assert.equal(findIn(s.render(), node => node.props?.role === "status").props.className, "status problem");
+});
+
+test("each reason a URL could not be read is said as a problem", async () => {
+    for (const [reply, line] of [
+        [{ status: 400, result: { error_code: "realtime_vocabulary_url_invalid" } }, "realtime.vocabulary_url_invalid"],
+        [{ status: 400, result: { error_code: "realtime_vocabulary_fetch_failed" } }, "realtime.vocabulary_url_failed"],
+        [{ status: 400, result: { error_code: "realtime_vocabulary_too_large" } }, "realtime.vocabulary_url_too_large"],
+        [{ status: 400, result: { error_code: "realtime_vocabulary_unreadable" } }, "realtime.vocabulary_url_unreadable"],
+        // Not sent, an answer of another shape, or another refusal: it was not fetched.
+        [false, "realtime.vocabulary_url_failed"],
+        [{ status: 200, result: { text: 7 } }, "realtime.vocabulary_url_failed"],
+        [{ status: 500, result: "Internal error" }, "realtime.vocabulary_url_failed"],
+    ] as const) {
+        const s = await setup(reply);
+        s.type("https://example.com/vocabulary.txt");
+        s.button("realtime.vocabulary_url_import").onClick();
+        await s.settle();
+        assert.deepEqual([s.given, s.lines()], [[], [line]], JSON.stringify(reply));
+        assert.equal(findIn(s.render(), node => node.props?.role === "status").props.className, "status problem");
+    }
+});
+
+test("a URL is not fetched before the built-in terms are known, nor while the page is disabled", async () => {
+    const s = await setup(fetched("Quest"), null);
+    s.type("https://example.com/vocabulary.txt");
+    assert.equal(s.button("realtime.vocabulary_url_import").disabled, true);
+    s.field().onKeyDown({ key: "Enter", nativeEvent: { isComposing: false }, preventDefault() {} });
+    await s.settle();
+    assert.deepEqual(s.sent, []);
+    const d = await setup(fetched("Quest"));
+    d.props.disabled = true;
+    d.type("https://example.com/vocabulary.txt");
+    assert.equal(d.button("realtime.vocabulary_url_import").disabled, true);
+    assert.equal(d.field().readOnly, true);
+});
+
+test("the text applies to the draft as it is when the fetch ends", async () => {
+    // The built-in terms turned off while the file is fetched stay off.
+    let reply: (value: unknown) => void = () => {};
+    const s = await setup(undefined, BUILTIN, () => new Promise(resolve => { reply = resolve; }));
+    s.type("https://example.com/vocabulary.txt");
+    s.button("realtime.vocabulary_url_import").onClick();
+    await s.settle();
+    s.props.vocabulary = { builtin: false, terms: ["猫丸=ねこまる"] };
+    s.render();
+    reply(fetched("Midnight Rooftop\n"));
+    await s.settle();
+    assert.deepEqual(s.given, [{ builtin: false, terms: ["Midnight Rooftop"], removed: ["VRChat", "Quest"] }]);
+});
+
+test("Enter while a word is being composed does not fetch", async () => {
+    const s = await setup(fetched("Quest"));
+    s.type("https://example.com/vocabulary.txt");
+    s.field().onKeyDown({ key: "Enter", nativeEvent: { isComposing: true }, preventDefault() {} });
+    await s.settle();
+    assert.deepEqual(s.sent, []);
+});
 
 test("a file read in becomes the draft's dictionary and says what it holds", async () => {
     const s = await setup();

@@ -597,7 +597,8 @@ test("the input needs the managed microphone or its output device, and the fold 
     const prepare = buttonNamed(setup, "voice.prepare_microphone");
     assert.equal(prepare.props.disabled, false);
     prepare.props.onClick();
-    assert.deepEqual(v.sent.at(-1), ["/set/data/voice_settings", { routing: "managed", monitor: "off" }]);
+    // The route alone: the main window changes the other fields (AR-07).
+    assert.deepEqual(v.sent.at(-1), ["/set/data/voice_settings", { routing: "managed" }]);
     const column = findIn(setup, node => node.type === "div" && find(node, inner => inner.type === "button") !== null);
     assert.equal(classesOf(column).length, 2);
     assert.deepEqual(alerts(setup), ["voice_setup_errors.mic_failed"]);

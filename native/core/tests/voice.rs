@@ -224,6 +224,51 @@ fn the_dictionary_is_written_out_to_a_file_the_settings_read_back() {
     run.ui.stop();
 }
 
+/// A server on this PC that answers every request with `answer`, a whole HTTP response.
+fn answering(answer: &'static [u8]) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut head = [0u8; 2048];
+            let _ = stream.read(&mut head);
+            let _ = stream.write_all(answer);
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+// #2049: a dictionary file read from a URL. The core fetches it and hands its text to the settings
+// page, which reads it as a file it picked; neither the URL nor the terms reach the log.
+#[test]
+fn a_dictionary_is_read_from_a_url_for_the_settings_page() {
+    let run = start(json!({}), Platform::Windows);
+    let base = answering("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 20\r\nConnection: close\r\n\r\n猫丸=ねこまる\n".as_bytes());
+    let url = format!("{base}/secret-dictionary.txt");
+    let answer = run.ui.ok("/run/fetch_vocabulary", Some(json!({ "url": format!("  {url} ") })));
+    assert_eq!(answer, json!({ "text": "猫丸=ねこまる\n" }));
+    let page = answering(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>");
+    // One byte over the 256 KB a picked file may have.
+    let mut large = format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", 256 * 1024 + 1).into_bytes();
+    large.resize(large.len() + 256 * 1024 + 1, b'a');
+    let large = answering(Box::leak(large.into_boxed_slice()));
+    for (data, code) in [
+        (json!({ "url": format!("{page}/") }), "realtime_vocabulary_unreadable"),
+        (json!({ "url": format!("{large}/") }), "realtime_vocabulary_too_large"),
+        (json!({ "url": "http://example.com/terms.txt" }), "realtime_vocabulary_url_invalid"),
+        (json!({}), "realtime_vocabulary_url_invalid"),
+        // Nothing listens there (the test's network reaches only this PC).
+        (json!({ "url": "https://example.com/terms.txt" }), "realtime_vocabulary_fetch_failed"),
+    ] {
+        let refused = run.ui.request("/run/fetch_vocabulary", Some(data.clone()));
+        assert_eq!((refused["status"].as_u64(), &refused["result"]["error_code"]), (Some(400), &json!(code)), "{data}");
+    }
+    let log = run.process_log();
+    assert!(!log.contains("猫丸") && !log.contains("secret-dictionary"), "the URL or a term reached process.log");
+    run.ui.stop();
+}
+
 #[test]
 fn a_stop_or_mute_cancels_speech_and_a_stale_stamp_is_refused() {
     let run = start(json!({}), Platform::Windows);
@@ -498,6 +543,28 @@ fn speech_servers_the_switch_starts_are_its_own_and_go_with_it() {
     assert_eq!(answer["status"], 409);
     assert!(["speech_server_model_invalid", "speech_server_start_failed"].contains(&error_code(&answer)), "{answer}");
     run.ui.stop();
+}
+
+// #2006: a TTS model file that a later speech.cpp reads, or of a kind this one does not run, is told
+// by its own code when the switch starts its server, not as the general failure or as a damaged file.
+// (The stand-in reads a file that begins with "GGUF NEWER" or "GGUF FOREIGN" as speech.cpp 0.15.0
+// reads such files.)
+#[test]
+fn a_tts_model_file_for_another_speech_cpp_is_told_by_its_own_code() {
+    for (content, code) in [(&b"GGUF NEWER"[..], "speech_server_model_too_new"), (b"GGUF FOREIGN", "speech_server_model_unsupported")] {
+        let models = tempfile::tempdir().unwrap();
+        let model = models.path().join("tts.gguf");
+        std::fs::write(&model, content).unwrap();
+        let row = |model: &str| json!({ "model": model, "vad_model": "", "diarization_model": "", "voice_file": "", "device": "auto", "low_latency": false });
+        let speech = json!({ "version": 1, "profiles": { "japanese": row(model.canonicalize().unwrap().to_str().unwrap()), "multilingual": row(""), "asr": row("") } });
+        let saved = json!({ "SPEECH_SERVER_SETTINGS": speech, "VOICE_SETTINGS": { "mode": "original", "output_device": OUTPUT, "japanese_server": "bundled" } });
+        let run = start_with(saved, Platform::Windows, FakeVoice::new(), FakeAudio::new(), true);
+        let answer = run.enable();
+        assert_eq!(answer["status"], 409, "{answer}");
+        assert_eq!(error_code(&answer), code, "{answer}");
+        assert_eq!(run.ui.ok("/get/data/speech_server_state", None)["japanese"]["error_code"], code);
+        run.ui.stop();
+    }
 }
 
 // #1154 ("B" of the model decided on 2026-11-28): with the choice on, the launch starts the bundled
@@ -905,7 +972,7 @@ fn model_options_and_installed_engines_are_asked_without_speaking() {
     assert_eq!(error_code(&run.ui.request("/get/data/tts_model_options", Some(json!({ "role": "other" })))), "tts_role_invalid");
     let options = run.ui.ok("/get/data/tts_model_options", Some(json!({ "role": "multilingual", "request_id": "r-1" })));
     // The voices the model lists reach the UI, to choose from (#1266).
-    assert_eq!(options["options"], json!({ "model": "qwen3-tts", "seed": { "minimum": 0, "maximum": 1000 }, "instructions": true, "voices": [
+    assert_eq!(options["options"], json!({ "model": "qwen3-tts", "seed": { "minimum": 0, "maximum": 1000 }, "instructions": true, "voice_caption": false, "tags": false, "voices": [
         { "name": "ono_anna", "language": "ja", "gender": "female", "description": "Playful Japanese female voice." },
         { "name": "ryan", "language": "en", "gender": "male", "description": "Dynamic male voice with rhythm." }] }));
     assert_eq!((options["request_id"].as_str(), options["server"].as_str(), options["error_code"].clone()), (Some("r-1"), Some("external"), Value::Null));
@@ -1956,16 +2023,18 @@ fn speech_goes_through_a_running_conversion_when_chosen() {
     // generation read just before is refused as stale, so it is asked again until it holds.
     eventually("TTS turns on", || run.enable()["result"]["tts_enabled"] == true);
     let mark = run.ui.lines().len();
-    run.ui.ok("/run/send_message_box", Some(json!({ "id": "c-1", "message": "through" })));
-    eventually("the speech is converted", || run.ui.on(mark, "/run/io_trace").iter().any(|t| t["result"]["outputs"]["speech"]["converted"] == true));
-    // No output of its own was opened for the speech: it went into the conversion.
-    assert!(run.voice.played().iter().all(|p| p.rate == 48000), "speech opened a device of its own");
     // #861: this failed on Windows a few times without saying whether the speech was late, failed
-    // or was cancelled; the status and the speech's trace say it.
-    eventually_or("the speech completes", || run.status()["completed"] == 1, || {
+    // or was cancelled; the status (with `last_error_detail`, #1042) and the speech's trace say it.
+    // Both waits say it, so a speech that fails before it reaches the conversion says how too.
+    let explain = || {
         let traces: Vec<Value> = run.ui.on(mark, "/run/io_trace").into_iter().map(|t| t["result"]["outputs"]["speech"].clone()).collect();
         format!("voice status {}; speech traces {traces:?}; direct voice {}", run.status(), run.ui.ok("/get/data/direct_voice_state", None))
-    });
+    };
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "c-1", "message": "through" })));
+    eventually_or("the speech is converted", || run.ui.on(mark, "/run/io_trace").iter().any(|t| t["result"]["outputs"]["speech"]["converted"] == true), explain);
+    // No output of its own was opened for the speech: it went into the conversion.
+    assert!(run.voice.played().iter().all(|p| p.rate == 48000), "speech opened a device of its own");
+    eventually_or("the speech completes", || run.status()["completed"] == 1, explain);
     run.ui.stop();
 }
 

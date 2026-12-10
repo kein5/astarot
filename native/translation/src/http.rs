@@ -49,6 +49,9 @@ pub enum HttpError {
     Protocol,
     /// The request's [`Cancel`] ended it.
     Cancelled,
+    /// The body was larger than the request allowed ([`Request::max_body`]). Only a request that
+    /// sets its own limit gets it; the client's own cap stays [`HttpError::Protocol`].
+    TooLarge,
 }
 
 impl HttpError {
@@ -60,6 +63,7 @@ impl HttpError {
             HttpError::Io => "connection_failed",
             HttpError::Protocol => "protocol_error",
             HttpError::Cancelled => "cancelled",
+            HttpError::TooLarge => "too_large",
         }
     }
 }
@@ -133,11 +137,14 @@ pub struct Request<'a> {
     /// Ends the request when it is cancelled ([`HttpError::Cancelled`]); without one, the
     /// request runs until its answer or its timeouts.
     pub cancel: Option<Cancel>,
+    /// The most bytes of the answer's body to read; a longer body stops the reading there and
+    /// fails with [`HttpError::TooLarge`]. `None` reads up to the client's own cap ([`MAX_BODY`]).
+    pub max_body: Option<usize>,
 }
 
 impl<'a> Request<'a> {
     pub fn get(url: &'a str) -> Request<'a> {
-        Request { method: "GET", url, headers: Vec::new(), body: None, cancel: None }
+        Request { method: "GET", url, headers: Vec::new(), body: None, cancel: None, max_body: None }
     }
 
     pub fn post_json(url: &'a str, body: &serde_json::Value) -> Request<'a> {
@@ -147,7 +154,14 @@ impl<'a> Request<'a> {
             headers: vec![("Content-Type", "application/json".to_string())],
             body: Some(serde_json::to_vec(body).unwrap_or_default()),
             cancel: None,
+            max_body: None,
         }
+    }
+
+    /// The body may have at most `bytes` (and never more than the client's own cap).
+    pub fn max_body(mut self, bytes: usize) -> Request<'a> {
+        self.max_body = Some(bytes);
+        self
     }
 
     pub fn header(mut self, name: &'a str, value: impl Into<String>) -> Request<'a> {
@@ -207,20 +221,28 @@ fn exchange(request: &Request<'_>, timeouts: Timeouts, proxy: Option<&Proxy>) ->
         headers.push(("Content-Length", length));
     }
     send_request(&mut stream, request.method, &url.target, &headers, request.body.as_deref().unwrap_or_default()).map_err(|e| from_io(&e))?;
-    read_response(stream)
+    read_response_up_to(stream, request.max_body)
 }
 
 /// The whole answer on `stream`: its head (an interim answer skipped) and its body, at most
 /// [`MAX_BODY`]. A head that is not HTTP is [`HttpError::Protocol`]; a body cut short or broken
 /// is [`HttpError::Io`].
+#[cfg(test)]
 fn read_response(stream: impl Read) -> Result<Response, HttpError> {
+    read_response_up_to(stream, None)
+}
+
+/// [`read_response`] with the request's own limit on the body: one byte over it is read, and
+/// then [`HttpError::TooLarge`], so that no more than the limit and a byte cross the network.
+fn read_response_up_to(stream: impl Read, limit: Option<usize>) -> Result<Response, HttpError> {
     let mut answer = read_answer(stream, "GET").map_err(|error| match error.kind() {
         io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => HttpError::Protocol,
         _ => from_io(&error),
     })?;
-    let body = answer.body.read_up_to(MAX_BODY + 1).map_err(|e| from_io(&e))?;
-    if body.len() > MAX_BODY {
-        return Err(HttpError::Protocol);
+    let cap = limit.map_or(MAX_BODY, |limit| limit.min(MAX_BODY));
+    let body = answer.body.read_up_to(cap + 1).map_err(|e| from_io(&e))?;
+    if body.len() > cap {
+        return Err(if limit.is_some() { HttpError::TooLarge } else { HttpError::Protocol });
     }
     if answer.body.ended_early() {
         return Err(HttpError::Io);
@@ -316,6 +338,18 @@ mod tests {
         assert_eq!(read_response(&b"HTTP/1.1 200 OK\r\nContent-Length: x\r\n\r\nok"[..]).unwrap_err(), HttpError::Protocol);
         assert_eq!(read_response(&b"NOT HTTP\r\n\r\n"[..]).unwrap_err(), HttpError::Protocol);
         assert_eq!(read_response(&b""[..]).unwrap_err(), HttpError::Protocol);
+    }
+
+    #[test]
+    fn a_request_s_own_limit_stops_the_body_one_byte_over_it() {
+        // #2049: a dictionary read from a URL takes at most 256 KB, not the client's 16 MB.
+        let raw = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789";
+        assert_eq!(read_response_up_to(&raw[..], Some(10)).unwrap().body, b"0123456789");
+        assert_eq!(read_response_up_to(&raw[..], Some(9)).unwrap_err(), HttpError::TooLarge);
+        let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n012345\r\n4\r\n6789\r\n0\r\n\r\n";
+        assert_eq!(read_response_up_to(Trickle(&chunked[..], 3), Some(9)).unwrap_err(), HttpError::TooLarge);
+        assert_eq!(read_response_up_to(Trickle(&chunked[..], 3), Some(10)).unwrap().body, b"0123456789");
+        assert_eq!(Request::get("https://h.example/").max_body(9).max_body, Some(9));
     }
 
     #[test]

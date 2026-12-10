@@ -36,6 +36,8 @@ mod subsystem;
 pub mod steamvr;
 mod telemetry;
 mod terms;
+#[cfg(test)]
+mod test_support;
 pub mod translation;
 mod translation_catalog;
 mod transcription_catalog;
@@ -195,15 +197,23 @@ pub struct Core {
     services: Services,
     watchdog: Mutex<Option<astarot_ops::watchdog::Watchdog>>,
     shutdown_requested: AtomicBool,
+    /// Recording a stop and opening the endpoints at the end of start-up take turns under it
+    /// ([`Core::open_unless_stopping`]). Nothing else is taken while it is held.
+    opening: Mutex<()>,
     /// Held while the parts stop; true once they have ([`Core::shutdown`]).
     shut_down: OrderedMutex<bool>,
     /// The language and engine settings change together under this lock.
     pub(crate) language_lock: OrderedMutex<()>,
     /// A key, its URL and its models change together under this lock (`config.credential_lock`).
+    /// A local server's model list is read under its lock key only, and start-up writes without
+    /// it; `Level::Credentials` says which requests can run meanwhile.
     pub(crate) credential_lock: OrderedMutex<()>,
     /// The VR windows' saved settings (the subtitle logs', the VR panel's and the launcher's)
     /// change under this lock (`_VR_WINDOW_SETTINGS_LOCK`).
     pub(crate) vr_window_lock: OrderedMutex<()>,
+    /// The usage events' setting and the notice's answer are written, and sending started or
+    /// stopped as they then allow, under this lock ([`telemetry`]).
+    pub(crate) telemetry_lock: OrderedMutex<()>,
     translation_available: Mutex<Option<bool>>,
     speech: speech::SpeechServers,
     /// The model downloads and the usage events, made on first use.
@@ -262,10 +272,12 @@ impl Core {
             services,
             watchdog: Mutex::new(None),
             shutdown_requested: AtomicBool::new(false),
+            opening: Mutex::new(()),
             shut_down: OrderedMutex::at(Level::Shutdown),
             language_lock: OrderedMutex::at(Level::Language),
             credential_lock: OrderedMutex::at(Level::Credentials),
             vr_window_lock: OrderedMutex::at(Level::VrWindows),
+            telemetry_lock: OrderedMutex::at(Level::Telemetry),
             translation_available: Mutex::new(None),
             speech,
             ops: std::sync::OnceLock::new(),
@@ -343,6 +355,7 @@ impl Core {
     /// Stamps a request before it waits in the queue (generations of the voice features).
     pub fn stamp(&self, endpoint: &str, data: &mut Value) {
         self.stamp_realtime(endpoint, data);
+        self.stamp_mute_sync(endpoint, data);
         self.stamp_voice(endpoint, data);
     }
 
@@ -363,6 +376,27 @@ impl Core {
         self.shutdown_requested.load(Ordering::SeqCst)
     }
 
+    /// Marks the run as stopping before [`Core::shutdown`] runs on another thread: what checks
+    /// [`Core::shutdown_requested`], the start-up between its steps among others, stops from now.
+    pub(crate) fn request_shutdown(&self) {
+        let _opening = self.opening.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.shutdown_requested.store(true, Ordering::SeqCst);
+    }
+
+    /// Runs `open`, which opens the endpoints at the end of start-up, unless the run is stopping.
+    /// A stop recorded meanwhile ([`Core::request_shutdown`], from `/run/shutdown` among others)
+    /// is seen here, or waits until `open` has run and is then a stop after start-up like any
+    /// other: the requests held for the start-up never run on a core stopped before they could.
+    /// Whether it opened.
+    pub fn open_unless_stopping(&self, open: impl FnOnce()) -> bool {
+        let _opening = self.opening.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.shutdown_requested() {
+            return false;
+        }
+        open();
+        true
+    }
+
     /// Stops what runs and saves the settings (`Controller.shutdown`). Runs once; a second call
     /// returns once the first has finished.
     ///
@@ -370,7 +404,7 @@ impl Core {
     /// the speakers and the servers first, then the servers and the devices, then the outputs,
     /// then the settings are saved, and the usage events last. [`Core::subsystems`] lists them.
     pub fn shutdown(&self) {
-        self.shutdown_requested.store(true, Ordering::SeqCst);
+        self.request_shutdown();
         let mut done = self.shut_down.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if *done {
             return;

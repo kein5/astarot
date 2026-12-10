@@ -200,6 +200,10 @@ fn main() {
         "io" => fail("speech: io: cannot open /private/model.gguf; check the path and that the file can be read", true),
         // The words of speech.cpp 0.11.2 to 0.15.0 for a model file that is not GGUF (#517).
         "unreadable" => fail(&format!("speech: model_file: cannot read {} as a GGUF file; check that it is a model file and that the download is complete", args[2]), true),
+        // The words of speech.cpp 0.15.0 for a file a later release reads and for a kind of model
+        // it does not run (#2006).
+        "too_new" => fail(&format!("speech: model_file: {} has layout 99 of qwen3-asr, which speech.cpp 9.9.9 and later read; this is 0.15.0", args[2]), true),
+        "unsupported" => fail(&format!("speech: model_file: {} is a model of future-family, which this build of speech.cpp does not run; it runs qwen3-asr, silero-vad", args[2]), true),
         "wait" => {
             std::thread::sleep(Duration::from_secs(30));
             return;

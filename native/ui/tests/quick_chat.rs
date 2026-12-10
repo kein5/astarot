@@ -1,0 +1,340 @@
+//! The Quick Chat window, drawn off screen: the keyboard lands in its field, Enter sends and
+//! Shift+Enter starts a new line, Esc closes it, and what it says while it cannot send, while a
+//! message is on its way and when the core did not take one. Both languages.
+//!
+//! The window only draws and says what was pressed. A message reaching a running core is covered
+//! in `native/app/tests/core_link.rs`.
+
+use std::time::{Duration, Instant};
+
+use astarot_i18n::keys::cpui::quick_chat as own_text;
+use astarot_i18n::keys::{quick_chat as text, studio};
+use astarot_i18n::tr;
+use astarot_ui::quick_chat::{QuickChat, QuickChatAction, QuickChatContext, QuickChatState};
+use cpui::accesskit::{Node, NodeId, Role};
+use cpui::{App, Context, Key, Offscreen, Ui};
+use segal_cpui::SegalTheme;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Idle,
+    NotReady,
+    Sending,
+    Unconfirmed,
+    Refused,
+}
+
+struct Host {
+    screen: QuickChat,
+    theme: SegalTheme,
+    enter_sends: bool,
+    shown: Shown,
+    draft: String,
+    asked: Vec<QuickChatAction>,
+}
+
+const REFUSAL: &str = "VRChat did not take the message.";
+
+impl App for Host {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        let state = match self.shown {
+            Shown::Idle => QuickChatState::Idle,
+            Shown::NotReady => QuickChatState::NotReady,
+            Shown::Sending => QuickChatState::Sending,
+            Shown::Unconfirmed => QuickChatState::Unconfirmed,
+            Shown::Refused => QuickChatState::Refused(REFUSAL),
+        };
+        let theme = self.theme;
+        let actions = self.screen.show(ui, &QuickChatContext { theme: &theme, enter_sends: self.enter_sends, state }, &mut self.draft);
+        self.asked.extend(actions);
+    }
+}
+
+struct Stage {
+    ctx: Context,
+    target: Offscreen,
+    app: Host,
+    start: Instant,
+    ms: u64,
+}
+
+impl Stage {
+    fn new(shown: Shown, enter_sends: bool) -> Self {
+        Self::sized(shown, enter_sends, 480.0, 160.0, 100)
+    }
+
+    fn sized(shown: Shown, enter_sends: bool, width: f32, height: f32, scaling: i64) -> Self {
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true).with_ui_scaling(scaling);
+        let mut screen = QuickChat::new();
+        // The window has just opened: the field takes the keyboard.
+        screen.opened();
+        let app = Host { screen, theme, enter_sends, shown, draft: String::new(), asked: Vec::new() };
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let target = Offscreen::new(width, height, 1.0).expect("offscreen");
+        let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0 };
+        stage.frames(3);
+        stage
+    }
+
+    fn frames(&mut self, count: u32) {
+        for _ in 0..count {
+            self.ms += 16;
+            self.ctx.input.time = Some(self.start + Duration::from_millis(self.ms));
+            let _ = self.ctx.frame(&mut self.target, &mut self.app);
+        }
+    }
+
+    fn key(&mut self, key: Key) {
+        self.ctx.input.keys.push(key);
+        self.frames(1);
+        self.frames(2);
+    }
+
+    fn shift_enter(&mut self) {
+        self.ctx.input.shift = true;
+        self.ctx.input.keys.push(Key::Enter);
+        self.frames(1);
+        self.ctx.input.shift = false;
+        self.frames(2);
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.ctx.input.text.push_str(text);
+        self.frames(2);
+    }
+
+    fn nodes(&self) -> Vec<(NodeId, Node)> {
+        self.ctx.accessibility().nodes
+    }
+
+    fn named(&self, label: &str) -> Option<Node> {
+        self.nodes().into_iter().find(|(_, n)| n.label() == Some(label)).map(|(_, n)| n)
+    }
+
+    fn button(&self, label: &str) -> Node {
+        self.nodes()
+            .into_iter()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(label))
+            .map(|(_, n)| n)
+            .unwrap_or_else(|| panic!("no button {label}: {:?}", self.names()))
+    }
+
+    fn names(&self) -> Vec<(Role, String)> {
+        self.nodes().into_iter().filter_map(|(_, n)| Some((n.role(), n.label()?.to_owned()))).collect()
+    }
+
+    fn says(&self, words: &str) -> bool {
+        self.nodes().iter().any(|(_, n)| [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains(words)))
+    }
+
+    /// The name of what has the keyboard.
+    fn focused(&self) -> Option<String> {
+        let tree = self.ctx.accessibility();
+        let focus = tree.focus;
+        let node = tree.nodes.into_iter().find(|(id, n)| *id == focus && n.role() != Role::Window)?.1;
+        node.label().map(str::to_owned)
+    }
+
+    fn take_asked(&mut self) -> Vec<QuickChatAction> {
+        std::mem::take(&mut self.app.asked)
+    }
+}
+
+fn field_name() -> String {
+    text::MESSAGE.to_string()
+}
+
+#[test]
+fn the_keyboard_is_in_the_field_as_the_window_opens_in_both_languages() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let stage = Stage::new(Shown::Idle, true);
+        assert_eq!(stage.focused(), Some(field_name()), "{language}: {:?}", stage.names());
+        // The last line says how Enter works and how to close the window.
+        assert!(stage.says(&text::HINT.to_string()), "{language}");
+        // Nothing typed: nothing to send.
+        assert!(stage.button(&text::SEND.to_string()).is_disabled(), "{language}");
+    }
+}
+
+#[test]
+fn enter_sends_and_shift_enter_starts_a_new_line() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("一行目");
+    stage.shift_enter();
+    stage.type_text("二行目");
+    assert_eq!(stage.app.draft, "一行目\n二行目");
+    assert!(stage.take_asked().is_empty(), "Shift+Enter sends nothing");
+    assert!(!stage.button(&text::SEND.to_string()).is_disabled());
+
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
+    // The line break Enter would have typed is not in the message.
+    assert_eq!(stage.app.draft, "一行目\n二行目");
+}
+
+#[test]
+fn where_enter_does_not_send_it_starts_a_new_line_and_the_button_sends() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Shown::Idle, false);
+    assert!(stage.says(&text::HINT_ENTER_NEWLINE.to_string()));
+    stage.type_text("hello");
+    stage.key(Key::Enter);
+    assert!(stage.take_asked().is_empty());
+    assert_eq!(stage.app.draft, "hello\n");
+    // The button, by the keyboard.
+    stage.key(Key::Tab);
+    assert_eq!(stage.focused(), Some(text::SEND.to_string()));
+    stage.key(Key::Space);
+    assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
+}
+
+#[test]
+fn blank_text_is_not_sent() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("   ");
+    stage.key(Key::Enter);
+    assert!(stage.take_asked().is_empty());
+    assert!(stage.button(&text::SEND.to_string()).is_disabled());
+}
+
+#[test]
+fn escape_closes_the_window_from_the_field_and_leaves_the_text() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("下書き");
+    stage.key(Key::Escape);
+    assert_eq!(stage.take_asked(), [QuickChatAction::Close]);
+    assert_eq!(stage.app.draft, "下書き");
+}
+
+#[test]
+fn before_the_core_is_ready_typing_goes_on_and_nothing_is_sent() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = Stage::new(Shown::NotReady, true);
+        assert!(stage.says(&own_text::NOT_READY.to_string()), "{language}: {:?}", stage.names());
+        stage.type_text("あとで送る");
+        assert_eq!(stage.app.draft, "あとで送る");
+        assert!(stage.button(&text::SEND.to_string()).is_disabled());
+        stage.key(Key::Enter);
+        assert!(stage.take_asked().is_empty(), "{language}");
+    }
+}
+
+#[test]
+fn while_a_message_is_on_its_way_it_cannot_be_edited_or_sent_again() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("first");
+    stage.app.shown = Shown::Sending;
+    stage.frames(2);
+    assert!(stage.says(&text::SENDING.to_string()));
+    stage.type_text("x");
+    assert_eq!(stage.app.draft, "first", "the message on its way is not edited");
+    stage.key(Key::Enter);
+    assert!(stage.take_asked().is_empty());
+    assert!(stage.button(&text::SEND.to_string()).is_disabled());
+
+    // No answer for five seconds: said, and still nothing else is sent.
+    stage.app.shown = Shown::Unconfirmed;
+    stage.frames(2);
+    assert!(stage.says(&text::QUICK_CHAT_UNCONFIRMED.to_string()));
+    stage.key(Key::Enter);
+    assert!(stage.take_asked().is_empty());
+}
+
+#[test]
+fn a_refused_message_stays_with_the_reason_and_can_be_sent_again() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Shown::Refused, true);
+    stage.app.draft = "try again".into();
+    stage.frames(2);
+    assert!(stage.says(REFUSAL));
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
+}
+
+#[test]
+fn a_message_longer_than_the_chatbox_is_told_and_still_sent() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text(&"あ".repeat(145));
+    let notice = tr!(studio::CHATBOX_TOO_LONG, max = 144).to_string();
+    assert!(stage.says(&notice), "{:?}", stage.names());
+    // The field keeps the keyboard when the notice comes.
+    assert_eq!(stage.focused(), Some(field_name()));
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
+}
+
+#[test]
+fn a_narrow_low_window_at_a_large_ui_size_keeps_the_field_and_the_button() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let stage = Stage::sized(Shown::Unconfirmed, true, 320.0, 120.0, 200);
+    assert!(stage.named(&field_name()).is_some(), "{:?}", stage.names());
+    assert!(stage.named(&text::SEND.to_string()).is_some(), "{:?}", stage.names());
+}
+
+#[test]
+fn a_message_sent_with_enter_keeps_its_caret_where_it_was() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("ab");
+    stage.key(Key::Left);
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
+    assert_eq!(stage.app.draft, "ab", "no line break is typed");
+    // Kept (the message was refused, or the box is not emptied): typing goes on at the caret.
+    stage.type_text("x");
+    assert_eq!(stage.app.draft, "axb");
+}
+#[test]
+fn text_typed_in_the_frame_of_the_enter_is_sent_with_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("ab");
+    stage.key(Key::Left);
+    // "x" and Enter reach the window in one frame.
+    stage.ctx.input.text.push('x');
+    stage.ctx.input.keys.push(Key::Enter);
+    stage.frames(3);
+    assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
+    assert_eq!(stage.app.draft, "axb", "the letter is kept, and no line break");
+}
+#[test]
+fn where_the_enters_place_cannot_be_told_nothing_is_guessed_or_sent() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("a");
+    stage.shift_enter();
+    stage.type_text("b");
+    stage.key(Key::Up);
+    stage.key(Key::Home);
+    // "a" and Enter in one frame at the start of "a\nb": the field holds "a\na\nb", which an
+    // Enter after the first line break would give too.
+    stage.ctx.input.text.push('a');
+    stage.ctx.input.keys.push(Key::Enter);
+    stage.frames(3);
+    assert!(stage.take_asked().is_empty(), "not sent on a guess");
+    assert_eq!(stage.app.draft, "a\na\nb", "what the field holds is left for the user to see");
+}
+#[test]
+fn enter_while_a_message_waits_leaves_the_text_as_it_is() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Shown::Idle, true);
+    stage.type_text("a");
+    stage.shift_enter();
+    stage.type_text("b");
+    stage.app.shown = Shown::Sending;
+    stage.frames(2);
+    // "a" and Enter in one frame while the field takes no edit.
+    stage.ctx.input.text.push('a');
+    stage.ctx.input.keys.push(Key::Enter);
+    stage.frames(3);
+    assert!(stage.take_asked().is_empty());
+    assert_eq!(stage.app.draft, "a\nb", "its line break is kept");
+}

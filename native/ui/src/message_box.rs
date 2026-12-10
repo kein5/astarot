@@ -101,9 +101,10 @@ impl MessageBox {
         self.failure.as_deref()
     }
 
-    /// Once a frame: takes the answer to the message on its way.
-    pub fn poll(&mut self, link: &CoreLink) {
-        let Some(reply) = self.send.poll(link) else { return };
+    /// Once a frame: takes the answer to the message on its way. Says whether the core handled
+    /// the message, in the frame its answer comes; none in the other frames.
+    pub fn poll(&mut self, link: &CoreLink) -> Option<bool> {
+        let reply = self.send.poll(link)?;
         let sent = self.sent.take();
         let handled = match &reply.outcome {
             // A core that is shutting down answers with nothing: the message was not handled.
@@ -121,6 +122,7 @@ impl MessageBox {
         {
             self.text = sent;
         }
+        Some(handled)
     }
 
     /// Enter or the send button: sends what is typed. True when a message was sent. Blank text

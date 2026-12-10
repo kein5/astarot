@@ -96,8 +96,10 @@ export const AuditionNote = ({ target, status, entry, values, input }: AuditionP
     if (block) return block === "not_downloaded" ? null
         : <p data-voice-audition-note={block}>{t(kind === "rvc" ? [`voice_audition.rvc_blocked.${block}`, `voice_audition.blocked.${block}`] : `voice_audition.blocked.${block}`)}</p>;
     if (!own || !audition.error) return null;
-    // A server the press started that did not start says why in the servers' words (#1398 ★2).
-    const keys = [`voice_audition.errors.${audition.error}`, `speech_servers.errors.${audition.error}`, "voice_audition.errors.voice_audition_failed"];
+    // A server the press started that did not start says why in the servers' words (#1398 ★2), and
+    // a refusal of the speech settings in the voice's, such as a tag the model does not read (#1998).
+    const keys = [`voice_audition.errors.${audition.error}`, `speech_servers.errors.${audition.error}`, `voice_ui.errors.${audition.error}`,
+        "voice_audition.errors.voice_audition_failed"];
     // An RVC audition's own wording first, then the conversion's and the microphone's (their codes).
     return <p role="alert">{t(kind === "rvc" ? [`voice_audition.rvc_errors.${audition.error}`, `voice_audition.errors.${audition.error}`,
         `voice.input_errors.${audition.error}`, "voice_audition.rvc_errors.voice_audition_failed"] : keys)}</p>;

@@ -17,6 +17,8 @@ use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
 use astarot_ui::experimental_page::ExperimentalPage;
 use astarot_ui::hotkeys_page::HotkeysPage;
+use astarot_ui::rvc_page::RvcPage;
+use astarot_ui::saved_phrases_page::SavedPhrasesPage;
 use astarot_ui::ocr_page::OcrPage;
 use astarot_ui::transcription_page::TranscriptionPage;
 use astarot_ui::translation_page::{Server, TranslationPage};
@@ -58,6 +60,8 @@ struct Host {
     translation: TranslationPage,
     transcription: TranscriptionPage,
     tts: TtsPage,
+    rvc: RvcPage,
+    saved_phrases: SavedPhrasesPage,
     experimental: ExperimentalPage,
 }
 
@@ -127,8 +131,11 @@ impl App for Host {
                 // As the settings window does: every page that is not shown is told so, also
                 // when another page with content is shown.
                 let shown = page.id();
-                if shown != PageId::Hotkeys {
+                if shown != PageId::Hotkeys && shown != PageId::SavedPhrases {
                     self.hotkeys.left(config, Some(&link), self.keys.as_ref());
+                }
+                if shown != PageId::SavedPhrases {
+                    self.saved_phrases.left(config, Some(&link));
                 }
                 if shown != PageId::Ocr {
                     self.ocr.left(config, Some(&link));
@@ -153,6 +160,9 @@ impl App for Host {
                 }
                 if shown != PageId::Tts {
                     self.tts.left(config, Some(&link));
+                }
+                if shown != PageId::Rvc {
+                    self.rvc.left(config, Some(&link));
                 }
                 if shown != PageId::ExperimentalFeatures {
                     self.experimental.left(config, Some(&link));
@@ -227,9 +237,20 @@ impl App for Host {
                     self.transcription.poll(&link, config, now);
                     self.transcription.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
+                PageId::SavedPhrases => {
+                    self.hotkeys.poll(&link);
+                    let _ = self.saved_phrases.poll(&link, self.dialogs.as_ref(), Instant::now());
+                    self.saved_phrases.show(ui, &theme, page, config, Some(&link), self.dialogs.as_ref(), &mut self.hotkeys, self.keys.as_ref());
+                }
                 PageId::ExperimentalFeatures => {
                     self.experimental.poll(&link);
                     if let Some(open) = self.experimental.show(ui, &theme, page, config, Some(&link)) {
+                        page_opened(open);
+                    }
+                }
+                PageId::Rvc => {
+                    let _ = self.rvc.poll(&link, config, self.dialogs.as_ref(), Instant::now());
+                    if let Some(open) = self.rvc.show(ui, &theme, page, config, Some(&link), self.dialogs.as_ref()) {
                         page_opened(open);
                     }
                 }
@@ -251,7 +272,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), experimental: ExperimentalPage::new() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -1914,6 +1935,105 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+// ------------------------------------------------------------------------- the Saved phrases page
+
+/// A WAV file of `ms` milliseconds of silence, 16-bit mono at 16 kHz.
+fn silent_wav(path: &std::path::Path, ms: u32) {
+    let samples = 16 * ms;
+    let data = samples * 2;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + data).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&16_000u32.to_le_bytes());
+    bytes.extend_from_slice(&32_000u32.to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&data.to_le_bytes());
+    bytes.resize(bytes.len() + data as usize, 0);
+    std::fs::write(path, bytes).expect("the WAV file");
+}
+
+#[test]
+fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let config = run.link.backend().core().config();
+    let id = run.link.request(&endpoint::set_data("experimental_features"), Some(&serde_json::json!({ "saved_phrases": true })));
+    eventually("the feature is on", || run.link.take_reply(id).is_some());
+    let mut stage = stage_on(&run, PageId::SavedPhrases);
+    let phrases = |stage: &Stage<Host>| stage.app.config().read_json(keys::SAVED_PHRASES);
+
+    // The hotkeys are paused while the page is shown, and each slot has its key's row.
+    stage.frames(3);
+    assert!(stage.app.hotkeys.is_paused());
+    assert!(stage.find(Role::Button, "Key for saved phrase 8: Not set").is_some(), "{:?}", stage.labels(Role::Button));
+
+    // A phrase, saved on Enter, by itself.
+    stage.click(Role::TextInput, "Saved phrase 2");
+    stage.type_text("Nice to meet you");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the phrase", |stage| phrases(stage)["saved_phrase_2"]["text"] == "Nice to meet you");
+    assert_eq!(phrases(&stage)["saved_phrase_1"]["text"], "", "the other slots stay as they were");
+
+    // Its audio: a WAV file chosen in the picker, of which the core keeps a copy.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let wav = dir.path().join("hello.wav");
+    silent_wav(&wav, 500);
+    assert!(stage.says("No audio file. The phrase is read aloud."));
+    stage.click(Role::Button, "Audio for saved phrase 2: Choose file");
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![wav.clone()]));
+    // The frame that takes the pick asks the core to keep it; an exit waits for that answer
+    // as it waits for the words, so the audio is in once nothing waits.
+    stage.frames(1);
+    eventually("the audio's change is answered", || !stage.app.saved_phrases.waits(&run.link));
+    assert_eq!(phrases(&stage)["saved_phrase_2"]["audio"]["name"], "hello.wav", "nothing waited while the audio was taken in");
+    stage.frames_until("the core keeps the audio", |stage| phrases(stage)["saved_phrase_2"]["audio"]["name"] == "hello.wav");
+    stage.frames_until("the row says it plays", |stage| stage.says("hello.wav (0.5 s) plays instead of reading the phrase aloud."));
+    std::fs::remove_file(&wav).expect("the chosen file is only read");
+
+    // Removed: read aloud again.
+    stage.click(Role::Button, "Remove the audio of saved phrase 2");
+    stage.frames_until("the core removes the audio", |stage| phrases(stage)["saved_phrase_2"].get("audio").is_none_or(serde_json::Value::is_null));
+    // Recording needs words: an empty slot cannot record. The page takes the removal's answer
+    // in a frame after the core has saved it.
+    stage.frames_until("the slot can record again", |stage| !stage.node(Role::Button, "Record the voice of saved phrase 2").is_disabled());
+    assert!(stage.node(Role::Button, "Record the voice of saved phrase 1").is_disabled());
+
+    // New words, and Record pressed before they are saved: the recording waits for the save.
+    // The page left before then, the recording does not start, there or on coming back.
+    stage.click(Role::TextInput, "Saved phrase 2");
+    stage.key(Key::SelectAll);
+    stage.type_text("See you");
+    let b = stage.node(Role::Button, "Record the voice of saved phrase 2").bounds().expect("bounds");
+    stage.ctx.input.pointer = Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+    stage.frames(1);
+    // Pressed and released in one frame: the words are sent as the field loses the keyboard,
+    // and Record waits for their save, which no frame has taken yet.
+    (stage.ctx.input.pressed, stage.ctx.input.released, stage.ctx.input.down) = (true, true, false);
+    stage.frames(1);
+    stage.ctx.input.pointer = None;
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames_until("the core saves the new words", |stage| phrases(stage)["saved_phrase_2"]["text"] == "See you");
+    stage.app.frame.open_page(PageId::SavedPhrases);
+    stage.frames(10);
+    let recording = stage.app.saved_phrases.recording();
+    assert_eq!((recording.slot, recording.failed.clone()), (None, None), "no recording was asked for");
+
+    // Another page shown: the hotkeys are bound again.
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames(3);
+    assert!(!stage.app.hotkeys.is_paused());
+    let _ = config;
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
 // ------------------------------------------------------------------------- the Experimental page
 
 #[test]
@@ -1955,4 +2075,107 @@ fn a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are
     stage.frames_until("the core saves the name", |stage| stage.app.config().read_json(keys::AVATAR_PARAMETERS)["names"]["rvc"] == serde_json::json!("Mine/RVC"));
     assert_eq!(stage.app.config().read_json(keys::AVATAR_PARAMETERS)["names"]["speaking"], serde_json::json!("ASTAROT/Speaking"));
     assert!(run.link.shutdown(TIMEOUT));
+}
+// ------------------------------------------------------------------------- the Voice changer page
+
+#[test]
+fn rvc_is_chosen_by_its_own_press_and_each_field_saves_by_itself() {
+    let _language = astarot_i18n::testing::use_language("en");
+    use astarot_i18n::keys::{voice, voice_ui};
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Rvc);
+    let direct = |stage: &Stage<Host>| stage.app.config().read_json(keys::DIRECT_VOICE_SETTINGS);
+    stage.frames_until("the state is read", |stage| !stage.says(&voice::INPUT_UNKNOWN.to_string()));
+    // Showing the page started nothing.
+    assert_eq!(run.read("direct_voice_state")["requested"], serde_json::json!(false));
+
+    // A field saved before RVC is chosen keeps the mode as it was.
+    let pitch = voice::VC_RVC_PITCH.to_string();
+    stage.click(Role::TextInput, &pitch);
+    stage.key(Key::SelectAll);
+    stage.type_text("7");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the pitch", |stage| direct(stage)["rvc_pitch"] == serde_json::json!(7));
+    assert_ne!(direct(&stage)["mode"], serde_json::json!("converted"), "saving a field switches nothing");
+
+    // A number out of range is not sent, and why is said.
+    stage.frames_until("the fields take typing again", |stage| !stage.node(Role::TextInput, &pitch).is_disabled());
+    stage.click(Role::TextInput, &pitch);
+    stage.key(Key::SelectAll);
+    stage.type_text("30");
+    stage.key(Key::Enter);
+    assert!(stage.says(&voice_ui::INVALID_RVC_NUMBERS.to_string()));
+    assert_eq!(direct(&stage)["rvc_pitch"], serde_json::json!(7));
+    stage.key(Key::Escape);
+
+    // Choosing RVC: its own press.
+    stage.click(Role::Button, &voice_ui::SELECT_RVC.to_string());
+    stage.frames_until("the core saves converted RVC", |stage| direct(stage)["mode"] == serde_json::json!("converted") && direct(stage)["engine"] == serde_json::json!("rvc"));
+    assert_eq!(direct(&stage)["rvc_pitch"], serde_json::json!(7), "the other fields stay");
+
+    // A runtime folder picked: saved at once.
+    stage.frames_until("the buttons take a press again", |stage| !stage.node(Role::Button, &format!("{}: Choose folder", voice::VC_RVC_RUNTIME)).is_disabled());
+    stage.click(Role::Button, &format!("{}: Choose folder", voice::VC_RVC_RUNTIME));
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+    let folder = tempfile::tempdir().expect("tempdir");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![folder.path().to_path_buf()]));
+    stage.frames_until("the core saves the runtime", |stage| direct(stage)["rvc_runtime"].as_str() == Some(&*folder.path().to_string_lossy()));
+
+    // Still no model: Start waits, and says for what; nothing was started.
+    assert!(stage.node(Role::Button, &voice::INPUT_START.to_string()).is_disabled());
+    assert_eq!(run.read("direct_voice_state")["requested"], serde_json::json!(false));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn rvc_a_change_kept_behind_another_is_sent_after_the_page_is_left() {
+    let _language = astarot_i18n::testing::use_language("en");
+    use astarot_i18n::keys::voice;
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Rvc);
+    let direct = |stage: &Stage<Host>| stage.app.config().read_json(keys::DIRECT_VOICE_SETTINGS);
+    stage.frames_until("the state is read", |stage| !stage.says(&voice::INPUT_UNKNOWN.to_string()));
+    // A runtime folder and a model picked at once: the folder is sent, and the model is kept
+    // until the folder's change is answered.
+    let folder = tempfile::tempdir().expect("tempdir");
+    let model = folder.path().join("voice.pth");
+    stage.click(Role::Button, &format!("{}: Choose folder", voice::VC_RVC_RUNTIME));
+    let (runtime_key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the folder picker is asked for");
+    stage.click(Role::Button, &format!("{}: Choose file", voice::VC_RVC_MODEL));
+    let (model_key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the file picker is asked for");
+    stage.app.dialogs.finish(&runtime_key, DialogOutcome::Picked(vec![folder.path().to_path_buf()]));
+    stage.app.dialogs.finish(&model_key, DialogOutcome::Picked(vec![model.clone()]));
+    stage.frames(1);
+    assert!(stage.app.rvc.holds(), "the model waits behind the folder");
+    // Another page is shown before the RVC page is drawn again: the model is still saved.
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames_until("the core saves the folder and the model", |stage| {
+        direct(stage)["rvc_runtime"].as_str() == Some(&*folder.path().to_string_lossy()) && direct(stage)["rvc_model"].as_str() == Some(&*model.to_string_lossy())
+    });
+    assert!(!stage.app.rvc.holds());
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn rvc_a_change_on_its_way_when_the_core_ends_is_not_waited_for() {
+    let _language = astarot_i18n::testing::use_language("en");
+    use astarot_i18n::keys::voice;
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Rvc);
+    stage.frames_until("the state is read", |stage| !stage.says(&voice::INPUT_UNKNOWN.to_string()));
+    // A runtime folder picked: it is sent in the frame that takes the pick, and the core ends
+    // before a later frame takes the answer.
+    stage.click(Role::Button, &format!("{}: Choose folder", voice::VC_RVC_RUNTIME));
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+    let folder = tempfile::tempdir().expect("tempdir");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![folder.path().to_path_buf()]));
+    stage.frames(1);
+    assert!(run.link.shutdown(TIMEOUT));
+    assert!(!run.link.is_ready());
+    // At exit the page waits no longer than for the core to say how the change ended.
+    let config = run.link.backend().core().config();
+    eventually("the change is answered", || !stage.app.rvc.waits(config, &run.link));
 }

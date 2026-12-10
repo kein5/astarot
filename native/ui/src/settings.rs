@@ -44,13 +44,17 @@ use crate::language_settings::LanguageSettings;
 use crate::message_box::{MessageBox, SendRules};
 use crate::notices::{Notice, NoticeTone, Notices, startup_failure_reason};
 use crate::panel::{ControlPanel, MessageView, PanelAction, PanelContext};
+use crate::quick_chat::{QuickChat, QuickChatAction, QuickChatContext, QuickChatState, quick_chat_window};
 use crate::quick_settings::QuickSettings;
 use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
 use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
+use crate::avatar_controls::{AvatarControls, SwitchNow, Target};
 use crate::experimental_page::ExperimentalPage;
 use crate::hotkeys_page::HotkeysPage;
+use crate::rvc_page::RvcPage;
+use crate::saved_phrases_page::{PhraseSender, SavedPhrasesPage};
 use crate::ocr_page::OcrPage;
 use crate::transcription_page::TranscriptionPage;
 use crate::tts_page::TtsPage;
@@ -72,8 +76,6 @@ const EXIT_SAVE_WAIT: Duration = Duration::from_secs(2);
 /// has not answered yet. The core runs a few requests at a time, and drops what still waits when
 /// it stops: a change queued behind checks of servers that take long is waited for this long.
 const EXIT_QUEUED_SAVE_WAIT: Duration = Duration::from_secs(12);
-/// How long a minimize this app asked for may go unseen before it is given up.
-const MINIMIZE_UNSEEN: Duration = Duration::from_secs(2);
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
 const EXTRA_SENSITIVE_KEYS: &[&str] = &[
@@ -182,10 +184,12 @@ pub struct SettingsApp {
     closed_to_tray: bool,
     /// The window was hidden in the tray by its host, and not shown again yet.
     hidden_in_tray: bool,
-    /// The window was minimized by this app, and when: `true` once it was seen away (minimized,
-    /// or without the keyboard), until it is seen back. Its pages are not seen meanwhile. A
-    /// minimize that was never seen to happen is given up after [`MINIMIZE_UNSEEN`].
-    minimized: Option<(bool, Instant)>,
+    /// Whether the main window is minimized, as CPUI tells at each turn of the app. Its pages
+    /// are not seen meanwhile.
+    main_minimized: bool,
+    /// The main window, drawn with the keyboard while still read as minimized, has woken the
+    /// app once since it was minimized.
+    restore_woken: bool,
     close_config_on_exit: bool,
     place_saver: Mutex<PlaceSaver>,
     bench: BenchHooks,
@@ -303,8 +307,20 @@ pub struct SettingsApp {
     translation_page: TranslationPage,
     transcription_page: TranscriptionPage,
     tts_page: TtsPage,
+    /// The Voice changer (RVC) page.
+    rvc: RvcPage,
+    /// The Saved phrases page, and what sends a phrase for its hotkey and the control panel.
+    saved_phrases: SavedPhrasesPage,
+    phrase_sender: PhraseSender,
+    /// The hotkey actions bound last, which change with the Saved phrases feature.
+    served_bound: Vec<&'static str>,
     /// The Experimental features page, with the avatar link's parts and names.
     experimental: ExperimentalPage,
+    /// What the avatar's toggles asked of the switches and the languages.
+    avatar_controls: AvatarControls,
+    /// The language choices were asked to be read again for the languages an avatar's toggles
+    /// asked for, by how many had been asked for then: a later ask reads them again.
+    avatar_language_read: Option<u64>,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -333,6 +349,15 @@ pub struct SettingsApp {
     /// when the setting has changed since, whichever screen changed it.
     main_on_top: Option<bool>,
     panel_on_top: Option<bool>,
+    /// The Quick Chat window's screen, its own message (apart from the control panel's), the
+    /// theme its window was last given, and when its message was sent.
+    quick_chat: QuickChat,
+    quick_message: MessageBox,
+    quick_chat_theme: Option<cpui::Theme>,
+    quick_sent_at: Option<Instant>,
+    /// The start of Mic input that waits in the switches' queue was asked for from the tray:
+    /// once the core's answers are in, a blocked one opens the control panel with why.
+    tray_mic_asked: bool,
     /// The main window closed for good: the app ends, whatever other window is open.
     ended: bool,
 }
@@ -353,6 +378,10 @@ const CONTROL_PANEL_TITLE: &str = "ASTAROT Control Panel";
 /// The control panel's size when it opens and the smallest it gets, in logical px.
 const CONTROL_PANEL_SIZE: (f32, f32) = (340.0, 420.0);
 const CONTROL_PANEL_MIN_SIZE: (f32, f32) = (280.0, 240.0);
+/// How far the control panel's content stays from the right and the bottom edge of the work
+/// area, in logical px: a gap of 12, and the system's border and title bar, which the size leaves
+/// out.
+const CONTROL_PANEL_GAP: (f32, f32) = (28.0, 60.0);
 
 /// Wakes the app every [POLL_EVERY] from a thread of its own, until dropped or stopped.
 struct VoiceClock {
@@ -480,7 +509,8 @@ impl SettingsApp {
             main_window_options: None,
             closed_to_tray: false,
             hidden_in_tray: false,
-            minimized: None,
+            main_minimized: false,
+            restore_woken: false,
             close_config_on_exit: true,
             place_saver: Mutex::new(PlaceSaver::default()),
             bench: BenchHooks::from_env(),
@@ -575,7 +605,13 @@ impl SettingsApp {
             translation_page: TranslationPage::new(),
             transcription_page: TranscriptionPage::new(),
             tts_page: TtsPage::new(),
+            rvc: RvcPage::new(),
+            saved_phrases: SavedPhrasesPage::new(),
+            phrase_sender: PhraseSender::new(),
+            served_bound: Vec::new(),
             experimental: ExperimentalPage::new(),
+            avatar_controls: AvatarControls::new(),
+            avatar_language_read: None,
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme,
@@ -589,6 +625,11 @@ impl SettingsApp {
             panel_drawn: None,
             main_on_top: None,
             panel_on_top: None,
+            quick_chat: QuickChat::new(),
+            quick_message: MessageBox::new(),
+            quick_chat_theme: None,
+            quick_sent_at: None,
+            tray_mic_asked: false,
             ended: false,
         };
         app.sync_from_config();
@@ -659,7 +700,7 @@ impl SettingsApp {
     /// Whether the window is minimized: its pages are not seen. A minimized window may still
     /// draw, and the Hotkeys page then binds the hotkeys again, as when another page is shown.
     fn window_minimized(&self) -> bool {
-        self.minimized.is_some() || self.platform.chrome.is_minimized() == Some(true)
+        self.main_minimized
     }
 
     pub fn closed_to_tray(&self) -> bool {
@@ -679,16 +720,10 @@ impl SettingsApp {
         self.platform.tray.is_available()
     }
 
-    /// Closes the window the one way there is: `close_requested` decides, whether the close
-    /// button, Alt+F4 or the system menu asked.
+    /// Closes the window the one way there is: CPUI asks `close_requested`, as for Alt+F4 and the
+    /// window menu.
     fn request_close(&mut self, ui: &mut Ui<'_>) {
-        if self.platform.chrome.request_close() {
-            // The OS asks `close_requested` in turn.
-            return;
-        }
-        if self.close_requested(ui.window()) {
-            ui.close_window();
-        }
+        ui.request_close();
     }
 
     /// Tells the window chrome where the title bar is and returns what the pointer did on the
@@ -859,11 +894,13 @@ impl SettingsApp {
             self.translation_page.left(&self.config, link.as_deref());
             self.transcription_page.left(&self.config, link.as_deref());
             self.tts_page.left(&self.config, link.as_deref());
+            self.saved_phrases.left(&self.config, link.as_deref());
             self.experimental.left(&self.config, link.as_deref());
+            self.rvc.left(&self.config, link.as_deref());
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
                 let until = Instant::now() + EXIT_QUEUED_SAVE_WAIT;
-                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.experimental.waits(link))
+                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.saved_phrases.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link))
                     && Instant::now() < until
                 {
                     std::thread::sleep(Duration::from_millis(5));
@@ -1444,6 +1481,10 @@ impl App for SettingsApp {
             self.control_panel_ui(ui);
             return;
         }
+        if ui.window() == quick_chat_window() {
+            self.quick_chat_ui(ui);
+            return;
+        }
         let render_start = Instant::now();
         let (is_new_frame, should_quit) = self.bench.begin_frame(ui);
         self.poll_persistence_status();
@@ -1484,19 +1525,16 @@ impl App for SettingsApp {
             return;
         }
 
-        // The visibility hotkey minimizes here, where there is a window to ask.
-        if self.visibility_hotkey.frame(ui.window_focused(), Instant::now()) {
-            ui.minimize_window();
-            self.minimized = Some((false, Instant::now()));
+        // A window drawn with the keyboard after it was minimized is back: the app's next turn
+        // reads so. CPUI runs `update` on a wake, not when the window comes back. Once for each
+        // time it was minimized: a wake also redraws the window, and a minimized window that
+        // still draws would otherwise wake the app again and again.
+        if self.main_minimized && ui.window_focused() && !std::mem::replace(&mut self.restore_woken, true) {
+            ui.waker().wake();
         }
-        // A window this app minimized is back once it is seen shown with the keyboard again.
-        if let Some((seen_away, since)) = self.minimized {
-            let away = self.platform.chrome.is_minimized() == Some(true) || !ui.window_focused();
-            if away {
-                self.minimized = Some((true, since));
-            } else if seen_away || since.elapsed() >= MINIMIZE_UNSEEN {
-                self.minimized = None;
-            }
+        // The visibility hotkey minimizes here, where there is a window to ask.
+        if self.visibility_hotkey.frame() {
+            ui.minimize_window();
         }
 
         let realtime_snap = self.realtime.as_ref().map(|rt| rt.snapshot());
@@ -1769,6 +1807,10 @@ impl App for SettingsApp {
                     corner_radius: if input.rounded_corners { WINDOW_CORNER_RADIUS } else { 0.0 },
                 };
                 let ((), mut actions) = window_frame(ui, &theme, config, &mut host.state, content);
+                // A right click on the caption, which only the OS saw.
+                if let Some((x, y)) = input.window_menu {
+                    ui.show_window_menu(x, y);
+                }
                 for clicked in input.clicked {
                     match clicked {
                         ChromeButton::Minimize => actions.minimize = true,
@@ -1894,6 +1936,12 @@ impl App for SettingsApp {
             self.record_write_ok(tr!(text::developer::RELOADED).to_string());
         }
 
+        // Started or stopped here, Mic input takes no start that waited for the core's first
+        // answers: it would undo what was asked last.
+        if realtime_actions.start_mic || realtime_actions.stop_mic {
+            self.switches.forget_queued(Feature::MicInput);
+            self.tray_mic_asked = false;
+        }
         if let Some(ref realtime) = self.realtime {
             if realtime_actions.start_mic {
                 realtime.start_mic_pipeline();
@@ -1935,7 +1983,6 @@ impl App for SettingsApp {
 
         if window_actions.minimize {
             ui.minimize_window();
-            self.minimized = Some((false, Instant::now()));
         }
         if window_actions.toggle_maximize {
             ui.set_window_maximized(!ui.window_maximized());
@@ -2001,6 +2048,11 @@ impl App for SettingsApp {
     /// system menu and the taskbar all end here. With a tray icon the window hides and the app
     /// keeps running; otherwise it shuts down.
     fn close_requested(&mut self, window: Window) -> bool {
+        if window == quick_chat_window() {
+            // Closes by itself, as Esc closes it: what is typed stays for the next time.
+            self.quick_chat_closed();
+            return true;
+        }
         if window != Window::MAIN {
             // The control panel closes by itself: the app and the main window go on. What is
             // typed in its message box stays; VRChat's typing indicator goes with the panel.
@@ -2021,6 +2073,9 @@ impl App for SettingsApp {
         self.translation_page.left(&self.config, self.core_link.as_deref());
         self.transcription_page.left(&self.config, self.core_link.as_deref());
         self.tts_page.left(&self.config, self.core_link.as_deref());
+        self.rvc.left(&self.config, self.core_link.as_deref());
+        self.saved_phrases.left(&self.config, self.core_link.as_deref());
+        self.experimental.left(&self.config, self.core_link.as_deref());
         // A volume check stops with the window: no device stays open for a meter nobody sees.
         // What is typed on the Device and Appearance pages is sent as on leaving them.
         self.device.left(&self.config, self.core_link.as_deref());
@@ -2053,6 +2108,14 @@ impl App for SettingsApp {
     /// Runs when the app starts, when it is woken and after a window closes, also while no
     /// window draws: carries out what the OS side left in `Platform::commands`.
     fn update(&mut self, app: &mut AppControl<'_>) {
+        // Asked here and not in `ui`: a minimized window draws no frame on Windows.
+        let minimized = app.is_window_minimized(Window::MAIN);
+        if minimized && !self.main_minimized {
+            // Minimized again: its next return asks for a turn again.
+            self.restore_woken = false;
+        }
+        self.main_minimized = minimized;
+        self.visibility_hotkey.observe(self.main_minimized);
         if !self.commands_waker_set {
             self.commands_waker_set = true;
             let waker = app.waker();
@@ -2065,6 +2128,12 @@ impl App for SettingsApp {
         if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() {
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
             self.device.left(&self.config, self.core_link.as_deref());
+            // A phrase typed on the Saved phrases page is saved as on leaving it: no frame of the
+            // page notices that it went.
+            self.saved_phrases.left(&self.config, self.core_link.as_deref());
+            // A name typed on the Experimental features page is saved as on leaving it: no frame
+            // of the page notices that it went.
+            self.experimental.left(&self.config, self.core_link.as_deref());
         }
         if app.windows().contains(&Window::MAIN) {
             self.main_window_is_open();
@@ -2075,7 +2144,9 @@ impl App for SettingsApp {
             let waker = app.waker();
             self.voice_clock = VoiceClock::start(move || waker.wake());
         }
-        self.sync_voice();
+        // The voice's answers first, so that a command reads the state as the core has it; the
+        // presses that waited are made only after the commands, below.
+        self.read_voice();
         // Also while no window draws: a stop of the GPU check pressed before the check ran is
         // sent, and a folder of the logs saved with "Open" is opened once it is taken.
         if let Some(link) = self.core_link.clone() {
@@ -2102,12 +2173,27 @@ impl App for SettingsApp {
                         app.open_window(panel, self.control_panel_options());
                     }
                 }
+                CommandEffect::OpenQuickChat => {
+                    let window = quick_chat_window();
+                    // The field takes the keyboard in the window's next frame, also when the
+                    // window was open behind another one.
+                    self.quick_chat.opened();
+                    if app.windows().contains(&window) {
+                        app.focus_window(window);
+                    } else {
+                        self.quick_chat_theme = None;
+                        app.open_window(window, self.quick_chat_options());
+                    }
+                }
                 CommandEffect::Quit => {
                     app.quit();
                     return;
                 }
             }
         }
+        // After the commands: a press that waited for the core's first answers is carried out
+        // here, and a second press already in the inbox takes it back before it is sent.
+        self.sync_voice();
         // A window closed to the tray leaves no window open and the app running. That holds
         // until the window is seen open again: a window asked for is not open yet when this
         // turn ends, and one that could not be made leaves the tray able to ask again.
@@ -2129,6 +2215,8 @@ pub enum CommandEffect {
     ReopenMainWindow,
     /// Open the control panel's window, or bring it to the front when it is open.
     OpenControlPanel,
+    /// Open the Quick Chat window with the keyboard in its field, or bring it to the front.
+    OpenQuickChat,
     /// Close every window and end the window loop.
     Quit,
 }
@@ -2136,7 +2224,7 @@ pub enum CommandEffect {
 impl SettingsApp {
     /// The hotkey actions (the names in `HOTKEYS`) this screen can carry out. Only these are
     /// bound: a key bound for nothing would be taken from every other program for no effect.
-    pub const SERVED_HOTKEYS: [&'static str; 8] = crate::hotkeys_page::SERVED;
+    pub const SERVED_HOTKEYS: [&'static str; 9] = crate::hotkeys_page::SERVED;
 
 
     /// Carries out the hotkey action `action`, as pressing the control on the screen does.
@@ -2144,7 +2232,7 @@ impl SettingsApp {
         match action {
             // Minimizes the window, or brings back the window this key minimized. A second
             // press before the window was minimized takes the first one back.
-            "toggle_vrct_visibility" => match self.visibility_hotkey.press(Instant::now(), self.platform.chrome.is_minimized()) {
+            "toggle_vrct_visibility" => match self.visibility_hotkey.press(self.main_minimized) {
                 VisibilityPress::Restore => self.apply_command(AppCommand::ShowMainWindow),
                 VisibilityPress::Minimize | VisibilityPress::Cancel => CommandEffect::None,
             },
@@ -2177,6 +2265,14 @@ impl SettingsApp {
             "toggle_transcription_send" => self.press_switch(Feature::MicInput),
             "toggle_transcription_receive" => self.press_switch(Feature::Listening),
             "toggle_rvc" => self.press_switch(Feature::Rvc),
+            "open_quick_chat" => CommandEffect::OpenQuickChat,
+            // A saved phrase's key: the phrase is sent as typed text, or its audio plays.
+            phrase if crate::saved_phrases_page::slot_number(phrase).is_some() => {
+                if let Some(link) = self.core_link.clone() {
+                    self.phrase_sender.send(&self.config, &link, phrase, &mut self.notices);
+                }
+                CommandEffect::None
+            }
             // An action this screen does not serve is never bound; one that arrives anyway does
             // nothing.
             _ => CommandEffect::None,
@@ -2201,7 +2297,13 @@ impl SettingsApp {
     /// a hotkey pressed before the core answers then starts from it, and takes a start back
     /// where it would otherwise ask for it a second time.
     fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
-        if !self.switches.press(feature, link, self.realtime.as_deref(), inputs, now) {
+        let pressed = self.switches.press(feature, link, self.realtime.as_deref(), inputs, now);
+        // Mic input's start that waited and was taken back, from wherever: the tray no longer
+        // asked for it.
+        if feature == Feature::MicInput && !self.switches.is_queued(Feature::MicInput) {
+            self.tray_mic_asked = false;
+        }
+        if !pressed {
             return;
         }
         match (feature, self.switches.asked_of(feature)) {
@@ -2223,36 +2325,159 @@ impl SettingsApp {
         &self.voice
     }
 
-    /// Takes what the core answered about the voice, reads its state again when that is a
-    /// second old, and tells the tray menu what its two voice items can do. Returns how long
-    /// until there is something to do again, or nothing without a core.
+    /// [Self::read_voice], then the presses that waited for the core's first answers, once they
+    /// are in. Returns how long until there is something to do again, or nothing without a core.
     pub fn sync_voice(&mut self) -> Option<Duration> {
+        let wait = self.read_voice();
+        self.press_waiting();
+        wait
+    }
+
+    /// Takes what the core answered about the voice, reads its state again when that is a
+    /// second old, and tells the tray menu what its two voice items can do. Makes no press: a
+    /// command in the inbox may still take back one that waits. Returns how long until there is
+    /// something to do again, or nothing without a core.
+    fn read_voice(&mut self) -> Option<Duration> {
         let link = self.core_link.clone()?;
         let now = Instant::now();
         self.hear_notices(&link);
         self.voice.poll(&link, now);
-        let tray_voice = self.voice.state().tray_voice(link.is_ready());
+        let mut tray_voice = self.voice.state().tray_voice(link.is_ready());
+        // The menu's Mic input says what a press does, once the core is ready to take it.
+        // A start on its way counts as on: a press then takes it back, as the panel's switch does.
+        tray_voice.mic_input = self.realtime.as_ref().filter(|_| link.is_ready()).map(|realtime| {
+            let snap = realtime.snapshot();
+            snap.mic_active || snap.mic_request_pending || snap.phase == RealtimePhase::Starting
+        });
         if self.tray_voice != Some(tray_voice) {
             self.tray_voice = Some(tray_voice);
             self.platform.tray.set_voice(Some(tray_voice));
         }
+        Some(self.voice.next_poll(now))
+    }
+
+    /// Makes the presses that waited for the core's first answers, once they are in. Only after
+    /// the inbox's commands: a second press there takes a waiting one back before it is sent.
+    fn press_waiting(&mut self) {
+        let Some(link) = self.core_link.clone() else { return };
+        let now = Instant::now();
         // A switch pressed by its hotkey is answered here too, with no panel open: the voice
         // changer's start goes on once the core has named the microphone to convert.
         if self.switches.is_waiting() {
             let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
             let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
             self.switches.poll(&link, now, &inputs);
+            // The tray's Mic input waits in the switch's own queue, so that a second press from
+            // anywhere takes it back. Once the answers are in, a blocked one is not pressed: the
+            // control panel opens with why, as nothing else shows it for a press from the tray.
+            let mut mic_blocked = false;
+            if self.tray_mic_asked && self.switches.is_known() {
+                self.tray_mic_asked = false;
+                // The press that waits makes the switch look on its way: the reason is read as
+                // the switch would show it without that press.
+                if self.switches.block_unqueued(Feature::MicInput, &inputs, now).is_some() {
+                    self.switches.forget_queued(Feature::MicInput);
+                    mic_blocked = true;
+                }
+            }
             self.press_queued_switch(&link, &inputs, now);
+            // Said after the other presses that waited: each of them may show its own reason,
+            // and the panel opened for the tray's press shows Mic input's.
+            if mic_blocked {
+                self.switches.explain(Feature::MicInput);
+                self.platform.commands.send(AppCommand::OpenControlPanel);
+            }
         }
-        Some(self.voice.next_poll(now))
     }
 
     /// Reads what the core said by itself since the last look. Why Chat reading did not start
     /// comes that way: it takes the place of the switch's own, vaguer refusal.
     fn hear_notices(&mut self, link: &CoreLink) {
         self.notices.poll(link);
+        self.phrase_sender.poll(link, &mut self.notices);
+        // The saved phrases' keys are bound while their feature is on, and only then.
+        let served = crate::hotkeys_page::served_actions(&self.config);
+        if self.served_bound != served {
+            if !self.served_bound.is_empty() {
+                self.hotkeys_page.rebind(&self.config, self.platform.hotkeys.as_ref());
+            }
+            self.served_bound = served;
+        }
         if self.notices.heard("/run/enable_ocr_capture") {
             self.switches.dismiss_refusal(Feature::ChatReading);
+        }
+        self.follow_avatar(link);
+    }
+
+    /// Does what the avatar's toggles asked for: sets the translation switch, the text to speech
+    /// switch and the single-line captions to their toggles' values with the same presses as the
+    /// control panel's, once each has settled, and chooses the languages asked for.
+    fn follow_avatar(&mut self, link: &CoreLink) {
+        self.avatar_controls.hear(link, crate::avatar_controls::controls_on(&self.config));
+        // Dropped languages (another avatar, the controls turned off) take their read with them,
+        // also when nothing else waits.
+        if !self.avatar_controls.has_language() {
+            self.avatar_language_read = None;
+        }
+        if !self.avatar_controls.is_waiting() || !link.is_ready() {
+            return;
+        }
+        let now = Instant::now();
+        let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+        let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+        self.switches.poll(link, now, &inputs);
+        // The single-line captions are set as by the captions page's own switch, through its row:
+        // one change on its way at a time, whoever asked for it, and a refusal shows under the row
+        // as for a press of it.
+        let captions_writes = self.captions.writes_mut();
+        captions_writes.poll(link);
+        let captions_changing = captions_writes.is_pending(crate::captions_page::SMALL_LOG_ROW);
+        let captions_on: bool = self.config.read(keys::OVERLAY_SMALL_LOG);
+        let switches = &self.switches;
+        let presses = self.avatar_controls.presses(|target| match target {
+            Target::Translation | Target::Tts => {
+                let feature = if target == Target::Translation { Feature::Translation } else { Feature::Tts };
+                // Before the core's first answers the switches cannot be pressed for good: the
+                // value waits here, where a change of avatar drops it.
+                let view = switches.view(feature, &inputs, now);
+                SwitchNow { on: view.on, changing: view.pending || !switches.is_known() }
+            }
+            Target::Captions => SwitchNow { on: captions_on, changing: captions_changing },
+        });
+        for target in presses {
+            match target {
+                Target::Translation => self.press_switch_with(Feature::Translation, link, &inputs, now),
+                Target::Tts => self.press_switch_with(Feature::Tts, link, &inputs, now),
+                Target::Captions => {
+                    let change = crate::core_link::endpoint::set_enabled("overlay_small_log", !captions_on);
+                    self.captions.writes_mut().send(link, crate::captions_page::SMALL_LOG_ROW, &change, None);
+                }
+            }
+        }
+        // The languages are chosen once their choices are read again: another screen may have
+        // changed the preset in use since they were read. A language asked for later is read
+        // for again, and an earlier read on its way is dropped.
+        let asks = self.avatar_controls.language_asks();
+        if self.avatar_controls.has_language() && self.avatar_language_read != Some(asks) {
+            self.languages.refresh();
+            self.avatar_language_read = Some(asks);
+        }
+        let _ = self.languages.poll(link, now);
+        if self.languages.is_fresh()
+            && self.avatar_language_read == Some(asks)
+            && let Some((yours, key)) = self.avatar_controls.take_language()
+        {
+            // The language chosen already is not written again: the core takes a written
+            // language as a change, and stops the microphone's speech in progress for it.
+            let current = self.languages.view().and_then(|view| if yours { Some(view.yours) } else { view.targets.into_iter().next().map(|(key, _)| key) });
+            let unchanged = current.as_deref() == Some(key.as_str());
+            let asked = unchanged || if yours { self.languages.set_yours(link, &key) } else { self.languages.set_target(link, 0, &key) };
+            // A change still on its way takes no other: this one is asked again next time.
+            if !asked && self.languages.view().is_some_and(|view| view.languages.iter().any(|(known, _)| *known == key)) {
+                self.avatar_controls.keep_language(yours, key);
+            }
+            // The next language is chosen from choices read again after this one.
+            self.avatar_language_read = None;
         }
     }
 
@@ -2318,19 +2543,126 @@ impl SettingsApp {
     }
 
     /// What the control panel's window opens with: the main window's look, in the panel's size
-    /// and with the system's title bar, so it can be moved and closed as any window.
-    fn control_panel_options(&self) -> cpui::Options {
+    /// and with the system's title bar, so it can be moved and closed as any window. It opens in
+    /// the bottom right corner of the primary monitor's work area, beside the tray, where that is
+    /// known; elsewhere the system places it.
+    pub fn control_panel_options(&self) -> cpui::Options {
         let mut options = self.main_window_options.clone().unwrap_or_default();
         options.title = CONTROL_PANEL_TITLE.to_owned();
         options.size = CONTROL_PANEL_SIZE;
         options.min_size = Some(CONTROL_PANEL_MIN_SIZE);
         options.max_size = None;
-        options.position = None;
+        options.position = self.platform.chrome.work_area().map(|area| area.bottom_right(CONTROL_PANEL_SIZE, CONTROL_PANEL_GAP));
         options.decorations = true;
         options.integrated_title_bar = false;
         options.fullscreen = false;
         options.resizable = true;
         options
+    }
+
+    /// What the Quick Chat window opens with: the main window's look, above every other window,
+    /// out of the taskbar, with the keyboard, in the middle of the primary monitor's work area
+    /// where that is known.
+    fn quick_chat_options(&self) -> cpui::Options {
+        let mut options = self.main_window_options.clone().unwrap_or_default();
+        options.title = crate::quick_chat::TITLE.to_owned();
+        options.size = crate::quick_chat::SIZE;
+        options.min_size = Some(crate::quick_chat::MIN_SIZE);
+        options.max_size = None;
+        options.position = self.platform.chrome.work_area().map(|area| area.centre(crate::quick_chat::SIZE));
+        options.decorations = true;
+        options.integrated_title_bar = false;
+        options.fullscreen = false;
+        options.resizable = true;
+        // Above a game, even one in full screen; the window takes no place in the taskbar.
+        options.always_on_top = true;
+        options.skip_taskbar = true;
+        options.focused = true;
+        options
+    }
+
+    /// The Quick Chat window has closed: its message box is left.
+    fn quick_chat_closed(&mut self) {
+        self.quick_chat_theme = None;
+        self.quick_chat.closed();
+        if let Some(link) = self.core_link.clone() {
+            self.quick_message.left(&link);
+        }
+    }
+
+    /// Whether the Quick Chat window is still waiting for the core's answer to its message.
+    pub fn quick_chat_sending(&self) -> bool {
+        self.quick_message.is_sending()
+    }
+
+    /// What is typed in the Quick Chat window.
+    pub fn quick_chat_draft(&self) -> &str {
+        &self.quick_message.text
+    }
+
+    /// A frame of the Quick Chat window.
+    fn quick_chat_ui(&mut self, ui: &mut Ui<'_>) {
+        let cpui_theme = self.theme.to_cpui_theme();
+        if self.quick_chat_theme != Some(cpui_theme) {
+            self.quick_chat_theme = Some(cpui_theme);
+            ui.set_themes(cpui_theme, cpui_theme);
+            ui.set_appearance(Appearance::Dark);
+        }
+        let link = self.core_link.clone();
+        let rules = SendRules::from_settings(&self.config.read(keys::SEND_MESSAGE_BUTTON_TYPE), self.config.read(keys::AUTO_CLEAR_MESSAGE_BOX));
+        // The answer to the message on its way. Taken, it is cleared from the field where the
+        // settings say so; refused, it stays there with the reason.
+        if let Some(link) = &link
+            && let Some(handled) = self.quick_message.poll(link)
+        {
+            self.quick_sent_at = None;
+            if handled && rules.clear_on_send {
+                self.quick_message.text.clear();
+            }
+        }
+        let now = Instant::now();
+        let ready = link.as_ref().is_some_and(|link| link.is_ready());
+        let failure = self.quick_message.failure().map(str::to_owned);
+        let state = if self.quick_message.is_sending() {
+            // The answer is looked for in the frames that follow.
+            ui.request_repaint_after(Duration::from_millis(50));
+            match self.quick_sent_at {
+                Some(sent) if now.saturating_duration_since(sent) >= crate::quick_chat::UNCONFIRMED_AFTER => QuickChatState::Unconfirmed,
+                _ => QuickChatState::Sending,
+            }
+        } else if !ready {
+            // The window says so until the core is ready, and sees when it is.
+            ui.request_repaint_after(Duration::from_millis(250));
+            QuickChatState::NotReady
+        } else if let Some(failure) = failure.as_deref() {
+            QuickChatState::Refused(failure)
+        } else {
+            QuickChatState::Idle
+        };
+        let theme = self.theme;
+        let mut draft = std::mem::take(&mut self.quick_message.text);
+        let actions = self.quick_chat.show(ui, &QuickChatContext { theme: &theme, enter_sends: rules.enter_sends, state }, &mut draft);
+        self.quick_message.text = draft;
+        for action in actions {
+            match action {
+                QuickChatAction::Send => {
+                    // The field is emptied once the core has taken the message, not before: a
+                    // message it does not take stays where it was typed.
+                    let keep = SendRules { clear_on_send: false, ..rules };
+                    if let Some(link) = &link
+                        && self.quick_message.submit(link, keep)
+                    {
+                        self.quick_sent_at = Some(now);
+                    }
+                    ui.request_repaint();
+                }
+                QuickChatAction::Close => {
+                    self.quick_chat_closed();
+                    ui.close_window();
+                    return;
+                }
+            }
+        }
     }
 
     /// A frame of the control panel's window.
@@ -2351,18 +2683,23 @@ impl SettingsApp {
         }
         // While the panel shows the voice, it reads it: a frame is drawn when the next read or
         // the next change of the stop's words is due.
-        let voice_wait = self.sync_voice();
+        let voice_wait = self.read_voice();
         let now = Instant::now();
         self.panel_drawn = Some(now);
         let link = self.core_link.clone();
         let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
         let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
-        // The switches read their state while the panel shows them, and only then.
+        // The switches read their state while the panel shows them, and only then. A press that
+        // waited for the core's first answers is made after the inbox's commands, not here
+        // ([`Self::press_waiting`]): a second press there takes it back first.
         let switch_wait = link.as_ref().map(|link| {
             self.switches.poll(link, now, &inputs);
-            self.press_queued_switch(link, &inputs, now);
             self.switches.next_poll(now)
         });
+        // The answers are in and a press waits for them: the app's next turn makes it.
+        if self.switches.has_queued() && self.switches.is_known() {
+            self.platform.commands.wake();
+        }
         // A core that has ended is read no more: no frame is asked for on its account.
         let ended = link.as_ref().is_some_and(|link| link.exit_code().is_some());
         if let Some(wait) = [voice_wait, switch_wait].into_iter().flatten().min().filter(|_| !ended) {
@@ -2405,6 +2742,17 @@ impl SettingsApp {
             self.io_flow.view()
         });
         let language_refusal = self.languages.refusal().map(str::to_owned);
+        // The saved phrases with words or audio, while their feature is on.
+        let phrases: Vec<crate::panel::PhraseButton> = if crate::saved_phrases_page::is_on(&self.config) {
+            crate::saved_phrases_page::SLOTS
+                .iter()
+                .zip(crate::saved_phrases_page::slots(&self.config))
+                .filter(|(_, slot)| !slot.text.trim().is_empty() || slot.audio.is_some())
+                .map(|(id, slot)| crate::panel::PhraseButton { slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut draft = std::mem::take(&mut self.message.text);
         let actions = self.panel.show(
             ui,
@@ -2423,6 +2771,7 @@ impl SettingsApp {
                 quick,
                 quick_refusal: quick_refusal.as_deref(),
                 flow: flow.as_ref(),
+                phrases: &phrases,
             },
             &mut draft,
         );
@@ -2487,6 +2836,12 @@ impl SettingsApp {
                     }
                     ui.request_repaint();
                 }
+                PanelAction::SendPhrase(slot) => {
+                    if let Some(link) = &link {
+                        self.phrase_sender.send(&self.config, link, slot, &mut self.notices);
+                    }
+                    ui.request_repaint();
+                }
                 PanelAction::MessageEdited => {
                     if let Some(link) = &link {
                         self.message.edited(link, now);
@@ -2506,7 +2861,7 @@ impl SettingsApp {
                     // The panel shows the stop's state, so its press is sent only while offered.
                     if let Some(link) = self.core_link.clone() {
                         self.voice.press_stop(&link, Instant::now());
-                        self.sync_voice();
+                        self.read_voice();
                     }
                     ui.request_repaint();
                 }
@@ -2579,20 +2934,48 @@ impl SettingsApp {
                 CommandEffect::Quit
             }
             AppCommand::OpenControlPanel => CommandEffect::OpenControlPanel,
+            AppCommand::OpenQuickChat => CommandEffect::OpenQuickChat,
             // Pressed from the tray menu or by a hotkey: the same press as the control panel's
             // button, with the state of this moment. Before the core is ready, or without one,
             // there is nothing to press.
             AppCommand::StopSpeech => {
                 if let Some(link) = self.core_link.clone() {
                     self.voice.press_stop_unseen(&link, Instant::now());
-                    self.sync_voice();
+                    self.read_voice();
                 }
                 CommandEffect::None
             }
             AppCommand::ToggleMute => {
                 if let Some(link) = self.core_link.clone() {
                     self.voice.toggle_mute(&link);
-                    self.sync_voice();
+                    self.read_voice();
+                }
+                CommandEffect::None
+            }
+            // The tray menu's Mic input: the same press as the control panel's switch and its
+            // hotkey, with their rules.
+            // When the switch cannot turn on, the control panel opens with why and where to set
+            // it up: nothing else shows it when the press came from the tray.
+            AppCommand::ToggleMicInput => {
+                if let Some(link) = self.core_link.clone() {
+                    let now = Instant::now();
+                    let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+                    let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+                    self.switches.poll(&link, now, &inputs);
+                    let queued = self.switches.is_queued(Feature::MicInput);
+                    // Blocked once the answers are in: the panel opens with why. A start that
+                    // waits is taken back by the press below instead, as from anywhere else.
+                    if !queued && self.switches.is_known() && self.switches.view(Feature::MicInput, &inputs, now).block.is_some() {
+                        self.switches.explain(Feature::MicInput);
+                        return CommandEffect::OpenControlPanel;
+                    }
+                    // The switch's own press: on, or on its way, it stops at once; off before the
+                    // core's first answers, the start waits in the switch's queue, and a second
+                    // press from the tray, the panel or a hotkey takes it back.
+                    self.press_switch_with(Feature::MicInput, &link, &inputs, now);
+                    // A start the tray made wait opens the panel if it turns out blocked.
+                    self.tray_mic_asked = !queued && self.switches.is_queued(Feature::MicInput);
+                    return CommandEffect::None;
                 }
                 CommandEffect::None
             }
@@ -2928,7 +3311,8 @@ impl SettingsApp {
                             self.llm_instructions_edit_base = Some(live);
                         }
                     }
-                    if focused && ui.key_pressed(cpui::Key::Escape) {
+                    // CPUI takes the keyboard out of the field on Escape, in the same frame.
+                    if (focused || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
                         self.llm_instructions_request = Some(FieldRequest::Revert);
                     } else if response.submitted() {
                         self.llm_instructions_request = Some(FieldRequest::Save);
@@ -3149,8 +3533,27 @@ impl SettingsApp {
                 self.hotkeys_page.poll(link);
             }
             self.hotkeys_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.hotkeys.as_ref());
+            // The page's button opens Quick Chat as its hotkey does.
+            if self.hotkeys_page.take_open_quick_chat() {
+                self.platform.commands.send(AppCommand::OpenQuickChat);
+            }
+        } else if page.id() == PageId::SavedPhrases && !self.hidden_in_tray && !self.window_minimized() {
+            // The Saved phrases page: each phrase, its audio and its key. The hotkeys are paused
+            // while it is shown, as on the Hotkeys page.
+            let link = self.core_link.clone();
+            if let Some(link) = &link {
+                self.hotkeys_page.poll(link);
+                if let Some(wait) = self.saved_phrases.poll(link, self.platform.dialogs.as_ref(), Instant::now()) {
+                    ui.request_repaint_after(wait);
+                }
+            }
+            self.saved_phrases.show(ui, theme, page, &self.config, link.as_deref(), self.platform.dialogs.as_ref(), &mut self.hotkeys_page, self.platform.hotkeys.as_ref());
         } else {
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
+        }
+        if page.id() != PageId::SavedPhrases {
+            // Another page is shown: a phrase typed and not saved yet is saved, as on leaving it.
+            self.saved_phrases.left(&self.config, self.core_link.as_deref());
         }
 
         // The Chat reading (OCR) page: what chat reading does and what keeps it from running,
@@ -3384,6 +3787,29 @@ impl SettingsApp {
             // Another page is shown: a name typed and not saved yet is saved, as on leaving it.
             self.experimental.left(&self.config, self.core_link.as_deref());
         }
+        // The Voice changer (RVC) page: its state is read while it is shown, and nothing starts
+        // but by its Start.
+        if page.id() == PageId::Rvc && !self.hidden_in_tray && !self.window_minimized() {
+            let link = self.core_link.clone();
+            if let Some(link) = &link
+                && let Some(wait) = self.rvc.poll(link, &self.config, self.platform.dialogs.as_ref(), Instant::now())
+            {
+                ui.request_repaint_after(wait);
+            }
+            if let Some(open) = self.rvc.show(ui, theme, page, &self.config, link.as_deref(), self.platform.dialogs.as_ref()) {
+                self.page_to_open = Some(open);
+            }
+        } else {
+            // A change kept while the conversation was starting is sent from here once it can be.
+            self.rvc.left(&self.config, self.core_link.as_deref());
+            if self.rvc.holds() {
+                ui.request_repaint_after(Duration::from_millis(100));
+            }
+        }
+        // The control panel's switch and the hotkey start the voice changer with the input the
+        // page chose.
+        self.switches.set_rvc_source(self.rvc.chosen_source());
+
         // A page this screen has nothing for yet says so.
         if !page.has_content() {
             page.pending(ui);

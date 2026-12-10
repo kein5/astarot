@@ -127,10 +127,22 @@ struct Inner {
     /// Set when the end is over: the log written and the sink told. [`Backend::wait`] waits for it.
     ended: Mutex<Option<i32>>,
     exited: Condvar,
-    /// The start-up ended and the endpoints opened. Set and read under its lock together with
-    /// `ending`, so a start-up that ends at its deadline either opens or is stopped, not both.
-    started: Mutex<bool>,
-    started_changed: Condvar,
+    /// Where the start-up sequence is. Set and read under its lock together with `ending`, so a
+    /// start-up that ends at its deadline either opens or is stopped, not both.
+    startup: Mutex<Startup>,
+    startup_changed: Condvar,
+}
+
+/// Where the start-up sequence ([`Core::init`]) is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Startup {
+    /// It runs.
+    Running,
+    /// It ended and the endpoints opened.
+    Opened,
+    /// It ended and the endpoints stay closed: the run was stopped meanwhile (its deadline passed,
+    /// or the host ended it), or it stopped on an internal error.
+    Closed,
 }
 
 /// A running backend.
@@ -170,8 +182,8 @@ impl Backend {
             exit_code: Mutex::new(None),
             ended: Mutex::new(None),
             exited: Condvar::new(),
-            started: Mutex::new(false),
-            started_changed: Condvar::new(),
+            startup: Mutex::new(Startup::Running),
+            startup_changed: Condvar::new(),
         });
         let backend = Backend { inner };
         if let Some((timeout, interval)) = options.watchdog {
@@ -206,16 +218,23 @@ impl Backend {
             return;
         }
         {
-            let mut started = self.inner.started.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            if self.inner.ending.load(Ordering::SeqCst) {
-                // Stopped meanwhile, or past its deadline: the endpoints stay closed.
-                return;
-            }
+            let mut startup = self.startup();
             // Open `WAIT` endpoints before advertising readiness so `is_ready()` and
             // `wait_ready()` never return `true` while `WAIT` endpoints still reject with 423.
-            self.inner.dispatcher.open();
-            *started = true;
-            self.inner.started_changed.notify_all();
+            // A `/run/shutdown` during the start-up stops the core but does not end the run, so
+            // the core decides too, in turn with recording a stop: a request held for the
+            // start-up, such as a server's switch, would otherwise run on the stopped core and
+            // open what it stopped.
+            let opened = !self.inner.ending.load(Ordering::SeqCst)
+                && core.open_unless_stopping(|| self.inner.dispatcher.open());
+            if !opened {
+                // Stopped meanwhile, or past its deadline: the endpoints stay closed.
+                *startup = Startup::Closed;
+                self.inner.startup_changed.notify_all();
+                return;
+            }
+            *startup = Startup::Opened;
+            self.inner.startup_changed.notify_all();
         }
         // The windows hear that the core is ready, after the start-up's own line.
         self.inner.feed.set_ready(true);
@@ -227,18 +246,40 @@ impl Backend {
     fn startup_failed(&self, why: &str) {
         self.inner.core.log().error(why);
         self.finish(STARTUP_FAILED_EXIT, true);
+        *self.startup() = Startup::Closed;
+        self.inner.startup_changed.notify_all();
+    }
+
+    /// The start-up's state, under its lock.
+    fn startup(&self) -> std::sync::MutexGuard<'_, Startup> {
+        self.inner.startup.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Ends the run when the start-up has not ended after `limit`.
     fn watch_startup(&self, limit: Duration) {
-        let started = self.inner.started.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (started, _) = self.inner.started_changed
-            .wait_timeout_while(started, limit, |started| !*started && !self.inner.ending.load(Ordering::SeqCst))
+        let startup = self.startup();
+        let (startup, _) = self.inner.startup_changed
+            .wait_timeout_while(startup, limit, |startup| *startup == Startup::Running && !self.inner.ending.load(Ordering::SeqCst))
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if *started || self.inner.ending.swap(true, Ordering::SeqCst) {
+        self.end_past_deadline(startup);
+    }
+
+    /// The start-up's deadline passes now. Unless the start-up has ended or the run is ending
+    /// already, the run ends with [`STARTUP_TIMEOUT_EXIT`]; a start-up that goes on stops at its
+    /// next check and starts nothing more. The deadline's watcher does the same once
+    /// [`Options::startup_limit`] has passed. A test calls it to pass the deadline at the moment it
+    /// chooses, instead of after a time (#1073).
+    pub fn pass_startup_deadline(&self) {
+        self.end_past_deadline(self.startup());
+    }
+
+    /// Decides under the start-up's lock, which the caller hands over: a start-up that has not
+    /// ended by then cannot open the endpoints after the deadline was seen.
+    fn end_past_deadline(&self, startup: std::sync::MutexGuard<'_, Startup>) {
+        if *startup != Startup::Running || self.inner.ending.swap(true, Ordering::SeqCst) {
             return;
         }
-        drop(started);
+        drop(startup);
         self.inner.core.log().error("The start-up did not end in time; stopping");
         self.finish(STARTUP_TIMEOUT_EXIT, true);
     }
@@ -253,22 +294,35 @@ impl Backend {
 
     /// Whether the start-up sequence (`core.init`) has completed and `WAIT` endpoints are open.
     pub fn is_ready(&self) -> bool {
-        let started = self.inner.started.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        *started && !self.inner.ending.load(Ordering::SeqCst)
+        *self.startup() == Startup::Opened && !self.inner.ending.load(Ordering::SeqCst)
     }
 
     /// Waits up to `timeout` for the start-up sequence to complete, returning `true` once ready
     /// or `false` if the run ended or the timeout elapsed first.
     pub fn wait_ready(&self, timeout: Duration) -> bool {
-        let started = self.inner.started.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (started, _) = self
+        let startup = self.startup();
+        let (startup, _) = self
             .inner
-            .started_changed
-            .wait_timeout_while(started, timeout, |started| {
-                !*started && !self.inner.ending.load(Ordering::SeqCst)
+            .startup_changed
+            .wait_timeout_while(startup, timeout, |startup| {
+                *startup == Startup::Running && !self.inner.ending.load(Ordering::SeqCst)
             })
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *started && !self.inner.ending.load(Ordering::SeqCst)
+        *startup == Startup::Opened && !self.inner.ending.load(Ordering::SeqCst)
+    }
+
+    /// Waits up to `timeout` until the start-up sequence has ended, whether it opened the
+    /// endpoints or not, and says whether it has. A start-up the run was stopped during goes on to
+    /// its next check and stops there; a test waits for that before it looks at what the start-up
+    /// started (#1073).
+    pub fn wait_startup_ended(&self, timeout: Duration) -> bool {
+        let startup = self.startup();
+        let (startup, _) = self
+            .inner
+            .startup_changed
+            .wait_timeout_while(startup, timeout, |startup| *startup == Startup::Running)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *startup != Startup::Running
     }
 
     /// Sends one endpoint request in-process using the standard wire framing.
@@ -335,6 +389,8 @@ impl Backend {
         if self.inner.ending.swap(true, Ordering::SeqCst) {
             return;
         }
+        // The stop runs on another thread below; the start-up sees it from now (#1073).
+        self.inner.core.request_shutdown();
         self.inner.core.log().step(why, None);
         let deadline = self.clone();
         let grace = self.inner.grace;
@@ -359,9 +415,15 @@ impl Backend {
         }
         {
             // Under the start-up lock, so the deadline's watcher cannot miss it and wakes at once.
-            let _started = self.inner.started.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _startup = self.startup();
+            if stop_core {
+                // The stop runs on another thread below. A start-up that goes on sees it from
+                // now, before anyone hears the end, and starts nothing more at its next check
+                // (#1073). Without this it saw the stop only once that thread had started.
+                self.inner.core.request_shutdown();
+            }
             self.inner.ending.store(true, Ordering::SeqCst);
-            self.inner.started_changed.notify_all();
+            self.inner.startup_changed.notify_all();
         }
         if stop_core {
             let core = Arc::clone(&self.inner.core);

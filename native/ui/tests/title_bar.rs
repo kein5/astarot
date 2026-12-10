@@ -2,7 +2,7 @@
 //! takes one path whoever asks.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use astarot_core::config::secrets::MemoryStore;
@@ -41,7 +41,6 @@ struct FakeChrome {
     attached: bool,
     metrics: Mutex<Option<ChromeMetrics>>,
     input: Mutex<ChromeInput>,
-    close_requests: AtomicU32,
     hidden: AtomicBool,
 }
 
@@ -69,14 +68,8 @@ impl WindowChrome for FakeChrome {
             pressed: input.pressed,
             clicked: std::mem::take(&mut input.clicked),
             moved_to: input.moved_to.take(),
+            window_menu: input.window_menu.take(),
         }
-    }
-
-    fn request_close(&self) -> bool {
-        if self.attached {
-            self.close_requests.fetch_add(1, Ordering::SeqCst);
-        }
-        self.attached
     }
 
     fn hide_window(&self) -> bool {
@@ -376,26 +369,36 @@ fn window_moved_by_the_user_is_saved_as_the_tauri_app_saves_it() {
 }
 
 #[test]
-fn close_button_asks_the_os_so_that_one_guard_decides() {
+fn close_button_asks_cpui_so_that_one_guard_decides() {
     let _language = astarot_i18n::testing::use_language("ja");
     let chrome = FakeChrome::attached();
     let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
     chrome.click(ChromeButton::Close);
     let output = stage.frame();
-    assert_eq!(chrome.close_requests.load(Ordering::SeqCst), 1, "WM_CLOSE, as Alt+F4 sends");
+    assert!(output.request_close, "CPUI asks close_requested, as for Alt+F4 and the window menu");
     assert!(!output.close_window && !output.quit, "the window waits for close_requested");
 
-    // What the OS then asks, for the close button, Alt+F4 and the system menu alike.
+    // What CPUI then asks.
     assert!(stage.app.close_requested(Window::MAIN), "no tray: closing quits");
     assert!(!chrome.hidden.load(Ordering::SeqCst));
 }
 
 #[test]
-fn close_button_without_an_os_window_runs_the_same_guard_itself() {
+fn close_button_without_an_os_window_asks_cpui_too() {
     let _language = astarot_i18n::testing::use_language("ja");
     let mut stage = Stage::new(Platform::noop("0.8.0-cpui-test", true), true);
     let output = stage.press(TITLE_BAR_CLOSE);
-    assert!(output.close_window, "close_requested agreed, so the window closes");
+    assert!(output.request_close && !output.close_window, "close_requested decides");
+}
+
+#[test]
+fn a_right_click_on_the_caption_opens_the_window_menu_there() {
+    let _language = astarot_i18n::testing::use_language("ja");
+    let chrome = FakeChrome::attached();
+    let mut stage = Stage::new(platform_with(chrome.clone(), false), true);
+    chrome.input.lock().unwrap().window_menu = Some((300.0, 12.0));
+    assert_eq!(stage.frame().window_menu, Some((300.0, 12.0)));
+    assert_eq!(stage.frame().window_menu, None, "once");
 }
 
 #[test]

@@ -157,26 +157,111 @@ fn a_start_up_that_does_not_end_in_time_ends_the_run_and_never_opens() {
 fn a_start_up_past_its_deadline_starts_nothing_once_it_goes_on() {
     // #427: the stop ran first; the start-up then went on and started the servers, the overlay
     // and the usage events, which nothing stopped any more.
-    let slow = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    //
+    // The order is the test's, not the clock's (#1073): the deadline passes while the start-up is
+    // held in its first step, and the start-up goes on once the run has ended. With a real 200 ms
+    // deadline, a 1 s step and a 5 s wait for the start-up's end, a Windows runner whose test
+    // process stood still for about 6 s failed the wait.
+    let (services, start_up_entered, go_on) = held_start_up();
+    let ui = Ui::with(Setup { services, ..Setup::default() });
+    start_up_entered.recv_timeout(common::TIMEOUT).expect("the start-up reached its first step");
+    ui.backend.pass_startup_deadline();
+    assert_eq!(ui.wait_exit(common::TIMEOUT), Some(astarot_core::STARTUP_TIMEOUT_EXIT));
+    go_on.send(()).unwrap();
+    assert_started_nothing_after_the_stop(&ui);
+}
+
+#[test]
+fn a_start_up_the_ui_stopped_starts_nothing_once_it_goes_on() {
+    // The UI's input closed during the start-up. The stop runs on a thread of its own; a start-up
+    // that goes on at once sees it all the same (#1073).
+    let (services, start_up_entered, go_on) = held_start_up();
+    let ui = Ui::with(Setup { services, ..Setup::default() });
+    start_up_entered.recv_timeout(common::TIMEOUT).expect("the start-up reached its first step");
+    ui.backend.close_input();
+    go_on.send(()).unwrap();
+    assert_started_nothing_after_the_stop(&ui);
+    assert_eq!(ui.wait_exit(common::TIMEOUT), Some(0));
+}
+
+#[test]
+fn a_start_up_the_ui_shut_down_runs_none_of_the_requests_that_waited_for_it() {
+    // `/run/shutdown` during the start-up stopped the core but did not end the run, and the
+    // endpoints opened once the start-up returned: a request held for the start-up then ran on
+    // the stopped core, so turning a server on could open a listener nothing stopped (#2056).
+    let (services, start_up_entered, go_on) = held_start_up();
+    let ui = Ui::with(Setup { services, ..Setup::default() });
+    start_up_entered.recv_timeout(common::TIMEOUT).expect("the start-up reached its first step");
+    let save = "/set/data/lmstudio_url";
+    let held = ui.send(save, Some(json!("http://127.0.0.1:1234/v1")));
+    assert_eq!(ui.ok("/run/shutdown", None), true);
+    go_on.send(()).unwrap();
+    assert_started_nothing_after_the_stop(&ui);
+    let answers = ui.on(held, save);
+    assert!(answers.iter().all(|a| a["status"] != 200), "the save ran on the stopped core: {answers:?}");
+    ui.stop();
+}
+
+#[test]
+fn a_stop_waits_for_the_endpoints_that_are_opening_and_one_before_keeps_them_closed() {
+    // The start-up looked for a stop and then opened the endpoints: a `/run/shutdown` between the
+    // two was not seen, and the requests held for the start-up ran on the stopped core (#2056).
+    // Recording a stop and the check before opening now take turns. While the endpoints open, a
+    // stop on another thread waits; the 0.3 s it is watched only decides whether one that does
+    // not wait would be caught.
+    let ui = Ui::start();
+    ui.ready();
+    let core = Arc::clone(ui.backend.core());
+    let stopping = Arc::clone(&core);
+    let opened = core.open_unless_stopping(|| {
+        std::thread::spawn(move || stopping.shutdown());
+        let until = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < until {
+            assert!(!core.shutdown_requested(), "a stop was recorded while the endpoints opened");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+    assert!(opened);
+    let until = Instant::now() + common::TIMEOUT;
+    while !core.shutdown_requested() {
+        assert!(Instant::now() < until, "the stop was not recorded once the endpoints had opened");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!core.open_unless_stopping(|| panic!("the endpoints opened after the stop")));
+    ui.stop();
+}
+
+/// Services whose start-up is held in its first step (the local translation model's check) until
+/// the test lets it go on: the services, the sign that it reached the step, and the gate.
+fn held_start_up() -> (astarot_core::controller::Services, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    let (entered, start_up_entered) = std::sync::mpsc::channel();
+    let (go_on, gate) = std::sync::mpsc::channel::<()>();
+    let hold = Mutex::new(Some((entered, gate)));
     let services = Setup::default().services.with(|s| {
         s.translation.weight_available = Arc::new(move |_| {
-            if slow.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(1000));
+            let first = hold.lock().unwrap().take();
+            if let Some((entered, gate)) = first {
+                let _ = entered.send(());
+                let _ = gate.recv();
             }
             false
         });
     });
-    let dir = tempfile::tempdir().unwrap();
-    let ui = Ui::with(Setup { services, startup_limit: Some(Duration::from_millis(200)), dir: Some(dir.path().to_path_buf()), ..Setup::default() });
-    assert_eq!(ui.wait_exit(Duration::from_secs(5)), Some(astarot_core::STARTUP_TIMEOUT_EXIT));
-    let log = || std::fs::read_to_string(dir.path().join("logs").join("process.log")).unwrap_or_default();
-    common::net::eventually("the start-up ended", || {
-        let log = log();
-        log.contains("The run was stopped during the start-up") || log.contains("End Initialization")
-    });
+    (services, start_up_entered, go_on)
+}
+
+/// Waits for a start-up the run was stopped during to reach its end, then checks that it stopped
+/// at its next check: nothing after the engines started, and the endpoints stayed closed.
+fn assert_started_nothing_after_the_stop(ui: &Ui) {
+    let log = || {
+        ui.flush_log();
+        std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default()
+    };
+    assert!(ui.backend.wait_startup_ended(common::TIMEOUT), "the start-up did not reach its end; process.log:\n{}", log());
     let log = log();
+    assert!(log.contains("The run was stopped during the start-up"), "{log}");
     for started in ["Init Logger", "Init WebSocket Server", "Init Device Manager", "Telemetry Init"] {
-        assert!(!log.contains(started), "{started} after the stop");
+        assert!(!log.contains(started), "{started} after the stop:\n{log}");
     }
     assert!(!ui.backend.dispatcher().is_open());
 }
@@ -553,19 +638,28 @@ impl LocalTranslation for StuckUnload {
 }
 
 // #1341: the end of the run stops the local model, but a translation in flight may keep it for
-// two minutes. The end waits 5 s at most, says so in the log, and goes on.
+// two minutes. The end waits 5 s at most, says so in the log, and goes on. The test gives a short
+// wait of its own: with 5 s of real time, a runner that stopped for a few seconds made the answer
+// miss the test's 10 s limit (#1073).
 #[test]
 fn the_end_of_the_run_waits_five_seconds_at_most_for_the_local_model_to_stop() {
+    assert_eq!(astarot_core::controller::Services::default().translation.local_stop_wait, Duration::from_secs(5), "the app's wait");
+    let wait = Duration::from_millis(300);
     let dir = tempfile::tempdir().unwrap();
     let release = Arc::new((Mutex::new(false), Condvar::new()));
     let local = Arc::new(StuckUnload(Arc::clone(&release)));
-    let services = Setup::default().services.with(|s| s.translation.local = Arc::new(move |_| local.clone() as Arc<dyn LocalTranslation>));
+    let services = Setup::default().services.with(|s| {
+        s.translation.local = Arc::new(move |_| local.clone() as Arc<dyn LocalTranslation>);
+        s.translation.local_stop_wait = wait;
+    });
     let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), services, ..Setup::default() });
     ui.ready();
     let began = Instant::now();
+    // The unload holds the model for a minute, until the test lets it go: an answer within the
+    // test's limit is an end that did not wait for it.
     assert_eq!(ui.ok("/run/shutdown", None), true);
     let took = began.elapsed();
-    assert!((Duration::from_millis(4900)..Duration::from_secs(9)).contains(&took), "the end took {took:?}");
+    assert!(took >= wait, "the end took {took:?}, less than its wait");
     ui.flush_log();
     let log = std::fs::read_to_string(dir.path().join("logs").join("process.log")).unwrap_or_default();
     assert!(log.contains("shutdown: the local translation did not stop in time"), "{log}");

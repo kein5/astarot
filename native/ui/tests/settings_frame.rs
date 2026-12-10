@@ -273,7 +273,7 @@ impl Stage {
 
     /// Every text of the screen.
     fn says(&self, words: &str) -> bool {
-        self.nodes().iter().any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|text| text.contains(words)))
+        self.nodes().iter().any(|(_, n)| [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains(words)))
     }
 
     /// The role and the name of the widget that has the keyboard.
@@ -1068,7 +1068,7 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         assert_eq!(has("既定モデルのダウンロード"), page == PageId::AdvancedSettings, "{}: {texts:?}", page.id());
         // The VRChat page has its switches whether or not a core runs.
         assert_eq!(has("VRChatにメッセージを送信する"), page == PageId::Vrchat, "{}: {texts:?}", page.id());
-        let drawn = matches!(page, PageId::Translation | PageId::Transcription | PageId::Tts | PageId::Vrchat | PageId::Vr | PageId::Device | PageId::Hotkeys | PageId::Ocr | PageId::Appearance | PageId::Updater | PageId::AdvancedSettings | PageId::ExperimentalFeatures | PageId::AboutVrct);
+        let drawn = matches!(page, PageId::Translation | PageId::Transcription | PageId::Tts | PageId::Vrchat | PageId::Vr | PageId::Device | PageId::Hotkeys | PageId::Ocr | PageId::Appearance | PageId::Updater | PageId::AdvancedSettings | PageId::ExperimentalFeatures | PageId::Rvc | PageId::SavedPhrases | PageId::AboutVrct);
         assert_eq!(has(pending), !drawn, "{}", page.id());
         // The status line under the settings stays on every page.
         assert!(texts.iter().any(|text| text.starts_with("設定を読み込みました")), "{}: {texts:?}", page.id());

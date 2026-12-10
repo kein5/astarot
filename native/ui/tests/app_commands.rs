@@ -38,9 +38,6 @@ impl WindowChrome for ShowingChrome {
     fn sync(&self, _metrics: ChromeMetrics, _waker: &ChromeWaker) -> ChromeInput {
         ChromeInput::default()
     }
-    fn request_close(&self) -> bool {
-        false
-    }
     fn hide_window(&self) -> bool {
         true
     }
@@ -138,14 +135,85 @@ fn the_visibility_hotkey_minimizes_in_the_next_frame_and_other_actions_are_left_
     assert_eq!(app.apply_command(hotkey("toggle_transcription_send")), CommandEffect::None);
     assert_eq!(app.apply_command(hotkey("toggle_rvc")), CommandEffect::None);
     // Actions this screen does not serve are never bound; one that arrives anyway does nothing.
-    assert_eq!(app.apply_command(hotkey("open_quick_chat")), CommandEffect::None);
+    assert_eq!(app.apply_command(hotkey("talk_ai_stop")), CommandEffect::None);
     assert_eq!(app.snapshot(), before);
 
     assert!(SettingsApp::SERVED_HOTKEYS.contains(&"toggle_vrct_visibility"));
     // The microphone's hotkey is served now that the control panel shows its switch, says why
     // it cannot turn on, and has the stop and the mute beside it.
     assert!(SettingsApp::SERVED_HOTKEYS.contains(&"toggle_transcription_send"));
-    assert!(!SettingsApp::SERVED_HOTKEYS.contains(&"open_quick_chat"), "the quick chat has no window yet");
+    config.close();
+}
+
+#[test]
+fn quick_chats_hotkey_and_the_hotkeys_pages_button_open_its_window_without_a_core() {
+    use astarot_platform::HotkeyId;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut app, config) = app_with(Platform::noop("0.8.0-cpui-test", false), dir.path());
+    // Bound as the other served keys are: its key works while a game has the keyboard.
+    assert!(SettingsApp::SERVED_HOTKEYS.contains(&"open_quick_chat"));
+    let before = app.snapshot();
+    // The window opens also before the core is ready: what is typed waits there until it is.
+    assert_eq!(app.apply_command(AppCommand::Hotkey(HotkeyId("open_quick_chat".into()))), CommandEffect::OpenQuickChat);
+    assert_eq!(app.apply_command(AppCommand::OpenQuickChat), CommandEffect::OpenQuickChat);
+    // Opening it changes no setting, sends nothing and shows no other window.
+    assert_eq!(app.snapshot(), before);
+    assert_eq!(app.quick_chat_draft(), "");
+    assert!(!app.quick_chat_sending());
+    config.close();
+}
+
+/// A window host that knows the primary monitor's work area, as the Windows one does.
+struct AreaChrome;
+
+impl WindowChrome for AreaChrome {
+    fn sync(&self, _metrics: ChromeMetrics, _waker: &ChromeWaker) -> ChromeInput {
+        ChromeInput::default()
+    }
+    fn hide_window(&self) -> bool {
+        false
+    }
+    fn show_window(&self) -> bool {
+        false
+    }
+    fn work_area(&self) -> Option<astarot_platform::WorkArea> {
+        Some(astarot_platform::WorkArea {
+            rect: astarot_platform::WindowRect { x: 0, y: 0, width: 1920, height: 1040 },
+            scale: 1.0,
+        })
+    }
+}
+
+#[test]
+fn the_control_panel_opens_beside_the_tray_where_the_work_area_is_known() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut platform = Platform::noop("0.8.0-cpui-test", false);
+    platform.chrome = Arc::new(AreaChrome);
+    let (app, config) = app_with(platform, dir.path());
+    let options = app.control_panel_options();
+    let (x, y) = options.position.expect("a place in the work area");
+    // In the bottom right corner, the whole window inside the area.
+    assert!(x + options.size.0 < 1920.0 && x > 1920.0 - options.size.0 - 60.0, "{x}");
+    assert!(y + options.size.1 < 1040.0 && y > 1040.0 - options.size.1 - 90.0, "{y}");
+    // Still a window with the system's title bar (decided before).
+    assert!(options.decorations && !options.integrated_title_bar);
+    config.close();
+
+    // Where the work area is not known, the system places it.
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (app, config) = app_with(Platform::noop("0.8.0-cpui-test", false), dir.path());
+    assert_eq!(app.control_panel_options().position, None);
+    config.close();
+}
+
+#[test]
+fn the_tray_menus_mic_input_does_nothing_without_a_core() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut app, config) = app_with(Platform::noop("0.8.0-cpui-test", false), dir.path());
+    let before = app.snapshot();
+    assert_eq!(app.apply_command(AppCommand::ToggleMicInput), CommandEffect::None);
+    assert_eq!(app.snapshot(), before);
     config.close();
 }
 

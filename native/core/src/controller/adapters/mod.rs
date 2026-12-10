@@ -135,9 +135,11 @@ pub fn open_osc(ip_address: &str, port: u16) -> io::Result<Arc<dyn Osc>> {
 /// Both are called under the mute lock: they must not block or call back into the adapters.
 #[derive(Clone)]
 pub struct MicMuteHooks {
-    /// VRChat's mute holds the microphone back (`true`) or lets it go: on each change only.
+    /// VRChat's mute holds the microphone back (`true`) or lets it go: on the first report and
+    /// on each change.
     pub held_back: Arc<dyn Fn(bool) + Send + Sync>,
     /// Mute sync was lost: the microphone's recognition turns off (`setDisableTranscriptionSend`).
+    /// What it would stop waits for the source's lock on a thread of its own.
     pub sync_lost: Arc<dyn Fn() + Send + Sync>,
 }
 
@@ -192,6 +194,10 @@ pub(crate) struct Adapters {
     mute: Mutex<MuteState>,
     websocket: Mutex<Option<Arc<astarot_adapters::websocket::WebSocketServer>>>,
     obs: Mutex<Option<ObsSlot>>,
+    /// Set at the core's shutdown before the servers stop. A start reads it under the slot of its
+    /// server, which the stop takes after setting it, so a start either sees it and refuses or
+    /// comes first and is stopped (#2056).
+    servers_closed: AtomicBool,
     startup: Mutex<StartupNotices>,
     /// The avatar link's ear (#382), set once the core has made it.
     avatar: RwLock<Option<AvatarHook>>,
@@ -236,6 +242,7 @@ impl Adapters {
             mute: Mutex::new(MuteState::default()),
             websocket: Mutex::new(None),
             obs: Mutex::new(None),
+            servers_closed: AtomicBool::new(false),
             startup: Mutex::new(StartupNotices::default()),
             avatar: RwLock::new(None),
         })
@@ -350,9 +357,11 @@ impl Core {
     }
 
     /// Stops OSC, then the OBS page, then the WebSocket server (`Controller.shutdown`). Each stop
-    /// may take a few seconds at most; one that hangs is left behind.
+    /// may take a few seconds at most; one that hangs is left behind. Neither server starts again
+    /// afterwards: a switch that comes after the stop is refused.
     pub(crate) fn stop_adapters(&self) {
         let Some(adapters) = self.adapters() else { return };
+        adapters.servers_closed.store(true, Ordering::SeqCst);
         adapters.request_osc_stop();
         let osc = Arc::clone(adapters);
         stop_within(adapters, "OSC receive server", move || osc.stop_osc());
