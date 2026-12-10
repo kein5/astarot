@@ -52,6 +52,7 @@ use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
 use crate::experimental_page::ExperimentalPage;
 use crate::hotkeys_page::HotkeysPage;
+use crate::rvc_page::RvcPage;
 use crate::saved_phrases_page::{PhraseSender, SavedPhrasesPage};
 use crate::ocr_page::OcrPage;
 use crate::transcription_page::TranscriptionPage;
@@ -305,6 +306,8 @@ pub struct SettingsApp {
     translation_page: TranslationPage,
     transcription_page: TranscriptionPage,
     tts_page: TtsPage,
+    /// The Voice changer (RVC) page.
+    rvc: RvcPage,
     /// The Saved phrases page, and what sends a phrase for its hotkey and the control panel.
     saved_phrases: SavedPhrasesPage,
     phrase_sender: PhraseSender,
@@ -588,6 +591,7 @@ impl SettingsApp {
             translation_page: TranslationPage::new(),
             transcription_page: TranscriptionPage::new(),
             tts_page: TtsPage::new(),
+            rvc: RvcPage::new(),
             saved_phrases: SavedPhrasesPage::new(),
             phrase_sender: PhraseSender::new(),
             served_bound: Vec::new(),
@@ -881,10 +885,11 @@ impl SettingsApp {
             self.tts_page.left(&self.config, link.as_deref());
             self.saved_phrases.left(&self.config, link.as_deref());
             self.experimental.left(&self.config, link.as_deref());
+            self.rvc.left(&self.config, link.as_deref());
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
                 let until = Instant::now() + EXIT_QUEUED_SAVE_WAIT;
-                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.saved_phrases.waits(link) || self.experimental.waits(link))
+                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.saved_phrases.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link))
                     && Instant::now() < until
                 {
                     std::thread::sleep(Duration::from_millis(5));
@@ -2051,6 +2056,7 @@ impl App for SettingsApp {
         self.translation_page.left(&self.config, self.core_link.as_deref());
         self.transcription_page.left(&self.config, self.core_link.as_deref());
         self.tts_page.left(&self.config, self.core_link.as_deref());
+        self.rvc.left(&self.config, self.core_link.as_deref());
         self.saved_phrases.left(&self.config, self.core_link.as_deref());
         // A volume check stops with the window: no device stays open for a meter nobody sees.
         // What is typed on the Device and Appearance pages is sent as on leaving them.
@@ -3593,6 +3599,29 @@ impl SettingsApp {
             // Another page is shown: a name typed and not saved yet is saved, as on leaving it.
             self.experimental.left(&self.config, self.core_link.as_deref());
         }
+        // The Voice changer (RVC) page: its state is read while it is shown, and nothing starts
+        // but by its Start.
+        if page.id() == PageId::Rvc && !self.hidden_in_tray && !self.window_minimized() {
+            let link = self.core_link.clone();
+            if let Some(link) = &link
+                && let Some(wait) = self.rvc.poll(link, &self.config, self.platform.dialogs.as_ref(), Instant::now())
+            {
+                ui.request_repaint_after(wait);
+            }
+            if let Some(open) = self.rvc.show(ui, theme, page, &self.config, link.as_deref(), self.platform.dialogs.as_ref()) {
+                self.page_to_open = Some(open);
+            }
+        } else {
+            // A change kept while the conversation was starting is sent from here once it can be.
+            self.rvc.left(&self.config, self.core_link.as_deref());
+            if self.rvc.holds() {
+                ui.request_repaint_after(Duration::from_millis(100));
+            }
+        }
+        // The control panel's switch and the hotkey start the voice changer with the input the
+        // page chose.
+        self.switches.set_rvc_source(self.rvc.chosen_source());
+
         // A page this screen has nothing for yet says so.
         if !page.has_content() {
             page.pending(ui);

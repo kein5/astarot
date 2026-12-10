@@ -34,6 +34,7 @@ pub mod quick_chat;
 pub mod quick_settings;
 pub mod realtime;
 pub mod runtime_setup;
+pub mod rvc_page;
 pub mod saved_phrases_page;
 pub mod setting_rows;
 pub mod settings;

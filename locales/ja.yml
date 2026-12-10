@@ -4269,6 +4269,10 @@ cpui:
             changed: "いま公開されているのは、ボタンの版ではなくバージョン{{version}}です。何もダウンロードしていません。{{version}}を入手するには、もう一度ダウンロードしてください。"
             # A notice, when the check at start finds a newer version.
             update_ready: "バージョン{{version}}が公開されています。設定の「アップデート」で確認できます。"
+        # The Voice changer (RVC) page (native/ui/src/rvc_page.rs): where its runtime and models
+        # are fetched.
+        rvc:
+            setup_pointer: "ランタイムと声のモデルは「高度な設定」のページで、ライセンスとサイズを確かめてから取得します。"
         # The About page (native/ui/src/about_page.rs).
         about:
             copy_link: "アドレスをコピー"

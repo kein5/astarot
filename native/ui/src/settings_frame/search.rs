@@ -135,6 +135,10 @@ pub mod sections {
     pub const SAVED_PHRASES: &str = "saved_phrases";
     /// The features being tried out, and the avatar link's parts and names.
     pub const EXPERIMENTAL_FEATURES: &str = "experimental_features";
+    /// The voice changer: its state, choosing RVC, its model, runtime and numbers, its input.
+    pub const RVC: &str = "rvc";
+    /// How the voice changer's worker converts: the device, the threads, the high-pass filter.
+    pub const RVC_WORKER: &str = "rvc_worker";
     /// The keys of the window and of the feature switches.
     pub const HOTKEYS_TOGGLES: &str = "hotkeys_toggles";
     /// What chat reading does, and the language it reads.
@@ -1048,7 +1052,15 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(config_page::experimental_features::items::avatar_parameters::DESC),
         &[config_page::experimental_features::SECTION_LABEL],
     ),
-    entry("appearance.ui_language", PageId::Appearance, sections::APPEARANCE_LOOK, config_page::appearance::ui_language::LABEL, None, &[]),
+    entry("rvc.rvc_runtime", PageId::Rvc, sections::RVC, voice::VC_RVC_RUNTIME, None, &[voice_ui::SETUP_RVC]),
+    entry("rvc.rvc_model", PageId::Rvc, sections::RVC, voice::VC_RVC_MODEL, None, &[voice_ui::SETUP_RVC]),
+    entry("rvc.rvc_index", PageId::Rvc, sections::RVC, voice::VC_RVC_INDEX, None, &[]),
+    entry("rvc.rvc_pitch", PageId::Rvc, sections::RVC, voice::VC_RVC_PITCH, None, &[]),
+    entry("rvc.rvc_index_rate", PageId::Rvc, sections::RVC, voice::VC_RVC_INDEX_RATE, None, &[]),
+    entry("rvc.source", PageId::Rvc, sections::RVC, voice::INPUT_SOURCE, Some(voice::INPUT_SELECTION_HINT), &[voice::INPUT_START]),
+    SettingEntry { advanced: true, ..entry("rvc.rvc_device", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_DEVICE, None, &[voice_ui::RVC_WORKER_TITLE]) },
+    SettingEntry { advanced: true, ..entry("rvc.rvc_threads", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_THREADS, None, &[voice_ui::RVC_WORKER_TITLE]) },
+    SettingEntry { advanced: true, ..entry("rvc.rvc_highpass", PageId::Rvc, sections::RVC_WORKER, voice::VC_RVC_HIGHPASS, None, &[voice_ui::RVC_WORKER_TITLE]) },    entry("appearance.ui_language", PageId::Appearance, sections::APPEARANCE_LOOK, config_page::appearance::ui_language::LABEL, None, &[]),
     entry(
         "appearance.theme",
         PageId::Appearance,
@@ -1729,7 +1741,7 @@ mod tests {
         let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
         // What is left is found on the pages that are drawn: the mute sync, the speech of the
         // microphone and the monitor of the TTS page, the Device page's microphone, the desktop
-        // captions (which show what the microphone heard), the voice
+        // captions (which show what the microphone heard), the input the voice changer converts, the voice
         // changer's block length and chat reading (which translates as the microphone does)
         // speak of the microphone too.
         let without_voice: Vec<&str> = search("microphone", "en", drawn).iter().map(|entry| entry.id).collect();
@@ -1746,6 +1758,7 @@ mod tests {
                 "device.mic_check_volume",
                 "device.mic_threshold",
                 "device.voice_route",
+                "rvc.source",
                 "advanced.rvc_block_ms",
                 "ocr.status"
             ]

@@ -35,6 +35,8 @@ mod subsystem;
 pub mod steamvr;
 mod telemetry;
 mod terms;
+#[cfg(test)]
+mod test_support;
 pub mod translation;
 mod translation_catalog;
 mod transcription_catalog;
