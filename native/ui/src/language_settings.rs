@@ -180,6 +180,9 @@ pub struct LanguageSettings {
     /// The choices are to be read again before they are used: [`Self::refresh`] was called and
     /// not all of the reads sent after it are in.
     stale: bool,
+    /// A read sent after [`Self::refresh`] failed: the choices are read again before they count
+    /// as fresh.
+    refresh_failed: bool,
 }
 
 const READS: [&str; 6] = [
@@ -219,6 +222,26 @@ impl LanguageSettings {
         }
         self.asked = None;
         self.stale = true;
+        self.refresh_failed = false;
+    }
+
+    /// A read failed: the value of before stays, and after a refresh it may be of another preset.
+    fn read_failed(&mut self) {
+        self.refresh_failed |= self.stale;
+    }
+
+    /// Every read sent is in. After a refresh the choices are fresh, unless one of the reads
+    /// failed: then they are all sent again at once.
+    fn reads_in(&mut self) {
+        if !self.stale || self.asked.is_none() {
+            return;
+        }
+        if self.refresh_failed {
+            self.refresh_failed = false;
+            self.asked = None;
+        } else {
+            self.stale = false;
+        }
     }
 
     /// Whether the choices are read, and read again since [`Self::refresh`] was last called.
@@ -236,9 +259,13 @@ impl LanguageSettings {
         if !ready {
             return None;
         }
+        let mut failed = false;
         for (index, slot) in self.reads.iter_mut().enumerate() {
             let Some(reply) = slot.poll(link) else { continue };
-            let Ok(answer) = reply.outcome else { continue };
+            let Ok(answer) = reply.outcome else {
+                failed = true;
+                continue;
+            };
             match index {
                 0 => self.saved.tab = answer.as_str().map(str::to_owned),
                 1 => self.saved.yours = Some(answer),
@@ -252,6 +279,9 @@ impl LanguageSettings {
                 // model changes.
                 _ => self.languages = answer.as_array().map(|list| list.iter().filter_map(Language::parse).collect()).unwrap_or_default(),
             }
+        }
+        if failed {
+            self.read_failed();
         }
         if let Some(reply) = self.write.poll(link) {
             self.refusal = reply.outcome.err().map(|error| {
@@ -272,9 +302,8 @@ impl LanguageSettings {
             // Every read sent after the change is in.
             self.settling = false;
         }
-        if self.stale && self.asked.is_some() && self.reads.iter().all(|slot| !slot.is_pending()) {
-            // Every read sent after the refresh is in.
-            self.stale = false;
+        if self.reads.iter().all(|slot| !slot.is_pending()) {
+            self.reads_in();
         }
         // Not while a change is on its way: its answer is followed by a read of its own.
         if !self.write.is_pending() && self.asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY) {
@@ -467,6 +496,29 @@ mod tests {
         let (yours, targets, engines) = slots();
         settings.set_for_test("1", yours, targets, engines, &["CTranslate2", "DeepL_API"], &[("Japanese", "Japan"), ("English", "United States"), ("Korean", "South Korea")]);
         settings
+    }
+
+    #[test]
+    fn choices_read_again_are_fresh_only_once_every_read_has_come_back() {
+        let mut settings = settings();
+        assert!(settings.is_fresh());
+        settings.refresh();
+        assert!(!settings.is_fresh());
+        // The reads are sent; one of them fails: the choices stay as they were read before,
+        // and are read again.
+        settings.asked = Some(Instant::now());
+        settings.read_failed();
+        settings.reads_in();
+        assert!(!settings.is_fresh());
+        assert_eq!(settings.asked, None, "sent again at once");
+        // Read again, every read back: fresh.
+        settings.asked = Some(Instant::now());
+        settings.reads_in();
+        assert!(settings.is_fresh());
+        // A read that fails while nothing was refreshed changes nothing.
+        settings.read_failed();
+        settings.reads_in();
+        assert!(settings.is_fresh());
     }
 
     #[test]
