@@ -44,7 +44,8 @@ fn open_folder(path: &Path) -> std::io::Result<()> {
 const MAX_VOCABULARY_DOWNLOAD: usize = 256 * 1024;
 /// How many redirects a dictionary's URL may take (a shared file's link often redirects once).
 const MAX_VOCABULARY_REDIRECTS: usize = 3;
-/// The longest URL taken, a redirect's too, in characters: as many as the settings page's field
+/// The longest URL taken, a redirect's too, in UTF-16 units as the settings page's field counts its
+/// `maxLength`: as many as the field
 /// lets the user type. It keeps the request's head to a few KB (8 KB at most in UTF-8), which a new connection's send buffer takes at once, so
 /// that writing it never waits past the fetch's time (the timer cancels only reads and connects).
 const MAX_VOCABULARY_URL: usize = 2048;
@@ -89,7 +90,7 @@ pub(crate) fn fetch_vocabulary_text(transport: &Transport, url: &str) -> Result<
 /// ([`astarot_translation::http::Cancel`]), so that neither the connection nor the endpoint's lock
 /// outlives it.
 fn fetch_vocabulary_within(transport: &Transport, url: &str, time: Duration) -> Result<String, UiErrorCode> {
-    if url.chars().count() > MAX_VOCABULARY_URL || crate::net_policy::validate_api_url(url, false).is_err() {
+    if url.encode_utf16().count() > MAX_VOCABULARY_URL || crate::net_policy::validate_api_url(url, false).is_err() {
         return Err(UiErrorCode::RealtimeVocabularyUrlInvalid);
     }
     let cancel = Cancel::new();
@@ -116,7 +117,7 @@ fn fetch_vocabulary_within(transport: &Transport, url: &str, time: Duration) -> 
             let next = response.header("location").and_then(|location| redirect_target(&url, location.trim()));
             url = next
                 .filter(|next| !(local(&url) == Some(false) && local(next) != Some(false)))
-                .filter(|next| next.chars().count() <= MAX_VOCABULARY_URL &&crate::net_policy::validate_api_url(next, false).is_ok())
+                .filter(|next| next.encode_utf16().count() <= MAX_VOCABULARY_URL && crate::net_policy::validate_api_url(next, false).is_ok())
                 .ok_or(UiErrorCode::RealtimeVocabularyFetchFailed)?;
             continue;
         }
@@ -239,7 +240,10 @@ mod tests {
         let long = format!("https://example.com/{}", "a".repeat(MAX_VOCABULARY_URL));
         assert_eq!(fetch_vocabulary_text(&transport, &long), Err(UiErrorCode::RealtimeVocabularyUrlInvalid));
         assert!(asked.lock().unwrap().is_empty());
-        // Counted in characters, as the field counts them: 720 characters of 2,120 bytes are asked.
+        // Counted as the field counts its length (UTF-16 units): 720 of them in 2,120 bytes are asked,
+        // and 1,100 emoji are 2,220 units, over the limit though they are 1,120 characters.
+        let emoji = format!("https://example.com/{}", "😀".repeat(1100));
+        assert_eq!(fetch_vocabulary_text(&transport, &emoji), Err(UiErrorCode::RealtimeVocabularyUrlInvalid));
         let kana = format!("https://example.com/{}", "あ".repeat(700));
         assert_eq!(fetch_vocabulary_text(&transport, &kana), Err(UiErrorCode::RealtimeVocabularyFetchFailed));
         assert_eq!(asked.lock().unwrap().len(), 1);
