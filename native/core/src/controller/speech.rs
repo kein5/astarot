@@ -195,10 +195,20 @@ impl SpeechServers {
         options
     }
 
-    /// Puts a downloaded model file into a profile's settings (`applyModelDownload`): refused
-    /// with `model_target_busy` while its server runs, and with `settings_changed` when the
-    /// field no longer holds `expected` (or holds no file of the profile's own row,
-    /// [`Settings::file_mut`]).
+    /// The lock the settings change under, held by a writer outside this module while it reads
+    /// them, checks what it read and writes them back: a model download's apply
+    /// (`Core::apply_model_paths`). Without it, settings the page saved in between were put back
+    /// (`docs/spec/atomicity.md`, RV-08).
+    pub(crate) fn settings_guard(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.settings_lock.lock().unwrap()
+    }
+
+    /// Puts a model file into a profile's settings, under the settings' lock: refused with
+    /// `model_target_busy` while its server runs, and with `settings_changed` when the field no
+    /// longer holds `expected` (or holds no file of the profile's own row,
+    /// [`Settings::file_mut`]). A download's apply (`applyModelDownload`) does the same in
+    /// `Core::apply_model_paths`, which also refuses while Listening's server or another user of
+    /// the model runs, and answers with the downloads' own codes.
     pub fn replace_model_file(
         &self,
         core: &Core,
@@ -207,7 +217,7 @@ impl SpeechServers {
         expected: &str,
         path: &str,
     ) -> Result<(), &'static str> {
-        let _settings = self.settings_lock.lock().unwrap();
+        let _settings = self.settings_guard();
         if self.is_running(profile) {
             return Err(UiErrorCode::ModelTargetBusy.as_str());
         }

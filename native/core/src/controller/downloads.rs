@@ -183,17 +183,23 @@ impl Core {
             if running || recognizing || !(self.services().ops.model_target_idle)(profile) || !self.voice_target_idle(profile) {
                 return Err(Error::Code(UiErrorCode::ModelTargetBusy.as_str()));
             }
-            let mut settings = config.read(keys::SPEECH_SERVER_SETTINGS);
-            let slot = astarot_speech_server::settings::Profile::from_name(profile).ok().and_then(|row| settings.file_mut(row, field));
-            let Some(slot) = slot else {
-                return Err(Error::Code(UiErrorCode::DownloadRequestInvalid.as_str()));
-            };
-            if expected["model"].as_str() != Some(slot.as_str()) {
-                return Err(Error::Code(UiErrorCode::SettingsChanged.as_str()));
-            }
-            *slot = path("model").unwrap_or_default();
             let vad = self.vad_available();
-            config.write(keys::SPEECH_SERVER_SETTINGS, settings).map_err(|_| Error::Code(UiErrorCode::DownloadApplyFailed.as_str()))?;
+            {
+                // Read, checked against `expected` and written back under the lock the Settings
+                // page saves them under: settings it saved meanwhile are not put back
+                // (`docs/spec/atomicity.md`, RV-08).
+                let _settings = self.speech_servers().settings_guard();
+                let mut settings = config.read(keys::SPEECH_SERVER_SETTINGS);
+                let slot = astarot_speech_server::settings::Profile::from_name(profile).ok().and_then(|row| settings.file_mut(row, field));
+                let Some(slot) = slot else {
+                    return Err(Error::Code(UiErrorCode::DownloadRequestInvalid.as_str()));
+                };
+                if expected["model"].as_str() != Some(slot.as_str()) {
+                    return Err(Error::Code(UiErrorCode::SettingsChanged.as_str()));
+                }
+                *slot = path("model").unwrap_or_default();
+                config.write(keys::SPEECH_SERVER_SETTINGS, settings).map_err(|_| Error::Code(UiErrorCode::DownloadApplyFailed.as_str()))?;
+            }
             self.vad_available_since(vad);
         }
         Ok(())
@@ -415,5 +421,72 @@ mod refusal_tests {
         for code in ["download_request_invalid", mt_catalog::codes::UNREADABLE, "TRANSLATION_MODEL_MISSING", "speech_server_exited", "consent_required", "vc_runtime_changed", "vc_runtime_request_invalid", "", "free text"] {
             assert_eq!(refusal_status(code), 400, "{code}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::{Config, Environment, Platform, keys};
+    use crate::controller::{Core, Services};
+    use crate::dispatch::Output;
+    use crate::log::Log;
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    struct Silent;
+
+    impl Output for Silent {
+        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
+        fn received(&self, _: &str, _: &Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    fn core(dir: &std::path::Path) -> Arc<Core> {
+        let env = Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.to_path_buf(),
+            app_dir: dir.join("app"),
+            data_dir: dir.join("data"),
+            platform: Platform::current(),
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("test-token".into()),
+        };
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
+    }
+
+    fn vad_model(core: &Core) -> Value {
+        core.config().read_json(keys::SPEECH_SERVER_SETTINGS)["profiles"]["asr"]["vad_model"].clone()
+    }
+
+    // RV-08 (`docs/spec/atomicity.md`): a downloaded model's apply read the speech servers'
+    // settings, checked the field against what the page expected and wrote them back under the
+    // downloads' own lock, while the Settings page saves them under the servers' settings lock.
+    // Settings the page saved in between were put back. Nothing outside can stop the apply
+    // between its read and its write, so the test holds the servers' settings lock as a save
+    // does, and the apply must wait for it: with the lock held it neither ends nor writes.
+    #[test]
+    fn a_model_s_apply_waits_for_a_save_of_the_speech_servers_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        assert_eq!(vad_model(&core), json!(""));
+
+        let held = core.speech_servers().settings_guard();
+        let apply = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || core.apply_model_paths("vad", "vad-test", &[("model".into(), "/downloads/vad.gguf".into())], &json!({ "model": "" }), false)
+        });
+        let deadline = Instant::now() + Duration::from_millis(300);
+        while !apply.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!apply.is_finished(), "the apply ran while a save held the settings");
+        assert_eq!(vad_model(&core), json!(""), "the apply wrote while a save held the settings");
+        drop(held);
+
+        assert!(apply.join().unwrap().is_ok(), "the apply goes on once the save is done");
+        assert_eq!(vad_model(&core), json!("/downloads/vad.gguf"));
     }
 }
