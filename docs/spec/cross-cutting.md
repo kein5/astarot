@@ -81,7 +81,7 @@ Every setting saves by itself; there is no save button (#1111). The top bar of e
 
 - Translation and transcription keys are saved after authentication, the list of available models and the model to select have been checked. For translation, initializing the new client also finishes first. DeepL, which has no model list, checks authentication with the new client.
 - During the check, the previous key, availability, model list, selected model and translation client are kept. Even after authentication, nothing changes if there are no models, a model cannot be selected or the client cannot be initialized. The existing `AUTH_…` or `TRANSCRIPTION_API_AUTH_FAILED` is returned, with the saved key in `data`.
-- Changing or deleting a key, choosing a model and changing the OpenAI-compatible or Custom Whisper URL for the same service are processed in the order received. A delayed authentication check does not overwrite a later model choice with the old one. A translation client whose selected model changed during the check is not applied either, and the saved key is returned in the error's `data`.
+- Changing or deleting a key, choosing a model, and changing the OpenAI-compatible or Custom Whisper URL or Papago's Client ID for the same service are processed in the order received. This holds for Google Cloud Translation and Papago too. A delayed authentication check does not overwrite a later model choice with the old one. A translation client whose selected model changed during the check is not applied either, and the saved key is returned in the error's `data`.
 - Queries to the service run outside the shared lock. When all checks are done, only the target key is updated inside the shared lock, and the prepared client and settings are applied. Deleting a key uses the same lock. A simultaneous change to another service's key is not overwritten. The file is saved on the same schedule as ordinary settings.
 - Changing only the OpenAI-compatible URL follows the key re-entry rule above. An invalid URL returns `CONNECTION_OPENAI_COMPATIBLE_URL_INVALID`, with the saved URL in `data`. The key, availability, model list, selected model and running client do not change.
 - If related settings change while an OpenAI-compatible key, or a URL and key pair, is being checked, the client for the old combination is not applied, and an authentication error is returned.
@@ -376,7 +376,7 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 
 - 翻訳と文字起こしのキーは、認証、利用可能なモデル一覧、選択するモデルを確かめてから保存する。翻訳では新しいクライアントの初期化も先に終える。モデル一覧を持たないDeepLは、新しいクライアントで認証を確かめる。
 - 確認中は、それまでのキー、利用可能な状態、モデル一覧、選択モデル、翻訳クライアントを保つ。認証後でも、モデルがない、モデルを選べない、クライアントを初期化できない場合は変更しない。既存の`AUTH_…`または`TRANSCRIPTION_API_AUTH_FAILED`を返し、`data`には保存済みのキーを入れる。
-- 同じサービスのキーの変更・削除、モデル選択、OpenAI互換・Custom WhisperのURL変更は受信順に処理する。認証確認が遅れても、後のモデル選択を古い選択で上書きしない。確認中に選択モデルが変わった翻訳クライアントも反映せず、保存済みキーをエラーの`data`に返す。
+- 同じサービスのキーの変更・削除、モデル選択、OpenAI互換・Custom WhisperのURLとPapagoのClient IDの変更は受信順に処理する。Google Cloud TranslationとPapagoも同じである。認証確認が遅れても、後のモデル選択を古い選択で上書きしない。確認中に選択モデルが変わった翻訳クライアントも反映せず、保存済みキーをエラーの`data`に返す。
 - サービスへの問い合わせは共有ロックの外で行う。確認がすべて終わったら、共有のロック内で対象のキーだけを更新し、準備したクライアントと設定を反映する。キーの削除も同じロックを使う。別のサービスのキーを同時に変更しても、その変更を上書きしない。ファイルへの保存時期は通常の設定と同じである。
 - OpenAI互換のURL単独の変更は、上記のキー再入力の規則に従う。不正なURLには`CONNECTION_OPENAI_COMPATIBLE_URL_INVALID`を返し、`data`には保存済みURLを入れる。キー、利用可能な状態、モデル一覧、選択モデル、動作中のクライアントは変更しない。
 - OpenAI互換のキー、またはURLとキーの組を確認している間に関連設定が変わった場合、古い組み合わせのクライアントは反映せず、認証エラーを返す。
