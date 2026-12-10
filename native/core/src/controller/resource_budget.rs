@@ -15,6 +15,9 @@
 //! - **Only the turning on is held.** A switch that is on stays on whatever the total, and a
 //!   switch adds to the check only the memory it would use itself: one that uses no VRAM is
 //!   never held for the VRAM. Turning safe mode off lifts the hold at once.
+//! - **The same predictions are shown** before a switch is turned on, whether safe mode is on or
+//!   not ([`Outlook`], `/get/data/resource_forecast`, #1925), with whether each was measured and
+//!   how hard the switch works the processor ([`CpuLoad`]).
 
 use super::Core;
 use crate::config::keys;
@@ -82,6 +85,61 @@ const TRANSLATION_LOADS: [(&str, Load); 2] =
     [("nllb-200-distilled-600M-ct2-int8", Load::mib(0, 853)), ("m2m100_418M-ct2-int8", Load::mib(0, 674))];
 /// Chat reading with the PP-OCRv6 small models, on the CPU.
 const CHAT_READING: Load = Load::mib(0, 56);
+
+/// How hard a switch works the processor (#1925). The CPU is not added up as the memories are: two
+/// features together can use much more than the two apart (chat reading's screen capture with
+/// others, up to 85% more on the PC of the measurements), so it is a level, not a figure.
+///
+/// Provisional, as no feature's CPU use is measured on its own yet: the level follows where the
+/// model runs and how steadily it works. Light: no model of the app's own, or its model on the
+/// GPU. Medium: a small model on the CPU that works now and then (a message to translate, a capture
+/// to read, a sentence for VOICEVOX), or the voice changer on the GPU, which still prepares every
+/// block on the CPU (73% of one logical core in the Windows voice report). Heavy: speech
+/// recognition, speech.cpp's text to speech or the voice changer on the CPU.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CpuLoad {
+    #[default]
+    Light,
+    Medium,
+    Heavy,
+}
+
+/// What a switch is predicted to use: the memory of the models that are measured, whether every
+/// model it would load is ([`Load`] alone counts the others as nothing), and its CPU level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Prediction {
+    pub load: Load,
+    pub measured: bool,
+    pub cpu: CpuLoad,
+}
+
+impl Default for Prediction {
+    /// Nothing to load: nothing used, and nothing left unmeasured.
+    fn default() -> Self {
+        Self { load: Load::default(), measured: true, cpu: CpuLoad::Light }
+    }
+}
+
+impl Prediction {
+    fn of(load: Option<Load>, cpu: CpuLoad) -> Self {
+        Self { load: load.unwrap_or_default(), measured: load.is_some(), cpu }
+    }
+
+    /// Two models of one switch together.
+    fn and(self, other: Prediction) -> Self {
+        Self { load: self.load.add(other.load), measured: self.measured && other.measured, cpu: self.cpu.max(other.cpu) }
+    }
+}
+
+/// The level of a model that never rests, by where it runs: speech recognition, speech.cpp's text
+/// to speech.
+fn steady(placement: Placement) -> CpuLoad {
+    match placement {
+        Placement::Gpu => CpuLoad::Light,
+        Placement::Ram => CpuLoad::Heavy,
+    }
+}
 
 /// The memory a held switch would pass the line of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -202,7 +260,7 @@ impl Budget {
 
     /// What the switches on use: Mic input and Listening share one server, counted once, unless
     /// Listening has its own.
-    fn in_use(&self) -> Load {
+    pub(crate) fn in_use(&self) -> Load {
         let mut total = Load::default();
         let mut recognition = false;
         for feature in Feature::ALL {
@@ -222,7 +280,7 @@ impl Budget {
     }
 
     /// What turning `feature` on adds: nothing when the server it shares is already on.
-    fn added(&self, feature: Feature) -> Load {
+    pub(crate) fn added(&self, feature: Feature) -> Load {
         if self.shares(feature) && Feature::ALL.iter().any(|other| *other != feature && self.shares(*other) && self.switch(*other).on) {
             return Load::default();
         }
@@ -301,59 +359,78 @@ pub struct Settings<'a> {
     /// The local translation's model on the CPU: the one loaded while translation is on, else
     /// the one the selected tab would load.
     pub local_translation_weight: Option<&'a str>,
+    /// The local translation's model runs, or would run, on a GPU, where it is not measured.
+    pub local_translation_off_cpu: bool,
 }
 
 /// The predicted load of every switch, in the order of [`Feature::ALL`], with or without a
-/// separate GPU.
+/// separate GPU. A model that is not measured counts as nothing.
 pub fn loads(settings: &Settings<'_>, gpu_present: bool) -> [Load; 6] {
+    predictions(settings, gpu_present).map(|prediction| prediction.load)
+}
+
+/// What every switch is predicted to use, in the order of [`Feature::ALL`], with or without a
+/// separate GPU: [`loads`] with whether each was measured and its CPU level.
+pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6] {
     let speech = |profile: Profile, table: &[(&'static str, Load)]| {
         let profile = settings.speech_servers.profile(profile);
-        load_of(&profile.model, table).map_or(Load::default(), |load| placed(load, speech_placement(&profile.device, gpu_present)))
+        let placement = speech_placement(&profile.device, gpu_present);
+        Prediction::of(load_of(&profile.model, table).map(|load| placed(load, placement)), steady(placement))
     };
     // A source uses the bundled recognition server when the local engine listens through it, and
     // also under a cloud engine while its recorder's VAD (Silero on that server) is on.
     let local_engine = settings.transcription_engine.as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
     let uses_server = |vad: bool| settings.realtime.bundled() && (local_engine || vad);
-    let recognition = if uses_server(settings.vad.0) { speech(Profile::Asr, &ASR_LOADS) } else { Load::default() };
+    let recognition = if uses_server(settings.vad.0) { speech(Profile::Asr, &ASR_LOADS) } else { Prediction::default() };
     // Listening with a model of its own runs it on a server of its own, on the `asr` profile's
     // device (#1242).
     let asr = settings.speech_servers.profile(Profile::Asr);
+    let asr_placement = speech_placement(&asr.device, gpu_present);
     let listening = if !uses_server(settings.vad.1) {
-        Load::default()
-    } else if asr.listening_apart() {
-        load_of(&asr.listening_model, &ASR_LOADS).map_or(Load::default(), |load| placed(load, speech_placement(&asr.device, gpu_present)))
+        Prediction::default()
     } else {
-        load_of(&asr.model, &ASR_LOADS).map_or(Load::default(), |load| placed(load, speech_placement(&asr.device, gpu_present)))
+        let model = if asr.listening_apart() { &asr.listening_model } else { &asr.model };
+        Prediction::of(load_of(model, &ASR_LOADS).map(|load| placed(load, asr_placement)), steady(asr_placement))
     };
     let voice = settings.voice;
-    let mut tts = Load::default();
+    let mut tts = Prediction::default();
     if settings.tts_roles.contains(&"japanese") {
         if voice.japanese_engine == astarot_tts::settings::SPEECHCPP && voice.japanese_server == "bundled" {
-            tts = tts.add(speech(Profile::Japanese, &TTS_LOADS));
+            tts = tts.and(speech(Profile::Japanese, &TTS_LOADS));
         } else if voice.japanese_engine == astarot_tts::settings::VOICEVOX_CORE {
             let on_gpu = settings.voicevox_on_gpu && gpu_present;
-            tts = tts.add(placed(VOICEVOX_IN_APP, if on_gpu { Placement::Gpu } else { Placement::Ram }));
+            let (placement, cpu) = if on_gpu { (Placement::Gpu, CpuLoad::Light) } else { (Placement::Ram, CpuLoad::Medium) };
+            tts = tts.and(Prediction::of(Some(placed(VOICEVOX_IN_APP, placement)), cpu));
         }
     }
     if settings.tts_roles.contains(&"multilingual") && voice.multilingual_server == "bundled" {
-        tts = tts.add(speech(Profile::Multilingual, &TTS_LOADS));
+        tts = tts.and(speech(Profile::Multilingual, &TTS_LOADS));
     }
     let direct = settings.direct;
-    let rvc = if direct.mode == DirectMode::Converted && direct.engine == "rvc" && gpu_present {
-        match direct.rvc_device.as_str() {
+    // The switch starts only a conversion saved as converted, with RVC (useVoiceControls.ts): with
+    // another mode it loads nothing.
+    let rvc = if direct.mode == DirectMode::Converted && direct.engine == "rvc" {
+        match (gpu_present, direct.rvc_device.as_str()) {
             // Automatic takes CUDA where it can (the worker's `auto`): counted as CUDA, the
             // larger, so that it is never under the use.
-            "cuda" | "auto" | "" => RVC_CUDA,
-            "directml" => RVC_DIRECTML,
-            // The CPU is refused as too slow; another value is not known.
-            _ => Load::default(),
+            (true, "cuda" | "auto" | "") => Prediction::of(Some(RVC_CUDA), CpuLoad::Medium),
+            (true, "directml") => Prediction::of(Some(RVC_DIRECTML), CpuLoad::Medium),
+            // On the CPU, which runs it only when it is fast enough, or without a separate GPU:
+            // not measured.
+            (_, "cpu") | (false, "cuda" | "auto" | "") => Prediction::of(None, CpuLoad::Heavy),
+            _ => Prediction::of(None, CpuLoad::Medium),
         }
     } else {
-        Load::default()
+        Prediction::default()
     };
-    let translation = settings.local_translation_weight.and_then(|weight| TRANSLATION_LOADS.iter().find(|(name, _)| *name == weight)).map_or(Load::default(), |(_, load)| *load);
+    let translation = match settings.local_translation_weight {
+        Some(weight) => Prediction::of(TRANSLATION_LOADS.iter().find(|(name, _)| *name == weight).map(|(_, load)| *load), CpuLoad::Medium),
+        None if settings.local_translation_off_cpu => Prediction::of(None, CpuLoad::Light),
+        None => Prediction::default(),
+    };
+    let chat_reading = Prediction::of(Some(CHAT_READING), CpuLoad::Medium);
     // In the order of Feature::ALL: translation, mic input, listening, chat reading, TTS, RVC.
-    [translation, recognition, listening, CHAT_READING, tts, rvc]
+    [translation, recognition, listening, chat_reading, tts, rvc]
 }
 
 /// The sizes of this PC's memories, read once per run off the request thread.
@@ -394,25 +471,36 @@ impl Core {
     /// What the gate reads, or `None` while safe mode is off or the sizes are not known yet:
     /// then nothing is held for the memory.
     pub(crate) fn resource_budget(&self) -> Option<Budget> {
-        let config = self.config();
-        if !config.read(keys::SAFE_MODE) {
+        if !self.config().read(keys::SAFE_MODE) {
             return None;
         }
+        let outlook = self.resource_outlook()?;
+        if outlook.vram_limit.is_none() && outlook.ram_limit.is_none() {
+            return None;
+        }
+        Some(outlook.budget())
+    }
+
+    /// What the switches are predicted to use with the saved settings, whatever safe mode says,
+    /// or `None` while the sizes are not known yet.
+    pub(crate) fn resource_outlook(&self) -> Option<Outlook> {
+        let config = self.config();
         let machine = self.machine()?;
         let (vram_limit, ram_limit) = Budget::limits(machine, config.read(keys::RESOURCE_BUDGET_DEDUCTION_GIB));
-        if vram_limit.is_none() && ram_limit.is_none() {
-            return None;
-        }
         let speech_servers = config.read(keys::SPEECH_SERVER_SETTINGS);
         let translation_on = config.read(keys::ENABLE_TRANSLATION);
-        let weight = if translation_on {
+        let (weight, local_translation_off_cpu) = if translation_on {
             // What is loaded counts, whichever translator the selected tab uses now.
-            self.local_translation_on_cpu()
-        } else {
+            let weight = self.local_translation_on_cpu();
+            let off_cpu = weight.is_none() && self.local_translation_off_cpu();
+            (weight, off_cpu)
+        } else if self.translation_loads_local() {
             // What turning it on loads: the local model, also beside a cloud translator while
             // the local model can be used (`enable_translation`).
             // On the CPU also when the start falls back to a CPU variant for want of a GPU one.
-            (self.translation_loads_local() && self.local_translation_starts_on_cpu()).then(|| config.read(keys::CTRANSLATE2_WEIGHT_TYPE))
+            if self.local_translation_starts_on_cpu() { (Some(config.read(keys::CTRANSLATE2_WEIGHT_TYPE)), false) } else { (None, true) }
+        } else {
+            (None, false)
         };
         let voice = self.voice_budget();
         // Text to speech that is on also holds the voices it loaded for another tab until they
@@ -433,24 +521,44 @@ impl Core {
             voicevox_on_gpu: voice.voicevox_on_gpu,
             direct: &config.read(keys::DIRECT_VOICE_SETTINGS),
             local_translation_weight: weight.as_deref(),
+            local_translation_off_cpu,
         };
-        let loads = loads(&settings, machine.gpu.is_some());
-        let (tts_on, rvc_on) = (voice.tts_on, voice.rvc_on);
+        let predictions = predictions(&settings, machine.gpu.is_some());
         let on = [
             translation_on,
             config.read(keys::ENABLE_TRANSCRIPTION_SEND),
             config.read(keys::ENABLE_TRANSCRIPTION_RECEIVE),
             config.read(keys::ENABLE_OCR_CAPTURE),
-            tts_on,
-            rvc_on,
+            voice.tts_on,
+            voice.rvc_on,
         ];
-        let switches = std::array::from_fn(|index| Switch { on: on[index], load: loads[index] });
         // Both sources use the one bundled server only with the local engine, or under a cloud
         // engine with the VAD of both recorders on, and Listening without a model of its own.
         let local_engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
         let both_use_server = local_engine || (config.read(keys::MIC_ENABLE_VAD) && config.read(keys::SPEAKER_ENABLE_VAD));
         let recognition_apart = speech_servers.profile(Profile::Asr).listening_apart() || !both_use_server;
-        Some(Budget { vram_limit, ram_limit, switches, recognition_apart })
+        Some(Outlook { machine, vram_limit, ram_limit, predictions, on, recognition_apart })
+    }
+}
+
+/// What the switches are predicted to use now, whatever safe mode says (#1925): the memories'
+/// sizes and lines, and each switch's prediction and whether it is on, in the order of
+/// [`Feature::ALL`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Outlook {
+    pub machine: Machine,
+    pub vram_limit: Option<u64>,
+    pub ram_limit: Option<u64>,
+    pub predictions: [Prediction; 6],
+    pub on: [bool; 6],
+    pub recognition_apart: bool,
+}
+
+impl Outlook {
+    /// What the gate reads of it.
+    pub fn budget(&self) -> Budget {
+        let switches = std::array::from_fn(|index| Switch { on: self.on[index], load: self.predictions[index].load });
+        Budget { vram_limit: self.vram_limit, ram_limit: self.ram_limit, switches, recognition_apart: self.recognition_apart }
     }
 }
 
@@ -582,6 +690,7 @@ mod tests {
             voicevox_on_gpu: true,
             direct: &direct,
             local_translation_weight: Some("nllb-200-distilled-600M-ct2-int8"),
+            local_translation_off_cpu: false,
         };
         assert_eq!(loads(&settings, true), [Load::mib(0, 853), ASR, ASR, CHAT_READING, TTS, RVC_CUDA]);
         // Without a separate GPU the speech models are held in the main memory, and the voice
@@ -615,6 +724,74 @@ mod tests {
         assert_eq!(loads(&Settings { direct: &automatic, ..settings }, true)[5], RVC_CUDA);
         let directml = DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "directml" }));
         assert_eq!(loads(&Settings { direct: &directml, ..settings }, true)[5], RVC_DIRECTML);
+    }
+
+    /// The predictions shown before a switch is turned on (#1925) say what is not measured, so
+    /// that a model counted as nothing is not shown as using nothing, and how hard each switch
+    /// works the processor.
+    #[test]
+    fn a_prediction_says_whether_it_was_measured_and_how_hard_it_works_the_cpu() {
+        let root = Path::new("downloaded_models");
+        let model = |id: &str| root.join(id).join("rev").join("m.gguf").to_string_lossy().into_owned();
+        let servers = speech_servers(json!({
+            "japanese": { "model": model("irodori-v41-f16"), "device": "auto" },
+            "multilingual": { "model": model("qwen3-tts-06b-q8"), "device": "auto" },
+            "asr": { "model": model("qwen3-asr-06b-q8"), "device": "auto" },
+        }));
+        let realtime = RealtimeAsrSettings::from_stored(&json!({ "server": "bundled" }));
+        let voice = VoiceSettings::read_fields(&json!({ "japanese_engine": "speechcpp", "japanese_server": "bundled", "multilingual_server": "bundled" })).unwrap();
+        let rvc = |device: &str| DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": device }));
+        let cuda = rvc("cuda");
+        let engine = json!("SpeechCpp");
+        let settings = Settings {
+            transcription_engine: &engine,
+            vad: (false, false),
+            realtime: &realtime,
+            speech_servers: &servers,
+            voice: &voice,
+            tts_roles: &["japanese"],
+            voicevox_on_gpu: true,
+            direct: &cuda,
+            local_translation_weight: Some("m2m100_418M-ct2-int8"),
+            local_translation_off_cpu: false,
+        };
+        let measured = |load: Load, cpu: CpuLoad| Prediction { load, measured: true, cpu };
+        let unmeasured = |load: Load, cpu: CpuLoad| Prediction { load, measured: false, cpu };
+        assert_eq!(predictions(&settings, true), [
+            measured(Load::mib(0, 674), CpuLoad::Medium),
+            measured(ASR, CpuLoad::Light),
+            measured(ASR, CpuLoad::Light),
+            measured(CHAT_READING, CpuLoad::Medium),
+            measured(TTS, CpuLoad::Light),
+            measured(RVC_CUDA, CpuLoad::Medium),
+        ]);
+        // Without a separate GPU the speech models work on the CPU, and the voice changer's use
+        // there is not measured.
+        let cpu_only = predictions(&settings, false);
+        assert_eq!((cpu_only[1], cpu_only[4], cpu_only[5]),
+            (measured(ASR.in_ram(), CpuLoad::Heavy), measured(TTS.in_ram(), CpuLoad::Heavy), unmeasured(Load::default(), CpuLoad::Heavy)));
+        // A second voice whose model is not measured keeps the first one's memory, as the gate
+        // counts it, and says that it is not all.
+        assert_eq!(predictions(&Settings { tts_roles: &["japanese", "multilingual"], ..settings }, true)[4], unmeasured(TTS, CpuLoad::Light));
+        // The local translation on a GPU, or a weight that is not measured, is not measured; a
+        // cloud translator loads nothing.
+        assert_eq!(predictions(&Settings { local_translation_weight: None, local_translation_off_cpu: true, ..settings }, true)[0], unmeasured(Load::default(), CpuLoad::Light));
+        assert_eq!(predictions(&Settings { local_translation_weight: Some("other-int8"), ..settings }, true)[0], unmeasured(Load::default(), CpuLoad::Medium));
+        assert_eq!(predictions(&Settings { local_translation_weight: None, ..settings }, true)[0], Prediction::default());
+        // The voice changer on the CPU, or a device it does not know, is not measured; one saved
+        // as passthrough is refused by the switch and loads nothing.
+        let on_cpu = rvc("cpu");
+        assert_eq!(predictions(&Settings { direct: &on_cpu, ..settings }, true)[5], unmeasured(Load::default(), CpuLoad::Heavy));
+        let passthrough = DirectSettings::from_stored(&json!({ "mode": "passthrough", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "cuda" }));
+        assert_eq!(predictions(&Settings { direct: &passthrough, ..settings }, true)[5], Prediction::default());
+        // In-app VOICEVOX on the CPU reads a sentence now and then.
+        let voicevox = VoiceSettings::read_fields(&json!({ "japanese_engine": "voicevox_core", "multilingual_server": "external" })).unwrap();
+        assert_eq!(predictions(&Settings { voice: &voicevox, voicevox_on_gpu: false, ..settings }, true)[4], measured(VOICEVOX_IN_APP.in_ram(), CpuLoad::Medium));
+        // A cloud engine without the VAD leaves the recognition server off.
+        let cloud = json!("Deepgram");
+        assert_eq!(predictions(&Settings { transcription_engine: &cloud, ..settings }, true)[1..3], [Prediction::default(), Prediction::default()]);
+        // The gate's loads are the predictions' memory, measured or not.
+        assert_eq!(loads(&settings, false), cpu_only.map(|prediction| prediction.load));
     }
 
     #[test]

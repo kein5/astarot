@@ -21,5 +21,8 @@ export { ChoiceCard, type ChoiceCardProps } from "./ChoiceCard.tsx";
 export { Combobox, type ComboboxGroup, type ComboboxOption, type ComboboxProps } from "./Combobox.tsx";
 // The tooltip of a control: the words it carries, opened on mouse-over and on keyboard focus (#766).
 export { Tooltip, type TooltipProps } from "./Tooltip.tsx";
+// Whether a control shows a tooltip's words in full already: what a Tooltip given `inSight` (so that
+// its wrapper stays while its words come and go) answers for words that are text (#1925).
+export { wordsInSight } from "./tooltipPlacement.ts";
 // How a surface that a screen shows itself comes in (#1378).
 export { useAppear, MOTION_FAST, prefersReducedMotion, type MotionSurface } from "./motion.ts";

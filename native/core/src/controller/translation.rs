@@ -2101,6 +2101,12 @@ impl Core {
         on_cpu.then_some(loaded.weight)
     }
 
+    /// Whether the local translation model loaded now runs on a GPU, where its memory is not
+    /// measured (#1925).
+    pub(crate) fn local_translation_off_cpu(&self) -> bool {
+        self.local_loaded_now().is_some_and(|(loaded, placement)| placement.map_or(loaded.device.device != "cpu", |placement| placement.device != "cpu"))
+    }
+
     /// What is loaded now and where it runs, without waiting for a translation in progress
     /// (#1971): while one holds the model, what was seen before it, which it cannot change.
     fn local_loaded_now(&self) -> Option<(LocalSetup, Option<Placement>)> {

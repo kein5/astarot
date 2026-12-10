@@ -3017,6 +3017,11 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/resource_forecast",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/feature_readiness",
       "wait_for_init": false,
       "immediate": false

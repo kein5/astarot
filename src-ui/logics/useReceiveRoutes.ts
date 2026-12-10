@@ -34,6 +34,7 @@ import "./flow/useIoFlow";
 import "./flow/useGpuMemory";
 // What the app uses of the PC now (#1924).
 import "./resources/useResourceUsage";
+import "./resources/useResourceForecast";
 // A toggle of the user's avatar (#382): the main window sets the switch or chooses the language it names.
 import "./avatarParameters/useAvatarParameterControl";
 // The cues of the AI's avatar on the screen (#977), which AvatarOverlayController hands to its window.

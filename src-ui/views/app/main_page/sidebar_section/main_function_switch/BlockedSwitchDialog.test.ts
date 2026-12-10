@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { find, hooks, kitStandIns, loadModule, nodesIn } from "../../../../../logics/test/hookHarness.ts";
+import type { ForecastView } from "../../../../../logics/resources/resourceForecast.ts";
+import { find, hooks, kitStandIns, loadModule, nodesIn, unchecked } from "../../../../../logics/test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../../../logics/test/locales.ts";
 
 // #1314 (M-1): a greyed main switch that is pressed says why it cannot be turned on yet, with the
@@ -10,10 +11,11 @@ async function dialog() {
     const { BlockedSwitchDialog } = await loadModule<typeof import("./BlockedSwitchDialog.tsx")>(new URL("./BlockedSwitchDialog.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string, values?: Record<string, unknown>) => values ? `${key}:${JSON.stringify(values)}` : key }) },
         "../../../../../logics/common/useConsentDialog": { useConsentDialog: () => ({ dialog: { current: null }, close: () => events.push(["close"]) }) },
+        "../../../resource_usage/ForecastBars": { ForecastBars: "forecast-bars" },
     });
-    const draw = (fixLabel: string | null) => runtime.render(BlockedSwitchDialog, { name: "Translation", reason: "No model yet.", fixLabel,
-        onFix: () => events.push(["fix"]), onClose: () => events.push(["closed"]) });
-    const buttons = (tree: unknown) => nodesIn(find(tree as never, node => node.type === kitStandIns.DialogFooter))
+    const draw = (fixLabel: string | null, forecast?: ForecastView | null) => runtime.render(BlockedSwitchDialog, { name: "Translation", reason: "No model yet.", fixLabel,
+        onFix: () => events.push(["fix"]), onClose: () => events.push(["closed"]), forecast });
+    const buttons = (tree: unknown) => nodesIn(find(tree, node => node.type === kitStandIns.DialogFooter))
         .filter(node => node.type === kitStandIns.Button);
     return { draw, buttons, events };
 }
@@ -32,6 +34,15 @@ test("the dialog names the switch, says why, and offers Close and the fix", asyn
     d.events.length = 0;
     close.props.onClick();
     assert.deepEqual(d.events, [["close"], ["closed"]]);
+});
+
+// #1925: a switch safe mode holds off shows, under why, what turning it on would add.
+test("a forecast is drawn under the reason, and none without one", async () => {
+    const d = await dialog();
+    // Test data: a forecast with only its words, which the dialog hands to the bars as it is.
+    const view = unchecked<ForecastView>({ said: "If you turn it on" });
+    assert.equal(find(d.draw(null, view), node => node.type === "forecast-bars")?.props.view, view);
+    assert.equal(find(d.draw(null), node => node.type === "forecast-bars"), null);
 });
 
 test("with only waiting to do, the dialog offers Close alone", async () => {

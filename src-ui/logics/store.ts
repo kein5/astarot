@@ -21,6 +21,7 @@ import type { BackendStartupState, StartupFailure } from "./common/startupPhase.
 import type { SharedWindowState } from "./configs/ocrSharedWindow.ts";
 import type { GpuMemory } from "./flow/gpuMemory.ts";
 import type { ResourceUsage } from "./resources/resourceUsage.ts";
+import type { ResourceForecast } from "./resources/resourceForecast.ts";
 import type { IoFlow, Trace } from "./flow/ioFlow.ts";
 import type { LanguageMutationState } from "./main/languageMutationCoordinator.ts";
 import type { SwitchBlocks } from "./main/switchBlocks.ts";
@@ -403,3 +404,6 @@ export const { atomInstance: Atom_GpuMemory, useHook: useStore_GpuMemory } = cre
 // What the app uses of the PC now (#1924): the readout at the foot of the rail, the VR window and the
 // hexagram read it. Registered, so the VR window mirrors it.
 export const { atomInstance: Atom_ResourceUsage, useHook: useStore_ResourceUsage } = createAtomWithHook(initial<ResourceUsage | null>(null), "ResourceUsage");
+// What turning each main switch on is predicted to add (#1925), for the bars a switch that is off
+// shows. Read only while the main window is in sight; not mirrored to VR.
+export const { atomInstance: Atom_ResourceForecast, useHook: useStore_ResourceForecast } = createAtomWithHook(initial<ResourceForecast | null>(null), "ResourceForecast");

@@ -30,6 +30,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 | UC-22 | Show the app's state on your avatar and work it from the avatar | — |
 | UC-23 | Talk with an AI by voice and screen (Talk AI) | — |
 | UC-24 | See how much of the PC the app uses | — |
+| UC-25 | See what turning a feature on would add | — |
 
 ## UC-01 Start the app and get it ready to use
 
@@ -272,6 +273,13 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - When it goes wrong: Before the first reading it says that it is measuring, and where the app's processes cannot be read it says so, without numbers. Without a separate GPU, only the main memory and the CPU are shown.
 - Related: `/get/data/resource_usage`, `/get/data/gpu_memory`, `RESOURCE_BUDGET_DEDUCTION_GIB`, [Initialization, offline use and missing capabilities](cross-cutting.md#initialization-offline-use-and-missing-capabilities), `native/core/src/process_usage/`, `src-ui/logics/resources/`, `src-ui/views/app/resource_usage/`.
 
+## UC-25 See what turning a feature on would add
+
+- Trigger: In the main window, the user points at a main switch that is off, or moves to it with the keyboard (#1925). A switch that safe mode holds off shows the same in its dialog when it is pressed (#1971).
+- Main flow: The switch's tooltip shows "If you turn it on" with one bar for the GPU memory (VRAM) and one for the main memory (RAM): what the features on now use, in grey, with what this feature adds stacked on it, striped in lilac, amber past the limit that leaves room for VRChat and red past the whole memory, with a mark at the limit and one at the whole memory. Under each bar: what is on, what this feature adds, the total, the limit with what it leaves for VRChat, and the whole memory; past the limit or the whole memory, that in words as well. Then the CPU load as light, medium or heavy, and, when the feature would run beside chat reading, that the CPU load can be more than the two added up (up to 85% more when measured). The figures are safe mode's: each model's measured steady maximum, and the limit `RESOURCE_BUDGET_DEDUCTION_GIB` below each memory's size, whether safe mode is on or not. The forecast only displays: it changes no setting and turns nothing on.
+- When it goes wrong: Before the memories' sizes are read, and while the engine is gone, the switch shows no forecast. A model that is not measured yet is not counted: the legend says "What this feature adds is not measured yet", or a note says that it may add more. Without a separate GPU, only the main memory has a bar. A switch held off for a missing setup says what is missing instead. A switch that says something of itself under its name, such as its server starting or its captions stopped on an error, shows that without the forecast.
+- Related: `/get/data/resource_forecast`, `RESOURCE_BUDGET_DEDUCTION_GIB`, UC-24, [Initialization, offline use and missing capabilities](cross-cutting.md#initialization-offline-use-and-missing-capabilities), `native/core/src/controller/resource_budget.rs`, `native/core/src/controller/resource_forecast.rs`, `src-ui/logics/resources/resourceForecast.ts`, `src-ui/views/app/resource_usage/ForecastBars.tsx`.
+
 ---
 
 # ユースケース（日本語版）
@@ -304,6 +312,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 | UC-22 | アバターのパラメーターで状態を見せ、操作する | — |
 | UC-23 | AIと声と画面で話す（おしゃべりAI） | — |
 | UC-24 | アプリがPCをどれだけ使っているかを見る | — |
+| UC-25 | 機能をオンにしたときに増える量を見る | — |
 
 ## UC-01 起動して使える状態にする
 
@@ -545,3 +554,10 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - 主な流れ: ASTAROTがいま使っているGPUのメモリ（VRAM）、メインメモリ（RAM）、CPUを、状態の色の帯とともに示す。上限の内側なら薄紫、VRChatの分を残す上限をASTAROTが超えたら琥珀色（「VRChatの分まで使用中」）、誰が使ったかにかかわらずメモリがほぼいっぱいなら赤（「メモリがほぼいっぱい」）。後の2つは言葉でも示す。内訳では、メモリごとに量の幅の棒に、ASTAROTの部分（音声認識と読み上げ、ボイスチェンジャー、本体）とほかのアプリの使用量を並べ、上限の印を付ける。その下に、それぞれの数字、PC全体の使用量、上限とVRChatに残す量を示す。続けて、部分ごとのCPUの割合を示す。上限は安全モードのもの（`RESOURCE_BUDGET_DEDUCTION_GIB`）で、安全モードのオンとオフにかかわらず示す。表示するだけで、設定は変えず、スイッチも止めない（止めるのは安全モード、#1971）。
 - うまくいかないとき: 最初の読み取りが終わるまでは測定中と示し、アプリのプロセスを読めない環境では、数字を出さずにその旨を示す。独立GPUがないときは、メインメモリとCPUだけを示す。
 - 関係: `/get/data/resource_usage`、`/get/data/gpu_memory`、`RESOURCE_BUDGET_DEDUCTION_GIB`、[初期化中、オフライン、能力の不足](cross-cutting.md#初期化中オフライン能力の不足)、`native/core/src/process_usage/`、`src-ui/logics/resources/`、`src-ui/views/app/resource_usage/`。
+
+## UC-25 機能をオンにしたときに増える量を見る
+
+- きっかけ: メイン画面で、オフのメインのスイッチにポインターを重ねるか、キーボードでスイッチに移る（#1925）。安全モードがオンにできなくしているスイッチは、押すとダイアログに同じものが出る（#1971）。
+- 主な流れ: スイッチの吹き出しに「オンにしたときの見込み」と、GPUのメモリ（VRAM）とメインメモリ（RAM）の棒を1本ずつ出す。いまオンの機能が使う量を灰色で示し、その上にこの機能で増える分を斜線入りのライラックで積む。VRChatの分を残す上限を超える部分は琥珀色、メモリ全体を超える部分は赤にし、上限とメモリ全体の位置に印を付ける。棒の下に、いまオンの機能の量、この機能で増える量、合計、上限とVRChatに残す量、メモリ全体を示す。上限やメモリ全体を超えるときは、そのことを言葉でも示す。続けて、CPUの負荷を軽い・中くらい・重いで示し、チャット読み取りと同時に使うことになるときは、CPUの負荷が2つを足した分より大きくなりうること（計測では最大85%増）を示す。数字は安全モードのもので、モデルごとに測った定常の最大値と、それぞれのメモリの量から`RESOURCE_BUDGET_DEDUCTION_GIB`を引いた上限を、安全モードのオンとオフにかかわらず使う。表示するだけで、設定は変えず、何もオンにしない。
+- うまくいかないとき: メモリの量を読み終えるまでと、中核との接続が切れている間は、見込みを出さない。まだ測っていないモデルは数に入れず、凡例に「この機能で増える分は、まだ測っていません」と出すか、もっと増えることがあると注記する。独立GPUがないときは、メインメモリの棒だけを出す。準備が足りないためにオンにできないスイッチは、見込みの代わりに足りないものを示す。サーバーの起動中や、字幕がエラーで止まったときなど、名前の下に自分の状態を示しているスイッチは、見込みを出さずにその状態を示す。
+- 関係: `/get/data/resource_forecast`、`RESOURCE_BUDGET_DEDUCTION_GIB`、UC-24、[初期化中、オフライン、能力の不足](cross-cutting.md#初期化中オフライン能力の不足)、`native/core/src/controller/resource_budget.rs`、`native/core/src/controller/resource_forecast.rs`、`src-ui/logics/resources/resourceForecast.ts`、`src-ui/views/app/resource_usage/ForecastBars.tsx`。

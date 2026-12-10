@@ -18,7 +18,10 @@ const inSight = () => typeof document === "undefined" || document.visibilityStat
 // window), every 5 s while only the hexagram is (the hexagram shows one figure, and its window is
 // out only while the pointer is near). The core reads at most once every 1.5 s, whoever asks, and
 // nothing while nobody does. While the hexagram is on, it is sent its figure and level each time
-// they change, and again until the shell takes them.
+// they change, and again until the shell takes them. What turning each switch on would add
+// (#1925) is read with it every 2 s, only while the main window is in sight: its switches show it,
+// so it is there when a pointer or the focus reaches one. The core works it out from the settings
+// and the sizes it read once, without measuring anything.
 export const ResourceUsageController = () => {
     const { t } = useI18n();
     const { currentIsBackendReady } = useIsBackendReady();
@@ -45,6 +48,14 @@ export const ResourceUsageController = () => {
         const timer = setInterval(read, every);
         return () => clearInterval(timer);
     }, [ready, every]);
+
+    useEffect(() => {
+        if (!ready || !shown) return undefined;
+        const read = () => { if (!sessionRegistry.backend_stopped) void sendCommand("/get/data/resource_forecast"); };
+        read();
+        const timer = setInterval(read, RESOURCE_POLL_MS);
+        return () => clearInterval(timer);
+    }, [ready, shown]);
 
     // The hexagram's figure and level while it is on, and none once it is off: nothing is sent while
     // it has never been on (a browser has no shell to send to). The shell keeps the last figure it

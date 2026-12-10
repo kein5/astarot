@@ -4343,6 +4343,29 @@ resource_usage:
         unsupported: "Usage cannot be measured on your PC."
         failed: "Usage could not be measured."
 
+# #1925: what turning a main switch on is predicted to add, shown in the tooltip of a switch that
+# is off. One bar per memory: what the switches on use, with what this one adds stacked on it.
+resource_forecast:
+    title: "If you turn it on"
+    in_use: "Features on now {{amount}}"
+    adds: "This feature +{{amount}}"
+    adds_none: "This feature adds nothing more"
+    adds_unmeasured: "What this feature adds is not measured yet"
+    total: "Total {{amount}}"
+    capacity: "Whole memory {{size}}"
+    verdict:
+        over_line: "Goes past the limit and uses VRChat's share."
+        past: "More than the whole memory. Apps may slow down or stop."
+    partial_adds: "Some models this feature loads are not measured yet. It may add more."
+    partial_in_use: "Some models of the features on now are not measured yet. They may use more."
+    # The CPU is a level, not a figure: features together can use more than each alone.
+    cpu: "CPU load: {{level}}"
+    cpu_level:
+        light: "light"
+        medium: "medium"
+        heavy: "heavy"
+    with_chat_reading: "Used together with chat reading, the CPU load can be more than the two added up (up to 85% more when measured)."
+
 # The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
 cpui:
