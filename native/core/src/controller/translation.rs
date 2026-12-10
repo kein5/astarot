@@ -603,13 +603,10 @@ impl Translators {
 }
 
 impl Core {
-    /// Sets an engine's entry of `SELECTABLE_TRANSLATION_ENGINE_STATUS`.
+    /// Sets an engine's entry of `SELECTABLE_TRANSLATION_ENGINE_STATUS`, leaving the others as
+    /// they are now ([`Core::set_status_entry`]).
     pub(crate) fn set_engine_status(&self, engine: &str, available: bool) {
-        let mut status = self.config().read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS);
-        if let Some(map) = status.as_object_mut() {
-            map.insert(engine.to_string(), json!(available));
-        }
-        self.config().store_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS, status);
+        self.set_status_entry(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS, engine, available);
     }
 
     fn engine_status(&self, engine: &str) -> bool {

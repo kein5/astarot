@@ -986,9 +986,7 @@ impl Core {
         if let Some(languages) = languages {
             config.store_json(keys::DEEPGRAM_MODEL_LANGUAGES, Value::Object(languages));
         }
-        let mut status = config.read_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS);
-        status[engine] = json!(true);
-        config.store_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, status);
+        self.set_status_entry(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, engine, true);
         let lower = engine.to_lowercase();
         self.notify(&format!("selectable_{lower}_model_list"), json!(models));
         self.notify(&format!("selected_{lower}_model"), json!(selected));
@@ -1061,9 +1059,7 @@ impl Core {
                 config.store_json(keys::SELECTED_CUSTOM_WHISPER_MODEL, Value::Null);
                 self.notify("selectable_custom_whisper_model_list", json!([]));
                 self.notify("selected_custom_whisper_model", Value::Null);
-                let mut status = config.read_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS);
-                status["Custom_Whisper"] = json!(false);
-                config.store_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, status);
+                self.set_status_entry(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, "Custom_Whisper", false);
                 self.update_transcription_engine(None);
             }
         }
@@ -1209,9 +1205,7 @@ impl Core {
         let checked = self.check_transcription_engine(engine);
         let available = checked.available;
         self.apply_transcription_check(engine, checked);
-        let mut status = config.read_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS);
-        status[engine] = json!(available);
-        config.store_json(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, status);
+        self.set_status_entry(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, engine, available);
         if !available {
             self.forget_failed_engine(engine);
         }
