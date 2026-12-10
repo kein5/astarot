@@ -359,8 +359,9 @@ fn fixed_url(endpoints: &Endpoints, provider: Provider, key: &str) -> String {
 /// How long a listed model list is used again instead of asking (`_RECENT_SEC`).
 const RECENT: Duration = Duration::from_secs(30);
 /// How long the end of the run waits for the local model to stop ([`Core::close_local_translation`]):
-/// llama.cpp's server is given 3 s to end.
-const LOCAL_STOP_WAIT: Duration = Duration::from_secs(5);
+/// llama.cpp's server is given 3 s to end. The app keeps it; tests shorten
+/// [`super::TranslationPorts::local_stop_wait`].
+pub(crate) const LOCAL_STOP_WAIT: Duration = Duration::from_secs(5);
 /// The history kept for the chat providers (`translation_history_max_items`).
 const HISTORY_ITEMS: usize = 20;
 
@@ -1048,8 +1049,9 @@ impl Core {
     /// Stops the local model at the end of the run (#1341), on every registered runtime: the
     /// llama.cpp server of a translation LLM ([`super::translation_llama::LlamaTranslation`]),
     /// which otherwise runs until the last `Arc<Core>` is dropped, and the ONNX model. A translation that runs keeps the model until it ends (one
-    /// request may take two minutes), so the end of the run waits [`LOCAL_STOP_WAIT`] at most and
-    /// the stop finishes on its own thread after that.
+    /// request may take two minutes), so the end of the run waits
+    /// [`super::TranslationPorts::local_stop_wait`] ([`LOCAL_STOP_WAIT`]) at most and the stop
+    /// finishes on its own thread after that.
     pub(crate) fn close_local_translation(&self) {
         let local = Arc::clone(&self.translation.local);
         let (done, stopped) = std::sync::mpsc::channel();
@@ -1057,7 +1059,7 @@ impl Core {
             local.unload();
             let _ = done.send(());
         });
-        if spawned.is_err() || stopped.recv_timeout(LOCAL_STOP_WAIT).is_err() {
+        if spawned.is_err() || stopped.recv_timeout(self.services().translation.local_stop_wait).is_err() {
             self.step("shutdown: the local translation did not stop in time");
         }
     }
