@@ -1123,6 +1123,9 @@ impl Core {
             }
             (expected, Self::realtime_active(&state, source))
         };
+        // Only a start that turned Mic input on counts as its start (#1999). One that found a
+        // session running may have come between a loss's count and the loss's stop of it.
+        let turned_on = !active;
         if !active {
             self.realtime().toggle().starting += 1;
             let refused = match self.prepare_realtime(source, expected, Starter::Switch) {
@@ -1154,7 +1157,9 @@ impl Core {
         };
         self.publish_realtime_toggle(source, None);
         if active {
-            self.transcription().mic_started(source, losses);
+            if turned_on {
+                self.transcription().mic_started(source, losses);
+            }
             ok(json!(true))
         } else if !microphone.current() {
             Reply::conflict(super::microphone::IN_USE.as_str())
@@ -1844,6 +1849,26 @@ mod tests {
         assert_eq!(core.set_enable_transcription(Source::Mic, resume).result, json!(true), "the answer said off while the switch showed on");
         assert!(core.realtime().toggle().shown[0]);
         core.realtime().toggle().restarting[0] = false;
+    }
+
+    // #1999: a switch ON that found Mic input's session running started nothing. Coming between a
+    // loss's count and the loss's stop of the session, it answered on, and the loss then stopped
+    // the session: it does not count as Mic input's start, so Settings' resume stays declined. The
+    // test sets the state of a running session and sends the ON with the count of the loss.
+    #[test]
+    fn a_switch_on_that_found_the_session_running_does_not_count_as_a_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        core.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some(crate::languages::LOCAL_SPEECH_ENGINE.to_string())).unwrap();
+        assert!(core.realtime_toggles());
+        let generation = core.realtime().state().generation[0];
+        core.realtime().state().requested[0] = true;
+        let on = TranscriptionOn { settings_resume: false, generation: RealtimeGeneration::Unstamped, mute_sync_losses: Some(1) };
+        assert_eq!(core.set_enable_transcription(Source::Mic, on).result, json!(true));
+        assert_eq!(core.realtime().state().generation[0], generation, "the ON started a session");
+        assert!(core.transcription().resume_declined(Source::Mic, true, 1), "the ON that found the session running counted as a start");
+        core.realtime().state().requested[0] = false;
     }
 
     #[test]
