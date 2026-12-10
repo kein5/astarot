@@ -9,7 +9,9 @@
 //!   groups (typing, one provider's credentials or LM Studio's or Ollama's connection, the OBS
 //!   and WebSocket servers).
 //! - A request whose lock is busy stays at the head of its lock's line without holding a worker.
-//!   If it waits about 20 s it is answered 423 without running.
+//!   If it waits about 20 s it is answered 423 without running. Each request counts its own 20 s
+//!   from when it is the next under its lock; the moments a request waiting for start-up holds
+//!   the lock, only to find that start-up has not ended, do not count.
 //! - Before start-up ends, endpoints marked "wait" answer 423 inside; the request is tried again
 //!   every 0.1 s, still at the head of its line, and after 300 tries (about 30 s) answered 423.
 //! - The stop requests of the voice features skip the queue, and `/run/feed_watchdog` has its own
@@ -440,6 +442,17 @@ impl Dispatcher {
             request.ready_at = Instant::now() + ENDPOINT_LOCKED_RETRY_INTERVAL;
             request.busy_until = None;
             queue.pending.push_front(request);
+            // The lock was taken only to find that start-up has not ended. What waits behind it
+            // has not waited for a request that runs, so its 20 s start when the lock is next
+            // taken (#2056): otherwise a read behind a write that waits for start-up would give
+            // up while start-up runs.
+            if let Some(lock) = &lock {
+                for waiting in queue.pending.iter_mut().skip(1) {
+                    if self.lock_key(waiting.endpoint.as_deref()).as_ref() == Some(lock) {
+                        waiting.busy_until = None;
+                    }
+                }
+            }
         }
         if let Some(lock) = lock {
             queue.busy.remove(&lock);

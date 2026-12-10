@@ -184,6 +184,53 @@ fn a_start_up_the_ui_stopped_starts_nothing_once_it_goes_on() {
     assert_eq!(ui.wait_exit(common::TIMEOUT), Some(0));
 }
 
+#[test]
+fn a_start_up_the_ui_shut_down_runs_none_of_the_requests_that_waited_for_it() {
+    // `/run/shutdown` during the start-up stopped the core but did not end the run, and the
+    // endpoints opened once the start-up returned: a request held for the start-up then ran on
+    // the stopped core, so turning a server on could open a listener nothing stopped (#2056).
+    let (services, start_up_entered, go_on) = held_start_up();
+    let ui = Ui::with(Setup { services, ..Setup::default() });
+    start_up_entered.recv_timeout(common::TIMEOUT).expect("the start-up reached its first step");
+    let save = "/set/data/lmstudio_url";
+    let held = ui.send(save, Some(json!("http://127.0.0.1:1234/v1")));
+    assert_eq!(ui.ok("/run/shutdown", None), true);
+    go_on.send(()).unwrap();
+    assert_started_nothing_after_the_stop(&ui);
+    let answers = ui.on(held, save);
+    assert!(answers.iter().all(|a| a["status"] != 200), "the save ran on the stopped core: {answers:?}");
+    ui.stop();
+}
+
+#[test]
+fn a_stop_waits_for_the_endpoints_that_are_opening_and_one_before_keeps_them_closed() {
+    // The start-up looked for a stop and then opened the endpoints: a `/run/shutdown` between the
+    // two was not seen, and the requests held for the start-up ran on the stopped core (#2056).
+    // Recording a stop and the check before opening now take turns. While the endpoints open, a
+    // stop on another thread waits; the 0.3 s it is watched only decides whether one that does
+    // not wait would be caught.
+    let ui = Ui::start();
+    ui.ready();
+    let core = Arc::clone(ui.backend.core());
+    let stopping = Arc::clone(&core);
+    let opened = core.open_unless_stopping(|| {
+        std::thread::spawn(move || stopping.shutdown());
+        let until = Instant::now() + Duration::from_millis(300);
+        while Instant::now() < until {
+            assert!(!core.shutdown_requested(), "a stop was recorded while the endpoints opened");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+    assert!(opened);
+    let until = Instant::now() + common::TIMEOUT;
+    while !core.shutdown_requested() {
+        assert!(Instant::now() < until, "the stop was not recorded once the endpoints had opened");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!core.open_unless_stopping(|| panic!("the endpoints opened after the stop")));
+    ui.stop();
+}
+
 /// Services whose start-up is held in its first step (the local translation model's check) until
 /// the test lets it go on: the services, the sign that it reached the step, and the gate.
 fn held_start_up() -> (astarot_core::controller::Services, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {

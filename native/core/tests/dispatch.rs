@@ -275,6 +275,32 @@ fn a_request_that_waits_for_start_up_too_long_answers_423() {
     dispatcher.stop(Duration::from_secs(1));
 }
 
+/// A read under the lock of a write that waits for start-up stays behind it however long start-up
+/// takes. The write takes the lock for a moment on each try, only to find that start-up has not
+/// ended, and those moments do not start the read's 20 s (#2056).
+#[test]
+fn a_read_behind_a_write_waiting_for_start_up_does_not_give_up_while_start_up_runs() {
+    let mut routes = Routes::new();
+    routes.add("/set/data/ollama_url", true, |_| Reply::ok(json!("saved")));
+    routes.add("/get/data/selectable_ollama_model_list", false, |_| Reply::ok(json!(["model"])));
+    let (dispatcher, lines) = dispatcher(routes);
+    dispatcher.receive_line(&request_line("/set/data/ollama_url", Some(&json!("http://127.0.0.1:11434"))));
+    dispatcher.receive_line(&request_line("/get/data/selectable_ollama_model_list", None));
+    std::thread::sleep(Duration::from_secs(22));
+    let early = lines.0.lock().unwrap().clone();
+    assert!(early.is_empty(), "answered while start-up ran: {early:?}");
+    dispatcher.open();
+    let answers: Vec<_> = lines.wait(2).into_iter().map(|line| (line.0, line.1, line.2)).collect();
+    assert_eq!(
+        answers,
+        vec![
+            (200, Some("/set/data/ollama_url".to_string()), json!("saved")),
+            (200, Some("/get/data/selectable_ollama_model_list".to_string()), json!(["model"])),
+        ]
+    );
+    dispatcher.stop(Duration::from_secs(1));
+}
+
 #[test]
 fn a_request_kept_from_its_lock_too_long_answers_423_without_running() {
     let runs = Arc::new(AtomicUsize::new(0));
