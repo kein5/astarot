@@ -1854,6 +1854,13 @@ impl Core {
     /// decides it where the runtime can tell, else the device the settings name (#1971).
     pub(crate) fn local_translation_starts_on_cpu(&self) -> bool {
         let setup = self.local_setup();
+        // A model of the same setup still loaded is used again as it is (`enable_translation`):
+        // where it runs now counts, also on the CPU after a GPU that failed.
+        if self.translation.local.loaded().as_ref() == Some(&setup)
+            && let Some(placement) = self.translation.local.placement()
+        {
+            return placement.device == "cpu";
+        }
         self.translation.local.starts_on_cpu(&setup).unwrap_or(setup.device.device == "cpu")
     }
 

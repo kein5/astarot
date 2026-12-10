@@ -618,7 +618,7 @@ mod tests {
         let mut switches = [Switch::default(); 6];
         switches[4] = Switch { on: true, load: Load { vram: 3 * GIB, ram: 0 } };
         switches[5] = Switch { on: false, load: Load { vram: 5 * GIB / 2, ram: 0 } };
-        let budget = Budget { vram_limit: Some(5 * GIB), ram_limit: None, switches, listening_apart: false };
+        let budget = Budget { vram_limit: Some(5 * GIB), ram_limit: None, switches, recognition_apart: false };
         let inputs = Inputs { budget: Some(budget), ..Inputs::default() };
         let over = OverBudget { resource: Resource::Vram, predicted_bytes: 11 * GIB / 2, limit_bytes: 5 * GIB };
         assert_eq!(blocks(&inputs).remove(&Feature::Rvc), Some(Block { over_budget: Some(over), ..Block::one(Reason::ResourceBudget, Some(Action::AdvancedSettings)) }));

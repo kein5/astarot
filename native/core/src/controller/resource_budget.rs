@@ -168,9 +168,10 @@ pub struct Budget {
     pub ram_limit: Option<u64>,
     /// Each switch of [`Feature::ALL`], in its order.
     pub switches: [Switch; 6],
-    /// Listening has a model of its own (#1242), on a server of its own: Mic input and Listening
-    /// then share nothing.
-    pub listening_apart: bool,
+    /// Mic input and Listening share no recognition server: Listening has a model of its own
+    /// (#1242), on a server of its own, or only one of them uses the bundled server (a cloud
+    /// engine with the VAD of one recorder on). They share one, counted once, otherwise.
+    pub recognition_apart: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -196,7 +197,7 @@ impl Budget {
 
     /// Whether `feature` shares the recognition server with the other recognition switch.
     fn shares(&self, feature: Feature) -> bool {
-        !self.listening_apart && shares_recognition(feature)
+        !self.recognition_apart && shares_recognition(feature)
     }
 
     /// What the switches on use: Mic input and Listening share one server, counted once, unless
@@ -444,7 +445,12 @@ impl Core {
             rvc_on,
         ];
         let switches = std::array::from_fn(|index| Switch { on: on[index], load: loads[index] });
-        Some(Budget { vram_limit, ram_limit, switches, listening_apart: speech_servers.profile(Profile::Asr).listening_apart() })
+        // Both sources use the one bundled server only with the local engine, or under a cloud
+        // engine with the VAD of both recorders on, and Listening without a model of its own.
+        let local_engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
+        let both_use_server = local_engine || (config.read(keys::MIC_ENABLE_VAD) && config.read(keys::SPEAKER_ENABLE_VAD));
+        let recognition_apart = speech_servers.profile(Profile::Asr).listening_apart() || !both_use_server;
+        Some(Budget { vram_limit, ram_limit, switches, recognition_apart })
     }
 }
 
@@ -461,7 +467,7 @@ mod tests {
 
     fn budget(on: [bool; 6], loads: [Load; 6]) -> Budget {
         let (vram_limit, ram_limit) = Budget::limits(machine(), 3);
-        Budget { vram_limit, ram_limit, switches: std::array::from_fn(|i| Switch { on: on[i], load: loads[i] }), listening_apart: false }
+        Budget { vram_limit, ram_limit, switches: std::array::from_fn(|i| Switch { on: on[i], load: loads[i] }), recognition_apart: false }
     }
 
     const ASR: Load = Load::mib(1007, 168);
@@ -520,16 +526,22 @@ mod tests {
         // Listening with a model of its own has a server of its own: it adds its model, and its
         // memory counts while it is on.
         // (Mic input on with 1,007 MiB; Listening's own model of 4,200 MiB passes the 5 GiB line.)
-        let apart = Budget { listening_apart: true, ..budget(on, [Load::default(), ASR, Load::mib(4200, 0), CHAT_READING, heavy, Load::default()]) };
+        let apart = Budget { recognition_apart: true, ..budget(on, [Load::default(), ASR, Load::mib(4200, 0), CHAT_READING, heavy, Load::default()]) };
         assert_eq!(over_budget(&apart).keys().copied().collect::<Vec<_>>(), [Feature::TranscriptionReceive, Feature::Tts]);
-        let both = Budget { listening_apart: true, ..budget([false, true, true, false, false, false], [Load::default(), ASR, Load::mib(715, 127), CHAT_READING, Load::mib(3500, 0), Load::default()]) };
+        let both = Budget { recognition_apart: true, ..budget([false, true, true, false, false, false], [Load::default(), ASR, Load::mib(715, 127), CHAT_READING, Load::mib(3500, 0), Load::default()]) };
         assert_eq!(over_budget(&both)[&Feature::Tts].predicted_bytes, (1007 + 715 + 3500) * MIB, "both servers count");
+        // Only Listening uses the server (a cloud engine, the VAD of Listening's recorder on):
+        // Mic input's zero is not taken for the server, and Listening's model counts.
+        let one = Budget { recognition_apart: true, ..budget([false, true, false, false, true, false], [Load::default(), Load::default(), ASR, CHAT_READING, Load::mib(4200, 0), Load::default()]) };
+        assert_eq!(over_budget(&one).keys().copied().collect::<Vec<_>>(), [Feature::TranscriptionReceive], "Listening adds its server");
+        let on = Budget { recognition_apart: true, ..budget([false, true, true, false, false, false], [Load::default(), Load::default(), ASR, CHAT_READING, Load::mib(4200, 0), Load::default()]) };
+        assert_eq!(over_budget(&on)[&Feature::Tts].predicted_bytes, (1007 + 4200) * MIB);
     }
 
     #[test]
     fn the_ram_line_holds_a_switch_with_main_memory_only() {
         let (vram_limit, _) = Budget::limits(machine(), 3);
-        let small = Budget { vram_limit, ram_limit: Some(MIB * 1000), switches: std::array::from_fn(|i| Switch { on: i == 4, load: [Load::mib(0, 853), ASR, ASR, CHAT_READING, TTS, Load::default()][i] }), listening_apart: false };
+        let small = Budget { vram_limit, ram_limit: Some(MIB * 1000), switches: std::array::from_fn(|i| Switch { on: i == 4, load: [Load::mib(0, 853), ASR, ASR, CHAT_READING, TTS, Load::default()][i] }), recognition_apart: false };
         let held = over_budget(&small);
         assert_eq!(held[&Feature::Translation], OverBudget { resource: Resource::Ram, predicted_bytes: (190 + 853) * MIB, limit_bytes: 1000 * MIB });
         assert_eq!(held.get(&Feature::Ocr), None, "190 + 56 MiB fits");
