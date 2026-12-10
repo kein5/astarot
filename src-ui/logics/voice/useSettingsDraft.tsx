@@ -135,13 +135,18 @@ function unitePatches(one: DraftPatch, other: DraftPatch): DraftPatch {
 }
 
 // The fields an earlier patch (`sent`) gave that the draft now holds otherwise, as the draft holds
-// them: down to `depth` levels, only those of an object's fields the patch gave.
+// them, and as null those it no longer has (changedFields): down to `depth` levels, only those of
+// an object's fields the patch gave.
 function resentFields(value: unknown, sent: DraftPatch, depth: number): DraftPatch {
     const fields = isFields(value) ? value : {};
     const changes: [string, unknown][] = [];
     for (const [key, before] of Object.entries(sent)) {
         const field = fields[key];
-        if (field === undefined || JSON.stringify(field) === JSON.stringify(before)) continue;
+        if (field === undefined) {
+            if (before !== null) changes.push([key, null]);
+            continue;
+        }
+        if (JSON.stringify(field) === JSON.stringify(before)) continue;
         if (depth > 0 && isFields(field) && isFields(before)) {
             const inner = resentFields(field, before, depth - 1);
             if (Object.keys(inner).length > 0) changes.push([key, inner]);
