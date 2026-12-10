@@ -38,6 +38,9 @@ pub struct Behaviour {
     pub fail: AtomicBool,
     /// How long the transcription APIs hold their answer, as a slow engine does.
     pub transcription_hold: Mutex<Duration>,
+    /// The next transcription request holds its answer until this receives, or 10 s pass, so a
+    /// test can act while the engine is asked; the requests after it answer as usual.
+    pub transcription_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     /// The text every engine recognises.
     pub text: Mutex<String>,
     /// The speech.cpp model list (`/v1/models`).
@@ -243,6 +246,10 @@ impl FakeAsr {
                 }
                 if failing {
                     return Self::json(&mut stream, 500, json!({ "error": "down" }));
+                }
+                let gate = self.behaviour.transcription_gate.lock().unwrap().take();
+                if let Some(gate) = gate {
+                    let _ = gate.recv_timeout(Duration::from_secs(10));
                 }
                 std::thread::sleep(*self.behaviour.transcription_hold.lock().unwrap());
                 Self::json(
