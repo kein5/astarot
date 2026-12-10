@@ -7,7 +7,7 @@ import { resolveErrorText } from "../../../logics/errors/errorText.ts";
 import { useMainFunction } from "@logics_main";
 import { useNotificationStatus } from "@logics_common";
 import { useRecognitionFix } from "../../../logics/transcription/useRecognitionFix";
-import { FILE_REASONS, damagedBody, damagedModels, detectingAsr, firstLanguage, languageSettingId, loadsDownload, retriesServer, stillLoads, withLanguage }
+import { FILE_REASONS, damagedBody, damagedModels, detectingAsr, firstLanguage, languageSettingId, loadsDownload, retriesServer, stillLoads, languageChange }
     from "../../../logics/transcription/recognitionFix";
 import { followedJob } from "../../../logics/voice/acceptedJob.ts";
 import type { RecognitionFix } from "../../../logics/transcription/recognitionFix";
@@ -228,7 +228,7 @@ export const RecognitionFixController = () => {
         chosen.current = { fix, language };
         close();
         setRequest(null);
-        void sendRealtime("/set/data/realtime_asr_settings", withLanguage(realtime, fix.source, language));
+        void sendRealtime("/set/data/realtime_asr_settings", languageChange(fix.source, language));
     } : undefined;
     const detecting = offersModel ? detectingAsr(catalog) : null;
     // The name of Mic input's model, for the offer to share it: its catalog entry's, if it is one.

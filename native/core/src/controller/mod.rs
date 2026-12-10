@@ -18,6 +18,7 @@ pub mod gpu_check;
 mod gpu_memory;
 pub mod ocr;
 pub mod readiness;
+pub mod resource_budget;
 mod overlay;
 mod languages;
 pub mod legacy_weights;
@@ -249,6 +250,8 @@ pub struct Core {
     microphone: Arc<microphone::MicrophoneArbiter>,
     /// Sends what the switches need again when it changes ([`readiness`], #1333).
     readiness: Arc<readiness::Watch>,
+    /// The sizes of the memories safe mode's line is drawn from ([`resource_budget`], #1971).
+    capacity: Arc<resource_budget::Capacity>,
 }
 
 impl Core {
@@ -296,6 +299,7 @@ impl Core {
             talk_proxy: talk_ai::ProxySlot::default(),
             microphone: Arc::default(),
             readiness: readiness::Watch::new(),
+            capacity: Arc::default(),
         })
     }
 

@@ -128,6 +128,15 @@ export const togglePreset = (picked: readonly string[] | null, id: string): stri
     return ordered.length === 0 ? [...current] : ordered;
 };
 
+// A change of the presets, made against the list as the UI read it (AR-07 in
+// docs/spec/atomicity.md): the core stores `value` only while `expected` is still saved, and
+// otherwise answers VALIDATION_CONFIG_VALUE_CHANGED, after which the list is read again.
+export interface PresetsChange {
+    value: readonly string[];
+    expected: unknown;
+}
+export const presetsChange = (value: readonly string[], expected: unknown): PresetsChange => ({ value, expected });
+
 export const usagePresetLabelKey = (id: string): string => `config_page.usage_presets.items.${id}.label`;
 export const usagePresetDescKey = (id: string): string => `config_page.usage_presets.items.${id}.desc`;
 export const usageEnvironmentLabelKey = (id: string): string => `config_page.usage_presets.environments.${id}.label`;

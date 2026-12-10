@@ -246,6 +246,9 @@ impl Core {
         if self.readiness.start(std::sync::Arc::downgrade(self)).is_err() {
             self.log().error("The feature readiness watch could not be started");
         }
+        // Safe mode's limit needs the memories' sizes: read now, off this thread, so that they
+        // are known before a switch can be pressed or safe mode is turned on (#1971).
+        self.start_reading_machine();
         if self.services().translation.retire_legacy_weights {
             self.retire_legacy_translation_weights();
         }
