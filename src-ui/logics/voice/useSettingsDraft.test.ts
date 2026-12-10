@@ -589,6 +589,38 @@ test("a field an unanswered save set and the draft then drops goes as null", asy
     assert.deepEqual(given, [{ silence: 600 }, { model: "b", silence: null }]);
 });
 
+// Two saves not answered in time: either may still be made, the first after the second (a 423 for
+// the second, which did not run). The next patch sends the fields of both as the draft holds them,
+// even a field whose value the second sent.
+test("a patch after two saves not answered in time sends the fields of both", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        requestClock(options);
+        return new Promise<Answer>(() => {});
+    };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); return runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); };
+    render().setDraft({ ...saved, model: "new" });
+    render().commit();
+    render().setDraft(saved);
+    render().commit();
+    vi.advanceTimersByTime(5000);
+    render(); render();
+    vi.advanceTimersByTime(5000);
+    render(); render();
+    assert.deepEqual(given, [{ model: "new" }, { model: "old" }]);
+    render().setDraft({ ...saved, vocabulary: { terms: ["猫=ねこ"] } });
+    render().commit();
+    assert.deepEqual(given.at(-1), { vocabulary: { terms: ["猫=ねこ"] }, model: "old" }, "the first save may still be made after the second");
+});
+
 // A 423 is answered without running: its lock stayed busy, or start-up had not ended. A save not
 // answered in time before it may still be made, so the patch after it still sends what that save gave.
 test("a save refused as busy keeps the fields of a save not answered in time before it", async context => {
