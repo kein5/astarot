@@ -225,15 +225,16 @@ impl LanguageSettings {
         self.refresh_failed = false;
     }
 
-    /// A read failed: the value of before stays, and after a refresh it may be of another preset.
+    /// A read failed: the value of before stays. After a refresh it may be of another preset, and
+    /// after a change the value of before the change.
     fn read_failed(&mut self) {
-        self.refresh_failed |= self.stale;
+        self.refresh_failed |= self.stale || self.settling;
     }
 
-    /// Every read sent is in. After a refresh the choices are fresh, unless one of the reads
-    /// failed: then they are all sent again at once.
+    /// Every read sent is in. After a refresh, or after a change was answered, the choices are
+    /// fresh, unless one of the reads failed: then they are all sent again at once.
     fn reads_in(&mut self) {
-        if !self.stale || self.asked.is_none() {
+        if !(self.stale || self.settling) || self.asked.is_none() {
             return;
         }
         if self.refresh_failed {
@@ -241,6 +242,7 @@ impl LanguageSettings {
             self.asked = None;
         } else {
             self.stale = false;
+            self.settling = false;
         }
     }
 
@@ -296,13 +298,13 @@ impl LanguageSettings {
             // out before the answer and may tell the values of before: it is dropped.
             self.asked = None;
             self.settling = true;
+            // The reads that failed were of before the change: the ones after it count.
+            self.refresh_failed = false;
             for slot in &mut self.reads {
                 slot.cancel();
             }
-        } else if self.settling && self.asked.is_some() && self.reads.iter().all(|slot| !slot.is_pending()) {
-            // Every read sent after the change is in.
-            self.settling = false;
         }
+        // Every read sent after the refresh, or after the change, is in.
         if self.reads.iter().all(|slot| !slot.is_pending()) {
             self.reads_in();
         }
@@ -524,7 +526,15 @@ mod tests {
         // before it.
         settings.settling = true;
         assert!(!settings.is_fresh());
-        settings.settling = false;
+        // One of those reads fails: read again, still not fresh.
+        settings.asked = Some(Instant::now());
+        settings.read_failed();
+        settings.reads_in();
+        assert!(!settings.is_fresh());
+        assert_eq!(settings.asked, None, "sent again at once");
+        // Read again, every read back: fresh.
+        settings.asked = Some(Instant::now());
+        settings.reads_in();
         assert!(settings.is_fresh());
     }
 
