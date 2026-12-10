@@ -112,8 +112,8 @@ pub struct Launch {
     pub binary: Binary,
     pub environment: Environment,
     pub start_timeout: Duration,
-    /// What a bundle is checked against: the pinned hashes ([`bundle::pinned`]); tests give the
-    /// hash of a stand-in.
+    /// What a bundle is checked against: the pinned hashes
+    /// ([`bundle::pinned`](crate::bundle::pinned)); tests give the hash of a stand-in.
     pub pins: Pins,
     /// How long a process whose end the stop's waits could not confirm may take to go
     /// ([`END_CHECK_LIMIT`]); tests shorten it.

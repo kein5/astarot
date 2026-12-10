@@ -237,7 +237,7 @@ impl CheckError {
 pub struct Offer {
     pub version: semver::Version,
     /// Where the file is: checked against the project's own release downloads before it is
-    /// fetched ([`is_release_download`]).
+    /// fetched ([`release_file_name`]).
     pub url: String,
     /// The file's signature as the manifest carries it: a minisign signature file in base64.
     pub signature: String,

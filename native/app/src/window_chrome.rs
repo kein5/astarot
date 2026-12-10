@@ -24,13 +24,13 @@
 //!   found, and each later move or resize is reported through [`WindowChrome::sync`] so the
 //!   app can save it (`crate::window_geometry`).
 //!
-//! Everything is in [`win32`], behind [`astarot_platform::WindowChrome`]. Other systems keep the
-//! system's decorations and get [`NoopWindowChrome`](astarot_platform::NoopWindowChrome).
+//! Everything is in the module `win32` (Windows only), behind [`astarot_platform::WindowChrome`].
+//! Other systems keep the system's decorations and get [`NoopWindowChrome`](astarot_platform::NoopWindowChrome).
 //!
 //! # What it touches of winit and CPUI
 //!
 //! It subclasses the window (`SetWindowSubclass`), so it sees each message before winit. It
-//! answers only the messages listed in [`win32::chrome_proc`]; all others reach winit unchanged.
+//! answers only the messages listed in `win32::chrome_proc`; all others reach winit unchanged.
 //! CPUI is not told that the window is hidden; it draws again when the window is shown.
 
 use std::sync::Arc;
