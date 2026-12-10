@@ -14,7 +14,7 @@ import { useServerWaitPhase } from "../../../../../logics/main/useServerWait.ts"
 import { splitFeatureLabel } from "../../../../../logics/common/featureLabel.ts";
 import { useSwitchBlocks } from "../../../../../logics/main/useSwitchBlocks";
 import { useSetupLeads } from "../../../../../logics/setup/useSetupLeads";
-import { activeSwitchBlock } from "../../../../../logics/main/switchBlocks";
+import { activeSwitchBlock, switchBlockText } from "../../../../../logics/main/switchBlocks";
 import { FEATURE_SWITCHES, featureSwitch } from "../../../../../logics/catalog/index.ts";
 import type { FeatureSwitchId } from "../../../../../logics/catalog/index.ts";
 import { useI18n } from "@useI18n";
@@ -222,13 +222,8 @@ export const MoreFeaturesButton = ({ count, expanded, onToggle }: { count: numbe
     );
 };
 
-// Why a switch cannot be turned on yet, in words: its reason, or everything it misses when more
-// than one thing is (#1314, M-2), named in the order the settings page shows them.
-export const switchBlockText = (block: SwitchBlock, t: TFunction): string => block.missing && block.missing.length > 1
-    // Only text to speech lists what it misses (switchBlocks.ts).
-    ? t("main_page.switch_blocked.tts_missing", {
-        items: block.missing.map(reason => t(`main_page.switch_blocked_items.${reason}`)).join(t("main_page.switch_blocked_items.separator")) })
-    : t(`main_page.switch_blocked.${block.reason}`);
+// Why a switch cannot be turned on yet, in words (logics/main/switchBlocks.ts).
+export { switchBlockText };
 
 // The icon button's name and tooltip: what pressing it does.
 export const settingsLabel = (destination: SwitchBlockAction, t: TFunction) => {
