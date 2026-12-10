@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::builds::{choose, Builds};
 use crate::bundle::{pinned, Build, Pins};
-use crate::cause::{EngineCode, Failure, BUNDLE, CLEANUP, HOOKS, LAUNCH, OUTPUT, READY};
+use crate::cause::{model_file_code, EngineCode, Failure, BUNDLE, CLEANUP, HOOKS, LAUNCH, OUTPUT, READY};
 use crate::devices::{device_rows, Environment};
 use crate::settings::{Profile, StartOptions};
 use crate::standby::{self, LowLatencyStandby};
@@ -413,9 +413,13 @@ fn strip_ansi(line: &[u8]) -> Vec<u8> {
 /// Three categories have a next step of their own for the user ([`EngineCode::code`]): `model_file`
 /// is a model file it cannot read ("cannot read <path> as a GGUF file", "cannot read the tensor
 /// <name> of <path>; the file is shorter than its header says"), which a download again fixes
-/// (#517).
+/// (#517), unless the line says that a later speech.cpp reads the file or that this one runs no
+/// model of its kind ([`model_file_code`], #2006).
 fn engine_failure(line: &[u8]) -> Option<Code> {
-    EngineCode::of_line(line).and_then(EngineCode::code)
+    match EngineCode::of_line(line)? {
+        EngineCode::ModelFile => Some(model_file_code(line)),
+        engine => engine.code(),
+    }
 }
 
 /// The reason of a server that ended after the Linux loader said `libvulkan.so` is missing.
@@ -715,8 +719,9 @@ impl Inner {
                 while line.last() == Some(&b'\r') {
                     line.pop();
                 }
-                // Only the fixed engine's error category is mapped. The line itself, which
-                // can contain local model paths or input, goes nowhere.
+                // Only the fixed engine's error category is mapped, and for `model_file` which of
+                // its three codes the line is (#2006). The line itself, which can contain local
+                // model paths or input, goes nowhere.
                 let engine = EngineCode::of_line(&line);
                 if let Some(code) = engine_failure(&line).or_else(|| vulkan_loader_missing(&line)) {
                     if exit_error != Code::SpeechServerOutOfMemory {
@@ -1014,6 +1019,20 @@ mod tests {
             Some(Code::SpeechServerModelUnreadable)
         );
         assert_eq!(engine_failure(b"speech: model_files: x"), None);
+        // The lines speech.cpp 0.15.0 printed for files a later release reads and for kinds it does
+        // not run (#2006), checked against the bundled binary with GGUF headers made for it.
+        assert_eq!(
+            engine_failure(b"speech: model_file: /m/tts.gguf has layout 99 of irodori-tts, which speech.cpp 9.9.9 and later read; this is 0.15.0"),
+            Some(Code::SpeechServerModelTooNew)
+        );
+        assert_eq!(
+            engine_failure(b"speech: model_file: /m/asr.gguf is a model of future-family, which this build of speech.cpp does not run; it runs qwen3-asr, silero-vad"),
+            Some(Code::SpeechServerModelUnsupported)
+        );
+        assert_eq!(
+            engine_failure(b"speech: model_file: /m/llama.gguf is a file of llama and has no speech.layout: it was written for another program, and speech.cpp reads only its own files; use a model file for speech.cpp from its Hugging Face repository, or a voice file made with speech voice"),
+            Some(Code::SpeechServerModelUnsupported)
+        );
         // A file that cannot be opened at all is another category, which the settings' check finds first.
         assert_eq!(engine_failure(b"speech: io: cannot open /m/asr.gguf; check the path and that the file can be read"), None);
     }

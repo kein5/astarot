@@ -2047,6 +2047,9 @@ realtime_toggle:
   speech_server_model_invalid: "同梱ASRサーバーのモデルファイルが見つからないか、GGUFではありません。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADでモデルとVADのパスを確認してください。"
   # #517: speech.cpp could not read a model file (not GGUF, or cut short).
   speech_server_model_unreadable: "同梱ASRサーバーがモデルファイルを読めませんでした。ファイルが壊れているか、途中までしかない可能性があります。モデルをもう一度取得するか、設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADで別のファイルを選んでください。"
+  # #2006: a model file a later speech.cpp reads, or of a kind this one does not run. Not damaged, so no download again.
+  speech_server_model_too_new: "同梱ASRサーバーのモデルファイルには、新しい版のASTAROTが必要です。設定 → アップデートでASTAROTを更新するか、設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADで別のファイルを選んでください。"
+  speech_server_model_unsupported: "同梱ASRサーバーのモデルファイルは、この版のASTAROTでは使えない種類のモデルです。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADで別のファイルを選んでください。"
   speech_server_busy: "ASRサーバーが停止処理中です。少し待ってからもう一度オンにしてください。"
   speech_server_start_failed: "同梱ASRサーバーを起動できませんでした。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADでモデルファイルと推論デバイスを確認し、もう一度オンにしてください。"
   speech_server_exited: "同梱ASRサーバーが予期せず停止しました。設定 → 音声認識（ASR） → モデルとサーバー → ASR + VADでモデルファイルと推論デバイスを確認し、もう一度オンにしてください。"
@@ -2170,6 +2173,8 @@ speech_servers:
         speech_server_readiness: "サーバーが起動しましたが、応答を確認できませんでした。もう一度試してください。"
         speech_server_model_tasks: "このモデルはこのサーバーの用途（読み上げ・認識）に合いません。モデルファイルを確認してください。"
         speech_server_model_unreadable: "サーバーがモデルファイルを読めませんでした。ファイルが壊れているか、途中までしかない可能性があります。モデルのカードからもう一度取得するか、別のファイルを選んでください。"
+        speech_server_model_too_new: "このサーバーのモデルファイルには、新しい版のASTAROTが必要です。設定 → アップデートでASTAROTを更新するか、別のファイルを選んでください。"
+        speech_server_model_unsupported: "このサーバーのモデルファイルは、この版のASTAROTでは使えない種類のモデルです。別のファイルを選んでください。"
         speech_server_protocol: "サーバーから想定外の応答がありました。もう一度試してください。"
         speech_server_low_latency_requires_gpu_irodori: "「低遅延待機」にはGPUで動くIrodori-TTSのモデルが必要です。低遅延待機を外すか、推論デバイスをGPUにしてください。"
         speech_server_cleanup_unconfirmed: "前回のサーバーの停止を確認できません。ASTAROTを再起動してください。"
@@ -2386,6 +2391,9 @@ voice_ui:
         speech_server_model_invalid: "この言語の同梱TTSサーバーに使えるモデルがありません。設定の「テキスト読み上げ（TTS）」で「日本語TTS」または「多言語TTS」に既存のGGUFモデルファイルを指定し、「テキスト読み上げ（TTS）」をオンにしてください。"
         # #517: speech.cpp could not read a model file (not GGUF, or cut short).
         speech_server_model_unreadable: "同梱TTSサーバーがモデルファイルを読めませんでした。ファイルが壊れているか、途中までしかない可能性があります。設定の「テキスト読み上げ（TTS）」のモデルのカードからもう一度取得するか、別のファイルを選んでから、「テキスト読み上げ（TTS）」をオンにしてください。"
+      # #2006: a model file a later speech.cpp reads, or of a kind this one does not run. Not damaged, so no download again.
+        speech_server_model_too_new: "同梱TTSサーバーのモデルファイルには、新しい版のASTAROTが必要です。設定の「アップデート」でASTAROTを更新するか、設定の「テキスト読み上げ（TTS）」で別のファイルを選んでから、「テキスト読み上げ（TTS）」をオンにしてください。"
+        speech_server_model_unsupported: "同梱TTSサーバーのモデルファイルは、この版のASTAROTでは使えない種類のモデルです。設定の「テキスト読み上げ（TTS）」で別のファイルを選んでから、「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_start_failed: "同梱TTSサーバーを起動できませんでした。設定の「テキスト読み上げ（TTS）」でモデルファイルと「推論デバイス」を確認してから、「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_out_of_memory: "TTSモデルを読み込むメモリが不足しています。他のGPUアプリを停止するか、設定の「テキスト読み上げ（TTS）」でCPUを選び、「テキスト読み上げ（TTS）」をオンにしてください。"
         speech_server_vulkan_missing: "GPUドライバーのVulkanライブラリ（vulkan-1.dll）が見つかりません。GPUドライバーを入れるか更新してから「テキスト読み上げ（TTS）」をオンにしてください。"

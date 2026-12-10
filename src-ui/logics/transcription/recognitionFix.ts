@@ -22,6 +22,9 @@
 // does not begin as GGUF) is a "server" fix too. When that file is one the catalog downloaded, the
 // core marks it (the download state's `unreadable`), and the dialog offers it to download again,
 // through its review, in the same place; then the switch is turned on again (damagedModels).
+// A model file that a later speech.cpp reads, or of a kind this one does not run (#2006), is not
+// damaged: its words say to update the app or choose another file, the dialog opens the setting,
+// and nothing is offered to download again.
 //
 // A download the dialog starts, for a model that tells the language or for a damaged file, is
 // followed by the job the core accepted for it (#517, decision 5 of PR #1781, decided (a)): the
@@ -57,8 +60,10 @@ const LANGUAGE_REASONS: readonly string[] = ["realtime_language_auto_unsupported
 // another try may get past.
 const SERVER_REASONS: readonly string[] = ["speech_server_start_failed", "speech_server_exited", "speech_server_device_failed",
     "speech_server_vulkan_missing", "speech_server_out_of_memory", "speech_server_start_timeout", "speech_server_model_invalid",
-    "speech_server_model_unreadable", "speech_server_not_ready", "speech_server_busy"];
-// The server's failures that a model file it could not use caused (#517).
+    "speech_server_model_unreadable", "speech_server_model_too_new", "speech_server_model_unsupported", "speech_server_not_ready",
+    "speech_server_busy"];
+// The server's failures that a model file it could not use caused (#517), which a download again
+// may fix. A file for another speech.cpp (#2006) is not one of them.
 export const FILE_REASONS: readonly string[] = ["speech_server_model_unreadable", "speech_server_model_invalid"];
 // The bundled speech.cpp is missing or fails its check (#1314, M-3).
 const BUNDLE_REASON = "speech_bundle_missing_or_invalid";
