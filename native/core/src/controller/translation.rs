@@ -2019,6 +2019,8 @@ mod tests {
         assert!(checked > 0, "the shipped catalog names at least one built-in model");
     }
 
+    // CT-11 (docs/spec/contracts.md): the default translation weight allows commercial use, and the
+    // UI lists each weight with the core's license and default.
     #[test]
     fn the_ui_lists_the_weights_with_their_licenses_and_default() {
         // `test_ui_weight_list_matches_backend_licenses` of the Python tests.

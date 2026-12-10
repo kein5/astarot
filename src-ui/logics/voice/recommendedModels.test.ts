@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 import { RECOMMENDED_ENGINE, RECOMMENDED_SERVER, RECOMMENDED_TRANSLATION, catalogRecommendations, listeningRecommendation,
     recognitionRecommendation, speechRecommendation, talkAiRecognitionRecommendation, translationCatalogRecommendation } from "./recommendedModels.ts";
-import type { SetupCatalog } from "../setup/firstRunSetup.ts";
-import { CORE_ANSWERS } from "../test/coreAnswers.ts";
-import { recommendedRecognizer, setupSources } from "../setup/firstRunSetup.ts";
+import { CORE_SETUP_CATALOG } from "../test/coreAnswers.ts";
+import { planModels, recommendedRecognizer, setupPlan, setupSources } from "../setup/firstRunSetup.ts";
 import { recommendedSpeech } from "../setup/setupChoices.ts";
-import { DEFAULT_TRANSLATION_WEIGHT } from "../setup/translationSetup.ts";
+import { DEFAULT_TRANSLATION_WEIGHT, translationEntry } from "../setup/translationSetup.ts";
+import { USAGE_PRESET_IDS } from "../configs/usagePresets.ts";
+import { restrictionsOf } from "./modelRestrictions.ts";
 
 // #1514: every recommendation is one the app already makes (the setup's), with why.
 
@@ -68,7 +69,7 @@ test("the proxy conversation's recognition model is the catalog's for the screen
     assert.deepEqual(catalogRecommendations(withTalk, "ja", null), catalogRecommendations(catalog, "ja", null));
     assert.deepEqual(recognitionRecommendation(withTalk, "ja", null), recognitionRecommendation(catalog, "ja", null));
     // The core's own catalog: Parakeet TDT-CTC 0.6B ja dialogue for Japanese, the file its name fetches first.
-    const core = CORE_ANSWERS["/get/data/model_download_catalog"] as SetupCatalog;
+    const core = CORE_SETUP_CATALOG;
     assert.deepEqual(talkAiRecognitionRecommendation(core, "ja"), { id: "parakeet-tdt-ctc-06b-ja-dialogue-q8", reason: { kind: "talk_ai" } });
     assert.equal(talkAiRecognitionRecommendation(core, "en"), null);
 });
@@ -96,9 +97,8 @@ test("a catalog's recommended rows are found by id: the recognition models, the 
 
 // #517: a model recommended in place of speech.cpp's says why: its model card measured it more
 // accurate than speech.cpp's, and, when it is larger, the GPU has room for it.
-test("a model recommended in place of speech.cpp's says it was measured more accurate", async () => {
-    const { CORE_ANSWERS } = await import("../test/coreAnswers.ts");
-    const core = CORE_ANSWERS["/get/data/model_download_catalog"] as Parameters<typeof recognitionRecommendation>[0];
+test("a model recommended in place of speech.cpp's says it was measured more accurate", () => {
+    const core = CORE_SETUP_CATALOG;
     const GiB = 1024 ** 3;
     const pc = { hardware: { phase: "ready" as const, measured_at_ms: 1, devices: [
         { name: "Vulkan0", description: "GPU", kind: "gpu" as const, memory_total: 12 * GiB, memory_free: 12 * GiB }] }, deviceMode: "auto" };
@@ -117,4 +117,45 @@ test("a model recommended in place of speech.cpp's says it was measured more acc
     assert.equal(marked.has("parakeet-tdt-ctc-06b-ja-q8"), false);
     assert.equal(marked.get("qwen3-asr-17b-q8")?.reason.kind, "accuracy");
     assert.equal(marked.has("reazonspeech-v2-q8"), false);
+});
+
+// CT-11 (docs/spec/contracts.md): no model under a restricted license is made the default. Every
+// model the app picks or recommends on its own (the setup's plan, the catalogs' marks, the talk
+// AI's recognizer, the voice and the translation model) in the core's own catalog, for every
+// language the catalog recommends a model for, every use and a PC with or without a large GPU,
+// carries no restriction the user must acknowledge, and its license is one that allows any use.
+// A new license here is a decision about the license, not a test to update.
+const UNRESTRICTED = new Set(["MIT", "Apache-2.0", "MIT + Apache-2.0", "CC BY 4.0"]);
+test("every model the app picks or recommends by itself is under a license that allows any use", () => {
+    const core = CORE_SETUP_CATALOG;
+    const rows = new Map((core?.models ?? []).map(entry => [entry.id, entry]));
+    const languages = new Set<string | undefined>(["ja", "en", "xx", undefined]);
+    for (const entry of core?.models ?? []) for (const code of [...entry.profile?.recommended_for ?? [], ...entry.profile?.talk_ai ?? []]) languages.add(code);
+    const GiB = 1024 ** 3;
+    const pcs = [{}, { hardware: { phase: "ready" as const, measured_at_ms: 1, devices: [
+        { name: "Vulkan0", description: "GPU", kind: "gpu" as const, memory_total: 96 * GiB, memory_free: 96 * GiB }] }, deviceMode: "auto" }];
+    const picked = new Map<string, string>();
+    const pick = (entry: { id: string } | null | undefined, why: string) => { if (entry && !picked.has(entry.id)) picked.set(entry.id, why); };
+    for (const language of languages) {
+        pick(talkAiRecognitionRecommendation(core, language), `the talk AI's recognizer for ${language}`);
+        pick(recommendedSpeech(core, language), `the voice for ${language}`);
+        for (const presets of [null, ...USAGE_PRESET_IDS.map(id => [id])]) {
+            for (const pc of pcs) {
+                const where = `${language} ${presets} ${Object.keys(pc).length ? "large GPU" : "no GPU known"}`;
+                for (const id of catalogRecommendations(core, language, presets, pc).keys()) pick({ id }, `marked for ${where}`);
+                const plan = setupPlan({ catalog: core, language, engine: null, server: null, paths: {}, sources: setupSources(presets), pc });
+                for (const entry of planModels(plan)) pick(entry, `the setup's plan for ${where}`);
+            }
+        }
+    }
+    pick(translationEntry(core, DEFAULT_TRANSLATION_WEIGHT), "the built-in translation model");
+    // Each kind of default is there, so a pick that stopped finding anything fails here.
+    const targets = new Set([...picked.keys()].map(id => rows.get(id)?.target));
+    for (const target of ["asr", "vad", "japanese", "multilingual", "translation"]) assert.ok(targets.has(target), `no ${target} model picked`);
+    for (const [id, why] of picked) {
+        const row = rows.get(id);
+        assert.ok(row, `${id} (${why}) is not in the core's catalog`);
+        assert.deepEqual(restrictionsOf(row), [], `${id} (${why}) carries restrictions`);
+        assert.ok(UNRESTRICTED.has(String(row.license)), `${id} (${why}) is under ${row.license}`);
+    }
 });
