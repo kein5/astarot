@@ -2033,6 +2033,52 @@ fn a_conversion_is_heard_on_the_monitor_only_while_it_is_on_and_not_muted() {
     run.ui.stop();
 }
 
+// CT-23 (docs/spec/contracts.md): on the Windows output device a mute cuts the speech and its
+// speaker monitor, drops what waits for them, and the resume plays nothing from before the mute.
+#[test]
+fn a_mute_cuts_the_speech_and_its_monitor_on_the_windows_output_and_nothing_old_plays_after() {
+    let run = start(json!({}), Platform::Windows);
+    let server = FakeTts::speechcpp(3.0);
+    server.set_pace(Duration::from_millis(15));
+    assert_eq!(run.settings(json!({ "monitor": "on", "monitor_device": MONITOR }))["status"], 200);
+    eventually("the voice is not muted", || run.status()["muted"] == false && run.ui.ok("/get/data/voice_route", None)["phase"] == "open");
+    speaking(&run, &server);
+    let monitor = format!("monitor:{MONITOR}");
+    let monitor_bytes = || run.voice.played().iter().filter(|p| p.device == monitor).map(|p| p.bytes.len()).sum::<usize>();
+    for (id, message) in [("w-1", "cut by the mute"), ("w-2", "waiting one"), ("w-3", "waiting two")] {
+        run.ui.ok("/run/send_message_box", Some(json!({ "id": id, "message": message })));
+    }
+    eventually("the speech plays on the output and its monitor", || run.played_on(OUTPUT) > 0 && monitor_bytes() > 0);
+    eventually("the others wait", || run.status()["queued"] == 2);
+
+    run.ui.ok("/run/mute_voice", None);
+    eventually("the speech stops", || run.status()["muted"] == true && run.status()["active"] == false);
+    let status = run.status();
+    assert_eq!((status["cancelled"].clone(), status["dropped"].clone(), status["queued"].clone()), (json!(1), json!(2), json!(0)), "{status}");
+    assert_eq!(status["tts_enabled"], true, "a mute is not OFF");
+    std::thread::sleep(Duration::from_millis(300));
+    let (heard, written) = (monitor_bytes(), run.played_on(OUTPUT));
+    let whole = (24000 * 3) * 2;
+    assert!(written < whole && heard < whole, "the speech played to its end: {written} and {heard} of {whole} bytes");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!((run.played_on(OUTPUT), monitor_bytes()), (written, heard), "the output or the monitor went on while muted");
+
+    // The resume plays nothing from before the mute; a message sent after it speaks.
+    eventually("the mute is confirmed", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
+    run.ui.ok("/run/resume_voice", None);
+    eventually("the resume is confirmed", || run.status()["muted"] == false && run.ui.ok("/get/data/voice_route", None)["phase"] == "open");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!((run.played_on(OUTPUT), monitor_bytes()), (written, heard), "old speech played after the resume");
+    assert_eq!(spoken_inputs(&server), ["cut by the mute"], "a message waiting at the mute was spoken");
+    server.set_pace(Duration::ZERO);
+    server.set_seconds(0.1);
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "w-4", "message": "after" })));
+    eventually("the next message is spoken", || run.status()["completed"] == 1);
+    assert_eq!(spoken_inputs(&server), ["cut by the mute", "after"]);
+    eventually("it plays on the output", || run.played_on(OUTPUT) > written);
+    run.ui.stop();
+}
+
 #[test]
 fn a_worker_that_stalls_or_only_finds_silence_is_never_taken_for_a_conversion() {
     // `test_seedvc_live.py` and `test_rvc_integration.py` (the generic parts): a worker that
