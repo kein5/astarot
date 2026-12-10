@@ -312,7 +312,10 @@ impl PcmStream {
         connection.set_deadline(Some(first_audio_deadline));
         let mut response = connection.response().map_err(|e| transport(e, true))?;
         if response.status != 200 {
-            return Err(refused_field(&mut response).unwrap_or_else(|| SpeechError::http_status(response.status)));
+            let refused = refused_field(&mut response);
+            // A cancel while a refusal's body is read fails the read, and is the answer then.
+            token.check()?;
+            return Err(refused.unwrap_or_else(|| SpeechError::http_status(response.status)));
         }
         let content_type = response.header("Content-Type").unwrap_or("");
         if !content_type.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("audio/pcm") {

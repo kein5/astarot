@@ -145,7 +145,7 @@ fn invalid_requests_never_post() {
 
 #[test]
 fn cancel_interrupts_a_stalled_response() {
-    for delay_headers in [false, true] {
+    for stall in ["headers", "audio", "refusal"] {
         let (arrived, release) = (Event::new(), Event::new());
         let wait: Arc<dyn Fn() + Send + Sync> = {
             let (arrived, release) = (arrived.clone(), release.clone());
@@ -154,10 +154,18 @@ fn cancel_interrupts_a_stalled_response() {
                 release.wait(Some(Duration::from_secs(2)));
             })
         };
-        let server = if delay_headers {
-            PcmServer::start(ServerOptions { before_headers: Some(wait), ..Default::default() })
-        } else {
-            PcmServer::start(ServerOptions { before_chunk: Some(Arc::new(move |_| wait())), ..Default::default() })
+        let server = match stall {
+            "headers" => PcmServer::start(ServerOptions { before_headers: Some(wait), ..Default::default() }),
+            "audio" => PcmServer::start(ServerOptions { before_chunk: Some(Arc::new(move |_| wait())), ..Default::default() }),
+            // A 400's body is read for the field it names (#1998), and the cancel still wins over the status.
+            _ => PcmServer::start(ServerOptions {
+                status: 400,
+                content_type: "application/json".into(),
+                rate: None,
+                chunks: vec![br#"{"error":{"param":"input"}}"#.to_vec()],
+                before_chunk: Some(Arc::new(move |_| wait())),
+                ..Default::default()
+            }),
         };
         let token = CancelToken::new();
         let (url, worker_token) = (server.url.clone(), token.clone());
