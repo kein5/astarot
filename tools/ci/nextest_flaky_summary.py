@@ -1,10 +1,11 @@
 """Lists the tests of a cargo-nextest JUnit report that passed only on a retry, or failed on
 every try.
 
-    python tools/ci/nextest_flaky_summary.py native/core/target/nextest/ci/junit.xml
+    python tools/ci/nextest_flaky_summary.py target/nextest/ci/junit.xml
 
 The core-integration job runs native/core's tests under nextest's ci profile, which retries the
-tests it names (native/core/.config/nextest.toml; none since issue #861 was settled). A pass on a
+tests it names (.config/nextest.toml at the workspace's root, #1353; none since issue #861 was
+settled), and writes the report into the workspace's target/. A pass on a
 retry is still a failure of the first try, so this writes each one to the job summary
 ($GITHUB_STEP_SUMMARY) and shows it as a warning on the run. It never fails the job: the test run
 itself does that.

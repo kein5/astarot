@@ -1,10 +1,8 @@
-//! One owner per download root, across processes and interrupted runs ([`staging.py`]).
+//! One owner per download root, across processes and interrupted runs.
 //!
-//! The lock is the same as the Python module's (`flock` on the whole file; on Windows a lock
-//! on its first byte, which is what `msvcrt.locking` takes), so a Python and a Rust owner of
-//! the same root exclude each other while both exist.
-//!
-//! [`staging.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/models/model_downloads/staging.py
+//! The owner holds an OS lock on the root's `.download.lock` (`flock` on the whole file; on
+//! Windows a lock on its first byte). Any other lease of the same root, whether in another
+//! process or in this one, finds the root busy until the owner lets go.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -40,7 +38,8 @@ impl RootLease {
         RootLease { path: root.join(LOCK_NAME), file: None }
     }
 
-    /// Takes the lease. Another owner: waits for it at most [`BUSY_WAIT`], then `download_busy`.
+    /// Takes the lease. Another owner: waits for it at most one second (`BUSY_WAIT`), then
+    /// `download_busy`.
     /// A lock path that is not a regular file: `unsafe_destination`.
     pub fn acquire(&mut self) -> Result<(), Error> {
         self.acquire_within(BUSY_WAIT)
