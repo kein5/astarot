@@ -313,7 +313,50 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
     assert!(!log.contains("席を外して") && !log.contains("みお、いる"), "the conversation reached the log");
     ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
+    // CT-34 (docs/spec/contracts.md): nor any other file the core keeps, its settings included,
+    // once it has shut down. The note says 席を外しています too, so the answer is looked for whole.
+    ui.ok("/run/shutdown", None);
+    ui.flush_log();
+    let kept = files_holding(&ui.dir, &["みおは今、席を外しています", "みお、いる"]);
+    assert!(kept.is_empty(), "the conversation reached {kept:?}");
     ui.stop();
+}
+
+/// The files under `dir` that hold any of `texts`, as written or escaped as JSON escapes them.
+fn files_holding(dir: &std::path::Path, texts: &[&str]) -> Vec<std::path::PathBuf> {
+    let escaped = |text: &str| -> String {
+        text.chars().map(|c| if c.is_ascii() { c.to_string() } else { format!("\\u{:04x}", u32::from(c)) }).collect()
+    };
+    let forms: Vec<String> = texts.iter().flat_map(|&text| [text.to_owned(), escaped(text)]).collect();
+    let mut found = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    // A file or folder gone by the time it is read holds nothing. Any other error leaves it
+    // unread, and then the test cannot say the conversation is not there.
+    let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    while let Some(folder) = folders.pop() {
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if gone(&error) => continue,
+            Err(error) => panic!("cannot read {}: {error}", folder.display()),
+        };
+        for entry in entries {
+            let path = entry.unwrap_or_else(|error| panic!("cannot read an entry of {}: {error}", folder.display())).path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) if gone(&error) => continue,
+                Err(error) => panic!("cannot read {}: {error}", path.display()),
+            };
+            let text = String::from_utf8_lossy(&bytes).to_lowercase();
+            if forms.iter().any(|form| text.contains(form.as_str())) {
+                found.push(path);
+            }
+        }
+    }
+    found
 }
 
 /// #1746: a saved phrase of audio only, pressed while the proxy answers, is the user stepping in.
