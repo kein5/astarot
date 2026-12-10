@@ -132,6 +132,7 @@
     "/get/data/recorder_level": "useRealtimeASR.updateRecorderLevel",
     "/get/data/release_channel": "useOthers.updateFromBackendReleaseChannel",
     "/get/data/resource_budget_deduction_gib": "useAdvancedSettings.updateFromBackendResourceBudgetDeductionGib",
+    "/get/data/resource_forecast": "useResourceForecast.updateResourceForecast",
     "/get/data/resource_usage": "useResourceUsage.updateResourceUsage",
     "/get/data/route_switches": "useRoutes.updateFromBackendRouteSwitches",
     "/get/data/rvc_block_ms": "useAdvancedSettings.updateFromBackendRvcBlockMs",

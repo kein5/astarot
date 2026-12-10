@@ -6,6 +6,7 @@ import { receiverOf } from "../state/domainReceivers.ts";
 import * as ioFlow from "../flow/ioFlow.ts";
 import * as gpuMemory from "../flow/gpuMemory.ts";
 import * as resourceUsage from "../resources/resourceUsage.ts";
+import * as resourceForecast from "../resources/resourceForecast.ts";
 
 // The hooks of the parts that take their answers on their own (#1326) still give the pages what
 // they read and send, and the functions they give are the ones registered for the answers.
@@ -91,6 +92,27 @@ test("the readout's reading turns to measuring once no answer has come for as lo
     } finally {
         vi.useRealTimers();
     }
+});
+
+// #1925: what turning each switch on would add, polled while the main window is in sight. The same
+// answer again, or one that is not one, leaves the atom as it is, so the switches are not drawn again.
+test("the forecast's hook takes what each switch would add and sets it again only when it changes", async () => {
+    const { runtime, stores } = await loadBridgeStore();
+    const subject = await loadModule<typeof import("../resources/useResourceForecast.ts")>(new URL("../resources/useResourceForecast.ts", import.meta.url), runtime,
+        { "@store": stores, "./resourceForecast.ts": resourceForecast });
+    const hook = runtime.render(subject.useResourceForecast);
+    assert.equal(hook.currentResourceForecast.data, null);
+    assert.equal(receiverOf(runtime.store, "/get/data/resource_forecast")?.handler, hook.updateResourceForecast);
+    const feature = { on: false, adds: { vram: 0, ram: 1024 }, measured: true, cpu: "light", with_chat_reading: false };
+    const features = { translation: feature, transcription_send: feature, transcription_receive: feature, ocr: feature, tts: feature, rvc: feature };
+    const answer = { state: "ready", vram: null, ram: { size: 4096, line: 2048 }, in_use: { vram: 0, ram: 512, measured: true }, features };
+    hook.updateResourceForecast(answer);
+    const kept = runtime.store.get(stores.Atom_ResourceForecast);
+    assert.deepEqual(kept, { state: "ok", data: answer });
+    for (const same of [{ ...answer }, { ...answer, state: "later" }, { ...answer, features: { ...features, rvc: undefined } }, null]) hook.updateResourceForecast(same);
+    assert.equal(runtime.store.get(stores.Atom_ResourceForecast), kept);
+    hook.updateResourceForecast({ ...answer, features: { ...features, ocr: { ...feature, on: true } } });
+    assert.equal(runtime.store.get(stores.Atom_ResourceForecast).data?.features?.ocr.on, true);
 });
 
 test("a trace is kept in the flow panel's list, and an answer that is not one leaves the list as it is", async () => {

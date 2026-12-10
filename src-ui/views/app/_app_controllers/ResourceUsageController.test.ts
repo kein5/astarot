@@ -9,9 +9,11 @@ import { RESOURCE_POLL_HEXAGRAM_MS, RESOURCE_POLL_MS, type ResourceUsage } from 
 // #1924: what the app uses of the PC is read only while something shows it: every 2 s while the
 // main window is in sight or the VR panel is on, every 5 s while only the hexagram is; never before
 // the core is ready, nor of a core that has stopped. While the hexagram is on it is sent its figure
-// and level each time they change, and none once it is off.
+// and level each time they change, and none once it is off. #1925: what turning each switch on
+// would add is read every 2 s, only while the main window is in sight.
 
 const ROUTE = "/get/data/resource_usage";
+const FORECAST = "/get/data/resource_forecast";
 const t = (key: string, values?: Record<string, unknown>) => (values ? `${key}:${JSON.stringify(values)}` : key);
 const reading: ResourceUsage = { state: "ready", age_ms: 100, level: "within", cpu: null, vram: null,
     ram: { app: { speech: 0, conversion: 0, other: 1024 ** 3 }, size: 16 * 1024 ** 3, used: 8 * 1024 ** 3, line: 12 * 1024 ** 3 } };
@@ -50,17 +52,18 @@ async function controller(context: TestContext) {
         "../../../logics/resources/useResourceUsage.ts": { useResourceUsage: () => ({ currentResourceUsage: { state: "ok", data: state.usage } }) },
         "../../../logics/resources/resourceUsage.ts": resourceUsage,
     });
-    // How many times it asks while it is drawn as it is now and the time passes.
-    const after = (ms: number) => {
+    // How many times it asks for `route` while it is drawn as it is now and the time passes.
+    const asked = (route: string, ms: number) => {
         sent.length = 0;
         assert.equal(runtime.render(ResourceUsageController), null);
         vi.advanceTimersByTime(ms);
-        assert.ok(sent.every(endpoint => endpoint === ROUTE), sent.join());
-        return sent.length;
+        assert.ok(sent.every(endpoint => endpoint === ROUTE || endpoint === FORECAST), sent.join());
+        return sent.filter(endpoint => endpoint === route).length;
     };
+    const after = (ms: number) => asked(ROUTE, ms);
     const render = async () => { runtime.render(ResourceUsageController); await flush(); };
     const turn = (visible: boolean) => { state.hidden = !visible; listeners.get("visibilitychange")?.(); };
-    return { state, after, render, turn, invoked, sent, unanswered, unmount: () => runtime.unmount() };
+    return { state, after, asked, render, turn, invoked, sent, unanswered, unmount: () => runtime.unmount() };
 }
 
 test("in sight, the main window reads what the app uses every two seconds, and nothing once it is out of sight", async context => {
@@ -92,6 +95,24 @@ test("out of sight, the VR panel keeps the two seconds and the hexagram alone fi
     s.sent.length = 0;
     vi.advanceTimersByTime(RESOURCE_POLL_HEXAGRAM_MS * 2);
     assert.deepEqual(s.sent, [], "put away, it reads nothing");
+});
+
+test("what each switch would add is read every two seconds while the main window is in sight, and only then", async context => {
+    const s = await controller(context);
+    assert.equal(s.asked(FORECAST, 0), 1);
+    assert.equal(s.asked(FORECAST, RESOURCE_POLL_MS * 3), 3);
+    // Out of sight the VR panel and the hexagram go on reading what the app uses, not this.
+    s.turn(false);
+    s.state.vr = true;
+    s.state.hexagram = true;
+    assert.equal(s.asked(FORECAST, RESOURCE_POLL_MS * 5), 0);
+    s.turn(true);
+    assert.equal(s.asked(FORECAST, 0), 1);
+    s.state.ready = false;
+    assert.equal(s.asked(FORECAST, RESOURCE_POLL_MS * 2), 0);
+    s.state.ready = true;
+    s.state.stopped = true;
+    assert.equal(s.asked(FORECAST, RESOURCE_POLL_MS * 2), 0);
 });
 
 test("nothing is asked before the core is ready, nor of a core that has stopped", async context => {

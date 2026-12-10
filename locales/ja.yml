@@ -4319,6 +4319,29 @@ resource_usage:
         unsupported: "お使いのPCでは使用量を測れません。"
         failed: "使用量を測れませんでした。"
 
+# #1925: オフのメインスイッチのツールチップに出す、オンにしたときに増える量の見込み。メモリごとに1本の
+# 棒で、オンの機能が使う量の上に、この機能で増える分を積む。
+resource_forecast:
+    title: "オンにしたときの見込み"
+    in_use: "いまオンの機能 {{amount}}"
+    adds: "この機能 +{{amount}}"
+    adds_none: "この機能で増える分はありません"
+    adds_unmeasured: "この機能で増える分は、まだ測っていません"
+    total: "合計 {{amount}}"
+    capacity: "メモリ全体 {{size}}"
+    verdict:
+        over_line: "上限を超え、VRChatの分まで使います。"
+        past: "メモリ全体を超えます。アプリが重くなったり止まったりすることがあります。"
+    partial_adds: "この機能が読み込むモデルの一部は、まだ測っていません。実際はもっと増えることがあります。"
+    partial_in_use: "いまオンの機能のモデルの一部は、まだ測っていません。実際はもっと使っていることがあります。"
+    # CPUは数字でなく段階で示す。機能を同時に使うと、それぞれの分を足した量より増えることがあるため。
+    cpu: "CPUの負荷：{{level}}"
+    cpu_level:
+        light: "軽い"
+        medium: "中くらい"
+        heavy: "重い"
+    with_chat_reading: "チャット読み取りと同時に使うと、CPUの負荷が2つを足した分より大きくなることがあります（計測では最大85%増）。"
+
 # CPUIのアプリの画面（native/ui、native/ui-vr）の文言。TauriのUIにはない画面のもの。
 # TauriのUIにもある文言は、そちらのキー（studio.minimize など）を使う。
 cpui:

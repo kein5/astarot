@@ -621,7 +621,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/run/cancel_vc_runtime_setup` | run | accepted | useVcRuntimes.acknowledge |  |
 | `/get/data/gpu_memory` | get | accepted | useGpuMemory.updateGpuMemory |  |
 | `/get/data/resource_usage` | get | accepted | useResourceUsage.updateResourceUsage |  |
-| `/get/data/resource_forecast` | get | accepted | — |  |
+| `/get/data/resource_forecast` | get | accepted | useResourceForecast.updateResourceForecast |  |
 | `/get/data/feature_readiness` | get | accepted | useSwitchBlocks.updateFeatureReadiness |  |
 
 ## Notifications (core to UI, 95)
@@ -726,11 +726,10 @@ Messages that the core sends on its own, apart from the answers to requests. The
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 | `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
 
-## Endpoints with no receiver in the UI (17)
+## Endpoints with no receiver in the UI (16)
 
 If one of these arrives with status 200, the UI writes it to the console as `Invalid endpoint`. Error notifications that arrive with status 400 (`/run/error_…` and others) are handled by `errorHandling_Backend` through the error routes (`errors/backendErrorRoutes.ts`), and `/run/initialization_complete` is handled separately by `receiveRoutes`, so an endpoint that is one of these does no harm.
 
-- `/get/data/resource_forecast`
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
 - `/run/enable_transcription_receive`
@@ -1439,7 +1438,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/cancel_vc_runtime_setup` | 実行 | 可 | useVcRuntimes.acknowledge |  |
 | `/get/data/gpu_memory` | 取得 | 可 | useGpuMemory.updateGpuMemory |  |
 | `/get/data/resource_usage` | 取得 | 可 | useResourceUsage.updateResourceUsage |  |
-| `/get/data/resource_forecast` | 取得 | 可 | — |  |
+| `/get/data/resource_forecast` | 取得 | 可 | useResourceForecast.updateResourceForecast |  |
 | `/get/data/feature_readiness` | 取得 | 可 | useSwitchBlocks.updateFeatureReadiness |  |
 
 ## 通知（中核からUIへ、95件）
@@ -1544,11 +1543,10 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `steamvr_auto_launch` | `/run/steamvr_auto_launch` | useVr.updateFromBackendSteamVrAutoLaunch |
 | `avatar_parameter_control` | `/run/avatar_parameter_control` | useAvatarParameterControl.runAvatarParameterControl |
 
-## UIに受信先がないエンドポイント（17件）
+## UIに受信先がないエンドポイント（16件）
 
 200で届いた場合にUIが`Invalid endpoint`としてコンソールに出すもの。ただし、400で届くエラーの通知（`/run/error_…`など）は`errorHandling_Backend`がエラーの経路（`errors/backendErrorRoutes.ts`）で処理し、`/run/initialization_complete`は`receiveRoutes`が個別に処理するので、このどちらかに当たるものは実害がない。
 
-- `/get/data/resource_forecast`
 - `/run/ctranslate2_license_notice`
 - `/run/enable_ocr_capture`
 - `/run/enable_transcription_receive`

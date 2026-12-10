@@ -8,6 +8,8 @@ import * as captionState from "../../../../../logics/transcription/realtimeCapti
 import * as featureLabel from "../../../../../logics/common/featureLabel.ts";
 import * as switchBlocks from "../../../../../logics/main/switchBlocks.ts";
 import * as usagePresets from "../../../../../logics/configs/usagePresets.ts";
+import * as resourceForecast from "../../../../../logics/resources/resourceForecast.ts";
+import type { FeatureForecast, ForecastView, ResourceForecast } from "../../../../../logics/resources/resourceForecast.ts";
 
 // What the main switches show, in the words of the app's locales. How they press and what they
 // send is in mainWindowSafety.test.ts.
@@ -29,10 +31,14 @@ interface Setup {
     // The engine runs and has sent the switches' state.
     ready?: boolean;
     blocks?: Record<string, switchBlocks.SwitchBlock>;
+    // What turning each switch on would add (#1925), none by default.
+    forecast?: ResourceForecast | null;
+    // The switches' states by id, all off by default.
+    statuses?: Record<string, { data: unknown; state: string }>;
 }
 
 // The switches, every one in sight and off; the icon buttons' destinations are kept.
-const load = async ({ t = english, compact = false, ready = true, blocks = {} }: Setup = {}) => {
+const load = async ({ t = english, compact = false, ready = true, blocks = {}, forecast = null, statuses = {} }: Setup = {}) => {
     const runtime = hooks(), prepared: unknown[] = [];
     const module = await loadModule<SwitchModule>(new URL("./MainFunctionSwitch.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) },
@@ -41,7 +47,7 @@ const load = async ({ t = english, compact = false, ready = true, blocks = {} }:
         "@logics_main": {
             useIsMainPageCompactMode: () => ({ currentIsMainPageCompactMode: { data: compact } }),
             // The main switches by the catalog's id (#1580), all off.
-            useMainFunction: () => ({ switches: mainSwitchesStandIn() }),
+            useMainFunction: () => ({ switches: mainSwitchesStandIn(statuses) }),
         },
         "../../../../../logics/voice/useVoiceControls.ts": { useVoiceControls: () => ({ tts: { known: true, on: false, pending: false, serverStarting: false },
             rvc: { known: true, on: false, pending: false }, toggleTts() {}, toggleRvc() {} }) },
@@ -55,6 +61,10 @@ const load = async ({ t = english, compact = false, ready = true, blocks = {} }:
         "../../../../../logics/configs/usagePresets.ts": usagePresets,
         "../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
         "./BlockedSwitchDialog": { BlockedSwitchDialog: "blocked-switch-dialog" },
+        "../../../../../logics/resources/useResourceForecast.ts": { useResourceForecast: () => ({ currentResourceForecast: { data: forecast } }) },
+        "../../../../../logics/resources/resourceForecast.ts": resourceForecast,
+        // The tooltip as what it shows: the switch's other words and the forecast's.
+        "../../../resource_usage/ForecastBars": { forecastTooltip: (words: unknown, view: ForecastView) => ({ words, forecast: view.said }) },
     });
     const rows = (): TreeNode[] => runtime.render(module.MainFunctionSwitch).props.children;
     const row = (id: string) => findIn({ props: { children: rows() } }, node => node.props?.switch_id === id, `${id}'s row`);
@@ -110,5 +120,62 @@ test("a feature's short name sits whole after its name, marked when it is in ful
         // A name without a short name has nothing after it.
         const plain = findIn(switchOf("translation"), node => node.type === "p" && node.props.className.startsWith("switch_label"), "label");
         assert.deepEqual(plain.props.children, [wordsOf(language)("main_page.translation"), null]);
+    }
+});
+
+// #1925: what turning each switch on would add. Chat reading (OCR) is off; translation is on.
+const GIB = 1024 ** 3, MIB = 1024 ** 2;
+const feature = (over: Partial<FeatureForecast> = {}): FeatureForecast =>
+    ({ on: false, adds: { vram: 0, ram: 56 * MIB }, measured: true, cpu: "medium", with_chat_reading: false, ...over });
+const forecast: ResourceForecast = {
+    state: "ready", vram: { size: 8 * GIB, line: 4 * GIB }, ram: { size: 16 * GIB, line: 12 * GIB },
+    in_use: { vram: GIB, ram: 2 * GIB, measured: true },
+    features: { translation: feature({ on: true }), transcription_send: feature(), transcription_receive: feature(), ocr: feature(), tts: feature(), rvc: feature() },
+};
+const saidOf = (id: "ocr" | "translation") => resourceForecast.forecastView(forecast, id, english)?.said;
+
+test("a switch that is off shows what turning it on would add under its tooltip's words, and is described by it", async () => {
+    for (const [compact, words] of [[false, undefined], [true, "Chat reading (OCR)"]] as const) {
+        const s = await load({ compact, forecast, statuses: { translation: { state: "ok", data: true } } });
+        const switchOf = (id: string) => draw(compact ? draw(s.row(id)) : findIn(draw(s.row(id)), node => node.type === s.SwitchContainer, "switch"));
+        const ocr = switchOf("ocr");
+        assert.deepEqual(ocr.props.title, { words, forecast: saidOf("ocr") });
+        assert.match(String(saidOf("ocr")), /^If you turn it on /);
+        const toggle = findIn(ocr, node => node.type === kitStandIns.Switch, "switch");
+        assert.equal(toggle.props["aria-describedby"], "main_switch_ocr_forecast");
+        assert.equal(findIn(ocr, node => node.props?.id === "main_switch_ocr_forecast", "description").props.children, saidOf("ocr"));
+        // The tooltip's wrapper stays while the forecast comes and goes: the switch is not drawn anew.
+        assert.equal(typeof ocr.props.inSight, "function");
+        // On: no forecast, in the bubble or the description.
+        const translation = switchOf("translation");
+        assert.equal(translation.props.title, compact ? "Translation" : undefined);
+        assert.equal(findIn(translation, node => node.type === kitStandIns.Switch, "switch").props["aria-describedby"], undefined);
+    }
+});
+
+test("a switch held off by safe mode shows the forecast under why; one held off for something missing does not", async () => {
+    const budget = { reason: "resource_budget", action: "advanced_settings", budget: { resource: "vram", predicted_bytes: 5 * GIB, limit_bytes: 4 * GIB } } as const;
+    const s = await load({ forecast, blocks: { ocr: budget, tts: { reason: "tts_model", action: "tts_models" } } });
+    const switchOf = (id: string) => draw(findIn(draw(s.row(id)), node => node.type === s.SwitchContainer, "switch"));
+    const ocr = switchOf("ocr");
+    assert.deepEqual(ocr.props.title, { words: s.row("ocr").props.blockedReason, forecast: saidOf("ocr") });
+    assert.equal(findIn(ocr, node => node.type === kitStandIns.Switch, "switch").props["aria-describedby"], "main_switch_ocr_reason main_switch_ocr_forecast");
+    const tts = switchOf("tts");
+    assert.equal(tts.props.title, english("main_page.switch_blocked.tts_model"));
+    // Pressed, the switch safe mode holds off opens its dialog with the same forecast.
+    s.row("ocr").props.onBlockedPress();
+    const dialog = findIn({ props: { children: s.runtime.render(s.MainFunctionSwitch).props.children } }, node => node.type === "blocked-switch-dialog", "dialog");
+    assert.equal(dialog.props.forecast?.said, saidOf("ocr"));
+    s.row("tts").props.onBlockedPress();
+    const other = findIn({ props: { children: s.runtime.render(s.MainFunctionSwitch).props.children } }, node => node.type === "blocked-switch-dialog", "dialog");
+    assert.equal(other.props.forecast, null);
+});
+
+test("no forecast is shown while the engine is gone, nor before it is answered", async () => {
+    for (const setup of [{ forecast, ready: false }, { forecast: null }]) {
+        const s = await load(setup);
+        const ocr = draw(findIn(draw(s.row("ocr")), node => node.type === s.SwitchContainer, "switch"));
+        assert.equal(typeof ocr.props.title === "object" && ocr.props.title !== null, false, JSON.stringify(setup));
+        assert.equal(find(ocr, node => node.props?.id === "main_switch_ocr_forecast"), null);
     }
 });
