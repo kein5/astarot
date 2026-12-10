@@ -2023,16 +2023,18 @@ fn speech_goes_through_a_running_conversion_when_chosen() {
     // generation read just before is refused as stale, so it is asked again until it holds.
     eventually("TTS turns on", || run.enable()["result"]["tts_enabled"] == true);
     let mark = run.ui.lines().len();
-    run.ui.ok("/run/send_message_box", Some(json!({ "id": "c-1", "message": "through" })));
-    eventually("the speech is converted", || run.ui.on(mark, "/run/io_trace").iter().any(|t| t["result"]["outputs"]["speech"]["converted"] == true));
-    // No output of its own was opened for the speech: it went into the conversion.
-    assert!(run.voice.played().iter().all(|p| p.rate == 48000), "speech opened a device of its own");
     // #861: this failed on Windows a few times without saying whether the speech was late, failed
-    // or was cancelled; the status and the speech's trace say it.
-    eventually_or("the speech completes", || run.status()["completed"] == 1, || {
+    // or was cancelled; the status (with `last_error_detail`, #1042) and the speech's trace say it.
+    // Both waits say it, so a speech that fails before it reaches the conversion says how too.
+    let explain = || {
         let traces: Vec<Value> = run.ui.on(mark, "/run/io_trace").into_iter().map(|t| t["result"]["outputs"]["speech"].clone()).collect();
         format!("voice status {}; speech traces {traces:?}; direct voice {}", run.status(), run.ui.ok("/get/data/direct_voice_state", None))
-    });
+    };
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "c-1", "message": "through" })));
+    eventually_or("the speech is converted", || run.ui.on(mark, "/run/io_trace").iter().any(|t| t["result"]["outputs"]["speech"]["converted"] == true), explain);
+    // No output of its own was opened for the speech: it went into the conversion.
+    assert!(run.voice.played().iter().all(|p| p.rate == 48000), "speech opened a device of its own");
+    eventually_or("the speech completes", || run.status()["completed"] == 1, explain);
     run.ui.stop();
 }
 
