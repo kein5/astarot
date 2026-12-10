@@ -902,7 +902,8 @@ impl Core {
 
     /// `setLMStudioClientURL` / `checkOllamaClient`: keeps what [`Core::ask_local_server`] found
     /// at `base`, a session there when a server answered, else none. It runs under the credential
-    /// lock, except at start-up, before any request runs.
+    /// lock, except at start-up, before the requests that save or check the address run (they
+    /// wait for start-up to end).
     fn keep_local_server(&self, provider: Provider, base: &str, answer: Option<&[String]>) {
         match answer {
             Some(models) => {
@@ -1690,8 +1691,9 @@ impl Core {
         // failed) are not in the list any more (`languages::RETIRED_WEB_TRANSLATORS`).
         let Some(provider) = Provider::from_engine(engine) else { return none };
         if provider.local() {
-            // At start-up only: no request runs yet, so what the server answered is kept as it
-            // comes. A check at first use is [`Core::ensure_local_server`].
+            // At start-up only: the requests that save or check the address wait for start-up to
+            // end, so what the server answered is kept as it comes. A check at first use is
+            // [`Core::ensure_local_server`].
             let url = self.config().read(url_key(provider).expect("a server the user runs"));
             if url.is_empty() {
                 return none;

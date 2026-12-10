@@ -34,7 +34,8 @@ pub(crate) enum Level {
     /// which takes the language lock. Two writers do not take it. The read of an LM Studio or
     /// Ollama model list keeps the list as recent, and takes turns with saving and checking the
     /// server's URL by the server's lock key only. Start-up writes before the requests that write
-    /// the same values run: they wait for it to end, all but the tab's engine choice
+    /// the same values run: they wait for it to end, all but the tab's engine choice and that read
+    /// of a model list, which can run once start-up has put in the server's session
     /// (`docs/spec/atomicity.md`, RW-31 and RW-34).
     Credentials,
     /// The language and engine settings change together (`Core::language_lock`).
