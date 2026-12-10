@@ -996,6 +996,8 @@ fn saved_phrases_change_the_slots_named_are_checked_saved_and_kept_out_of_the_lo
     for bad in [
         json!({ "saved_phrase_9": { "text": "x" } }),
         json!({ "saved_phrase_4": { "text": "a\nb" } }),
+        json!({ "saved_phrase_4": { "text": "a\u{2028}b" } }),
+        json!({ "saved_phrase_4": { "text": "a\u{2029}b" } }),
         json!({ "saved_phrase_4": { "text": "x".repeat(astarot_core::config::schema::SAVED_PHRASE_MAX_CHARS + 1) } }),
         json!({ "saved_phrase_4": "x" }),
         json!({ "saved_phrase_4": { "text": "x" }, "saved_phrase_5": { "text": 1 } }),
