@@ -1074,6 +1074,8 @@ impl Core {
     fn record_local_for_budget(&self) {
         let now = self.translation.local.loaded().map(|setup| (setup, self.translation.local.placement()));
         *self.translation.budget_seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = now;
+        // The switches' answer follows now, not only at the next line the core sends.
+        self.readiness_watch().poke();
     }
 
     /// Stops the local model at the end of the run (#1341), on every registered runtime: the

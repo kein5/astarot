@@ -5,6 +5,7 @@ import type { FeatureReadiness, SwitchBlocks, SwitchReadiness } from "./switchBl
 import { decodeAnswer } from "../ipc/codecs/index.ts";
 import { CORE_ANSWERS } from "../test/coreAnswers.ts";
 import { localeAt, readLocale } from "../test/locales.ts";
+import { unchecked } from "../test/hookHarness.ts";
 
 // The blocks the main switches show are the core's answer (/get/data/feature_readiness, #1333); the
 // rule itself is the core's (native/core/src/controller/readiness.rs, with its tests). Here: how the
@@ -87,10 +88,12 @@ test("safe mode's hold keeps the memory, the predicted total and the limit, and 
     const budget = { resource: "vram", predicted_bytes: 5.5 * GB, limit_bytes: 5 * GB } as const;
     const decoded = decodeAnswer("/get/data/feature_readiness", answer({ rvc: { ready: false, reason: "resource_budget", action: "advanced_settings", budget } }));
     assert.ok(decoded.ok, decoded.ok ? "" : decoded.error);
-    const blocks = switchBlocksOf(decoded.value as FeatureReadiness);
+    // The decoder checked the answer; its value is the switches' readiness.
+    const blocks = switchBlocksOf(unchecked<FeatureReadiness>(decoded.value));
     assert.deepEqual(blocks.rvc, { reason: "resource_budget", action: "advanced_settings", budget });
     const said: [string, Record<string, unknown> | undefined][] = [];
-    const t = ((key: string, values?: Record<string, unknown>) => { said.push([key, values]); return key; }) as Parameters<typeof switchBlockText>[1];
+    // A stand-in with only what the wording calls: the key and its values, recorded.
+    const t = unchecked<Parameters<typeof switchBlockText>[1]>((key: string, values?: Record<string, unknown>) => { said.push([key, values]); return key; });
     const held = blocks.rvc;
     assert.ok(held);
     switchBlockText(held, t);

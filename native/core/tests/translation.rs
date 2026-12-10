@@ -1373,4 +1373,5 @@ fn safe_mode_counts_the_local_model_from_its_load() {
         json!({ "resource": "ram", "predicted_bytes": (674 + 304) * MIB, "limit_bytes": 900 * MIB })
     );
     assert_eq!(local.loaded().unwrap().weight, "m2m100_418M-ct2-int8");
+    ui.stop();
 }
