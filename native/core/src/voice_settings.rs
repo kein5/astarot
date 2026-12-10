@@ -342,9 +342,10 @@ pub fn normalize_realtime(value: &Value) -> Result<Value, Invalid> {
         // an override). Without it, a device pinned here is the override and no device follows the
         // Device page: so a file saved before keeps the device it pinned, and the rest follow. It is
         // written only where it says otherwise (the override of the system default), so that the
-        // file stays as the versions before read it (`follows_devices`).
+        // file stays as the versions before read it (`follows_devices`). Null is read as without
+        // it, as a change that resets the field sends it (AR-07 in `docs/spec/atomicity.md`).
         let devices = match row.get("follow_devices") {
-            None => endpoint.is_null(),
+            None | Some(Value::Null) => endpoint.is_null(),
             Some(Value::Bool(b)) => *b,
             Some(_) => return Err(Invalid::SourceSettings),
         };
@@ -1036,6 +1037,9 @@ mod tests {
         let following_with_a_pin = row(json!({ "endpoint": pinned, "follow_devices": true }));
         assert!(follows_devices(&following_with_a_pin));
         assert_eq!(following_with_a_pin["follow_devices"], true);
+        // Null is read as without it: the device decides.
+        assert_eq!(row(json!({ "endpoint": pinned, "follow_default": false, "follow_devices": null })), kept);
+        assert_eq!(row(json!({ "follow_devices": null })), row(json!({})));
         assert_eq!(normalize_realtime(&json!({ "mic": { "follow_devices": "yes" } })), Err(Invalid::SourceSettings));
     }
 

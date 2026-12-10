@@ -3,7 +3,7 @@
 //! [`CapturePlatform`] opens the microphone or the speaker of a source and lists the endpoints
 //! realtime recognition chooses among. [`NativeCapture`] is this computer's: WASAPI on Windows
 //! (a speaker is read through its loopback), and on Linux the PipeWire capture of
-//! `astarot-audio-routing` ([`crate::linux`]; Python started the `vrct-asr-capture` helper).
+//! `astarot-audio-routing` (`crate::linux`; Python started the `vrct-asr-capture` helper).
 
 pub mod code;
 

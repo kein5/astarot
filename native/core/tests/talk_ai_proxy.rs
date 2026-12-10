@@ -34,6 +34,7 @@ fn on() -> Value {
     json!({ "saved_phrases": false, "talk_ai_proxy": true })
 }
 
+// CT-16 (docs/spec/contracts.md): a start needs the switch, the notice and the consent.
 #[test]
 fn the_proxy_waits_for_its_switch_its_notice_and_the_consent_of_each_start() {
     let ui = Ui::with(Setup::default());
@@ -160,6 +161,7 @@ impl Engine {
     }
 }
 
+// CT-34 (docs/spec/contracts.md): what it heard and answered stays out of the log.
 #[test]
 fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
     let engine = Engine::start(r#"{"action":"reply","text":"みおは今、席を外しています。"}"#);

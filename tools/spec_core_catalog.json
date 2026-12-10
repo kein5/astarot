@@ -3760,6 +3760,13 @@
       "user_action_required": true
     },
     {
+      "code": "VALIDATION_CONFIG_VALUE_CHANGED",
+      "category": "validation",
+      "message": "The setting changed before this change reached it",
+      "severity": "warning",
+      "user_action_required": true
+    },
+    {
       "code": "AUTH_DEEPL_LENGTH",
       "category": "auth",
       "message": "DeepL auth key length is not correct",

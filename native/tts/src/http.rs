@@ -169,11 +169,12 @@ impl Response {
         Ok(data)
     }
 
-    /// Read the body up to `limit` bytes; `None` when it is longer.
+    /// Read the body up to `limit` bytes; `None` when it is longer. A longer body is read only one
+    /// byte past `limit`, which tells that it is longer.
     pub(crate) fn read_body(&mut self, limit: usize) -> Result<Option<Vec<u8>>, HttpError> {
         let mut body = Vec::new();
         loop {
-            let chunk = self.read_some(8192)?;
+            let chunk = self.read_some((limit.saturating_add(1) - body.len()).min(8192))?;
             if chunk.is_empty() {
                 return Ok(Some(body));
             }
@@ -227,6 +228,16 @@ mod tests {
         assert_eq!(response.length_remaining(), Some(0));
         let mut response = get(serve(b"HTTP/1.0 200 OK\r\n\r\nxyz"));
         assert_eq!(response.read_body(2).unwrap(), None);
+    }
+
+    #[test]
+    fn a_body_past_the_limit_is_read_only_one_byte_past_it() {
+        let reply = format!("HTTP/1.1 400 X\r\nContent-Length: 20000\r\n\r\n{}", "a".repeat(20000));
+        let mut response = get(serve(Box::leak(reply.into_bytes().into_boxed_slice())));
+        assert_eq!(response.read_body(8192).unwrap(), None);
+        assert_eq!(response.length_remaining(), Some(20000 - 8193));
+        let reply = format!("HTTP/1.1 400 X\r\nContent-Length: 8192\r\n\r\n{}", "a".repeat(8192));
+        assert_eq!(get(serve(Box::leak(reply.into_bytes().into_boxed_slice()))).read_body(8192).unwrap().map(|body| body.len()), Some(8192));
     }
 
     #[test]

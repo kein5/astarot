@@ -85,6 +85,92 @@ fn protocol_errors() {
 }
 
 #[test]
+fn a_refusal_that_names_the_caption_the_instructions_or_the_text_says_which() {
+    // As speech.cpp 0.15.0 refuses Irodori-TTS v5's caption, instructions and text past its tokens.
+    let refusal = |param: &str| {
+        let message = format!("the {param} is 389 tokens long and Irodori-TTS takes at most 256; shorten it");
+        json!({"error": {"message": message, "type": "invalid_request_error", "param": param, "code": "unsupported_value"}}).to_string().into_bytes()
+    };
+    let json_reply = |status: u16, body: Vec<u8>| ServerOptions { status, content_type: "application/json".into(), rate: None, chunks: vec![body], ..Default::default() };
+    // JSON with blanks after it, to the given number of bytes.
+    let padded = |mut body: Vec<u8>, length: usize| {
+        body.resize(length, b' ');
+        body
+    };
+    for (options, code) in [
+        (json_reply(400, refusal("voice_caption")), "tts_voice_caption_refused"),
+        (json_reply(400, refusal("instructions")), "tts_instructions_refused"),
+        (json_reply(400, refusal("input")), "tts_text_refused"),
+        // Another field, or none, keeps the status: the client checks the voice and the seed itself.
+        (json_reply(400, refusal("voice")), "http_400"),
+        (json_reply(400, br#"{"error":{"message":"bad"}}"#.to_vec()), "http_400"),
+        (json_reply(400, br#"{"error":{"param":7}}"#.to_vec()), "http_400"),
+        (json_reply(400, b"not json".to_vec()), "http_400"),
+        // A body of 8 KiB or more is not read to its end; one a byte shorter is.
+        (json_reply(400, [refusal("voice_caption"), vec![b' '; 9000]].concat()), "http_400"),
+        (json_reply(400, padded(refusal("voice_caption"), 8191)), "tts_voice_caption_refused"),
+        (json_reply(400, padded(refusal("voice_caption"), 8192)), "http_400"),
+        // Only a 400 is read: a 404 that names the model (another model on the address) stays one.
+        (json_reply(404, refusal("model")), "http_404"),
+        (json_reply(500, refusal("input")), "http_500"),
+    ] {
+        let server = PcmServer::start(options);
+        let error = collect(&SpeechCppTts::new(&server.url).unwrap(), "secret", &CancelToken::new(), &none()).unwrap_err();
+        assert_eq!(error.code(), code);
+        // The code is all that is kept: never the server's message, which can quote the text.
+        assert_eq!(error.detail(), None);
+    }
+}
+
+#[test]
+fn a_refusal_whose_body_stalls_keeps_its_status_after_a_chunk_timeout() {
+    let release = Event::new();
+    let gate = release.clone();
+    let server = PcmServer::start(ServerOptions {
+        status: 400,
+        content_type: "application/json".into(),
+        rate: None,
+        chunks: vec![br#"{"error":{"param":"input"}}"#.to_vec()],
+        before_chunk: Some(Arc::new(move |_| {
+            gate.wait(Some(Duration::from_secs(5)));
+        })),
+        ..Default::default()
+    });
+    // The body is waited for as long as a later chunk (200 ms), not for the first audio's 10 s.
+    let client = SpeechCppTts::with_timeouts(&server.url, millis(200), Duration::from_secs(10)).unwrap();
+    let started = Instant::now();
+    let error = collect(&client, "x", &CancelToken::new(), &none()).unwrap_err();
+    release.set();
+    assert_eq!(error.code(), "http_400");
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_refusal_is_not_read_past_8_kib() {
+    let release = Event::new();
+    let gate = release.clone();
+    // 8 KiB of the body arrive, and the rest stalls: the client does not wait for any of it.
+    let server = PcmServer::start(ServerOptions {
+        status: 400,
+        content_type: "application/json".into(),
+        rate: None,
+        chunks: vec![vec![b' '; 8192], br#"{"error":{"param":"input"}}"#.to_vec()],
+        before_chunk: Some(Arc::new(move |index| {
+            if index == 1 {
+                gate.wait(Some(Duration::from_secs(5)));
+            }
+        })),
+        ..Default::default()
+    });
+    let client = SpeechCppTts::with_timeouts(&server.url, Duration::from_secs(10), Duration::from_secs(10)).unwrap();
+    let started = Instant::now();
+    let error = collect(&client, "x", &CancelToken::new(), &none()).unwrap_err();
+    release.set();
+    assert_eq!(error.code(), "http_400");
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
+#[test]
 fn content_type_parameters_and_case_are_accepted() {
     let server = PcmServer::start(ServerOptions { content_type: "Audio/PCM; rate=48000".into(), ..Default::default() });
     assert!(speak(&server.url).is_ok());
@@ -114,7 +200,7 @@ fn invalid_requests_never_post() {
 
 #[test]
 fn cancel_interrupts_a_stalled_response() {
-    for delay_headers in [false, true] {
+    for stall in ["headers", "audio", "refusal"] {
         let (arrived, release) = (Event::new(), Event::new());
         let wait: Arc<dyn Fn() + Send + Sync> = {
             let (arrived, release) = (arrived.clone(), release.clone());
@@ -123,10 +209,18 @@ fn cancel_interrupts_a_stalled_response() {
                 release.wait(Some(Duration::from_secs(2)));
             })
         };
-        let server = if delay_headers {
-            PcmServer::start(ServerOptions { before_headers: Some(wait), ..Default::default() })
-        } else {
-            PcmServer::start(ServerOptions { before_chunk: Some(Arc::new(move |_| wait())), ..Default::default() })
+        let server = match stall {
+            "headers" => PcmServer::start(ServerOptions { before_headers: Some(wait), ..Default::default() }),
+            "audio" => PcmServer::start(ServerOptions { before_chunk: Some(Arc::new(move |_| wait())), ..Default::default() }),
+            // A 400's body is read for the field it names (#1998), and the cancel still wins over the status.
+            _ => PcmServer::start(ServerOptions {
+                status: 400,
+                content_type: "application/json".into(),
+                rate: None,
+                chunks: vec![br#"{"error":{"param":"input"}}"#.to_vec()],
+                before_chunk: Some(Arc::new(move |_| wait())),
+                ..Default::default()
+            }),
         };
         let token = CancelToken::new();
         let (url, worker_token) = (server.url.clone(), token.clone());

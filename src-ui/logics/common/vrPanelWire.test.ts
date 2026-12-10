@@ -36,6 +36,7 @@ test("a value that was not encoded passes through", () => {
     assert.deepEqual(decodeOrdered({ a: 1 }), { a: 1 });
 });
 
+// CT-31 (docs/spec/contracts.md): keys, tokens, downloads, files, quitting and updating are refused.
 test("the VR panel can ask for settings and the main features, but not for dangerous operations", () => {
     for (const path of ["/set/enable/translation", "/set/data/overlay_vr_panel_opacity", "/get/data/selected_tab_no", "/run/vr_panel_windows",
         "/run/swap_your_language_and_target_language", "/set/enable/ocr_capture"]) assert.equal(isRelayAllowed(path), true, path);
@@ -44,6 +45,7 @@ test("the VR panel can ask for settings and the main features, but not for dange
         "relative/path", "", undefined, 3]) assert.equal(isRelayAllowed(path), false, String(path));
 });
 
+// CT-31 (docs/spec/contracts.md): where keys are sent cannot be changed.
 test("the VR panel cannot change where saved keys are sent or what runs", () => {
     for (const path of ["/set/data/openai_compatible_url", "/set/data/lmstudio_url", "/set/data/ollama_url", "/set/data/custom_whisper_url",
         "/set/data/websocket_host", "/set/data/websocket_port", "/set/data/websocket_tls", "/set/data/obs_browser_source_port",
@@ -81,6 +83,7 @@ test("the VR panel cannot turn usage data on or answer its notice", () => {
         "/get/data/telemetry_preview"]) assert.equal(isRelayAllowed(path), false, path);
 });
 
+// CT-31 (docs/spec/contracts.md): an endpoint not on the list is refused.
 // SEC-02: a list of what is relayed, so that nothing else is, new endpoints included.
 test("an endpoint the list does not name is not relayed", () => {
     for (const path of ["/set/data/a_setting_added_later", "/set/enable/a_feature_added_later", "/run/a_command_added_later",

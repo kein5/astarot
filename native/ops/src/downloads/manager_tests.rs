@@ -143,6 +143,7 @@ fn code(error: Error) -> &'static str {
     error.code().unwrap_or("other")
 }
 
+// CT-10 (docs/spec/contracts.md): nothing is fetched without consent.
 #[test]
 fn explicit_consent_before_any_files_or_network() {
     let s = setup();
@@ -981,6 +982,7 @@ fn closing_waits_no_longer_than_its_timeout_for_a_committing_callback() {
     assert!(s.manager.close(Duration::from_secs(1)));
 }
 
+// CT-11 (docs/spec/contracts.md): the shipped catalog pins revisions, sizes and SHA-256.
 #[test]
 fn the_default_catalog_validates_and_names_each_remote() {
     let entries = catalog::catalog();

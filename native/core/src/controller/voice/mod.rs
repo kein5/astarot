@@ -1680,8 +1680,8 @@ impl Voice {
     /// The settings, read at the boundary ([`crate::protocol::input`]): `None` when they were
     /// refused there.
     fn set_direct_settings(&self, core: &Core, request: Option<DirectVoiceSettings>) -> Reply {
-        let settings = match request {
-            Some(DirectVoiceSettings::Settings(settings)) => settings,
+        let change = match request {
+            Some(DirectVoiceSettings::Change(change)) => change,
             // Seed-VC ran on Python and ended with it (decision 10): nothing is saved.
             Some(DirectVoiceSettings::Retired) => {
                 return Reply::status(400, json!({ "error_code": VcCode::VcEngineUnavailable.as_str(), "settings": core.config().read_json(DIRECT_KEY) }));
@@ -1694,6 +1694,12 @@ impl Voice {
             if self.direct_closed.load(Ordering::SeqCst) || state.requested || state.pending {
                 return refused(409, VcCode::VcStopRequired.as_str());
             }
+            // The change goes over the settings saved now, under the lock an RVC model's apply
+            // writes them under: the model and index it put in meanwhile stay (AR-07 in
+            // `docs/spec/atomicity.md`).
+            let Some(settings) = change.settings(&core.config().read_json(DIRECT_KEY)) else {
+                return refused(400, VcCode::VcSettingsInvalid.as_str());
+            };
             // Saving new intent invalidates any start queued before the change.
             self.direct.stop();
             let _ = core.config().write_json(DIRECT_KEY, settings);

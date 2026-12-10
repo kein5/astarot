@@ -166,7 +166,8 @@ test("a choice is checked, then applied for its input alone", async context => {
     // Back to one model for both: Listening's own model is taken away.
     s.state.asr = { ...s.state.asr, listening_model: "/m/qwen.gguf" };
     s.select(s.draw(), LISTENING).props.onChange({ target: { value: "" } });
-    assert.deepEqual(s.sent.at(-1), ["speech", "/set/data/speech_server_settings", { version: 1, profiles: { asr: { ...s.state.asr, listening_model: "" } } }]);
+    // Only the field it changes: the core keeps the others as saved (AR-07).
+    assert.deepEqual(s.sent.at(-1), ["speech", "/set/data/speech_server_settings", { profiles: { asr: { listening_model: "" } } }]);
 });
 
 test("while an ASR server runs, the models wait and say why", async context => {

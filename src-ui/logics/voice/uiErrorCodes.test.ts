@@ -29,6 +29,18 @@ for (const language of ["en", "ja"]) test(`${language}: every code the UI makes 
     }
 });
 
+// The speech failures of the generation options, from text to speech's table of codes: a seed,
+// instructions, a voice description or a tag the model does not take, and a description,
+// instructions or a text speech.cpp refused as too long (#1998). The TTS page says each under its
+// form (voiceErrorText); without a text it would show the bare code.
+for (const language of ["en", "ja"]) test(`${language}: every refusal of the generation options says what to change`, () => {
+    const locale = readLocale(language);
+    const table = readFileSync(new URL("../../../native/tts/src/code.rs", import.meta.url), "utf8");
+    const codes = [...table.matchAll(/"(tts_(?:seed|instructions|voice_caption|tags|text)_[a-z_]+)"/g)].map(([, code]) => code);
+    assert.ok(codes.includes("tts_seed_unsupported") && codes.includes("tts_text_refused"), "the table was read");
+    for (const code of codes) assert.equal(typeof localeAt(locale, `voice_ui.errors.${code}`), "string", code);
+});
+
 // The codes listed above are the ones the UI's source makes; a new one fails here until it is listed.
 test("the list covers the codes the UI makes", () => {
     const sources = ["../useReceiveRoutes.ts", "./useSettingsDraft.tsx",

@@ -31,6 +31,14 @@ astarot_error_codes::code_table! {
         TtsEngineVoiceMissing = "tts_engine_voice_missing";
         TtsEngineLanguage = "tts_engine_language";
 
+        // A request speech.cpp refused (400) by naming its voice caption, its instructions or its
+        // text (`error.param`, #1998). The checks above have passed by then, and Irodori-TTS then
+        // refuses one longer than it takes in tokens: v5 takes 256 of a caption or instructions and
+        // 1024 of a text, and 500 characters of kanji can be 389 tokens (speech.cpp 0.15.0).
+        TtsVoiceCaptionRefused = "tts_voice_caption_refused";
+        TtsInstructionsRefused = "tts_instructions_refused";
+        TtsTextRefused = "tts_text_refused";
+
         // A server or an engine that cannot answer. `transport_error` carries how its answer failed
         // to arrive (`SpeechError::detail`).
         SpeechServerNotReady = "speech_server_not_ready";

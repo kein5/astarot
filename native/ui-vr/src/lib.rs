@@ -1,4 +1,5 @@
-//! CPUI software-rendered VR panel views bridged to `astarot-vr-overlay`'s [`PanelSurface`].
+//! CPUI software-rendered VR panel views bridged to `astarot-vr-overlay`'s
+//! [`PanelSurface`](astarot_vr_overlay::surface::PanelSurface).
 //!
 //! Renders VR panel screens via [`cpui::Offscreen`] using `segal-cpui` tokens and publishes
 //! tightly packed BGRA frames directly into [`astarot_vr_overlay::surface::PageHandoff`], keeping

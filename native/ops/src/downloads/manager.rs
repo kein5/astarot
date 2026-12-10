@@ -319,7 +319,7 @@ impl Downloads {
 
     /// What the backend answers for the catalog: every entry with its size, destination,
     /// source pages and guidance, and the kinds of model with what the app does with each
-    /// ([`kinds`]).
+    /// (`kinds`).
     pub fn catalog(&self) -> Json {
         let models = self
             .inner

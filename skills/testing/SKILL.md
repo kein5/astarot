@@ -18,7 +18,7 @@ Write the test in the smallest layer that fits what you want to check.
 | Pure logic in a Rust crate | The crate's unit tests. Check boundaries with proptest too | `rust` |
 | Behavior of the core (settings, audio routes, stop and mute) | The integration tests in `native/core/tests`. Use the fake `Services` (`native/core/tests/common`) | `rust` |
 | From the UI through the core and out of the app | The Playwright integration tests (`tests/integration/`, [ADR-017](../../docs/adr/adr-017-integration-tests-through-the-core.md)). Both Chromium and WebKit | `integration` |
-| Promises that must not change | Write the test in one of the layers above, and name it in the promise's row in `docs/spec/contracts.md` | The layer the test is in |
+| Promises that must not change | Write the test in one of the layers above, name it in the promise's row in `docs/spec/contracts.md`, and name the contract in a comment above the test (`// CT-21 (docs/spec/contracts.md): ...`) | The layer the test is in |
 | The release package, model downloads, audio contracts | pytest (`tests/voice/`, `tests/voice/pytest.ini`) | `voice` |
 | Development tools (`tools/`) | unittest (`tests/devtools/`, the standard library only) | `tooling` |
 | Starting in the form of the release package, VR, VRChat | Acceptance tests on a real machine (`tests/platform/`, `tools/native_acceptance.py`). Most are skipped in CI | The e2e skill |

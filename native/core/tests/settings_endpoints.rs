@@ -28,6 +28,7 @@ fn with_keys() -> Ui {
     ui
 }
 
+// CT-30 (docs/spec/contracts.md): saved keys stay out of the log.
 #[test]
 fn saved_keys_and_choices_are_answered_and_in_the_start_up_snapshot() {
     let ui = Ui::with(Setup { saved: Some(keys()), ..Setup::default() });
@@ -426,9 +427,9 @@ fn the_voice_and_speech_server_settings_are_answered_and_saved_field_by_field() 
     };
     let taken = |result: &str| (200, result.to_string());
 
-    // The speech servers: `version` 1 and a row for each of the three profiles. A missing
-    // `version`, row or field takes its default, not the saved value; an unknown one, or one of
-    // the wrong type, refuses the object. The `profile_order` the page reads back is left out.
+    // The speech servers: `version` 1 and some fields of some of the three profiles' rows. A
+    // missing row or field keeps the saved value (AR-07); an unknown one, or one of the wrong
+    // type, refuses the change. The `profile_order` the page reads back is left out.
     let servers = "/set/data/speech_server_settings";
     let answer = |japanese: &str, multilingual: &str, asr: &str| {
         format!(r#"{{"version":1,"profiles":{{"japanese":{japanese},"multilingual":{multilingual},"asr":{asr}}},"profile_order":["japanese","multilingual","asr"]}}"#)
@@ -475,10 +476,12 @@ fn the_voice_and_speech_server_settings_are_answered_and_saved_field_by_field() 
         assert_eq!(send(servers, bad.clone()), servers_refused, "{bad}");
     }
     assert_eq!(send("/get/data/speech_server_settings", Value::Null), taken(&changed));
-    assert_eq!(send(servers, json!({ "profile_order": 5 })), taken(&answer(row, row, row)));
+    assert_eq!(send(servers, json!({ "profile_order": 5 })), taken(&changed));
     let multilingual = r#"{"model":"/m/multi.gguf","vad_model":"","diarization_model":"","listening_model":"","voice_file":"","device":"cpu","low_latency":false}"#;
-    let servers_saved = answer(row, multilingual, row);
-    assert_eq!(send(servers, json!({ "profiles": { "multilingual": { "device": "cpu", "model": "/m/multi.gguf" } }, "profile_order": null })), taken(&servers_saved));
+    let shared = r#"{"model":"/m/asr.gguf","vad_model":"/m/vad.gguf","diarization_model":"/m/diar.gguf","listening_model":"","voice_file":"","device":"Vulkan0","low_latency":false}"#;
+    let servers_saved = answer(japanese, multilingual, shared);
+    let some = json!({ "profiles": { "multilingual": { "device": "cpu", "model": "/m/multi.gguf" }, "asr": { "listening_model": "" } }, "profile_order": null });
+    assert_eq!(send(servers, some), taken(&servers_saved));
 
     // The speech: some of its fields, each a string. A missing field keeps the saved value, and
     // the saved order of the fields stays; an unknown field, a value that is not a string or a
@@ -517,8 +520,8 @@ fn the_voice_and_speech_server_settings_are_answered_and_saved_field_by_field() 
     let voice_saved = with(&voice_changed, &[("multilingual_voice", "ryan")]);
     assert_eq!(send(voice, json!({ "multilingual_voice": "ryan" })), taken(&voice_saved.to_string()));
 
-    // The direct voice: its fields over the defaults, not the saved value. An unknown field or
-    // one of the wrong type or out of range refuses the object, and so does Seed-VC, first.
+    // The direct voice: some of its fields, over the saved value (AR-07). An unknown field or one
+    // of the wrong type or out of range refuses the change, and so does Seed-VC, first.
     let direct = "/set/data/direct_voice_settings";
     let direct_settings = |data: Value| {
         let answer = ui.request(direct, Some(data));
@@ -563,8 +566,11 @@ fn the_voice_and_speech_server_settings_are_answered_and_saved_field_by_field() 
     for seed_vc in [json!({ "engine": "seed-vc" }), json!({ "engine": "seed-vc", "unknown": 1 }), json!({ "engine": "seed-vc", "rvc_pitch": 99 })] {
         assert_eq!(send(direct, seed_vc.clone()), retired, "{seed_vc}");
     }
+    let direct_kept = direct_changed.replace(r#""rvc_pitch":-24"#, r#""rvc_pitch":3"#);
+    assert_eq!(direct_settings(json!({ "rvc_pitch": 3 })), taken(&direct_kept));
     let direct_saved = r#"{"mode":"passthrough","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"","rvc_index":"","rvc_pitch":3,"rvc_index_rate":0.0,"rvc_device":"auto","rvc_threads":2,"rvc_highpass":true}"#;
-    assert_eq!(direct_settings(json!({ "rvc_threads": 2, "rvc_pitch": 3 })), taken(direct_saved));
+    let back = json!({ "mode": "passthrough", "rvc_model": "", "rvc_index_rate": 0.0, "rvc_device": "auto", "rvc_threads": 2, "rvc_highpass": true });
+    assert_eq!(direct_settings(back), taken(direct_saved));
 
     ui.ok("/run/shutdown", None);
     let file = ui.saved();
@@ -620,6 +626,7 @@ fn the_remaining_switches_and_choices() {
     ui.stop();
 }
 
+// CT-04 (docs/spec/contracts.md): an invalid value is not saved.
 #[test]
 fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     // The listed features start off; the check itself is also tested
@@ -667,6 +674,20 @@ fn usage_presets_start_with_translation_and_keep_the_known_ids_in_order() {
         assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
         assert_eq!(answer["result"]["data"], picked, "{bad}");
     }
+    // A change made against the list it read (AR-07): stored while that list is still saved, and
+    // otherwise answered VALIDATION_CONFIG_VALUE_CHANGED with the saved list, nothing changed. The
+    // check still decides what it keeps, and a list it refuses keeps the saved one.
+    let translation = json!(["translation"]);
+    assert_eq!(ui.ok("/set/data/usage_presets", Some(json!({ "value": translation, "expected": picked }))), translation);
+    let stale = ui.request("/set/data/usage_presets", Some(json!({ "value": ["all"], "expected": picked })));
+    assert_eq!(error_code(&stale), "VALIDATION_CONFIG_VALUE_CHANGED");
+    assert_eq!(stale["result"]["data"], translation, "the saved list");
+    for bad in [json!({ "value": [], "expected": translation }), json!({ "value": ["all"] }), json!({ "value": ["all"], "expected": translation, "x": 1 })] {
+        let answer = ui.request("/set/data/usage_presets", Some(bad.clone()));
+        assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
+        assert_eq!(answer["result"]["data"], translation, "{bad}");
+    }
+    assert_eq!(ui.ok("/set/data/usage_presets", Some(json!({ "value": picked, "expected": translation }))), picked);
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["USAGE_PRESETS"], picked);
     ui.stop();

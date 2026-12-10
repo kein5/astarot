@@ -310,9 +310,15 @@ impl PcmStream {
         let first_audio_deadline = Instant::now() + client.first_audio_timeout;
         connection.set_timeout(Some(client.first_audio_timeout));
         connection.set_deadline(Some(first_audio_deadline));
-        let response = connection.response().map_err(|e| transport(e, true))?;
+        let mut response = connection.response().map_err(|e| transport(e, true))?;
         if response.status != 200 {
-            return Err(SpeechError::http_status(response.status));
+            // A refusal's body is waited for no longer than a later chunk of audio, not for the rest
+            // of the first audio's budget: a server that stalls in it would hold the one speech worker.
+            response.set_deadline(Some(first_audio_deadline.min(Instant::now() + client.timeout)));
+            let refused = refused_field(&mut response);
+            // A cancel while a refusal's body is read fails the read, and is the answer then.
+            token.check()?;
+            return Err(refused.unwrap_or_else(|| SpeechError::http_status(response.status)));
         }
         let content_type = response.header("Content-Type").unwrap_or("");
         if !content_type.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("audio/pcm") {
@@ -380,6 +386,30 @@ impl PcmStream {
             return Ok(Some(AudioFrame::mono(pcm, streaming.rate).expect("whole samples at a validated rate")));
         }
     }
+}
+
+/// The most bytes of a refusal's body read for the field it names. speech.cpp's are a few hundred.
+/// A body of this many bytes or more is not read further and keeps its status.
+const REFUSAL_LIMIT: usize = 8192;
+
+/// The field a 400 refusal of speech.cpp names (`{"error": {"param": ...}}`), as this crate's code:
+/// the voice caption, the instructions or the text, which the model takes only up to a number of
+/// tokens (#1998). `None` for any other answer, whose status stands. Only the field's name is read:
+/// the message can quote the text, and it is not kept.
+fn refused_field(response: &mut Response) -> Option<SpeechError> {
+    if response.status != 400 {
+        return None;
+    }
+    // `read_body` reads one byte past its limit to tell a longer body, so it stops at `REFUSAL_LIMIT`.
+    let body = response.read_body(REFUSAL_LIMIT - 1).ok()??;
+    let document: Value = serde_json::from_slice(&body).ok()?;
+    let code = match document.get("error")?.get("param")?.as_str()? {
+        "voice_caption" => Code::TtsVoiceCaptionRefused,
+        "instructions" => Code::TtsInstructionsRefused,
+        "input" => Code::TtsTextRefused,
+        _ => return None,
+    };
+    Some(SpeechError::new(code))
 }
 
 fn finish(streaming: Streaming) {

@@ -140,6 +140,7 @@ fn a_switch_needs_an_engine_and_a_device() {
     run.ui.stop();
 }
 
+// CT-30 (docs/spec/contracts.md): recognised text stays out of the diagnostic log.
 #[test]
 fn a_recognised_utterance_reaches_the_ui_the_chatbox_and_the_log_but_not_the_diagnostics() {
     let run = start(cloud_and(json!({ "LOGGER_FEATURE": true })));
@@ -670,6 +671,7 @@ fn keys_are_checked_with_their_service_and_a_refusal_keeps_the_saved_one() {
     run.ui.stop();
 }
 
+// CT-14 (docs/spec/contracts.md): a saved key alone contacts no service; a chosen engine is contacted.
 #[test]
 fn the_start_up_asks_only_the_selected_service_and_checks_another_when_it_is_selected() {
     // #457: a saved key alone sends nothing at start-up; a server at a loopback address is

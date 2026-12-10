@@ -122,10 +122,8 @@ test("#436: opening the RVC page with forwarding saved leaves the save bar empty
     const button = selectButton(forwarding.tree);
     assert.ok(button, "the page offers to switch to RVC");
     await button.props.onClick();
-    assert.equal(forwarding.writes.length, 1);
-    assert.equal(forwarding.writes[0].mode, "converted");
-    assert.equal(forwarding.writes[0].engine, "rvc");
-    assert.equal(forwarding.writes[0].rvc_model, "voice.pth");
+    // Converted RVC alone: the core keeps the other saved fields, the model too (AR-07).
+    assert.deepEqual(forwarding.writes, [{ mode: "converted", engine: "rvc" }]);
     forwarding.runtime.unmount();
     const converted = await open("rvc", rvcSettings);
     leave(converted);
@@ -142,9 +140,8 @@ test("#436: saving an RVC field with forwarding saved keeps forwarding", async (
     page.render();
     leave(page);
     await Promise.resolve();
-    assert.equal(page.writes.length, 1);
-    assert.equal(page.writes[0].rvc_pitch, 3);
-    assert.equal(page.writes[0].mode, "passthrough");
+    // Only the field changed: the core keeps forwarding as saved (AR-07).
+    assert.deepEqual(page.writes, [{ rvc_pitch: 3 }]);
     page.runtime.unmount();
 });
 
