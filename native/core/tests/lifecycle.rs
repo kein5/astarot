@@ -157,26 +157,64 @@ fn a_start_up_that_does_not_end_in_time_ends_the_run_and_never_opens() {
 fn a_start_up_past_its_deadline_starts_nothing_once_it_goes_on() {
     // #427: the stop ran first; the start-up then went on and started the servers, the overlay
     // and the usage events, which nothing stopped any more.
-    let slow = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    //
+    // The order is the test's, not the clock's (#1073): the deadline passes while the start-up is
+    // held in its first step, and the start-up goes on once the run has ended. With a real 200 ms
+    // deadline, a 1 s step and a 5 s wait for the start-up's end, a Windows runner whose test
+    // process stood still for about 6 s failed the wait.
+    let (services, start_up_entered, go_on) = held_start_up();
+    let ui = Ui::with(Setup { services, ..Setup::default() });
+    start_up_entered.recv_timeout(common::TIMEOUT).expect("the start-up reached its first step");
+    ui.backend.pass_startup_deadline();
+    assert_eq!(ui.wait_exit(common::TIMEOUT), Some(astarot_core::STARTUP_TIMEOUT_EXIT));
+    go_on.send(()).unwrap();
+    assert_started_nothing_after_the_stop(&ui);
+}
+
+#[test]
+fn a_start_up_the_ui_stopped_starts_nothing_once_it_goes_on() {
+    // The UI's input closed during the start-up. The stop runs on a thread of its own; a start-up
+    // that goes on at once sees it all the same (#1073).
+    let (services, start_up_entered, go_on) = held_start_up();
+    let ui = Ui::with(Setup { services, ..Setup::default() });
+    start_up_entered.recv_timeout(common::TIMEOUT).expect("the start-up reached its first step");
+    ui.backend.close_input();
+    go_on.send(()).unwrap();
+    assert_started_nothing_after_the_stop(&ui);
+    assert_eq!(ui.wait_exit(common::TIMEOUT), Some(0));
+}
+
+/// Services whose start-up is held in its first step (the local translation model's check) until
+/// the test lets it go on: the services, the sign that it reached the step, and the gate.
+fn held_start_up() -> (astarot_core::controller::Services, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    let (entered, start_up_entered) = std::sync::mpsc::channel();
+    let (go_on, gate) = std::sync::mpsc::channel::<()>();
+    let hold = Mutex::new(Some((entered, gate)));
     let services = Setup::default().services.with(|s| {
         s.translation.weight_available = Arc::new(move |_| {
-            if slow.swap(false, std::sync::atomic::Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(1000));
+            let first = hold.lock().unwrap().take();
+            if let Some((entered, gate)) = first {
+                let _ = entered.send(());
+                let _ = gate.recv();
             }
             false
         });
     });
-    let dir = tempfile::tempdir().unwrap();
-    let ui = Ui::with(Setup { services, startup_limit: Some(Duration::from_millis(200)), dir: Some(dir.path().to_path_buf()), ..Setup::default() });
-    assert_eq!(ui.wait_exit(Duration::from_secs(5)), Some(astarot_core::STARTUP_TIMEOUT_EXIT));
-    let log = || std::fs::read_to_string(dir.path().join("logs").join("process.log")).unwrap_or_default();
-    common::net::eventually("the start-up ended", || {
-        let log = log();
-        log.contains("The run was stopped during the start-up") || log.contains("End Initialization")
-    });
+    (services, start_up_entered, go_on)
+}
+
+/// Waits for a start-up the run was stopped during to reach its end, then checks that it stopped
+/// at its next check: nothing after the engines started, and the endpoints stayed closed.
+fn assert_started_nothing_after_the_stop(ui: &Ui) {
+    let log = || {
+        ui.flush_log();
+        std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default()
+    };
+    assert!(ui.backend.wait_startup_ended(common::TIMEOUT), "the start-up did not reach its end; process.log:\n{}", log());
     let log = log();
+    assert!(log.contains("The run was stopped during the start-up"), "{log}");
     for started in ["Init Logger", "Init WebSocket Server", "Init Device Manager", "Telemetry Init"] {
-        assert!(!log.contains(started), "{started} after the stop");
+        assert!(!log.contains(started), "{started} after the stop:\n{log}");
     }
     assert!(!ui.backend.dispatcher().is_open());
 }

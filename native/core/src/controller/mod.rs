@@ -359,6 +359,12 @@ impl Core {
         self.shutdown_requested.load(Ordering::SeqCst)
     }
 
+    /// Marks the run as stopping before [`Core::shutdown`] runs on another thread: what checks
+    /// [`Core::shutdown_requested`], the start-up between its steps among others, stops from now.
+    pub(crate) fn request_shutdown(&self) {
+        self.shutdown_requested.store(true, Ordering::SeqCst);
+    }
+
     /// Stops what runs and saves the settings (`Controller.shutdown`). Runs once; a second call
     /// returns once the first has finished.
     ///
@@ -366,7 +372,7 @@ impl Core {
     /// the speakers and the servers first, then the servers and the devices, then the outputs,
     /// then the settings are saved, and the usage events last. [`Core::subsystems`] lists them.
     pub fn shutdown(&self) {
-        self.shutdown_requested.store(true, Ordering::SeqCst);
+        self.request_shutdown();
         let mut done = self.shut_down.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if *done {
             return;
