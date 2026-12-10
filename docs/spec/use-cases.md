@@ -29,6 +29,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 | UC-21 | Send a saved phrase with one key | [Sending a chat message](sequences.md#sending-a-chat-message) |
 | UC-22 | Show the app's state on your avatar and work it from the avatar | — |
 | UC-23 | Talk with an AI by voice and screen (Talk AI) | — |
+| UC-24 | See how much of the PC the app uses | — |
 
 ## UC-01 Start the app and get it ready to use
 
@@ -264,6 +265,13 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - When it goes wrong: Muting ASTAROT's audio output silences answers played into the virtual microphone (and pauses proxy replies). Choosing the recording end of the virtual cable that receives the AI's answers as the Talk AI microphone is refused (`talk_microphone_feedback`, #1402). A connection or service error ends the session and shows its code inline on the Talk AI page; neither conversation audio nor screen captures are written to disk or logs.
 - Related: `/get/data/talk_ai_catalog`, `/get/data/talk_ai_status`, `/set/enable/talk_ai`, `/set/disable/talk_ai`, `/set/enable/talk_ai_audio`, `/set/enable/talk_ai_screen`, `/set/disable/talk_ai_screen`, `/set/data/talk_ai_interrupt`, `/set/data/talk_ai_end_turn`, `/run/check_talk_ai_local_server`, `/get/data/talk_ai_proxy_readiness`, `/set/enable/talk_ai_proxy`, `/set/disable/talk_ai_proxy`, `/set/data/talk_ai_proxy_stop_answer`, `/set/data/talk_ai_proxy_resume`, `/get/data/talk_ai_proxy_transcript`, `/set/data/talk_ai_proxy_clear_transcript`, `native/talk-ai/`, `native/core/src/controller/talk_ai/`, [IPC protocol](ipc-protocol.md#proxy-conversation), [ADR-018](../adr/adr-018-talk-ai-through-external-services.md).
 
+## UC-24 See how much of the PC the app uses
+
+- Trigger: While the engine runs, the figures are at the foot of the main window's rail, above the settings button; pressing them opens the breakdown beside the rail (#1924). In VR, the user presses "More windows" on the launcher, then "PC usage". With the hexagram on, its rings take the level's color, and resting on its middle shows the figure in the common settings.
+- Main flow: The readout shows the GPU memory (VRAM), the main memory (RAM) and the processor (CPU) that ASTAROT uses now, with a stripe in the level's color: lilac within the limits, amber once ASTAROT passes the limit that leaves room for VRChat ("Using VRChat's share"), red once a memory is nearly full, whoever fills it ("Memory nearly full"). The last two are said in words as well. The breakdown shows each memory as a bar as wide as its size, filled with ASTAROT's parts (speech recognition and text to speech, the voice changer, the app itself) and the other apps, with the mark of the limit; under it, each figure, the whole PC's use and the limit with what it leaves for VRChat. Then the CPU share by part. The limit is safe mode's (`RESOURCE_BUDGET_DEDUCTION_GIB`), shown whether safe mode is on or not. The readout only displays: it changes no setting and holds no switch (safe mode does that, #1971).
+- When it goes wrong: Before the first reading it says that it is measuring, and where the app's processes cannot be read it says so, without numbers. Without a separate GPU, only the main memory and the CPU are shown.
+- Related: `/get/data/resource_usage`, `/get/data/gpu_memory`, `RESOURCE_BUDGET_DEDUCTION_GIB`, [Initialization, offline use and missing capabilities](cross-cutting.md#initialization-offline-use-and-missing-capabilities), `native/core/src/process_usage/`, `src-ui/logics/resources/`, `src-ui/views/app/resource_usage/`.
+
 ---
 
 # ユースケース（日本語版）
@@ -295,6 +303,7 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 | UC-21 | 定型文をキー1つで送る | [チャットの送信](sequences.md#チャットの送信) |
 | UC-22 | アバターのパラメーターで状態を見せ、操作する | — |
 | UC-23 | AIと声と画面で話す（おしゃべりAI） | — |
+| UC-24 | アプリがPCをどれだけ使っているかを見る | — |
 
 ## UC-01 起動して使える状態にする
 
@@ -529,3 +538,10 @@ What the user does with ASTAROT. For each use case, this file gives the trigger,
 - 代理会話（`talk_ai_proxy`、#980、#1563）: 実験的機能「代理会話」がオンの間は、おしゃべりAIのページから初回の説明と開始ごとの同意を経て代理セッションも始められる（[CT-16](contracts.md#利用者の操作と同意)）。聞き取りの字幕で周囲の声を聞く（`native/talk-ai/src/proxy/machine.rs`）。発話は最後の認識から1秒（`PAUSE_MS`）待って判定する。応答の対象になるのは、利用者の呼び名を含む発話、開いている45秒（`WINDOW_MS`）の応答枠の中で呼び名なしに続いた発話（話者分離で話者を識別できるときは同じ話者・識別できないときは任意の話者）、または`quiet_greeting`が有効で45秒の応答枠が閉じている間の単独話者の発話（セッション開始後に初めて聞いた発話は10秒の無音を待たず対象・それ以降は直前の発話から10秒＝`QUIET_MS`以上の無音後）である。呼び名の判定は割り込み判定より優先するため、呼び名を含む発話は割り込み時間内でも応答の対象になる。話者分離で話者を識別できる場合、応答枠が開いている間に別の人が呼び名なしで話したあと元の話者が呼び名なしで話し、別の人の発話確定から1秒の待機を経た判定時点までが11秒未満（`CROSSTALK_MS`の10秒と`PAUSE_MS`の1秒の合計）のときは、代理は応答せずに応答枠を閉じる。枠が閉じたあとの発話には呼び名が要るが、`quiet_greeting`が有効で10秒以上の無音後に単独の話者が話した場合は挨拶の対象になる（判定時点が別の人の発話確定から11秒以上で45秒の枠がまだ開いていれば通常どおり応答対象になり、話者を識別できないときはこの割り込み例外はない）。応答するときは安全検査を通った短い返答を作り（[CT-34](contracts.md#秘密情報と安全)）、利用者のTTSの声で仮想マイクへ流す。利用者の発話、文字入力、「応答を止める」ですぐに譲り（[CT-25](contracts.md#停止と独立した制御)）、`talk_ai_resume`で控えているセッションや上限で休んでいるセッションを再開する。
 - うまくいかないとき: 「ASTAROTの音声出力をミュート」中は仮想マイクへ流す応答を無音にする（代理会話も応答を止める）。AIの応答を流す仮想ケーブルの録音側をおしゃべりAIのマイクに選ぶと拒否する（`talk_microphone_feedback`、#1402）。接続やサービスの失敗ではセッションを終えておしゃべりAIのページにコードを示し、会話音声や画面画像をディスクやログに残さない。
 - 関係: `/get/data/talk_ai_catalog`、`/get/data/talk_ai_status`、`/set/enable/talk_ai`、`/set/disable/talk_ai`、`/set/enable/talk_ai_audio`、`/set/enable/talk_ai_screen`、`/set/disable/talk_ai_screen`、`/set/data/talk_ai_interrupt`、`/set/data/talk_ai_end_turn`、`/run/check_talk_ai_local_server`、`/get/data/talk_ai_proxy_readiness`、`/set/enable/talk_ai_proxy`、`/set/disable/talk_ai_proxy`、`/set/data/talk_ai_proxy_stop_answer`、`/set/data/talk_ai_proxy_resume`、`/get/data/talk_ai_proxy_transcript`、`/set/data/talk_ai_proxy_clear_transcript`、`native/talk-ai/`、`native/core/src/controller/talk_ai/`、[IPCプロトコル](ipc-protocol.md#代理会話)、[ADR-018](../adr/adr-018-talk-ai-through-external-services.md)。
+
+## UC-24 アプリがPCをどれだけ使っているかを見る
+
+- きっかけ: 中核が動いている間、メイン画面の左の列の下、設定のボタンの上に数字が出る。押すと列の横に内訳が開く（#1924）。VRでは、ランチャーの「ほかのウィンドウ」から「PCの使用量」を押す。六芒星がオンのときは、外周の環が状態の色になり、真ん中に合わせると共通の設定に数字が出る。
+- 主な流れ: ASTAROTがいま使っているGPUのメモリ（VRAM）、メインメモリ（RAM）、CPUを、状態の色の帯とともに示す。上限の内側なら薄紫、VRChatの分を残す上限をASTAROTが超えたら琥珀色（「VRChatの分まで使用中」）、誰が使ったかにかかわらずメモリがほぼいっぱいなら赤（「メモリがほぼいっぱい」）。後の2つは言葉でも示す。内訳では、メモリごとに量の幅の棒に、ASTAROTの部分（音声認識と読み上げ、ボイスチェンジャー、本体）とほかのアプリの使用量を並べ、上限の印を付ける。その下に、それぞれの数字、PC全体の使用量、上限とVRChatに残す量を示す。続けて、部分ごとのCPUの割合を示す。上限は安全モードのもの（`RESOURCE_BUDGET_DEDUCTION_GIB`）で、安全モードのオンとオフにかかわらず示す。表示するだけで、設定は変えず、スイッチも止めない（止めるのは安全モード、#1971）。
+- うまくいかないとき: 最初の読み取りが終わるまでは測定中と示し、アプリのプロセスを読めない環境では、数字を出さずにその旨を示す。独立GPUがないときは、メインメモリとCPUだけを示す。
+- 関係: `/get/data/resource_usage`、`/get/data/gpu_memory`、`RESOURCE_BUDGET_DEDUCTION_GIB`、[初期化中、オフライン、能力の不足](cross-cutting.md#初期化中オフライン能力の不足)、`native/core/src/process_usage/`、`src-ui/logics/resources/`、`src-ui/views/app/resource_usage/`。
