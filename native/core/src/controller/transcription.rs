@@ -1054,13 +1054,17 @@ impl Core {
             return refused(self);
         }
         let Some((_, selected_key)) = model_keys(engine) else { return refused(self) };
-        let saved = self.config().read(selected_key);
-        let selected = saved.as_deref().filter(|s| models.iter().any(|m| m == s)).unwrap_or(&models[0]).to_string();
         {
             let _guard = self.credential_lock.lock().unwrap();
             if engine == "Custom_Whisper" && self.config().read(keys::TRANSCRIPTION_CUSTOM_URL) != base_url {
                 return refused(self);
             }
+            // The choice as it is now: the first check of an engine and the use of a catalog
+            // entry write it under this lock without the key's lock key, and one that ended while
+            // the service was asked is kept when the new list has it (`docs/spec/atomicity.md`,
+            // AR-01, RV-16).
+            let saved = self.config().read(selected_key);
+            let selected = saved.as_deref().filter(|s| models.iter().any(|m| m == s)).unwrap_or(&models[0]).to_string();
             self.commit_transcription_key(engine, &key, &models, &selected, languages);
         }
         ok(json!(key))
@@ -1838,5 +1842,41 @@ mod tests {
         let mark = told.0.lock().unwrap().len();
         core.after_mute_sync_lost();
         assert!(told.0.lock().unwrap()[mark..].is_empty(), "the stop found something to stop");
+    }
+
+    // RV-16 (`docs/spec/atomicity.md`): saving a key asks the service for its models outside the
+    // credential lock. A model chosen under that lock meanwhile, as an entry of the catalog
+    // chooses its model (RW-29), is in the choice the save keeps when the new list has it: the
+    // save reads the choice under the lock, not before it.
+    #[test]
+    fn a_key_s_save_keeps_a_model_chosen_while_it_waited_for_the_credential_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let listed = br#"{"data": [{"id": "whisper-large-v3"}, {"id": "distil-whisper"}]}"#;
+        let core = core_with(dir.path(), Arc::default(), |services| {
+            services.transcription.transport =
+                Arc::new(|_, _| Ok(astarot_translation::http::Response::new(200, listed.to_vec())));
+        });
+        let config = core.config();
+        let url = "http://127.0.0.1:9/v1";
+        config.write_json(keys::TRANSCRIPTION_CUSTOM_URL, json!(url)).unwrap();
+        config.store_json(keys::SELECTED_CUSTOM_WHISPER_MODEL, json!("whisper-large-v3"));
+
+        let guard = core.credential_lock.lock().unwrap();
+        let saver = {
+            let core = Arc::clone(&core);
+            std::thread::spawn(move || core.set_transcription_key("Custom_Whisper", Trimmed("new-key".into()), url.into()))
+        };
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core.credential_lock.waiting() == 0 {
+            assert!(!saver.is_finished(), "the save ended without asking for the credential lock");
+            assert!(Instant::now() < deadline, "the save did not ask for the credential lock within 10 s");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        config.store_json(keys::SELECTED_CUSTOM_WHISPER_MODEL, json!("distil-whisper"));
+        drop(guard);
+        let saved = saver.join().unwrap();
+        assert_eq!(saved.status, 200, "{:?}", saved.result);
+        assert_eq!(config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL), json!("distil-whisper"), "the save put back the choice it read before");
+        assert_eq!(config.read(keys::TRANSCRIPTION_AUTH_KEYS).get("Custom_Whisper"), Some("new-key"));
     }
 }
