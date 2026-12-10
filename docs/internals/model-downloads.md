@@ -35,6 +35,8 @@ Gemma's weights and the models made from them are under the Gemma Terms of Use. 
 
 ## Built-in CTranslate2 and tokenizer files
 
+> Most of this section is a record from before 0.5.0. The 0.5.0 core retired the download of built-in CTranslate2 weights and their tokenizer files. Only the first three paragraphs describe the current app. From the fourth paragraph on, including "Verification, storage and shutdown for built-in models", the section describes the Python download up to 0.4 and is not a contract of the current core. The current download contract is at the top of this document and in "Boundaries of cancellation, failure and shutdown" below.
+
 The 0.5.0 core retired this download. Local translation runs on ONNX Runtime (`native/translate-onnx`), and its models are downloaded from the target `translation` of the pinned catalog above, through the same confirmation and consent as other models. On 2026-11-19, the int8 builds of M2M100 418M (default, MIT, about 506 MB) and NLLB-200 distilled 600M (CC-BY-NC-4.0, about 643 MB) were published and added to the catalog (#687). On 2026-11-21, the int8 build of NLLB-200 distilled 1.3B (CC-BY-NC-4.0, about 1.4 GB) was added as well (#411). The NLLB confirmation shows dedicated text that states the non-commercial license, the free space the download needs and the memory used while translating (about 1.4 GiB for 600M, about 2.6 GiB for 1.3B). The download in the "Translation" settings opens the shared download dialog if there is an entry. If there is none, it says that the model has not been published and that a model you prepared yourself can be added with "Add a model of your own" in the translation catalog (up to #597, it pointed to the `translation-models` folder as the place to put one).
 
 The model list in the "Translation" settings (#565) shows only downloaded models, models you added yourself and built-in models that have an entry in the catalog. "Included with the app" in the translation catalog follows the same rule, and its rows and cards use the name of the download catalog entry ("NLLB-200 distilled 600M · int8") (2026-11-21). NLLB-200 3.3B, which is not published, was removed from the built-in list. A setting that had it selected is loaded with the default, and a notice is shown once. Whether a built-in model has an entry is decided by the model's catalog ID (`<モデル>-onnx-<形>`, that is, the model and its format). Only rows with an entry show the download button; pressing it shows that model's entry in the shared download dialog. The selected model stays in the list with "Not available yet" even when it cannot be downloaded. When no built-in model can be downloaded and the selected model cannot be used either, the screen suggests an external translation API or a local LLM. The steps for publishing a model and adding it to the catalog are in the section on publishing and adding to the catalog in `tools/translation_onnx/README.md`.
@@ -55,9 +57,11 @@ When translation starts and when the downloaded state is checked, only the pinne
 
 The dialog uses the same CSS and native dialog element as the catalog download. Initial focus goes to "Back", Escape closes the dialog, and focus returns to the element that opened it. The width and height fit within the screen, and long Japanese text and repository names wrap. A download does not select a model or turn on translation or the microphone.
 
-For the current core keeping the consent record (`LEGACY_MODEL_DOWNLOAD_CONSENTS`), see [Data formats and storage](../spec/data-and-persistence.md#other-data); for the errors, see [Cross-cutting behavior](../spec/cross-cutting.md#consent-and-sending-data-out). Integrity checks and the download process follow the contract below.
+For the current core keeping the consent record (`LEGACY_MODEL_DOWNLOAD_CONSENTS`), see [Data formats and storage](../spec/data-and-persistence.md#other-data); for the errors, see [Cross-cutting behavior](../spec/cross-cutting.md#consent-and-sending-data-out). The subsection below is the record of the integrity checks and the download process up to 0.4.
 
 ### Verification, storage and shutdown for built-in models
+
+> This subsection is a record from before 0.5.0 (see the note at the head of the section). For the current core, see "Boundaries of cancellation, failure and shutdown" below.
 
 - The first availability check compares every file in the pinned list, existing files included, by size and SHA-256. A successful load alone does not make a model count as downloaded. The same check also runs just before loading. To avoid reading large files every time, the manifest's identifying value and each file's size, mtime_ns, ctime_ns, device and inode are recorded. Records in the old .weight_verified.json format and records for another manifest are not used. The check runs in the startup process or the download worker, and normal loads use the record. In a read-only location the record cannot be written, so the hash is computed again the next time. On Windows, `ctime_ns` is the creation time, so if a file is rewritten with the same size and its modification time is set back, the change cannot be detected while the record remains.
 - If both the old and the new CTranslate2 names exist, both are kept, and the verified new name is chosen first, then the verified old name. If there is no new name, only a verified old name is moved. User files that do not match are not deleted. When a consented re-download succeeds for all files, the existing directory is kept as `.preserved-<weight>-<uuid>` in the same root before the new set is published.
@@ -384,7 +388,7 @@ The TTS recheck of the b8050d10… build, `native-rvc-fixed-tts-smoke`, gave 1 P
 
 ## Boundaries of cancellation, failure and shutdown
 
-Files are saved in `downloaded_models/<id>/<revision>/` in the same directory as config.json. Network access is allowed only from the pinned HF URLs, over HTTPS, with redirects only to allowed delivery hosts. `us.aws.cdn.hf.co`, which the lead's HEAD check found in use for 3 models, was added as an exact match, and a regression check confirmed that other subdomains, HTTP and URLs with credentials are refused. Credentials, arbitrary URLs and arbitrary extraction commands are not accepted. Reads are done in small chunks, and the size and SHA256 are checked. After all files succeed, the directory is renamed on the same file system. An existing corrupted cache is not overwritten; the download fails and reports it. Free space of the total file size plus 64 MiB is checked in advance, and ENOSPC during writing also counts as a failure.
+Files are saved in `downloaded_models/<id>/<revision>/` in the same directory as config.json. Network access is allowed only from the pinned HF URLs, or for a VOICEVOX voice model from its pinned GitHub release URL (see "Downloading in-app VOICEVOX" above), over HTTPS, with redirects only to allowed delivery hosts (`HOSTS` in `native/ops/src/downloads/transport.rs`, which includes `github.com` and `release-assets.githubusercontent.com`). `us.aws.cdn.hf.co`, which the lead's HEAD check found in use for 3 models, was added as an exact match, and a regression check confirmed that other subdomains, HTTP and URLs with credentials are refused. Credentials, arbitrary URLs and arbitrary extraction commands are not accepted. Reads are done in small chunks, and the size and SHA256 are checked. After all files succeed, the directory is renamed on the same file system. An existing corrupted cache is not overwritten; the download fails and reports it. Free space of the total file size plus 64 MiB is checked in advance, and ENOSPC during writing also counts as a failure.
 
 Cancellation holds an Event so that it excludes completion handling, then shuts down the socket that is waiting for the body to release read1. The same happens at exit. However, **it cannot stop at once before DNS, the connection or the headers return**. Network operations have a 15-second timeout, but this is not a guarantee that everything, DNS included, ends within 15 seconds. If something is left after the 2-second wait in close, the incomplete work is logged.
 
@@ -443,6 +447,8 @@ Gemmaの重みと、そこから作ったモデルはGemma Terms of Useに従う
 
 ## 内蔵CTranslate2と文章分割ファイル
 
+> この節の大半は、0.5.0より前の記録である。0.5.0の中核は、内蔵CTranslate2の重みと文章分割ファイルの取得を引退させた。いまのアプリを説明しているのは、最初の3つの段落だけである。4つ目の段落から先は、「内蔵モデルの検証・保存・終了」も含め、0.4までのPythonの取得の記述で、いまの中核の契約ではない。いまの取得の契約は、この文書の冒頭と、下の「取消・失敗・終了の境界」にある。
+
 0.5.0の中核では、この取得を引退させた。ローカル翻訳はONNX Runtime（`native/translate-onnx`）で動き、そのモデルは上の固定カタログの対象`translation`から、ほかのモデルと同じ確認と同意を経て取得する。2026-11-19に、M2M100 418Mのint8（既定、MIT、約506 MB）とNLLB-200 distilled 600Mのint8（CC-BY-NC-4.0、約643 MB）を公開し、カタログに載せた（#687）。2026-11-21にNLLB-200 distilled 1.3Bのint8（CC-BY-NC-4.0、約1.4 GB）も載せた（#411）。NLLBの確認には、非商用のライセンス、取得に要る空き容量、翻訳中のメモリー（600Mは約1.4 GiB、1.3Bは約2.6 GiB）を書いた専用の文面を出す。設定の「翻訳」のダウンロードは、項目があれば共通の取得の画面を出し、なければ未公開であることと、自分で用意したモデルは翻訳のカタログの「自分のモデルを追加」で足せることを示す（#597までは置き場所の`translation-models`フォルダーを示した）。
 
 設定の「翻訳」のモデルの一覧（#565）には、取得済みのモデル、自分で追加したモデル、カタログに項目がある組み込みのモデルだけを並べる。翻訳のカタログの「アプリに含まれる項目」も同じ規則で並べ、行とカードは取得のカタログの項目の名前（「NLLB-200 distilled 600M · int8」）で示す（2026-11-21）。公開しないNLLB-200 3.3Bは組み込みの一覧から外した。それを選んでいた設定は既定で読み込まれ、一度だけ知らせる。組み込みのモデルに項目があるかは、そのモデルのカタログのID（`<モデル>-onnx-<形>`）で決める。ダウンロードのボタンが出るのは項目がある行だけで、押すとそのモデルの項目を共通の取得の画面で示す。選んでいるモデルは、取得できなくても「まだ取得できません」を付けて残す。組み込みのモデルを1つも取得できず、選んでいるモデルも使えないときは、外部翻訳APIかローカルLLMを使うよう案内する。モデルを公開してカタログに載せる手順は`tools/translation_onnx/README.md`の「公開してカタログに載せる」にある。
@@ -463,9 +469,11 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 
 画面はカタログ取得と同じCSSとネイティブのdialogを使う。戻るに最初のフォーカスを置き、Escapeで閉じ、呼び出し元へフォーカスを戻す。幅・高さを画面内に収め、長い日本語やリポジトリ名を折り返す。取得でモデルの選択や翻訳・マイクを有効にしない。
 
-同意の記録（`LEGACY_MODEL_DOWNLOAD_CONSENTS`）をいまの中核が残すことは[データ形式と保存](../spec/data-and-persistence.md#その他)、エラーは[横断的な振る舞い](../spec/cross-cutting.md#同意と外部への送信)を参照する。完全性確認と取得処理は次の契約に従う。
+同意の記録（`LEGACY_MODEL_DOWNLOAD_CONSENTS`）をいまの中核が残すことは[データ形式と保存](../spec/data-and-persistence.md#その他)、エラーは[横断的な振る舞い](../spec/cross-cutting.md#同意と外部への送信)を参照する。次の小節は、0.4までの完全性確認と取得処理の記録である。
 
 ### 内蔵モデルの検証・保存・終了
+
+> この小節は、0.5.0より前の記録である（節の頭の注記を参照）。いまの中核については、下の「取消・失敗・終了の境界」を参照する。
 
 - 初回の利用判定では、既存ファイルも含め、固定一覧の全ファイルを容量とSHA-256で照合する。ロードの成功だけでは取得済みにしない。ロード直前にも同じ判定を通す。大きなファイルを毎回読まないよう、manifestの識別値とファイルのsize・mtime_ns・ctime_ns・device・inodeを記録する。旧形式の.weight_verified.jsonや別manifestの記録は使わない。照合は起動処理や取得workerで行い、通常のロードはこの記録を利用する。読み取り専用の場所では記録を書けないため、次回もハッシュを計算する。Windowsの`ctime_ns`は作成時刻のため、同じ容量のまま書き換えて更新時刻を戻した場合は、記録が残っている間は検出できない。
 - CTranslate2の旧名と新名が両方あれば両方を残し、検証済みの新名、検証済みの旧名の順に選ぶ。新名がなければ検証済みの旧名だけを移動する。不一致のユーザーファイルは削除しない。同意済みの再取得が全て成功したときは、既存ディレクトリを同じrootの `.preserved-<weight>-<uuid>` へ残してから、新しい一式を公開する。
@@ -790,7 +798,7 @@ b8050d10…版のTTS再確認 `native-rvc-fixed-tts-smoke` は1 PASS（72.01秒�
 
 ## 取消・失敗・終了の境界
 
-保存先はconfig.jsonと同じディレクトリの `downloaded_models/<id>/<revision>/`。ネットワークは固定HF URLから、HTTPSと許可された配信先へのリダイレクトだけを許可する。親担当のHEAD確認で3モデルに使われていた `us.aws.cdn.hf.co` を完全一致で追加し、他のサブドメイン/HTTP/認証付きURL拒否を回帰確認した。認証情報・任意URL・任意の展開コマンドは受け取らない。読取りを小分けにし、容量とSHA256を照合。全ファイル成功後に同じファイルシステム上でディレクトリをrenameする。既存の破損cacheを上書きせず、失敗して報告する。空き容量は総ファイル容量+64 MiBを事前確認し、書込み中のENOSPCも失敗扱い。
+保存先はconfig.jsonと同じディレクトリの `downloaded_models/<id>/<revision>/`。ネットワークは固定HF URL（VOICEVOXの声のモデルは、固定したGitHubのリリースのURL。上の「アプリ内のVOICEVOXの取得」を参照）から、HTTPSと許可された配信先へのリダイレクトだけを許可する。許可する配信先は`native/ops/src/downloads/transport.rs`の`HOSTS`で、`github.com`と`release-assets.githubusercontent.com`も含む。親担当のHEAD確認で3モデルに使われていた `us.aws.cdn.hf.co` を完全一致で追加し、他のサブドメイン/HTTP/認証付きURL拒否を回帰確認した。認証情報・任意URL・任意の展開コマンドは受け取らない。読取りを小分けにし、容量とSHA256を照合。全ファイル成功後に同じファイルシステム上でディレクトリをrenameする。既存の破損cacheを上書きせず、失敗して報告する。空き容量は総ファイル容量+64 MiBを事前確認し、書込み中のENOSPCも失敗扱い。
 
 取消はEventを保持して完了処理と排他し、本文待機中のsocketをshutdownしてread1を解除する。終了時も同じ処理を行う。ただし**DNS・接続・headersが戻る前は即時停止できない**。ネットワーク操作は15秒timeoutだがDNSなども含めた一律15秒の終了保証ではない。closeの2秒待ちで残った場合は未完了をログに出す。
 

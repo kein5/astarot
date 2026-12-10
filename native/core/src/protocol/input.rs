@@ -39,7 +39,7 @@
 use super::coerce::{python_float, python_int, python_str, truthy};
 use crate::config::{LanguageChoice, Own, SlotsOfTab, TABS, Targets};
 use crate::languages::known_language;
-use crate::voice_settings::{DirectMode, RETIRED_ENGINE, normalize_direct, normalize_realtime};
+use crate::voice_settings::{DirectMode, RETIRED_ENGINE, follows_devices, normalize_direct, normalize_realtime};
 use astarot_audio_routing::graph::{Endpoint, parse_source};
 use astarot_audio_routing::selection::Source;
 use astarot_speech_server::Profile;
@@ -65,6 +65,26 @@ pub trait ObjectSetting {
 impl FromRequest for Value {
     fn from_request(data: &Value) -> Self {
         data.clone()
+    }
+}
+
+/// A write of a setting whose value is never such an object, made against the value it read
+/// (`/set/data/usage_presets`, AR-07 in `docs/spec/atomicity.md`): `{"value": …, "expected": …}`
+/// stores `value` only while the saved value is still `expected`. A request of any other shape is
+/// the value itself ([`ExpectedWrite::Any`]), stored whatever is saved, as before; the key's check
+/// decides what it keeps of either.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExpectedWrite {
+    Any(Value),
+    Expecting { value: Value, expected: Value },
+}
+
+impl FromRequest for ExpectedWrite {
+    fn from_request(data: &Value) -> Self {
+        match exactly(data, &["value", "expected"]) {
+            Some(object) => ExpectedWrite::Expecting { value: object["value"].clone(), expected: object["expected"].clone() },
+            None => ExpectedWrite::Any(data.clone()),
+        }
     }
 }
 
@@ -175,6 +195,14 @@ impl FromRequest for WeightChoice {
 fn exactly<'a>(data: &'a Value, names: &[&str]) -> Option<&'a Map<String, Value>> {
     let object = data.as_object()?;
     (object.len() == names.len() && names.iter().all(|name| object.contains_key(*name))).then_some(object)
+}
+
+/// The fields of an object that has some of `names`, at least one, or `None`: an unknown field,
+/// or none, refuses the object. A change of a setting names what it changes (AR-07 in
+/// `docs/spec/atomicity.md`), and the saved value keeps the rest.
+fn some_of<'a>(data: &'a Value, names: &[&str]) -> Option<&'a Map<String, Value>> {
+    let object = data.as_object()?;
+    (!object.is_empty() && object.keys().all(|key| names.contains(&key.as_str()))).then_some(object)
 }
 
 /// A whole number as the JSON carries it, of either sign and up to `u64::MAX`.
@@ -586,18 +614,62 @@ impl DirectVoiceChange {
     }
 }
 
-/// Realtime recognition's settings as the Settings page sends them
-/// (`/set/data/realtime_asr_settings`): what [`normalize_realtime`] makes of them, which
-/// `config.json` is read with too. A missing field takes its default, not the saved value, and
-/// `start_server`, which the versions before #1396 saved, is read for its shape and left out. An
-/// unknown or misplaced field, or one of the wrong type or out of its range, refuses the object
-/// (`None`).
+/// A change of realtime recognition's settings as the Settings page sends it
+/// (`/set/data/realtime_asr_settings`): some of their fields, and of an object field (a source's
+/// row, the vocabulary) some of its fields. A field the change leaves out keeps the saved value,
+/// so a language or a model chosen meanwhile elsewhere stays (AR-07 in `docs/spec/atomicity.md`);
+/// a field it sets to null takes its default, as the settings read null. The change is checked at
+/// the boundary as [`normalize_realtime`] reads the settings, which `config.json` is read with
+/// too: each of its rules reads one field, so a field it refuses over the defaults is refused over
+/// any saved settings. An unknown or misplaced field, or one of the wrong type or out of its range,
+/// refuses the object (`None`). `start_server`, which the versions before #1396 saved, is read for
+/// its shape and left out.
 #[derive(Clone, Debug, PartialEq)]
-pub struct RealtimeSettings(pub Value);
+pub struct RealtimeSettingsChange(Map<String, Value>);
 
-impl FromRequest for Option<RealtimeSettings> {
+impl FromRequest for Option<RealtimeSettingsChange> {
     fn from_request(data: &Value) -> Self {
-        normalize_realtime(data).ok().map(RealtimeSettings)
+        normalize_realtime(data).ok()?;
+        Some(RealtimeSettingsChange(data.as_object()?.clone()))
+    }
+}
+
+impl ObjectSetting for RealtimeSettingsChange {
+    /// The saved settings with the change's fields: an object field the saved settings have too
+    /// takes the change's fields over its own, and any other field takes the change's value whole.
+    /// A source's row keeps whether it follows the Device page: the saved settings write
+    /// `follow_devices` only where it differs from what the device implies, so it is made explicit
+    /// before the change's fields go over the row, and a change of the device alone keeps it.
+    fn setting(&self, saved: &Value) -> Value {
+        let mut value = saved.clone();
+        if let Some(fields) = value.as_object_mut() {
+            for (key, field) in &self.0 {
+                match (fields.get_mut(key), field) {
+                    (Some(Value::Object(row)), Value::Object(change)) => {
+                        if matches!(key.as_str(), "mic" | "speaker") && !row.contains_key("follow_devices") {
+                            let follows = follows_devices(&Value::Object(row.clone()));
+                            row.insert("follow_devices".into(), follows.into());
+                        }
+                        for (name, part) in change {
+                            row.insert(name.clone(), part.clone());
+                        }
+                    }
+                    _ => {
+                        fields.insert(key.clone(), field.clone());
+                    }
+                }
+            }
+        }
+        value
+    }
+}
+
+impl RealtimeSettingsChange {
+    /// The settings the change makes of the saved ones, as [`normalize_realtime`] keeps them:
+    /// `None` when they are refused, which the boundary's check leaves only to a saved value of
+    /// another shape.
+    pub fn settings(&self, saved: &Value) -> Option<Value> {
+        normalize_realtime(&self.setting(saved)).ok()
     }
 }
 
@@ -998,47 +1070,60 @@ impl FromRequest for Option<VcRuntimeCancel> {
     }
 }
 
-/// The engine each tab asks for (`/set/data/selected_translation_engines`): an object with exactly
-/// the tabs of [`TABS`], each a string. Anything else is `None`, which the endpoint refuses. Which
-/// engines a tab can select depends on the keys and the engines' checks at the time, so the
-/// setting's check keeps the saved engine of a tab whose engine it cannot select.
+/// The engine some tabs ask for (`/set/data/selected_translation_engines`): an object with some of
+/// the tabs of [`TABS`], at least one, each a string. Anything else is `None`, which the endpoint
+/// refuses. A tab the request leaves out keeps its saved engine, so an engine the core chose for
+/// another tab meanwhile stays (AR-07 in `docs/spec/atomicity.md`). Which engines a tab can select
+/// depends on the keys and the engines' checks at the time, so the setting's check keeps the saved
+/// engine of a tab whose engine it cannot select.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnginesChoice {
-    /// In the order of [`TABS`].
-    engines: [String; TABS.len()],
+    /// In the order of [`TABS`]; `None` for a tab the request leaves out.
+    engines: [Option<String>; TABS.len()],
 }
 
 impl FromRequest for Option<EnginesChoice> {
     fn from_request(data: &Value) -> Self {
-        let object = exactly(data, &TABS)?;
+        let object = some_of(data, &TABS)?;
         // Every tab's engine is read before any is copied.
-        let names: [&str; TABS.len()] = TABS.iter().map(|tab| object[*tab].as_str()).collect::<Option<Vec<_>>>()?.try_into().ok()?;
-        Some(EnginesChoice { engines: names.map(str::to_owned) })
+        let names: Vec<Option<&str>> =
+            TABS.iter().map(|tab| object.get(*tab).map_or(Some(None), |engine| engine.as_str().map(Some))).collect::<Option<_>>()?;
+        Some(EnginesChoice { engines: names.into_iter().map(|name| name.map(str::to_owned)).collect::<Vec<_>>().try_into().ok()? })
     }
 }
 
-impl EnginesChoice {
-    /// The engines in the tabs' order, moved into the value, not copied. The saved engines are the
-    /// setting's check's to keep.
-    pub fn into_value(self) -> Value {
-        Value::Object(TABS.iter().zip(self.engines).map(|(tab, engine)| ((*tab).to_owned(), Value::String(engine))).collect())
+impl ObjectSetting for EnginesChoice {
+    /// The saved engines with the request's in their tabs; the order of the tabs stays.
+    fn setting(&self, saved: &Value) -> Value {
+        let mut value = saved.clone();
+        if let Some(tabs) = value.as_object_mut() {
+            for (tab, engine) in TABS.iter().zip(&self.engines) {
+                if let Some(engine) = engine {
+                    tabs.insert((*tab).to_owned(), Value::String(engine.clone()));
+                }
+            }
+        }
+        value
     }
 }
 
 /// The fields of a language slot, in the order of a new slot.
 const LANGUAGE_SLOT_FIELDS: [&str; 3] = ["language", "country", "enable"];
 
-/// A tab's languages as the UI sends them: each tab's own language
+/// Some tabs' languages as the UI sends them: each tab's own language
 /// (`/set/data/selected_your_languages`, [`Own`]) or its targets
 /// (`/set/data/selected_target_languages`, [`Targets`]). The value is refused (`None`) unless it is
-/// an object with exactly the tabs of [`TABS`], each an object with exactly the slots of `S`, each
-/// an object with exactly `language`, `country` and `enable`. A slot whose language and country are
-/// not a pair of the recognition table ([`known_language`]), or whose `enable` is not a boolean, is
-/// `None` here and keeps the saved slot. A slot keeps the order its fields came in, as the
-/// setting's check does.
+/// an object with some of the tabs of [`TABS`], at least one, each an object with some of the slots
+/// of `S`, at least one, each an object with exactly `language`, `country` and `enable`. A tab or a
+/// slot the request leaves out keeps the saved one, so a language the core or another window chose
+/// meanwhile stays (AR-07 in `docs/spec/atomicity.md`). A slot whose language and country are not a
+/// pair of the recognition table ([`known_language`]), or whose `enable` is not a boolean, is `None`
+/// here and keeps the saved slot too. A slot keeps the order its fields came in, as the setting's
+/// check does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LanguagesChoice<S> {
-    /// In the order of [`TABS`], each with the slots of `S` in their order.
+    /// In the order of [`TABS`], each with the slots of `S` in their order; `None` for a slot that
+    /// keeps the saved one.
     tabs: [Vec<Option<LanguageChoice>>; TABS.len()],
     side: PhantomData<fn() -> S>,
 }
@@ -1063,11 +1148,15 @@ fn language_slot(value: &Value) -> Option<Option<LanguageChoice>> {
 
 impl<S: SlotsOfTab> FromRequest for Option<LanguagesChoice<S>> {
     fn from_request(data: &Value) -> Self {
-        let object = exactly(data, &TABS)?;
+        let object = some_of(data, &TABS)?;
         let mut tabs = Vec::with_capacity(TABS.len());
         for tab in TABS {
-            let slots = exactly(&object[tab], S::SLOTS)?;
-            tabs.push(S::SLOTS.iter().map(|slot| language_slot(&slots[*slot])).collect::<Option<Vec<_>>>()?);
+            let Some(slots) = object.get(tab) else {
+                tabs.push(S::SLOTS.iter().map(|_| None).collect());
+                continue;
+            };
+            let slots = some_of(slots, S::SLOTS)?;
+            tabs.push(S::SLOTS.iter().map(|slot| slots.get(*slot).map_or(Some(None), language_slot)).collect::<Option<Vec<_>>>()?);
         }
         Some(LanguagesChoice { tabs: tabs.try_into().ok()?, side: PhantomData })
     }
@@ -1431,17 +1520,44 @@ mod tests {
     }
 
     #[test]
-    fn the_realtime_settings_are_over_the_defaults_and_leave_out_start_server() {
-        let decode = |data: Value| Option::<RealtimeSettings>::from_request(&data).map(|RealtimeSettings(settings)| settings.to_string());
-        let defaults = normalize_realtime(&json!({})).unwrap().to_string();
+    fn a_realtime_settings_change_keeps_what_it_leaves_out_and_leaves_out_start_server() {
+        let change = |data: Value| Option::<RealtimeSettingsChange>::from_request(&data);
+        let decode = |data: Value, saved: &Value| change(data).and_then(|change| change.settings(saved)).map(|settings| settings.to_string());
+        let defaults = normalize_realtime(&json!({})).unwrap();
         for empty in [json!({}), json!({ "version": 1 }), json!({ "start_server": true }), json!({ "vad_threshold": null, "vocabulary": null })] {
-            assert_eq!(decode(empty.clone()).as_ref(), Some(&defaults), "{empty}");
+            assert_eq!(decode(empty.clone(), &defaults), Some(defaults.to_string()), "{empty}");
         }
-        // A missing field takes its default, whatever was saved; the order is the settings'.
+        let saved = normalize_realtime(&json!({
+            "server": "bundled", "model": "haas-ja", "silence_duration_ms": 600, "vad_threshold": 0.4,
+            "vocabulary": { "builtin": false, "terms": ["猫=ねこ"] }, "speaker": { "language": "en" },
+        }))
+        .unwrap();
+        // A field the change leaves out keeps the saved value, a row's and the vocabulary's too;
+        // the order is the settings'.
         assert_eq!(
-            decode(json!({ "speaker": { "language": "en" }, "silence_duration_ms": 600, "model": "haas-ja", "server": "bundled" })).unwrap(),
-            r#"{"version":1,"server":"bundled","base_url":"http://127.0.0.1:8080","model":"haas-ja","vocabulary":{"builtin":true,"terms":[]},"silence_duration_ms":600,"mic":{"language":"ja","endpoint":null,"follow_default":true},"speaker":{"language":"en","endpoint":null,"follow_default":true}}"#
+            decode(json!({ "mic": { "language": "en" }, "vocabulary": { "terms": [] } }), &saved).unwrap(),
+            r#"{"version":1,"server":"bundled","base_url":"http://127.0.0.1:8080","model":"haas-ja","vocabulary":{"builtin":false,"terms":[]},"silence_duration_ms":600,"vad_threshold":0.4,"mic":{"language":"en","endpoint":null,"follow_default":true},"speaker":{"language":"en","endpoint":null,"follow_default":true}}"#
         );
+        // Null takes the default: the silence and the threshold are left out, as saved by default.
+        assert_eq!(
+            decode(json!({ "silence_duration_ms": null, "vad_threshold": null, "speaker": { "language": "auto" } }), &saved).unwrap(),
+            r#"{"version":1,"server":"bundled","base_url":"http://127.0.0.1:8080","model":"haas-ja","vocabulary":{"builtin":false,"terms":["猫=ねこ"]},"mic":{"language":"ja","endpoint":null,"follow_default":true},"speaker":{"language":"auto","endpoint":null,"follow_default":true}}"#
+        );
+        // A pinned device goes whole, and the row's own fields stay.
+        let endpoint = json!({ "cookie": "42", "serial": "7", "name": "alsa_input.usb", "media_class": "Audio/Source" });
+        let pinned = change(json!({ "mic": { "endpoint": endpoint, "follow_default": false, "follow_devices": false } })).unwrap().settings(&saved).unwrap();
+        assert_eq!(pinned["mic"], json!({ "language": "ja", "endpoint": endpoint, "follow_default": false }));
+        // Whether the row follows the Device page stays as saved when the change leaves it out,
+        // though the saved settings write it only where the device does not imply it.
+        let device_only = change(json!({ "mic": { "endpoint": endpoint } })).unwrap().settings(&saved).unwrap();
+        assert_eq!(device_only["mic"], json!({ "language": "ja", "endpoint": endpoint, "follow_default": true, "follow_devices": true }));
+        let kept = change(json!({ "mic": { "language": "en" } })).unwrap().settings(&pinned).unwrap();
+        assert_eq!(kept["mic"], json!({ "language": "en", "endpoint": endpoint, "follow_default": false }), "a pinned device stays the override");
+        // Null resets it: the device decides.
+        let reset = change(json!({ "mic": { "endpoint": endpoint, "follow_devices": null } })).unwrap().settings(&device_only).unwrap();
+        assert_eq!(reset["mic"], json!({ "language": "ja", "endpoint": endpoint, "follow_default": true }));
+        // A saved value that is not of the settings' shape is left for the check to refuse.
+        assert_eq!(change(json!({ "model": "x" })).unwrap().setting(&json!(null)), json!(null));
         let source = |name: &str, row: Value| json!({ name: row });
         for refused in [
             json!(null),
@@ -1463,7 +1579,7 @@ mod tests {
             source("speaker", json!({ "follow_default": 1 })),
             source("speaker", json!({ "language": "EN" })),
         ] {
-            assert_eq!(decode(refused.clone()), None, "{refused}");
+            assert_eq!(change(refused.clone()), None, "{refused}");
         }
     }
 
@@ -1683,18 +1799,24 @@ mod tests {
     }
 
     #[test]
-    fn the_tabs_engines_are_a_string_for_each_tab_in_the_tabs_order() {
+    fn some_tabs_engines_are_a_string_each_and_the_other_tabs_keep_theirs() {
         let engines = |data: Value| Option::<EnginesChoice>::from_request(&data);
+        let saved = json!({ "1": "CTranslate2", "2": "CTranslate2", "3": "CTranslate2" });
         let chosen = engines(json!({ "3": "Nope", "1": "DeepL_API", "2": "" })).expect("each tab names a string");
         // Whether an engine can be selected is the setting's check's, which keeps the saved one.
-        assert_eq!(chosen.into_value().to_string(), r#"{"1":"DeepL_API","2":"","3":"Nope"}"#);
+        assert_eq!(chosen.setting(&saved).to_string(), r#"{"1":"DeepL_API","2":"","3":"Nope"}"#);
+        // A tab the request leaves out keeps its saved engine; the tabs keep their order.
+        let one = engines(json!({ "2": "DeepL_API" })).expect("one tab");
+        assert_eq!(one.setting(&saved).to_string(), r#"{"1":"CTranslate2","2":"DeepL_API","3":"CTranslate2"}"#);
+        // A saved value that is not of the setting's shape is left for the key's check to refuse.
+        assert_eq!(one.setting(&json!(null)), json!(null));
         for bad in [
             json!(null),
             json!("DeepL_API"),
             json!(["DeepL_API", "DeepL_API", "DeepL_API"]),
             json!({}),
-            json!({ "1": "DeepL_API", "2": "DeepL_API" }),
             json!({ "1": "DeepL_API", "2": "DeepL_API", "3": "DeepL_API", "4": "DeepL_API" }),
+            json!({ "4": "DeepL_API" }),
             json!({ "0": "DeepL_API", "1": "DeepL_API", "2": "DeepL_API" }),
             json!({ "1": "DeepL_API", "2": "DeepL_API", "3": 1 }),
             json!({ "1": null, "2": "DeepL_API", "3": "DeepL_API" }),
@@ -1705,7 +1827,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tabs_languages_need_every_tab_slot_and_field_and_keep_the_saved_slot_of_a_wrong_one() {
+    fn some_tabs_languages_keep_the_saved_tabs_and_slots_they_leave_and_the_saved_slot_of_a_wrong_one() {
         let own = |data: &Value| Option::<YourLanguagesChoice>::from_request(data);
         let targets = |data: &Value| Option::<TargetLanguagesChoice>::from_request(data);
         let slot = |language: &str, country: &str, enable: bool| json!({ "language": language, "country": country, "enable": enable });
@@ -1718,6 +1840,9 @@ mod tests {
         let korean = json!({ "enable": false, "language": "Korean", "country": "South Korea" });
         let chosen = own(&json!({ "3": { "1": korean }, "1": { "1": en }, "2": { "1": ja } })).expect("every tab, slot and field");
         assert_eq!(chosen.setting(&saved).to_string(), each(&en, &ja, &korean).to_string());
+        // A tab the request leaves out keeps the saved one.
+        let one = own(&json!({ "2": { "1": en } })).expect("one tab");
+        assert_eq!(one.setting(&saved).to_string(), each(&ja, &en, &ja).to_string());
         // A language and a country that are not a pair of the table, or a field of another type,
         // keep the saved slot.
         for kept in [
@@ -1728,7 +1853,7 @@ mod tests {
             json!({ "language": "Korean", "country": "South Korea", "enable": "yes" }),
             json!({ "language": "Korean", "country": "South Korea", "enable": 1 }),
         ] {
-            let chosen = own(&each(&en, &kept, &en)).expect("every tab, slot and field");
+            let chosen = own(&each(&en, &kept, &en)).expect("the slot's three fields");
             assert_eq!(chosen.setting(&saved), each(&en, &ja, &en), "{kept}");
         }
 
@@ -1737,6 +1862,9 @@ mod tests {
         let german = json!({ "country": "Germany", "language": "German", "enable": true });
         let chosen = targets(&json!({ "1": tab, "2": { "3": german, "1": en, "2": slot("Klingon", "Japan", true) }, "3": tab })).expect("three slots in each tab");
         assert_eq!(chosen.setting(&three).to_string(), json!({ "1": tab, "2": { "1": en, "2": off, "3": german }, "3": tab }).to_string());
+        // A slot the request leaves out keeps the saved one.
+        let one = targets(&json!({ "3": { "2": german } })).expect("one slot of one tab");
+        assert_eq!(one.setting(&three).to_string(), json!({ "1": tab, "2": tab, "3": { "1": en, "2": german, "3": off } }).to_string());
         // A saved value that is not of the setting's shape is left for the key's check to refuse.
         assert_eq!(chosen.setting(&json!(null)), json!(null));
 
@@ -1746,8 +1874,8 @@ mod tests {
             json!("Japanese"),
             json!([]),
             json!({}),
-            json!({ "1": { "1": ja }, "2": { "1": ja } }),
             json!({ "1": { "1": ja }, "2": { "1": ja }, "3": { "1": ja }, "4": { "1": ja } }),
+            json!({ "4": { "1": ja } }),
             with_tab(json!("Japanese")),
             with_tab(json!([ja])),
             with_tab(json!({})),
@@ -1761,8 +1889,8 @@ mod tests {
         ] {
             assert_eq!(own(&bad), None, "{bad}");
         }
-        // Each side has its own slots.
-        assert_eq!(targets(&saved), None);
+        // Each side has its own slots: one's own language is slot 1 alone.
+        assert!(targets(&saved).is_some(), "slot 1 is a target slot too");
         assert_eq!(own(&three), None);
     }
 

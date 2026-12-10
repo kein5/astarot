@@ -658,10 +658,11 @@ fn the_realtime_requests_are_answered_and_saved_field_by_field() {
     let taken = |result: &str| (200, result.to_string());
     let base = run.asr.base();
 
-    // The settings: a missing field takes its default, not the saved value, and the fields take
-    // the settings' order. `start_server`, which the versions before #1396 saved, is read for its
-    // shape and left out; a null silence, threshold or vocabulary is none. An unknown or misplaced
-    // field, or one of the wrong type or out of its range, refuses the object.
+    // The settings take a change (AR-07): a field it leaves out keeps the saved value, a row's
+    // field too, and the fields take the settings' order. `start_server`, which the versions
+    // before #1396 saved, is read for its shape and left out; a null silence, threshold or
+    // vocabulary takes its default. An unknown or misplaced field, or one of the wrong type or out
+    // of its range, refuses the object.
     let settings_endpoint = "/set/data/realtime_asr_settings";
     let every = json!({
         "speaker": {
@@ -677,11 +678,11 @@ fn the_realtime_requests_are_answered_and_saved_field_by_field() {
         r#"{{"version":1,"server":"external","base_url":"{base}","model":"haas-ja","vocabulary":{{"builtin":false,"terms":["猫=ねこ"]}},"silence_duration_ms":600,"vad_threshold":0.3,"mic":{{"language":"ja-JP","endpoint":null,"follow_default":true}},"speaker":{{"language":"en","endpoint":{{"cookie":"7","serial":"101","name":"alsa.out","media_class":"Audio/Sink"}},"follow_default":false,"follow_devices":true}}}}"#
     );
     assert_eq!(send(settings_endpoint, Some(every)), taken(&changed));
-    let defaults = format!(
-        r#"{{"version":1,"server":"external","base_url":"{base}","model":"","vocabulary":{{"builtin":true,"terms":[]}},"mic":{{"language":"ja","endpoint":null,"follow_default":true}},"speaker":{{"language":"auto","endpoint":null,"follow_default":true}}}}"#
+    let cleared = format!(
+        r#"{{"version":1,"server":"external","base_url":"{base}","model":"haas-ja","vocabulary":{{"builtin":true,"terms":[]}},"mic":{{"language":"ja-JP","endpoint":null,"follow_default":true}},"speaker":{{"language":"en","endpoint":{{"cookie":"7","serial":"101","name":"alsa.out","media_class":"Audio/Sink"}},"follow_default":false,"follow_devices":true}}}}"#
     );
     let nulls = json!({ "base_url": base, "silence_duration_ms": null, "vad_threshold": null, "vocabulary": null });
-    assert_eq!(send(settings_endpoint, Some(nulls)), taken(&defaults));
+    assert_eq!(send(settings_endpoint, Some(nulls)), taken(&cleared));
     let settings_refused = (400, r#"{"error_code":"realtime_settings_invalid"}"#.to_string());
     let with = |name: &str, value: Value| json!({ "base_url": base, name: value });
     for bad in [
@@ -716,7 +717,7 @@ fn the_realtime_requests_are_answered_and_saved_field_by_field() {
     ] {
         assert_eq!(send(settings_endpoint, bad.clone()), settings_refused, "{bad:?}");
     }
-    assert_eq!(send("/get/data/realtime_asr_settings", None), taken(&defaults), "a refused object changes nothing");
+    assert_eq!(send("/get/data/realtime_asr_settings", None), taken(&cleared), "a refused object changes nothing");
     let saved = format!(
         r#"{{"version":1,"server":"external","base_url":"{base}","model":"haas-ja","vocabulary":{{"builtin":true,"terms":["猫=ねこ"]}},"mic":{{"language":"ja","endpoint":null,"follow_default":true}},"speaker":{{"language":"ja","endpoint":null,"follow_default":true}}}}"#
     );

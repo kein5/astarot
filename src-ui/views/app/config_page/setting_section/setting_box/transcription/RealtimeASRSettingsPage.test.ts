@@ -354,6 +354,20 @@ test("each source follows the Device page, or overrides it with the system's dev
         [[null, true, true]]);
 });
 
+// A source's input is one choice of three fields, sent together: the system default chosen over a
+// row read as following it is never saved beside a device another window pinned meanwhile (AR-07
+// in docs/spec/atomicity.md). A change of the language alone sends none of them.
+test("a source's input choice sends its device, the system default and the Device page together", async context => {
+    const f = await captionsForm(context);
+    selectNamed(fieldsetOf(f.open(), "mic"), "realtime.mic_input").props.onChange({ target: { value: "follow-default" } });
+    f.draw();
+    assert.deepEqual(saves(f).map(value => fieldOf(value, "mic")), [{ endpoint: null, follow_default: true, follow_devices: false }]);
+    const language = await captionsForm(context);
+    selectNamed(fieldsetOf(language.open(), "speaker"), "realtime.speaker_language").props.onChange({ target: { value: "ja" } });
+    language.draw();
+    assert.deepEqual(saves(language), [{ speaker: { language: "ja" } }]);
+});
+
 test("each source's language is one the model reads, with automatic detection where the model has it, and a saved other one stays named", async context => {
     const f = await captionsForm(context, { settings: { ...settings, mic: { ...settings.mic, language: "fr" } } });
     let tree = f.open();
@@ -443,7 +457,8 @@ test("the dictionary's built-in terms can be left out, and its help is the legen
     tree = f.draw();
     assert.equal(findIn(tree, node => node.type === "input" && node.props.type === "checkbox").props.checked, false);
     assert.deepEqual(findIn(tree, node => node.type === "vocabulary-list").props.vocabulary, { terms: [], builtin: false });
-    assert.deepEqual(saves(f).map(value => fieldOf(value, "vocabulary")), [{ terms: [], builtin: false }]);
+    // Only what changed goes: the core keeps the terms as saved (AR-07).
+    assert.deepEqual(saves(f).map(value => fieldOf(value, "vocabulary")), [{ builtin: false }]);
     const hinted = await captionsForm(context, {}, { hints: true });
     const legend = findIn(hinted.open(), node => node.props?.["data-hint-host"] === true);
     assert.equal(textOf(legend), "realtime.vocabulary");
@@ -460,7 +475,7 @@ test("a choice saves at once with no Save button, and nothing is sent again whil
     assert.equal(saves(f).length, 0, "nothing to save");
     selectNamed(tree, "realtime.vad_threshold").props.onChange({ target: { value: "0.5" } });
     f.draw();
-    assert.deepEqual(f.sent.at(-1), ["/set/data/realtime_asr_settings", { ...settings, vad_threshold: 0.5 }]);
+    assert.deepEqual(f.sent.at(-1), ["/set/data/realtime_asr_settings", { vad_threshold: 0.5 }]);
     tree = f.draw();
     assert.equal(findIn(tree, node => node.type === "form").props["aria-busy"], true);
     findIn(tree, node => node.type === "form").props.onSubmit({ preventDefault() {} });
