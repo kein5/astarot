@@ -371,7 +371,7 @@ impl Default for Endpoints {
 
 impl Endpoints {
     /// Every provider at one local server (for tests): `{base}/deepl`, `{base}/openai/v1`, ...
-    /// (the prefixes of [`crate::fake`]).
+    /// (the prefixes of `crate::fake`, built with the feature `fake-server`).
     pub fn all_at(base: &str) -> Endpoints {
         let base = base.trim_end_matches('/');
         Endpoints {

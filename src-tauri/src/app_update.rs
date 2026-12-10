@@ -255,8 +255,8 @@ pub struct ReleaseEntry {
     pub published_at: String,
 }
 
-/// The releases the channel can move to, newest first: the same choice as [`pick_manifest`],
-/// the running version and older ones included (Python's version picker listed them too).
+/// The releases the channel can move to, newest first: the same choice as `pick_manifest` (kept for
+/// the tests), the running version and older ones included (Python's version picker listed them too).
 pub fn list_releases(releases: &[GithubRelease], channel: &str) -> Vec<ReleaseEntry> {
     let mut listed: Vec<(semver::Version, ReleaseEntry)> = releases
         .iter()

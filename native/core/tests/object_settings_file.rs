@@ -123,16 +123,21 @@ fn saved_speech_server_settings_are_written_back_whole_and_a_change_keeps_that_f
     },"#
     );
 
-    // The Settings page sends a whole new value; a downloaded model then replaces one file of it.
+    // The Settings page sends the fields it changed (AR-07); a downloaded model then replaces one
+    // file of the settings.
     run(dir.path(), None, |ui| {
         let sent = json!({ "profiles": {
             "multilingual": { "voice_file": "/models/voice.gguf", "model": "/models/multi.gguf", "device": "cpu" },
             "asr": { "model": "/models/asr.gguf", "listening_model": "/models/listening.gguf", "vad_model": "/models/vad.gguf" },
         } });
         let answer = ui.ok("/set/data/speech_server_settings", Some(sent));
-        assert_eq!(answer["profiles"]["japanese"]["model"], "", "a row not sent is the default");
+        assert_eq!(answer["profiles"]["japanese"]["model"], "/models/ja.gguf", "a row not sent keeps the saved value");
+        assert_eq!(answer["profiles"]["asr"]["device"], "Vulkan0", "a field not sent keeps the saved value");
         let core = ui.backend.core();
         assert_eq!(core.speech_servers().replace_model_file(core, Profile::Asr, "vad_model", "/models/vad.gguf", "/downloads/vad.gguf"), Ok(()));
+        // A change the page sends after that, of another field, keeps the downloaded file.
+        let answer = ui.ok("/set/data/speech_server_settings", Some(json!({ "profiles": { "multilingual": { "device": "cpu" } } })));
+        assert_eq!(answer["profiles"]["asr"]["vad_model"], "/downloads/vad.gguf");
     });
     assert_eq!(
         entry(dir.path(), "SPEECH_SERVER_SETTINGS"),
@@ -140,13 +145,13 @@ fn saved_speech_server_settings_are_written_back_whole_and_a_change_keeps_that_f
         "version": 1,
         "profiles": {
             "japanese": {
-                "model": "",
+                "model": "/models/ja.gguf",
                 "vad_model": "",
                 "diarization_model": "",
                 "listening_model": "",
                 "voice_file": "",
                 "device": "auto",
-                "low_latency": false
+                "low_latency": true
             },
             "multilingual": {
                 "model": "/models/multi.gguf",
@@ -163,7 +168,7 @@ fn saved_speech_server_settings_are_written_back_whole_and_a_change_keeps_that_f
                 "diarization_model": "",
                 "listening_model": "/models/listening.gguf",
                 "voice_file": "",
-                "device": "auto",
+                "device": "Vulkan0",
                 "low_latency": false
             }
         }
@@ -727,22 +732,22 @@ fn saved_direct_voice_settings_keep_their_numbers_as_written_and_a_change_and_a_
     },"#
     );
 
-    // The voice changer page sends the fields it sets, over the defaults: a whole index rate stays
-    // whole, and the worker's choices that differ from their defaults are saved.
+    // The voice changer page sends the fields it changed, over the saved value (AR-07): a whole
+    // index rate stays whole, and the worker's choices that differ from their defaults are saved.
     run(dir.path(), None, |ui| {
         let sent = json!({
             "rvc_index_rate": 1, "rvc_model": "/models/voice.pth", "rvc_index": "/models/voice.index", "rvc_pitch": 12,
             "rvc_device": "cpu", "rvc_highpass": false,
         });
         let answer = ui.ok("/set/data/direct_voice_settings", Some(sent));
-        assert_eq!(answer["settings"]["runtime"], "", "a field not sent is the default");
+        assert_eq!(answer["settings"]["runtime"], "/seed", "a field not sent keeps the saved value");
     });
     let changed = |model: &str, index: &str| {
         format!(
             r#"    "DIRECT_VOICE_SETTINGS": {{
-        "mode": "passthrough",
-        "runtime": "",
-        "reference": "",
+        "mode": "converted",
+        "runtime": "/seed",
+        "reference": "/voice.wav",
         "engine": "rvc",
         "rvc_runtime": "",
         "rvc_model": {model},
@@ -750,6 +755,7 @@ fn saved_direct_voice_settings_keep_their_numbers_as_written_and_a_change_and_a_
         "rvc_pitch": 12,
         "rvc_index_rate": 1,
         "rvc_device": "cpu",
+        "rvc_threads": 4,
         "rvc_highpass": false
     }},"#
         )
@@ -766,6 +772,9 @@ fn saved_direct_voice_settings_keep_their_numbers_as_written_and_a_change_and_a_
         let id = registered["models"][0]["id"].clone();
         let expected = json!({ "model": "/models/voice.pth", "index": "/models/voice.index" });
         assert_eq!(ui.request("/run/apply_user_model", Some(json!({ "id": id, "expected": expected })))["status"], 200);
+        // A change the page sends after that, of another field, keeps the model put in.
+        let answer = ui.ok("/set/data/direct_voice_settings", Some(json!({ "rvc_pitch": 12 })));
+        assert_eq!((answer["settings"]["rvc_model"].as_str(), answer["settings"]["rvc_index"].as_str()), (Some(file.as_str()), Some("")));
     });
     assert_eq!(entry(dir.path(), "DIRECT_VOICE_SETTINGS"), changed(&serde_json::to_string(&file).unwrap(), r#""""#));
 }

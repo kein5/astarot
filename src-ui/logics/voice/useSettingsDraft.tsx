@@ -18,7 +18,9 @@ export type DraftState<T> = T | null | undefined;
 // policy of a form that says its own refusal, #1328), which the form passes on to the setter, so the
 // setter gives the answer.
 export type DraftWrite<T> = (value: T, write: WriteOptions) => Promise<Answer> | Answer;
-// The draft's changed top-level fields, which a form's `patch` writes to a setter that merges them.
+// The draft's changed fields, which a form's `patch` writes to a setter that merges them
+// (changedFields): the setter keeps what another window saved in the fields the patch leaves out
+// (AR-07 in docs/spec/atomicity.md).
 export type DraftPatch = Readonly<Record<string, unknown>>;
 export type DraftPatchWrite = (value: DraftPatch, write: WriteOptions) => Promise<Answer> | Answer;
 
@@ -30,9 +32,13 @@ interface DraftOptions<T> {
 }
 
 // The form's own write: `write` of the whole draft, or `patch` of its changed fields only.
+// `patchDepth`: how many levels of objects the patch looks into, as deep as the setter merges
+// them (changedFields); 0, the top-level fields, unless given. `together`: groups of top-level
+// fields saved as one (a model and its index): a patch that gives one field of a group gives the
+// others as the draft holds them, so the setter never keeps another window's value beside it.
 export type SettingsDraftOptions<T> = DraftOptions<T> & (
-    | { write?: DraftWrite<T>; patch?: never }
-    | { patch: DraftPatchWrite; write?: never });
+    | { write?: DraftWrite<T>; patch?: never; patchDepth?: never; together?: never }
+    | { patch: DraftPatchWrite; patchDepth?: number; together?: readonly (readonly (keyof T & string)[])[]; write?: never });
 
 // A choice: it saves at once. A slider saves when it is let go.
 const choosesAtOnce = (target: unknown): boolean => isRecord(target) &&
@@ -96,22 +102,84 @@ function answeredValue(result: unknown, savedFromResponse?: (result: unknown) =>
     return savedFromResponse ? savedFromResponse(result) : result;
 }
 
+// A plain object, whose fields a patch may compare one by one; a list is one value.
+const isFields = (value: unknown): value is Readonly<Record<string, unknown>> => isRecord(value) && !Array.isArray(value);
+
+// The fields of `value` that differ from `saved`. Down to `depth` levels, a field that is an object
+// in both gives only its own fields that differ: the levels a setter merges field by field. Below
+// them an object is one value, given whole (a device the setter takes whole, for one).
+export function changedFields(value: object, saved: unknown, depth = 0): DraftPatch {
+    const changes: [string, unknown][] = [];
+    const fields: [string, unknown][] = Object.entries(value);
+    for (const [key, field] of fields) {
+        const before = isFields(saved) ? saved[key] : undefined;
+        if (JSON.stringify(field) === JSON.stringify(before)) continue;
+        changes.push([key, depth > 0 && isFields(field) && isFields(before) ? changedFields(field, before, depth - 1) : field]);
+    }
+    return Object.fromEntries(changes);
+}
+
+// Two patches of the same draft as one: every field either gives, and of an object both look
+// into, the fields of both.
+function unitePatches(one: DraftPatch, other: DraftPatch): DraftPatch {
+    const united: Record<string, unknown> = { ...one };
+    for (const [key, field] of Object.entries(other)) {
+        const mine = united[key];
+        united[key] = isFields(mine) && isFields(field) ? unitePatches(mine, field) : field;
+    }
+    return united;
+}
+
+// The fields earlier patches (`sent`) gave, as the draft holds them now: down to `depth` levels,
+// only those of an object's fields the patches gave. Each goes even with the value a patch sent:
+// another save not answered may have sent another value, and be made after it.
+function resentFields(value: unknown, sent: DraftPatch, depth: number): DraftPatch {
+    const fields = isFields(value) ? value : {};
+    const changes: [string, unknown][] = [];
+    for (const [key, before] of Object.entries(sent)) {
+        const field = fields[key];
+        if (field === undefined) continue;
+        if (depth > 0 && isFields(field) && isFields(before)) {
+            const inner = resentFields(field, before, depth - 1);
+            if (Object.keys(inner).length > 0) changes.push([key, inner]);
+        } else {
+            changes.push([key, field]);
+        }
+    }
+    return Object.fromEntries(changes);
+}
+
+// A patch with the fields of each group in `together` it gives one of, as the draft holds them.
+function withGroups(given: DraftPatch, value: object, together: readonly (readonly string[])[]): DraftPatch {
+    const fields: Readonly<Record<string, unknown>> = isFields(value) ? value : {};
+    const added = together.filter(group => group.some(key => key in given)).flat()
+        .filter(key => !(key in given) && fields[key] !== undefined);
+    return added.length === 0 ? given : { ...given, ...Object.fromEntries(added.map(key => [key, fields[key]])) };
+}
+
 // The form's own write of a whole draft. With `patch` it passes the setter only the draft's fields
-// that differ from the saved value.
-function formWrite<T extends object>({ write, patch }: SettingsDraftOptions<T>, saved: T | null | undefined): DraftWrite<T> | undefined {
+// that differ from the saved value (changedFields), with the rest of their groups (`together`),
+// and tells `sent` the patch it gave.
+// `uncertain`: the fields of earlier saves whose outcome is not known, which may still be saved
+// before this one: they go too, as the draft holds them, so that an edit back to the saved value
+// is not lost. A field none of them gave is not sent again: another window may have saved it since.
+function formWrite<T extends object>({ write, patch, patchDepth = 0, together = [] }: SettingsDraftOptions<T>, saved: T | null | undefined,
+    uncertain: () => DraftPatch | undefined, sent: (patch: DraftPatch) => void): DraftWrite<T> | undefined {
     if (!patch) return write;
     return (value, answer) => {
-        const fields: [string, unknown][] = Object.entries(value);
-        return patch(Object.fromEntries(fields.filter(([key, field]) =>
-            JSON.stringify(field) !== JSON.stringify(isRecord(saved) ? saved[key] : undefined))), answer);
+        const changes = changedFields(value, saved, patchDepth);
+        const earlier = uncertain();
+        const given = withGroups(earlier === undefined ? changes : unitePatches(changes, resentFields(value, earlier, patchDepth)), value, together);
+        sent(given);
+        return patch(given, answer);
     };
 }
 
 // A write is confirmed by its own response, including backend normalization.
 // `write` sends a draft when the form saves itself (#1111): a choice at once, typed text when focus
 // leaves the group or on Enter. `canSave` may be a function of the draft; a draft it refuses is
-// not sent. `patch`, in place of `write`, is given only the changed top-level fields, for setters
-// that merge them.
+// not sent. `patch`, in place of `write`, is given only the changed fields, for setters that merge
+// them.
 // `_error` is the caller's error state, which the draft does not read: it reports through updateError.
 // With a saved value that is always there the draft is too: the saved value until it is made.
 export function useSettingsDraft<T extends object>(saved: T, _error: unknown, updateError: (code: string | null) => void,
@@ -121,7 +189,18 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
 export function useSettingsDraft<T extends object>(saved: T | null | undefined, _error: unknown, updateError: (code: string | null) => void,
     options: SettingsDraftOptions<T> = {}): SettingsDraft<T> {
     const { canSave = true, savedFromResponse } = options;
-    const write = formWrite(options, saved);
+    // The fields of the saves whose outcome is not known (their answer did not come in time, or did
+    // not say what was saved): any of them may still be saved before the next save. Until a save is
+    // answered, a patch also sends these fields as the draft holds them (formWrite). `lastPatch`:
+    // the patch of the last save sent; one save is sent at a time.
+    const uncertain = useRef<DraftPatch | undefined>(undefined);
+    const lastPatch = useRef<DraftPatch | undefined>(undefined);
+    // The last save's outcome is not known either: its fields join those of the earlier ones.
+    const unsure = () => {
+        const sent = lastPatch.current;
+        if (sent) uncertain.current = uncertain.current ? unitePatches(uncertain.current, sent) : sent;
+    };
+    const write = formWrite(options, saved, () => uncertain.current, given => { lastPatch.current = given; });
     const [draft, setDraft] = useState<DraftState<T>>(null);
     // #1111, decided 3. `committing`: a save started and not ended, even before a render shows
     // `saving`, so a second blur from an element around the first (or the same leave twice) waits
@@ -137,8 +216,9 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
     // Only this form's own write decides its save state (saveMachine.ts). `error` is shared with
     // other requests (mute, status polls) on the same page, so it never ends saving or marks a
     // failure (#458). A save not answered in time says so in the page's error.
-    const { machine, tracker } = useSaveMachine<DraftState<T>>((_next, event) => {
+    const { machine, tracker } = useSaveMachine<DraftState<T>>((next, event) => {
         if (event.type !== "timedOut") return;
+        if (next.late) unsure();
         updateError("save_unconfirmed");
         settled();
     });
@@ -160,6 +240,7 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
         previousSavedKey.current = savedKey;
         if (saved == null) {
             tracker.reset();
+            uncertain.current = undefined;
             committing.current = false;
             again.current = false;
             return;
@@ -177,6 +258,8 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
     // The save may or may not have been made: the write failed on its way, or the answer was not
     // of the saved shape. The form keeps the draft and says so.
     const unconfirmed = (id: number) => {
+        const sent = tracker.get().request ?? tracker.get().late;
+        if (sent?.id === id) unsure();
         tracker.unsent(id);
         updateError("save_unconfirmed");
         settled();
@@ -191,7 +274,9 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
         try {
             // A write takes a draft, never the null of a form not made yet (#1650, decided 1).
             if (sent === null || sent === undefined) throw new TypeError("There is no draft to save.");
-            // The draft reads the answer: the write waits for it.
+            // The draft reads the answer: the write waits for it. A write other than the form's own
+            // gives no patch to keep.
+            lastPatch.current = undefined;
             const response = await send(sent, tracker.writeOf(id, AWAIT_ANSWER));
             if (!answering()) return;
             const reply = typeof response === "object" ? response : null;
@@ -204,11 +289,17 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
                 }
                 setDraft(value => rebaseDraft(sent, value, canonical));
                 previousSavedKey.current = JSON.stringify(canonical);
+                // The core answers in order: a save sent before this one has been made, or not.
+                uncertain.current = undefined;
                 tracker.answered(id, true);
                 updateError(null);
                 settled();
             } else if (response === false || reply?.status) {
-                // Keep failed writes dirty even if a refresh has the same value.
+                // Keep failed writes dirty even if a refresh has the same value. A refusal that ran
+                // came after the earlier save under the same lock, which has been made or not. A 423
+                // did not run (its lock stayed busy, or start-up had not ended): the earlier save
+                // may still be made, and the next patch still sends what it gave.
+                if (reply?.status && reply.status !== 423) uncertain.current = undefined;
                 tracker.answered(id, false, reply?.result);
                 settled();
             } else {

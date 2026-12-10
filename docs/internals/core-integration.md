@@ -33,7 +33,7 @@ flowchart LR
 
 ## Integration tests
 
-The tests run with `cargo test --locked --manifest-path native/core/Cargo.toml`. In CI, the `core-integration` job of `voice-tests.yml` (ubuntu-latest and windows-latest) runs them. They use no models, no audio devices and no external network.
+The tests run under cargo-nextest, each test in a process of its own. `python tools/dev.py check --scope rust` runs them with `cargo nextest run --locked --offline --manifest-path native/core/Cargo.toml`. In CI, the `core-integration` job of `voice-tests.yml` (ubuntu-latest and windows-latest) runs them with the `ci` profile of `.config/nextest.toml`. They use no models, no audio devices and no external network.
 
 | Test | What it checks |
 |---|---|
@@ -889,7 +889,7 @@ flowchart LR
 
 ## 統合テスト
 
-`cargo test --locked --manifest-path native/core/Cargo.toml` で動きます。CI では `voice-tests.yml` の `core-integration`（ubuntu-latest と windows-latest）が実行します。モデル、音声デバイス、外部のネットワークは使いません。
+試験は cargo-nextest で、1 つずつ別のプロセスで動きます。`python tools/dev.py check --scope rust` は `cargo nextest run --locked --offline --manifest-path native/core/Cargo.toml` で流します。CI では `voice-tests.yml` の `core-integration`（ubuntu-latest と windows-latest）が、`.config/nextest.toml` の `ci` プロファイルで流します。モデル、音声デバイス、外部のネットワークは使いません。
 
 | 試験 | 確かめること |
 |---|---|

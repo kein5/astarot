@@ -4,11 +4,13 @@
 //! `delOpenAICompatibleAuthKey`, `setOpenAICompatibleURL`, the transcription counterparts and
 //! `setCustomWhisperURL`).
 //!
-//! What is wired here only reads or forgets what is saved; it never reaches a service. Saving a
-//! translation key, choosing a model and asking a local server for its models check them with
-//! the service: [`super::translation`]. The recognition services wait for their clients (#278):
-//! those endpoints still answer 404, and a saved key is kept while its engine counts as
-//! unavailable.
+//! What is wired here reads or forgets what is saved, and saves the URL of an OpenAI-compatible
+//! server or of Custom Whisper while no key is saved for it; it never reaches a service. Saving a
+//! key and asking a local server for its models check them with the service:
+//! [`super::translation`] for translation and [`super::transcription`] for recognition. Choosing a
+//! translation model checks it against the models the service listed for the session, asked again
+//! once that list is older than `RECENT` in [`super::translation`]; choosing a recognition model
+//! checks it against the saved list ([`super::settings::transcription_model`]).
 //!
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 

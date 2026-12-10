@@ -474,8 +474,8 @@ test("a save asked before the draft is made writes nothing", async context => {
     assert.deepEqual([written, errors], [[], [null, "save_unconfirmed"]]);
 });
 
-// A form's `patch`, in place of `write`, is given only the draft's top-level fields that differ
-// from the saved value, for a setter that merges them, and the answer it waits for.
+// A form's `patch`, in place of `write`, is given only the draft's fields that differ from the
+// saved value, for a setter that merges them, and the answer it waits for.
 test("a form's patch is given only the changed fields", async context => {
     const runtime = hooks(), given: unknown[][] = [];
     context.onTestFinished(() => runtime.unmount());
@@ -492,6 +492,196 @@ test("a form's patch is given only the changed fields", async context => {
     render().commit();
     assert.deepEqual(given.map(([value, options]) => [value, withoutLate(options)]), [[{ model: "new" }, awaitAnswer]]);
     assert.equal(lateOf(given[0][1]), 5000);
+});
+
+// A save whose answer did not come in time may still be made before the next one, so the next
+// patch also has the fields that differ from what it sent: an edit back to the saved value goes.
+test("a patch after a save not answered in time has an edit back to the saved value", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
+    const answers: ((answer: unknown) => void)[] = [];
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        const clock = requestClock(options);
+        return new Promise<Answer>(resolve => answers.push(answer => { clock.end(); resolve(unchecked<Answer>(answer)); }));
+    };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); return runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); };
+    render().setDraft({ ...saved, model: "new" });
+    render().commit();
+    // Back to the saved model while the first save waits: it is saved once that save ends.
+    render().setDraft(saved);
+    render().commit();
+    assert.deepEqual(given, [{ model: "new" }]);
+    vi.advanceTimersByTime(5000);
+    render(); render();
+    assert.deepEqual(given, [{ model: "new" }, { model: "old" }], "the first save may still be made: the model goes back with the next");
+    // Once a save is answered the earlier one has been made or not, and a patch is the changed fields again.
+    answers[1]({ status: 200, result: saved });
+    await flush();
+    render().setDraft({ ...saved, vocabulary: { terms: ["猫=ねこ"] } });
+    render().commit();
+    assert.deepEqual(given.at(-1), { vocabulary: { terms: ["猫=ねこ"] } });
+});
+
+// A save not answered in time is remembered by the fields it sent, not by its whole draft: a field it
+// did not send, which another window saved meanwhile, is not sent with the next patch.
+test("a patch after a save not answered in time leaves out a field that save did not send", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    let saved: Vocabulary = { vocabulary: { terms: [] }, model: "a" };
+    const answers: ((answer: unknown) => void)[] = [];
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        const clock = requestClock(options);
+        return new Promise<Answer>(resolve => answers.push(answer => { clock.end(); resolve(unchecked<Answer>(answer)); }));
+    };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); return runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); };
+    render().setDraft({ ...saved, vocabulary: { terms: ["猫=ねこ"] } });
+    render().commit();
+    vi.advanceTimersByTime(5000);
+    render(); render();
+    // Another window puts in model b while that save's outcome is not known; the draft takes it.
+    saved = { ...saved, model: "b" };
+    assert.equal(render().draft?.model, "b");
+    const draft = render().draft;
+    assert.ok(draft);
+    render().setDraft({ ...draft, vocabulary: { terms: ["猫=ねこ", "犬=いぬ"] } });
+    render().commit();
+    assert.deepEqual(given, [{ vocabulary: { terms: ["猫=ねこ"] } }, { vocabulary: { terms: ["猫=ねこ", "犬=いぬ"] } }],
+        "the model, which the first save did not send, is left to the saved value");
+});
+
+// Two saves not answered in time: either may still be made, the first after the second (a 423 for
+// the second, which did not run). The next patch sends the fields of both as the draft holds them,
+// even a field whose value the second sent.
+test("a patch after two saves not answered in time sends the fields of both", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        requestClock(options);
+        return new Promise<Answer>(() => {});
+    };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); return runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); };
+    render().setDraft({ ...saved, model: "new" });
+    render().commit();
+    render().setDraft(saved);
+    render().commit();
+    vi.advanceTimersByTime(5000);
+    render(); render();
+    vi.advanceTimersByTime(5000);
+    render(); render();
+    assert.deepEqual(given, [{ model: "new" }, { model: "old" }]);
+    render().setDraft({ ...saved, vocabulary: { terms: ["猫=ねこ"] } });
+    render().commit();
+    assert.deepEqual(given.at(-1), { vocabulary: { terms: ["猫=ねこ"] }, model: "old" }, "the first save may still be made after the second");
+});
+
+// A 423 is answered without running: its lock stayed busy, or start-up had not ended. A save not
+// answered in time before it may still be made, so the patch after it still sends what that save gave.
+test("a save refused as busy keeps the fields of a save not answered in time before it", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
+    const answers: ((answer: unknown) => void)[] = [];
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        const clock = requestClock(options);
+        return new Promise<Answer>(resolve => answers.push(answer => { clock.end(); resolve(unchecked<Answer>(answer)); }));
+    };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); return runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); };
+    render().setDraft({ ...saved, model: "new" });
+    render().commit();
+    // Back to the saved model while the first save waits: sent once that save is not answered in time.
+    render().setDraft(saved);
+    render().commit();
+    vi.advanceTimersByTime(5000);
+    render(); render();
+    assert.deepEqual(given, [{ model: "new" }, { model: "old" }]);
+    answers[1]({ status: 423, result: "Locked endpoint (busy)" });
+    await flush();
+    render().commit();
+    assert.deepEqual(given.at(-1), { model: "old" }, "the first save may still be made: the model still goes back");
+    // A refusal that ran came after the first save under the same lock: a patch is the changed fields again.
+    answers[2]({ status: 400, result: { message: "Invalid" } });
+    await flush();
+    render().setDraft({ ...saved, vocabulary: { terms: ["猫=ねこ"] } });
+    render().commit();
+    assert.deepEqual(given.at(-1), { vocabulary: { terms: ["猫=ねこ"] } });
+});
+
+// Fields saved as one (a model and its index): a patch with one of them gives the others as the
+// draft holds them, so the setter never keeps another window's value beside the one changed here.
+test("a patch with one field of a group gives the rest of the group", async context => {
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    let saved = { model: "a.pth", index: "a.index", pitch: 0 };
+    const answers: ((answer: unknown) => void)[] = [];
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        const clock = requestClock(options);
+        return new Promise<Answer>(resolve => answers.push(answer => { clock.end(); resolve(unchecked<Answer>(answer)); }));
+    };
+    const options = { patch, together: [["model", "index"]] as const };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, options)); return runtime.render(() => useSettingsDraft(saved, null, () => {}, options)); };
+    render().setDraft({ ...saved, model: "b.pth" });
+    render().commit();
+    assert.deepEqual(given, [{ model: "b.pth", index: "a.index" }], "the index as the form holds it goes with the model");
+    saved = { ...saved, model: "b.pth" };
+    answers[0]({ status: 200, result: saved });
+    await flush();
+    render().setDraft({ ...saved, pitch: 2 });
+    render().commit();
+    assert.deepEqual(given.at(-1), { pitch: 2 }, "a field of no group goes alone");
+});
+
+// Down to the levels a setter merges field by field, a patch has only an object's changed fields
+// (AR-07 in docs/spec/atomicity.md): the setter keeps what another window saved in the others.
+// Below them, and for a list, a changed value is given whole.
+test("a patch looks into objects as deep as it is asked, and gives a list whole", async context => {
+    const runtime = hooks();
+    context.onTestFinished(() => runtime.unmount());
+    const { changedFields } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft }, "../common/ipcClient.ts": { AWAIT_ANSWER: {} },
+    });
+    const row = { model: "a.gguf", vad_model: "v.gguf", device: "auto" };
+    const saved = { version: 1, profiles: { japanese: row, asr: row }, profile_order: ["japanese", "asr"] };
+    const edited = { ...saved, profiles: { ...saved.profiles, asr: { ...row, model: "b.gguf", device: "cpu" } } };
+    assert.deepEqual(changedFields(saved, saved, 2), {});
+    assert.deepEqual(changedFields(edited, saved, 2), { profiles: { asr: { model: "b.gguf", device: "cpu" } } });
+    assert.deepEqual(changedFields(edited, saved, 1), { profiles: { asr: edited.profiles.asr } });
+    assert.deepEqual(changedFields(edited, saved), { profiles: edited.profiles }, "the top-level fields, unless asked");
+    // A list is one value: a changed list is given whole.
+    assert.deepEqual(changedFields({ ...saved, profile_order: ["asr"] }, saved, 2), { profile_order: ["asr"] });
+    // A field that is not an object in the saved value is given whole.
+    assert.deepEqual(changedFields({ profiles: { asr: row } }, { profiles: null }, 2), { profiles: { asr: row } });
+    assert.deepEqual(changedFields({ terms: ["a"] }, null, 2), { terms: ["a"] });
 });
 
 test("one save at a time, and a new save clears the page's error", async context => {

@@ -59,8 +59,11 @@ export const SpeechServers = ({ profiles: requestedProfiles, needed = false, emb
     // Whether the launch starts the servers the switches would start (#1154); off by default.
     const { currentStartSpeechServersAtLaunch: atLaunch, toggleStartSpeechServersAtLaunch } = useAdvancedSettings();
     // Saves by itself (#1111, decided 3): a choice at once, a path when focus leaves the form or on Enter.
+    // It sends the fields it changed, row by row (`profiles`, then a row, then its fields): the core
+    // keeps the others as saved, so a model a download or another window put in meanwhile stays
+    // (AR-07 in docs/spec/atomicity.md).
     const form = useSettingsDraft(settings, error, updateError, {
-        write: (value, write) => send("/set/data/speech_server_settings", value, write) });
+        patch: (value, write) => send("/set/data/speech_server_settings", value, write), patchDepth: 2 });
     const { draft, setDraft, saving, dirty } = form;
     // TTS engines on one page share one GPU/memory reading and headroom choice.
     const [reserve, setReserve] = useState('vr');

@@ -2,6 +2,8 @@
 // `python tools/dev.py setup --scope hooks` (`hk install`); `HK=0 git commit ...` skips them for
 // one commit. Each step runs on the files the
 // commit changes, with the settings `python tools/dev.py check` uses; none of them changes a file.
+// The pre-commit hook leaves hk's `stash` at its default, "none": every step but gitleaks reads
+// the files as they are in the working tree, not as they are staged.
 // The package version follows hk's pin in mise.toml (tests/devtools/test_toolchain_pins.py).
 amends "package://github.com/jdx/hk/releases/download/v2.11.1/hk@2.11.1#/Config.pkl"
 
@@ -36,7 +38,9 @@ local checks = new Mapping<String, Step> {
   }
   // The diagram pages of the spec reference (docs/spec/reference/crate-dependencies.md and
   // state-machines.md), as `check --scope tooling` checks them: a commit that changes their sources
-  // without `mise run diagrams` stops here. It only reads; it writes no page.
+  // without `mise run diagrams` stops here. It only reads; it writes no page. It reads the pages in
+  // the working tree, so a page rebuilt but left unstaged passes while the commit keeps the old one:
+  // stage the pages with their sources.
   ["spec-diagrams"] {
     glob = List("**/Cargo.toml", "native/**", "tools/crate_dependencies.toml", "tools/state_machines/*.toml",
       "tools/spec_diagrams.py", "docs/spec/reference/crate-dependencies.md", "docs/spec/reference/state-machines.md")

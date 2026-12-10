@@ -382,6 +382,63 @@ class DeveloperCLITests(unittest.TestCase):
         spec.loader.exec_module(catalog)
         self.assertEqual(dates.warn_on, (catalog.STALE_EXIT,))
 
+    def test_rustdoc_check_fails_on_broken_doc_links_in_two_runs(self):
+        # The Tauri app cannot be built together with the crates on CPUI, so it is documented apart.
+        code, output = self.call("check", "--scope", "rustdoc", "--dry-run")
+        self.assertEqual(code, 0)
+        lines = [line for line in output.splitlines() if line.startswith("[Rust doc links")]
+        self.assertEqual(len(lines), 2, output)
+        for line in lines:
+            self.assertIn("rustdoc::broken_intra_doc_links", line)
+            self.assertIn(" doc --locked --offline --no-deps --document-private-items --keep-going ", line)
+        self.assertTrue(lines[0].endswith("--workspace --exclude astarot"), lines[0])
+        self.assertTrue(lines[1].endswith("--package astarot"), lines[1])
+        # The value of cargo's --config is TOML: a broken link is an error, not a warning.
+        flags = tomllib.loads(self.dev.RUSTDOC_DENY)["build"]["rustdocflags"]
+        self.assertEqual(flags, ["-D", "rustdoc::broken_intra_doc_links"])
+        self.assertIn("rustdoc", self.dev.GROUPS["all"])
+        # CI runs the same scope on both systems: a module built for one is documented only there.
+        workflow = (ROOT / ".github/workflows/rust-docs.yml").read_text(encoding="utf-8")
+        self.assertIn("run: python tools/dev.py check --scope rustdoc", workflow)
+        self.assertIn("os: [ubuntu-latest, windows-latest]", workflow)
+
+    def test_rustdoc_flags_in_the_environment_keep_broken_links_an_error(self):
+        # Cargo reads rustdoc flags from the environment in place of --config, so the deny is added there.
+        deny = "-D rustdoc::broken_intra_doc_links"
+        rustdoc_environment = self.dev.rustdoc_environment
+        self.assertEqual(rustdoc_environment({}), {})
+        self.assertEqual(rustdoc_environment({"RUSTDOCFLAGS": " --cfg  probe "}), {"RUSTDOCFLAGS": f"--cfg probe {deny}"})
+        self.assertEqual(rustdoc_environment({"RUSTDOCFLAGS": ""}), {"RUSTDOCFLAGS": deny})
+        encoded = deny.replace(" ", "\x1f")
+        self.assertEqual(rustdoc_environment({"CARGO_ENCODED_RUSTDOCFLAGS": "--cfg\x1fprobe", "RUSTDOCFLAGS": "x"}),
+                         {"CARGO_ENCODED_RUSTDOCFLAGS": f"--cfg\x1fprobe\x1f{encoded}"})
+        self.assertEqual(rustdoc_environment({"CARGO_ENCODED_RUSTDOCFLAGS": ""}), {"CARGO_ENCODED_RUSTDOCFLAGS": encoded})
+        # An empty field is an empty value (here of --crate-version): it stays, or -D would take its place.
+        self.assertEqual(rustdoc_environment({"CARGO_ENCODED_RUSTDOCFLAGS": "--crate-version\x1f"}),
+                         {"CARGO_ENCODED_RUSTDOCFLAGS": f"--crate-version\x1f\x1f{encoded}"})
+        # The step's command gets them on top of the usual environment.
+        with patch.dict(os.environ, {"RUSTDOCFLAGS": "--cfg probe"}), \
+                patch.object(self.dev.shutil, "which", return_value=sys.executable), \
+                patch.object(self.dev, "doctor", return_value=0), \
+                patch.object(self.dev.subprocess, "run") as run:
+            # An encoded value from the parent would win over RUSTDOCFLAGS; patch.dict puts it back.
+            os.environ.pop("CARGO_ENCODED_RUSTDOCFLAGS", None)
+            run.return_value.returncode = 0
+            self.assertEqual(self.call("check", "--scope", "rustdoc")[0], 0)
+        self.assertEqual(run.call_count, 2)
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["env"]["RUSTDOCFLAGS"], f"--cfg probe {deny}")
+            self.assertEqual(call.kwargs["env"]["CARGO_NET_OFFLINE"], "true")
+
+    def test_rustdoc_doctor_asks_for_cargo_and_the_tauri_resources_but_not_nextest(self):
+        with patch.object(self.dev.sys, "platform", "win32"), \
+                patch.object(self.dev.shutil, "which", return_value=None):
+            code, output = self.call("doctor", "--scope", "rustdoc", "--json")
+        self.assertEqual(code, 2, output)
+        rows = {row["name"]: row["status"] for row in json.loads(output)["checks"]}
+        self.assertEqual((rows.get("cargo"), rows.get("Tauri resources")), ("missing", "missing"), rows)
+        self.assertNotIn("cargo-nextest", rows)
+
     def test_hooks_setup_installs_hk_hooks_only_when_asked(self):
         # #837: the hooks go in through their own scope; no other setup scope installs them.
         code, output = self.call("setup", "--scope", "hooks", "--dry-run")

@@ -47,6 +47,16 @@ For every document in this repository that people read, the English version is a
 - `NOTICE.md` and other legal texts stay in English only. The user guide (`site/`) keeps a page for each language, and the UI text in `locales/` has its own check (`tools/i18n_gate`).
 - `CHANGELOG.md` and the release notes (`docs/release-notes/<version>.md` and the pre-release notes of a beta) are in English only, because a Japanese version made them too long (decision of 2026-11-29). `CHANGELOG.md` has no Japanese version at all. The release notes are in English only from 0.7.0; the notes up to 0.6.0 keep their Japanese versions as they are, and those are not updated. The format of the notes is in `docs/release-notes/README.md`, and `tools/bilingual_docs.py` lists these files in `ENGLISH_ONLY`.
 
+## Facts in documents and comments
+
+No check reads most of what a hand-written document or a code comment states, so a statement stays true only until someone changes what it describes. Many of the statements that have gone out of date took one of the three forms below. Write facts in a way that does not take them.
+
+- Do not copy a count or a list of things that another file defines, such as the crates, the Git hooks, the files a tool writes, the endpoints or the windows. Point to the place that defines them instead: the constant, the generated page or the tool's docstring. When someone adds an item there, the copy does not change, and nothing fails. A single value, such as a timeout or a default, may be written with the name of its constant.
+- Do not write in a code comment how far the project's work has got ("not yet", "still", "for now", "まだ"). Such a comment goes out of date when the work moves on. Say what the code does now, and name the issue that tracks the rest. This is about the work, not about the program: "a child process not yet reaped" describes a state of the running code and stays.
+- When a document or a comment names the removed Python backend, write that sentence as where something came from, in the past tense ("ported from the Python backend's `X`"; "由来" in Japanese). Keep it apart from the sentence that says what the code does now, so that a reader does not take a Python name or behavior for one that still exists. A comparison with how a Python library behaves, such as `json.dumps`, describes a format and is not covered.
+
+The rules for the specification in `docs/spec/` are in "Update rules" in `docs/spec/README.md`.
+
 ## Entry points for development and verification
 
 The entry point is `python tools/dev.py`. The versions of Node, Rust, Python, uv and Cocogitto are pinned in `mise.toml`, and `mise install` installs them. Frequent steps are set up as mise tasks (`mise run doctor`, `mise run check`, `mise run check:voice` and others; `mise tasks` lists them), and they run the same `tools/dev.py`. The npm scripts do not carry these shortcuts. They keep only what does not work without npm (Vite, Tauri, Vitest and type checking, plus launching and building the app). Check the list of scopes, the setup steps and the exit codes in `docs/development.md` and with `--help`.

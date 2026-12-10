@@ -5,8 +5,8 @@
 //!
 //! The file and its rules stay what the Python backend used, so a user's settings carry over:
 //!
-//! - The same keys, defaults and checks ([`schema`]). A saved value that fails its check is
-//!   dropped and the default kept; fixed values and runtime state are ignored.
+//! - The same keys, defaults and checks ([`schema`](super::schema)). A saved value that fails its
+//!   check is dropped and the default kept; fixed values and runtime state are ignored.
 //! - A key this version does not know is not used, but it is written back as the file had it, so
 //!   the setting of a newer version is still there when that version runs again (#560). Keys an
 //!   earlier version saved and this one retired ([`RETIRED_KEYS`]) are dropped.
@@ -55,7 +55,7 @@ pub const LOCAL_ASR_MIGRATION_LATEST: i64 = 2;
 const RETIRED_UI_LANGUAGES: [&str; 3] = ["ko", "zh-Hant", "zh-Hans"];
 /// The key of `config.json` naming the newest version that saved it. Each save writes the
 /// newer of the file's and this version's, so a file a newer version saved stays marked as such
-/// while an older one runs (#560). Not a setting: it is not in [`schema`].
+/// while an older one runs (#560). Not a setting: it is not in [`schema`](super::schema).
 pub const NEWEST_SAVING_VERSION: &str = "NEWEST_SAVING_VERSION";
 
 fn valid_semver_identifiers(text: &str) -> bool {

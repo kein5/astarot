@@ -19,7 +19,7 @@ The product's purpose and users are in `PRODUCT.md`, its look and operation in `
 | [Use cases](use-cases.md) | What the user does, and the screens and endpoints involved | Scenarios | Hand-written |
 | [Sequences](sequences.md) | Startup, changing settings, sending chat, transcription, TTS and stopping it, registering an API key | Scenarios | Hand-written |
 | [Realtime path: states and ordering](realtime-path.md) | The threads, states, generations and ordering assumptions of speech recognition, the message pipeline and Talk AI's audio, with the risky orderings and past incidents | Reference | Hand-written |
-| [Read-decide-write atomicity](atomicity.md) | The rules for a flow that reads a value, decides from it and writes, how to choose its lock, the exceptions, and an inventory of the flows with how each keeps the rules | Rules | Hand-written |
+| [Read-decide-write atomicity](atomicity.md) | The rules for a flow that reads a value, decides from it and writes, how to choose its lock, and the exceptions. The inventories of these flows are dated records in `docs/records/` | Rules | Hand-written |
 | [Contracts](contracts.md) | Promises that must not change, and the tests that check them | Rules | Hand-written |
 | [What is kept when something fails](failure-recovery.md) | The state left when an update of settings, models or the app fails partway, who is responsible for updates for each way of installing, and what is not guaranteed | Rules | Hand-written |
 | [SteamVR subtitle images](overlay-subtitle-rendering.md) | Subtitle wrapping, raster budgets and local font fallback | Rules | Hand-written |
@@ -68,6 +68,10 @@ The product's purpose and users are in `PRODUCT.md`, its look and operation in `
 - Fix the hand-written documents in the same pull request as the change that altered the behavior. Keep each document small and about one feature, do not write the same thing in two places, and connect documents with links.
 - When you find a statement that disagrees with the implementation, check which one is right. If you cannot decide, write it in [Open issues](open-issues.md).
 - Give the location of a file or function by file name and name, not by line number, because line numbers change quickly.
+- Do not copy a count or a list of what the code or a generated page defines, such as "the seven routes" or a table of the endpoints of one kind. Link the list in `reference/`, or name the constant or the function that holds it. A copied count stays the same when someone adds an item, and no test fails.
+- Describe the behavior as it is now. Do not write how far the work has got ("not yet", "still") in a statement of behavior; name the issue that tracks the part that is not done.
+- Where a document says what the removed Python backend did, write it as the origin of the current behavior ("ported from the Python backend"), in its own sentence and in the past tense, apart from the statement of what the code does now.
+- `AGENTS.md`, "Facts in documents and comments", gives these rules outside the specification: the rules on copied counts and on the Python backend for all documents and code comments, and the rule on how far the work has got for code comments only.
 
 ## Ideas this specification adopted
 
@@ -112,7 +116,7 @@ ASTAROTの機能、API、データ、振る舞いの約束をまとめた文書�
 | [ユースケース](use-cases.md) | 利用者がすることと、関係する画面・エンドポイント | シナリオ | 手書き |
 | [シーケンス](sequences.md) | 起動、設定の変更、チャットの送信、文字起こし、読み上げと停止、APIキーの登録 | シナリオ | 手書き |
 | [リアルタイム経路の状態と順序](realtime-path.md#リアルタイム経路の状態と順序日本語版) | 音声認識、メッセージの処理、おしゃべりAIの音声のスレッド、状態、世代、順序の前提と、危うい順序と過去の事故 | 参照 | 手書き |
-| [読み→判断→書き込みの原子性](atomicity.md#読み判断書き込みの原子性日本語版) | 値を読み、それをもとに判断して書く流れの決まり、ロックの選び方、例外と、流れごとに決まりをどう満たすかの棚卸し | 決まり | 手書き |
+| [読み→判断→書き込みの原子性](atomicity.md#読み判断書き込みの原子性日本語版) | 値を読み、それをもとに判断して書く流れの決まり、ロックの選び方、例外。流れの棚卸しは`docs/records/`の日付つきの記録 | 決まり | 手書き |
 | [契約](contracts.md) | 変えてはいけない約束と、確かめているテスト | 決まり | 手書き |
 | [失敗したときに保つもの](failure-recovery.md) | 設定、モデル、アプリの更新が途中で失敗したときに残る状態、入れ方ごとの更新の責任、保証しないこと | 決まり | 手書き |
 | [SteamVRの字幕の画像](overlay-subtitle-rendering.md) | 字幕の折り返し、ラスターの上限、ローカルのフォントへの代替 | 決まり | 手書き |
@@ -161,6 +165,10 @@ ASTAROTの機能、API、データ、振る舞いの約束をまとめた文書�
 - 手書きの文書は、振る舞いを変えた変更と同じプルリクエストで直す。文書は機能ごとに小さく保ち、同じことを2か所に書かず、リンクでつなぐ。
 - 実装と食い違う記述を見つけたら、どちらが正しいかを確かめる。決められなければ[未決事項](open-issues.md)に書く。
 - ファイルや関数の場所は、行番号ではなくファイル名と名前で書く。行番号はすぐに変わるためである。
+- コードや生成するページが定める物の数や一覧（「7つの経路」、ある種類のエンドポイントの表など）を写さない。`reference/`の一覧へリンクするか、一覧を持つ定数や関数の名前を書く。写した数は、要素が足されても変わらず、試験も落ちない。
+- 振る舞いは今の姿で書く。振る舞いの文に作業の進み具合（「まだ」「いまのところ」）を書かず、終わっていない部分はそれを追うIssueを挙げる。
+- 消したPythonのバックエンドがしていたことを書くときは、今の振る舞いの由来として、過去形の別の文にする（「Pythonのバックエンドから移した」）。今のコードがすることを書いた文と混ぜない。
+- `AGENTS.md`の「Facts in documents and comments」が、仕様の外での決まりを定める。件数の写しとPythonのバックエンドの決まりはすべての文書とコードのコメントに、作業の進み具合の決まりはコードのコメントにだけ当てはまる。
 
 ## この仕様書が採り入れた考え方
 

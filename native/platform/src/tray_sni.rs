@@ -8,8 +8,8 @@
 //!
 //! The icon is named, not sent: `astarot`, the icon the packages install for the desktop entry.
 //!
-//! Whether an icon shows is asked, not assumed ([`TrayService::is_available`]): a watcher must
-//! be on the bus, it must have taken the item, and a host must be drawing icons. Without all
+//! Whether an icon shows is asked, not assumed
+//! ([`TrayService::is_available`](crate::TrayService::is_available)): a watcher must be on the bus, it must have taken the item, and a host must be drawing icons. Without all
 //! three the app has no tray, and closing its window ends it.
 //!
 //! What the menu and the item answer ([`menu_properties`], [`action_for_menu_id`]) is plain data

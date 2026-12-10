@@ -21,7 +21,7 @@ Each task runs an existing CLI such as `python tools/dev.py`. Before that, mise 
 | --- | --- |
 | `doctor` | `python tools/dev.py doctor` |
 | `check`, `check:all` | `python tools/dev.py check` (`quick`), `--scope all` |
-| `check:voice`, `check:ui`, `check:rust`, `check:integration`, `check:workflows`, `check:crates`, `check:links`, `check:hooks` | `python tools/dev.py check --scope <name>` |
+| `check:voice`, `check:ui`, `check:rust`, `check:rustdoc`, `check:integration`, `check:workflows`, `check:crates`, `check:links`, `check:hooks` | `python tools/dev.py check --scope <name>` |
 | `check:commits`, `check:secrets` | `python tools/dev.py check --scope <name> --base origin/HEAD` |
 | `check:vulns` | `python tools/dev.py check --scope vulns` (queries osv.dev) |
 | `setup:headless`, `setup:ui`, `setup:browser`, `setup:rust`, `setup:resources`, `setup:integration`, `setup:hooks` | `python tools/dev.py setup --scope <name>` |
@@ -74,7 +74,7 @@ Install mise with [the official instructions](https://mise.jdx.dev/getting-start
 | actionlint | 1.7.12 | Checks how workflows are written |
 | shellcheck | 0.11.0 | Checks the shell scripts in workflow `run:` steps (called from actionlint) |
 | zizmor | 1.32.0 | Checks workflows for security problems |
-| cargo-deny | 0.20.2 | Checks the licenses, known vulnerabilities and sources of Rust crates |
+| cargo-deny | 0.20.2 | Checks the licenses, banned crates and sources of Rust crates (known vulnerabilities are osv-scanner's) |
 | cargo-nextest | 0.9.151 | Runs the Rust tests. The command is `cargo nextest`. It is not in mise's registry, so `[tool_alias]` in `mise.toml` takes it from the GitHub releases |
 | cargo-llvm-cov | 0.9.1 | Measures the coverage of the Rust crates. `mise.toml` names it `cargo:cargo-llvm-cov`, and cargo builds it from source ([Rust coverage and mutation testing](#rust-coverage-and-mutation-testing)). The coverage job in CI runs it; `check` does not |
 | cargo-mutants | 27.1.0 | Runs mutation testing on the Rust crates. `mise.toml` names it `cargo:cargo-mutants`, and cargo builds it from source. Run by hand and not part of `check` |
@@ -190,13 +190,14 @@ python tools/dev.py check --scope integration
 | `voice` | The contract tests without models, run with `tests/voice/pytest.ini`, and the two standalone tests in `tests/platform` |
 | `ui` | The UI tests (Vitest), the lint and formatting checks of [Biome](#ui-lint-and-formatting-biome), type checking (`npm run typecheck`), `npm run vite-build` and the build of the component catalog (`npm run build:catalog`, into `build/storybook/`). No browser interaction |
 | `rust` | `cargo check --locked --offline` of `src-tauri`, and the tests of `native/app-identity`, `native/net-transport`, `native/server-runner`, `native/speech-server`, `native/ops`, `native/audio-routing`, `native/adapters`, `native/translation`, `native/transcription`, `native/openvr-client`, `native/onnx-runtime`, `native/vr-overlay`, `native/voice-conversion`, `native/translate-onnx`, `native/tts`, `native/core`, `native/ocr-runtime`, `native/rvc-runtime`, `native/talk-ai`, `native/error-codes`, `native/model-catalog`, `native/llama-server`, `native/voicevox`, `native/segal-cpui`, `native/platform`, `native/i18n`, `native/ui`, `native/ui-vr`, `native/overlay` and `native/app`, run with cargo-nextest (`cargo nextest run --locked --offline`). A binary that builds only with features (`required-features` in `Cargo.toml`, such as the RVC worker `astarot-rvc-worker`) is skipped by that run, so its tests run on their own with those features (`--features <features> --bin <binary>`). nextest does not run doctests, so for the crates that have `src/lib.rs` it then runs `cargo test --doc`. Fails without the cache or the OS dependencies (on Linux, the development files of `libpipewire-0.3` and libclang; `src-tauri` also uses them, through the core) |
+| `rustdoc` | Builds the documentation of every member of the [Cargo workspace](#the-cargo-workspace) with `cargo doc --locked --offline --no-deps --document-private-items`, private items included, and fails on a link in a documentation comment (`` [`name`] ``) that names nothing or names two things (rustdoc's `broken_intra_doc_links`). It runs twice, as the Tauri app (`src-tauri`) cannot be built together with the crates on CPUI (`RUSTDOC_RUNS` in `tools/dev.py`). A module built for one system only is documented only on that system, so CI runs it on Linux and on Windows (`rust-docs.yml`). Needs the same OS dependencies and Tauri resources as `rust` |
 | `integration` | The [integration tests](#integration-tests-playwright). Builds `native/browser-core-bridge` with `cargo build --locked --offline` and runs its own tests with `cargo test --locked --offline`, builds the UI with `tests/integration/vite.config.ts`, then runs the tests in Chromium and WebKit with Playwright. Does not fetch browsers. If they are not installed, it points to `setup --scope integration` and stops |
 | `workflows` | Checks the workflows and our own actions with actionlint (including shellcheck) and zizmor ([repository checks](#repository-checks)) |
 | `crates` | Checks the licenses, the banned settings and the sources of the dependencies of the Cargo workspace with cargo-deny ([repository checks](#repository-checks)). Needs `setup --scope rust` first |
 | `links` | Checks the links between the repository's Markdown files and the links to headings with lychee. Does not query external sites ([repository checks](#repository-checks)) |
 | `hooks` | Checks the Git hook settings (`hk.pkl`) with `hk validate` ([Git hooks](#git-hooks)) |
 | `quick` | `tooling`, `node`, `lint`. The default |
-| `all` | The 11 targets above. It takes a long time, so run it explicitly when integrating |
+| `all` | The targets above other than `quick` (`GROUPS["all"]` in `tools/dev.py`). It takes a long time, so run it explicitly when integrating |
 | `commits` | Checks the format of the new commits from `--base` to HEAD |
 | `secrets` | Checks the new commits from `--base` to HEAD for keys and tokens with gitleaks ([repository checks](#repository-checks)) |
 | `vulns` | Checks the dependencies in the lock files for known vulnerabilities with osv-scanner. It queries osv.dev, so it is not part of `all`. With `--base`, a finding fails it only if a lock file, a dependency manifest or `osv-scanner.toml` changed since then, and is a warning otherwise ([repository checks](#repository-checks)) |
@@ -591,12 +592,14 @@ The development CLI does not install hooks on its own. To install them, a develo
 | pre-commit | gitleaks | Keys and tokens in the staged changes. Found values are not shown |
 | pre-commit | actionlint (including shellcheck), zizmor | Changed workflows and our own actions. Same settings as `check --scope workflows` |
 | pre-commit | Biome | Lint and formatting of changed TypeScript and JavaScript in the UI. Same settings as `check --scope ui` (`biome.json`); files outside the targets are not read. The rules not yet fixed are warnings, so they do not stop the commit |
+| pre-commit | spec-diagrams | The diagram pages of the spec reference (`crate-dependencies.md`, `state-machines.md`) against their sources, as `check --scope tooling` checks them (`python tools/spec_diagrams.py --check`), when a commit changes a Cargo manifest, `native/`, the diagrams' data files or the pages. A commit that changes the sources without `mise run diagrams` stops here |
 | pre-commit | lychee | Links in changed Markdown (except `site/`). Does not query external sites |
 | commit-msg | cocogitto | Conventional Commits (`cog.toml`). Like the hook in `cog.toml`, lets `fixup!`, `squash!` and `amend!` commits through (CI rejects them) |
 
 - No step rewrites files. To skip the hooks once, use `HK=0 git commit ...`.
 - The commit message hook moved to hk (2026-11-21, decision 2 of #837). Without hk, you can also install it with `cog install-hook commit-msg`. In a clone with both installed, Git 2.54 or later checks the message twice (this does no harm). hk's commit-msg step lets `fixup!` and similar commits through for `git rebase --autosquash`, and that part is written in shell, so it runs with `sh` on Windows too.
 - To run on every file, use `hk run pre-commit --all`. Even then, gitleaks reads only the staged changes. Check a range of commits with `check --scope secrets`.
+- The steps other than gitleaks read the files as they are in the working tree, not as they are staged: `hk.pkl` leaves hk's `stash` at its default, `none`, so unstaged changes stay in place. A diagram page rebuilt with `mise run diagrams` but left unstaged lets spec-diagrams pass while the commit keeps the old page, so stage the pages with their sources.
 - `check --scope hooks` checks `hk.pkl` with `hk validate`. The first time, it downloads the hk settings package at the pinned version from the GitHub releases.
 
 ## Use in CI and reproducibility
@@ -723,7 +726,7 @@ mise run check               # 軽量チェック
 | --- | --- |
 | `doctor` | `python tools/dev.py doctor` |
 | `check`、`check:all` | `python tools/dev.py check`（`quick`）、`--scope all` |
-| `check:voice`、`check:ui`、`check:rust`、`check:integration`、`check:workflows`、`check:crates`、`check:links`、`check:hooks` | `python tools/dev.py check --scope <名前>` |
+| `check:voice`、`check:ui`、`check:rust`、`check:rustdoc`、`check:integration`、`check:workflows`、`check:crates`、`check:links`、`check:hooks` | `python tools/dev.py check --scope <名前>` |
 | `check:commits`、`check:secrets` | `python tools/dev.py check --scope <名前> --base origin/HEAD` |
 | `check:vulns` | `python tools/dev.py check --scope vulns`（osv.devに問い合わせる） |
 | `setup:headless`、`setup:ui`、`setup:browser`、`setup:rust`、`setup:resources`、`setup:integration`、`setup:hooks` | `python tools/dev.py setup --scope <名前>` |
@@ -776,7 +779,7 @@ miseを[公式の手順](https://mise.jdx.dev/getting-started.html)で入れ、�
 | actionlint | 1.7.12 | ワークフローの書き方を確かめる |
 | shellcheck | 0.11.0 | ワークフローの `run:` のシェルのスクリプトを確かめる（actionlintから呼ばれる） |
 | zizmor | 1.32.0 | ワークフローの安全の問題を確かめる |
-| cargo-deny | 0.20.2 | Rustのクレートのライセンス、既知の脆弱性、取得元を確かめる |
+| cargo-deny | 0.20.2 | Rustのクレートのライセンス、禁止したクレート、取得元を確かめる（既知の脆弱性はosv-scannerが見る） |
 | cargo-nextest | 0.9.151 | Rustの試験を流す。コマンドは `cargo nextest`。miseのレジストリにないので、`mise.toml` の `[tool_alias]` でGitHubのリリースから取る |
 | cargo-llvm-cov | 0.9.1 | Rustのクレートのカバレッジを測る。`mise.toml` では `cargo:cargo-llvm-cov` と書き、cargo がソースから組む（[Rustのカバレッジとミューテーションテスト](#rustのカバレッジとミューテーションテスト)）。CIのカバレッジのジョブが使い、`check` には入れない |
 | cargo-mutants | 27.1.0 | Rustのクレートのミューテーションテストを回す。`mise.toml` では `cargo:cargo-mutants` と書き、cargo がソースから組む。手で回し、`check` には入れない |
@@ -892,13 +895,14 @@ python tools/dev.py check --scope integration
 | `voice` | `tests/voice/pytest.ini` を使ったモデルなしの契約試験と、`tests/platform`にある単体の試験2件 |
 | `ui` | UIの試験（Vitest）、[Biome](#uiのlintと整形biome)のlintと整形の検査、型チェック（`npm run typecheck`）、`npm run vite-build`、部品のカタログのビルド（`npm run build:catalog`、`build/storybook/` へ）。ブラウザの操作は含まない |
 | `rust` | `src-tauri` の `cargo check --locked --offline` と、`native/app-identity`、`native/net-transport`、`native/server-runner`、`native/speech-server`、`native/ops`、`native/audio-routing`、`native/adapters`、`native/translation`、`native/transcription`、`native/openvr-client`、`native/onnx-runtime`、`native/vr-overlay`、`native/voice-conversion`、`native/translate-onnx`、`native/tts`、`native/core`、`native/ocr-runtime`、`native/rvc-runtime`、`native/talk-ai`、`native/error-codes`、`native/model-catalog`、`native/llama-server`、`native/voicevox`、`native/segal-cpui`、`native/platform`、`native/i18n`、`native/ui`、`native/ui-vr`、`native/overlay`、`native/app` の試験を、cargo-nextestで実行（`cargo nextest run --locked --offline`）。機能を指定しないとビルドしないバイナリ（`Cargo.toml` の `required-features`。RVCのworker `astarot-rvc-worker` など）はこの実行で飛ばされるので、その機能を付けて別に試験する（`--features <機能> --bin <バイナリ>`）。nextestはdoctestを流さないので、`src/lib.rs` のあるクレートは続けて `cargo test --doc` を実行する。キャッシュやOS依存（Linuxでは `libpipewire-0.3` の開発ファイルとlibclang。`src-tauri` も中核を通して使う）がなければ失敗 |
+| `rustdoc` | [Cargoのワークスペース](#cargoのワークスペース)のすべてのメンバーの文書を、非公開の項目も含めて `cargo doc --locked --offline --no-deps --document-private-items` で作り、文書のコメントのリンク（`` [`名前`] ``）が何も指さないか2つのものを指すと失敗する（rustdocの `broken_intra_doc_links`）。Tauriのアプリ（`src-tauri`）はCPUIを使うクレートと一緒に組めないので、2回に分けて流す（`tools/dev.py` の `RUSTDOC_RUNS`）。1つのシステムでだけ組むモジュールはそのシステムでしか文書にならないので、CIはLinuxとWindowsの両方で流す（`rust-docs.yml`）。`rust` と同じOS依存とTauriの資源が要る |
 | `integration` | [結合テスト](#結合テストplaywright)。`native/browser-core-bridge` を `cargo build --locked --offline` で組んで、そのクレート自身の試験を `cargo test --locked --offline` で実行し、`tests/integration/vite.config.ts` で画面を組んでから、Playwright で Chromium と WebKit の試験を流す。ブラウザは取得しない。未導入なら `setup --scope integration` を案内して止まる |
 | `workflows` | ワークフローと自前のアクションを、actionlint（shellcheckを含む）とzizmorで検査（[リポジトリの検査](#リポジトリの検査)） |
 | `crates` | Cargoのワークスペースの依存のライセンス、禁止の設定、取得元を、cargo-denyで検査（[リポジトリの検査](#リポジトリの検査)）。先に `setup --scope rust` が要る |
 | `links` | リポジトリのMarkdownのファイル同士のリンクと見出しへのリンクを、lycheeで検査。外部のサイトには問い合わせない（[リポジトリの検査](#リポジトリの検査)） |
 | `hooks` | Gitのフックの設定（`hk.pkl`）を `hk validate` で検査（[Gitのフック](#gitのフック)） |
 | `quick` | `tooling`、`node`、`lint`。既定値 |
-| `all` | 上記11対象。時間がかかるため統合時に明示実行 |
+| `all` | 上記のうち `quick` 以外の対象（`tools/dev.py` の `GROUPS["all"]`）。時間がかかるため統合時に明示実行 |
 | `commits` | `--base` からHEADまでの新規コミット形式を検証 |
 | `secrets` | `--base` からHEADまでの新規コミットに、鍵やトークンが入っていないかをgitleaksで検査（[リポジトリの検査](#リポジトリの検査)） |
 | `vulns` | ロックファイルの依存の既知の脆弱性を、osv-scannerで検査。osv.devに問い合わせるので `all` には入れない。`--base` を付けると、そこからロックファイル、依存のマニフェスト、`osv-scanner.toml` のどれかが変わったときだけ失敗し、変わっていなければ警告にする（[リポジトリの検査](#リポジトリの検査)） |
@@ -1294,12 +1298,14 @@ CLIは指定refとHEADの共通祖先を求め、その後のコミットだけ�
 | pre-commit | gitleaks | ステージした変更の鍵やトークン。見つけた値は表示しない |
 | pre-commit | actionlint（shellcheckを含む）、zizmor | 変えたワークフローと自前のアクション。`check --scope workflows` と同じ設定 |
 | pre-commit | Biome | 変えたUIのTypeScriptとJavaScriptのlintと整形。`check --scope ui` と同じ設定（`biome.json`）で、対象外のファイルは読まない。まだ直していない規則は警告なので、コミットは止まらない |
+| pre-commit | spec-diagrams | 仕様の参照の図のページ（`crate-dependencies.md`、`state-machines.md`）と、その元。`check --scope tooling` と同じ検査（`python tools/spec_diagrams.py --check`）で、Cargoのマニフェスト、`native/`、図のデータのファイル、ページを変えたコミットで動く。元を変えて `mise run diagrams` をしていないコミットは、ここで止まる |
 | pre-commit | lychee | 変えたMarkdown（`site/` を除く）のリンク。外部のサイトには問い合わせない |
 | commit-msg | cocogitto | Conventional Commits（`cog.toml`）。`cog.toml` のフックと同じく、`fixup!`、`squash!`、`amend!` のコミットは通す（CIは拒否する） |
 
 - どの手順もファイルを書き換えません。1回だけ飛ばすときは `HK=0 git commit ...` です。
 - コミットメッセージのフックはhkに寄せました（2026-11-21、#837の判断2）。hkを使わないときは `cog install-hook commit-msg` でも入れられます。両方を入れた複製では、Git 2.54以降ではメッセージを2回確かめます（害はありません）。hkのcommit-msgは、`git rebase --autosquash` のために `fixup!` などのコミットを通す手順をシェルで書いているので、Windowsでも `sh` で動かします。
 - すべてのファイルに流すときは `hk run pre-commit --all` です。gitleaksはそのときもステージした変更だけを見ます。コミットの範囲は `check --scope secrets` で確かめます。
+- gitleaks以外の手順は、ステージした内容ではなく、作業ツリーにあるファイルを読みます。`hk.pkl` はhkの `stash` を既定の `none` のままにしているので、ステージしていない変更はそのまま残ります。`mise run diagrams` で作り直した図のページをステージしないままにすると、spec-diagramsは通り、コミットには古いページが残ります。ページは元の資料と一緒にステージします。
 - `check --scope hooks` は `hk.pkl` を `hk validate` で確かめます。初回は、固定した版のhkの設定のパッケージをGitHubのリリースから取得します。
 ## CIでの利用と再現性
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { readFileSync } from "node:fs";
-import { directRvcSelection, directSavedDraft, directSelectionPending, directShowsConversion } from "./directVoiceDraft.ts";
+import { DIRECT_RVC_SELECTION, directSavedDraft, directSelectionPending, directShowsConversion } from "./directVoiceDraft.ts";
 import type { DirectVoiceSelection, DirectVoiceVariant } from "./directVoiceDraft.ts";
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -60,10 +60,10 @@ test("#436: the RVC page keeps the saved mode in its draft and asks for RVC on i
     assert.equal(directSelectionPending(draft, { ...rvcSaved, engine: "seed-vc" }, "rvc"), true);
 });
 
-test("#436: the RVC button writes the saved settings with converted RVC, not the draft", () => {
-    const passthrough = { ...rvcSaved, mode: "passthrough" };
-    assert.deepEqual(directRvcSelection(defaults, passthrough), { ...defaults, ...passthrough, mode: "converted", engine: "rvc" });
-    assert.deepEqual(directRvcSelection(defaults, { mode: "passthrough" }), { ...defaults, mode: "converted", engine: "rvc" });
+// The core keeps the fields a change leaves out (AR-07), so the selection names no other field:
+// a model a download put in after the page read the settings stays.
+test("#436: the RVC button writes converted RVC alone, not the draft", () => {
+    assert.deepEqual(DIRECT_RVC_SELECTION, { mode: "converted", engine: "rvc" });
 });
 
 test("the full form reports a mode it has changed as an edit, not as a pending selection", () => {
