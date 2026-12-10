@@ -46,7 +46,7 @@ Do not hold a core lock while you wait for a network query, for a model to load 
 3. Take the lock again and compare the noted basis with the present values. If they differ, do not apply the result: refuse, and answer the saved value.
 4. Commit inside the same lock.
 
-In the code on the date above, `set_registry_key`, `set_papago_key`, `set_compatible_key`, `set_compatible_key_and_url` and `set_custom_whisper_key_and_url` take this form (`native/core/src/controller/translation.rs`, `transcription.rs`).
+In the code on the date above, `set_registry_key`, `set_compatible_key`, `set_compatible_key_and_url` and `set_custom_whisper_key_and_url` take this form (`native/core/src/controller/translation.rs`, `transcription.rs`). `set_papago_key` takes the same steps, but on that date its requests were not under the request lock of the key's delete, and a delete could run between the steps, so it is listed as RV-05.
 
 ### AR-03: A check does not change the running state
 
@@ -70,7 +70,7 @@ In a commit, write a value that other flows read as "changed" (a value that adva
 
 In PR #2019, saving the LM Studio or Ollama URL advances the generation of the translation history (`TRANSLATION_HISTORY_SETTINGS`), so the connection is replaced first and the URL saved after it. In the opposite order, a translation accepted in between is sent to the old server, and its answer stays in the history of the new generation.
 
-Saving a translation API key takes the opposite order (the key is saved first, then the connection is replaced), and `AUTH_KEYS` advances the history's generation too. This order is kept as it is (option (b) of decision 2 in PR #2019), because the destination is the same service and only one translation's history is off. This flow is handled as AE-05.
+Saving a translation API key takes the opposite order (the key is saved first, then the connection is replaced), and `AUTH_KEYS` advances the history's generation too. This order is kept as it is (option (b) of decision 2 in PR #2019), because the destination is the same service: only the history of the translations accepted while the connection is replaced is off, and they went to the same service. The code does not limit how many translations that can be. This flow is handled as AE-05.
 
 ### AR-06: Build answers and notices from what was committed
 
@@ -138,7 +138,7 @@ The inventory was made by reading the code of commit `09c398052` on `main`. No r
 |---|---|---|---|---|---|
 | RW-01 | Saving one setting, and partial updates | The setting itself | That setting | Inside `Config` (AR-04) | Partial updates merge inside the check (`SAVED_PHRASES`, `ROUTE_SWITCHES`, `EXPERIMENTAL_FEATURES`) |
 | RW-02 | Writing `config.json` | Every value saved | The file | The save lock and the OS file lock | [Saving in the core](cross-cutting.md#saving-in-the-core) |
-| RW-03 | Saving a translation API key (`set_registry_key`, `set_compatible_key`, `set_papago_key`) | The selected model, the URL, the Client ID | `AUTH_KEYS`, the session, the model list | Read again under `credential_lock` (AR-02) | `Config::update_key` reads and writes separately, so it relies on its caller holding `credential_lock` (all 10 callers hold it). Saving the key first is AE-05 |
+| RW-03 | Saving a translation API key (`set_registry_key`, `set_compatible_key`) | The selected model, the URL | `AUTH_KEYS`, the session, the model list | Read again under `credential_lock` (AR-02) | `Config::update_key` reads and writes separately, so it relies on its caller holding `credential_lock` (all 10 callers hold it). Saving the key first is AE-05. `set_papago_key` takes the same form, but on the date above it is RV-05 |
 | RW-04 | Saving the DeepL key (`set_deepl_key`) | None (the outside service's answer) | `AUTH_KEYS`, the session | Lock key `/lock/credential/deepl` and `credential_lock` | Saving and deleting run in the order they came under the same key. Saving the key first is AE-05 |
 | RW-05 | Saving a URL and key pair (`set_compatible_key_and_url`, `set_custom_whisper_key_and_url`) | The URL, the key, the selected model | The URL, the key, the session, the models | Noted and read again under `credential_lock` (AR-02) | Saving the OpenAI-compatible key first is AE-05 |
 | RW-06 | Changing a URL alone (`set_endpoint_url`), Papago's Client ID (`set_papago_client_id`) | The present URL, whether a key is saved | The URL, the Client ID | `credential_lock` | |
@@ -277,7 +277,7 @@ These statements in other documents and comments were found to disagree with the
 3. もう一度ロックを取り、控えた根拠と今の値を比べる。違っていれば反映せずに拒み、保存されている値を答える。
 4. 同じロックの中で確定する。
 
-上の日付のコードでは、`set_registry_key`、`set_papago_key`、`set_compatible_key`、`set_compatible_key_and_url`、`set_custom_whisper_key_and_url`がこの形をとる（`native/core/src/controller/translation.rs`、`transcription.rs`）。
+上の日付のコードでは、`set_registry_key`、`set_compatible_key`、`set_compatible_key_and_url`、`set_custom_whisper_key_and_url`がこの形をとる（`native/core/src/controller/translation.rs`、`transcription.rs`）。`set_papago_key`も同じ手順をとるが、その日付では要求がキーの削除と同じ要求のロックに入っておらず、手順の間に削除が動けたので、RV-05に挙げている。
 
 ### AR-03：確かめは動いている状態を書き換えない
 
@@ -301,7 +301,7 @@ PR #2019の前の`set_server_url`は、新しいURLを動いている接続の�
 
 PR #2019では、LM StudioとOllamaのURLの保存が翻訳の履歴の世代を進める（`TRANSLATION_HISTORY_SETTINGS`）。そのため、接続を先に入れ替え、URLをあとで保存する。逆の順番だと、その間に受け付けた翻訳が古いサーバーへ送られ、答えが新しい世代の履歴に残る。
 
-翻訳のAPIキーの保存は逆の順番（キーを先に保存し、そのあとで接続を入れ替える）で、`AUTH_KEYS`も履歴の世代を進める。この順番はそのままにすると決まっている（PR #2019の判断2の（b））。送り先は同じサービスで、ずれるのは1つの翻訳の履歴だけだからである。この流れはAE-05として扱う。
+翻訳のAPIキーの保存は逆の順番（キーを先に保存し、そのあとで接続を入れ替える）で、`AUTH_KEYS`も履歴の世代を進める。この順番はそのままにすると決まっている（PR #2019の判断2の（b））。送り先は同じサービスで、ずれるのは、接続を入れ替える間に受け付けた翻訳の履歴だけだからである。その件数をコードは制限していない。この流れはAE-05として扱う。
 
 ### AR-06：答えと知らせは、確定した中身から作る
 
@@ -369,7 +369,7 @@ PR #2019へのCodeRabbitの所見は、`set_server_url`が新しい接続を入�
 |---|---|---|---|---|---|
 | RW-01 | 設定1つの保存と部分更新 | 書く設定そのもの | その設定 | `Config`の内部（AR-04） | 部分更新は検査の中で合わせる（`SAVED_PHRASES`、`ROUTE_SWITCHES`、`EXPERIMENTAL_FEATURES`） |
 | RW-02 | `config.json`への書き出し | 保存する値すべて | ファイル | 保存のロックとOSのファイルロック | [中核での保存](cross-cutting.md#中核での保存) |
-| RW-03 | 翻訳のAPIキーの保存（`set_registry_key`、`set_compatible_key`、`set_papago_key`） | 選んだモデル、URL、Client ID | `AUTH_KEYS`、セッション、モデルの一覧 | `credential_lock`で読み直す（AR-02） | `Config::update_key`は読みと書きを別々にするので、呼び出し側が`credential_lock`を持つことに頼る（10か所の呼び出しはすべて持っている）。キーを先に保存する順番はAE-05 |
+| RW-03 | 翻訳のAPIキーの保存（`set_registry_key`、`set_compatible_key`） | 選んだモデル、URL | `AUTH_KEYS`、セッション、モデルの一覧 | `credential_lock`で読み直す（AR-02） | `Config::update_key`は読みと書きを別々にするので、呼び出し側が`credential_lock`を持つことに頼る（10か所の呼び出しはすべて持っている）。キーを先に保存する順番はAE-05。`set_papago_key`も同じ形だが、上の日付ではRV-05である |
 | RW-04 | DeepLのキーの保存（`set_deepl_key`） | なし（外のサービスの答え） | `AUTH_KEYS`、セッション | ロックキー`/lock/credential/deepl`と`credential_lock` | 保存、削除が同じキーで届いた順に動く。キーを先に保存する順番はAE-05 |
 | RW-05 | URLとキーの組の保存（`set_compatible_key_and_url`、`set_custom_whisper_key_and_url`） | URL、キー、選んだモデル | URL、キー、セッション、モデル | `credential_lock`で控えて読み直す（AR-02） | OpenAI互換でキーを先に保存する順番はAE-05 |
 | RW-06 | URLだけの変更（`set_endpoint_url`）、PapagoのClient ID（`set_papago_client_id`） | 今のURL、キーの有無 | URL、Client ID | `credential_lock` | |
