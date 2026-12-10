@@ -424,6 +424,11 @@ main_page:
         rvc_model: "変換に使うモデルと実行環境が設定されていません。設定の「ボイスチェンジャー（RVC）」→「モデルと実行環境」で設定してください。"
         rvc_output_device: "変換した声の出力先が選ばれていません。設定の「テキスト読み上げ（TTS）」で「出力デバイス」を選んでください。"
         rvc_route: "音声経路が「管理対象の仮想マイク」になっていません。設定の「デバイス」→「音声経路」で選んでください。"
+        # #1971: safe mode keeps a switch off whose predicted memory would pass the limit. The
+        # _vram and _ram texts name the memory, the predicted use and the limit (formatted sizes).
+        resource_budget: "メモリが足りなくなるおそれがあるため、安全モードでオンにできなくしています。設定の「高度な設定」で安全モードを切るとオンにできます。"
+        resource_budget_vram: "GPUのメモリ（VRAM）が足りなくなるおそれがあるため、安全モードでオンにできなくしています。オンにすると使う量は約{{predicted}}になり、上限の{{limit}}を超えます。設定の「高度な設定」で安全モードを切るとオンにできます。"
+        resource_budget_ram: "メインメモリ（RAM）が足りなくなるおそれがあるため、安全モードでオンにできなくしています。オンにすると使う量は約{{predicted}}になり、上限の{{limit}}を超えます。設定の「高度な設定」で安全モードを切るとオンにできます。"
     # #1314 (M-1): a greyed switch that is pressed opens why, with the step that fixes it.
     # #1314 (M-2): the things text to speech misses, listed in tts_missing.
     switch_blocked_items:
@@ -1697,6 +1702,15 @@ config_page:
             desc: "マイクの音声をこの長さずつ区切って変換します。短いほど声の遅れは小さくなりますが、GPUの処理が間に合わないと声が途切れやすくなります。「自動」では声のモデルとGPUの組み合わせごとに一度だけGPUの速さを測り、間に合ういちばん短い長さを選んで覚えます。「自動」を選び直すと、次に変換を始めるときに測り直します。既定は「自動」です。次に変換を開始したときから使います。"
             automatic: "自動"
             length: "{{ms}} ms"
+        # #1971: safe mode and its limit (#1925).
+        section_label_safe_mode: "安全モード"
+        safe_mode:
+            label: "安全モード"
+            desc: "オンにするとメモリが足りなくなりそうな機能を、メイン画面でオンにできなくします。使う量は機能とモデルごとの実測から見積もります。すでにオンの機能は切りません。既定はオンです。"
+        resource_budget_deduction:
+            label: "VRChatなどに残しておくメモリ"
+            desc: "GPUのメモリ（VRAM）とメインメモリ（RAM）のそれぞれからこの量を引いた残りを、安全モードの上限にします。既定は4 GBです。"
+            option: "{{gib}} GB"
 
     notifications:
         opened_folder: "フォルダを開きました。"
@@ -1735,6 +1749,9 @@ vr_panel:
         tts_source: "読み上げる内容を、PCの設定「テキスト読み上げ（TTS）」で選んでください。"
         tts_output_device: "出力デバイスを、PCの設定「テキスト読み上げ（TTS）」で選んでください。"
         tts_model: "読み上げのモデルを、PCの設定「テキスト読み上げ（TTS）」で取得してください。"
+        # #1971: safe mode keeps the switch off; state_budget is its state in place of state.
+        state_budget: "メモリ不足のおそれ"
+        resource_budget: "メモリ不足を防ぐため止めています。PCの設定「高度な設定」で安全モードを切れます。"
     # #1314 (V-1): the microphone button's tooltip while its open waits (#1300). A tooltip taller than
     # 104 px is never shown in VR, so each of these fits two lines (VrTooltipText.test.ts).
     mic_wait:
