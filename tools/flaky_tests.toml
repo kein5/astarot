@@ -49,3 +49,9 @@ test = "native/core/tests/realtime_servers.rs::talk_ai_takes_the_microphone_from
 state = "fixed"
 fixed = 2026-12-09
 pull_request = 1987
+
+[[tests]]
+test = "native/core/tests/lifecycle.rs::a_start_up_past_its_deadline_starts_nothing_once_it_goes_on"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2045
