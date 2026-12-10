@@ -9,7 +9,7 @@ The codes that the core answers with a full error body, listed from the code tab
 - Default message: the English `message` that the core returns. In most cases the UI shows the text from `locales/` instead.
 - UI handling: `errors/backendErrorRoutes.ts` has a route of its own for the code (how it is said, the value it rolls back, what it reads again, the fix it leads to). A code with this cell empty is handled on another path, such as audio or model downloads, or becomes a generic notice.
 
-## Codes (114)
+## Codes (115)
 
 | Code | Category | Default message | Severity | User action | UI handling |
 |---|---|---|---|---|---|
@@ -61,6 +61,7 @@ The codes that the core answers with a full error body, listed from the code tab
 | `VALIDATION_CANNOT_SET_IP` | validation | Cannot set IP address | error | required | yes |
 | `VALIDATION_OSC_PORT_INVALID` | validation | OSC port must be a number | warning | required | yes |
 | `VALIDATION_CONFIG_VALUE_INVALID` | validation | The provided value was rejected | warning | required | yes |
+| `VALIDATION_CONFIG_VALUE_CHANGED` | validation | The setting changed before this change reached it | warning | required | yes |
 | `AUTH_DEEPL_LENGTH` | auth | DeepL auth key length is not correct | warning | required | yes |
 | `AUTH_DEEPL_FAILED` | auth | Authentication failure of deepL auth key | error | required | yes |
 | `AUTH_PLAMO_LENGTH` | auth | Plamo auth key length is not correct | warning | required | yes |
@@ -137,7 +138,7 @@ The codes that the core answers with a full error body, listed from the code tab
 - 既定メッセージ: 中核が返す英語の`message`。UIは多くの場合`locales/`の文言に置き換えて表示する。
 - UIの個別処理: `errors/backendErrorRoutes.ts`に専用の経路（言い方、値の巻き戻し、読み直し、直しへの案内）がある。空欄のコードは、音声やモデル取得など別の経路で処理されるか、汎用の通知になる。
 
-## コード（114件）
+## コード（115件）
 
 | コード | 分類 | 既定メッセージ | 重大度 | 利用者の対処 | UIの個別処理 |
 |---|---|---|---|---|---|
@@ -189,6 +190,7 @@ The codes that the core answers with a full error body, listed from the code tab
 | `VALIDATION_CANNOT_SET_IP` | validation | Cannot set IP address | error | 要 | あり |
 | `VALIDATION_OSC_PORT_INVALID` | validation | OSC port must be a number | warning | 要 | あり |
 | `VALIDATION_CONFIG_VALUE_INVALID` | validation | The provided value was rejected | warning | 要 | あり |
+| `VALIDATION_CONFIG_VALUE_CHANGED` | validation | The setting changed before this change reached it | warning | 要 | あり |
 | `AUTH_DEEPL_LENGTH` | auth | DeepL auth key length is not correct | warning | 要 | あり |
 | `AUTH_DEEPL_FAILED` | auth | Authentication failure of deepL auth key | error | 要 | あり |
 | `AUTH_PLAMO_LENGTH` | auth | Plamo auth key length is not correct | warning | 要 | あり |

@@ -388,9 +388,9 @@ impl Core {
 /// with the saved value.
 pub fn set_engines(core: &Core, engines: Option<EnginesChoice>) -> Reply {
     let key = keys::SELECTED_TRANSLATION_ENGINES;
-    // The value does not read the saved one, so it is made before the write.
-    let value = engines.map(EnginesChoice::into_value);
-    language_write(core, key, |config| value.and_then(|value| config.write_json(key, value).ok()))
+    // The saved value is read as the new one is written, under the language lock that the core's
+    // own engine choices take too: a tab the request leaves keeps what is saved.
+    language_write(core, key, |config| engines.and_then(|engines| config.write_json_from(key, |saved| engines.setting(saved)).ok()))
 }
 
 /// The tabs' own or target languages from the UI ([`LanguagesChoice`]): the value the input makes

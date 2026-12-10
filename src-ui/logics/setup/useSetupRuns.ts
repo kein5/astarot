@@ -134,7 +134,8 @@ export const useRunner = ({ run, setRun, view, downloads, realtime, setSelectedT
         } else if (action.kind === "server") {
             if (!realtime.settings) { sent.current.delete(key); return; }
             setRun(previous => previous && { ...previous, sentServer: true });
-            void realtime.send("/set/data/realtime_asr_settings", { ...realtime.settings, server: "bundled" });
+            // Only the server: the core keeps the rest as saved (AR-07).
+            void realtime.send("/set/data/realtime_asr_settings", { server: "bundled" });
         } else {
             void Promise.resolve(setSelectedTranscriptionEngine("SpeechCpp")).then(result => { if (result === false) failAt("backend_unavailable"); });
         }
