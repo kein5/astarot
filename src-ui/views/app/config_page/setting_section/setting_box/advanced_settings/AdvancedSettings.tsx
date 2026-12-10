@@ -114,8 +114,53 @@ export const AdvancedSettings = () => {
                 <SectionLabelComponent label={t("config_page.advanced_settings.section_label_rvc")} />
                 <RvcBlockMsContainer />
             </div>
+            {/* Safe mode (#1971): the main switches greyed out when their memory would pass the
+                limit lead here. */}
+            <div>
+                <SectionLabelComponent label={t("config_page.advanced_settings.section_label_safe_mode")} />
+                <SafeModeContainer />
+                <ResourceBudgetDeductionContainer />
+            </div>
         </div>
         </HintDescriptions>
+    );
+};
+
+// Safe mode (#1971): while it is on, a main switch whose predicted memory would pass the limit
+// cannot be turned on; the switch says so and leads here. Turning it off lifts the hold at once.
+// A switch that is on is never turned off by it.
+export const SafeModeContainer = () => {
+    const { t } = useI18n();
+    const { currentSafeMode, toggleSafeMode } = useAdvancedSettings();
+    return (
+        <SwitchContainer
+            setting_id="safe_mode"
+            label={t("config_page.advanced_settings.safe_mode.label")}
+            desc={t("config_page.advanced_settings.safe_mode.desc")}
+            variable={currentSafeMode}
+            toggleFunction={toggleSafeMode}
+        />
+    );
+};
+
+// What safe mode's limit leaves of each memory for VRChat and the rest of the PC (#1925): whole GB
+// from 0 to 8, 4 by default. Chosen from a list, so only amounts the core accepts are sent.
+export const RESOURCE_BUDGET_DEDUCTIONS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8] as const);
+export const ResourceBudgetDeductionContainer = () => {
+    const { t } = useI18n();
+    const { currentResourceBudgetDeductionGib, setResourceBudgetDeductionGib } = useAdvancedSettings();
+    const key = (name: string) => `config_page.advanced_settings.resource_budget_deduction.${name}`;
+    return (
+        <DropdownMenuContainer
+            setting_id="resource_budget_deduction"
+            dropdown_id="resource_budget_deduction"
+            label={t(key("label"))}
+            desc={t(key("desc"))}
+            selected_id={String(currentResourceBudgetDeductionGib.data)}
+            list={Object.fromEntries(RESOURCE_BUDGET_DEDUCTIONS.map(gib => [String(gib), t(key("option"), { gib })]))}
+            selectFunction={(selection: DropdownSelection) => setResourceBudgetDeductionGib(Number(selection.selected_id))}
+            state={currentResourceBudgetDeductionGib.state}
+        />
     );
 };
 
