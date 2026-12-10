@@ -16,6 +16,7 @@ use common::{error_code, Setup, Ui};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
@@ -341,7 +342,10 @@ struct Scripted {
     url: String,
     steps: Arc<Mutex<VecDeque<Step>>>,
     came: mpsc::Receiver<()>,
-    release: mpsc::Sender<()>,
+    /// What lets each held connection go on, in the order they came.
+    held: Arc<Mutex<VecDeque<mpsc::Sender<()>>>>,
+    /// The connections that came.
+    connections: Arc<AtomicUsize>,
 }
 
 impl Scripted {
@@ -350,14 +354,22 @@ impl Scripted {
         let url = format!("http://127.0.0.1:{}{prefix}", listener.local_addr().unwrap().port());
         let steps = Arc::new(Mutex::new(steps.iter().copied().collect::<VecDeque<_>>()));
         let (came_tx, came) = mpsc::channel();
-        let (release, released) = mpsc::channel::<()>();
-        let released = Arc::new(Mutex::new(released));
-        let script = Arc::clone(&steps);
+        let held = Arc::new(Mutex::new(VecDeque::new()));
+        let (script, queue) = (Arc::clone(&steps), Arc::clone(&held));
+        let connections = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&connections);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
+                counted.fetch_add(1, Ordering::SeqCst);
                 let step = script.lock().unwrap().pop_front();
-                let (came_tx, released) = (came_tx.clone(), Arc::clone(&released));
+                // Queued here, as the connections come, so that they go on in that order.
+                let released = matches!(step, Some(Step::Hold { .. })).then(|| {
+                    let (release, released) = mpsc::channel::<()>();
+                    queue.lock().unwrap().push_back(release);
+                    released
+                });
+                let came_tx = came_tx.clone();
                 std::thread::spawn(move || {
                     let mut head = Vec::new();
                     let mut byte = [0u8; 1];
@@ -369,7 +381,7 @@ impl Scripted {
                         Some(Step::Close) => false,
                         Some(Step::Hold { answers, for_at_most }) => {
                             let _ = came_tx.send(());
-                            let _ = released.lock().unwrap().recv_timeout(for_at_most);
+                            let _ = released.expect("queued when it came").recv_timeout(for_at_most);
                             answers
                         }
                     };
@@ -384,7 +396,7 @@ impl Scripted {
                 });
             }
         });
-        Scripted { url, steps, came, release }
+        Scripted { url, steps, came, held, connections }
     }
 
     /// Scripts the next connections.
@@ -397,9 +409,18 @@ impl Scripted {
         self.came.recv_timeout(common::TIMEOUT).unwrap_or_else(|_| panic!("{what} did not reach the server"));
     }
 
-    /// Lets a held connection go on.
+    /// Lets the held connection that came first go on, past any that stopped waiting.
     fn release(&self) {
-        let _ = self.release.send(());
+        while let Some(release) = self.held.lock().unwrap().pop_front() {
+            if release.send(()).is_ok() {
+                return;
+            }
+        }
+    }
+
+    /// How many connections came.
+    fn connections(&self) -> usize {
+        self.connections.load(Ordering::SeqCst)
     }
 }
 
@@ -471,6 +492,70 @@ fn a_check_at_first_use_keeps_nothing_when_a_check_from_the_settings_ended_first
         assert_eq!(ui.ok(&format!("/get/data/selected_{name}_model"), None), Value::Null, "{name}");
         ui.stop();
     }
+}
+
+/// A tab that chooses an engine whose key was saved but not checked at start-up checks the key
+/// first (#457), under the tabs' request, not under the key's lock key. A delete of the key
+/// meanwhile then lost: the check kept the session it had made with the deleted key, offered the
+/// engine again and kept the tab on it, which then sent its translations with that key (RV-03 (1)
+/// in `docs/spec/atomicity.md`, #2054). The check now keeps what it found only while the key it
+/// used is still the saved one. Groq's address here holds the check until the key is deleted.
+#[test]
+fn a_check_at_first_use_does_not_bring_back_a_key_deleted_meanwhile() {
+    let fake = FakeProviders::start();
+    let groq = Scripted::start("/groq/v1", &[Step::Hold { answers: true, for_at_most: common::TIMEOUT }]);
+    let key = format!("gsk{}", "q".repeat(40));
+    let mut services = services(&fake, Arc::new(FakeLocal::default()));
+    services.translation.endpoints.groq = groq.url.clone();
+    let ui = Ui::with(Setup { saved: Some(json!({ "AUTH_KEYS": { "Groq_API": key } })), services, ..Setup::default() });
+    let offered = ui.ready()["/get/data/selectable_translation_engines"].clone();
+    assert!(offered.as_array().unwrap().contains(&json!("Groq_API")), "{offered}");
+    let mark = choose_engine(&ui, "Groq_API");
+    groq.wait_held("the check at first use");
+    assert_eq!(ui.ok("/delete/data/groq_auth_key", None), Value::Null, "the delete does not wait for the check");
+    groq.release();
+    let chosen = ui.wait_endpoint(mark, "/set/data/selected_translation_engines");
+    assert_eq!(chosen["result"]["1"], "CTranslate2", "the tab falls back: {chosen}");
+    let offered = ui.ok("/get/data/selectable_translation_engines", None);
+    assert!(!offered.as_array().unwrap().contains(&json!("Groq_API")), "the deleted key's engine came back: {offered}");
+    assert_eq!(ui.ok("/get/data/selectable_groq_model_list", None), json!([]), "the check's models came back");
+    assert_eq!(ui.ok("/get/data/selected_groq_model", None), Value::Null);
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.kept_key("AUTH_KEYS", "Groq_API"), Value::Null);
+    ui.stop();
+}
+
+/// Two checks of an engine at first use can run at once: the tab's that chose it, and a message's
+/// that needs it before that one ended. The tab's kept its session, the key was deleted, and the
+/// message's check, which then found its key gone, answered that the engine was ready because a
+/// session was there: the delete had kept the session made with the deleted key, and the message
+/// sent its translation with that key (#2054). The delete now drops the session with the key.
+/// Groq's address here holds both checks, the tab's until the test lets it go, then the
+/// message's until the key is deleted; nothing may reach Groq after them.
+#[test]
+fn a_message_s_check_does_not_send_with_a_key_deleted_after_another_check_kept_it() {
+    let fake = FakeProviders::start();
+    let hold = Step::Hold { answers: true, for_at_most: common::TIMEOUT };
+    let groq = Scripted::start("/groq/v1", &[hold, hold]);
+    let key = format!("gsk{}", "q".repeat(40));
+    let mut services = services(&fake, Arc::new(FakeLocal::default()));
+    services.translation.endpoints.groq = groq.url.clone();
+    let ui = Ui::with(Setup { saved: Some(json!({ "AUTH_KEYS": { "Groq_API": key } })), services, ..Setup::default() });
+    ui.ready();
+    assert_eq!(ui.ok("/set/enable/translation", None), true);
+    let chosen = choose_engine(&ui, "Groq_API");
+    groq.wait_held("the tab's check");
+    let sent = ui.send("/run/send_message_box", Some(json!({ "id": "m1", "message": "hello" })));
+    groq.wait_held("the message's check");
+    groq.release();
+    assert_eq!(ui.wait_endpoint(chosen, "/set/data/selected_translation_engines")["result"]["1"], "Groq_API");
+    assert_eq!(ui.ok("/delete/data/groq_auth_key", None), Value::Null);
+    groq.release();
+    ui.wait_endpoint(sent, "/run/send_message_box");
+    assert_eq!(groq.connections(), 2, "a translation went to Groq with the deleted key");
+    ui.ok("/run/shutdown", None);
+    assert_eq!(ui.kept_key("AUTH_KEYS", "Groq_API"), Value::Null);
+    ui.stop();
 }
 
 /// Reading the model list of LM Studio or Ollama asks the live connection, and the model choice

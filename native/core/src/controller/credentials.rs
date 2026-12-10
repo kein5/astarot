@@ -113,12 +113,14 @@ impl Core {
         self.notify(&notification(selected), self.config().read_json(selected));
     }
 
-    /// `_delTranslationEngineAuthKey` (and `delDeeplAuthKey`, which has no models).
+    /// `_delTranslationEngineAuthKey` (and `delDeeplAuthKey`, which has no models). The session
+    /// made with the key goes with it, so no translation or check takes it up again (#2054).
     pub(crate) fn delete_translation_key(&self, engine: &str, models: Option<(Setting<Vec<Value>>, Setting<Option<String>>)>) -> Reply {
         let _guard = self.credential_lock.lock().unwrap();
         if self.config().update_key(keys::AUTH_KEYS, engine, None).is_err() {
             return Reply::status(500, "Internal error");
         }
+        self.forget_translator(engine);
         if let Some((list, selected)) = models {
             self.forget_models(list, selected);
         }
@@ -231,35 +233,14 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use crate::config::{Config, Environment, Platform, keys};
+    use crate::config::keys;
     use crate::controller::{Core, Services};
-    use crate::dispatch::Output;
-    use crate::log::Log;
     use serde_json::{Value, json};
     use std::sync::Arc;
 
-    struct Silent;
-
-    impl Output for Silent {
-        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
-        fn received(&self, _: &str, _: &Value) {}
-        fn note(&self, _: &str) {}
-    }
-
     /// A core that is made and never started, with its settings in `dir`.
     fn core(dir: &std::path::Path) -> Arc<Core> {
-        let env = Environment {
-            version: "0.0.0".into(),
-            state_dir: dir.to_path_buf(),
-            app_dir: dir.join("app"),
-            data_dir: dir.join("data"),
-            platform: Platform::current(),
-            compute_devices: vec![Environment::cpu_device()],
-            devices: None,
-            websocket_token: Some("test-token".into()),
-        };
-        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
-        Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
+        crate::controller::test_support::core(dir, Services::default())
     }
 
     // RV-04 (`docs/spec/atomicity.md`): each writer of an engine status map read the whole map,
