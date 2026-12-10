@@ -84,16 +84,26 @@ fn text<'a>(job: &'a Json, key: &str) -> &'a str {
     job.get(key).and_then(Json::as_str).unwrap_or("")
 }
 
+/// How long [`finish`] waits before it calls a job stuck. It is not how long a job may take: a job
+/// writes and flushes real files, and a flush can stall for seconds while the disk is busy (a cold
+/// Windows runner right after the build, #1073), so the limit only catches a job that never ends.
+const STUCK: Duration = Duration::from_secs(60);
+
+/// Waits until the job is in a phase it stays in, and answers it.
 fn finish(m: &Downloads) -> Json {
-    let end = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < end {
+    let began = Instant::now();
+    loop {
+        // Looked at once more after the limit, so a job that ends while this thread is not
+        // running is not reported as stuck.
         let job = job(m);
         if ["ready", "verified", "failed", "cancelled", "applied"].contains(&phase(&job)) {
             return job;
         }
+        if began.elapsed() >= STUCK {
+            panic!("job did not finish within {STUCK:?}: {:?}", m.state());
+        }
         thread::sleep(Duration::from_millis(5));
     }
-    panic!("job did not finish: {:?}", m.state());
 }
 
 fn model_path(job: &Json) -> PathBuf {
