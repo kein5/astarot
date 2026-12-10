@@ -15,7 +15,7 @@
 
 use super::{Adapters, port_of};
 use crate::config::schema::{is_valid_port, is_valid_websocket_host};
-use crate::controller::routes::{Builder, OPEN};
+use crate::controller::routes::{Builder, OPEN, WAIT};
 use crate::protocol::input::Trimmed;
 use crate::controller::{error, ok};
 use crate::errors::{ErrorReply, UiErrorCode};
@@ -88,15 +88,18 @@ const NUMERIC: [(&str, Setting<i64>, NumericSetting, UiErrorCode, &str); 5] = [
 
 pub(super) fn add(b: &mut Builder<'_>) {
     use super::osc::with;
-    b.with("/set/data/websocket_host", OPEN, |core, data| with(core, |a| a.set_websocket_host(data)));
-    b.with("/set/data/websocket_port", OPEN, |core, data| with(core, |a| a.set_websocket_port(data)));
-    b.with("/run/regenerate_websocket_auth_token", OPEN, |core, _| with(core, |a| a.regenerate_token()));
-    b.with("/set/data/websocket_tls", OPEN, |core, data| with(core, |a| a.set_websocket_tls(data)));
-    b.with("/set/enable/websocket_server", OPEN, |core, _| with(core, |a| a.enable_websocket_server()));
-    b.with("/set/disable/websocket_server", OPEN, |core, _| with(core, |a| a.disable_websocket_server()));
-    b.with("/set/enable/obs_browser_source", OPEN, |core, _| with(core, |a| a.enable_obs()));
-    b.with("/set/disable/obs_browser_source", OPEN, |core, _| with(core, |a| a.disable_obs()));
-    b.with("/set/data/obs_browser_source_port", OPEN, |core, data| with(core, |a| a.set_obs_port(data)));
+    // What starts or stops a server waits for start-up to end: start-up starts the servers with
+    // the settings it read without the servers' lock key, so a change meanwhile was lost (RV-14
+    // in `docs/spec/atomicity.md`, #2056).
+    b.with("/set/data/websocket_host", WAIT, |core, data| with(core, |a| a.set_websocket_host(data)));
+    b.with("/set/data/websocket_port", WAIT, |core, data| with(core, |a| a.set_websocket_port(data)));
+    b.with("/run/regenerate_websocket_auth_token", WAIT, |core, _| with(core, |a| a.regenerate_token()));
+    b.with("/set/data/websocket_tls", WAIT, |core, data| with(core, |a| a.set_websocket_tls(data)));
+    b.with("/set/enable/websocket_server", WAIT, |core, _| with(core, |a| a.enable_websocket_server()));
+    b.with("/set/disable/websocket_server", WAIT, |core, _| with(core, |a| a.disable_websocket_server()));
+    b.with("/set/enable/obs_browser_source", WAIT, |core, _| with(core, |a| a.enable_obs()));
+    b.with("/set/disable/obs_browser_source", WAIT, |core, _| with(core, |a| a.disable_obs()));
+    b.with("/set/data/obs_browser_source_port", WAIT, |core, data| with(core, |a| a.set_obs_port(data)));
     for (name, key, setting, code, message) in NUMERIC {
         b.with(&format!("/set/data/obs_browser_source_{name}"), OPEN, move |core, data| {
             with(core, |a| a.set_obs_number(key, setting, code, message, data))

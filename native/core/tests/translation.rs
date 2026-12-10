@@ -521,6 +521,43 @@ fn a_saved_ollama_url_is_checked_at_start_up_and_a_public_one_is_dropped() {
     ui.stop();
 }
 
+/// Start-up checks LM Studio and Ollama at the saved address without the server's lock key and
+/// keeps what it found as it comes. A new address saved while it asked the old one was connected,
+/// and start-up then put the old server's connection back under the new address (RV-14 in
+/// `docs/spec/atomicity.md`, #2056). The save now waits for start-up to end. The old server holds
+/// start-up's check here; the save is not answered while it holds, and then runs after start-up.
+/// The 0.5 s given to the save before letting the check go only decides whether a save that does
+/// not wait would be caught; one that waits is never answered meanwhile. Both stay within the 2 s
+/// the tests' transport waits for an answer.
+#[test]
+fn a_new_address_saved_during_start_up_waits_for_it_and_stands() {
+    let fake = FakeProviders::start();
+    for (name, engine, prefix, model) in LOCAL_SERVERS {
+        fake.models(prefix, &[model]);
+        let old = Scripted::start(prefix, &[Step::Hold { answers: true, for_at_most: common::TIMEOUT }]);
+        let local = Arc::new(FakeLocal::default());
+        let saved = json!({ format!("{}_URL", name.to_uppercase()): old.url.clone() });
+        let ui = Ui::with(Setup { saved: Some(saved), services: services(&fake, local), ..Setup::default() });
+        old.wait_held("start-up's check");
+        let (save, url) = (format!("/set/data/{name}_url"), fake.url_of(prefix));
+        let mark = ui.send(&save, Some(json!(url)));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(ui.on(mark, &save).is_empty(), "{name}: the save ran during start-up: {:?}", ui.on(mark, &save));
+        old.release();
+        ui.ready();
+        let answer = ui.wait_endpoint(mark, &save);
+        assert_eq!(answer["result"], json!(url), "{name}: {answer}");
+        assert_eq!(ui.ok(&format!("/get/data/connected_{name}"), None), true, "{name}");
+        assert_eq!(ui.ok(&format!("/get/data/selectable_{name}_model_list"), None), json!([model]), "{name}: the new server's models");
+        assert_eq!(ui.ok(&format!("/get/data/selected_{name}_model"), None), model, "{name}");
+        let offered = ui.ok("/get/data/selectable_translation_engines", None);
+        assert!(offered.as_array().unwrap().contains(&json!(engine)), "{name}: {offered}");
+        ui.ok("/run/shutdown", None);
+        assert_eq!(ui.saved()[format!("{}_URL", name.to_uppercase())], json!(url), "{name}");
+        ui.stop();
+    }
+}
+
 /// The URLs the HTTP client cannot read as written (PR #2015): brackets around a host that is not
 /// IPv6, and text after `]` without `:`. They are refused when saved, before the server is asked,
 /// so the saved URL and the live connection stay. The forms name the stand-in's own address and

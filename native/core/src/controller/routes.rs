@@ -131,7 +131,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         b.get(&format!("/get/data/selectable_{provider}_model_list"), OPEN, list);
         b.get(&format!("/get/data/selected_{provider}_model"), OPEN, key);
         let set = transcription_model(core, list, key);
-        b.add(&format!("/set/data/selected_{provider}_model"), OPEN, set);
+        // Start-up keeps the models it found without the credential lock, so a choice waits for
+        // it to end (RV-14 in `docs/spec/atomicity.md`, #2056).
+        b.add(&format!("/set/data/selected_{provider}_model"), WAIT, set);
     }
 
     b.get("/get/data/selectable_release_channels", OPEN, keys::SELECTABLE_RELEASE_CHANNEL_LIST);
