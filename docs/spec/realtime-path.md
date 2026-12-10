@@ -396,7 +396,6 @@ Comments in the code that differ from it:
 | RD-14 | The module comment of `microphone.rs` says a start's wait for the previous session ends through realtime recognition's generation. | `drain_realtime` waits a fixed 3 s and does not read the generation. |
 | RD-15 | The module comment of `transcription.rs` says a source's recorder is changed only under the source's lock. | `stop_transcription` at the end of the run calls `stop_legacy` without it (RR-04). |
 | RD-16 | Rule 3 of `lock_order.rs` treats realtime recognition's state as one lock, after all the core's locks. | Realtime recognition has four locks whose order is not written down, and `credential_lock` (level `Credentials`) is taken while the source's lock and the `Legacy` lock are held. No path takes them the other way round today. |
-| RD-17 | The module comment of `messages.rs` lists speech last, and `SpeechStage::Translated` says it comes after the outputs and the history. | The translated speech is asked for right after the chatbox (RO-19). |
 | RD-18 | A comment in `on_update` (`talk_ai.rs`) says the avatar's cue is told after the state is let go. | The cue is told before the state is locked. |
 | RD-19 | The module comment of `recorder.rs` says the capture thread only queues. | It also reports read failures. |
 
@@ -805,7 +804,6 @@ stateDiagram-v2
 | RD-14 | `microphone.rs`のモジュールのコメントは、開始が前のセッションを待つ待ちは、リアルタイムの音声認識の世代で終わると言う。 | `drain_realtime`は決まった3秒を待ち、世代は読まない。 |
 | RD-15 | `transcription.rs`のモジュールのコメントは、入力元の従来の録音は入力元のロックの下でだけ変えると言う。 | 実行の終わりの`stop_transcription`は、そのロックなしに`stop_legacy`を呼ぶ（RR-04）。 |
 | RD-16 | `lock_order.rs`の決まり3は、リアルタイムの音声認識の状態を、中核のすべてのロックのあとの1つのロックとして扱う。 | リアルタイムの音声認識には4つのロックがあり、その順序は書いていない。`credential_lock`（段は`Credentials`）は、入力元のロックと`Legacy`のロックを持ったまま取る。今は、逆の順に取る道はない。 |
-| RD-17 | `messages.rs`のモジュールのコメントは読み上げを最後に挙げ、`SpeechStage::Translated`は出力と履歴のあとに来ると言う。 | 訳文の読み上げは、チャットボックスのすぐあとに頼む（RO-19）。 |
 | RD-18 | `on_update`（`talk_ai.rs`）のコメントは、アバターの合図は状態を手放したあとで伝えると言う。 | 合図は、状態をロックする前に伝える。 |
 | RD-19 | `recorder.rs`のモジュールのコメントは、取り込みのスレッドは待ち行列に入れるだけだと言う。 | 読み取りの失敗も知らせる。 |
 
