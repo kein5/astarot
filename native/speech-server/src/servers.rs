@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::server::{Health, Hooks, Launch, SpeechServer, State};
+use crate::server::{Health, Hooks, Launch, Placed, SpeechServer, State};
 use crate::settings::{Profile, StartOptions};
 use crate::Code;
 
@@ -98,6 +98,29 @@ impl SpeechServers {
 
     pub fn current_run(&self, profile: Profile) -> Option<u64> {
         self.inner.shared.lock().unwrap().slots[profile.index()].run
+    }
+
+    /// What the server of `profile` loads and where it computes, while it runs (preparing, ready
+    /// or stopping, as its memory is still held); None while it is stopped or has failed.
+    pub fn placed(&self, profile: Profile) -> Option<Placed> {
+        let shared = self.inner.shared.lock().unwrap();
+        let (_, owner) = shared.slots[profile.index()].owner.as_ref()?;
+        (!matches!(owner.health().state, State::Stopped | State::Failed)).then(|| owner.placed())
+    }
+
+    /// Whether the latest start that asked for `auto` computes on the CPU: an `auto` start on
+    /// this PC chooses the same until a GPU, a driver or a Vulkan loader comes or goes (on Linux,
+    /// the CPU build when the Vulkan build lists no device, [`Code::SpeechServerCpuFallback`]).
+    /// A run that has ended still tells it. False before any `auto` start has chosen its build.
+    pub fn auto_on_cpu(&self) -> bool {
+        let shared = self.inner.shared.lock().unwrap();
+        shared
+            .slots
+            .iter()
+            .filter_map(|slot| slot.owner.as_ref())
+            .filter_map(|(id, owner)| owner.placed().auto_on_cpu.map(|on_cpu| (*id, on_cpu)))
+            .max_by_key(|(id, _)| *id)
+            .is_some_and(|(_, on_cpu)| on_cpu)
     }
 
     /// Start `profile`. `expected_generation` is the one `state` showed the caller: a

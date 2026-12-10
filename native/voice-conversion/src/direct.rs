@@ -241,6 +241,13 @@ impl DirectVoice {
         state.requested && state.mode == "converted"
     }
 
+    /// The options of the conversion asked for, as its start took them (the request's, which may
+    /// differ from the saved settings); None while none is. Read as [`Self::converting_requested`].
+    pub fn converting_options(&self) -> Option<Value> {
+        let state = self.state();
+        (state.requested && state.mode == "converted").then(|| state.options.clone())
+    }
+
     /// True while a conversion runs that speech can be sent through.
     pub fn speaking_available(&self) -> bool {
         Self::converting(&self.state()).is_some()
@@ -684,6 +691,22 @@ mod tests {
         voice.state().observation = monotonic_ns() + 3_600_000_000_000;
         let (first, second) = (voice.health().observation_id, voice.health().observation_id);
         assert_eq!(second.parse::<u64>().unwrap(), first.parse::<u64>().unwrap() + 1);
+    }
+
+    /// The resource budget counts a conversion by the options its start took (#1971), not by the
+    /// settings saved since; a passthrough, or a conversion stopped, has none.
+    #[test]
+    fn the_options_of_the_conversion_asked_for_are_its_starts() {
+        let told = told();
+        let voice = recorded_voice(&told);
+        assert_eq!(voice.converting_options(), None);
+        let options = serde_json::json!({ "engine": "rvc", "device": "cuda" });
+        voice.start(microphone(), 0, "converted", options.clone(), None, None).unwrap();
+        assert_eq!(voice.converting_options(), Some(options));
+        voice.stop();
+        assert_eq!(voice.converting_options(), None);
+        voice.start(microphone(), 2, "passthrough", Value::Null, None, None).unwrap();
+        assert_eq!(voice.converting_options(), None);
     }
 
     #[test]

@@ -122,7 +122,8 @@ impl Launcher for OwnedLauncher {
 enum State {
     #[default]
     Stopped,
-    Starting,
+    /// With the device the start asked for.
+    Starting(Device),
     Ready { gpu: bool, synthesis: Synthesis, speed: f64 },
     Failed(String),
 }
@@ -212,11 +213,23 @@ impl InAppVoicevox {
     pub fn status(&self) -> Value {
         match &*locked(&self.shared.state) {
             State::Stopped => json!({ "state": "stopped", "gpu": null, "synthesis": null, "speed": null, "error_code": null }),
-            State::Starting => json!({ "state": "starting", "gpu": null, "synthesis": null, "speed": null, "error_code": null }),
+            State::Starting(_) => json!({ "state": "starting", "gpu": null, "synthesis": null, "speed": null, "error_code": null }),
             State::Ready { gpu, synthesis, speed } => {
                 json!({ "state": "ready", "gpu": gpu, "synthesis": synthesis.name(), "speed": (speed * 100.0).round() / 100.0, "error_code": null })
             }
             State::Failed(code) => json!({ "state": "failed", "gpu": null, "synthesis": null, "speed": null, "error_code": code }),
+        }
+    }
+
+    /// Where the worker that reads aloud computes, for the resource budget (#1971): while it
+    /// starts, the device its start asked for; once it is ready, where it says it runs. None while
+    /// none starts or runs. The saved device may have changed since: a worker is replaced only at
+    /// the next message.
+    pub fn placement(&self) -> Option<Device> {
+        match &*locked(&self.shared.state) {
+            State::Starting(device) => Some(*device),
+            State::Ready { gpu, .. } => Some(if *gpu { Device::Gpu } else { Device::Cpu }),
+            State::Stopped | State::Failed(_) => None,
         }
     }
 
@@ -253,7 +266,7 @@ impl InAppVoicevox {
         if let Some(old) = locked(&shared.worker).take() {
             old.end();
         }
-        *locked(&shared.state) = State::Starting;
+        *locked(&shared.state) = State::Starting(device);
         let started = self.start(&files, device, style, cancelled);
         let mut state = locked(&shared.state);
         match started {
@@ -526,10 +539,12 @@ mod tests {
                 return Ok(Pipes { input: Box::new(request_in), output: Box::new(event_out), stop });
             }
             let synthesis = Synthesis::parse(&args[args.iter().position(|a| a == "--synthesis").unwrap() + 1]).unwrap();
+            // The worker runs where it was asked to.
+            let gpu = args.windows(2).any(|pair| pair == ["--device", "gpu"]);
             let core = FakeCore { frames: self.frames, whole_calls: self.whole_calls.clone() };
             thread::spawn(move || {
                 let voices = vec![Voice { speaker_uuid: "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9".into(), name: "ずんだもん".into(), styles: vec![Style { id: 3, name: "ノーマル".into() }] }];
-                Event::Ready(Ready { version: "0.17.1".into(), gpu: true, threads: 4, synthesis, voices }).write(&mut event_in).unwrap();
+                Event::Ready(Ready { version: "0.17.1".into(), gpu, threads: 4, synthesis, voices }).write(&mut event_in).unwrap();
                 let (sender, requests) = channel();
                 thread::spawn(move || {
                     let mut input = request_out;
@@ -626,6 +641,35 @@ mod tests {
         voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
         assert_eq!(launcher.launches().len(), 6);
         assert!(launcher.stops.load(Ordering::SeqCst) >= 5, "each measurement and each replaced worker ended");
+    }
+
+    /// The resource budget counts the worker where it runs (#1971): while it starts, on the device
+    /// its start asked for; once it is ready, where it says it runs. A change of the saved device
+    /// replaces it only at the next message, so the saved one is not read.
+    #[test]
+    fn the_placement_is_the_workers_own() {
+        let launcher = FakeLauncher::new(2.0);
+        let voicevox = engine(launcher.clone());
+        assert_eq!(voicevox.placement(), None);
+        let seen = Mutex::new(Vec::new());
+        voicevox
+            .prepare(Device::Gpu, 3, &|| {
+                seen.lock().unwrap().push(voicevox.placement());
+                false
+            })
+            .unwrap();
+        let seen = seen.into_inner().unwrap();
+        assert!(!seen.is_empty() && seen.iter().all(|placement| *placement == Some(Device::Gpu)), "while it starts: {seen:?}");
+        assert_eq!(voicevox.placement(), Some(Device::Gpu));
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        assert_eq!(voicevox.placement(), Some(Device::Cpu));
+        voicevox.stop();
+        assert_eq!(voicevox.placement(), None);
+        let mut failing = FakeLauncher::new(2.0);
+        Arc::get_mut(&mut failing).unwrap().fail_measure = Some(codes::GPU_UNAVAILABLE);
+        let failed = engine(failing);
+        assert!(failed.prepare(Device::Gpu, 3, &|| false).is_err());
+        assert_eq!(failed.placement(), None, "a failed start runs nothing");
     }
 
     #[test]

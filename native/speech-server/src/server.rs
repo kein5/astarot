@@ -92,6 +92,30 @@ impl Health {
     }
 }
 
+/// What a start loads and where it computes, as far as it has come: the resource budget counts a
+/// server that runs by these, not by the settings saved since (#1971).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placed {
+    /// The model file the start loads.
+    pub model: String,
+    /// The device asked for until the build is chosen; then the one passed to `--device`, with
+    /// `auto` and `gpu` resolved.
+    pub device: String,
+    /// The bundled build, once chosen; None before the choice and for a fixed executable.
+    pub build: Option<Build>,
+    /// For a start that asked for `auto`, once its build is chosen: whether it computes on the
+    /// CPU. An `auto` start on this PC chooses the same until a GPU, a driver or a Vulkan loader
+    /// comes or goes. None for a start that asked for another device, and before the choice.
+    pub auto_on_cpu: Option<bool>,
+}
+
+impl Placed {
+    /// Whether the start computes on the CPU: the CPU build, or the device `cpu`.
+    pub fn on_cpu(&self) -> bool {
+        self.build == Some(Build::Cpu) || self.device == "cpu"
+    }
+}
+
 /// The fields of [`StartOptions`] that name a model file the server loads, as
 /// [`Health::unreadable`] names them.
 pub const UNREADABLE_FIELDS: [&str; 4] = ["model", "vad_model", "diarization_model", "voice_file"];
@@ -229,6 +253,8 @@ struct Shared {
     options: StartOptions,
     /// The bundled build this start runs; None for a fixed executable or before the choice.
     build: Option<Build>,
+    /// Whether an `auto` start computes on the CPU, once its build is chosen ([`Placed`]).
+    auto_on_cpu: Option<bool>,
     started: bool,
     thread: Option<(ThreadId, JoinHandle<()>)>,
     child: Option<Arc<OwnedChild>>,
@@ -236,6 +262,12 @@ struct Shared {
     standby: Option<Arc<LowLatencyStandby>>,
     warm_token: Option<Arc<Cancel>>,
     cleanup_ok: bool,
+}
+
+impl Shared {
+    fn placed(&self) -> Placed {
+        Placed { model: self.options.model.clone(), device: self.options.device.clone(), build: self.build, auto_on_cpu: self.auto_on_cpu }
+    }
 }
 
 struct Inner {
@@ -261,6 +293,7 @@ impl SpeechServer {
             health: Health::stopped(),
             options,
             build: None,
+            auto_on_cpu: None,
             started: false,
             thread: None,
             child: None,
@@ -322,6 +355,11 @@ impl SpeechServer {
     /// The bundled build this start runs, once chosen.
     pub fn build(&self) -> Option<Build> {
         self.inner.shared.lock().unwrap().build
+    }
+
+    /// What this start loads and where it computes, read together ([`Placed`]).
+    pub fn placed(&self) -> Placed {
+        self.inner.shared.lock().unwrap().placed()
     }
 
     pub fn start(&self) -> Result<(), Code> {
@@ -616,6 +654,7 @@ impl Inner {
             shared.build = Some(choice.build);
             shared.health.notice = choice.notice;
             shared.options.device = choice.device.clone();
+            shared.auto_on_cpu = (asked == "auto").then(|| shared.placed().on_cpu());
         }
         if choice.device != asked {
             if let Some(hook) = &self.hooks.on_device {

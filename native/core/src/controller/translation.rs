@@ -1139,6 +1139,8 @@ impl Core {
         if config.read(keys::ENABLE_TRANSLATION) {
             return ok(json!(true));
         }
+        // Safe mode counts it as on while its model loads (#1971).
+        let _start = self.budget_start(super::readiness::Feature::Translation);
         let engine = config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&config.read(keys::SELECTED_TAB_NO)).to_owned();
         if engine != LOCAL_ENGINE && self.engine_status(&engine) && !self.engine_status(LOCAL_ENGINE) {
             // A connected provider does not need the local model.

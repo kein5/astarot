@@ -20,6 +20,7 @@ mod voicevox;
 pub use platform::{NativeVoice, NoGate, VoicePlatform};
 
 use super::messages::{SpeechStage, SpokenMessage};
+use super::resource_budget;
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::config::{Platform, TabSlots};
@@ -1710,9 +1711,11 @@ impl Voice {
 
     /// A start a request asked for, read at the boundary ([`crate::protocol::input`]): `None`
     /// when it was refused there.
-    fn start_direct(&self, start: Option<DirectStart>) -> Reply {
+    fn start_direct(&self, core: &Core, start: Option<DirectStart>) -> Reply {
         let Some(DirectStart { source, generation, mode, options }) = start else { return refused(400, RouteCode::SourceBridgeSourceInvalid.as_str()) };
         let converted = mode == DirectMode::Converted;
+        // Safe mode counts a conversion as on while its worker is made (#1971).
+        let _start = converted.then(|| core.budget_start(super::readiness::Feature::Rvc));
         let _settings = self.settings_lock.lock().unwrap();
         let outcome = (|| -> astarot_voice_conversion::Result<()> {
             if self.direct_closed.load(Ordering::SeqCst) {
@@ -1940,25 +1943,32 @@ impl Core {
 
     /// What the resource budget (#1971) reads of the voice, without touching the states the UI
     /// observes: whether text to speech is on or a start of it is under way (its servers may be
-    /// loading their models), the roles it reads in as the start would choose them, which of its
-    /// voices are loaded now, whether
-    /// in-app VOICEVOX runs on the GPU, and whether the voice changer is asked to convert.
-    /// Everything off and no role before the voice is made.
+    /// loading their models), the roles a start reads in as it would choose them now, where
+    /// in-app VOICEVOX is saved to run and where its worker runs, and whether the voice changer
+    /// is asked to convert, with the options its start took. Everything off and no role before
+    /// the voice is made.
     pub(crate) fn voice_budget(&self) -> VoiceBudget {
         let Some(voice) = self.voice() else { return VoiceBudget::default() };
         let settings = voice.bus.settings();
         let starting = !voice.owner.lock().unwrap().attempts.is_empty();
+        let enabled = voice.bus.tts_enabled();
+        let conversion = voice.direct.converting_options().map(|options| resource_budget::Conversion {
+            rvc: options.get("engine").and_then(Value::as_str) == Some("rvc"),
+            device: options.get("device").and_then(Value::as_str).unwrap_or("auto").to_owned(),
+        });
         VoiceBudget {
-            tts_on: voice.bus.tts_enabled() || starting,
-            // A start that would be refused reads in no role, and loads nothing.
-            tts_roles: Voice::roles_of(self, &settings, self.config().read(keys::ENABLE_TRANSLATION)).unwrap_or_default(),
+            tts_on: enabled || starting,
+            // Text to speech that is on starts no server when the tab changes: only a start reads
+            // the roles in. A start that would be refused reads in no role, and loads nothing.
+            tts_roles: if enabled && !starting {
+                Vec::new()
+            } else {
+                Voice::roles_of(self, &settings, self.config().read(keys::ENABLE_TRANSLATION)).unwrap_or_default()
+            },
             voicevox_on_gpu: matches!(settings.voicevox_device_on(voice.tts_platform()), astarot_tts::settings::Device::Gpu),
-            // A language's model stays loaded after the tab changes away from it, until it is
-            // released: what runs counts while text to speech is on.
-            japanese_held: self.speech_servers().is_running(Profile::Japanese)
-                || matches!(voice.voicevox.status()["state"].as_str(), Some("starting" | "ready")),
-            multilingual_held: self.speech_servers().is_running(Profile::Multilingual),
-            rvc_on: voice.direct.converting_requested(),
+            voicevox_running: voice.voicevox.placement().map(|device| device == astarot_voicevox::protocol::Device::Gpu),
+            rvc_on: conversion.is_some(),
+            conversion,
         }
     }
 
@@ -2369,7 +2379,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.command("/set/data/direct_voice_settings", OPEN, |core, settings| with_voice(core, |voice| voice.set_direct_settings(core, settings)));
     b.with("/get/data/direct_voice_state", OPEN, |core, _| with_voice(core, |voice| ok(voice.direct_state())));
     b.with("/get/data/io_flow", OPEN, |core, _| core.io_flow());
-    b.command("/run/start_direct_voice", OPEN, |core, start| with_voice(core, |voice| voice.start_direct(start)));
+    b.command("/run/start_direct_voice", OPEN, |core, start| with_voice(core, |voice| voice.start_direct(core, start)));
     b.with("/run/stop_direct_voice", OPEN, |core, _| with_voice(core, Voice::stop_direct));
     // The voice audition of the TTS catalog (#415).
     b.with("/get/data/voice_audition_state", OPEN, |core, _| with_voice(core, |voice| ok(voice.audition.status())));
@@ -2492,6 +2502,38 @@ mod tests {
         drop(watches);
     }
 
+    // #1971: text to speech that is on starts no server when the tab or the settings change: only a
+    // start reads the roles in. The memories count what is on by what runs, and what a start of
+    // it would read in while it is off or a start is under way.
+    #[test]
+    fn text_to_speech_that_is_on_reads_in_no_role_until_a_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        let voice = Arc::clone(core.voice().expect("the voice is made"));
+        let settings = VoiceSettings::read_fields(&json!({ "mode": "original", "mic_mode": "off", "output_device": "Speakers" })).unwrap();
+        voice.bus.configure(settings.clone());
+        let roles = Voice::roles_of(&core, &settings, false).expect("your language is read");
+        assert!(!roles.is_empty());
+
+        let off = core.voice_budget();
+        assert_eq!((off.tts_on, off.tts_roles.clone(), off.voicevox_running, off.conversion.clone(), off.rvc_on), (false, roles.clone(), None, None, false));
+
+        assert!(voice.bus.set_enabled(true, None));
+        let on = core.voice_budget();
+        assert_eq!((on.tts_on, on.tts_roles), (true, Vec::new()), "the tab or settings changed while it is on start nothing");
+
+        let attempt = Arc::new(AtomicBool::new(false));
+        voice.owner.lock().unwrap().attempts.push(Arc::clone(&attempt));
+        let starting = core.voice_budget();
+        assert_eq!((starting.tts_on, starting.tts_roles), (true, roles.clone()), "a start under way reads its roles in");
+
+        assert!(voice.bus.set_enabled(false, None));
+        assert_eq!(core.voice_budget().tts_on, true, "off with a start under way: it counts until the start ends");
+        voice.owner.lock().unwrap().attempts.clear();
+        assert_eq!(core.voice_budget().tts_on, false);
+    }
+
     #[test]
     fn a_new_run_on_the_same_port_belongs_to_its_own_process() {
         // `test_owned_exit_before_first_pcm_and_port_reuse_keep_process_identity`: a request
@@ -2517,12 +2559,15 @@ mod tests {
 /// The voice as the resource budget reads it ([`Core::voice_budget`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct VoiceBudget {
+    /// Text to speech is on, or a start of it is under way.
     pub tts_on: bool,
+    /// The roles a start reads in, while text to speech is off or starting; none while it is on.
     pub tts_roles: Vec<&'static str>,
+    /// In-app VOICEVOX is saved to run on the GPU.
     pub voicevox_on_gpu: bool,
-    /// The Japanese voice's server, or in-app VOICEVOX, is loaded now.
-    pub japanese_held: bool,
-    /// The multilingual voice's server is loaded now.
-    pub multilingual_held: bool,
+    /// In-app VOICEVOX's worker, starting or ready: whether it runs on the GPU.
+    pub voicevox_running: Option<bool>,
     pub rvc_on: bool,
+    /// The conversion asked for, by the options its start took.
+    pub conversion: Option<resource_budget::Conversion>,
 }

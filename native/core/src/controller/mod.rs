@@ -256,6 +256,8 @@ pub struct Core {
     readiness: Arc<readiness::Watch>,
     /// The sizes of the memories safe mode's line is drawn from ([`resource_budget`], #1971).
     capacity: Arc<resource_budget::Capacity>,
+    /// The starts of the main switches under way, which safe mode counts as on ([`resource_budget`]).
+    budget_starts: resource_budget::Starts,
 }
 
 impl Core {
@@ -305,6 +307,7 @@ impl Core {
             microphone: Arc::default(),
             readiness: readiness::Watch::new(),
             capacity: Arc::default(),
+            budget_starts: resource_budget::Starts::default(),
         })
     }
 

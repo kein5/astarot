@@ -31,3 +31,21 @@ pub(crate) fn core(dir: &std::path::Path, services: Services) -> Arc<Core> {
     let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
     Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), services)
 }
+
+/// A core like [`core`] on a PC with the memories of `machine`.
+pub(crate) fn core_on(dir: &std::path::Path, machine: super::resource_budget::Machine) -> Arc<Core> {
+    core(dir, Services { machine_memory: Arc::new(move || machine), ..Services::default() })
+}
+
+/// What the switches are predicted to use once the memories' sizes, read on a thread of their
+/// own, are known.
+pub(crate) fn resource_outlook(core: &Core) -> super::resource_budget::Outlook {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        if let Some(outlook) = core.resource_outlook() {
+            return outlook;
+        }
+        assert!(std::time::Instant::now() < deadline, "the memories' sizes were never read");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}

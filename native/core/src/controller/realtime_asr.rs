@@ -1857,6 +1857,22 @@ mod tests {
         core.realtime().toggle().restarting[0] = false;
     }
 
+    // #1971: a realtime session's start turns the recorder's switch setting off while the session
+    // runs, and the switch shows on: the memories count the session as the switch on.
+    #[test]
+    fn a_realtime_session_counts_as_its_switch_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let machine = super::super::resource_budget::Machine { gpu: Some(8 << 30), ram: Some(32 << 30) };
+        let core = super::super::test_support::core_on(dir.path(), machine);
+        let on = || super::super::test_support::resource_outlook(&core).on;
+        assert_eq!(on()[1..3], [false, false]);
+        core.realtime().state().requested[0] = true;
+        assert_eq!(on()[1..3], [true, false], "Mic input's session");
+        core.realtime().state().requested = [false, true];
+        assert_eq!(on()[1..3], [false, true], "Listening's session");
+        core.realtime().state().requested[1] = false;
+    }
+
     // #1999: a switch ON that found Mic input's session running started nothing. Coming between a
     // loss's count and the loss's stop of the session, it answered on, and the loss then stopped
     // the session: it does not count as Mic input's start, so Settings' resume stays declined. The
