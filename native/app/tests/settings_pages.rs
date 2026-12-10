@@ -2048,3 +2048,25 @@ fn rvc_a_change_kept_behind_another_is_sent_after_the_page_is_left() {
     assert!(!stage.app.rvc.holds());
     assert!(run.link.shutdown(TIMEOUT));
 }
+
+#[test]
+fn rvc_a_change_on_its_way_when_the_core_ends_is_not_waited_for() {
+    let _language = astarot_i18n::testing::use_language("en");
+    use astarot_i18n::keys::voice;
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Rvc);
+    stage.frames_until("the state is read", |stage| !stage.says(&voice::INPUT_UNKNOWN.to_string()));
+    // A runtime folder picked: it is sent in the frame that takes the pick, and the core ends
+    // before a later frame takes the answer.
+    stage.click(Role::Button, &format!("{}: Choose folder", voice::VC_RVC_RUNTIME));
+    let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
+    let folder = tempfile::tempdir().expect("tempdir");
+    stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![folder.path().to_path_buf()]));
+    stage.frames(1);
+    assert!(run.link.shutdown(TIMEOUT));
+    assert!(!run.link.is_ready());
+    // At exit the page waits no longer than for the core to say how the change ended.
+    let config = run.link.backend().core().config();
+    eventually("the change is answered", || !stage.app.rvc.waits(config, &run.link));
+}

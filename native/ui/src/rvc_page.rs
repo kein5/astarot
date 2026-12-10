@@ -421,6 +421,9 @@ impl RvcPage {
     /// Whether a change still waits for the core's answer, or was kept and is not sent yet; what
     /// was kept is sent as soon as it can be.
     pub fn waits(&mut self, config: &Config, link: &CoreLink) -> bool {
+        // The answers are taken also after the core has ended: it answers what it did not
+        // finish as ended, and the exit does not wait for those.
+        self.writes.poll(link);
         if link.is_ready() {
             self.deliver(link, config, Instant::now());
         }
