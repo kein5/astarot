@@ -14,7 +14,10 @@ mod common;
 
 use common::{error_code, Setup, Ui};
 use serde_json::{json, Value};
-use std::sync::{Arc, Mutex};
+use std::collections::VecDeque;
+use std::io::{Read, Write};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 use astarot_core::controller::translation::{LocalError, LocalSetup, LocalTranslation};
 use astarot_core::controller::Services;
 use astarot_translation::fake::FakeProviders;
@@ -316,6 +319,156 @@ fn a_check_of_the_old_address_does_not_drop_the_connection_a_new_one_put_in() {
         assert_eq!(ui.ok(&format!("/get/data/selected_{name}_model"), None), model, "{name}");
         ui.ok("/run/shutdown", None);
         assert_eq!(ui.saved()[format!("{}_URL", name.to_uppercase())], json!(url), "{name}");
+        ui.stop();
+    }
+}
+
+/// What [`Scripted`] does with one connection.
+#[derive(Clone, Copy)]
+enum Step {
+    /// Closes it without answering: the request fails at once.
+    Close,
+    /// Tells the test that it came, then waits until the test lets it go, at most `for_at_most`,
+    /// and answers, or closes it without answering when `answers` is false.
+    Hold { answers: bool, for_at_most: Duration },
+}
+
+/// A stand-in LM Studio and Ollama on a loopback port, which does with each connection, in the
+/// order they come, the next step the test scripted, and answers when none is left. Every
+/// answer lists one model, `old`: `data[].id` for LM Studio's `/models`, `models[].name` for
+/// Ollama's `/api/tags`, and Ollama's root needs only the 200.
+struct Scripted {
+    url: String,
+    steps: Arc<Mutex<VecDeque<Step>>>,
+    came: mpsc::Receiver<()>,
+    release: mpsc::Sender<()>,
+}
+
+impl Scripted {
+    fn start(prefix: &str, steps: &[Step]) -> Scripted {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://127.0.0.1:{}{prefix}", listener.local_addr().unwrap().port());
+        let steps = Arc::new(Mutex::new(steps.iter().copied().collect::<VecDeque<_>>()));
+        let (came_tx, came) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let released = Arc::new(Mutex::new(released));
+        let script = Arc::clone(&steps);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let step = script.lock().unwrap().pop_front();
+                let (came_tx, released) = (came_tx.clone(), Arc::clone(&released));
+                std::thread::spawn(move || {
+                    let mut head = Vec::new();
+                    let mut byte = [0u8; 1];
+                    while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                        head.push(byte[0]);
+                    }
+                    let answers = match step {
+                        None => true,
+                        Some(Step::Close) => false,
+                        Some(Step::Hold { answers, for_at_most }) => {
+                            let _ = came_tx.send(());
+                            let _ = released.lock().unwrap().recv_timeout(for_at_most);
+                            answers
+                        }
+                    };
+                    if answers {
+                        let body = r#"{"data":[{"id":"old"}],"models":[{"name":"old"}]}"#;
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body.as_bytes()));
+                    }
+                });
+            }
+        });
+        Scripted { url, steps, came, release }
+    }
+
+    /// Scripts the next connections.
+    fn then(&self, steps: &[Step]) {
+        self.steps.lock().unwrap().extend(steps.iter().copied());
+    }
+
+    /// Waits until a held connection came.
+    fn wait_held(&self, what: &str) {
+        self.came.recv_timeout(common::TIMEOUT).unwrap_or_else(|_| panic!("{what} did not reach the server"));
+    }
+
+    /// Lets a held connection go on.
+    fn release(&self) {
+        let _ = self.release.send(());
+    }
+}
+
+/// The servers that can be checked at first use, with the stand-in's models and its prefix.
+const LOCAL_SERVERS: [(&str, &str, &str, &str); 2] =
+    [("lmstudio", "LMStudio", "/lmstudio/v1", "qwen"), ("ollama", "Ollama", "/ollama", "phi4")];
+
+/// A tab's engine, chosen: the request is sent, not waited for.
+fn choose_engine(ui: &Ui, engine: &str) -> usize {
+    let mut engines = ui.ok("/get/data/selected_translation_engines", None);
+    engines["1"] = json!(engine);
+    ui.send("/set/data/selected_translation_engines", Some(engines))
+}
+
+/// A tab that chooses LM Studio or Ollama checks the saved address first (#457), under the
+/// tabs' request, not under the server's lock key. A new address saved meanwhile was connected,
+/// and the check of the old one then dropped that connection and its model on failing: the save
+/// had answered success, and the tab fell back as if the server could not be used (#2020, the
+/// first of the two paths PR #2021 left). The check now keeps what it found only while the
+/// address it asked is still the saved one. The old address here takes the check and is held
+/// until the new one is saved, then closed: the order does not hang on timing.
+#[test]
+fn a_check_at_first_use_does_not_drop_the_connection_a_new_address_put_in() {
+    let fake = FakeProviders::start();
+    for (name, engine, prefix, model) in LOCAL_SERVERS {
+        fake.models(prefix, &[model]);
+        // The start-up check fails at once, so that the tab's choice checks the address again.
+        let old = Scripted::start(prefix, &[Step::Close]);
+        let (ui, _) = start(&fake, json!({ format!("{}_URL", name.to_uppercase()): old.url.clone() }));
+        assert_eq!(ui.ready()[format!("/get/data/connected_{name}")], false, "{name}");
+        old.then(&[Step::Hold { answers: false, for_at_most: common::TIMEOUT }]);
+        let mark = choose_engine(&ui, engine);
+        old.wait_held("the check at first use");
+        let (save, url) = (format!("/set/data/{name}_url"), fake.url_of(prefix));
+        assert_eq!(ui.ok(&save, Some(json!(url))), json!(url), "{name}: the save does not wait for the check");
+        old.release();
+        let chosen = ui.wait_endpoint(mark, "/set/data/selected_translation_engines");
+        assert_eq!(chosen["result"]["1"], engine, "{name}: the tab keeps the server: {chosen}");
+        assert_eq!(ui.ok(&format!("/get/data/connected_{name}"), None), true, "{name}: the new connection stays");
+        assert_eq!(ui.ok(&format!("/get/data/selected_{name}_model"), None), model, "{name}");
+        assert_eq!(ui.ok(&format!("/get/data/selectable_{name}_model_list"), None), json!([model]), "{name}");
+        ui.ok("/run/shutdown", None);
+        assert_eq!(ui.saved()[format!("{}_URL", name.to_uppercase())], json!(url), "{name}");
+        ui.stop();
+    }
+}
+
+/// A check at first use that began before a check of the same address keeps nothing when that
+/// check ended first: the later answer stands. Here the server answers the check at first use
+/// only after it went away for the check from the settings, which answered that it failed; the
+/// check at first use must not put the connection back behind that answer.
+#[test]
+fn a_check_at_first_use_keeps_nothing_when_a_check_from_the_settings_ended_first() {
+    let fake = FakeProviders::start();
+    for (name, engine, prefix, _) in LOCAL_SERVERS {
+        let server = Scripted::start(prefix, &[Step::Close]);
+        let (ui, _) = start(&fake, json!({ format!("{}_URL", name.to_uppercase()): server.url.clone() }));
+        assert_eq!(ui.ready()[format!("/get/data/connected_{name}")], false, "{name}");
+        server.then(&[Step::Hold { answers: true, for_at_most: common::TIMEOUT }, Step::Close]);
+        let mark = choose_engine(&ui, engine);
+        server.wait_held("the check at first use");
+        let check = format!("/run/{name}_connection");
+        let failed = format!("CONNECTION_{}_FAILED", name.to_uppercase());
+        assert_eq!(refused(&ui, &check, Value::Null), (failed, json!(false)), "{name}");
+        server.release();
+        let chosen = ui.wait_endpoint(mark, "/set/data/selected_translation_engines");
+        assert_eq!(chosen["result"]["1"], "CTranslate2", "{name}: the tab falls back as the check said: {chosen}");
+        assert_eq!(ui.ok(&format!("/get/data/connected_{name}"), None), false, "{name}: the connection stays dropped");
+        assert_eq!(ui.ok(&format!("/get/data/selected_{name}_model"), None), Value::Null, "{name}");
         ui.stop();
     }
 }
