@@ -347,20 +347,20 @@ fn validate(report: &Report) -> Result<(), Code> {
     if labels.iter().all(|label| valid_label(label)) && talk_ai::valid(&report.talk_ai) { Ok(()) } else { Err(Code::CompanionInvalid) }
 }
 
-/// What the app uses of the PC now, as the hexagram shows it (#1924): its one figure (the GPU
-/// memory the app uses, else its main memory), the level its rings are drawn in, and all of it in
-/// words for a screen reader. The main window works them out in the UI language
+/// What the app uses of the PC now, as the hexagram shows it (#1924): its one figure with its
+/// short name (the GPU memory the app uses, else its main memory) and the level its rings are
+/// drawn in. The main window works them out in the UI language
 /// (src-ui/logics/resources/resourceUsage.ts) and sends them while the hexagram is on.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Resources {
-    /// The figure, as "3.2 GB"; empty while there is none to show.
+    /// The figure with its short name, as "VRAM 3.2 GB"; empty while there is none to show.
     value: String,
     /// `within`, `over_line` or `nearly_full`; none while there is no reading.
     level: Option<String>,
 }
 
 const RESOURCE_LEVELS: [&str; 3] = ["within", "over_line", "nearly_full"];
-/// The longest figure: a few digits and a unit.
+/// The longest figure: a short name, a few digits and a unit.
 const MAX_FIGURE: usize = 16;
 
 fn valid_resources(resources: &Resources) -> bool {
@@ -2112,8 +2112,23 @@ mod tests {
         assert_eq!(sender_is("main", &[PANEL, HANDLE], true), Err(Code::CompanionForbidden));
     }
 
+    /// What the app uses of the PC (#1924) is a short figure without control characters and one
+    /// of the readout's levels, or none.
+    #[test]
+    fn the_resources_are_a_short_figure_and_a_known_level() {
+        let glance = |value: &str, level: Option<&str>| Resources { value: value.into(), level: level.map(Into::into) };
+        for good in [glance("3.2 GB", Some("within")), glance("12.0 GB", Some("over_line")), glance("1234567890123456", Some("nearly_full")), glance("", None)] {
+            assert!(valid_resources(&good), "{good:?}");
+        }
+        for bad in [glance("3.2 GB", Some("full")), glance("3.2\nGB", Some("within")), glance("3.2\u{7}GB", None), glance("12345678901234567", None)] {
+            assert!(!valid_resources(&bad), "{bad:?}");
+        }
+    }
+
     /// What the app uses of the PC (#1924) comes from the main window only, in its shape, and the
-    /// hexagram is told only when it changed.
+    /// hexagram is told only when it changed. Dropping `Companion` pulls `tray::Items` into the
+    /// test binary, which lacks the Windows manifest (as `companion_take_only_drains_for_the_main_window`).
+    #[cfg(not(windows))]
     #[test]
     fn the_resources_come_from_the_main_window_and_tell_only_a_change() {
         let state = Companion::default();
