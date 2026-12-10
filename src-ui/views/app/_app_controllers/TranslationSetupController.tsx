@@ -89,12 +89,16 @@ export const TranslationSetupController = () => {
             const selectedStill = currentSelectedCTranslate2WeightType.data === waiting.weightType;
             if (selectedStill && block && block.reason !== "resource_budget") return;
             setWaiting(null);
-            showNotification_Success(t("studio.setup_translation_ready"), { category_id: "translation_setup_ready" });
-            if (!selectedStill) return;
+            // Only a switch this turns on is said to be turned on: with another model selected since,
+            // safe mode's hold, or the switch already on, the notice says only that the model is here.
+            const turnsOn = selectedStill && !block && currentTranslationStatus.data !== true;
+            showNotification_Success(turnsOn ? t("studio.setup_translation_ready") : t("studio.setup_translation_downloaded"),
+                { category_id: "translation_setup_ready" });
+            if (turnsOn) setTranslation(true);
             // Not turned on by itself while safe mode holds it: the model stays, and the switch says why.
-            if (block) {
+            else if (selectedStill && block) {
                 showNotification_Warning(`${t("main_page.translation")}: ${switchBlockText(block, t)}`, { category_id: "translation_setup_budget" });
-            } else if (currentTranslationStatus.data !== true) setTranslation(true);
+            }
         } else if (abandoned) {
             setWaiting(null);  // cancelled or failed; its own notice says why
         }

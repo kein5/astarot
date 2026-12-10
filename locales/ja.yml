@@ -3325,6 +3325,7 @@ studio:
     startup_status: "ASTAROTを起動しています。準備ができると操作できます。"
     startup_step: "手順 {{step}}/{{total}}"
     setup_translation_ready: "翻訳モデルを取得しました。翻訳をオンにします。"
+    setup_translation_downloaded: "翻訳モデルを取得しました。"
     setup_translation_resume: "ダウンロードが終わると翻訳をオンにします。モデルの選択やマイクのオン／オフは変わりません。"
     # #1820 (as decision 1 of PR #1806): the download's start got no answer, so nothing is applied or turned on by itself.
     setup_translation_unanswered: "ダウンロードの応答がなかったので、翻訳は自動ではオンになりません。モデルのダウンロードが終わったら、設定 → 翻訳のカードで適用してから、翻訳をオンにしてください。"
