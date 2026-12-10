@@ -5,7 +5,7 @@ use super::{Core, error, ok};
 use crate::config::{Setting, keys};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
-use crate::protocol::input::{FromRequest, Int, Measure, ObjectSetting, Text};
+use crate::protocol::input::{ExpectedWrite, FromRequest, Int, Measure, ObjectSetting, Text};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -52,6 +52,28 @@ pub fn store<T: 'static>(core: &Arc<Core>, key: Setting<T>, code: UiErrorCode) -
     move |data| match core.config().write_json(key, data.clone()) {
         Ok(value) => ok(value),
         Err(_) => error(code, core.config().read_json(key)),
+    }
+}
+
+/// A value stored through its check, made against the value the write read ([`ExpectedWrite`],
+/// AR-07 in `docs/spec/atomicity.md`): stored only while the saved value is still the one the
+/// write expects, compared under the lock the value is stored under, and otherwise answered
+/// `VALIDATION_CONFIG_VALUE_CHANGED` with the saved value, nothing changed. A refusal of the check
+/// answers `code` with the saved value, as [`store`] does, and so does a write without an expected
+/// value.
+pub fn store_expected<T: 'static>(core: &Arc<Core>, key: Setting<T>, code: UiErrorCode) -> impl Fn(&Value) -> Reply + Send + Sync + 'static {
+    let core = Arc::clone(core);
+    move |data| {
+        let config = core.config();
+        let written = match ExpectedWrite::from_request(data) {
+            ExpectedWrite::Any(value) => config.write_json(key, value).map(Some),
+            ExpectedWrite::Expecting { value, expected } => config.write_json_when(key, |saved| (*saved == expected).then_some(value)),
+        };
+        match written {
+            Ok(Some(value)) => ok(value),
+            Ok(None) => error(UiErrorCode::ValidationConfigValueChanged, config.read_json(key)),
+            Err(_) => error(code, config.read_json(key)),
+        }
     }
 }
 

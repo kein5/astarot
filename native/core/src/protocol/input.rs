@@ -68,6 +68,26 @@ impl FromRequest for Value {
     }
 }
 
+/// A write of a setting whose value is never such an object, made against the value it read
+/// (`/set/data/usage_presets`, AR-07 in `docs/spec/atomicity.md`): `{"value": …, "expected": …}`
+/// stores `value` only while the saved value is still `expected`. A request of any other shape is
+/// the value itself ([`ExpectedWrite::Any`]), stored whatever is saved, as before; the key's check
+/// decides what it keeps of either.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExpectedWrite {
+    Any(Value),
+    Expecting { value: Value, expected: Value },
+}
+
+impl FromRequest for ExpectedWrite {
+    fn from_request(data: &Value) -> Self {
+        match exactly(data, &["value", "expected"]) {
+            Some(object) => ExpectedWrite::Expecting { value: object["value"].clone(), expected: object["expected"].clone() },
+            None => ExpectedWrite::Any(data.clone()),
+        }
+    }
+}
+
 /// `str(data)`: the text of any value, as the Python backend made it (`null` is `"None"`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Text(pub String);

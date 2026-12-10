@@ -672,6 +672,20 @@ fn usage_presets_start_with_translation_and_keep_the_known_ids_in_order() {
         assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
         assert_eq!(answer["result"]["data"], picked, "{bad}");
     }
+    // A change made against the list it read (AR-07): stored while that list is still saved, and
+    // otherwise answered VALIDATION_CONFIG_VALUE_CHANGED with the saved list, nothing changed. The
+    // check still decides what it keeps, and a list it refuses keeps the saved one.
+    let translation = json!(["translation"]);
+    assert_eq!(ui.ok("/set/data/usage_presets", Some(json!({ "value": translation, "expected": picked }))), translation);
+    let stale = ui.request("/set/data/usage_presets", Some(json!({ "value": ["all"], "expected": picked })));
+    assert_eq!(error_code(&stale), "VALIDATION_CONFIG_VALUE_CHANGED");
+    assert_eq!(stale["result"]["data"], translation, "the saved list");
+    for bad in [json!({ "value": [], "expected": translation }), json!({ "value": ["all"] }), json!({ "value": ["all"], "expected": translation, "x": 1 })] {
+        let answer = ui.request("/set/data/usage_presets", Some(bad.clone()));
+        assert_eq!(error_code(&answer), "VALIDATION_CONFIG_VALUE_INVALID", "{bad}");
+        assert_eq!(answer["result"]["data"], translation, "{bad}");
+    }
+    assert_eq!(ui.ok("/set/data/usage_presets", Some(json!({ "value": picked, "expected": translation }))), picked);
     ui.ok("/run/shutdown", None);
     assert_eq!(ui.saved()["USAGE_PRESETS"], picked);
     ui.stop();

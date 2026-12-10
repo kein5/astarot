@@ -5,7 +5,7 @@
 //! [`mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
 
 use super::settings::{
-    compute_device, get, integer, integer_or_message, store, store_object, store_text, switch, threshold, transcription_model,
+    compute_device, get, integer, integer_or_message, store, store_expected, store_object, store_text, switch, threshold, transcription_model,
     vad_switch, vr_panel_font_size,
 };
 use super::{Core, languages, ok, ok_true};
@@ -329,7 +329,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         reply
     });
     b.get("/get/data/usage_presets", OPEN, keys::USAGE_PRESETS);
-    let presets = store(core, keys::USAGE_PRESETS, UiErrorCode::ValidationConfigValueInvalid);
+    // A change of the presets is made against the list the UI read (AR-07): a list another window
+    // saved meanwhile is not overwritten.
+    let presets = store_expected(core, keys::USAGE_PRESETS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/usage_presets", OPEN, presets);
     // Where the app is used (#1569): the usage presets' other axis.
     b.get("/get/data/usage_environment", OPEN, keys::USAGE_ENVIRONMENT);

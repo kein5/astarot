@@ -89,7 +89,7 @@ fn only_the_expected_states_are_kept_out_of_the_usage_events() {
         .collect();
     assert_eq!(
         unreported,
-        HashSet::from(["STEAMVR_AUTO_LAUNCH_UNAVAILABLE", "TRANSLATION_MODEL_MISSING", "WEIGHT_CTRANSLATE2_RETIRED", "VAD_UNAVAILABLE"]),
+        HashSet::from(["STEAMVR_AUTO_LAUNCH_UNAVAILABLE", "TRANSLATION_MODEL_MISSING", "WEIGHT_CTRANSLATE2_RETIRED", "VAD_UNAVAILABLE", "VALIDATION_CONFIG_VALUE_CHANGED"]),
         "a code that answers an expected state rather than a failure is not sent; every voice failure is"
     );
 }
@@ -113,7 +113,7 @@ fn every_area_but_speech_has_a_code_for_its_other_failures() {
 fn the_specification_s_codes_come_first_in_its_order() {
     let families: Vec<bool> = UiErrorCode::ALL.iter().map(|code| matches!(code.metadata().family, Family::Reply(_))).collect();
     let replies = families.iter().take_while(|reply| **reply).count();
-    assert_eq!(replies, 114, "the 114 codes of docs/spec/reference/error-codes.md");
+    assert_eq!(replies, 115, "the 115 codes of docs/spec/reference/error-codes.md");
     assert!(families[replies..].iter().all(|reply| !reply), "no code of the full error body after the others");
     assert_eq!(UiErrorCode::ALL[0].as_str(), "OVERLAY_RUNTIME_FAILED");
 }

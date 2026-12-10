@@ -281,6 +281,12 @@ impl Config {
         self.set_from(setting.name, change)
     }
 
+    /// [`Config::write_json_from`] where `change` may leave the saved value as it is (`None`), which
+    /// stores nothing and gives `Ok(None)` ([`Config::set_when`]).
+    pub fn write_json_when<T>(&self, setting: Setting<T>, change: impl FnOnce(&Value) -> Option<Value>) -> Result<Option<Value>, Invalid> {
+        self.set_when(setting.name, change)
+    }
+
     /// Stores a value the core worked out itself, without the check ([`Config::put`]).
     pub fn store_computed<T: SettingValue>(&self, setting: Setting<T>, value: T) {
         self.put(setting.name, value.to_stored());
