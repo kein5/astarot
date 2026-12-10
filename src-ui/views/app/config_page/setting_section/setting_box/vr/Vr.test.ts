@@ -55,10 +55,9 @@ for (const reset of [false, true]) test(`VR pending position write preserves the
     assert.equal(s.writes.length, 1);
     s.handlers().onChangeFunction("y_pos", 0.2);
     vi.advanceTimersByTime(50);
-    // The first write is still on its way: the next sends its own field alone and leaves the
-    // tracker and the position as the first one saves them.
-    assert.equal(s.writes.at(-1)?.tracker, null);
-    assert.equal(s.writes.at(-1)?.x_pos, null);
+    // The first write has no answer yet: the next carries its fields again with its own.
+    assert.equal(s.writes.at(-1)?.tracker, reset ? null : "LeftHand");
+    assert.equal(s.writes.at(-1)?.x_pos, reset ? 0 : 0.1);
     assert.equal(s.writes.at(-1)?.y_pos, 0.2);
 });
 
