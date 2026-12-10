@@ -1726,7 +1726,7 @@ mod tests {
         let drawn = |entry: &SettingEntry| entry.section != sections::VOICE_ROUTE && entry.section != sections::VIRTUAL_MIC;
         // What is left is found on the pages that are drawn: the mute sync, the speech of the
         // microphone and the monitor of the TTS page, the Device page's microphone, the desktop
-        // captions (which show what the microphone heard), the voice
+        // captions (which show what the microphone heard), the input the voice changer converts, the voice
         // changer's block length and chat reading (which translates as the microphone does)
         // speak of the microphone too.
         let without_voice: Vec<&str> = search("microphone", "en", drawn).iter().map(|entry| entry.id).collect();
@@ -1743,6 +1743,7 @@ mod tests {
                 "device.mic_check_volume",
                 "device.mic_threshold",
                 "device.voice_route",
+                "rvc.source",
                 "advanced.rvc_block_ms",
                 "ocr.status"
             ]

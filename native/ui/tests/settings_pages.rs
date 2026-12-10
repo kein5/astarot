@@ -1600,6 +1600,7 @@ fn the_voice_changer_page_says_what_it_does_and_what_start_waits_for() {
             serde_json::json!({ "observation_id": "3", "active": true, "mode": "converted", "conversion_verified": true, "output_route": "device", "settings": { "mode": "converted", "engine": "rvc" } }),
             Vec::new(),
         );
+        stage.app.config.set("DIRECT_VOICE_SETTINGS", serde_json::json!({ "mode": "converted", "engine": "rvc" })).expect("saved");
         stage.frames(3);
         assert!(stage.says(&voice::VC_ACTIVE.to_string()), "{language}");
         assert!(stage.find(Role::Button, &voice_ui::SELECT_RVC.to_string()).is_none(), "RVC is chosen");
