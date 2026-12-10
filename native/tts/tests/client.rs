@@ -312,13 +312,16 @@ fn a_voice_caption_is_sent_as_its_own_member_and_a_tag_before_the_text() {
     collect(&client, "明日は晴れです。", &CancelToken::new(), &options).unwrap();
     assert_eq!(
         server.posts(),
-        vec![("/v1/audio/speech".to_string(), json!({"input": "[calm, measured narration]明日は晴れです。", "voice": "none", "language": "ja",
-            "response_format": "pcm", "instructions": "穏やかに", "voice_caption": "落ち着いた低い声"}))]
+        vec![("/v1/audio/speech".to_string(), json!({"model": "Irodori-TTS-v5-Small", "input": "[calm, measured narration]明日は晴れです。",
+            "voice": "none", "language": "ja", "response_format": "pcm", "instructions": "穏やかに", "voice_caption": "落ち着いた低い声"}))]
     );
     assert_eq!(*gets.lock().unwrap(), vec!["/v1/models"]);
-    // The tag alone, and blanks that are none.
+    // The tag alone, and blanks that are none. A request with a tag names the model it was checked
+    // against, which speech.cpp refuses if it holds another by then; one without a tag does not.
     collect(&client, "次", &CancelToken::new(), &SynthesisOptions { style_tag: "whispering".into(), voice_caption: " \n".into(), ..none() }).unwrap();
-    assert_eq!(server.posts().last().unwrap().1, json!({"input": "[whispering]次", "voice": "none", "language": "ja", "response_format": "pcm"}));
+    assert_eq!(server.posts().last().unwrap().1, json!({"model": "Irodori-TTS-v5-Small", "input": "[whispering]次", "voice": "none", "language": "ja", "response_format": "pcm"}));
+    collect(&client, "次", &CancelToken::new(), &SynthesisOptions { voice_caption: "低い声".into(), ..none() }).unwrap();
+    assert_eq!(server.posts().last().unwrap().1, json!({"input": "次", "voice": "none", "language": "ja", "response_format": "pcm", "voice_caption": "低い声"}));
 }
 
 #[test]

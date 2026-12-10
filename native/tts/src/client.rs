@@ -173,6 +173,9 @@ struct Pending {
 
 #[derive(Serialize)]
 struct SpeechBody<'a> {
+    /// The model the options were checked against, named with a tag (below); left out otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<&'a str>,
     input: &'a str,
     voice: &'a str,
     language: &'a str,
@@ -248,8 +251,12 @@ impl PcmStream {
         let instructions = (!is_blank(&options.instructions)).then_some(options.instructions.as_str());
         let voice_caption = (!is_blank(&options.voice_caption)).then_some(options.voice_caption.as_str());
         let style_tag = (!is_blank(&options.style_tag)).then(|| options.style_tag.trim());
-        if options.seed.is_some() || instructions.is_some() || voice_caption.is_some() || style_tag.is_some() {
-            let capability = client.get_model_options(Some(token))?;
+        let capability = if options.seed.is_some() || instructions.is_some() || voice_caption.is_some() || style_tag.is_some() {
+            Some(client.get_model_options(Some(token))?)
+        } else {
+            None
+        };
+        if let Some(capability) = &capability {
             if let Some(seed) = options.seed {
                 let limits = capability.seed.ok_or(SpeechError::new(Code::TtsSeedUnsupported))?;
                 if !(limits.minimum..=limits.maximum).contains(&seed) {
@@ -271,6 +278,11 @@ impl PcmStream {
             Some(tag) => format!("[{tag}]{text}"),
             None => text,
         };
+        // speech.cpp checks the seed, the instructions and the caption against the model it holds,
+        // but a tag is text to it. A request with a tag names the model that was checked, so a
+        // server that holds another model by the time it arrives, such as Irodori-TTS v4 started
+        // on the same address, refuses it (404) rather than reading the tag aloud.
+        let model = style_tag.and(capability.as_ref()).map(|capability| capability.model.as_str());
         let transport = |error: HttpError, waiting: bool| -> SpeechError {
             if let Err(cancelled) = token.check() {
                 return cancelled;
@@ -290,7 +302,7 @@ impl PcmStream {
         // Shutting down wakes the reader; the stream owns the final close.
         token.register(move || interrupter.interrupt());
         token.check()?;
-        let body = serde_json::to_vec(&SpeechBody { input: &input, voice: &voice, language: &language, response_format: "pcm", seed: options.seed, instructions, voice_caption })
+        let body = serde_json::to_vec(&SpeechBody { model, input: &input, voice: &voice, language: &language, response_format: "pcm", seed: options.seed, instructions, voice_caption })
             .expect("strings and integers always serialize");
         connection.send("POST", "/v1/audio/speech", Some(("application/json", &body))).map_err(|e| transport(e, false))?;
         // Initial model work can include cold GPU kernels. Keep the connection
