@@ -957,6 +957,7 @@ fn the_tray_menu_is_told_whether_mic_input_is_on_once_the_core_is_ready() {
     let tray = Arc::new(TellingTray::default());
     let mut platform = Platform::noop("0.8.0-cpui-test", true);
     platform.tray = tray.clone();
+    let commands = Arc::clone(&platform.commands);
     let mut app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
         .with_realtime(Arc::clone(&realtime))
         .with_bench_disabled();
@@ -971,27 +972,25 @@ fn the_tray_menu_is_told_whether_mic_input_is_on_once_the_core_is_ready() {
         switches.is_known()
     }, String::new);
     let blocked = switches.view(astarot_ui::Feature::MicInput, &none, Instant::now()).block.is_some();
-    let press = || astarot_platform::AppCommand::ToggleMicInput;
-    let mut opened = None;
-    eventually("the screen's switches know it too", || {
+    // Pressed once from the tray, before the screen has read the switches: the press waits for
+    // the core's answers, and is carried out once they are in, with no other press.
+    let first = app.apply_command(astarot_platform::AppCommand::ToggleMicInput);
+    let mut opened = first == astarot_ui::settings::CommandEffect::OpenControlPanel;
+    eventually("the press is carried out", || {
         app.sync_voice();
-        let effect = app.apply_command(press());
-        let done = !blocked || effect == astarot_ui::settings::CommandEffect::OpenControlPanel;
-        if done {
-            opened = Some(effect);
-        }
-        done
+        opened |= commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel);
+        opened || (!blocked && first == astarot_ui::settings::CommandEffect::None && app.voice().state().stop_phase() == astarot_ui::StopPhase::Idle)
     }, String::new);
     if blocked {
         // Nothing starts, and the control panel opens with why, as nothing else would show it.
+        assert!(opened, "the panel opens for the one press");
         // Pressed again, the reason stays shown: the panel is opened again, not closed.
-        assert_eq!(app.apply_command(press()), astarot_ui::settings::CommandEffect::OpenControlPanel);
+        assert_eq!(app.apply_command(astarot_platform::AppCommand::ToggleMicInput), astarot_ui::settings::CommandEffect::OpenControlPanel);
         assert!(!realtime.snapshot().mic_active);
     } else {
         // The switch's own press, which asks for no window.
-        assert_eq!(opened, Some(astarot_ui::settings::CommandEffect::None));
-    }
-    realtime.shutdown();
+        assert!(!opened);
+    }    realtime.shutdown();
 }
 
 #[test]

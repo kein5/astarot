@@ -340,6 +340,8 @@ pub struct SettingsApp {
     quick_message: MessageBox,
     quick_chat_theme: Option<cpui::Theme>,
     quick_sent_at: Option<Instant>,
+    /// The tray's Mic input was pressed before the core said what the switches miss.
+    tray_mic_waiting: bool,
     /// The main window closed for good: the app ends, whatever other window is open.
     ended: bool,
 }
@@ -604,6 +606,7 @@ impl SettingsApp {
             quick_message: MessageBox::new(),
             quick_chat_theme: None,
             quick_sent_at: None,
+            tray_mic_waiting: false,
             ended: false,
         };
         app.sync_from_config();
@@ -2283,11 +2286,19 @@ impl SettingsApp {
         }
         // A switch pressed by its hotkey is answered here too, with no panel open: the voice
         // changer's start goes on once the core has named the microphone to convert.
-        if self.switches.is_waiting() {
+        if self.switches.is_waiting() || self.tray_mic_waiting {
             let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
             let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
             self.switches.poll(&link, now, &inputs);
             self.press_queued_switch(&link, &inputs, now);
+        }
+        // The tray's Mic input that waited for the core's first answers is pressed once they are
+        // in, also with no window drawing; a blocked one opens the control panel then.
+        if self.tray_mic_waiting && self.switches.is_known() {
+            self.tray_mic_waiting = false;
+            if self.apply_command(AppCommand::ToggleMicInput) == CommandEffect::OpenControlPanel {
+                self.platform.commands.send(AppCommand::OpenControlPanel);
+            }
         }
         Some(self.voice.next_poll(now))
     }
@@ -2759,6 +2770,13 @@ impl SettingsApp {
                     let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
                     let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
                     self.switches.poll(&link, now, &inputs);
+                    // Before the core has said what the switches miss, the press waits for it
+                    // here, so that a blocked switch still opens the panel when it is answered.
+                    if !self.switches.is_known() {
+                        self.tray_mic_waiting = true;
+                        return CommandEffect::None;
+                    }
+                    self.tray_mic_waiting = false;
                     if self.switches.view(Feature::MicInput, &inputs, now).block.is_some() {
                         self.switches.explain(Feature::MicInput);
                         return CommandEffect::OpenControlPanel;
