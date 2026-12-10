@@ -29,8 +29,13 @@ pub(crate) enum Level {
     /// Talk AI's session (`Core::talk_ai`). A request stops the session under it after a
     /// change of its settings.
     TalkSession,
-    /// A key, its URL and its models change together (`Core::credential_lock`). A key accepted
-    /// under it updates the translation engines, which takes the language lock.
+    /// A key, its URL and its models change together (`Core::credential_lock`), and a model
+    /// choice is checked against them. A key accepted under it updates the translation engines,
+    /// which takes the language lock. Two writers do not take it. The read of an LM Studio or
+    /// Ollama model list keeps the list as recent, and takes turns with saving and checking the
+    /// server's URL by the server's lock key only. Start-up writes before the requests that write
+    /// the same values run: they wait for it to end, all but the tab's engine choice
+    /// (`docs/spec/atomicity.md`, RW-31 and RW-34).
     Credentials,
     /// The language and engine settings change together (`Core::language_lock`).
     Language,
