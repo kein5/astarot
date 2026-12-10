@@ -244,9 +244,10 @@ impl LanguageSettings {
         }
     }
 
-    /// Whether the choices are read, and read again since [`Self::refresh`] was last called.
+    /// Whether the choices are read, and read again since [`Self::refresh`] was last called and
+    /// since the last change was answered: until then they may be the ones of before it.
     pub fn is_fresh(&self) -> bool {
-        self.is_loaded() && !self.stale && !self.write.is_pending()
+        self.is_loaded() && !self.stale && !self.write.is_pending() && !self.settling
     }
 
     /// Once a frame while the section is shown: reads the choices when they are due, and takes
@@ -518,6 +519,12 @@ mod tests {
         // A read that fails while nothing was refreshed changes nothing.
         settings.read_failed();
         settings.reads_in();
+        assert!(settings.is_fresh());
+        // A change was answered and its reads are not in yet: the choices may be the ones of
+        // before it.
+        settings.settling = true;
+        assert!(!settings.is_fresh());
+        settings.settling = false;
         assert!(settings.is_fresh());
     }
 
