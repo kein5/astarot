@@ -130,14 +130,20 @@ fn requests_under_one_lock_run_in_order_and_others_run_beside_them() {
     dispatcher.stop(Duration::from_secs(1));
 }
 
-/// LM Studio and Ollama have no key, but saving the address, checking the saved one and choosing
-/// a model each replace or read the server's one connection: they take turns under the server's
-/// own lock, as a provider's key requests do (#2020). The other server does not wait for them.
+/// LM Studio and Ollama have no key, but saving the address, checking the saved one, reading the
+/// model list and choosing a model each replace or read the server's one connection: they take
+/// turns under the server's own lock, as a provider's key requests do (#2020). The other server
+/// does not wait for them.
 #[test]
 fn a_local_server_s_address_its_check_and_its_model_choice_take_turns() {
     for name in ["lmstudio", "ollama"] {
         let lock = format!("/lock/credential/{name}");
-        for endpoint in [format!("/set/data/{name}_url"), format!("/run/{name}_connection"), format!("/set/data/selected_{name}_model")] {
+        for endpoint in [
+            format!("/set/data/{name}_url"),
+            format!("/run/{name}_connection"),
+            format!("/get/data/selectable_{name}_model_list"),
+            format!("/set/data/selected_{name}_model"),
+        ] {
             assert_eq!(canonical_lock_key(&endpoint), lock, "{endpoint}");
         }
         let read = format!("/get/data/connected_{name}");
@@ -148,14 +154,15 @@ fn a_local_server_s_address_its_check_and_its_model_choice_take_turns() {
     let (release, held) = std::sync::mpsc::channel::<()>();
     let held = Arc::new(Mutex::new(held));
     let mut routes = Routes::new();
-    let ollama = ["/run/ollama_connection", "/set/data/ollama_url", "/set/data/selected_ollama_model"];
+    let ollama =
+        ["/run/ollama_connection", "/set/data/ollama_url", "/get/data/selectable_ollama_model_list", "/set/data/selected_ollama_model"];
     for endpoint in ollama.into_iter().chain(["/run/lmstudio_connection"]) {
         let (order, held) = (Arc::clone(&order), Arc::clone(&held));
         routes.add(endpoint, false, move |_| {
             order.lock().unwrap().push((endpoint, "starts"));
             if endpoint == "/run/ollama_connection" {
                 // A check that takes its time: it ends only when the test lets it, after the other
-                // server has answered. The save and the choice on other workers wait for it.
+                // server has answered. The save, the list and the choice wait for it.
                 let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(10));
             }
             order.lock().unwrap().push((endpoint, "ends"));
@@ -167,9 +174,13 @@ fn a_local_server_s_address_its_check_and_its_model_choice_take_turns() {
         dispatcher.receive_line(&request_line(endpoint, None));
     }
     let answered: Vec<_> = lines.wait_for("/run/lmstudio_connection").into_iter().map(|line| line.1).collect();
-    assert_eq!(answered, [Some("/run/lmstudio_connection".to_string())], "the other server does not wait, and the save and the choice wait for the check");
+    assert_eq!(
+        answered,
+        [Some("/run/lmstudio_connection".to_string())],
+        "the other server does not wait, and the save, the list and the choice wait for the check"
+    );
     release.send(()).unwrap();
-    lines.wait(4);
+    lines.wait(5);
     let ran: Vec<_> = order.lock().unwrap().iter().copied().filter(|(endpoint, _)| endpoint.contains("ollama")).collect();
     let in_turn: Vec<_> = ollama.into_iter().flat_map(|endpoint| [(endpoint, "starts"), (endpoint, "ends")]).collect();
     assert_eq!(ran, in_turn, "one at a time, in the order they came");
