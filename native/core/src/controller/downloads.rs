@@ -232,11 +232,15 @@ impl Core {
         #[cfg(feature = "onnx-translation")]
         if let Some((weight, _)) = super::translation_onnx::weight_of_catalog_id(id) {
             let config = self.config();
-            let mut weights = config.read_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT);
-            if let Some(map) = weights.as_object_mut() {
-                map.insert(weight.to_string(), json!(true));
-            }
-            config.store_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT, weights);
+            // In the table as it is now: the translation catalog's refresh writes it too
+            // (`docs/spec/atomicity.md`, AR-04, RV-09).
+            config.update(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT.name(), |weights| {
+                let mut weights = weights.clone();
+                if let Some(map) = weights.as_object_mut() {
+                    map.insert(weight.to_string(), json!(true));
+                }
+                weights
+            });
             if config.read(keys::CTRANSLATE2_WEIGHT_TYPE) == weight {
                 self.set_translation_available(true);
             }
