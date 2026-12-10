@@ -130,14 +130,15 @@ function unitePatches(one: DraftPatch, other: DraftPatch): DraftPatch {
     return united;
 }
 
-// The fields an earlier patch (`sent`) gave that the draft now holds otherwise, as the draft holds
-// them: down to `depth` levels, only those of an object's fields the patch gave.
+// The fields earlier patches (`sent`) gave, as the draft holds them now: down to `depth` levels,
+// only those of an object's fields the patches gave. Each goes even with the value a patch sent:
+// another save not answered may have sent another value, and be made after it.
 function resentFields(value: unknown, sent: DraftPatch, depth: number): DraftPatch {
     const fields = isFields(value) ? value : {};
     const changes: [string, unknown][] = [];
     for (const [key, before] of Object.entries(sent)) {
         const field = fields[key];
-        if (field === undefined || JSON.stringify(field) === JSON.stringify(before)) continue;
+        if (field === undefined) continue;
         if (depth > 0 && isFields(field) && isFields(before)) {
             const inner = resentFields(field, before, depth - 1);
             if (Object.keys(inner).length > 0) changes.push([key, inner]);
@@ -159,10 +160,9 @@ function withGroups(given: DraftPatch, value: object, together: readonly (readon
 // The form's own write of a whole draft. With `patch` it passes the setter only the draft's fields
 // that differ from the saved value (changedFields), with the rest of their groups (`together`),
 // and tells `sent` the patch it gave.
-// `uncertain`: the patch of an earlier save whose outcome is not known, which may still be saved
-// before this one: of the fields it gave, those the draft now holds otherwise go too, so that an
-// edit back to the saved value is not lost. A field it did not give is not sent again: another
-// window may have saved it since.
+// `uncertain`: the fields of earlier saves whose outcome is not known, which may still be saved
+// before this one: they go too, as the draft holds them, so that an edit back to the saved value
+// is not lost. A field none of them gave is not sent again: another window may have saved it since.
 function formWrite<T extends object>({ write, patch, patchDepth = 0, together = [] }: SettingsDraftOptions<T>, saved: T | null | undefined,
     uncertain: () => DraftPatch | undefined, sent: (patch: DraftPatch) => void): DraftWrite<T> | undefined {
     if (!patch) return write;
@@ -189,12 +189,17 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
 export function useSettingsDraft<T extends object>(saved: T | null | undefined, _error: unknown, updateError: (code: string | null) => void,
     options: SettingsDraftOptions<T> = {}): SettingsDraft<T> {
     const { canSave = true, savedFromResponse } = options;
-    // The patch of the last save whose outcome is not known (its answer did not come in time, or did
-    // not say what was saved): it may still be saved before the next save. Until a save is answered,
-    // a patch also sends the fields of it that the draft now holds otherwise (formWrite). `lastPatch`:
+    // The fields of the saves whose outcome is not known (their answer did not come in time, or did
+    // not say what was saved): any of them may still be saved before the next save. Until a save is
+    // answered, a patch also sends these fields as the draft holds them (formWrite). `lastPatch`:
     // the patch of the last save sent; one save is sent at a time.
     const uncertain = useRef<DraftPatch | undefined>(undefined);
     const lastPatch = useRef<DraftPatch | undefined>(undefined);
+    // The last save's outcome is not known either: its fields join those of the earlier ones.
+    const unsure = () => {
+        const sent = lastPatch.current;
+        if (sent) uncertain.current = uncertain.current ? unitePatches(uncertain.current, sent) : sent;
+    };
     const write = formWrite(options, saved, () => uncertain.current, given => { lastPatch.current = given; });
     const [draft, setDraft] = useState<DraftState<T>>(null);
     // #1111, decided 3. `committing`: a save started and not ended, even before a render shows
@@ -213,7 +218,7 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
     // failure (#458). A save not answered in time says so in the page's error.
     const { machine, tracker } = useSaveMachine<DraftState<T>>((next, event) => {
         if (event.type !== "timedOut") return;
-        uncertain.current = next.late ? lastPatch.current : undefined;
+        if (next.late) unsure();
         updateError("save_unconfirmed");
         settled();
     });
@@ -254,7 +259,7 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
     // of the saved shape. The form keeps the draft and says so.
     const unconfirmed = (id: number) => {
         const sent = tracker.get().request ?? tracker.get().late;
-        if (sent?.id === id) uncertain.current = lastPatch.current;
+        if (sent?.id === id) unsure();
         tracker.unsent(id);
         updateError("save_unconfirmed");
         settled();
