@@ -21,6 +21,8 @@ pub enum AppCommand {
     OpenSettings,
     /// Open the control panel, or bring it to the front when it is open.
     OpenControlPanel,
+    /// Open the Quick Chat window, or bring it to the front when it is open.
+    OpenQuickChat,
     /// Silence the voice that is playing.
     StopSpeech,
     /// Mute, or unmute while muted.

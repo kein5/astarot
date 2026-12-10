@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, fork_distribution, main_page, model_downloads, speech_servers, telemetry_contents, user_models, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
+use astarot_i18n::keys::{app_update, config_page, fork_distribution, main_page, model_downloads, quick_chat, speech_servers, telemetry_contents, user_models, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -129,6 +129,8 @@ pub mod sections {
     pub const VR_FONT: &str = "vr_font";
     /// The keys that stop and mute the app's voice, with the note that the hotkeys are paused.
     pub const HOTKEYS_STOP: &str = "hotkeys_stop";
+    /// The key that opens Quick Chat, and the button that opens it.
+    pub const HOTKEYS_QUICK_CHAT: &str = "hotkeys_quick_chat";
     /// The features being tried out, and the avatar link's parts and names.
     pub const EXPERIMENTAL_FEATURES: &str = "experimental_features";
     /// The keys of the window and of the feature switches.
@@ -934,6 +936,17 @@ pub const SETTINGS: &[SettingEntry] = &[
         None,
         &[config_page::hotkeys::SECTION_LABEL_STOP],
     ),
+    SettingEntry {
+        advanced: true,
+        ..entry(
+            "hotkeys.open_quick_chat",
+            PageId::Hotkeys,
+            sections::HOTKEYS_QUICK_CHAT,
+            quick_chat::LABEL,
+            Some(quick_chat::SHORTCUT_HINT),
+            &[config_page::hotkeys::SECTION_LABEL_QUICK_CHAT, quick_chat::OPEN],
+        )
+    },
     // The switches' keys are found by the part they stand in: their names carry the names of
     // the features, which the features' own pages are found by.
     SettingEntry {

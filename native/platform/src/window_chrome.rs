@@ -79,6 +79,33 @@ pub trait WindowChrome: Send + Sync {
     fn is_minimized(&self) -> Option<bool> {
         None
     }
+    /// The primary monitor's work area (the screen less the taskbar), for a small window that
+    /// opens in its middle or at its edge. `None` where this cannot be told: the system then
+    /// places the window.
+    fn work_area(&self) -> Option<WorkArea> {
+        None
+    }
+}
+
+/// A monitor's work area in physical pixels, with the monitor's scale (physical pixels per
+/// logical pixel).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorkArea {
+    pub rect: WindowRect,
+    pub scale: f64,
+}
+
+impl WorkArea {
+    /// Where a window of `size` logical pixels stands in the middle of the area, in logical
+    /// pixels of the area's monitor. A window larger than the area starts at its top left.
+    pub fn centre(&self, size: (f32, f32)) -> (f32, f32) {
+        let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
+        let (x, y) = (f64::from(self.rect.x) / scale, f64::from(self.rect.y) / scale);
+        let (width, height) = (f64::from(self.rect.width) / scale, f64::from(self.rect.height) / scale);
+        let left = x + ((width - f64::from(size.0)) / 2.0).max(0.0);
+        let top = y + ((height - f64::from(size.1)) / 2.0).max(0.0);
+        (left as f32, top as f32)
+    }
 }
 
 /// No OS work: CPUI's own pointer drives the title bar, and closing quits.
@@ -122,5 +149,17 @@ mod tests {
         assert!(!chrome.request_close());
         assert!(!chrome.hide_window());
         assert!(!chrome.show_window());
+        assert_eq!(chrome.work_area(), None);
+    }
+
+    #[test]
+    fn a_window_stands_in_the_middle_of_the_work_area_in_logical_pixels() {
+        let area = WorkArea { rect: WindowRect { x: 0, y: 0, width: 1920, height: 1040 }, scale: 1.0 };
+        assert_eq!(area.centre((480.0, 160.0)), (720.0, 440.0));
+        // A monitor to the right at 125%: its own logical pixels.
+        let right = WorkArea { rect: WindowRect { x: 1920, y: 0, width: 2560, height: 1520 }, scale: 1.25 };
+        assert_eq!(right.centre((480.0, 160.0)), (1536.0 + 784.0, 528.0));
+        // Larger than the area: at its top left, not off it.
+        assert_eq!(area.centre((4000.0, 3000.0)), (0.0, 0.0));
     }
 }
