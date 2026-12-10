@@ -460,7 +460,7 @@ Phase 3 of [Issue #550](https://github.com/kein5/astarot/issues/550) decided the
     | `native/tts` | `src/onset.rs` | Unit only | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/tts/src/onset.rs -- --lib` |
     | `native/transcription` | `src/diagnostics.rs` | Unit only | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/transcription/src/diagnostics.rs -- --lib` |
     | `native/translation` | `hepburn.rs` and `mod.rs` in `src/transliteration/` (`.cargo/mutants.toml`, which leaves out ten mutants that grow memory without bound) | All | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 3 --cargo-arg=--locked --output . --config .cargo/mutants.toml` |
-    | `native/net-transport` | `src/url.rs` | Unit only | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 2 --cargo-arg=--locked --output . -f native/net-transport/src/url.rs -- --lib` |
+    | `native/net-transport` | `src/url.rs`, `src/proxy.rs` (`--exclude-re` leaves out the two mutants of `percent_decoded` that grow memory without bound) | Unit only | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 2 --cargo-arg=--locked --output . -f native/net-transport/src/url.rs -f native/net-transport/src/proxy.rs --exclude-re 'replace \+= with \*= in percent_decoded' -- --lib` |
 - Keep the results of full runs in issues. For now, comment on #550; after #550 is closed, open a record issue for each milestone. Do not put the results in the repository's documents. The figures depend on the measurement conditions (version, parallelism, hardware), and a document makes them easy to read as a guarantee. A report gives the target range and the conditions, and does not present the score as a guarantee of quality.
 
 ## Checking UI text and translations
@@ -1162,7 +1162,7 @@ mise run mutation:changed -- --ui-only                    # 画面だけ（--rus
     | `native/tts` | `src/onset.rs` | 単体だけ | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/tts/src/onset.rs -- --lib` |
     | `native/transcription` | `src/diagnostics.rs` | 単体だけ | `cargo mutants -j 4 --cargo-arg=--locked --output . -f native/transcription/src/diagnostics.rs -- --lib` |
     | `native/translation` | `src/transliteration/` の `hepburn.rs`、`mod.rs`（`.cargo/mutants.toml`。メモリを際限なく使う 10 個の変異は外す） | 全部 | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 3 --cargo-arg=--locked --output . --config .cargo/mutants.toml` |
-    | `native/net-transport` | `src/url.rs` | 単体だけ | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 2 --cargo-arg=--locked --output . -f native/net-transport/src/url.rs -- --lib` |
+    | `native/net-transport` | `src/url.rs`、`src/proxy.rs`（`--exclude-re` で、メモリを際限なく使う `percent_decoded` の 2 個の変異は外す） | 単体だけ | `PROPTEST_DISABLE_FAILURE_PERSISTENCE=1 cargo mutants -j 2 --cargo-arg=--locked --output . -f native/net-transport/src/url.rs -f native/net-transport/src/proxy.rs --exclude-re 'replace \+= with \*= in percent_decoded' -- --lib` |
 - **結果の置き場**: 全体を回した結果は Issue に残します。いまは #550 にコメントし、#550 を閉じたあとは、節目ごとに記録の Issue を立てます。リポジトリの文書には置きません。数字は計測した条件（版、並列数、機材）に左右され、文書に置くと保証のように読まれやすいためです。報告には対象の範囲と条件を添え、スコアを品質の保証として書きません。
 
 ## UIの文言と翻訳の検査
