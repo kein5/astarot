@@ -529,6 +529,39 @@ test("a patch after a save not answered in time has an edit back to the saved va
     assert.deepEqual(given.at(-1), { vocabulary: { terms: ["猫=ねこ"] } });
 });
 
+// A save not answered in time is remembered by the fields it sent, not by its whole draft: a field it
+// did not send, which another window saved meanwhile, is not sent with the next patch.
+test("a patch after a save not answered in time leaves out a field that save did not send", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    let saved: Vocabulary = { vocabulary: { terms: [] }, model: "a" };
+    const answers: ((answer: unknown) => void)[] = [];
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        const clock = requestClock(options);
+        return new Promise<Answer>(resolve => answers.push(answer => { clock.end(); resolve(unchecked<Answer>(answer)); }));
+    };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); return runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); };
+    render().setDraft({ ...saved, vocabulary: { terms: ["猫=ねこ"] } });
+    render().commit();
+    vi.advanceTimersByTime(5000);
+    render(); render();
+    // Another window puts in model b while that save's outcome is not known; the draft takes it.
+    saved = { ...saved, model: "b" };
+    assert.equal(render().draft?.model, "b");
+    const draft = render().draft;
+    assert.ok(draft);
+    render().setDraft({ ...draft, vocabulary: { terms: ["猫=ねこ", "犬=いぬ"] } });
+    render().commit();
+    assert.deepEqual(given, [{ vocabulary: { terms: ["猫=ねこ"] } }, { vocabulary: { terms: ["猫=ねこ", "犬=いぬ"] } }],
+        "the model, which the first save did not send, is left to the saved value");
+});
+
 // Down to the levels a setter merges field by field, a patch has only an object's changed fields
 // (AR-07 in docs/spec/atomicity.md): the setter keeps what another window saved in the others.
 // Below them, and for a list, a changed value is given whole.
