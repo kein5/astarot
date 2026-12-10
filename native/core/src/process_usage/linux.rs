@@ -1,6 +1,6 @@
 //! Linux: the app's processes from `/proc`.
 
-use super::{FAILED, Sample, Unread, app_of, parse, processors};
+use super::{FAILED, ProcessId, Sample, Unread, app_of, parse, processors};
 use std::fs;
 use std::time::Duration;
 
@@ -32,9 +32,9 @@ pub(super) fn read(root: u32) -> Result<Sample, Unread> {
         if let Some(bytes) = memory(pid) {
             sample.ram.add(part, bytes);
         }
-        let ticks = fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|text| parse::proc_stat_ticks(&text));
-        if let Some(ticks) = ticks {
-            sample.cpu.insert(pid, (part, Duration::from_nanos(ticks.saturating_mul(tick))));
+        let times = fs::read_to_string(format!("/proc/{pid}/stat")).ok().and_then(|text| parse::proc_stat_times(&text));
+        if let Some((ticks, started)) = times {
+            sample.cpu.insert(ProcessId { pid, started }, (part, Duration::from_nanos(ticks.saturating_mul(tick))));
         }
     }
     (sample.ram_size, sample.ram_used) = fs::read_to_string("/proc/meminfo").map_or((None, None), |text| parse::meminfo(&text));

@@ -1,15 +1,17 @@
 //! The text Linux answers with, read without touching the OS, so that every OS can test it.
 
-/// The processor time a process has used, in clock ticks: `utime` and `stime` of
-/// `/proc/<pid>/stat`, the 14th and 15th fields. The name in parentheses may hold spaces and
-/// parentheses itself, so the fields after it are counted from the last `)`.
-pub fn proc_stat_ticks(text: &str) -> Option<u64> {
+/// The processor time a process has used and when it started, both in clock ticks: `utime` and
+/// `stime` of `/proc/<pid>/stat`, the 14th and 15th fields, and `starttime`, the 22nd. The name
+/// in parentheses may hold spaces and parentheses itself, so the fields after it are counted from
+/// the last `)`.
+pub fn proc_stat_times(text: &str) -> Option<(u64, u64)> {
     let close = text.rfind(')')?;
-    // After the name: state (3), parent (4), ... utime (14), stime (15).
+    // After the name: state (3), parent (4), ... utime (14), stime (15), ... starttime (22).
     let mut rest = text.get(close + 1..)?.split_whitespace().skip(11);
     let user: u64 = rest.next()?.parse().ok()?;
     let system: u64 = rest.next()?.parse().ok()?;
-    user.checked_add(system)
+    let started: u64 = rest.nth(6)?.parse().ok()?;
+    Some((user.checked_add(system)?, started))
 }
 
 /// A line `<key>: <number> kB` of a `/proc` file, in bytes.
@@ -45,10 +47,11 @@ mod tests {
     #[test]
     fn the_processor_time_is_read_after_the_name() {
         let stat = "4242 (speech (x) 2) S 1 4242 4242 0 -1 4194560 100 0 0 0 1234 56 0 0 20 0 9 0 777 0 0";
-        assert_eq!(proc_stat_ticks(stat), Some(1290));
-        assert_eq!(proc_stat_ticks("1 (init) S 0 1 1 0 -1 0 0 0 0 0 nope 5"), None);
-        assert_eq!(proc_stat_ticks("1 (short) S 0"), None);
-        assert_eq!(proc_stat_ticks("no name at all"), None);
+        assert_eq!(proc_stat_times(stat), Some((1290, 777)));
+        assert_eq!(proc_stat_times("1 (init) S 0 1 1 0 -1 0 0 0 0 0 nope 5 0 0 0 0 0 0 1"), None);
+        assert_eq!(proc_stat_times("1 (init) S 0 1 1 0 -1 0 0 0 0 0 4 5 0 0 0 0 0 0"), None, "no start");
+        assert_eq!(proc_stat_times("1 (short) S 0"), None);
+        assert_eq!(proc_stat_times("no name at all"), None);
     }
 
     #[test]

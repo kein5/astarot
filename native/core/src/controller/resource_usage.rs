@@ -142,11 +142,13 @@ impl ResourceUsage {
         }
     }
 
-    /// The latest reading with the GPUs' (`gpus`, `None` while they are not read), the budget
-    /// lines drawn `deduction_gib` below each size, starting the next reading when it is due.
-    /// `state` is `measuring` until the first reading ends, then `ready`, `unsupported` or
-    /// `failed`.
-    fn answer(&self, reader: &Reader, gpus: Option<&[Gpu]>, deduction_gib: i64) -> Value {
+    /// The latest reading with the GPUs' (`gpus`, when their reading ended, `None` while they are
+    /// not read), the budget lines drawn `deduction_gib` below each size, starting the next
+    /// reading when it is due. `state` is `measuring` until the first reading ends, then `ready`,
+    /// `unsupported` or `failed`. `age_ms` is the age of the older of the two readings it shows:
+    /// GPU memory read before the windows stopped asking is not passed off as new by a newer
+    /// reading of the processes.
+    fn answer(&self, reader: &Reader, gpus: Option<(Instant, &[Gpu])>, deduction_gib: i64) -> Value {
         self.refresh(reader);
         let state = self.state.lock().unwrap();
         let phase = match (state.measured, state.error) {
@@ -156,7 +158,11 @@ impl ResourceUsage {
             (Some(_), Some(_)) => "failed",
         };
         let sample = state.latest.as_ref().map(|(_, sample)| sample);
-        let gpu = gpus.and_then(line_gpu);
+        let gpu = gpus.and_then(|(_, gpus)| line_gpu(gpus));
+        let oldest = match (state.measured, gpu.and(gpus)) {
+            (Some(processes), Some((gpus, _))) => Some(processes.min(gpus)),
+            (processes, _) => processes,
+        };
         let machine = Machine { gpu: gpu.and_then(|gpu| gpu.total), ram: sample.and_then(|sample| sample.ram_size) };
         let (vram_line, ram_line) = Budget::limits(machine, deduction_gib);
         let ram = sample.map(|sample| Memory { app: sample.ram.clone(), size: sample.ram_size, used: sample.ram_used, line: ram_line });
@@ -165,7 +171,7 @@ impl ResourceUsage {
         let cpu = state.cpu.map(|share| CpuShare { speech: tenth(share.speech), conversion: tenth(share.conversion), other: tenth(share.other) });
         json!({
             "state": phase,
-            "age_ms": state.measured.map(|at| at.elapsed().as_millis() as u64),
+            "age_ms": oldest.map(|at| at.elapsed().as_millis() as u64),
             "ram": ram,
             "vram": vram.map(|memory| json!({ "gpu": gpu.map(|gpu| gpu.name.clone()), "memory": memory })),
             "cpu": cpu,
@@ -179,7 +185,7 @@ impl Core {
         let services = self.services();
         let gpus = self.gpu_memory.latest_gpus(&services.gpu_memory);
         let deduction = self.config().read(keys::RESOURCE_BUDGET_DEDUCTION_GIB);
-        self.resource_usage.answer(&services.process_usage, gpus.as_deref(), deduction)
+        self.resource_usage.answer(&services.process_usage, gpus.as_ref().map(|(at, gpus)| (*at, gpus.as_slice())), deduction)
     }
 }
 

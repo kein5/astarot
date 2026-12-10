@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_core::gpu_memory::{AppUsage, Gpu, Part, UNSUPPORTED};
-use astarot_core::process_usage::{Reader, Sample};
+use astarot_core::process_usage::{ProcessId, Reader, Sample};
 
 const GIB: u64 = 1 << 30;
 const MIB: u64 = 1 << 20;
@@ -33,7 +33,9 @@ fn gpus(used: u64, speech: u64) -> Vec<Gpu> {
 fn sample(cpu: Duration) -> Sample {
     Sample {
         ram: AppUsage { speech: 300 * MIB, conversion: 900 * MIB, other: 400 * MIB },
-        cpu: [(10, (Part::Other, cpu)), (11, (Part::Speech, cpu * 2))].into_iter().collect(),
+        cpu: [(ProcessId { pid: 10, started: 1 }, (Part::Other, cpu)), (ProcessId { pid: 11, started: 2 }, (Part::Speech, cpu * 2))]
+            .into_iter()
+            .collect(),
         processors: 4,
         ram_size: Some(32 * GIB),
         ram_used: Some(12 * GIB),
@@ -83,7 +85,9 @@ fn nothing_is_read_until_asked_and_the_answer_gives_each_memory_with_its_line() 
     // The reading is held, yet the request is answered at once.
     let first = ui.ok("/get/data/resource_usage", None);
     assert_eq!(first["state"], "measuring");
-    assert_eq!((first["ram"].clone(), first["cpu"].clone(), first["level"].clone()), (Value::Null, Value::Null, Value::Null));
+    // The GPUs may be read by now (their reader is not held), so only the processes' figures are
+    // sure to be missing.
+    assert_eq!((first["ram"].clone(), first["cpu"].clone()), (Value::Null, Value::Null));
     drop(held);
     let ready = until("the readings arrive", &ui, |a| a["state"] == "ready" && !a["vram"].is_null());
     // The lines leave 4 GiB by default, as safe mode's do, with safe mode on or off.
@@ -122,6 +126,33 @@ fn the_processor_share_is_the_time_used_between_two_readings() {
     assert!(speech > 0.0 && speech <= 2.0 / (1.5 * 4.0) * 100.0 + 0.1, "{answer}");
     assert!(other > 0.0 && other <= 1.0 / (1.5 * 4.0) * 100.0 + 0.1, "{answer}");
     assert_eq!(answer["cpu"]["conversion"], 0.0);
+    ui.stop();
+}
+
+#[test]
+fn gpu_memory_read_before_is_not_passed_off_as_new_by_a_newer_reading_of_the_processes() {
+    // The GPUs' second reading is held: the processes' second one ends, the GPUs' does not.
+    let calls = Arc::new(AtomicUsize::new(0));
+    let gate = Arc::new(Mutex::new(()));
+    let held = gate.lock().unwrap();
+    let (counted, waiting) = (calls.clone(), gate.clone());
+    let ui = start(
+        Arc::new(|| Ok(sample(Duration::ZERO))),
+        Arc::new(move || {
+            if counted.fetch_add(1, Ordering::SeqCst) > 0 {
+                drop(waiting.lock().unwrap());
+            }
+            Ok(gpus(3 * GIB, GIB))
+        }),
+    );
+    ui.ready();
+    until("the first readings", &ui, |a| a["state"] == "ready" && !a["vram"].is_null());
+    std::thread::sleep(Duration::from_millis(1600));
+    // The processor's share needs the processes' second reading: it has ended.
+    let answer = until("the processes' second reading", &ui, |a| !a["cpu"].is_null());
+    assert!(answer["age_ms"].as_u64().is_some_and(|age| age >= 1600), "as old as the GPU memory it shows: {answer}");
+    drop(held);
+    until("the GPUs' second reading", &ui, |a| a["age_ms"].as_u64().is_some_and(|age| age < 1500));
     ui.stop();
 }
 

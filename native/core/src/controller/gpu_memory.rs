@@ -61,13 +61,13 @@ impl GpuMemory {
         }
     }
 
-    /// The GPUs of the latest reading, starting the next one when it is due, for the resource
-    /// readout (#1924): one reading serves it and the flow panel. `None` until a reading has
-    /// ended, and when the GPUs cannot be read.
-    pub(super) fn latest_gpus(&self, reader: &Reader) -> Option<Vec<Gpu>> {
+    /// The GPUs of the latest reading and when it ended, starting the next one when it is due,
+    /// for the resource readout (#1924): one reading serves it and the flow panel. `None` until a
+    /// reading has ended, and when the GPUs cannot be read.
+    pub(super) fn latest_gpus(&self, reader: &Reader) -> Option<(Instant, Vec<Gpu>)> {
         self.refresh(reader);
         let state = self.state.lock().unwrap();
-        (state.measured.is_some() && state.error.is_none()).then(|| state.gpus.clone())
+        state.measured.filter(|_| state.error.is_none()).map(|at| (at, state.gpus.clone()))
     }
 
     /// The latest reading, starting the next one when it is due. `state` is `measuring`
