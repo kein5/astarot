@@ -175,6 +175,19 @@ test("a VR switch whose setup is missing is greyed out, says why, and does nothi
     assert.deepEqual(view.calls, ["translation"]);
 });
 
+// #1971: safe mode's hold says that memory may run short, not that a setup is missing.
+test("a VR switch safe mode holds says so in its state and its help", async () => {
+    const block = { reason: "resource_budget", action: "advanced_settings", budget: { resource: "vram", predicted_bytes: 2, limit_bytes: 1 } };
+    const view = await functionButtons({ blocks: { tts: block } });
+    const tts = view.buttons[4];
+    assert.match(tts.props.className, /is_blocked/);
+    assert.equal(tts.props.tipState, "vr_panel.tooltip.state_off · vr_panel.switch_blocked.state_budget");
+    assert.equal(tts.props.tipHelp, "vr_panel.switch_blocked.resource_budget");
+    assert.equal(tts.props.tipForce, true);
+    tts.props.onClick();
+    assert.deepEqual(view.calls, []);
+});
+
 test("the speech recognition block holds both the microphone and the listening buttons", async () => {
     const block = { reason: "asr_models", action: "transcription" };
     const view = await functionButtons({ blocks: { transcription_send: block, transcription_receive: block } });
@@ -207,12 +220,12 @@ test("an open settings page explains the lock before a missing setup", async () 
 test("the VR panel has a text for every block its buttons can show", async () => {
     const { readFile } = await import("node:fs/promises");
     // The reasons the core gives the switches the launcher shows (native/core/src/controller/readiness.rs).
-    const reasons = new Set(switchBlocks.SWITCH_BLOCK_REASONS.filter(reason => /^(translation|asr|ocr)_/.test(reason)));
-    assert.equal(reasons.size, 6);
+    const reasons = new Set(switchBlocks.SWITCH_BLOCK_REASONS.filter(reason => /^(translation|asr|ocr)_|^resource_budget$/.test(reason)));
+    assert.equal(reasons.size, 7);
     for (const lang of ["en", "ja"]) {
         const text = await readFile(new URL(`../../../locales/${lang}.yml`, import.meta.url), "utf8");
         const section = text.slice(text.indexOf("\n    switch_blocked:", text.indexOf("\nvr_panel:")));
-        for (const reason of ["state", ...reasons]) {
+        for (const reason of ["state", "state_budget", ...reasons]) {
             assert.match(section, new RegExp(`\\n        ${reason}: "`), `${lang}: vr_panel.switch_blocked.${reason}`);
         }
     }

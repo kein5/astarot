@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { getDefaultStore } from "jotai";
-import { windowContext, uiRefs, sessionRegistry, useStore_Hotkeys, updateStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys } from "@store";
+import { windowContext, uiRefs, sessionRegistry, useStore_Hotkeys, updateStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys, Atom_SwitchBlocks } from "@store";
 import { AWAIT_ANSWER, lineOf, requestCommand, sendCommand } from "../../../common/ipcClient.ts";
 import { useNotificationStatus } from "@logics_common";
 import { useMainFunction } from "@logics_main";
@@ -18,6 +18,8 @@ import { useExperimentalFeature } from "../../useExperimentalFeature.ts";
 import type { Hotkeys } from "@store";
 import { registerReceivers } from "../../../state/domainReceivers.ts";
 import { featureHotkeyLabel, featureOfHotkey } from "../../../catalog/index.ts";
+import { switchBlockText } from "../../../main/switchBlocks.ts";
+import type { SwitchBlockId } from "../../../main/switchBlocks.ts";
 
 // The keys the core keeps (/get/data/hotkeys) and the ones it saved (/set/data/hotkeys), registered
 // for the hotkeys (domainReceivers.ts, #1326).
@@ -244,9 +246,21 @@ export const useHotkeys = () => {
         }
     };
 
+    // Safe mode's hold (#1971): a switch that is off and would pass the memory limit is not turned
+    // on by its hotkey either; the press says why, as the greyed switch does. A switch that is on,
+    // or on its way, is turned as before. Other blocks are the core's to refuse.
+    const heldBySafeMode = (id: SwitchBlockId, label: string): boolean => {
+        const block = getDefaultStore().get(Atom_SwitchBlocks).data?.[id];
+        if (block?.reason !== "resource_budget") return false;
+        showNotification_Error(`${label}: ${switchBlockText(block, t)}`, { category_id: `hotkey_blocked_${id}` });
+        return true;
+    };
+
     const runAction: ActionRunner = async (actionKey, activationToken = null) => {
         const feature = featureOfHotkey(actionKey);
         if (feature?.toggle) {
+            const current = switches[feature.id].current;
+            if (current?.data !== true && current?.state !== "pending" && heldBySafeMode(feature.id, t(`main_page.${feature.id}`))) return;
             switches[feature.id].toggle();
             return;
         }
@@ -301,12 +315,13 @@ export const useHotkeys = () => {
                 voiceControls.toggleMute();
                 break;
             }
+            // The core holds a voice switch only while it is off (resource_budget.rs).
             case "toggle_tts": {
-                voiceControls.toggleTts();
+                if (!heldBySafeMode("tts", t("main_page.tts"))) voiceControls.toggleTts();
                 break;
             }
             case "toggle_rvc": {
-                voiceControls.toggleRvc();
+                if (!heldBySafeMode("rvc", t("main_page.rvc"))) voiceControls.toggleRvc();
                 break;
             }
             // Talk AI's (#1501): only an open conversation takes them, and none starts one.

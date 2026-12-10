@@ -461,7 +461,7 @@ fn a_pending_switch_takes_no_press_unless_its_start_can_be_taken_back() {
 #[test]
 fn a_blocked_switch_says_that_it_needs_setup_and_its_press_shows_why_and_where() {
     let _language = astarot_i18n::testing::use_language("en");
-    let block = Block { reason: "ocr_models".into(), action: Some("ocr_models".into()), missing: Vec::new() };
+    let block = Block { reason: "ocr_models".into(), action: Some("ocr_models".into()), missing: Vec::new(), budget: None };
     // At the panel's own size, and where the button under the switch starts out of view: in a
     // lower panel whose switches scroll, and in one that scrolls as a whole.
     for height in [420.0, 390.0, 300.0] {

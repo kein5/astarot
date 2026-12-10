@@ -302,6 +302,9 @@ impl Core {
             // Who holds the microphone: stopping Talk AI lets it go.
             microphone: _,
             readiness,
+            // The memories' sizes: one reading on a thread of its own, which ends by itself
+            // within the device list's timeout.
+            capacity: _,
         } = self;
         [readiness, gpu_check, talk_ai, transcription, voice, speech, translation, ops, audio, ocr, avatar, adapters, messages, vr, steamvr, config]
     }

@@ -664,6 +664,11 @@ groups! {
         /// The version of the usage notice the user answered.
         telemetry_notice: i64 = TELEMETRY_NOTICE,
         auto_download_models: bool = AUTO_DOWNLOAD_MODELS,
+        /// A main switch whose predicted memory passes the budget line cannot be turned on
+        /// (#1971). On by default.
+        safe_mode: bool = SAFE_MODE,
+        /// What the budget line leaves from each memory's size, in GiB (#1925).
+        resource_budget_deduction_gib: i64 = RESOURCE_BUDGET_DEDUCTION_GIB,
         /// The consents to the downloads of the models of earlier versions, by model.
         legacy_model_download_consents: Value = LEGACY_MODEL_DOWNLOAD_CONSENTS,
         virtual_mic_notice_pending: bool = VIRTUAL_MIC_NOTICE_PENDING,

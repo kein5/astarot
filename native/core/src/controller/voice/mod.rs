@@ -1925,6 +1925,12 @@ impl Core {
         self.voice.get()
     }
 
+    /// Whether text to speech and the voice changer are on, for the resource budget (#1971):
+    /// read without touching the states the UI observes. Both off before the voice is made.
+    pub(crate) fn voice_switches_on(&self) -> (bool, bool) {
+        self.voice().map_or((false, false), |voice| (voice.bus.tts_enabled(), voice.direct.converting_requested()))
+    }
+
     /// The speech bus's generation, stamped on a message at its admission.
     pub(crate) fn voice_generation(&self) -> Option<u64> {
         self.voice().map(|voice| voice.bus.generation())
