@@ -1109,8 +1109,21 @@ impl Core {
 
     /// Asks one engine's service for its models with the saved key.
     fn check_transcription_engine(&self, engine: &str) -> TranscriptionCheck {
+        self.check_transcription_engine_with(engine, &self.transcription_credentials(engine))
+    }
+
+    /// An engine's saved key and, for the custom server, its address: what a check is made
+    /// with.
+    fn transcription_credentials(&self, engine: &str) -> (String, String) {
         let config = self.config();
         let key = config.read(keys::TRANSCRIPTION_AUTH_KEYS).get(engine).unwrap_or_default().to_owned();
+        let url = if engine == "Custom_Whisper" { config.read(keys::TRANSCRIPTION_CUSTOM_URL) } else { String::new() };
+        (key, url)
+    }
+
+    /// Asks one engine's service for its models with `(key, custom server's address)`.
+    fn check_transcription_engine_with(&self, engine: &str, (key, custom_url): &(String, String)) -> TranscriptionCheck {
+        let key = key.as_str();
         let transport = &self.services().transcription.transport;
         let endpoints = &self.services().transcription.endpoints;
         let none = TranscriptionCheck::default();
@@ -1119,21 +1132,21 @@ impl Core {
                 let base = match engine {
                     "Groq_Whisper" => endpoints.groq.clone(),
                     "OpenAI_Whisper" => endpoints.openai.clone(),
-                    _ => config.read(keys::TRANSCRIPTION_CUSTOM_URL),
+                    _ => custom_url.clone(),
                 };
                 if key.is_empty() || base.is_empty() {
                     return none;
                 }
-                match providers::compatible_models(transport, &base, &key, engine != "Custom_Whisper") {
+                match providers::compatible_models(transport, &base, key, engine != "Custom_Whisper") {
                     Ok(models) if !models.is_empty() => TranscriptionCheck { available: true, models: Some(models), ..none },
                     _ => none,
                 }
             }
             "Deepgram" => {
-                if key.is_empty() || !providers::deepgram_key_valid(transport, &endpoints.deepgram, &key) {
+                if key.is_empty() || !providers::deepgram_key_valid(transport, &endpoints.deepgram, key) {
                     return none;
                 }
-                let detailed = providers::deepgram_models(transport, &endpoints.deepgram, &key);
+                let detailed = providers::deepgram_models(transport, &endpoints.deepgram, key);
                 let languages = detailed.iter().map(|(name, codes)| (name.clone(), json!(codes))).collect();
                 let models: Vec<String> = detailed.into_iter().map(|(name, _)| name).collect();
                 if models.is_empty() {
@@ -1188,26 +1201,44 @@ impl Core {
     /// that has listed its models this run, or has no saved key, is not asked. `false` when it cannot be used:
     /// it is then no longer selectable, and its model list and choice are forgotten as at
     /// start-up.
+    ///
+    /// The key (and the custom server's address) is read under the credential lock, the service
+    /// is asked outside it, and what it found is kept under the lock again only while the same
+    /// key and address are saved and the engine has no models yet. A key deleted or saved, or an
+    /// address changed, while the service was asked was put back, or overwritten with the old
+    /// key's models, before (`docs/spec/atomicity.md`, AR-02, RV-06). Such a newer change has
+    /// decided what the engine offers: the check is dropped, and the selection is taken as for an
+    /// engine without a key to check.
     pub(crate) fn ensure_transcription_engine(&self, engine: &str) -> bool {
         if !COMPATIBLE_ENGINES.contains(&engine) && engine != "Deepgram" {
             return true;
         }
         let config = self.config();
         let Some((list, selected)) = model_keys(engine) else { return true };
-        if !config.read(list).is_empty() {
-            return true;
-        }
-        // Without a saved key there is nothing to check: the selection is taken as before, and a
-        // switch then says the engine cannot be used.
-        if !self.deferred_transcription_engine(engine).available {
-            return true;
-        }
-        let checked = self.check_transcription_engine(engine);
+        let checked_with = {
+            let _guard = self.credential_lock.lock().unwrap();
+            if !config.read(list).is_empty() {
+                return true;
+            }
+            // Without a saved key there is nothing to check: the selection is taken as before, and a
+            // switch then says the engine cannot be used.
+            if !self.deferred_transcription_engine(engine).available {
+                return true;
+            }
+            self.transcription_credentials(engine)
+        };
+        let checked = self.check_transcription_engine_with(engine, &checked_with);
         let available = checked.available;
-        self.apply_transcription_check(engine, checked);
-        self.set_status_entry(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, engine, available);
-        if !available {
-            self.forget_failed_engine(engine);
+        {
+            let _guard = self.credential_lock.lock().unwrap();
+            if self.transcription_credentials(engine) != checked_with || !config.read(list).is_empty() {
+                return true;
+            }
+            self.apply_transcription_check(engine, checked);
+            self.set_status_entry(keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS, engine, available);
+            if !available {
+                self.forget_failed_engine(engine);
+            }
         }
         let lower = engine.to_lowercase();
         self.notify(&format!("selectable_{lower}_model_list"), config.read_json(list));
