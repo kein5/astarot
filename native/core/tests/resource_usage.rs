@@ -79,8 +79,8 @@ fn nothing_is_read_until_asked_and_the_answer_gives_each_memory_with_its_line() 
     let gate = Arc::new(Mutex::new(()));
     let held = gate.lock().unwrap();
     let (counted, waiting) = (calls.clone(), gate.clone());
-    // No reading grows old while the test looks, however slow the runner: the requests below
-    // start no second one. Reading again once it is old is the next test's.
+    // No reading ever grows old (`Duration::MAX`), however long the runner stops: the requests
+    // below start no second one. Reading again once it is old is the next tests'.
     let ui = start_every(
         Arc::new(move || {
             counted.fetch_add(1, Ordering::SeqCst);
@@ -88,7 +88,7 @@ fn nothing_is_read_until_asked_and_the_answer_gives_each_memory_with_its_line() 
             Ok(sample(Duration::from_secs(1)))
         }),
         Arc::new(|| Ok(gpus(3 * GIB, GIB))),
-        Some(Duration::from_secs(3600)),
+        Some(Duration::MAX),
     );
     let snapshot = ui.ready();
     assert!(snapshot.get("/get/data/resource_usage").is_none(), "not in the start-up snapshot");

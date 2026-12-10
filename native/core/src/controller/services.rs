@@ -57,8 +57,9 @@ pub struct Services {
     /// ([`crate::process_usage`], #1924); tests give a fixed one.
     pub process_usage: crate::process_usage::Reader,
     /// How old the latest reading of the processes grows before a request starts the next one:
-    /// the flow panel's [`super::gpu_memory::REFRESH`]. Tests give one long enough that no second
-    /// reading starts while they look.
+    /// the flow panel's [`super::gpu_memory::REFRESH`]. A test that counts the readings gives
+    /// `Duration::MAX`, under which no reading ever grows old, so that no second one starts while
+    /// it looks.
     pub resource_usage_refresh: std::time::Duration,
     /// Reads the sizes of the GPU memory and the main memory safe mode's limit is drawn from
     /// ([`super::resource_budget`], #1971), once per run off the request thread. Tests give fixed
