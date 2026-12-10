@@ -322,14 +322,20 @@ mod tests {
                 Ok(())
             });
         }
-        let starter = thread::spawn(move || command.spawn().and_then(|mut child| child.wait()));
-        forked.read_exact(&mut [0]).unwrap();
+        let starter = thread::spawn(move || {
+            let spawned = command.spawn();
+            // spawn returns after the exec, or after a failure that may come before any fork: closing
+            // this end then turns a child that never said "f" into an end of file for the reader.
+            drop(forked_end);
+            spawned.and_then(|mut child| child.wait())
+        });
+        forked.read_exact(&mut [0]).expect("the child was forked");
 
         lease.close();
         assert!(busy(lease.acquire_within(Duration::ZERO)), "the forked child holds no copy of the lock");
         go.write_all(b"g").unwrap();
         lease.acquire().unwrap();
         assert!(starter.join().unwrap().unwrap().success());
-        drop((forked_end, go_end));
+        drop(go_end);
     }
 }
