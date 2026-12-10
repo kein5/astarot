@@ -7,6 +7,7 @@ import { useTrayCompanion, useVr } from "@logics_configs";
 import { sendCommand } from "../../../logics/common/ipcClient.ts";
 import { useResourceUsage } from "../../../logics/resources/useResourceUsage.ts";
 import { companionResources, RESOURCE_POLL_HEXAGRAM_MS, RESOURCE_POLL_MS } from "../../../logics/resources/resourceUsage.ts";
+import type { CompanionResources } from "../../../logics/companion/bridge.ts";
 
 // Whether this window's page is in sight: not minimized nor put away in the tray, as the webview
 // says it. Outside a browser (the tests) it is.
@@ -46,28 +47,70 @@ export const ResourceUsageController = () => {
     }, [ready, every]);
 
     // The hexagram's figure and level while it is on, and none once it is off: nothing is sent while
-    // it has never been on (a browser has no shell to send to). A figure the shell did not take is
-    // sent again every 2 s until it does or the figure changes: the shell keeps the last one it took,
-    // and the hexagram shows that one, however long the readings stay as they are.
+    // it has never been on (a browser has no shell to send to). The shell keeps the last figure it
+    // took, and the hexagram shows that one, so the figure in sight is sent until the shell holds it
+    // (hexagramSend): one send at a time, and a figure the shell did not take again every 2 s,
+    // however long the readings stay as they are.
     const glance = hexagram ? companionResources(currentResourceUsage.data, t) : null;
     const key = JSON.stringify(glance);
-    // The figure the shell holds, as its key: none until this page sends one.
-    const held = useRef(JSON.stringify(null));
+    const outbox = useRef<HexagramOutbox>({ held: JSON.stringify(null), wanted: { key, resources: glance }, sending: false,
+        retry: undefined, logged: null, stopped: false });
+    // First, so that the figure's effect below finds the page open when React sets both up again
+    // (StrictMode does in development).
+    useEffect(() => {
+        const box = outbox.current;
+        box.stopped = false;
+        return () => {
+            box.stopped = true;
+            clearTimeout(box.retry);
+            box.retry = undefined;
+        };
+    }, []);
     // biome-ignore lint/correctness/useExhaustiveDependencies: key says the figure or the level changed; glance is a new object on every render.
     useEffect(() => {
-        if (key === held.current) return undefined;
-        let current = true, logged = false, timer: ReturnType<typeof setTimeout> | undefined;
-        const send = () => {
-            invoke("companion_publish_resources", { resources: glance }).then(() => { held.current = key; }, error => {
-                // Once for each figure, not on every try.
-                if (!logged) console.error("What the app uses could not be sent to the hexagram", error);
-                logged = true;
-                if (current) timer = setTimeout(send, RESOURCE_POLL_MS);
-            });
-        };
-        send();
-        return () => { current = false; clearTimeout(timer); };
+        const box = outbox.current;
+        box.wanted = { key, resources: glance };
+        // A try waiting for its 2 s gives way to the figure now in sight.
+        clearTimeout(box.retry);
+        box.retry = undefined;
+        hexagramSend(box);
     }, [key]);
 
     return null;
+};
+
+// What the main window sends the shell for the hexagram: the figure the shell holds, as its key
+// (none until this page sends one), the figure in sight, whether a send is on its way, the try that
+// waits for its 2 s, the figure whose failure was logged last, and whether the window is gone.
+interface HexagramOutbox {
+    held: string;
+    wanted: { key: string; resources: CompanionResources | null };
+    sending: boolean;
+    retry: ReturnType<typeof setTimeout> | undefined;
+    logged: string | null;
+    stopped: boolean;
+}
+
+// Sends the figure in sight unless the shell holds it or a send is on its way. A send that ends
+// looks again: the figure in sight may have changed meanwhile, back to the one the shell held
+// before as well, so the shell always ends with the figure in sight. A figure the shell refused is
+// tried again after 2 s, or at once when another came in sight meanwhile, and logged once, not on
+// every try.
+const hexagramSend = (box: HexagramOutbox) => {
+    if (box.stopped || box.sending || box.wanted.key === box.held) return;
+    const { key, resources } = box.wanted;
+    box.sending = true;
+    invoke("companion_publish_resources", { resources }).then(() => {
+        box.sending = false;
+        box.held = key;
+        box.logged = null;
+        hexagramSend(box);
+    }, error => {
+        box.sending = false;
+        if (box.logged !== key) console.error("What the app uses could not be sent to the hexagram", error);
+        box.logged = key;
+        if (box.stopped) return;
+        if (box.wanted.key !== key) hexagramSend(box);
+        else box.retry = setTimeout(() => { box.retry = undefined; hexagramSend(box); }, RESOURCE_POLL_MS);
+    });
 };

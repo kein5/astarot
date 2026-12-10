@@ -20,8 +20,10 @@ async function controller(context: TestContext) {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
     const runtime = hooks(), sent: string[] = [], invoked: [string, unknown][] = [];
     const state: { ready: boolean; stopped: boolean; hidden: boolean; vr: boolean; hexagram: boolean | undefined;
-        usage: ResourceUsage | null; refuse: boolean } = { ready: true, stopped: false, hidden: false, vr: false, hexagram: false,
-        usage: null, refuse: false };
+        usage: ResourceUsage | null; refuse: boolean; slow: boolean } = { ready: true, stopped: false, hidden: false, vr: false,
+        hexagram: false, usage: null, refuse: false, slow: false };
+    // The sends the shell has not answered yet, while it is slow, oldest first.
+    const unanswered: { take: () => void; refuse: () => void }[] = [];
     // The page's visibility, which the controller follows (document.visibilityState).
     const listeners = new Map<string, () => void>();
     const document = {
@@ -36,6 +38,7 @@ async function controller(context: TestContext) {
         "@store": { sessionRegistry: { get backend_stopped() { return state.stopped; } } },
         "@tauri-apps/api/core": { invoke: async (command: string, args: unknown) => {
             invoked.push([command, args]);
+            if (state.slow) return new Promise<void>((take, refuse) => { unanswered.push({ take, refuse: () => refuse(new Error("no shell")) }); });
             if (state.refuse) throw new Error("no shell");
         } },
         "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { state: "ok", data: state.ready } }) },
@@ -57,7 +60,7 @@ async function controller(context: TestContext) {
     };
     const render = async () => { runtime.render(ResourceUsageController); await flush(); };
     const turn = (visible: boolean) => { state.hidden = !visible; listeners.get("visibilitychange")?.(); };
-    return { state, after, render, turn, invoked, sent, unmount: () => runtime.unmount() };
+    return { state, after, render, turn, invoked, sent, unanswered, unmount: () => runtime.unmount() };
 }
 
 test("in sight, the main window reads what the app uses every two seconds, and nothing once it is out of sight", async context => {
@@ -173,4 +176,59 @@ test("a figure the shell refuses is logged once and sent again every two seconds
     assert.deepEqual(sentToHexagram().slice(6), [figure, over, over]);
     // The readout goes on.
     assert.equal(s.after(RESOURCE_POLL_MS), 1);
+});
+
+test("a figure that comes in sight while one is on its way is sent once that one ends, back to the one the shell held as well", async context => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    context.onTestFinished(() => logged.mockRestore());
+    const s = await controller(context);
+    const sentToHexagram = () => s.invoked.filter(([command]) => command === "companion_publish_resources").map(([, args]) => args);
+    const answer = async (how: "take" | "refuse") => { s.unanswered.shift()?.[how](); await flush(); };
+    const within = { resources: { value: "resource_usage.short.ram 1.0 GB", level: "within" } };
+    const over = { resources: { ...within.resources, level: "over_line" } };
+    const full = { resources: { ...within.resources, level: "nearly_full" } };
+    s.state.usage = reading;
+    s.state.hexagram = true;
+    await s.render();
+    assert.deepEqual(sentToHexagram(), [within]);
+    // The shell holds "within". "Over the line" is on its way when the level goes back to "within":
+    // nothing more goes yet, one send at a time.
+    s.state.slow = true;
+    s.state.usage = { ...reading, level: "over_line" };
+    await s.render();
+    s.state.usage = reading;
+    await s.render();
+    assert.deepEqual(sentToHexagram(), [within, over]);
+    // Once the shell takes "over the line", "within" goes again, as that is what the window shows.
+    await answer("take");
+    assert.deepEqual(sentToHexagram(), [within, over, within]);
+    await answer("take");
+    await s.render();
+    vi.advanceTimersByTime(RESOURCE_POLL_MS * 3);
+    await flush();
+    assert.equal(sentToHexagram().length, 3, "held, it is not sent again");
+    // A send the shell refuses gives way at once to a figure that came in sight meanwhile, without
+    // waiting the 2 s.
+    s.state.usage = { ...reading, level: "over_line" };
+    await s.render();
+    s.state.usage = { ...reading, level: "nearly_full" };
+    await s.render();
+    assert.deepEqual(sentToHexagram().slice(3), [over]);
+    await answer("refuse");
+    assert.deepEqual(sentToHexagram().slice(3), [over, full]);
+    await answer("take");
+    vi.advanceTimersByTime(RESOURCE_POLL_MS * 3);
+    await flush();
+    assert.deepEqual(sentToHexagram().slice(3), [over, full]);
+    assert.equal(logged.mock.calls.length, 1);
+    // Closed while a send is on its way: nothing more is sent, taken or refused.
+    s.state.usage = reading;
+    await s.render();
+    s.state.usage = { ...reading, level: "over_line" };
+    await s.render();
+    s.unmount();
+    await answer("refuse");
+    vi.advanceTimersByTime(RESOURCE_POLL_MS * 3);
+    await flush();
+    assert.deepEqual(sentToHexagram().slice(5), [within]);
 });
