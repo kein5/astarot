@@ -289,7 +289,9 @@ impl Core {
     /// `fallbackUnsupportedLanguagesForTranscriptionEngine`, on every tab. Under the language
     /// lock, as the user's language changes are: read outside it, a language the user chose
     /// meanwhile was put back by the fallback's write (`docs/spec/atomicity.md`, RV-07). Its
-    /// callers hold the credential lock at most, which comes before it.
+    /// callers hold the credential lock at most, which comes before it. `engine` is the engine
+    /// its caller saw selected; when another one is selected by the time the lock is free,
+    /// nothing changes, as that engine's own fallback comes after it.
     pub fn fallback_unsupported_transcription_languages(&self, engine: &str) -> bool {
         let changed = self.fall_back_transcription_languages_locked(engine);
         if changed {
@@ -305,6 +307,11 @@ impl Core {
     fn fall_back_transcription_languages_locked(&self, engine: &str) -> bool {
         let _guard = self.language_lock.lock().unwrap();
         let config = self.config();
+        // A fallback that waited for the lock while the engine changed would hold the next
+        // engine's languages to what the earlier one hears.
+        if config.read(keys::SELECTED_TRANSCRIPTION_ENGINE).unwrap_or_default() != engine {
+            return false;
+        }
         let mut your = config.read(keys::SELECTED_YOUR_LANGUAGES);
         let mut target = config.read(keys::SELECTED_TARGET_LANGUAGES);
         let mut changed = false;
@@ -467,6 +474,7 @@ mod tests {
     use crate::log::Log;
     use serde_json::{Value, json};
     use std::sync::Arc;
+    use std::thread::JoinHandle;
     use std::time::{Duration, Instant};
 
     struct Silent;
@@ -496,20 +504,13 @@ mod tests {
         core.config().read(keys::SELECTED_YOUR_LANGUAGES).tab("1").first().map(|own| own.language.clone()).unwrap_or_default()
     }
 
-    // RV-07 (`docs/spec/atomicity.md`): the recognition engine's fallback read both language
-    // settings, replaced what the engine cannot hear and wrote both back, without the language
-    // lock the user's language changes are written under. A language the user chose between its
-    // read and its write was put back. Nothing outside can stop the fallback between the two, so
-    // the test holds the language lock as a language change does, and the fallback must wait for
-    // it: with the lock held it neither ends nor writes.
-    #[test]
-    fn the_recognition_fallback_waits_for_the_language_lock() {
-        let dir = tempfile::tempdir().unwrap();
-        let core = core(dir.path());
+    /// Every tab's own language Korean, and a Deepgram model that hears Japanese only, chosen
+    /// as the recognition engine.
+    fn korean_under_a_japanese_only_deepgram(core: &Core) {
         let config = core.config();
-        // A Deepgram model that hears Japanese only, and Korean as every tab's own language.
         config.store_json(keys::DEEPGRAM_MODEL_LANGUAGES, json!({ "nova-3": ["ja"] }));
         config.store_json(keys::SELECTED_DEEPGRAM_MODEL, json!("nova-3"));
+        config.write_json(keys::SELECTED_TRANSCRIPTION_ENGINE, json!("Deepgram")).unwrap();
         let mut your = config.read(keys::SELECTED_YOUR_LANGUAGES);
         for tab in TABS {
             if let Some(own) = your.tab_mut(tab).and_then(TabSlots::first_mut) {
@@ -517,21 +518,64 @@ mod tests {
             }
         }
         config.write(keys::SELECTED_YOUR_LANGUAGES, your).unwrap();
+    }
+
+    /// Waits until `fallback` asks for the language lock that the test holds. From then on,
+    /// nothing it does under the lock can have happened yet, however slowly it was started.
+    fn wait_until_asked<T>(core: &Core, fallback: &JoinHandle<T>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core.language_lock.waiting() == 0 {
+            assert!(!fallback.is_finished(), "the fallback ended without asking for the language lock");
+            assert!(Instant::now() < deadline, "the fallback did not ask for the language lock within 10 s");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    // RV-07 (`docs/spec/atomicity.md`): the recognition engine's fallback read both language
+    // settings, replaced what the engine cannot hear and wrote both back, without the language
+    // lock the user's language changes are written under. A language the user chose between its
+    // read and its write was put back. Nothing outside can stop the fallback between the two, so
+    // the test holds the language lock as a language change does, and the fallback must wait for
+    // it: once it asks for the lock, it has not written.
+    #[test]
+    fn the_recognition_fallback_waits_for_the_language_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        korean_under_a_japanese_only_deepgram(&core);
 
         let held = core.language_lock.lock().unwrap();
         let fallback = std::thread::spawn({
             let core = Arc::clone(&core);
             move || core.fallback_unsupported_transcription_languages("Deepgram")
         });
-        let deadline = Instant::now() + Duration::from_millis(300);
-        while !fallback.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(!fallback.is_finished(), "the fallback ran while the language lock was held");
-        assert_eq!(own_language(&core), "Korean", "the fallback wrote while the language lock was held");
+        wait_until_asked(&core, &fallback);
+        assert_eq!(own_language(&core), "Korean", "the fallback wrote before it had the language lock");
         drop(held);
 
         assert!(fallback.join().unwrap(), "the fallback replaced the language the engine cannot hear");
         assert_eq!(own_language(&core), "Japanese");
+    }
+
+    // A change of the Deepgram model checks that Deepgram is selected, then falls back. Waiting
+    // for the language lock, it could see another engine chosen meanwhile, and still replaced
+    // the languages Deepgram cannot hear: the next engine's own fallback, which hears them, did
+    // not put them back.
+    #[test]
+    fn a_fallback_that_waited_while_another_engine_was_chosen_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        korean_under_a_japanese_only_deepgram(&core);
+
+        let held = core.language_lock.lock().unwrap();
+        let fallback = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || core.fallback_unsupported_transcription_languages("Deepgram")
+        });
+        wait_until_asked(&core, &fallback);
+        core.config().write_json(keys::SELECTED_TRANSCRIPTION_ENGINE, json!("Groq_Whisper")).unwrap();
+        drop(held);
+
+        assert!(!fallback.join().unwrap(), "the fallback held the next engine to Deepgram's languages");
+        assert_eq!(own_language(&core), "Korean");
     }
 }
