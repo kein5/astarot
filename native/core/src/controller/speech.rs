@@ -105,6 +105,10 @@ pub struct SpeechServers {
     subscribers: Arc<Mutex<Subscribers>>,
     /// The settings change under this lock, and so does a model file a download puts in them.
     settings_lock: Mutex<()>,
+    /// How many threads have asked for `settings_lock` and not got it yet: a test that holds the
+    /// lock waits until a writer asks for it, and only then checks what the writer has not done.
+    #[cfg(test)]
+    settings_waiting: std::sync::atomic::AtomicUsize,
     /// Process-local cache for `/get/data/speech_server_devices`: avoids spawning `speech devices`
     /// on every visit to the Speech Servers settings section. `unavailable` is not cached so
     /// reopening the page after installing a Vulkan loader or recovering from a transient failure
@@ -155,7 +159,16 @@ impl SpeechServers {
             })),
         );
         let environment = launch.environment.clone();
-        Self { hub, launch, environment, subscribers, settings_lock: Mutex::new(()), devices_cache: Mutex::new(None) }
+        Self {
+            hub,
+            launch,
+            environment,
+            subscribers,
+            settings_lock: Mutex::new(()),
+            #[cfg(test)]
+            settings_waiting: std::sync::atomic::AtomicUsize::new(0),
+            devices_cache: Mutex::new(None),
+        }
     }
 
     /// The hub, for a feature that starts or stops a server for its own use (the TTS toggle,
@@ -195,12 +208,23 @@ impl SpeechServers {
         options
     }
 
-    /// The lock the settings change under, held by a writer outside this module while it reads
-    /// them, checks what it read and writes them back: a model download's apply
-    /// (`Core::apply_model_paths`). Without it, settings the page saved in between were put back
-    /// (`docs/spec/atomicity.md`, RV-08).
+    /// The lock the settings change under: held by the Settings page's save, and by a writer
+    /// outside this module while it reads them, checks what it read and writes them back (a model
+    /// download's apply, `Core::apply_model_paths`). Without it, settings the page saved in
+    /// between were put back (`docs/spec/atomicity.md`, RV-08).
     pub(crate) fn settings_guard(&self) -> std::sync::MutexGuard<'_, ()> {
-        self.settings_lock.lock().unwrap()
+        #[cfg(test)]
+        self.settings_waiting.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let guard = self.settings_lock.lock().unwrap();
+        #[cfg(test)]
+        self.settings_waiting.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        guard
+    }
+
+    /// How many threads wait for [`SpeechServers::settings_guard`] now.
+    #[cfg(test)]
+    pub(crate) fn settings_waiting(&self) -> usize {
+        self.settings_waiting.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Puts a model file into a profile's settings, under the settings' lock: refused with
@@ -462,13 +486,16 @@ fn set_settings(core: &Core, settings: Option<Settings>) -> Reply {
     let Some(settings) = settings else {
         return refused(400, Code::SpeechServerSettingsInvalid.as_str());
     };
-    let vad = core.vad_available();
-    {
-        let _settings = core.speech.settings_lock.lock().unwrap();
+    let vad = {
+        let _settings = core.speech.settings_guard();
+        // Whether the VAD could be turned on is read under the lock as well: read before it, a
+        // model applied while this save waited was taken as the state before the save.
+        let vad = core.vad_available();
         if core.config().write(SETTINGS_KEY, settings).is_err() {
             return refused(400, Code::SpeechServerSettingsInvalid.as_str());
         }
-    }
+        vad
+    };
     core.vad_available_since(vad);
     get_settings(core)
 }
@@ -528,6 +555,84 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{Config, Platform};
+    use crate::controller::Services;
+    use crate::dispatch::Output;
+    use crate::log::Log;
+
+    /// What the core tells the UI, by endpoint.
+    #[derive(Default)]
+    struct Told(Mutex<Vec<(String, Value)>>);
+
+    impl Told {
+        fn of(&self, endpoint: &str) -> Vec<Value> {
+            self.0.lock().unwrap().iter().filter(|(e, _)| e == endpoint).map(|(_, value)| value.clone()).collect()
+        }
+    }
+
+    impl Output for Told {
+        fn answer(&self, _: u16, endpoint: Option<&str>, value: &Value) {
+            if let Some(endpoint) = endpoint {
+                self.0.lock().unwrap().push((endpoint.to_owned(), value.clone()));
+            }
+        }
+        fn received(&self, _: &str, _: &Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    fn core(dir: &std::path::Path, told: Arc<Told>) -> Arc<Core> {
+        let env = Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.to_path_buf(),
+            app_dir: dir.join("app"),
+            data_dir: dir.join("data"),
+            platform: Platform::current(),
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("test-token".into()),
+        };
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        Core::new(config, Arc::new(Log::disabled()), told, Services::default())
+    }
+
+    // The UI learns whether the VAD can be turned on from a change it is told of: a save compares
+    // the state after it with the state before it. Read before the wait for the settings' lock,
+    // the state before missed a VAD model applied meanwhile. The page's save then took that model
+    // out again, as it sends all of its settings (AR-07 of `docs/spec/atomicity.md`), and the UI
+    // was not told: it went on saying the VAD could be turned on.
+    #[test]
+    fn a_save_tells_the_vad_change_against_the_apply_it_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let told = Arc::new(Told::default());
+        let core = core(dir.path(), Arc::clone(&told));
+        let mut page = core.config().read(SETTINGS_KEY);
+        *page.file_mut(Profile::Asr, "model").unwrap() = "/models/asr.gguf".into();
+        core.config().write(SETTINGS_KEY, page.clone()).unwrap();
+        assert!(!core.vad_available());
+
+        let held = core.speech.settings_guard();
+        let save = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || set_settings(&core, Some(page))
+        });
+        // Once the save asks for the lock the test holds, nothing it does under the lock has
+        // happened yet, however slowly it was started.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core.speech.settings_waiting() == 0 {
+            assert!(!save.is_finished(), "the save ended without asking for the settings' lock");
+            assert!(Instant::now() < deadline, "the save did not ask for the settings' lock within 10 s");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // The apply the save waits for puts a VAD model in.
+        let mut applied = core.config().read(SETTINGS_KEY);
+        *applied.file_mut(Profile::Asr, "vad_model").unwrap() = "/downloads/vad.gguf".into();
+        core.config().write(SETTINGS_KEY, applied).unwrap();
+        assert!(core.vad_available());
+        drop(held);
+
+        save.join().unwrap();
+        assert_eq!(told.of("/get/data/vad_available").last(), Some(&json!(core.vad_available())), "the UI is told what the save left");
+    }
 
     #[test]
     fn a_wait_says_the_stage_of_its_least_advanced_server() {

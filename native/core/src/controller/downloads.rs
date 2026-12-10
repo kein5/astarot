@@ -177,18 +177,20 @@ impl Core {
                 return Err(Error::Code(UiErrorCode::DownloadRequestInvalid.as_str()));
             };
             let (field, server) = if listening { ("listening_model", "asr_listening") } else { (field, profile) };
-            let running = astarot_speech_server::settings::Profile::from_name(server).is_ok_and(|p| self.speech_servers().is_running(p));
-            // Realtime recognition listening on the bundled server keeps its model in use.
-            let recognizing = profile == "asr" && self.realtime_uses_bundled_server();
-            if running || recognizing || !(self.services().ops.model_target_idle)(profile) || !self.voice_target_idle(profile) {
-                return Err(Error::Code(UiErrorCode::ModelTargetBusy.as_str()));
-            }
-            let vad = self.vad_available();
-            {
+            let vad = {
                 // Read, checked against `expected` and written back under the lock the Settings
                 // page saves them under: settings it saved meanwhile are not put back
-                // (`docs/spec/atomicity.md`, RV-08).
+                // (`docs/spec/atomicity.md`, RV-08). What uses the model and whether the VAD could
+                // be turned on are read under it too, so that a wait for a save does not leave
+                // them as they were before the save.
                 let _settings = self.speech_servers().settings_guard();
+                let running = astarot_speech_server::settings::Profile::from_name(server).is_ok_and(|p| self.speech_servers().is_running(p));
+                // Realtime recognition listening on the bundled server keeps its model in use.
+                let recognizing = profile == "asr" && self.realtime_uses_bundled_server();
+                if running || recognizing || !(self.services().ops.model_target_idle)(profile) || !self.voice_target_idle(profile) {
+                    return Err(Error::Code(UiErrorCode::ModelTargetBusy.as_str()));
+                }
+                let vad = self.vad_available();
                 let mut settings = config.read(keys::SPEECH_SERVER_SETTINGS);
                 let slot = astarot_speech_server::settings::Profile::from_name(profile).ok().and_then(|row| settings.file_mut(row, field));
                 let Some(slot) = slot else {
@@ -199,7 +201,8 @@ impl Core {
                 }
                 *slot = path("model").unwrap_or_default();
                 config.write(keys::SPEECH_SERVER_SETTINGS, settings).map_err(|_| Error::Code(UiErrorCode::DownloadApplyFailed.as_str()))?;
-            }
+                vad
+            };
             self.vad_available_since(vad);
         }
         Ok(())
@@ -429,20 +432,37 @@ mod tests {
     use crate::config::{Config, Environment, Platform, keys};
     use crate::controller::{Core, Services};
     use crate::dispatch::Output;
+    use crate::errors::UiErrorCode;
     use crate::log::Log;
+    use astarot_ops::downloads::Error;
+    use astarot_speech_server::settings::Profile;
     use serde_json::{Value, json};
-    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread::JoinHandle;
     use std::time::{Duration, Instant};
 
-    struct Silent;
+    /// What the core tells the UI, by endpoint.
+    #[derive(Default)]
+    struct Told(Mutex<Vec<(String, Value)>>);
 
-    impl Output for Silent {
-        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
+    impl Told {
+        fn of(&self, endpoint: &str) -> Vec<Value> {
+            self.0.lock().unwrap().iter().filter(|(e, _)| e == endpoint).map(|(_, value)| value.clone()).collect()
+        }
+    }
+
+    impl Output for Told {
+        fn answer(&self, _: u16, endpoint: Option<&str>, value: &Value) {
+            if let Some(endpoint) = endpoint {
+                self.0.lock().unwrap().push((endpoint.to_owned(), value.clone()));
+            }
+        }
         fn received(&self, _: &str, _: &Value) {}
         fn note(&self, _: &str) {}
     }
 
-    fn core(dir: &std::path::Path) -> Arc<Core> {
+    fn core_with(dir: &std::path::Path, told: Arc<Told>, services: Services) -> Arc<Core> {
         let env = Environment {
             version: "0.0.0".into(),
             state_dir: dir.to_path_buf(),
@@ -454,11 +474,40 @@ mod tests {
             websocket_token: Some("test-token".into()),
         };
         let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
-        Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
+        Core::new(config, Arc::new(Log::disabled()), told, services)
+    }
+
+    fn core(dir: &std::path::Path) -> Arc<Core> {
+        core_with(dir, Arc::default(), Services::default())
     }
 
     fn vad_model(core: &Core) -> Value {
         core.config().read_json(keys::SPEECH_SERVER_SETTINGS)["profiles"]["asr"]["vad_model"].clone()
+    }
+
+    /// Sets a file of the asr profile, as a save of the Settings page does.
+    fn set_asr_file(core: &Core, field: &str, path: &str) {
+        let mut settings = core.config().read(keys::SPEECH_SERVER_SETTINGS);
+        *settings.file_mut(Profile::Asr, field).unwrap() = path.to_owned();
+        core.config().write(keys::SPEECH_SERVER_SETTINGS, settings).unwrap();
+    }
+
+    /// Applies a downloaded VAD model on a thread of its own, as the downloads do.
+    fn apply_vad(core: &Arc<Core>, expected: &str) -> JoinHandle<Result<(), Error>> {
+        let core = Arc::clone(core);
+        let expected = json!({ "model": expected });
+        std::thread::spawn(move || core.apply_model_paths("vad", "vad-test", &[("model".into(), "/downloads/vad.gguf".into())], &expected, false))
+    }
+
+    /// Waits until `apply` asks for the servers' settings lock that the test holds. From then
+    /// on, nothing it does under the lock can have happened yet, however slowly it was started.
+    fn wait_until_asked<T>(core: &Core, apply: &JoinHandle<T>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core.speech_servers().settings_waiting() == 0 {
+            assert!(!apply.is_finished(), "the apply ended without asking for the servers' settings lock");
+            assert!(Instant::now() < deadline, "the apply did not ask for the servers' settings lock within 10 s");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     // RV-08 (`docs/spec/atomicity.md`): a downloaded model's apply read the speech servers'
@@ -466,7 +515,7 @@ mod tests {
     // downloads' own lock, while the Settings page saves them under the servers' settings lock.
     // Settings the page saved in between were put back. Nothing outside can stop the apply
     // between its read and its write, so the test holds the servers' settings lock as a save
-    // does, and the apply must wait for it: with the lock held it neither ends nor writes.
+    // does, and the apply must wait for it: once it asks for the lock, it has not written.
     #[test]
     fn a_model_s_apply_waits_for_a_save_of_the_speech_servers_settings() {
         let dir = tempfile::tempdir().unwrap();
@@ -474,19 +523,62 @@ mod tests {
         assert_eq!(vad_model(&core), json!(""));
 
         let held = core.speech_servers().settings_guard();
-        let apply = std::thread::spawn({
-            let core = Arc::clone(&core);
-            move || core.apply_model_paths("vad", "vad-test", &[("model".into(), "/downloads/vad.gguf".into())], &json!({ "model": "" }), false)
-        });
-        let deadline = Instant::now() + Duration::from_millis(300);
-        while !apply.is_finished() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(!apply.is_finished(), "the apply ran while a save held the settings");
-        assert_eq!(vad_model(&core), json!(""), "the apply wrote while a save held the settings");
+        let apply = apply_vad(&core, "");
+        wait_until_asked(&core, &apply);
+        assert_eq!(vad_model(&core), json!(""), "the apply wrote before it had the settings' lock");
         drop(held);
 
         assert!(apply.join().unwrap().is_ok(), "the apply goes on once the save is done");
         assert_eq!(vad_model(&core), json!("/downloads/vad.gguf"));
+    }
+
+    // The UI learns whether the VAD can be turned on from a change it is told of: the apply
+    // compares the state after its write with the state before it. Read before the wait for a
+    // save, the state before missed what the save changed, and a change was not told: a save
+    // that emptied the VAD model and told the UI so, then the apply of a new VAD model, left
+    // the UI saying the VAD could not be turned on.
+    #[test]
+    fn a_model_s_apply_tells_the_vad_change_against_the_save_it_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let told = Arc::new(Told::default());
+        let core = core_with(dir.path(), Arc::clone(&told), Services::default());
+        set_asr_file(&core, "model", "/models/asr.gguf");
+        set_asr_file(&core, "vad_model", "/models/vad-old.gguf");
+        assert!(core.vad_available());
+
+        let held = core.speech_servers().settings_guard();
+        let apply = apply_vad(&core, "");
+        wait_until_asked(&core, &apply);
+        // The save the apply waits for empties the VAD model.
+        set_asr_file(&core, "vad_model", "");
+        assert!(!core.vad_available());
+        drop(held);
+
+        assert!(apply.join().unwrap().is_ok());
+        assert_eq!(vad_model(&core), json!("/downloads/vad.gguf"));
+        assert_eq!(told.of("/get/data/vad_available"), vec![json!(true)], "the UI is told the VAD can be turned on again");
+    }
+
+    // Whether something uses the model was checked before the wait for a save, and a server
+    // started meanwhile did not stop the apply. It is checked under the lock now.
+    #[test]
+    fn a_model_s_apply_is_refused_when_its_model_came_into_use_while_it_waited() {
+        let dir = tempfile::tempdir().unwrap();
+        let idle = Arc::new(AtomicBool::new(true));
+        let services = Services::default().with({
+            let idle = Arc::clone(&idle);
+            |s| s.ops.model_target_idle = Arc::new(move |_| idle.load(Ordering::SeqCst))
+        });
+        let core = core_with(dir.path(), Arc::default(), services);
+
+        let held = core.speech_servers().settings_guard();
+        let apply = apply_vad(&core, "");
+        wait_until_asked(&core, &apply);
+        idle.store(false, Ordering::SeqCst);
+        drop(held);
+
+        let result = apply.join().unwrap();
+        assert!(matches!(result, Err(Error::Code(code)) if code == UiErrorCode::ModelTargetBusy.as_str()), "the apply goes on with a model in use");
+        assert_eq!(vad_model(&core), json!(""));
     }
 }
