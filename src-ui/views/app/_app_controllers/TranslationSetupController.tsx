@@ -8,6 +8,8 @@ import { useOpenTranslatorList } from "../../../logics/translation/useOpenTransl
 import { translationCatalogIds } from "../../../logics/main/setupNeeds";
 import { useModelDownloads } from "../../../logics/voice/useModelDownloads";
 import { followedJob } from "../../../logics/voice/acceptedJob.ts";
+import { useStore_SwitchBlocks } from "@store";
+import { switchBlockText } from "../../../logics/main/switchBlocks.ts";
 import { TranslationModelReviewDialog } from "../config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog";
 
 // Turning Translation on without its model used to fail with a notice that
@@ -30,6 +32,8 @@ export const TranslationSetupController = () => {
     const { showNotification_Success, showNotification_Warning } = useNotificationStatus();
     const openTranslatorList = useOpenTranslatorList();
     const { state: downloads, send: sendDownload } = useModelDownloads();
+    // Safe mode's hold of the switch (#1971), as the core answers it now.
+    const { currentSwitchBlocks } = useStore_SwitchBlocks();
 
     // An open review closes with the page; the wait for the model outlives it.
     useEffect(() => () => { setRequest(null); }, [setRequest]);
@@ -77,7 +81,11 @@ export const TranslationSetupController = () => {
         if (arrived) {
             setWaiting(null);
             showNotification_Success(t("studio.setup_translation_ready"), { category_id: "translation_setup_ready" });
-            if (currentTranslationStatus.data !== true) setTranslation(true);
+            // Not turned on by itself while safe mode holds it: the model stays, and the switch says why.
+            const budget = currentSwitchBlocks.data?.translation;
+            if (budget?.reason === "resource_budget") {
+                showNotification_Warning(`${t("main_page.translation")}: ${switchBlockText(budget, t)}`, { category_id: "translation_setup_budget" });
+            } else if (currentTranslationStatus.data !== true) setTranslation(true);
         } else if (abandoned) {
             setWaiting(null);  // cancelled or failed; its own notice says why
         }
