@@ -15,7 +15,7 @@ use crate::config::keys;
 
 /// Left out of `/run/initialization_complete`: they reach the network, a device or a server, or
 /// they describe what runs. The UI asks for them itself (`_INIT_MAPPING_EXCLUDED_ENDPOINTS`).
-pub const INIT_EXCLUDED: [&str; 13] = [
+pub const INIT_EXCLUDED: [&str; 14] = [
     "/get/data/available_releases",
     "/get/data/ocr_readiness",
     "/get/data/ocr_capture_status",
@@ -27,6 +27,9 @@ pub const INIT_EXCLUDED: [&str; 13] = [
     "/get/data/overlay_font_missing_languages",
     // Core only: reads the GPUs, and only while the flow panel is shown (#448).
     "/get/data/gpu_memory",
+    // Core only: reads the app's processes and the GPUs, and only while a window shows the
+    // resource readout (#1924).
+    "/get/data/resource_usage",
     // Core only: whether a voice audition plays (#415); asked only while one is pressed.
     "/get/data/voice_audition_state",
     // Core only: the GPU check (#288); asked only on its section of the settings.

@@ -347,6 +347,42 @@ fn validate(report: &Report) -> Result<(), Code> {
     if labels.iter().all(|label| valid_label(label)) && talk_ai::valid(&report.talk_ai) { Ok(()) } else { Err(Code::CompanionInvalid) }
 }
 
+/// What the app uses of the PC now, as the hexagram shows it (#1924): its one figure with its
+/// short name (the GPU memory the app uses, else its main memory) and the level its rings are
+/// drawn in. The main window works them out in the UI language
+/// (src-ui/logics/resources/resourceUsage.ts) and sends them while the hexagram is on.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+pub struct Resources {
+    /// The figure with its short name, as "VRAM 3.2 GB"; empty while there is none to show.
+    value: String,
+    /// `within`, `over_line` or `nearly_full`; none while there is no reading.
+    level: Option<String>,
+}
+
+const RESOURCE_LEVELS: [&str; 3] = ["within", "over_line", "nearly_full"];
+/// The longest figure: a short name, a few digits and a unit.
+const MAX_FIGURE: usize = 16;
+
+fn valid_resources(resources: &Resources) -> bool {
+    let figure = resources.value.chars().count() <= MAX_FIGURE && !resources.value.chars().any(char::is_control);
+    let level = resources.level.as_deref().is_none_or(|level| RESOURCE_LEVELS.contains(&level));
+    figure && level
+}
+
+/// Keeps what the main window sent (none: it has stopped reading) and says whether it changed.
+fn keep_resources(label: &str, state: &Companion, resources: Option<Resources>) -> Result<bool, Code> {
+    from_main(label)?;
+    if resources.as_ref().is_some_and(|resources| !valid_resources(resources)) {
+        return Err(Code::CompanionInvalid);
+    }
+    let mut inner = state.lock()?;
+    if inner.resources == resources {
+        return Ok(false);
+    }
+    inner.resources = resources;
+    Ok(true)
+}
+
 /// The companion's one state: what the main window reported, what waits for it, the panel, the
 /// tray and where the hexagram is. Changed only under its lock, which is never held across a
 /// window call that waits for the main thread.
@@ -354,6 +390,8 @@ fn validate(report: &Report) -> Result<(), Code> {
 struct Inner {
     /// What the main window reported last.
     report: Report,
+    /// What the app uses of the PC now, as the main window last sent it for the hexagram (#1924).
+    resources: Option<Resources>,
     actions: VecDeque<String>,
     panel_hidden_at: Option<Instant>,
     tray: Option<tray::Items>,
@@ -1723,6 +1761,26 @@ pub fn companion_publish(window: WebviewWindow, state: State<Companion>, report:
     })
 }
 
+/// The main window sends what the app uses of the PC now while the hexagram is on (#1924). Apart
+/// from [`companion_publish`]: it comes every few seconds, and only the hexagram shows it, so the
+/// tray and the panel are not refreshed for it. The hexagram is told only when it changed.
+#[tauri::command]
+pub fn companion_publish_resources<R: Runtime>(window: WebviewWindow<R>, state: State<Companion>, resources: Option<Resources>) -> Result<(), Code> {
+    if keep_resources(window.label(), &state, resources)? {
+        // The hexagram may not exist yet: it reads them when it opens.
+        let _ = window.app_handle().emit_to(HANDLE, "companion-resources-changed", ());
+    }
+    Ok(())
+}
+
+/// What the app uses of the PC now, for the hexagram ([`Resources`]); none until the main window
+/// has sent it.
+#[tauri::command]
+pub fn companion_resources<R: Runtime>(window: WebviewWindow<R>, state: State<Companion>) -> Result<Option<Resources>, Code> {
+    sender(&window, &[HANDLE])?;
+    Ok(state.lock()?.resources.clone())
+}
+
 fn take_actions(label: &str, state: &Companion) -> Result<Vec<String>, Code> {
     from_main(label)?;
     Ok(state.lock()?.actions.drain(..).collect())
@@ -2052,6 +2110,45 @@ mod tests {
         assert_eq!(sender_is("quick_chat", &["main"], true), Err(Code::CompanionForbidden));
         assert_eq!(sender_is(HANDLE, &[PANEL], true), Err(Code::CompanionForbidden));
         assert_eq!(sender_is("main", &[PANEL, HANDLE], true), Err(Code::CompanionForbidden));
+    }
+
+    /// What the app uses of the PC (#1924) is a short figure without control characters and one
+    /// of the readout's levels, or none.
+    #[test]
+    fn the_resources_are_a_short_figure_and_a_known_level() {
+        let glance = |value: &str, level: Option<&str>| Resources { value: value.into(), level: level.map(Into::into) };
+        for good in [glance("3.2 GB", Some("within")), glance("12.0 GB", Some("over_line")), glance("1234567890123456", Some("nearly_full")), glance("", None)] {
+            assert!(valid_resources(&good), "{good:?}");
+        }
+        for bad in [glance("3.2 GB", Some("full")), glance("3.2\nGB", Some("within")), glance("3.2\u{7}GB", None), glance("12345678901234567", None)] {
+            assert!(!valid_resources(&bad), "{bad:?}");
+        }
+    }
+
+    /// What the app uses of the PC (#1924) comes from the main window only, in its shape, and the
+    /// hexagram is told only when it changed. Dropping `Companion` pulls `tray::Items` into the
+    /// test binary, which lacks the Windows manifest (as `companion_take_only_drains_for_the_main_window`).
+    #[cfg(not(windows))]
+    #[test]
+    fn the_resources_come_from_the_main_window_and_tell_only_a_change() {
+        let state = Companion::default();
+        let glance = |value: &str, level: Option<&str>| Resources { value: value.into(), level: level.map(Into::into) };
+        let within = glance("3.2 GB", Some("within"));
+        assert_eq!(keep_resources(HANDLE, &state, Some(within.clone())), Err(Code::CompanionForbidden));
+        assert_eq!(keep_resources(PANEL, &state, Some(within.clone())), Err(Code::CompanionForbidden));
+        for bad in [
+            glance("3.2 GB", Some("full")),
+            glance("3.2\nGB", Some("within")),
+            glance("12345678901234567", None),
+        ] {
+            assert_eq!(keep_resources("main", &state, Some(bad.clone())), Err(Code::CompanionInvalid), "{bad:?}");
+        }
+        assert_eq!(state.lock().unwrap().resources, None);
+        assert_eq!(keep_resources("main", &state, Some(within.clone())), Ok(true));
+        assert_eq!(keep_resources("main", &state, Some(within.clone())), Ok(false));
+        assert_eq!(keep_resources("main", &state, Some(glance("", None))), Ok(true));
+        assert_eq!(keep_resources("main", &state, None), Ok(true));
+        assert_eq!(keep_resources("main", &state, None), Ok(false));
     }
 
     /// What the main window reports to the tray and the panel (its switches, the menu's words)

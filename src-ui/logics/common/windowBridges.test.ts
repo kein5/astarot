@@ -53,7 +53,7 @@ const tauri = () => {
     return { invoked, listened, unlistened, answers, send, core, event };
 };
 
-test("the tray panel and the hexagram call the companion commands and listen to its three events", async () => {
+test("the tray panel and the hexagram call the companion commands and listen to its four events", async () => {
     const fake = tauri();
     const { companionBridge } = await loadModule<typeof import("../companion/bridge.ts")>(new URL("../companion/bridge.ts", import.meta.url), hooks(), {
         "@tauri-apps/api/core": fake.core, "@tauri-apps/api/event": fake.event,
@@ -66,6 +66,7 @@ test("the tray panel and the hexagram call the companion commands and listen to 
     await companionBridge.togglePanel();
     await companionBridge.layout();
     await companionBridge.retracted();
+    await companionBridge.resources();
     assert.deepEqual(fake.invoked, [
         ["companion_status", "no arguments"],
         ["companion_request", { action: "open_settings" }],
@@ -73,6 +74,7 @@ test("the tray panel and the hexagram call the companion commands and listen to 
         ["companion_panel_toggle", "no arguments"],
         ["companion_handle_layout", "no arguments"],
         ["companion_handle_retracted", "no arguments"],
+        ["companion_resources", "no arguments"],
     ]);
     // The events carry no data: each callback is called with nothing, to read the state back.
     const calls: unknown[][] = [];
@@ -80,10 +82,11 @@ test("the tray panel and the hexagram call the companion commands and listen to 
         await companionBridge.onLayout((...args: unknown[]) => calls.push(["layout", ...args])),
         await companionBridge.onChanged((...args: unknown[]) => calls.push(["changed", ...args])),
         await companionBridge.onOpened((...args: unknown[]) => calls.push(["opened", ...args])),
+        await companionBridge.onResources((...args: unknown[]) => calls.push(["resources", ...args])),
     ];
-    assert.deepEqual(fake.listened, ["companion-handle-changed", "companion-changed", "companion-opened"]);
+    assert.deepEqual(fake.listened, ["companion-handle-changed", "companion-changed", "companion-opened", "companion-resources-changed"]);
     for (const name of fake.listened) fake.send(name, { ignored: true });
-    assert.deepEqual(calls, [["layout"], ["changed"], ["opened"]]);
+    assert.deepEqual(calls, [["layout"], ["changed"], ["opened"], ["resources"]]);
     for (const stop of stops) stop();
     assert.deepEqual(fake.unlistened, fake.listened);
 });

@@ -294,6 +294,7 @@ impl Core {
             voice,
             // Each reading is one run of its own thread, which ends by itself.
             gpu_memory: _,
+            resource_usage: _,
             gpu_check,
             // A counter: the checks read `shutdown_requested` before they report.
             update_checks: _,

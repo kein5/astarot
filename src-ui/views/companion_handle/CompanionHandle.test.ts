@@ -9,7 +9,7 @@ import * as status from "../../logics/companion/status.ts";
 import * as hexagram from "../../logics/companion/hexagram.ts";
 import * as motion from "../../../packages/segal/src/motion.ts";
 import type { CompanionStatus } from "../../logics/companion/status.ts";
-import type { CompanionBridge, HandleLayout } from "../../logics/companion/bridge.ts";
+import type { CompanionBridge, CompanionResources, HandleLayout } from "../../logics/companion/bridge.ts";
 
 const off = { on: false, pending: false };
 // Turned three points (TRAY_COMPANION_ROTATION, #1502): at the right edge the voice changer,
@@ -25,7 +25,8 @@ const notYet = async (): Promise<void> => { throw new TypeError("the handle has 
 // How the test answers the hexagram's reads, when it holds them back itself, and its requests
 // and language changes, when it answers them itself.
 type Reads = { status?: () => Promise<unknown>; layout?: () => Promise<HandleLayout>;
-    request?: (action: string) => Promise<void>; changeLanguage?: (language: string) => Promise<void> };
+    request?: (action: string) => Promise<void>; changeLanguage?: (language: string) => Promise<void>;
+    resources?: () => Promise<CompanionResources | null> };
 
 // listen: the errors the shell refuses the hexagram's listeners with, each by what it follows.
 type Listen = { changed?: Error; layout?: Error };
@@ -33,7 +34,7 @@ type Listen = { changed?: Error; layout?: Error };
 async function setup(context: TestContext, { layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false }, current = ready, refuse = false, reads = {}, listen = {} }: { layout?: HandleLayout; current?: object; refuse?: boolean; reads?: Reads; listen?: Listen } = {}) {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: 1_000_000 });
     const runtime = hooks(), calls: string[][] = [];
-    const callbacks: { changed: () => unknown; layout: () => unknown } = { changed: notYet, layout: notYet };
+    const callbacks: { changed: () => unknown; layout: () => unknown; resources: () => unknown } = { changed: notYet, layout: notYet, resources: notYet };
     context.onTestFinished(() => runtime.unmount());
     const languages: string[] = [];
     const i18n = { language: "ja", changeLanguage: async (language: string) => {
@@ -69,14 +70,18 @@ async function setup(context: TestContext, { layout = { out: true, edge: "right"
             if (listen.layout) throw listen.layout;
             callbacks.layout = callback; return () => {};
         },
+        // None sent until a test says what the app uses (#1924).
+        resources: async () => (reads.resources ? reads.resources() : null),
+        onResources: async (callback: () => void) => { callbacks.resources = callback; return () => {}; },
     });
-    const { CompanionHandle } = await loadModule<typeof import("./CompanionHandle.tsx")>(new URL("./CompanionHandle.tsx", import.meta.url), runtime, {
+    const page = await loadModule<typeof import("./CompanionHandle.tsx")>(new URL("./CompanionHandle.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t: (key: string) => key, i18n }) },
         "../../logics/companion/bridge.ts": { companionBridge: bridge },
         "../../logics/companion/status.ts": status,
         "../../logics/companion/hexagram.ts": hexagram,
         "astarot-segal": motion,
     });
+    const { CompanionHandle } = page;
     const render = () => runtime.render(CompanionHandle, { bridge });
     render(); await flush(); render();
     const settle = async () => { await flush(); render(); await flush(); render(); };
@@ -92,7 +97,7 @@ async function setup(context: TestContext, { layout = { out: true, edge: "right"
     const menu = () => find(render(), node => node.type === "div" && node.props.role === "group");
     // The handle drawn while it is out: there is a tree to read.
     const tree = () => { const drawn = render(); assert.ok(drawn); return drawn; };
-    return { render, tree, calls, state, callbacks, point, dock, said, shown, settle, rest, core, menu, context, languages };
+    return { render, tree, calls, state, callbacks, point, dock, said, shown, settle, rest, core, menu, context, languages, page };
 }
 
 const FEATURE_LABELS = ["main_page.transcription_send", "main_page.translation", "main_page.tts",
@@ -535,6 +540,84 @@ test("resting on the hexagon in the middle docks out the common settings towards
     await s.rest(s.point("main_page.ocr"));
     assert.equal(s.menu(), null);
     assert.notEqual(s.dock(), null);
+});
+
+// #1924: the rings take the colour of how much the app uses of the PC, and the common settings
+// name the figure with the level in words, read again each time the main window says it changed.
+test("the rings take the level of what the app uses, and the common settings name its figure", async context => {
+    const sent: { now: CompanionResources | null } = { now: null };
+    const s = await setup(context, { reads: { resources: async () => sent.now } });
+    const rings = () => {
+        const found: TreeNode[] = [];
+        find(s.render(), node => { if (node.type === "circle" && node.props.className === "ring") found.push(node); return false; });
+        return found.map(node => node.props["data-usage-level"]);
+    };
+    const figure = () => {
+        const card = s.menu();
+        const row = card && find(card, node => node.type === "p" && node.props.className === "resources");
+        return row ? { level: row.props["data-usage-level"], said: nodesIn(row).flatMap(node => [node.props.children].flat())
+            .filter(child => typeof child === "string").join("") } : null;
+    };
+    // Nothing sent: the rings keep their colour and the card has no row for it.
+    assert.deepEqual(rings(), [undefined, undefined]);
+    await s.rest(s.core());
+    assert.equal(figure(), null);
+    sent.now = { value: "VRAM 5.1 GB", level: "over_line" };
+    await s.callbacks.resources();
+    await s.settle();
+    assert.deepEqual(rings(), ["over_line", "over_line"]);
+    assert.deepEqual(figure(), { level: "over_line",
+        said: "resource_usage.titleVRAM 5.1 GB · resource_usage.level.over_line" });
+    // While the first reading is under way there is no figure: no row, and the rings as they were.
+    sent.now = { value: "", level: null };
+    await s.callbacks.resources();
+    await s.settle();
+    assert.deepEqual(rings(), [undefined, undefined]);
+    assert.equal(figure(), null);
+});
+
+// #1924: the main window tells the hexagram only when the figure or the level changes, which can be
+// minutes, so a read that fails (the hexagram still starting, say) is tried again a few times.
+test("a read of what the app uses that fails is tried again, a few times in a row", async context => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = new Error("the hexagram is not on yet");
+    let failures = 2, reads = 0;
+    const s = await setup(context, { reads: { resources: async () => {
+        reads += 1;
+        if (failures > 0) { failures -= 1; throw refused; }
+        return { value: "VRAM 5.1 GB", level: "over_line" };
+    } } });
+    const { RESOURCES_RETRY_MS, RESOURCES_RETRIES } = s.page;
+    const rings = () => {
+        const found: TreeNode[] = [];
+        find(s.render(), node => { if (node.type === "circle" && node.props.className === "ring") found.push(node); return false; });
+        return found.map(node => node.props["data-usage-level"]);
+    };
+    // The first read, as the hexagram opens, fails; so does the next one.
+    await s.settle();
+    assert.equal(reads, 1);
+    assert.deepEqual(rings(), [undefined, undefined]);
+    vi.advanceTimersByTime(RESOURCES_RETRY_MS);
+    await s.settle();
+    assert.equal(reads, 2);
+    // The third answers, and nothing more is read.
+    vi.advanceTimersByTime(RESOURCES_RETRY_MS);
+    await s.settle();
+    assert.deepEqual(rings(), ["over_line", "over_line"]);
+    vi.advanceTimersByTime(RESOURCES_RETRY_MS * 3);
+    await s.settle();
+    assert.equal(reads, 3);
+    // A read that keeps failing is tried again RESOURCES_RETRIES times, then waits for the next
+    // change; what was shown stays.
+    failures = Number.POSITIVE_INFINITY;
+    await s.callbacks.resources();
+    for (let round = 0; round < RESOURCES_RETRIES + 2; round += 1) {
+        vi.advanceTimersByTime(RESOURCES_RETRY_MS);
+        await s.settle();
+    }
+    assert.equal(reads, 4 + RESOURCES_RETRIES);
+    assert.deepEqual(rings(), ["over_line", "over_line"]);
+    assert.ok(warn.mock.calls.every(([words, error]) => words === "Companion hexagram could not read what the app uses" && error === refused));
 });
 
 // #1500: it slides back behind its edge before its window hides, as it came out.

@@ -14,7 +14,7 @@ const NVIDIA_TIMEOUT: Duration = Duration::from_secs(3);
 /// More than `nvidia-smi` ever writes for a few GPUs and processes; more is not trusted.
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
-fn processes() -> Vec<ProcessRow> {
+pub(super) fn processes() -> Vec<ProcessRow> {
     let Ok(entries) = fs::read_dir("/proc") else { return Vec::new() };
     entries
         .filter_map(|entry| {

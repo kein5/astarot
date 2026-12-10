@@ -359,7 +359,7 @@ pub fn run() {
             vr_panel_state::vr_panel_send,
             app_update::app_update_info, app_update::app_update_check, app_update::app_update_install,
             app_restart,
-            companion::companion_publish, companion::companion_take,
+            companion::companion_publish, companion::companion_publish_resources, companion::companion_resources, companion::companion_take,
             companion::companion_show_main, companion::companion_hide_main, companion::companion_close_hides, companion::companion_status, companion::companion_request,
             companion::companion_panel_hide, companion::companion_panel_toggle, companion::companion_handle_layout,
             companion::companion_handle_retracted, companion::companion_peek, companion::companion_hexagram_supported,

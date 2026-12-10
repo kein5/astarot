@@ -3012,6 +3012,11 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/resource_usage",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/feature_readiness",
       "wait_for_init": false,
       "immediate": false

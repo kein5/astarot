@@ -32,9 +32,8 @@ pub(crate) struct GpuMemory {
 }
 
 impl GpuMemory {
-    /// The latest reading, starting the next one when it is due. `state` is `measuring`
-    /// until the first reading ends, then `ready`, `unsupported` or `failed`.
-    fn answer(&self, reader: &Reader) -> Value {
+    /// Starts the next reading when it is due and none is running.
+    fn refresh(&self, reader: &Reader) {
         let due = self.state.lock().unwrap().measured.is_none_or(|at| at.elapsed() >= REFRESH);
         if due && !self.running.swap(true, Ordering::SeqCst) {
             let (state, running, reader) = (self.state.clone(), self.running.clone(), reader.clone());
@@ -60,6 +59,21 @@ impl GpuMemory {
                 self.running.store(false, Ordering::SeqCst);
             }
         }
+    }
+
+    /// The GPUs of the latest reading and when it ended, starting the next one when it is due,
+    /// for the resource readout (#1924): one reading serves it and the flow panel. `None` until a
+    /// reading has ended, and when the GPUs cannot be read.
+    pub(super) fn latest_gpus(&self, reader: &Reader) -> Option<(Instant, Vec<Gpu>)> {
+        self.refresh(reader);
+        let state = self.state.lock().unwrap();
+        state.measured.filter(|_| state.error.is_none()).map(|at| (at, state.gpus.clone()))
+    }
+
+    /// The latest reading, starting the next one when it is due. `state` is `measuring`
+    /// until the first reading ends, then `ready`, `unsupported` or `failed`.
+    fn answer(&self, reader: &Reader) -> Value {
+        self.refresh(reader);
         let state = self.state.lock().unwrap();
         let phase = match (state.measured, state.error) {
             (None, _) => "measuring",

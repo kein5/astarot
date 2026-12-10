@@ -26,6 +26,7 @@ pub mod languages;
 mod local_time;
 pub mod log;
 pub mod net_policy;
+pub mod process_usage;
 pub mod protocol;
 pub mod resources;
 pub mod shipped_libraries;

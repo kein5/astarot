@@ -93,16 +93,17 @@ test("a resizable window has handles on three corners, not on the close button's
     assert.deepEqual([handles(fixed), fixed.props["data-vr-hoverable"]], [[], undefined]);
 });
 
-test("one temporary window is open at a time: routes, languages, settings, inputs and outputs, or their list", async () => {
+test("one temporary window is open at a time: routes, languages, settings, inputs and outputs, what the app uses, or their list", async () => {
     const VrWindowsMenu = () => null;
     const VrRoutesWindow = () => null;
+    const VrResourcesWindow = () => null;
     const { VrPopupWindow } = await loadModule<typeof import("./VrPopupWindow.tsx")>(new URL("./VrPopupWindow.tsx", import.meta.url), hooks(), {
         "./VrLanguageWindow": { VrLanguageWindow }, "./VrSettingsWindow": { VrSettingsWindow }, "./VrIoFlowWindow": { VrIoFlowWindow },
-        "./VrWindowsMenu": { VrWindowsMenu }, "./VrRoutesWindow": { VrRoutesWindow },
+        "./VrWindowsMenu": { VrWindowsMenu }, "./VrRoutesWindow": { VrRoutesWindow }, "./VrResourcesWindow": { VrResourcesWindow },
     });
     const onClose = () => {}, onOpen = () => {};
     for (const [popup, window] of [["routes", VrRoutesWindow], ["language", VrLanguageWindow], ["settings", VrSettingsWindow],
-        ["io_flow", VrIoFlowWindow], ["windows", VrWindowsMenu]] as const) {
+        ["io_flow", VrIoFlowWindow], ["resources", VrResourcesWindow], ["windows", VrWindowsMenu]] as const) {
         const tree = VrPopupWindow({ popup, onOpen, onClose });
         assert.equal(tree?.type, window, popup);
         assert.equal(tree?.props.onClose, onClose);
@@ -120,17 +121,36 @@ test("the windows' list names each window on its row and opens it in its place",
     const { VrWindowsMenu } = await loadModule<typeof import("./VrWindowsMenu.tsx")>(new URL("./VrWindowsMenu.tsx", import.meta.url), hooks(), {
         "@useI18n": { useI18n: () => ({ t }) },
         "./VrWindow": { VrWindow: VrWindowStandIn },
-        "./VrLauncherIcons": { WindowsSvg: "windows-svg", RoutesSvg: "routes-svg" },
+        "./VrLauncherIcons": { WindowsSvg: "windows-svg", RoutesSvg: "routes-svg", ResourcesSvg: "resources-svg" },
     });
     const opened: unknown[] = [], onClose = () => {};
     const tree = VrWindowsMenu({ onOpen: popup => { opened.push(popup); }, onClose });
     assert.deepEqual([tree.type, tree.props.title, tree.props.onClose, tree.props.is_lockable], [VrWindowStandIn, "vr_panel.window_more", onClose, false]);
     const rows = tree.props.children.props.children as { props: { onClick: () => void; children: { props: { children: string } }[] } }[];
-    // The route switches (#1077) lead the list.
+    // The route switches (#1077) lead the list; what the app uses (#1924) follows the inputs and outputs.
     assert.deepEqual(rows.map(row => row.props.children[1].props.children),
-        ["vr_panel.routes.window", "vr_panel.window_language", "io_flow.vr_window", "vr_panel.window_settings"]);
+        ["vr_panel.routes.window", "vr_panel.window_language", "io_flow.vr_window", "resource_usage.vr_window", "vr_panel.window_settings"]);
     for (const row of rows) row.props.onClick();
-    assert.deepEqual(opened, ["routes", "language", "io_flow", "settings"]);
+    assert.deepEqual(opened, ["routes", "language", "io_flow", "resources", "settings"]);
+});
+
+// #1924: what the app uses of the PC, in VR: the main window's breakdown of the mirrored reading.
+test("the window of what the app uses draws the main window's breakdown of the mirrored reading, and is never covered", async () => {
+    const usage = { state: "ready" };
+    const ResourceBreakdown = () => null;
+    const { VrResourcesWindow } = await loadModule<typeof import("./VrResourcesWindow.tsx")>(new URL("./VrResourcesWindow.tsx", import.meta.url), hooks(), {
+        "@useI18n": { useI18n: () => ({ t }) },
+        "../../logics/resources/useResourceUsage.ts": { useResourceUsage: () => ({ currentResourceUsage: { data: usage } }) },
+        "../app/resource_usage/ResourceBreakdown": { ResourceBreakdown },
+        "./VrWindow": { VrWindow: VrWindowStandIn },
+        "./VrLauncherIcons": { ResourcesSvg: "resources-svg" },
+    });
+    const onClose = () => {};
+    const tree = VrResourcesWindow({ onClose });
+    assert.equal(tree.type, VrWindowStandIn);
+    assert.deepEqual([tree.props.title, tree.props.onClose, tree.props.is_lockable, tree.props.Icon], ["resource_usage.vr_window", onClose, false, "resources-svg"]);
+    const view = findIn(tree, node => node.type === ResourceBreakdown, "the breakdown");
+    assert.deepEqual(view.props, { usage });
 });
 
 test("the inputs and outputs window draws the main window's flow view, compact, and is never covered", async () => {

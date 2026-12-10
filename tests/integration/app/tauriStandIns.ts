@@ -43,9 +43,10 @@ const answers: Record<string, unknown> = {
 };
 
 // Commands that only change something in the shell; they answer nothing. companion_publish takes
-// the switches and the menu's words.
+// the switches and the menu's words, companion_publish_resources the hexagram's figure of what the
+// app uses (#1924).
 const settings = new Set([
-    "companion_publish", "companion_close_hides", "companion_handle_layout", "companion_panel_hide",
+    "companion_publish", "companion_publish_resources", "companion_close_hides", "companion_handle_layout", "companion_panel_hide",
     "companion_panel_toggle", "companion_hide_main", "companion_show_main", "companion_peek", "caption_overlay_set", "caption_overlay_update",
     "quick_chat_hide", "main_window_restore", "set_vr_panel_window", "vr_panel_state_push",
     "vr_panel_send", "screencast_stop", "app_restart",

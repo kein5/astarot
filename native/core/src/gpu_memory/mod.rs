@@ -83,6 +83,18 @@ pub enum Unread {
 pub const UNSUPPORTED: Unread = Unread::Unsupported;
 pub const FAILED: Unread = Unread::Failed;
 
+/// Every running process with its parent and executable, read from the OS: `/proc` on Linux,
+/// a process snapshot on Windows; none elsewhere. The resource readout counts the app's
+/// processes from the same list ([`crate::process_usage`], #1924).
+pub fn process_rows() -> Vec<ProcessRow> {
+    #[cfg(target_os = "linux")]
+    return linux::processes();
+    #[cfg(windows)]
+    return windows::processes();
+    #[cfg(not(any(windows, target_os = "linux")))]
+    Vec::new()
+}
+
 /// The reader for this OS.
 pub fn native_reader() -> Reader {
     std::sync::Arc::new(|| read_from(std::process::id()))
@@ -110,8 +122,9 @@ pub fn part_of(executable: &str) -> Part {
     let stem = name.strip_suffix(".exe").unwrap_or(&name);
     match stem {
         "speech" => Part::Speech,
-        // Linux cuts a process's name to 15 bytes, which this one fits exactly.
-        "astarot-rvc-worker" => Part::Conversion,
+        // Linux cuts a process's name in `/proc/<pid>/stat` to 15 bytes: the worker is
+        // `astarot-rvc-wor` there.
+        "astarot-rvc-worker" | "astarot-rvc-wor" => Part::Conversion,
         _ => Part::Other,
     }
 }
@@ -163,6 +176,8 @@ mod tests {
         assert_eq!(part_of("/opt/astarot/build/speechcpp/speech"), Part::Speech);
         assert_eq!(part_of(r"C:\app\build\astarot-rvc-worker.exe"), Part::Conversion);
         assert_eq!(part_of("astarot-rvc-worker"), Part::Conversion);
+        // As Linux names it in /proc/<pid>/stat, cut to 15 bytes.
+        assert_eq!(part_of("astarot-rvc-wor"), Part::Conversion);
         assert_eq!(part_of("msedgewebview2.exe"), Part::Other);
         assert_eq!(part_of("speech-helper"), Part::Other);
     }
