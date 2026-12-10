@@ -129,9 +129,12 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // edge and came out unturned. AVATAR_PARAMETERS (#382) too: the Python backend sent no avatar
 // parameter. VRCHAT_PRESENCE_CHECK (#1662) too: the Python backend had no switch for its check
 // of VRChat's presence. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent every line
-// it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches.
-const CORE_ONLY_KEYS: [&str; 48] = [
+// it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches. SAFE_MODE
+// and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
+const CORE_ONLY_KEYS: [&str; 50] = [
     "OLLAMA_URL",
+    "SAFE_MODE",
+    "RESOURCE_BUDGET_DEDUCTION_GIB",
     "PAPAGO_CLIENT_ID",
     "OVERLAY_FONT_FAMILY",
     "USAGE_PRESETS",

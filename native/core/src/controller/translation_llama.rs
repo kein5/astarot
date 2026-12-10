@@ -364,6 +364,11 @@ impl LocalTranslation for LlamaTranslation {
         self.loaded.lock().unwrap().as_ref().map(|loaded| loaded.placement.clone())
     }
 
+    fn try_loaded(&self) -> Option<Option<(LocalSetup, Option<Placement>)>> {
+        let loaded = self.loaded.try_lock().ok()?;
+        Some(loaded.as_ref().map(|loaded| (loaded.setup.clone(), Some(loaded.placement.clone()))))
+    }
+
     fn languages(&self, weight: &str) -> Option<Value> {
         self.model(weight).map(|model| model.languages)
     }

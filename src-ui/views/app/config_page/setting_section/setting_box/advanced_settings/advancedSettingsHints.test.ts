@@ -87,6 +87,8 @@ test("the general descriptions are left to become hints: the rows that carry one
         key("obs_browser_source_fadeout_duration.label"), key("obs_browser_source_font_size.label"),
         key("obs_browser_source_font_outline_thickness.label"),
         key("rvc_block_ms.label"),
+        // Safe mode and its limit (#1971), last.
+        key("safe_mode.label"), key("resource_budget_deduction.label"),
     ]);
 });
 

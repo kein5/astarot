@@ -13,6 +13,7 @@
 //! does not answer), and that refusal says why. What is not known blocks nothing.
 
 use super::Core;
+use super::resource_budget::{self, Budget, OverBudget};
 use crate::config::keys;
 use crate::voice_settings::{DirectMode, DirectSettings, RealtimeAsrSettings};
 use astarot_speech_server::Profile;
@@ -85,6 +86,9 @@ pub enum Reason {
     RvcOutputDevice,
     /// The voice changer's route is not the managed one.
     RvcRoute,
+    /// Safe mode: with the switch on, the memory the switches are predicted to use would pass the
+    /// budget line (#1971, [`super::resource_budget`]).
+    ResourceBudget,
 }
 
 /// Where the UI leads to provide what is missing: a settings page by its id, or one of the setup
@@ -104,6 +108,8 @@ pub enum Action {
     TtsModels,
     Rvc,
     Device,
+    /// The advanced settings, where safe mode and its line are set.
+    AdvancedSettings,
 }
 
 /// One switch that cannot be turned on yet.
@@ -116,11 +122,13 @@ pub struct Block {
     /// Everything missing, in the order of its settings page, when more than one thing is
     /// (text to speech only, #1314); empty otherwise.
     pub missing: Vec<Reason>,
+    /// The memory and the predicted total over the line, for [`Reason::ResourceBudget`] only.
+    pub over_budget: Option<OverBudget>,
 }
 
 impl Block {
     fn one(reason: Reason, action: Option<Action>) -> Self {
-        Self { reason, action, missing: Vec::new() }
+        Self { reason, action, missing: Vec::new(), over_budget: None }
     }
 }
 
@@ -180,6 +188,9 @@ pub struct Inputs {
     pub chat_reading: Option<ChatReading>,
     pub speech: Option<Speech>,
     pub voice_changer: Option<VoiceChanger>,
+    /// Safe mode's line and the switches' predicted memory; None while safe mode is off or the
+    /// memories' sizes are not known.
+    pub budget: Option<Budget>,
 }
 
 /// The rule: the switches that cannot be turned on yet, each with its block. The order of the
@@ -229,7 +240,7 @@ pub fn blocks(inputs: &Inputs) -> BTreeMap<Feature, Block> {
         if let Some(&reason) = missing.first() {
             let action = if reason == Reason::TtsModel { Action::TtsModels } else { Action::Tts };
             let missing = if missing.len() > 1 { missing } else { Vec::new() };
-            blocks.insert(Feature::Tts, Block { reason, action: Some(action), missing });
+            blocks.insert(Feature::Tts, Block { reason, action: Some(action), missing, over_budget: None });
         }
     }
 
@@ -250,6 +261,13 @@ pub fn blocks(inputs: &Inputs) -> BTreeMap<Feature, Block> {
         }
     }
 
+    // Last: a switch that misses its setup says that first, since the setup is needed anyway.
+    if let Some(budget) = &inputs.budget {
+        for (feature, over) in resource_budget::over_budget(budget) {
+            blocks.entry(feature).or_insert(Block { over_budget: Some(over), ..Block::one(Reason::ResourceBudget, Some(Action::AdvancedSettings)) });
+        }
+    }
+
     blocks
 }
 
@@ -265,6 +283,9 @@ pub fn answer(blocks: &BTreeMap<Feature, Block>) -> Value {
                 let mut value = json!({ "ready": false, "reason": block.reason, "action": block.action });
                 if !block.missing.is_empty() {
                     value["missing"] = json!(block.missing);
+                }
+                if let Some(over) = block.over_budget {
+                    value["budget"] = json!(over);
                 }
                 value
             }
@@ -321,6 +342,7 @@ impl Core {
                 Some(&voice),
                 self.voice().is_some_and(|voice| voice.output_route_is_device()),
             )),
+            budget: self.resource_budget(),
         }
     }
 
@@ -552,7 +574,7 @@ mod tests {
         assert_eq!(tts(Speech { output_missing: true, voice_ready: Some(true), ..Speech::default() }), Some(Block::one(Reason::TtsOutputDevice, Some(Action::Tts))));
         assert_eq!(tts(Speech { voice_ready: Some(false), ..Speech::default() }), Some(Block::one(Reason::TtsModel, Some(Action::TtsModels))));
         let all = tts(Speech { reads_nothing: true, output_missing: true, voice_ready: Some(false) }).unwrap();
-        assert_eq!(all, Block { reason: Reason::TtsSource, action: Some(Action::Tts), missing: vec![Reason::TtsSource, Reason::TtsOutputDevice, Reason::TtsModel] });
+        assert_eq!(all, Block { reason: Reason::TtsSource, action: Some(Action::Tts), missing: vec![Reason::TtsSource, Reason::TtsOutputDevice, Reason::TtsModel], over_budget: None });
         let two = tts(Speech { output_missing: true, voice_ready: Some(false), ..Speech::default() }).unwrap();
         assert_eq!((two.reason, two.action, two.missing), (Reason::TtsOutputDevice, Some(Action::Tts), vec![Reason::TtsOutputDevice, Reason::TtsModel]));
     }
@@ -586,6 +608,30 @@ mod tests {
                 "rvc": { "ready": true },
             })
         );
+    }
+
+    #[test]
+    fn safe_mode_holds_a_switch_over_the_line_after_its_setup() {
+        use resource_budget::{Load, Resource, Switch};
+        const GIB: u64 = 1 << 30;
+        // A 5 GiB line, text to speech on with 3 GiB, the voice changer off with 2.5 GiB.
+        let mut switches = [Switch::default(); 6];
+        switches[4] = Switch { on: true, load: Load { vram: 3 * GIB, ram: 0 } };
+        switches[5] = Switch { on: false, load: Load { vram: 5 * GIB / 2, ram: 0 } };
+        let budget = Budget { vram_limit: Some(5 * GIB), ram_limit: None, switches, recognition_apart: false };
+        let inputs = Inputs { budget: Some(budget), ..Inputs::default() };
+        let over = OverBudget { resource: Resource::Vram, predicted_bytes: 11 * GIB / 2, limit_bytes: 5 * GIB };
+        assert_eq!(blocks(&inputs).remove(&Feature::Rvc), Some(Block { over_budget: Some(over), ..Block::one(Reason::ResourceBudget, Some(Action::AdvancedSettings)) }));
+        assert_eq!(
+            answer(&blocks(&inputs))["rvc"],
+            json!({ "ready": false, "reason": "resource_budget", "action": "advanced_settings",
+                "budget": { "resource": "vram", "predicted_bytes": 11 * GIB / 2, "limit_bytes": 5 * GIB } })
+        );
+        // A missing model is said first: it is needed whatever the memory.
+        let unset = Inputs { voice_changer: Some(VoiceChanger { model_set: false, route_ready: Some(true), uses_output_device: false }), ..inputs };
+        assert_eq!(blocks(&unset)[&Feature::Rvc].reason, Reason::RvcModel);
+        // Safe mode off (no budget): nothing is held.
+        assert!(blocks(&Inputs { budget: None, ..inputs }).is_empty());
     }
 
     #[test]

@@ -11,7 +11,7 @@ This list is generated from the core's table of keys (`keys()` in `native/core/s
 
 For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and `OCR_VR_CAPTURE_REGION` the region for the left-eye image of SteamVR. The single region of older versions is kept for the window, and the whole image fills in for a VR region that was never saved. See [the shape of the regions and the migration](../data-and-persistence.md#chat-reading-regions).
 
-## Keys saved in config.json (182)
+## Keys saved in config.json (184)
 
 | Key | Type and validation | Default | Saving |
 |---|---|---|---|
@@ -146,6 +146,8 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `ENABLE_TELEMETRY` | bool | `true` | batched after 2 seconds |
 | `TELEMETRY_NOTICE` | int (0 to 1000) | `0` | immediately |
 | `AUTO_DOWNLOAD_MODELS` | bool | `false` | batched after 2 seconds |
+| `SAFE_MODE` | bool | `true` | batched after 2 seconds |
+| `RESOURCE_BUDGET_DEDUCTION_GIB` | int (0 to MAX_BUDGET_DEDUCTION_GIB) | `4` | batched after 2 seconds |
 | `LEGACY_MODEL_DOWNLOAD_CONSENTS` | dict, custom validation | `{}` | immediately |
 | `SELECTED_TAB_NO` | str (one of `SELECTABLE_TAB_NO_LIST`) | `"1"` | batched after 2 seconds |
 | `SELECTED_TRANSCRIPTION_ENGINE` | str or null, custom validation | `null` | batched after 2 seconds |
@@ -263,7 +265,7 @@ State that exists only while the app runs, lists of choices and read-only values
 
 チャット読み取りの`OCR_CAPTURE_REGION`はデスクトップウィンドウ用、`OCR_VR_CAPTURE_REGION`はSteamVRの左目側の映像用。旧版の単一範囲はウィンドウ用に保持し、未保存のVR側には全体を補う。[範囲の形と移行](../data-and-persistence.md#チャット読み取りの範囲)を参照。
 
-## config.jsonに保存するキー（182件）
+## config.jsonに保存するキー（184件）
 
 | キー | 型・検証 | 既定値 | 保存 |
 |---|---|---|---|
@@ -398,6 +400,8 @@ State that exists only while the app runs, lists of choices and read-only values
 | `ENABLE_TELEMETRY` | bool | `true` | 2秒後にまとめて |
 | `TELEMETRY_NOTICE` | int（0〜1000） | `0` | 即時 |
 | `AUTO_DOWNLOAD_MODELS` | bool | `false` | 2秒後にまとめて |
+| `SAFE_MODE` | bool | `true` | 2秒後にまとめて |
+| `RESOURCE_BUDGET_DEDUCTION_GIB` | int（0〜MAX_BUDGET_DEDUCTION_GIB） | `4` | 2秒後にまとめて |
 | `LEGACY_MODEL_DOWNLOAD_CONSENTS` | dict、独自の検証 | `{}` | 即時 |
 | `SELECTED_TAB_NO` | str（`SELECTABLE_TAB_NO_LIST`のどれか） | `"1"` | 2秒後にまとめて |
 | `SELECTED_TRANSCRIPTION_ENGINE` | str か null、独自の検証 | `null` | 2秒後にまとめて |
