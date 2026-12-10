@@ -8,6 +8,7 @@ import * as translatorLabel from "../main/translatorLabel.ts";
 import { TOGGLED_SWITCHES } from "../catalog/index.ts";
 import { switchStoreStandIn } from "../test/mainSwitches.ts";
 import type { IpcReply } from "../common/inFlightRequests.ts";
+import * as switchBlocksModule from "../main/switchBlocks.ts";
 
 const noop = () => {};
 const api = <T extends object>(values: T) => new Proxy(values, { get: (object, name) => Reflect.get(object, name) ?? noop });
@@ -85,12 +86,16 @@ async function fixture(context: TestContext) {
     const observed = { id: "1" };
     // The answer the apply gets: the core takes it, unless a test gives another.
     const applyReply: { value: IpcReply | Promise<IpcReply> | null } = { value: null };
+    // Why the main switches are held off, as the core answered it (switchBlocks.ts); none unless a test says.
+    const switchBlocks: { value: Record<string, unknown> } = { value: {} };
     const catalogIds = (weightType: unknown) => weightType === "small" ? ["small-onnx-float32", "small-onnx-int8"] : [];
     const controller = async (owner: HookRuntime) => loadModule<typeof import("../../views/app/_app_controllers/TranslationSetupController.tsx")>(
         new URL("../../views/app/_app_controllers/TranslationSetupController.tsx", import.meta.url), owner, {
         "@logics_configs": configs, "@logics_common": common,
         "@logics_main": { ...main, useIsMainPageCompactMode: () => ({ expandSidebar: () => expanded.push(true) }) },
-        "@store": { useStore_IsOpenedTranslatorSelector: () => ({ updateIsOpenedTranslatorSelector: (value: boolean) => { selector = value; } }) },
+        "@store": { useStore_IsOpenedTranslatorSelector: () => ({ updateIsOpenedTranslatorSelector: (value: boolean) => { selector = value; } }),
+            useStore_SwitchBlocks: () => ({ currentSwitchBlocks: { data: switchBlocks.value } }) },
+        "../../../logics/main/switchBlocks.ts": switchBlocksModule,
         "../../../logics/translation/useTranslationSetup": setup,
         "../../../logics/translation/useOpenTranslatorList": await loadModule(new URL("./useOpenTranslatorList.ts", import.meta.url), owner, {
             "@logics_main": { useIsMainPageCompactMode: () => ({ expandSidebar: () => expanded.push(true) }) },
@@ -136,7 +141,10 @@ async function fixture(context: TestContext) {
     const waiting = () => setup.useTranslationSetup().waiting;
     context.onTestFinished(() => runtime.unmount());
     render();
-    return { render, remount, press, accept, enables, waiting, calls, notices, states, weight, setup, error, expanded, jobs, observed, applyReply, selector: () => selector };
+    // Another model selected in the settings (the translation stand-in's selected weight).
+    const select = (weightType: string) => { translation.currentSelectedCTranslate2WeightType = { data: weightType, state: "ok" }; };
+    return { render, remount, press, accept, enables, waiting, calls, notices, states, weight, setup, error, expanded, jobs, observed, applyReply, switchBlocks, select,
+        selector: () => selector };
 }
 
 test("turning Translation on without its model opens the review instead of a notice", async context => {
@@ -165,6 +173,65 @@ test("changing the UI language while the model downloads still turns the switch 
     s.render();
     assert.equal(s.enables(), 2);
     assert.deepEqual(s.notices, [["success", "studio.setup_translation_ready"]]);
+});
+
+// #1971: once the model has arrived, a switch that safe mode holds is not turned on by itself; the
+// model stays, and the notice says why.
+test("the model that arrives does not turn Translation on while safe mode holds it", async context => {
+    const s = await fixture(context);
+    await s.accept(s.press());
+    s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "ready" };
+    s.render();
+    await settled();
+    s.switchBlocks.value = { translation: { reason: "resource_budget", action: "advanced_settings",
+        budget: { resource: "ram", predicted_bytes: 2 * 1024 ** 3, limit_bytes: 1024 ** 3 } } };
+    s.weight({ is_downloaded: true });
+    s.render();
+    assert.equal(s.enables(), 1, "only the press that asked for the model");
+    assert.equal(s.notices.at(-1)?.[0], "warning");
+    assert.match(String(s.notices.at(-1)?.[1]), /main_page\.switch_blocked\.resource_budget_ram/);
+});
+
+// Another model selected while the first downloads: its arrival ends the wait and turns nothing on,
+// so the core's answer about the other model, and a third chosen later, never start translation.
+test("a model that arrives after another was selected ends the wait and turns nothing on", async context => {
+    const s = await fixture(context);
+    await s.accept(s.press());
+    s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "ready" };
+    s.render();
+    await settled();
+    s.select("other");
+    s.switchBlocks.value = { translation: { reason: "translation_model", action: "translation" } };
+    s.weight({ is_downloaded: true });
+    s.render();
+    assert.equal(s.waiting(), null, "the wait is over");
+    s.switchBlocks.value = {};
+    s.select("third");
+    s.render();
+    assert.equal(s.enables(), 1, "only the press that asked for the model");
+    assert.equal(s.notices.at(-1)?.[0], "success");
+});
+
+// The model may be here before the core's answer has seen it: the switch waits for the answer that
+// has, and then turns on, or says why safe mode holds it.
+test("the model that arrives before the core's answer waits for it before turning Translation on", async context => {
+    for (const then of ["free", "held"] as const) {
+        const s = await fixture(context);
+        await s.accept(s.press());
+        s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "ready" };
+        s.render();
+        await settled();
+        s.switchBlocks.value = { translation: { reason: "translation_model", action: "translation" } };
+        s.weight({ is_downloaded: true });
+        s.render();
+        assert.equal(s.enables(), 1, `${then}: not before the answer has seen the model`);
+        assert.ok(s.waiting(), `${then}: still waiting`);
+        s.switchBlocks.value = then === "free" ? {} : { translation: { reason: "resource_budget", action: "advanced_settings",
+            budget: { resource: "ram", predicted_bytes: 2 * 1024 ** 3, limit_bytes: 1024 ** 3 } } };
+        s.render();
+        assert.equal(s.enables(), then === "free" ? 2 : 1, then);
+        assert.equal(s.notices.at(-1)?.[0], then === "free" ? "success" : "warning", then);
+    }
 });
 
 test("going back, or choosing another translator, downloads nothing and leaves Translation off", async context => {

@@ -115,6 +115,12 @@ pub fn is_valid_output_volume(value: &Value) -> bool {
     value.as_u64().filter(|_| value.is_u64()).and_then(|percent| u16::try_from(percent).ok()).is_some_and(|percent| OUTPUT_VOLUMES.contains(&percent))
 }
 
+/// `RESOURCE_BUDGET_DEDUCTION_GIB` (#1925, #1971): what the budget line leaves for VRChat and the
+/// rest of the PC, in whole GiB, from each memory's size.
+pub const DEFAULT_BUDGET_DEDUCTION_GIB: i64 = 4;
+/// The largest deduction the setting takes.
+pub const MAX_BUDGET_DEDUCTION_GIB: i64 = 64;
+
 pub fn is_valid_port(value: &Value) -> bool {
     value.as_i64().is_some_and(|port| value.is_i64() && (1..=65535).contains(&port))
 }
@@ -1158,6 +1164,11 @@ pub fn keys() -> Vec<Key> {
         key("ENABLE_TELEMETRY", b()),
         immediate("TELEMETRY_NOTICE", int_in(0, 1000)),
         key("AUTO_DOWNLOAD_MODELS", b()),
+        // Safe mode (#1971): a main switch whose predicted memory would pass the budget line
+        // cannot be turned on. The line is each memory's size less the deduction, in GiB
+        // (#1925: a fixed deduction, 4 GiB by default as the model warnings keep, for VRChat and the rest of the PC).
+        key("SAFE_MODE", b()),
+        key("RESOURCE_BUDGET_DEDUCTION_GIB", int_in(0, MAX_BUDGET_DEDUCTION_GIB)),
         immediate("LEGACY_MODEL_DOWNLOAD_CONSENTS", managed(Ty::Dict, false, |v, _| {
             v.as_object().is_some_and(|o| o.values().all(Value::is_string))
         })),
@@ -1455,6 +1466,8 @@ pub fn defaults(env: &Environment) -> Map<String, Value> {
         ("ENABLE_TELEMETRY", json!(true)),
         ("TELEMETRY_NOTICE", json!(0)),
         ("AUTO_DOWNLOAD_MODELS", json!(false)),
+        ("SAFE_MODE", json!(true)),
+        ("RESOURCE_BUDGET_DEDUCTION_GIB", json!(DEFAULT_BUDGET_DEDUCTION_GIB)),
         ("LEGACY_MODEL_DOWNLOAD_CONSENTS", json!({})),
         ("SELECTED_TAB_NO", json!("1")),
         ("SELECTED_TRANSCRIPTION_ENGINE", Value::Null),

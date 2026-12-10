@@ -8,6 +8,8 @@ import { useOpenTranslatorList } from "../../../logics/translation/useOpenTransl
 import { translationCatalogIds } from "../../../logics/main/setupNeeds";
 import { useModelDownloads } from "../../../logics/voice/useModelDownloads";
 import { followedJob } from "../../../logics/voice/acceptedJob.ts";
+import { useStore_SwitchBlocks } from "@store";
+import { switchBlockText } from "../../../logics/main/switchBlocks.ts";
 import { TranslationModelReviewDialog } from "../config_page/setting_section/setting_box/_components/download_models/TranslationModelReviewDialog";
 
 // Turning Translation on without its model used to fail with a notice that
@@ -30,6 +32,8 @@ export const TranslationSetupController = () => {
     const { showNotification_Success, showNotification_Warning } = useNotificationStatus();
     const openTranslatorList = useOpenTranslatorList();
     const { state: downloads, send: sendDownload } = useModelDownloads();
+    // Safe mode's hold of the switch (#1971), as the core answers it now.
+    const { currentSwitchBlocks } = useStore_SwitchBlocks();
 
     // An open review closes with the page; the wait for the model outlives it.
     useEffect(() => () => { setRequest(null); }, [setRequest]);
@@ -72,16 +76,29 @@ export const TranslationSetupController = () => {
             if (reply?.ok) setWaiting(now => now && now.job === ready ? { ...now, applied: true } : now);
         });
     }, [ready, setWaiting, held]);
+    // The core's answer for the switch once the model is here: while it still says a setup is
+    // missing it has not seen the model yet, and the switch waits for the answer that has, which
+    // also says whether safe mode holds it (#1971).
+    const block = currentSwitchBlocks.data?.translation;
+    const blockReason = block?.reason ?? null;
     useEffect(() => {
         if (!waiting || held) return;
         if (arrived) {
+            // The core's answer is about the model selected now: it is waited for only while that is
+            // still the model that arrived. Another model selected since turns nothing on.
+            const selectedStill = currentSelectedCTranslate2WeightType.data === waiting.weightType;
+            if (selectedStill && block && block.reason !== "resource_budget") return;
             setWaiting(null);
             showNotification_Success(t("studio.setup_translation_ready"), { category_id: "translation_setup_ready" });
-            if (currentTranslationStatus.data !== true) setTranslation(true);
+            if (!selectedStill) return;
+            // Not turned on by itself while safe mode holds it: the model stays, and the switch says why.
+            if (block) {
+                showNotification_Warning(`${t("main_page.translation")}: ${switchBlockText(block, t)}`, { category_id: "translation_setup_budget" });
+            } else if (currentTranslationStatus.data !== true) setTranslation(true);
         } else if (abandoned) {
             setWaiting(null);  // cancelled or failed; its own notice says why
         }
-    }, [arrived, abandoned, held]);
+    }, [arrived, abandoned, held, blockReason, currentSelectedCTranslate2WeightType.data]);
     // A start whose answer never came, wherever it was: nothing is applied or turned on by itself,
     // and the notice says how to go on, whatever became of its wait in the meantime, also one that
     // came while this controller was not drawn (the engine starting again takes it away). As it says
