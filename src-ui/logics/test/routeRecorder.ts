@@ -90,7 +90,7 @@ type DomainDependencies = Record<string, unknown>
     | ((runtime: HookRuntime, loaded: Readonly<Record<string, Record<string, unknown>>>) => Promise<Record<string, unknown>>);
 // What the hotkeys' module reads as it loads, besides the store: nothing of the desktop.
 const HOTKEYS_DEPENDENCIES = { "@store": {}, "@logics_common": {}, "@logics_main": {}, "@tauri-apps/plugin-global-shortcut": {},
-    "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/useVoiceControls.ts": {}, "../../../talk_ai/talkAiActions.ts": {},
+    "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/useVoiceControls.ts": {}, "../../../talk_ai/talkAiActions.ts": {}, "../../../main/switchBlocks.ts": {},
     "../../useExperimentalFeature.ts": {} };
 
 // Mic input's and Listening's switches, which the realtime domain watches through the store's table

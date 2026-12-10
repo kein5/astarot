@@ -346,6 +346,9 @@ export const DECLARED_SETTINGS: readonly DeclaredSetting[] = Object.freeze([
         group("obs_browser_source_font_outline_color", { desc: null }),
         text("section_label_rvc"),
         group("rvc_block_ms"),
+        text("section_label_safe_mode"),
+        group("safe_mode"),
+        group("resource_budget_deduction"),
         group("auto_export_message_logs", { namespace: "others" }),
     ]),
     ...onPage("experimental_features", [

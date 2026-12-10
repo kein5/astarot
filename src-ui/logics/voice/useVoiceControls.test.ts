@@ -13,13 +13,13 @@ afterEach(() => { vi.useRealTimers(); });
 // The engine's child process, only there: the presses check that one runs, nothing more.
 const RUNNING = {};
 
-async function setup() {
+async function setup(switchBlocks?: Record<string, { reason: string; action: string | null }>) {
     const runtime = hooks(), sent: [string, unknown][] = [], said: string[] = [];
     const session: { backend_subprocess: object | null; backend_stopped?: boolean } = { backend_subprocess: RUNNING };
     const loaded = await loadVoiceControls(runtime, { sessionRegistry: session,
         send: (endpoint, data) => { sent.push([endpoint, data]); }, notices: message => { said.push(message); },
         // Only one code has a sentence of its own here.
-        exists: key => key === "voice_ui.errors.rvc_model_missing" });
+        exists: key => key === "voice_ui.errors.rvc_model_missing", switchBlocks });
     const read = <T>(target: Atom<T>): T => runtime.store.get(target);
     return { runtime, sent, said, session, read, ...loaded };
 }
@@ -293,6 +293,30 @@ test("the VR panel's launcher presses the same switch and stop, and nothing else
     const before = s.sent.length;
     for (const other of ["toggle_rvc", "toggle_mute", "", null, { action: "stop" }]) assert.equal(s.controls.runVrVoiceAction(other), false);
     assert.equal(s.sent.length, before);
+});
+
+// #1971: the main window holds a start the VR panel asks for while safe mode holds text to speech,
+// also before the panel shows it; a stop, or taking back a start on its way, still goes through.
+test("a start of text to speech from the VR panel is held while safe mode holds it", async () => {
+    const s = await setup({ tts: { reason: "resource_budget", action: "advanced_settings" } });
+    s.voice.set("status", { tts_generation: 2, active: true });
+    assert.equal(s.controls.runVrVoiceAction("toggle_tts"), true);
+    assert.deepEqual(s.sent, []);
+    assert.deepEqual(s.said, ["main_page.tts: main_page.switch_blocked.resource_budget"]);
+    s.voice.set("status", { tts_generation: 2, tts_enabled: true, active: true });
+    assert.equal(s.controls.runVrVoiceAction("toggle_tts"), true);
+    assert.deepEqual(s.sent.at(-1), ["/run/disable_tts", undefined], "on: the press turns it off");
+    // A start on its way is taken back by the press.
+    const starting = await setup({ tts: { reason: "resource_budget", action: "advanced_settings" } });
+    starting.voice.set("status", { tts_generation: 2, active: true });
+    starting.voice.set("ttsPending", { intent: true, generation: 2 });
+    starting.controls.runVrVoiceAction("toggle_tts");
+    assert.deepEqual(starting.sent.at(-1), ["/run/disable_tts", undefined], "starting: the press takes it back");
+    // Another reason is the core's to refuse: the press goes through.
+    const other = await setup({ tts: { reason: "tts_model", action: "tts_models" } });
+    other.voice.set("status", { tts_generation: 2, active: true });
+    other.controls.runVrVoiceAction("toggle_tts");
+    assert.deepEqual(other.sent.at(-1), ["/run/enable_tts", { generation: 2 }]);
 });
 
 test("a switch's refusal is said once when it comes, wherever the switch was pressed", async () => {
