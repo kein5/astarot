@@ -818,6 +818,9 @@ impl Voice {
         let Some(TtsOn { generation }) = on else { return refused(400, UiErrorCode::InvalidTtsToggle.as_str()) };
         let attempt = Arc::new(AtomicBool::new(false));
         self.owner.lock().unwrap().attempts.push(attempt.clone());
+        // Safe mode counts a start under way (#1971): the switches' answer is worked out again
+        // now, not only at the next line the core sends.
+        core.readiness_watch().poke();
         let mut started: HashMap<&'static str, u64> = HashMap::new();
         let code = self.enable_tts_inner(core, generation, &attempt, &mut started);
         self.owner.lock().unwrap().attempts.retain(|a| !Arc::ptr_eq(a, &attempt));
