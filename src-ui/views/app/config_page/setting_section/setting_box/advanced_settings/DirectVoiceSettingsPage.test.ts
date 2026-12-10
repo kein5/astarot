@@ -569,6 +569,18 @@ test("RVC's paths are typed or dropped, its runtime is set up in place, and the 
     assert.equal(find(busySetup, node => node.type === "description"), null, "the RVC page opens with the RVC hint already");
 });
 
+// A model and its index go as a pair: a dropped model is saved with the index the form holds, never
+// beside an index a download put in meanwhile (AR-07 in docs/spec/atomicity.md).
+test("a dropped model is saved with the index the form holds", async context => {
+    const v = await directVoice(context, { directState: { observation_id: "1", settings: { ...rvcSaved, rvc_index: "old.index" } } });
+    v.open({ variant: "rvc" });
+    const setup = () => findIn(v.draw(), node => node.type === "setup" && node.props.title === "voice_ui.setup_rvc");
+    findIn(setup(), node => node.type === "file-drop").props.onFiles(["/new/voice.pth"]);
+    setup();
+    assert.deepEqual(v.sent.filter(([endpoint]) => endpoint === "/set/data/direct_voice_settings"),
+        [["/set/data/direct_voice_settings", { rvc_model: "/new/voice.pth", rvc_index: "old.index" }]]);
+});
+
 test("a Seed-VC conversion saved by an earlier version keeps its runtime and reference fields until it is moved to RVC", async context => {
     const v = await directVoice(context, { directState: { observation_id: "1", settings: { ...rvcSaved, engine: "seed-vc", runtime: "/seed", reference: "ref.wav" } } });
     const tree = v.open({ variant: "all" });
