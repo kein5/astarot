@@ -338,6 +338,16 @@ fn window_hides_and_comes_back() {
 }
 
 #[test]
+fn minimizing_the_window_wakes_the_app_although_nothing_was_hovered() {
+    let window = TestWindow::new("minimize-wake");
+    unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };
+    let before = window.wakes.load(Ordering::SeqCst);
+    unsafe { ShowWindow(window.hwnd, SW_MINIMIZE) };
+    assert!(window.wakes.load(Ordering::SeqCst) > before, "the app's next turn reads the minimize");
+    unsafe { ShowWindow(window.hwnd, SW_RESTORE) };
+}
+
+#[test]
 fn hover_does_not_outlive_a_minimized_or_hidden_window() {
     let window = TestWindow::new("stale");
     unsafe { ShowWindow(window.hwnd, SW_SHOWNOACTIVATE) };

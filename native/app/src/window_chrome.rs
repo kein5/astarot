@@ -783,6 +783,12 @@ pub mod win32 {
             // Minimized or hidden under the pointer: nothing is under it when the window is back.
             WM_SIZE if wparam == SIZE_MINIMIZED as WPARAM => {
                 shared.update(|state| (state.hovered, state.pressed) = (None, None));
+                // The app's next turn reads that the window is minimized, also when nothing on
+                // the buttons changed: CPUI runs `update` on a wake only.
+                let waker = shared.state().waker.clone();
+                if let Some(wake) = waker {
+                    wake();
+                }
             }
             WM_SHOWWINDOW if wparam == 0 => {
                 shared.update(|state| (state.hovered, state.pressed) = (None, None));
