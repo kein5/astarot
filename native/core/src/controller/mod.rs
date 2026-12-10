@@ -204,6 +204,8 @@ pub struct Core {
     /// The language and engine settings change together under this lock.
     pub(crate) language_lock: OrderedMutex<()>,
     /// A key, its URL and its models change together under this lock (`config.credential_lock`).
+    /// A local server's model list is read under its lock key only, and start-up writes without
+    /// it; `Level::Credentials` says which requests can run meanwhile.
     pub(crate) credential_lock: OrderedMutex<()>,
     /// The VR windows' saved settings (the subtitle logs', the VR panel's and the launcher's)
     /// change under this lock (`_VR_WINDOW_SETTINGS_LOCK`).
