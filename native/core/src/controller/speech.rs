@@ -20,7 +20,7 @@ use super::{Core, ok};
 use crate::config::Environment;
 use crate::errors::{self, UiErrorCode};
 use crate::protocol::Reply;
-use crate::protocol::input::{SpeechServerStart, SpeechServerStop};
+use crate::protocol::input::{SpeechServerSettingsChange, SpeechServerStart, SpeechServerStop};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -480,10 +480,10 @@ fn get_settings(core: &Core) -> Reply {
     ok(settings)
 }
 
-/// The settings the page sent, read at the boundary ([`crate::protocol::input`]): `None` when
-/// they were refused.
-fn set_settings(core: &Core, settings: Option<Settings>) -> Reply {
-    let Some(settings) = settings else {
+/// The change a window sent, read at the boundary ([`crate::protocol::input`]): `None` when it
+/// was refused.
+fn set_settings(core: &Core, change: Option<SpeechServerSettingsChange>) -> Reply {
+    let Some(change) = change else {
         return refused(400, Code::SpeechServerSettingsInvalid.as_str());
     };
     let vad = {
@@ -491,6 +491,11 @@ fn set_settings(core: &Core, settings: Option<Settings>) -> Reply {
         // Whether the VAD could be turned on is read under the lock as well: read before it, a
         // model applied while this save waited was taken as the state before the save.
         let vad = core.vad_available();
+        // The change goes over the settings saved now, under the lock a model's apply writes them
+        // under: what it put in meanwhile stays (AR-07 in `docs/spec/atomicity.md`).
+        let Some(settings) = change.settings(&core.config().read(SETTINGS_KEY)) else {
+            return refused(400, Code::SpeechServerSettingsInvalid.as_str());
+        };
         if core.config().write(SETTINGS_KEY, settings).is_err() {
             return refused(400, Code::SpeechServerSettingsInvalid.as_str());
         }
@@ -559,6 +564,7 @@ mod tests {
     use crate::controller::Services;
     use crate::dispatch::Output;
     use crate::log::Log;
+    use crate::protocol::input::FromRequest;
 
     /// What the core tells the UI, by endpoint.
     #[derive(Default)]
@@ -597,23 +603,25 @@ mod tests {
 
     // The UI learns whether the VAD can be turned on from a change it is told of: a save compares
     // the state after it with the state before it. Read before the wait for the settings' lock,
-    // the state before missed a VAD model applied meanwhile. The page's save then took that model
-    // out again, as it sends all of its settings (AR-07 of `docs/spec/atomicity.md`), and the UI
-    // was not told: it went on saying the VAD could be turned on.
+    // the state before missed a VAD model applied meanwhile. A save that empties the VAD field then
+    // took that model out again, and the UI was not told: it went on saying the VAD could be
+    // turned on.
     #[test]
     fn a_save_tells_the_vad_change_against_the_apply_it_waited_for() {
         let dir = tempfile::tempdir().unwrap();
         let told = Arc::new(Told::default());
         let core = core(dir.path(), Arc::clone(&told));
-        let mut page = core.config().read(SETTINGS_KEY);
-        *page.file_mut(Profile::Asr, "model").unwrap() = "/models/asr.gguf".into();
-        core.config().write(SETTINGS_KEY, page.clone()).unwrap();
+        let mut saved = core.config().read(SETTINGS_KEY);
+        *saved.file_mut(Profile::Asr, "model").unwrap() = "/models/asr.gguf".into();
+        core.config().write(SETTINGS_KEY, saved).unwrap();
         assert!(!core.vad_available());
+        let page = Option::<SpeechServerSettingsChange>::from_request(&json!({ "profiles": { "asr": { "vad_model": "" } } }));
+        assert!(page.is_some());
 
         let held = core.speech.settings_guard();
         let save = std::thread::spawn({
             let core = Arc::clone(&core);
-            move || set_settings(&core, Some(page))
+            move || set_settings(&core, page)
         });
         // Once the save asks for the lock the test holds, nothing it does under the lock has
         // happened yet, however slowly it was started.
