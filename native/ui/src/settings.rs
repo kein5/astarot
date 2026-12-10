@@ -2401,7 +2401,11 @@ impl SettingsApp {
             && self.avatar_language_read == Some(asks)
             && let Some((yours, key)) = self.avatar_controls.take_language()
         {
-            let asked = if yours { self.languages.set_yours(link, &key) } else { self.languages.set_target(link, 0, &key) };
+            // The language chosen already is not written again: the core takes a written
+            // language as a change, and stops the microphone's speech in progress for it.
+            let current = self.languages.view().and_then(|view| if yours { Some(view.yours) } else { view.targets.into_iter().next().map(|(key, _)| key) });
+            let unchanged = current.as_deref() == Some(key.as_str());
+            let asked = unchanged || if yours { self.languages.set_yours(link, &key) } else { self.languages.set_target(link, 0, &key) };
             // A change still on its way takes no other: this one is asked again next time.
             if !asked && self.languages.view().is_some_and(|view| view.languages.iter().any(|(known, _)| *known == key)) {
                 self.avatar_controls.keep_language(yours, key);
