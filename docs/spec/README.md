@@ -18,7 +18,7 @@ The product's purpose and users are in `PRODUCT.md`, its look and operation in `
 | [External interfaces](external-interfaces.md) | OSC, WebSocket, OBS, cloud services, speech servers, windows, Tauri commands and events, hotkeys | Reference | Hand-written |
 | [Use cases](use-cases.md) | What the user does, and the screens and endpoints involved | Scenarios | Hand-written |
 | [Sequences](sequences.md) | Startup, changing settings, sending chat, transcription, TTS and stopping it, registering an API key | Scenarios | Hand-written |
-| [Realtime path: states and ordering](realtime-path.md) | The threads, states, generations and ordering assumptions of speech recognition, the message pipeline and Talk AI's audio, with the risky orderings and past incidents | Reference | Hand-written |
+| [Realtime path: states and ordering](realtime-path.md) | The threads, states, generations and ordering assumptions of speech recognition, the message pipeline and Talk AI's audio. The risky orderings and past incidents are in a dated record | Reference | Hand-written |
 | [Read-decide-write atomicity](atomicity.md) | The rules for a flow that reads a value, decides from it and writes, how to choose its lock, and the exceptions. The inventories of these flows are dated records in `docs/records/` | Rules | Hand-written |
 | [Contracts](contracts.md) | Promises that must not change, and the tests that check them | Rules | Hand-written |
 | [What is kept when something fails](failure-recovery.md) | The state left when an update of settings, models or the app fails partway, who is responsible for updates for each way of installing, and what is not guaranteed | Rules | Hand-written |
@@ -111,7 +111,7 @@ ASTAROTの機能、API、データ、振る舞いの約束をまとめた文書�
 | [外部インターフェース](external-interfaces.md) | OSC、WebSocket、OBS、クラウド、音声サーバー、ウィンドウ、Tauriのコマンドとイベント、ホットキー | 参照 | 手書き |
 | [ユースケース](use-cases.md) | 利用者がすることと、関係する画面・エンドポイント | シナリオ | 手書き |
 | [シーケンス](sequences.md) | 起動、設定の変更、チャットの送信、文字起こし、読み上げと停止、APIキーの登録 | シナリオ | 手書き |
-| [リアルタイム経路の状態と順序](realtime-path.md#リアルタイム経路の状態と順序日本語版) | 音声認識、メッセージの処理、おしゃべりAIの音声のスレッド、状態、世代、順序の前提と、危うい順序と過去の事故 | 参照 | 手書き |
+| [リアルタイム経路の状態と順序](realtime-path.md#リアルタイム経路の状態と順序日本語版) | 音声認識、メッセージの処理、おしゃべりAIの音声のスレッド、状態、世代、順序の前提。危うい順序と過去の事故は、日付つきの記録にある | 参照 | 手書き |
 | [読み→判断→書き込みの原子性](atomicity.md#読み判断書き込みの原子性日本語版) | 値を読み、それをもとに判断して書く流れの決まり、ロックの選び方、例外。流れの棚卸しは`docs/records/`の日付つきの記録 | 決まり | 手書き |
 | [契約](contracts.md) | 変えてはいけない約束と、確かめているテスト | 決まり | 手書き |
 | [失敗したときに保つもの](failure-recovery.md) | 設定、モデル、アプリの更新が途中で失敗したときに残る状態、入れ方ごとの更新の責任、保証しないこと | 決まり | 手書き |
