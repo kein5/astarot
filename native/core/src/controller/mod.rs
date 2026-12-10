@@ -194,6 +194,9 @@ pub struct Core {
     services: Services,
     watchdog: Mutex<Option<astarot_ops::watchdog::Watchdog>>,
     shutdown_requested: AtomicBool,
+    /// Recording a stop and opening the endpoints at the end of start-up take turns under it
+    /// ([`Core::open_unless_stopping`]). Nothing else is taken while it is held.
+    opening: Mutex<()>,
     /// Held while the parts stop; true once they have ([`Core::shutdown`]).
     shut_down: OrderedMutex<bool>,
     /// The language and engine settings change together under this lock.
@@ -259,6 +262,7 @@ impl Core {
             services,
             watchdog: Mutex::new(None),
             shutdown_requested: AtomicBool::new(false),
+            opening: Mutex::new(()),
             shut_down: OrderedMutex::at(Level::Shutdown),
             language_lock: OrderedMutex::at(Level::Language),
             credential_lock: OrderedMutex::at(Level::Credentials),
@@ -363,7 +367,22 @@ impl Core {
     /// Marks the run as stopping before [`Core::shutdown`] runs on another thread: what checks
     /// [`Core::shutdown_requested`], the start-up between its steps among others, stops from now.
     pub(crate) fn request_shutdown(&self) {
+        let _opening = self.opening.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         self.shutdown_requested.store(true, Ordering::SeqCst);
+    }
+
+    /// Runs `open`, which opens the endpoints at the end of start-up, unless the run is stopping.
+    /// A stop recorded meanwhile ([`Core::request_shutdown`], from `/run/shutdown` among others)
+    /// is seen here, or waits until `open` has run and is then a stop after start-up like any
+    /// other: the requests held for the start-up never run on a core stopped before they could.
+    /// Whether it opened.
+    pub fn open_unless_stopping(&self, open: impl FnOnce()) -> bool {
+        let _opening = self.opening.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.shutdown_requested() {
+            return false;
+        }
+        open();
+        true
     }
 
     /// Stops what runs and saves the settings (`Controller.shutdown`). Runs once; a second call

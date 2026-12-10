@@ -268,8 +268,9 @@ impl Core {
             services: _,
             // `Core::close` stops it, after the shutdown.
             watchdog: _,
-            // The shutdown's own flag and guard.
+            // The shutdown's own flag and guards.
             shutdown_requested: _,
+            opening: _,
             shut_down: _,
             // Locks and a value.
             language_lock: _,

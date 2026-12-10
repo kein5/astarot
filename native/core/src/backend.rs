@@ -219,18 +219,20 @@ impl Backend {
         }
         {
             let mut startup = self.startup();
-            if self.inner.ending.load(Ordering::SeqCst) || core.shutdown_requested() {
-                // Stopped meanwhile, or past its deadline: the endpoints stay closed. A
-                // `/run/shutdown` during the start-up stops the core but does not end the run, so
-                // the core is asked too: a request held for the start-up, such as a server's
-                // switch, would otherwise run on the stopped core and open what it stopped.
+            // Open `WAIT` endpoints before advertising readiness so `is_ready()` and
+            // `wait_ready()` never return `true` while `WAIT` endpoints still reject with 423.
+            // A `/run/shutdown` during the start-up stops the core but does not end the run, so
+            // the core decides too, in turn with recording a stop: a request held for the
+            // start-up, such as a server's switch, would otherwise run on the stopped core and
+            // open what it stopped.
+            let opened = !self.inner.ending.load(Ordering::SeqCst)
+                && core.open_unless_stopping(|| self.inner.dispatcher.open());
+            if !opened {
+                // Stopped meanwhile, or past its deadline: the endpoints stay closed.
                 *startup = Startup::Closed;
                 self.inner.startup_changed.notify_all();
                 return;
             }
-            // Open `WAIT` endpoints before advertising readiness so `is_ready()` and
-            // `wait_ready()` never return `true` while `WAIT` endpoints still reject with 423.
-            self.inner.dispatcher.open();
             *startup = Startup::Opened;
             self.inner.startup_changed.notify_all();
         }
