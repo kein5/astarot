@@ -96,25 +96,55 @@ impl EngineCode {
 ///   short.
 ///
 /// These are the words of speech.cpp 0.11.4 and 0.15.0 (`src/common/model-file.cpp` and
-/// `src/api/speech.cpp`). A release that words them otherwise falls back to the last code, as
-/// every `model_file` failure was told before #2006. Nothing of the line leaves but the code.
+/// `src/api/speech.cpp`), and each ends its line. Only the end of the line is read: the path comes
+/// before speech.cpp's words in every `model_file` line, so a path that holds the same words does
+/// not change the code. A release that words them otherwise falls back to the last code, as every
+/// `model_file` failure was told before #2006. Nothing of the line leaves but the code.
 pub(crate) fn model_file_code(line: &[u8]) -> Code {
-    const LATER: (&[u8], &[u8]) = (b"speech.cpp ", b" and later read");
-    const NOT_RUN: [&[u8]; 2] = [b"which this build of speech.cpp does not run", b"speech.cpp reads only its own files"];
-    let holds = |mark: &[u8]| line.windows(mark.len()).any(|window| window == mark);
-    // "speech.cpp <release> and later read", where the release is one word that starts with a digit.
-    let later = line.windows(LATER.0.len()).enumerate().filter(|(_, window)| *window == LATER.0).any(|(at, _)| {
-        let rest = &line[at + LATER.0.len()..];
-        let release = rest.iter().take_while(|byte| !byte.is_ascii_whitespace()).count();
-        rest.first().is_some_and(u8::is_ascii_digit) && rest[release..].starts_with(LATER.1)
-    });
-    if later {
+    let line = line.trim_ascii_end();
+    if a_later_release_reads(line) {
         Code::SpeechServerModelTooNew
-    } else if NOT_RUN.into_iter().any(holds) {
+    } else if no_model_of_its_kind_runs(line) {
         Code::SpeechServerModelUnsupported
     } else {
         Code::SpeechServerModelUnreadable
     }
+}
+
+/// The line ends "speech.cpp <release> and later read; this is <release>", or "... and later read
+/// it, and this is <release>", where the first release starts with a digit and neither has a space.
+fn a_later_release_reads(line: &[u8]) -> bool {
+    const ENDS: [&[u8]; 2] = [b" and later read; this is ", b" and later read it, and this is "];
+    ENDS.into_iter().any(|end| {
+        let Some(at) = last(line, end) else { return false };
+        let (before, this) = (&line[..at], &line[at + end.len()..]);
+        let release = before.iter().rposition(u8::is_ascii_whitespace).map_or(0, |space| space + 1);
+        before[..release].ends_with(b"speech.cpp ")
+            && before[release..].first().is_some_and(u8::is_ascii_digit)
+            && !this.is_empty()
+            && !this.iter().any(u8::is_ascii_whitespace)
+    })
+}
+
+/// The line ends with the words for another program's GGUF file, or with "which this build of
+/// speech.cpp does not run; it runs <family>, <family>, ...", a list of the build's families.
+fn no_model_of_its_kind_runs(line: &[u8]) -> bool {
+    const ANOTHER_PROGRAM: &[u8] = b"speech.cpp reads only its own files; use a model file for speech.cpp from its Hugging Face repository, or a voice file made with speech voice";
+    const RUNS: &[u8] = b", which this build of speech.cpp does not run; it runs ";
+    let families = |list: &[u8]| {
+        list.split(|byte| *byte == b',').enumerate().all(|(index, item)| {
+            let name = if index == 0 { Some(item) } else { item.strip_prefix(b" ") };
+            name.is_some_and(|name| {
+                !name.is_empty() && name.iter().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(byte))
+            })
+        })
+    };
+    line.ends_with(ANOTHER_PROGRAM) || last(line, RUNS).is_some_and(|at| families(&line[at + RUNS.len()..]))
+}
+
+/// Where `mark` last starts in `line`.
+fn last(line: &[u8], mark: &[u8]) -> Option<usize> {
+    line.windows(mark.len()).rposition(|window| window == mark)
 }
 
 /// A failed run: the code its owner is told, and why.
@@ -167,7 +197,7 @@ mod tests {
             Code::SpeechServerModelUnsupported
         );
         assert_eq!(
-            code("speech: model_file: /m/l.gguf is a file of llama and has no speech.layout: it was written for another program, and speech.cpp reads only its own files; use a model file for speech.cpp"),
+            code("speech: model_file: /m/l.gguf is a file of llama and has no speech.layout: it was written for another program, and speech.cpp reads only its own files; use a model file for speech.cpp from its Hugging Face repository, or a voice file made with speech voice"),
             Code::SpeechServerModelUnsupported
         );
         // The rest is a file it cannot read: not GGUF, cut short, a layout no release writes, a file
@@ -179,12 +209,31 @@ mod tests {
             "speech: model_file: /m/a.gguf has no speech.layout: it was written for a release of speech.cpp before 0.7.0, which this release does not read; download it again",
             "speech: model_file: /m/a.gguf is a file of qwen3-asr, where a file of silero-vad is expected",
             // Neither a release that is not a number nor the words without one say "a later release".
-            "speech: model_file: /m/a.gguf has layout 9 of x, which speech.cpp later and later read",
-            "speech: model_file: /m/a.gguf and later read",
+            "speech: model_file: /m/a.gguf has layout 9 of x, which speech.cpp later and later read; this is 0.15.0",
+            "speech: model_file: /m/a.gguf and later read; this is 0.15.0",
+            "speech: model_file: /m/a.gguf has layout 9 of x, which speech.cpp 9.9.9 and later read; this is",
             "",
+            // A path that holds speech.cpp's words is not its words: they count only at the end of
+            // the line, and the path is never there.
+            "speech: model_file: cannot read /m/which speech.cpp 9.9.9 and later read; this is 0.15.0.gguf as a GGUF file; check that it is a model file and that the download is complete",
+            "speech: model_file: /m/a, which this build of speech.cpp does not run; it runs x.gguf is a file of qwen3-asr, where a file of silero-vad is expected",
+            "speech: model_file: cannot read /m/speech.cpp reads only its own files; use a model file for speech.cpp from its Hugging Face repository, or a voice file made with speech voice.gguf as a GGUF file",
+            // A family list is names alone.
+            "speech: model_file: /m/a.gguf is a model of x, which this build of speech.cpp does not run; it runs ",
+            "speech: model_file: /m/a.gguf is a model of x, which this build of speech.cpp does not run; it runs qwen3-asr,, silero-vad",
         ] {
             assert_eq!(code(line), Code::SpeechServerModelUnreadable, "{line}");
         }
+        // The same words in the path leave a line that ends with them as it was, and a space or a
+        // carriage return after them is not part of the words.
+        assert_eq!(
+            code("speech: model_file: /m/speech.cpp 1 and later read; this is 2/v5.gguf has layout 4 of irodori-tts, which speech.cpp 0.15.0 and later read; this is 0.11.4 \r"),
+            Code::SpeechServerModelTooNew
+        );
+        assert_eq!(
+            code("speech: model_file: /m/c.gguf is a model of cohere-transcribe, which this build of speech.cpp does not run; it runs qwen3-tts, irodori-tts, silero-vad\n"),
+            Code::SpeechServerModelUnsupported
+        );
     }
 
     #[test]

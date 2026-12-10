@@ -40,7 +40,8 @@ astarot_error_codes::code_table! {
         /// A `model_file` failure for a kind of model this speech.cpp does not run: a model
         /// family this build does not have ("which this build of speech.cpp does not run"), or a
         /// GGUF file of another program ("speech.cpp reads only its own files") (#2006). Another
-        /// file is the fix. It names no file, and no download is marked for it.
+        /// file is the fix; a later version of the app helps only when its speech.cpp runs that
+        /// family. It names no file, and no download is marked for it.
         SpeechServerModelUnsupported = "speech_server_model_unsupported";
         SpeechServerProtocol = "speech_server_protocol";
 
