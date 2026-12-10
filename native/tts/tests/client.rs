@@ -85,6 +85,37 @@ fn protocol_errors() {
 }
 
 #[test]
+fn a_refusal_that_names_the_caption_the_instructions_or_the_text_says_which() {
+    // As speech.cpp 0.15.0 refuses Irodori-TTS v5's caption, instructions and text past its tokens.
+    let refusal = |param: &str| {
+        let message = format!("the {param} is 389 tokens long and Irodori-TTS takes at most 256; shorten it");
+        json!({"error": {"message": message, "type": "invalid_request_error", "param": param, "code": "unsupported_value"}}).to_string().into_bytes()
+    };
+    let json_reply = |status: u16, body: Vec<u8>| ServerOptions { status, content_type: "application/json".into(), rate: None, chunks: vec![body], ..Default::default() };
+    for (options, code) in [
+        (json_reply(400, refusal("voice_caption")), "tts_voice_caption_refused"),
+        (json_reply(400, refusal("instructions")), "tts_instructions_refused"),
+        (json_reply(400, refusal("input")), "tts_text_refused"),
+        // Another field, or none, keeps the status: the client checks the voice and the seed itself.
+        (json_reply(400, refusal("voice")), "http_400"),
+        (json_reply(400, br#"{"error":{"message":"bad"}}"#.to_vec()), "http_400"),
+        (json_reply(400, br#"{"error":{"param":7}}"#.to_vec()), "http_400"),
+        (json_reply(400, b"not json".to_vec()), "http_400"),
+        // A body past the bound is not read to its end.
+        (json_reply(400, [refusal("voice_caption"), vec![b' '; 9000]].concat()), "http_400"),
+        // Only a 400 is read: a 404 that names the model (another model on the address) stays one.
+        (json_reply(404, refusal("model")), "http_404"),
+        (json_reply(500, refusal("input")), "http_500"),
+    ] {
+        let server = PcmServer::start(options);
+        let error = collect(&SpeechCppTts::new(&server.url).unwrap(), "secret", &CancelToken::new(), &none()).unwrap_err();
+        assert_eq!(error.code(), code);
+        // The code is all that is kept: never the server's message, which can quote the text.
+        assert_eq!(error.detail(), None);
+    }
+}
+
+#[test]
 fn content_type_parameters_and_case_are_accepted() {
     let server = PcmServer::start(ServerOptions { content_type: "Audio/PCM; rate=48000".into(), ..Default::default() });
     assert!(speak(&server.url).is_ok());

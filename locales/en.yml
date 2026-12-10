@@ -2426,6 +2426,15 @@ voice_ui:
         # #1998: a voice description or a tag set for Irodori-TTS v5, with a model that does not take it.
         tts_voice_caption_unsupported: "The TTS model does not take a voice description. Clear \"Voice description\" under Settings → \"Text to speech (TTS)\" → More settings, or use Irodori-TTS v5."
         tts_tags_unsupported: "The TTS model does not read tags, and would read the tag aloud. Clear \"Tag before each text\" under Settings → \"Text to speech (TTS)\" → More settings, or use Irodori-TTS v5."
+        # A seed or instructions set for speech.cpp, with a model that does not take it or this seed.
+        tts_seed_unsupported: "The TTS model does not take a seed. Set \"Seed mode\" to \"Random / server default\" under Settings → \"Text to speech (TTS)\" → More settings."
+        tts_seed_out_of_range: "The TTS model does not take this seed. Under Settings → \"Text to speech (TTS)\" → More settings, enter a \"Seed value\" in the range shown under it."
+        tts_instructions_unsupported: "The TTS model does not take instructions. Clear \"Instruction\" under Settings → \"Text to speech (TTS)\" → More settings."
+        # #1998: speech.cpp refused the voice description, the instructions or the text, as longer than the
+        # model takes. Irodori-TTS v5 counts tokens, and a text with many kanji has more of them.
+        tts_voice_caption_refused: "The voice description is too long for the TTS model. Shorten \"Voice description\" under Settings → \"Text to speech (TTS)\" → More settings. With many kanji, a description under 500 characters can still be too long."
+        tts_instructions_refused: "The instruction is too long for the TTS model. Shorten \"Instruction\" under Settings → \"Text to speech (TTS)\" → More settings."
+        tts_text_refused: "The text is too long for the TTS model to read at once. Send it in shorter parts."
         VOICE_SETTINGS_INVALID: "The speech settings could not be saved. Choose an output and the server to use."
         voice_request_failed: "The speech request could not be finished. Try again."
         audio_devices_unavailable: "The audio devices could not be listed. Wait a moment and try again."
