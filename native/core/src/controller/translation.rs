@@ -1034,7 +1034,16 @@ impl Core {
 
     fn load_local(&self) -> Result<(), LocalError> {
         let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.translation.local.load(&self.local_setup())
+        let loaded = self.translation.local.load(&self.local_setup());
+        self.record_local_for_budget();
+        loaded
+    }
+
+    /// What is loaded now and where it runs, kept for the resource budget right after a load
+    /// (#1971): a translation that starts at once holds the model before the budget reads it.
+    fn record_local_for_budget(&self) {
+        let now = self.translation.local.loaded().map(|setup| (setup, self.translation.local.placement()));
+        *self.translation.budget_seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = now;
     }
 
     /// Stops the local model at the end of the run (#1341), on every registered runtime: the
@@ -1226,7 +1235,9 @@ impl Core {
             if setup.weight != weight {
                 // The message's weight, even if a newer one is selected already.
                 setup.weight = weight.to_string();
-                if self.translation.local.load(&setup).is_err() {
+                let loaded = self.translation.local.load(&setup);
+                self.record_local_for_budget();
+                if loaded.is_err() {
                     return Attempt::Failed;
                 }
             }
@@ -1339,6 +1350,7 @@ impl Core {
             if self.translation.local.loaded().is_none() {
                 let setup = self.local_setup();
                 let _ = self.translation.local.load(&setup);
+                self.record_local_for_budget();
             }
         }
         status
