@@ -145,43 +145,84 @@ impl Settings {
     }
 }
 
-/// An entry of `no_proxy` (`proxy_bypass_environment`, with the addresses and ranges requests
-/// added): `*`; an address, or a range like `10.0.0.0/8`, for a host given as an address; a
-/// name, with or without a leading `.` or `*`, for that name and the names under it; any of them
-/// with `:port` for that port only.
+/// Whether an entry of `no_proxy` sends a request to `host` (in lower case and without brackets)
+/// and `port` straight. Besides the names of `proxy_bypass_environment`, an entry may be an
+/// address or a range, as requests added (of IPv6 too), and may give a port, as Go's `httpproxy`
+/// reads one ([`read_entry`]). `*` is for every host. An address is for that address, and a range
+/// like `10.0.0.0/8` or `2001:db8::/32` for the addresses in it, never for a name. A name, with or
+/// without a leading `.` or `*`, is for that name and the names under it, never for an address.
+/// An address or a name with `:port` is for that port only, an IPv6 address then in brackets.
 fn environment_match(entry: &str, host: &str, port: u16) -> bool {
     let entry = entry.to_ascii_lowercase();
-    if entry == "*" {
-        return true;
+    let at = |wanted: Option<u16>| wanted.is_none_or(|wanted| wanted == port);
+    match (read_entry(&entry), host.parse::<IpAddr>()) {
+        (Some(Entry::Everything), _) => true,
+        (Some(Entry::Address(address, wanted)), Ok(host)) => address == host && at(wanted),
+        (Some(Entry::Range(network, bits)), Ok(host)) => in_range(host, network, bits),
+        (Some(Entry::Name(name, wanted)), Err(_)) => at(wanted) && (host == name || host.ends_with(&format!(".{name}"))),
+        _ => false,
     }
-    if let Ok(address) = host.parse::<IpAddr>() {
-        if let Some((network, bits)) = entry.split_once('/') {
-            return in_range(address, network, bits);
-        }
-        let entry = entry.trim_start_matches('[');
-        let entry = entry.split_once("]:").map_or(entry.trim_end_matches(']'), |(address, _)| address);
-        return entry.parse::<IpAddr>().is_ok_and(|entry| entry == address);
-    }
-    let (name, wanted_port) = match entry.rsplit_once(':') {
-        Some((name, wanted)) if wanted.parse::<u16>().is_ok() => (name, wanted.parse::<u16>().ok()),
-        _ => (entry.as_str(), None),
-    };
-    if wanted_port.is_some_and(|wanted| wanted != port) {
-        return false;
-    }
-    let name = name.trim_start_matches('*').trim_start_matches('.');
-    !name.is_empty() && (host == name || host.ends_with(&format!(".{name}")))
 }
 
-fn in_range(address: IpAddr, network: &str, bits: &str) -> bool {
-    let (Ok(network), Ok(bits)) = (network.parse::<IpAddr>(), bits.parse::<u32>()) else { return false };
+/// What an entry of `no_proxy` names.
+#[derive(Debug)]
+enum Entry<'a> {
+    /// `*`: every host.
+    Everything,
+    /// An address, and the port when the entry gives one.
+    Address(IpAddr, Option<u16>),
+    /// The addresses whose first `bits` bits are the network's.
+    Range(IpAddr, u32),
+    /// A name without its leading `*` and `.`, and the port when the entry gives one.
+    Name(&'a str, Option<u16>),
+}
+
+/// Reads an entry of `no_proxy`, in lower case, as written. A bare IPv6 address is an address,
+/// since its colons cannot be told from a port's. A range is an address, `/` and digits up to the
+/// address's bits. Anything else is read as [`Url::parse`] reads a host and a port
+/// ([`host_and_port`]): a port is digits from 1 to 65535, brackets hold an IPv6 address and
+/// nothing else, and only `:` and the port may follow them. `:` alone is no port, as in a URL.
+/// `None` for an entry that names nothing, so that `example.com:+443`, `[2001:db8::1]:x` or
+/// `10.0.0.0/+8` is not read as some other entry; a request it would have left out then goes
+/// through the proxy.
+fn read_entry(entry: &str) -> Option<Entry<'_>> {
+    if entry == "*" {
+        return Some(Entry::Everything);
+    }
+    if entry.chars().any(is_refused_character) {
+        return None;
+    }
+    if let Ok(address) = entry.parse::<IpAddr>() {
+        return Some(Entry::Address(address, None));
+    }
+    if let Some((network, bits)) = entry.split_once('/') {
+        let network = network.parse::<IpAddr>().ok()?;
+        // Digits only: `u32` would also read a sign.
+        let bits = Some(bits).filter(|bits| bits.bytes().all(|b| b.is_ascii_digit()))?.parse::<u32>().ok()?;
+        return (bits <= if network.is_ipv4() { 32 } else { 128 }).then_some(Entry::Range(network, bits));
+    }
+    // `host_and_port` never reads a port of 0, so 0 stands for none.
+    let (host, port) = host_and_port(entry, 0).ok()?;
+    let port = Some(port).filter(|&port| port != 0);
+    match host.parse::<IpAddr>() {
+        Ok(address) => Some(Entry::Address(address, port)),
+        Err(_) => {
+            let name = host.trim_start_matches('*').trim_start_matches('.');
+            (!name.is_empty()).then_some(Entry::Name(name, port))
+        }
+    }
+}
+
+/// Whether `address` is of the family of `network` and has its first `bits` bits, at most the
+/// family's.
+fn in_range(address: IpAddr, network: IpAddr, bits: u32) -> bool {
     match (address, network) {
-        (IpAddr::V4(address), IpAddr::V4(network)) if bits <= 32 => {
-            let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
+        (IpAddr::V4(address), IpAddr::V4(network)) => {
+            let mask = u32::MAX.checked_shl(32 - bits).unwrap_or(0);
             u32::from(address) & mask == u32::from(network) & mask
         }
-        (IpAddr::V6(address), IpAddr::V6(network)) if bits <= 128 => {
-            let mask = if bits == 0 { 0 } else { u128::MAX << (128 - bits) };
+        (IpAddr::V6(address), IpAddr::V6(network)) => {
+            let mask = u128::MAX.checked_shl(128 - bits).unwrap_or(0);
             u128::from(address) & mask == u128::from(network) & mask
         }
         _ => false,
@@ -450,6 +491,51 @@ mod tests {
         }
         let everything = environment(&[("HTTPS_PROXY", "http://proxy:8080"), ("no_proxy", "*")]).unwrap();
         assert_eq!(everything.proxy_for("api.openai.com", 443), None);
+        // An address with a port is for that port only, an IPv6 one in brackets.
+        let ports = environment(&[("HTTPS_PROXY", "http://proxy:8080"), ("NO_PROXY", "[2001:db8::1]:8443, 203.0.113.7:8443")]).unwrap();
+        for host in ["[2001:db8::1]", "203.0.113.7"] {
+            assert_eq!(ports.proxy_for(host, 8443), None, "{host}");
+            assert_eq!(ports.proxy_for(host, 443), http("proxy", 8080), "{host}");
+        }
+    }
+
+    #[test]
+    fn no_proxy_entries_name_what_they_say() {
+        for (entry, host, port) in [
+            ("[2001:db8::1]:8443", "2001:db8::1", 8443),
+            ("2001:DB8::1", "2001:db8::1", 443),
+            ("203.0.113.7:08443", "203.0.113.7", 8443),
+            ("*.example.com:443", "api.example.com", 443),
+            // `:` alone is no port, as in a URL.
+            ("example.com:", "example.com", 8443),
+            ("2001:db8::/32", "2001:db8:ffff::1", 443),
+            ("2001:db8::/127", "2001:db8::1", 443),
+            ("203.0.113.0/024", "203.0.113.9", 443),
+        ] {
+            assert!(environment_match(entry, host, port), "{entry} {host}:{port}");
+        }
+        // The properties below catch each of these. They were read as port 443, as the address
+        // without its port (twice), as no match for its port, as the range /24, as addresses with
+        // a bracket missing or too many and an IPv4 address in brackets, and as the end of a
+        // name; the last was read with the space in it.
+        for (entry, host, port) in [
+            ("example.com:+443", "example.com", 443),
+            ("[2001:db8::1]:8443", "2001:db8::1", 443),
+            ("[2001:db8::1]:x", "2001:db8::1", 443),
+            ("203.0.113.7:8443", "203.0.113.7", 443),
+            ("203.0.113.0/+24", "203.0.113.9", 443),
+            ("[2001:db8::1", "2001:db8::1", 443),
+            ("2001:db8::1]", "2001:db8::1", 443),
+            ("[[2001:db8::1]]", "2001:db8::1", 443),
+            ("[203.0.113.7]", "203.0.113.7", 443),
+            ("203.0.113.7", "x.203.0.113.7", 443),
+            ("exa mple.com", "exa mple.com", 443),
+            ("2001:db8::/32", "2001:db9::1", 443),
+            ("2001:db8::/128", "2001:db8::1", 443),
+            ("203.0.113.0/33", "203.0.113.9", 443),
+        ] {
+            assert!(!environment_match(entry, host, port), "{entry} {host}:{port}");
+        }
     }
 
     #[test]
