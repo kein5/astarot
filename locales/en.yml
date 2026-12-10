@@ -4283,6 +4283,10 @@ cpui:
             changed: "Version {{version}} is out now, not the version on the button. Nothing was downloaded. Download it again to get {{version}}."
             # A notice, when the check at start finds a newer version.
             update_ready: "Version {{version}} is available. See Settings > Updater."
+        # The Voice changer (RVC) page (native/ui/src/rvc_page.rs): where its runtime and models
+        # are fetched.
+        rvc:
+            setup_pointer: "The runtime and the voice models are fetched on the Advanced settings page, after you check their license and size."
         # The About page (native/ui/src/about_page.rs).
         about:
             copy_link: "Copy the address"
