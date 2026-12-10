@@ -116,7 +116,8 @@ pub fn tabs<V: PartialEq + Clone, T: Display>(
     // CPUI's tabs never narrow, and a plain row of them would widen what holds it. A scroll area
     // does not grow with what is in it. It also cuts off what is outside it, the focus ring
     // included, so it has a ring's width of room inside and starts as far before the row: the
-    // tabs start where the row does, and the ring stays in sight.
+    // tabs start where the row does, and the ring stays in sight. Where the bar runs past the
+    // window's edge, CPUI draws the ring inside it instead.
     ui.row().w_fill().h(scoped.control_height).children(|ui| {
         ui.scroll()
             .flex_row()
@@ -380,8 +381,7 @@ fn combobox_theme(base: &Theme, theme: &SegalTheme) -> Theme {
 /// technology, and `placeholder` shows while nothing is chosen.
 ///
 /// Up and Down open the list and move through it, Enter chooses, and Escape closes the list and
-/// puts the chosen option back in the field. On Escape CPUI's text field also gives the keyboard
-/// up, so the next Tab starts from the top of the window.
+/// puts the chosen option back in the field, which keeps the keyboard.
 pub fn combobox<V: PartialEq + Clone, T: Display>(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -392,11 +392,8 @@ pub fn combobox<V: PartialEq + Clone, T: Display>(
 ) -> Response {
     let scoped = combobox_theme(&ui.theme(), theme);
     ui.with_theme(scoped, |ui| {
-        // CPUI describes the text in the field as the combobox and gives it no name: a name set
-        // here goes to the field around it, which would be read as an image. As a group, the
-        // field names the combobox in it.
         let field = ui.combobox(value, options).placeholder(placeholder).w_fill();
-        field.aria_role(Role::Group).aria_label(label).response()
+        field.aria_label(label).response()
     })
 }
 
@@ -657,6 +654,8 @@ mod tests {
         confirmed: u32,
         /// The surface of the theme the dialog's content was declared with.
         inner_surface: Option<Color>,
+        /// Where the combobox's field is: CPUI's combobox node covers only the text in it.
+        field: Rect,
     }
 
     impl Gallery {
@@ -687,7 +686,7 @@ mod tests {
                 ui.column().fill().p(16.0).gap(12.0).children(|ui| {
                     tabs(ui, &theme, TABS_LABEL, &mut self.page, pages);
                     tab_panel(ui, &theme, pages[self.page as usize].1, |ui| {
-                        combobox(ui, &theme, ENGINE_LABEL, "エンジンを選択", &mut self.engine, &ENGINES);
+                        self.field = combobox(ui, &theme, ENGINE_LABEL, "エンジンを選択", &mut self.engine, &ENGINES).rect();
                         progress(ui, &theme, ReadoutTone::Active, DOWNLOAD_LABEL, Some(0.4));
                         progress(ui, &theme, ReadoutTone::Warning, START_LABEL, None);
                         if ui.button(OPEN).clicked() {
@@ -747,6 +746,7 @@ mod tests {
                 placement: (ToastPlacement::Settings, 0.0),
                 confirmed: 0,
                 inner_surface: None,
+                field: Rect::new(0.0, 0.0, 0.0, 0.0),
             };
             let mut ctx = Context::new(theme.to_cpui_theme());
             ctx.set_window_focused(true);
@@ -926,11 +926,10 @@ mod tests {
         let panel = stage.node(Role::TabPanel, PAGES[0].1);
         assert_eq!(panel.children().len(), 6);
 
-        // CPUI names no combobox: the field around it carries the name.
-        let field = stage.node(Role::Group, ENGINE_LABEL);
-        assert_eq!(field.children().len(), 1);
-        let combobox = stage.first(Role::ComboBox).expect("combobox");
+        // The combobox carries its name itself, and nothing around it is named again.
+        let combobox = stage.node(Role::ComboBox, ENGINE_LABEL);
         assert_eq!(combobox.is_expanded(), Some(false));
+        assert!(stage.find(Role::Group, ENGINE_LABEL).is_none());
 
         let download = stage.node(Role::ProgressIndicator, DOWNLOAD_LABEL);
         assert_eq!((download.numeric_value(), download.min_numeric_value(), download.max_numeric_value()), (Some(0.4), Some(0.0), Some(1.0)));
@@ -1023,11 +1022,12 @@ mod tests {
         let panel = stage.rect(Role::TabPanel, LONG_PAGES[0].1);
         assert_eq!((panel.x, panel.y, panel.w), (left, 16.0 + 38.0 + 12.0, right - left));
 
-        // The keys still reach every tab, and the focus ring shows.
+        // The keys still reach every tab, and the focus ring shows. The bar runs past the edge
+        // of the window, so CPUI draws the ring inside it.
         stage.tab_to(Role::TabList, TABS_LABEL);
         let ring = stage.ctx.theme().ring;
-        assert_pixel(&stage, (left - 2.0, middle), on(p.canvas, ring), "the focus ring");
-        assert_pixel(&stage, (left + 20.0, list.y - 2.0), on(p.canvas, ring), "the focus ring above");
+        assert_pixel(&stage, (left + 1.0, middle), on(p.canvas, ring), "the focus ring");
+        assert_pixel(&stage, (left + 20.0, list.y + 1.0), on(p.canvas, ring), "the focus ring on top");
         stage.key(Key::End);
         assert_eq!(stage.app.page, 2);
     }
@@ -1083,12 +1083,12 @@ mod tests {
         for (name, theme) in themes() {
             let mut stage = Stage::with(theme, 900.0, 600.0, false);
             let p = stage.palette();
-            let field = stage.rect(Role::Group, ENGINE_LABEL);
+            let field = stage.app.field;
             assert_eq!(field.h, 40.0, "{name}");
             assert_pixel(&stage, left_of(field, 0.0), p.field_border, &format!("{name}: the field's border"));
             assert_pixel(&stage, left_of(field, 4.0), p.surface, &format!("{name}: the field's fill"));
 
-            stage.tab_to(Role::ComboBox, "");
+            stage.tab_to(Role::ComboBox, ENGINE_LABEL);
             stage.key(Key::Down);
             let list = rect_of(&stage.first(Role::ListBox).expect("the list"));
             assert_eq!((list.x, list.w), (field.x, field.w), "{name}: as wide as the field");
@@ -1103,7 +1103,7 @@ mod tests {
     #[test]
     fn the_keyboard_opens_filters_chooses_and_closes_the_combobox() {
         let mut stage = Stage::new();
-        stage.tab_to(Role::ComboBox, "");
+        stage.tab_to(Role::ComboBox, ENGINE_LABEL);
         let expanded = |stage: &Stage| stage.first(Role::ComboBox).and_then(|n| n.is_expanded());
         assert_eq!(expanded(&stage), Some(false));
         stage.key(Key::Down);
@@ -1114,24 +1114,19 @@ mod tests {
         assert_eq!(stage.app.engine, "b");
         assert_eq!(expanded(&stage), Some(false));
         assert_eq!(stage.first(Role::ComboBox).and_then(|n| n.value().map(str::to_owned)).as_deref(), Some("Bravo"));
-        assert_eq!(stage.node(Role::Group, ENGINE_LABEL).children().len(), 1);
 
-        // Escape closes the list and keeps the choice.
+        // Escape closes the list, keeps the choice and leaves the keyboard in the field.
         stage.key(Key::Down);
         stage.key(Key::Up);
         stage.key(Key::Escape);
         assert_eq!(expanded(&stage), Some(false));
         assert!(stage.first(Role::ListBox).is_none());
         assert_eq!(stage.app.engine, "b");
-        // CPUI's text field gives the keyboard up on Escape, and nothing outside CPUI can hand it
-        // back: the next Tab starts from the top of the window. Kept here so that a CPUI that
-        // keeps the focus in the field is noticed.
-        assert_eq!(stage.focused(), None);
-        stage.key(Key::Tab);
-        assert!(stage.is_focused(Role::Link, NAV[0]), "{:?}", stage.focused());
+        assert!(stage.is_focused(Role::ComboBox, ENGINE_LABEL), "{:?}", stage.focused());
 
-        // What is typed filters the options.
-        stage.tab_to(Role::ComboBox, "");
+        // What is typed filters the options; tabbed into, the field is typed over.
+        stage.shift_tab();
+        stage.tab_to(Role::ComboBox, ENGINE_LABEL);
         stage.type_text("ch");
         assert_eq!(expanded(&stage), Some(true));
         assert_eq!(stage.first(Role::ListBox).and_then(|n| n.size_of_set()), Some(1));
@@ -1340,7 +1335,7 @@ mod tests {
             let bar = stage.rect(Role::TabList, TABS_LABEL);
             assert_pixel(&stage, outside(bar), on(p.canvas, ring), &format!("{name}: round the tabs"));
             stage.key(Key::Tab);
-            let field = stage.rect(Role::Group, ENGINE_LABEL);
+            let field = stage.app.field;
             assert_pixel(&stage, outside(field), on(p.canvas, ring), &format!("{name}: round the combobox"));
             assert_pixel(&stage, left_of(field, 0.0), p.primary, &format!("{name}: whose border turns to the accent"));
 
@@ -1427,11 +1422,11 @@ mod tests {
                         assert!(tab.w >= 1.0 && tab.h >= 24.0, "{at}: tab {name}: {tab:?}");
                     }
                     check(&stage, Role::TabPanel, pages[0].1);
-                    check(&stage, Role::Group, ENGINE_LABEL);
+                    check(&stage, Role::ComboBox, ENGINE_LABEL);
                     check(&stage, Role::ProgressIndicator, DOWNLOAD_LABEL);
                     check(&stage, Role::ProgressIndicator, START_LABEL);
 
-                    stage.tab_to(Role::ComboBox, "");
+                    stage.tab_to(Role::ComboBox, ENGINE_LABEL);
                     stage.key(Key::Down);
                     let list = rect_of(&stage.first(Role::ListBox).expect("list"));
                     assert!(list.h >= 1.0 && list.x + list.w <= width + 0.5, "{at}: the list: {list:?}");

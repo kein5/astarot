@@ -62,7 +62,7 @@ license = "MIT"
 base64 = "=0.23.1"
 # CPU-rendered immediate-mode UI framework for the next-generation ASTAROT UI (Phase 1 foundation;
 # bumped to 0.1.4 under the 2026-12-06 approved 14-day cooldown exception for overlay Options).
-cpui = "=0.1.4"
+cpui = "=0.2.0"
 # Matches the URL scope as tauri-plugin-opener does, which locks this version.
 glob = "=0.3.4"
 httparse = "=1.10.1"

@@ -5,7 +5,7 @@ era: rust-core
 validity: current
 implementation_status: partial
 implementation_checked: 2026-12-09
-implementation_note: CPUI のクレート（native/segal-cpui、native/platform、native/ui、native/ui-vr、native/overlay、native/i18n、native/app）は main にあり、cpui は 0.1.4 に固定している。配布しているのは Tauri のアプリで、CPUI のアプリ（astarot-app）は配布物に入れていない（Cargo.toml の default-members は src-tauri だけ）。どの画面まで移したかは、この ADR を書くときには確かめていない。
+implementation_note: CPUI のクレート（native/segal-cpui、native/platform、native/ui、native/ui-vr、native/overlay、native/i18n、native/app）は main にあり、cpui は 0.2.0 に固定している。配布しているのは Tauri のアプリで、CPUI のアプリ（astarot-app）は配布物に入れていない（Cargo.toml の default-members は src-tauri だけ）。どの画面まで移したかは、この ADR を書くときには確かめていない。
 evidence:
   - docs/adr/adr-021-native-ui-on-cpui.md
   - docs/adr/adr-010-frontend-stack.md

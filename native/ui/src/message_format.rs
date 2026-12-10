@@ -327,7 +327,8 @@ impl FormatEditor {
                             page.tab_stop(&response);
                         }
                         any_focused |= response.focused();
-                        if response.focused() && ui.key_pressed(cpui::Key::Escape) {
+                        // CPUI takes the keyboard out of the field on Escape, in the same frame.
+                        if (response.focused() || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
                             revert = true;
                         } else if response.submitted() {
                             submit = true;
