@@ -80,11 +80,11 @@ test("the Talk AI actions the hotkeys call never start a conversation", async co
     s.api();
     await flush();
     s.asked();
-    const names = Object.keys(s.actions) as (keyof TalkAiActions)[];
-    assert.deepEqual([...names].sort(), ["endTurn", "interrupt", "resume", "stop", "stopAnswer"]);
-    assert.ok(names.every(name => typeof s.actions[name] === "function"), "the session and the proxy set every action");
+    assert.deepEqual(Object.keys(s.actions).sort(), ["endTurn", "interrupt", "resume", "stop", "stopAnswer"]);
+    assert.ok(Object.values(s.actions).every(action => typeof action === "function"), "the session and the proxy set every action");
+    // Each press calls the actions as they are set at that moment.
     const press = async () => {
-        for (const name of names) s.actions[name]?.();
+        for (const action of Object.values(s.actions)) action?.();
         await flush();
         return s.asked();
     };

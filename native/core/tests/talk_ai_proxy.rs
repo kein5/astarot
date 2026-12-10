@@ -129,8 +129,9 @@ fn nothing_starts_a_proxy_session_at_launch_from_a_hotkey_or_with_its_switch() {
     });
     let ui = Ui::with(Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() });
     let snapshot = ui.ready();
-    let idle = |status: &Value| (status["phase"].clone(), status["mode"].clone(), status["proxy_state"].clone(), status["session_id"].clone());
-    let none = (json!("idle"), Value::Null, Value::Null, Value::Null);
+    // Each field is there and null, not left out: a missing field reads as null through an index.
+    let idle = |status: &Value| ["phase", "mode", "proxy_state", "session_id"].map(|key| status.get(key).cloned());
+    let none = [Some(json!("idle")), Some(Value::Null), Some(Value::Null), Some(Value::Null)];
     if let Some(status) = snapshot.get("/get/data/talk_ai_status") {
         assert_eq!(idle(status), none, "the start-up snapshot");
     }
