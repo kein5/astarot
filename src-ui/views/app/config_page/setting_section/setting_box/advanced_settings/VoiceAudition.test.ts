@@ -150,10 +150,16 @@ test("a refused or failed audition says why on the card it was pressed on, until
     const alert = c.note();
     assert.ok(alert);
     assert.equal(alert.props.role, "alert");
-    // Its own text, the servers' text for a server the press started (#1398 ★2), or the general one
-    // when the code has neither (the test's t() returns the keys).
+    // Its own text, the servers' text for a server the press started (#1398 ★2), the voice's text
+    // for a refusal of the speech settings (#1998), or the general one when the code has none of
+    // them (the test's t() returns the keys).
     assert.deepEqual(alert.props.children, ["voice_audition.errors.voice_audition_server_not_ready", "speech_servers.errors.voice_audition_server_not_ready",
-        "voice_audition.errors.voice_audition_failed"]);
+        "voice_ui.errors.voice_audition_server_not_ready", "voice_audition.errors.voice_audition_failed"]);
+    // A tag the model does not read says which field to clear, as the speech does, before the
+    // general words that ask to check the server.
+    const tags = (await card(context, { audition: tts({ phase: "idle", run: 2, error: "tts_tags_unsupported" }) })).note();
+    assert.ok(tags);
+    assert.deepEqual(tags.props.children.slice(2), ["voice_ui.errors.tts_tags_unsupported", "voice_audition.errors.voice_audition_failed"]);
     // Cards that are not in use keep their own note.
     const own = c.note("downloaded");
     assert.ok(own);
