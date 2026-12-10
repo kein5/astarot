@@ -759,14 +759,25 @@ impl Core {
         ok(json!(key))
     }
 
-    /// `_setTranslationEngineModel` (and `setOpenAICompatibleModel`).
+    /// `_setTranslationEngineModel` (and `setOpenAICompatibleModel`). The model must be one the
+    /// live session lists, which may be asked again, so the session is read under the credential
+    /// lock and put back under it only while no save or delete has put in or dropped a session
+    /// since. Otherwise theirs stands: a deleted key's session does not come back (#2054). The
+    /// catalog's use of an entry chooses the model outside the key's lock key.
     pub(super) fn set_model(&self, provider: Provider, Text(model): Text) -> Reply {
         let (_, selected, invalid) = model_keys(provider).expect("a provider with models");
-        let Some(mut session) = self.translation.session(provider) else {
-            return error(invalid, self.config().read_json(selected));
+        let refused = || error(invalid, self.config().read_json(selected));
+        let (session, before) = {
+            let _guard = self.credential_lock.lock().unwrap();
+            (self.translation.session(provider), self.translation.changes(provider))
         };
+        let Some(mut session) = session else { return refused() };
         if !self.translation.models_of(provider, &session).contains(&model) {
-            return error(invalid, self.config().read_json(selected));
+            return refused();
+        }
+        let _guard = self.credential_lock.lock().unwrap();
+        if self.translation.changes(provider) != before {
+            return refused();
         }
         session.model = Some(model.clone());
         self.config().store_json(selected, json!(model));
@@ -1799,6 +1810,53 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // RV-03 (1) in `docs/spec/atomicity.md`, #2054: choosing a model put back the session it had
+    // read once the model was checked, even when the key was deleted meanwhile, and the deleted
+    // key's session came back for the translations. The catalog's use of an entry chooses the
+    // model outside the key's lock key, so a delete can run between. The session here has no
+    // recent model list, so the choice asks the endpoint, which holds it until the key is gone.
+    #[test]
+    fn choosing_a_model_does_not_bring_back_a_session_whose_key_was_deleted() {
+        use std::io::{Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let services = super::super::Services::default().with(|s| s.translation.transport = astarot_translation::http::loopback_only());
+        let core = super::super::test_support::core(dir.path(), services);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let base = format!("http://127.0.0.1:{}/v1", listener.local_addr().unwrap().port());
+        let (provider, engine) = (Provider::OpenAiCompatible, Provider::OpenAiCompatible.engine());
+        core.config().update_key(keys::AUTH_KEYS, engine, Some("k")).unwrap();
+        let session = Session { base, key: Some("k".into()), client_id: None, model: None };
+        core.translation.commit(provider, &Connected { session, models: Vec::new() });
+        let reply = std::thread::scope(|scope| {
+            let choice = scope.spawn(|| core.set_model(provider, Text("m".into())));
+            // The choice asks the endpoint for its models: held here until the key is deleted.
+            listener.set_nonblocking(true).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                    Err(error) => panic!("the choice did not ask for the models: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && matches!(stream.read(&mut byte), Ok(1)) {
+                head.push(byte[0]);
+            }
+            let models = (keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, keys::SELECTED_OPENAI_COMPATIBLE_MODEL);
+            assert_eq!(core.delete_translation_key(engine, Some(models)).status, 200);
+            let body = r#"{"data":[{"id":"m"}]}"#;
+            let answer = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            stream.write_all(answer.as_bytes()).unwrap();
+            choice.join().unwrap()
+        });
+        assert_ne!(reply.status, 200, "the model was chosen for the deleted key's session");
+        assert!(core.translation.session(provider).is_none(), "the deleted key's session came back");
+        assert_eq!(core.config().read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL), Value::Null);
+    }
 
     #[test]
     fn a_provider_s_failure_is_logged_by_its_fixed_code_and_status_only() {

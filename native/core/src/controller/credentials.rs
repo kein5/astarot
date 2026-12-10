@@ -233,35 +233,14 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use crate::config::{Config, Environment, Platform, keys};
+    use crate::config::keys;
     use crate::controller::{Core, Services};
-    use crate::dispatch::Output;
-    use crate::log::Log;
     use serde_json::{Value, json};
     use std::sync::Arc;
 
-    struct Silent;
-
-    impl Output for Silent {
-        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
-        fn received(&self, _: &str, _: &Value) {}
-        fn note(&self, _: &str) {}
-    }
-
     /// A core that is made and never started, with its settings in `dir`.
     fn core(dir: &std::path::Path) -> Arc<Core> {
-        let env = Environment {
-            version: "0.0.0".into(),
-            state_dir: dir.to_path_buf(),
-            app_dir: dir.join("app"),
-            data_dir: dir.join("data"),
-            platform: Platform::current(),
-            compute_devices: vec![Environment::cpu_device()],
-            devices: None,
-            websocket_token: Some("test-token".into()),
-        };
-        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
-        Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
+        crate::controller::test_support::core(dir, Services::default())
     }
 
     // RV-04 (`docs/spec/atomicity.md`): each writer of an engine status map read the whole map,
