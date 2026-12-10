@@ -17,10 +17,11 @@ const reading: ResourceUsage = { state: "ready", age_ms: 100, level: "within", c
     ram: { app: { speech: 0, conversion: 0, other: 1024 ** 3 }, size: 16 * 1024 ** 3, used: 8 * 1024 ** 3, line: 12 * 1024 ** 3 } };
 
 async function controller(context: TestContext) {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
     const runtime = hooks(), sent: string[] = [], invoked: [string, unknown][] = [];
-    const state = { ready: true, stopped: false, hidden: false, vr: false, hexagram: false as boolean | undefined,
-        usage: null as ResourceUsage | null, refuse: false };
+    const state: { ready: boolean; stopped: boolean; hidden: boolean; vr: boolean; hexagram: boolean | undefined;
+        usage: ResourceUsage | null; refuse: boolean } = { ready: true, stopped: false, hidden: false, vr: false, hexagram: false,
+        usage: null, refuse: false };
     // The page's visibility, which the controller follows (document.visibilityState).
     const listeners = new Map<string, () => void>();
     const document = {
@@ -123,13 +124,53 @@ test("the hexagram is sent its figure while it is on, each change once, and none
     assert.deepEqual(sentToHexagram().slice(2), [{ resources: null }]);
 });
 
-test("a figure the shell refuses is logged and the readout goes on", async context => {
+test("a figure the shell refuses is logged once and sent again every two seconds until it takes it, and the readout goes on", async context => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     context.onTestFinished(() => logged.mockRestore());
     const s = await controller(context);
+    const sentToHexagram = () => s.invoked.filter(([command]) => command === "companion_publish_resources").map(([, args]) => args);
+    // Each step waits without drawing the controller again: the readings may stay as they are, as
+    // when the core stops answering.
+    const wait = async (ms: number) => { vi.advanceTimersByTime(ms); await flush(); };
+    s.state.usage = reading;
     s.state.refuse = true;
     s.state.hexagram = true;
     await s.render();
-    assert.equal(logged.mock.calls[0]?.[0], "What the app uses could not be sent to the hexagram");
+    const figure = { resources: { value: "resource_usage.short.ram 1.0 GB", level: "within" } };
+    assert.deepEqual(sentToHexagram(), [figure]);
+    assert.deepEqual(logged.mock.calls.map(([message]) => message), ["What the app uses could not be sent to the hexagram"]);
+    await wait(RESOURCE_POLL_MS - 1);
+    assert.equal(sentToHexagram().length, 1);
+    await wait(1);
+    assert.deepEqual(sentToHexagram(), [figure, figure]);
+    assert.equal(logged.mock.calls.length, 1, "once for the figure, not on every try");
+    // Taken: it is not sent again, drawn again or not.
+    s.state.refuse = false;
+    await wait(RESOURCE_POLL_MS);
+    assert.equal(sentToHexagram().length, 3);
+    await wait(RESOURCE_POLL_MS * 3);
+    await s.render();
+    assert.equal(sentToHexagram().length, 3);
+    // The none of a hexagram turned off is sent again too: the shell would keep the old figure and
+    // its colour for the hexagram's next start.
+    s.state.refuse = true;
+    s.state.hexagram = false;
+    await s.render();
+    await wait(RESOURCE_POLL_MS);
+    s.state.refuse = false;
+    await wait(RESOURCE_POLL_MS);
+    await wait(RESOURCE_POLL_MS * 3);
+    assert.deepEqual(sentToHexagram().slice(3), [{ resources: null }, { resources: null }, { resources: null }]);
+    // A figure that changes stops the tries of the one before: only the new one is sent.
+    s.state.refuse = true;
+    s.state.hexagram = true;
+    await s.render();
+    s.state.usage = { ...reading, level: "over_line" };
+    await s.render();
+    s.state.refuse = false;
+    await wait(RESOURCE_POLL_MS * 3);
+    const over = { resources: { ...figure.resources, level: "over_line" } };
+    assert.deepEqual(sentToHexagram().slice(6), [figure, over, over]);
+    // The readout goes on.
     assert.equal(s.after(RESOURCE_POLL_MS), 1);
 });

@@ -17,7 +17,7 @@ const inSight = () => typeof document === "undefined" || document.visibilityStat
 // window), every 5 s while only the hexagram is (the hexagram shows one figure, and its window is
 // out only while the pointer is near). The core reads at most once every 1.5 s, whoever asks, and
 // nothing while nobody does. While the hexagram is on, it is sent its figure and level each time
-// they change.
+// they change, and again until the shell takes them.
 export const ResourceUsageController = () => {
     const { t } = useI18n();
     const { currentIsBackendReady } = useIsBackendReady();
@@ -46,16 +46,27 @@ export const ResourceUsageController = () => {
     }, [ready, every]);
 
     // The hexagram's figure and level while it is on, and none once it is off: nothing is sent while
-    // it has never been on (a browser has no shell to send to).
+    // it has never been on (a browser has no shell to send to). A figure the shell did not take is
+    // sent again every 2 s until it does or the figure changes: the shell keeps the last one it took,
+    // and the hexagram shows that one, however long the readings stay as they are.
     const glance = hexagram ? companionResources(currentResourceUsage.data, t) : null;
     const key = JSON.stringify(glance);
-    const sent = useRef(false);
+    // The figure the shell holds, as its key: none until this page sends one.
+    const held = useRef(JSON.stringify(null));
     // biome-ignore lint/correctness/useExhaustiveDependencies: key says the figure or the level changed; glance is a new object on every render.
     useEffect(() => {
-        if (glance === null && !sent.current) return;
-        sent.current = glance !== null;
-        invoke("companion_publish_resources", { resources: glance })
-            .catch(error => console.error("What the app uses could not be sent to the hexagram", error));
+        if (key === held.current) return undefined;
+        let current = true, logged = false, timer: ReturnType<typeof setTimeout> | undefined;
+        const send = () => {
+            invoke("companion_publish_resources", { resources: glance }).then(() => { held.current = key; }, error => {
+                // Once for each figure, not on every try.
+                if (!logged) console.error("What the app uses could not be sent to the hexagram", error);
+                logged = true;
+                if (current) timer = setTimeout(send, RESOURCE_POLL_MS);
+            });
+        };
+        send();
+        return () => { current = false; clearTimeout(timer); };
     }, [key]);
 
     return null;
