@@ -868,7 +868,7 @@ impl SettingsApp {
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
                 let until = Instant::now() + EXIT_QUEUED_SAVE_WAIT;
-                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.experimental.waits(link) || self.rvc.waits(link))
+                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link))
                     && Instant::now() < until
                 {
                     std::thread::sleep(Duration::from_millis(5));
@@ -3403,7 +3403,11 @@ impl SettingsApp {
                 self.page_to_open = Some(open);
             }
         } else {
+            // A change kept while the conversation was starting is sent from here once it can be.
             self.rvc.left(&self.config, self.core_link.as_deref());
+            if self.rvc.holds() {
+                ui.request_repaint_after(Duration::from_millis(100));
+            }
         }
         // The control panel's switch and the hotkey start the voice changer with the input the
         // page chose.

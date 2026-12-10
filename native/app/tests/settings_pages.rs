@@ -2018,3 +2018,33 @@ fn rvc_is_chosen_by_its_own_press_and_each_field_saves_by_itself() {
     assert_eq!(run.read("direct_voice_state")["requested"], serde_json::json!(false));
     assert!(run.link.shutdown(TIMEOUT));
 }
+
+#[test]
+fn rvc_a_change_kept_behind_another_is_sent_after_the_page_is_left() {
+    let _language = astarot_i18n::testing::use_language("en");
+    use astarot_i18n::keys::voice;
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Rvc);
+    let direct = |stage: &Stage<Host>| stage.app.config().read_json(keys::DIRECT_VOICE_SETTINGS);
+    stage.frames_until("the state is read", |stage| !stage.says(&voice::INPUT_UNKNOWN.to_string()));
+    // A runtime folder and a model picked at once: the folder is sent, and the model is kept
+    // until the folder's change is answered.
+    let folder = tempfile::tempdir().expect("tempdir");
+    let model = folder.path().join("voice.pth");
+    stage.click(Role::Button, &format!("{}: Choose folder", voice::VC_RVC_RUNTIME));
+    let (runtime_key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the folder picker is asked for");
+    stage.click(Role::Button, &format!("{}: Choose file", voice::VC_RVC_MODEL));
+    let (model_key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the file picker is asked for");
+    stage.app.dialogs.finish(&runtime_key, DialogOutcome::Picked(vec![folder.path().to_path_buf()]));
+    stage.app.dialogs.finish(&model_key, DialogOutcome::Picked(vec![model.clone()]));
+    stage.frames(1);
+    assert!(stage.app.rvc.holds(), "the model waits behind the folder");
+    // Another page is shown before the RVC page is drawn again: the model is still saved.
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames_until("the core saves the folder and the model", |stage| {
+        direct(stage)["rvc_runtime"].as_str() == Some(&*folder.path().to_string_lossy()) && direct(stage)["rvc_model"].as_str() == Some(&*model.to_string_lossy())
+    });
+    assert!(!stage.app.rvc.holds());
+    assert!(run.link.shutdown(TIMEOUT));
+}

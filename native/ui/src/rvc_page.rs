@@ -309,6 +309,9 @@ pub struct RvcPage {
     sources_read: RequestSlot,
     /// The input chosen on this page, by its key; none takes the one the core prefers.
     chosen: Option<String>,
+    /// The id of the input chosen, kept apart from the list: an input that left the list since
+    /// is still the one the switch and the hotkey ask for, and the core checks it then.
+    chosen_id: Option<Value>,
     start: RequestSlot,
     /// Why the last start or stop was refused, in words.
     refusal: Option<String>,
@@ -359,11 +362,6 @@ impl RvcPage {
                 Some(DialogOutcome::Cancelled) | None => {}
             }
         }
-        if let Some(reply) = self.state_read.poll(link)
-            && let Ok(state) = reply.outcome
-        {
-            self.take_state(state);
-        }
         if let Some(reply) = self.sources_read.poll(link) {
             match reply.outcome {
                 Ok(answer) => {
@@ -388,23 +386,7 @@ impl RvcPage {
                 Err(error) => self.sources_failed = Some(error.error_code().unwrap_or("failed").to_owned()),
             }
         }
-        if let Some(reply) = self.start.poll(link) {
-            match reply.outcome {
-                Ok(state) => self.take_state(state),
-                Err(error) => self.refusal = Some(crate::setting_rows::refusal_words(&error, &reply.endpoint)),
-            }
-        }
-        // What was kept is sent once nothing holds it back, oldest first.
-        if !self.busy() && !self.writes.is_pending(SETTINGS_ROW) && !self.held.is_empty() {
-            match self.held.remove(0) {
-                Held::Picked(name, value) => {
-                    if !self.save(config, link, name, value.clone()) {
-                        self.held.insert(0, Held::Picked(name, value));
-                    }
-                }
-                Held::Typed(id, typed) => self.save_typed(config, link, id, &typed),
-            }
-        }
+        self.deliver(link, config, now);
         if !self.shown {
             // Shown anew: the inputs are listed once.
             self.shown = true;
@@ -426,12 +408,61 @@ impl RvcPage {
         for (id, typed) in self.texts.take_left() {
             self.save_typed(config, link, id, &typed);
         }
+        if link.is_ready() {
+            self.deliver(link, config, Instant::now());
+        }
     }
 
-    /// Whether a change still waits for the core's answer.
-    pub fn waits(&mut self, link: &CoreLink) -> bool {
+    /// Whether a change was kept and is not sent yet: the screen keeps drawing until it is.
+    pub fn holds(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    /// Whether a change still waits for the core's answer, or was kept and is not sent yet; what
+    /// was kept is sent as soon as it can be.
+    pub fn waits(&mut self, config: &Config, link: &CoreLink) -> bool {
+        if link.is_ready() {
+            self.deliver(link, config, Instant::now());
+        }
+        self.writes.has_pending() || !self.held.is_empty()
+    }
+
+    /// Takes the answers to the changes and to the start, and sends what was kept once nothing
+    /// holds it back, oldest first: while the page is shown, after it was left, and at exit.
+    /// While something is kept, the state is read again when due, so that the end of a start
+    /// is heard even with the page not shown.
+    fn deliver(&mut self, link: &CoreLink, config: &Config, now: Instant) {
         self.writes.poll(link);
-        self.writes.has_pending()
+        if let Some(reply) = self.state_read.poll(link)
+            && let Ok(state) = reply.outcome
+        {
+            self.take_state(state);
+        }
+        if let Some(reply) = self.start.poll(link) {
+            match reply.outcome {
+                Ok(state) => self.take_state(state),
+                Err(error) => self.refusal = Some(crate::setting_rows::refusal_words(&error, &reply.endpoint)),
+            }
+        }
+        if self.held.is_empty() {
+            return;
+        }
+        if !self.busy() && !self.writes.is_pending(SETTINGS_ROW) {
+            match self.held.remove(0) {
+                Held::Picked(name, value) => {
+                    if !self.save(config, link, name, value.clone()) {
+                        self.held.insert(0, Held::Picked(name, value));
+                    }
+                }
+                Held::Typed(id, typed) => self.save_typed(config, link, id, &typed),
+            }
+        } else if self.busy() && !self.shown {
+            let due = self.state_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= STATE_EVERY);
+            if due && !self.state_read.is_pending() {
+                self.state_asked = Some(now);
+                self.state_read.send(link, &endpoint::get_data("direct_voice_state"), None);
+            }
+        }
     }
 
     /// Takes a state the core said, unless it is older than the one shown.
@@ -449,8 +480,19 @@ impl RvcPage {
     /// The input chosen on this page, by its id as the core gives it; none while the page leaves
     /// it to the one the core prefers. The control panel's switch and the hotkey start with it.
     pub fn chosen_source(&self) -> Option<Value> {
-        let key = self.chosen.as_ref()?;
-        self.sources.iter().find(|source| source.key() == *key).map(|source| source.id.clone())
+        self.chosen.as_ref()?;
+        self.chosen_id.clone()
+    }
+
+    /// The input picked in the choice, by its key: its id is kept with it.
+    fn choose(&mut self, picked: String) {
+        if let Some(source) = self.sources.iter().find(|source| source.key() == picked) {
+            self.chosen_id = Some(source.id.clone());
+        } else if self.chosen.as_ref() != Some(&picked) {
+            // Nothing, or the one the core prefers while it is not listed.
+            self.chosen_id = None;
+        }
+        self.chosen = Some(picked);
     }
 
     fn busy(&self) -> bool {
@@ -658,7 +700,7 @@ impl RvcPage {
                     page,
                     ChoiceRow { id: rows::SOURCE, label: voice::INPUT_SOURCE, description: Some(hint), value: &value, options: &options, disabled: busy, refusal: None },
                 ) {
-                    self.chosen = Some(picked);
+                    self.choose(picked);
                 }
                 let refresh = ui.button(voice::REFRESH_INPUTS.to_string()).small().outline().disabled(!ready || self.sources_read.is_pending()).response();
                 page.tab_stop(&refresh);
@@ -834,6 +876,27 @@ impl RvcPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_input_chosen_is_kept_after_it_leaves_the_list() {
+        let a = Source { id: json!({ "kind": "mic", "name": "A" }), label: "A".into() };
+        let b = Source { id: json!({ "kind": "mic", "name": "B" }), label: "B".into() };
+        let mut page = RvcPage::new();
+        assert_eq!(page.chosen_source(), None, "none chosen: the core's preferred one");
+        page.set_for_test(json!({}), vec![a.clone(), b.clone()]);
+        page.choose(b.key());
+        assert_eq!(page.chosen_source(), Some(b.id.clone()));
+        // The list read again without B (unplugged): B is still the one asked for; the core
+        // checks it against its own list when the voice changer starts.
+        page.set_for_test(json!({}), vec![a.clone()]);
+        assert_eq!(page.chosen_source(), Some(b.id.clone()));
+        // Picked again as it shows, "disconnected": still B.
+        page.choose(b.key());
+        assert_eq!(page.chosen_source(), Some(b.id.clone()));
+        // "Select an input": none.
+        page.choose(String::new());
+        assert_eq!(page.chosen_source(), None);
+    }
 
     #[test]
     fn the_status_line_says_what_the_conversion_does() {
