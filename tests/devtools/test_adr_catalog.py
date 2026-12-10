@@ -180,6 +180,36 @@ class AdrCatalogFixtureTests(unittest.TestCase):
         self.edit("adr-001-first-choice.md", "evidence:\n  - native/missing.rs\n", "")
         self.assertReported("evidence must list the files")
 
+    def test_paths_in_the_implementation_note_must_exist(self):
+        (self.root / "native/tts/src").mkdir(parents=True)
+        (self.root / "native/tts/src/client.rs").write_text("", encoding="utf-8")
+        # From the root, a path inside a crate and a file name alone; the rest are not the
+        # repository's files (a media type, a version, files outside it) and are left alone.
+        self.edit("adr-001-first-choice.md", "implementation_note: 実装した。",
+                  "implementation_note: native/tts の src/client.rs と client.rs。audio/pcm、0.3.0、DirectML.dll、TERMS.txt。")
+        self.assertEqual(self.errors(), [])
+        self.edit("adr-001-first-choice.md", "native/tts の", "native/stt の")
+        self.assertReported("implementation_note names 'native/stt', which is not in the repository")
+        self.edit("adr-001-first-choice.md", "src/client.rs と", "src/server.rs と")
+        self.assertReported("implementation_note names 'src/server.rs'")
+
+    def test_an_old_implementation_check_is_named_but_is_no_error(self):
+        adrs = CATALOG.collect(self.root, [])
+        limit = datetime.date(2026, 11, 2) + datetime.timedelta(days=CATALOG.STALE_DAYS)
+        later = limit + datetime.timedelta(days=1)
+        self.assertEqual(CATALOG.stale(adrs, limit), [])
+        old = CATALOG.stale(adrs, later)
+        self.assertEqual(len(old), 2, old)
+        self.assertIn("adr-001-first-choice.md: implementation_checked is 2026-11-02", old[0])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(CATALOG.main(["--stale"], root=self.root, today=later), CATALOG.STALE_EXIT)
+            self.assertEqual(CATALOG.main(["--stale"], root=self.root, today=limit), 0)
+        self.assertEqual(self.errors(), [], "an old check is no error of --check")
+        # An ADR without the date (unknown, not_applicable) is never named.
+        self.edit("adr-001-first-choice.md", "implementation_status: implemented\nimplementation_checked: 2026-11-02\n",
+                  "implementation_status: not_applicable\n")
+        self.assertEqual(len(CATALOG.stale(CATALOG.collect(self.root, []), later)), 1)
+
     def test_unknown_everything_needs_no_evidence(self):
         self.edit("adr-001-first-choice.md", "validity: current", "validity: unknown")
         self.edit("adr-001-first-choice.md", "implementation_status: implemented\nimplementation_checked: 2026-11-02\n",

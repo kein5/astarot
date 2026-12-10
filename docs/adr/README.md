@@ -18,7 +18,7 @@ The meaning of each column is in [Fields and values](#fields-and-values). When y
 
 1. Copy [TEMPLATE.md](TEMPLATE.md) and create `adr-NNN-<short English name>.md`, using the number after the last one in the index.
 2. Fill in the front matter. Set any value you have not checked to `unknown`; do not fill it in with a guess.
-3. Regenerate the index table with `python tools/adr_catalog.py --write` (`mise run adr`). The `tooling` part of `python tools/dev.py check` runs `--check`, which checks for duplicate numbers, the fields and values, the `evidence` paths, links and a stale index.
+3. Regenerate the index table with `python tools/adr_catalog.py --write` (`mise run adr`). The `tooling` part of `python tools/dev.py check` runs `--check`, which checks for duplicate numbers, the fields and values, the `evidence` paths, the paths in `implementation_note`, links and a stale index.
 4. Keep changes to the substance of a decision and changes that only move files or touch metadata in separate pull requests.
 
 Write the text by the rules of the [ADR authoring guideline](authoring.md): where references go, facts and evidence, how fine-grained a decision is, and writing.
@@ -70,7 +70,7 @@ Change `status` to `superseded` or `deprecated` only when the maintainers have d
 | `not_applicable` | 対象外 (not applicable) | The decision itself asks for no code change (a development principle, a deferred choice and so on) |
 | `unknown` | 未確認 (not checked) | Not checked |
 
-`status` and `implementation_status` are decided separately. Do not set `implemented` only because the ADR is `accepted`. When you have checked the implementation, set `implementation_checked` to that day and add the files you checked to `evidence`. Write the checks that remain in `implementation_note`.
+`status` and `implementation_status` are decided separately. Do not set `implemented` only because the ADR is `accepted`. When you have checked the implementation, set `implementation_checked` to that day and add the files you checked to `evidence`. Write the checks that remain in `implementation_note`. When `implementation_checked` is older than `STALE_DAYS` in `tools/adr_catalog.py`, `python tools/dev.py check` names the ADR in a warning that does not stop the checks (`adr_catalog.py --stale`). Check the implementation again then, and update the three fields.
 
 ### validity (whether the decision still holds)
 
@@ -203,7 +203,7 @@ ASTAROT の設計判断の記録（ADR）の正本は、このディレクトリ
 
 1. [TEMPLATE.md](TEMPLATE.md) を写して、一覧の最後の次の番号で `adr-NNN-<英語の短い名前>.md` を作る。
 2. front matter を埋める。確かめていない値は `unknown` にし、推測で埋めない。
-3. `python tools/adr_catalog.py --write`（`mise run adr`）で一覧の表を作り直す。`python tools/dev.py check` の `tooling` が `--check` を実行し、番号の重複、項目と値、`evidence` のパス、リンク、一覧の古さを確かめる。
+3. `python tools/adr_catalog.py --write`（`mise run adr`）で一覧の表を作り直す。`python tools/dev.py check` の `tooling` が `--check` を実行し、番号の重複、項目と値、`evidence` のパス、`implementation_note` に書いたパス、リンク、一覧の古さを確かめる。
 4. 判断の内容を変える変更と、ファイルの移動やメタデータだけの変更は、別のプルリクエストに分ける。
 
 文面は [ADR の執筆ガイドライン](authoring.md) の規約（参照の置き場所、事実と根拠、決定の粒度、表記）に従う。
@@ -255,7 +255,7 @@ front matter は YAML の一部だけを使う。`キー: 値` の行と、`  - 
 | `not_applicable` | 対象外 | 判断そのものがコードの変更を求めない（開発の原則、選定の保留など） |
 | `unknown` | 未確認 | 確かめていない |
 
-`status` と `implementation_status` は別々に決める。`accepted` であることだけを根拠に `implemented` にしない。実装を確かめたら、`implementation_checked` をその日にし、確かめたファイルを `evidence` に足す。残る確認は `implementation_note` に書く。
+`status` と `implementation_status` は別々に決める。`accepted` であることだけを根拠に `implemented` にしない。実装を確かめたら、`implementation_checked` をその日にし、確かめたファイルを `evidence` に足す。残る確認は `implementation_note` に書く。`implementation_checked` が `tools/adr_catalog.py` の `STALE_DAYS` より古くなると、`python tools/dev.py check` がその ADR を、検査を止めない警告で挙げる（`adr_catalog.py --stale`）。そのときは実装を確かめ直し、3つの項目を直す。
 
 ### validity（判断の現在の有効性）
 

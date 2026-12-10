@@ -7,10 +7,17 @@ are defined in docs/adr/README.md. The index table in that README is generated f
     python tools/adr_catalog.py --write   # regenerate the index table
     python tools/adr_catalog.py --check   # exit 1 on any problem below
 
+    python tools/adr_catalog.py --stale   # exit 3 when an implementation check is old
+
 --check reports duplicate or malformed numbers, missing or unknown fields, values outside
 the allowed sets, references to ADRs that do not exist, evidence paths that do not exist,
-relative links in docs/adr/ (or into it, from any Markdown file) whose file is missing,
-links that still point at the old locations in docs/voice-stack/, and a stale index.
+paths in an implementation_note that are not in the repository, relative links in docs/adr/
+(or into it, from any Markdown file) whose file is missing, links that still point at the old
+locations in docs/voice-stack/, and a stale index.
+
+--stale lists the ADRs whose implementation_checked is more than STALE_DAYS days old. It is a
+reminder to check the implementation again, not an error: python tools/dev.py check runs it as
+a warning that does not stop the checks.
 
 The front matter uses a small subset of YAML (plain or double-quoted scalars, block or
 empty lists), so it is read with the standard library and stays valid YAML. Messages are
@@ -52,6 +59,15 @@ ERA = {"python-sidecar": "Python のサイドカー", "rust-core": "Rust の中�
 REQUIRED = ("date", "status", "era", "validity", "implementation_status")
 OPTIONAL = ("validity_note", "superseded_by", "implementation_checked", "implementation_note", "evidence")
 LISTS = {"superseded_by", "evidence"}
+# How old implementation_checked may be before --stale names the ADR, and its exit code then.
+STALE_DAYS = 30
+STALE_EXIT = 3
+# A word of an implementation_note is taken for a path when it ends in one of these, or when it
+# starts with a folder at the repository's root (native/tts, docs/internals/licensing.md). Other
+# words with a slash (audio/pcm) or a dot (0.3.0, DirectML.dll, TERMS.txt) are left alone, so that
+# only names of the repository's own files are checked.
+PATH_SUFFIXES = (".rs", ".md", ".json", ".toml", ".py", ".ts", ".tsx", ".js", ".mjs", ".yml", ".yaml", ".sh")
+NOTE_WORD = re.compile(r"[A-Za-z0-9_@./-]+")
 
 
 class Adr:
@@ -170,7 +186,48 @@ def collect(root: Path, errors: list[str]) -> dict[int, Adr]:
     return adrs
 
 
+def repository_files(root: Path) -> set[str]:
+    """The files of the checkout, as git lists them (tracked and new, not ignored), or by walking
+    the folders outside SKIPPED_DIRS when git cannot."""
+    try:
+        run = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             capture_output=True, text=True, check=True, encoding="utf-8")
+        names = {name for name in run.stdout.split("\0") if name and (root / name).is_file()}
+        if names:
+            return names
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    found = set()
+    for directory, subdirs, files in os.walk(root):
+        subdirs[:] = [d for d in subdirs if d not in SKIPPED_DIRS]
+        found.update(Path(directory, name).relative_to(root).as_posix() for name in files)
+    return found
+
+
+def note_paths(note: str, files: set[str]) -> list[str]:
+    """The words of an implementation_note that name a file or folder the checkout does not have.
+    A word that starts with a folder at the root is looked up from the root; another (a file name
+    alone, or a path inside a crate such as pipewire/managed.rs) may end any path."""
+    folders = {name.split("/", 1)[0] for name in files if "/" in name}
+    missing = []
+    for word in NOTE_WORD.findall(note):
+        word = word.rstrip(".-")
+        if not word or word.startswith((".", "/", "@")):
+            continue
+        rooted = "/" in word and word.split("/", 1)[0] in folders
+        if not rooted and not word.endswith(PATH_SUFFIXES):
+            continue
+        if rooted:
+            found = word in files or any(name.startswith(word + "/") for name in files)
+        else:
+            found = word in files or any(name.endswith("/" + word) for name in files)
+        if not found:
+            missing.append(word)
+    return missing
+
+
 def validate(root: Path, adrs: dict[int, Adr], errors: list[str]) -> None:
+    files: set[str] | None = None
     for adr in adrs.values():
         meta, name = adr.meta, adr.path
         if not meta:
@@ -226,6 +283,23 @@ def validate(root: Path, adrs: dict[int, Adr], errors: list[str]) -> None:
                 errors.append(f"{name}: evidence '{entry}' must be a plain repository path")
             elif not (root / entry).exists():
                 errors.append(f"{name}: evidence '{entry}' does not exist")
+        note = meta.get("implementation_note", "")
+        if isinstance(note, str) and note:
+            files = repository_files(root) if files is None else files
+            for word in note_paths(note, files):
+                errors.append(f"{name}: implementation_note names '{word}', which is not in the repository")
+
+
+def stale(adrs: dict[int, Adr], today: datetime.date, days: int = STALE_DAYS) -> list[str]:
+    """The ADRs whose implementation was last checked more than `days` days before `today`."""
+    found = []
+    for number in sorted(adrs):
+        checked = adrs[number].meta.get("implementation_checked")
+        if is_date(checked) and (today - datetime.date.fromisoformat(checked)).days > days:
+            found.append(f"{adrs[number].path}: implementation_checked is {checked}, more than {days} days ago; "
+                         "check the implementation again and update implementation_status, "
+                         "implementation_checked and evidence")
+    return found
 
 
 # --- links ---------------------------------------------------------------------------------
@@ -368,14 +442,21 @@ def write(root: Path) -> bool:
     return True
 
 
-def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
+def main(argv: list[str] | None = None, root: Path = ROOT, today: datetime.date | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true", help="regenerate the index table in docs/adr/README.md")
     mode.add_argument("--check", action="store_true", help="exit 1 when an ADR, a link or the index has a problem")
+    mode.add_argument("--stale", action="store_true",
+                      help=f"exit {STALE_EXIT} when an ADR's implementation was checked more than {STALE_DAYS} days ago")
     args = parser.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")
+    if args.stale:
+        old = stale(collect(root, []), today or datetime.date.today())
+        for line in old:
+            print(line)
+        return STALE_EXIT if old else 0
     if args.write:
         if not write(root):
             print(f"{ADR_DIR}/README.md must hold exactly one {START} ... {END} block")
