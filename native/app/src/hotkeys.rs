@@ -14,7 +14,7 @@ use astarot_platform::{HotkeyHandler, HotkeyService, NoopHotkeys};
 
 /// Starts the hotkey backend of this OS. `handler` is called on the backend's own thread with
 /// the id of each hotkey pressed. Where there is no backend, or it could not start, the service
-/// answers every registration with [`HotkeyError::Unsupported`].
+/// answers every registration with [`HotkeyError::Unsupported`](astarot_platform::HotkeyError::Unsupported).
 pub fn install_hotkeys(handler: HotkeyHandler) -> Arc<dyn HotkeyService> {
     #[cfg(windows)]
     {

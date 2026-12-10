@@ -397,7 +397,7 @@ impl Core {
 }
 
 /// Makes the link know its core (an entry of `routes::AREAS`). The setting's endpoints are plain
-/// ones ([`super::routes`]).
+/// ones ([`mod@super::routes`]).
 pub(crate) fn add(b: &mut super::routes::Builder<'_>) {
     let _ = b.core.avatar.core.set(Arc::downgrade(b.core));
 }

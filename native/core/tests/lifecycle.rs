@@ -416,6 +416,7 @@ fn an_unreadable_settings_file_is_kept_aside_and_reported_after_start_up() {
     ui.stop();
 }
 
+// CT-13 (docs/spec/contracts.md): new hotkey actions are added unassigned.
 #[test]
 fn settings_of_an_older_version_are_migrated_and_the_user_is_told() {
     let saved = json!({

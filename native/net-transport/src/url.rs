@@ -66,8 +66,8 @@ fn is_mdns_name(host: &str) -> bool {
 
 /// Whether a host is this PC or the LAN (`network_policy.is_local_host`, plus `.local` names):
 /// `localhost`, an address of [`is_local_ip`], or a `.local` name. Plain HTTP goes only to these.
-/// A `.local` name is checked again when it is looked up: [`send`] connects over plain HTTP only
-/// to the addresses of [`is_local_ip`].
+/// A `.local` name is checked again when it is looked up: [`open_url`](crate::open_url) connects
+/// over plain HTTP only to the addresses of [`is_local_ip`].
 pub fn is_local_host(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     if host.to_ascii_lowercase().trim_end_matches('.') == "localhost" {

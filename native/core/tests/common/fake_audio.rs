@@ -53,7 +53,7 @@ pub struct CableSetup {
     pub read_delay: Duration,
 }
 
-/// The fake devices; clone it to keep a handle after giving it to [`super::Setup`].
+/// The fake devices; clone it to keep a handle after giving it to the tests' `Setup`.
 #[derive(Clone, Default)]
 pub struct FakeAudio(Arc<Inner>);
 

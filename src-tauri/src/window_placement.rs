@@ -19,7 +19,7 @@ use astarot_core::config::bootstrap::BootstrapConfig;
 use std::path::Path;
 
 /// A window's place and size, read from the saved settings by the core's pre-start reader
-/// ([`BootstrapConfig`]).
+/// ([`BootstrapConfig`](astarot_core::config::bootstrap::BootstrapConfig)).
 pub use astarot_core::config::bootstrap::WindowGeometry as Geometry;
 
 /// The geometry the backend has until the window is moved or resized (MAIN_WINDOW_GEOMETRY's

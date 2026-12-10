@@ -242,7 +242,8 @@ export const RecognitionFixController = () => {
         sharing.current = fix;
         close();
         setRequest(null);
-        void sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...asr, listening_model: "" } } });
+        // Only the field it changes: the core keeps the other saved settings (AR-07).
+        void sendSpeech("/set/data/speech_server_settings", { profiles: { asr: { listening_model: "" } } });
     } : undefined;
     const detectBody = fix.source === "speaker" ? "recognition_fix.detect_body_listening" : "recognition_fix.detect_body";
     // Named by its title, without a description, as the other dialogs of the kit (D-23, D-43).

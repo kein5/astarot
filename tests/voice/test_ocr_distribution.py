@@ -27,6 +27,7 @@ def test_rapidocr_code_and_config_are_allowed(name):
     "_internal/vrct_vox_chatbox_yolox_tiny.onnx",
     "downloaded_models/vrct-vox-chatbox-detector/rev/vrct_vox_chatbox_yolox_tiny.onnx",
 ])
+# CT-33 (docs/spec/contracts.md): OCR weights and the chat bubble detector are refused.
 def test_ocr_weights_and_detector_are_rejected(name):
     assert violation(name) == "Restricted OCR model"
 

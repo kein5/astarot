@@ -82,6 +82,7 @@ fn a_build_without_the_manifest_says_steamvr_cannot_start_it() {
     run.ui.stop();
 }
 
+// CT-15 (docs/spec/contracts.md): nothing connects to SteamVR while it does not run.
 #[test]
 fn nothing_is_read_or_changed_while_steamvr_does_not_run() {
     let run = start(FakeVr::default(), true);
@@ -101,6 +102,7 @@ fn nothing_is_read_or_changed_while_steamvr_does_not_run() {
     run.ui.stop();
 }
 
+// CT-15 (docs/spec/contracts.md): registering leaves the auto-launch flag off.
 #[test]
 fn steamvr_found_later_gets_the_install_registered_with_its_flag_left_off() {
     let run = start(FakeVr::default(), true);
@@ -120,6 +122,7 @@ fn steamvr_found_later_gets_the_install_registered_with_its_flag_left_off() {
     run.ui.stop();
 }
 
+// CT-15 (docs/spec/contracts.md): only the switch changes the auto-launch flag.
 #[test]
 fn the_switch_changes_steamvrs_flag_and_shows_what_steamvr_holds() {
     let run = start(FakeVr::running(), true);

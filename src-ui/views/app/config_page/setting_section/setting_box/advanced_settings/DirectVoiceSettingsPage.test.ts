@@ -247,7 +247,7 @@ test("the RVC page offers to use RVC while forwarding is saved, and switches onl
     tree = v.draw();
     assert.equal(buttonNamed(tree, "voice_ui.select_rvc").props.disabled, true, "waiting for the answer");
     await buttonNamed(tree, "voice_ui.select_rvc").props.onClick();
-    assert.deepEqual(v.sent, [["/set/data/direct_voice_settings", { ...rvcSaved, mode: "converted", engine: "rvc", rvc_pitch: 3 }]], "the saved settings, with RVC selected");
+    assert.deepEqual(v.sent, [["/set/data/direct_voice_settings", { mode: "converted", engine: "rvc" }]], "RVC selected; the core keeps the rest");
     answer({ status: 200 });
     await first;
     assert.equal(buttonNamed(v.draw(), "voice_ui.select_rvc").props.disabled, false);
@@ -567,6 +567,18 @@ test("RVC's paths are typed or dropped, its runtime is set up in place, and the 
     assert.deepEqual([findIn(busySetup, node => node.type === "downloads").props.blocked, findIn(busySetup, node => node.type === "file-drop").props.disabled,
         findIn(busySetup, node => node.type === "runtime").props.disabled, ofType(busySetup, "path-field").length === 3 && ofType(busySetup, "path-field").every(node => node.props.disabled)], ["busy", true, true, true]);
     assert.equal(find(busySetup, node => node.type === "description"), null, "the RVC page opens with the RVC hint already");
+});
+
+// A model and its index go as a pair: a dropped model is saved with the index the form holds, never
+// beside an index a download put in meanwhile (AR-07 in docs/spec/atomicity.md).
+test("a dropped model is saved with the index the form holds", async context => {
+    const v = await directVoice(context, { directState: { observation_id: "1", settings: { ...rvcSaved, rvc_index: "old.index" } } });
+    v.open({ variant: "rvc" });
+    const setup = () => findIn(v.draw(), node => node.type === "setup" && node.props.title === "voice_ui.setup_rvc");
+    findIn(setup(), node => node.type === "file-drop").props.onFiles(["/new/voice.pth"]);
+    setup();
+    assert.deepEqual(v.sent.filter(([endpoint]) => endpoint === "/set/data/direct_voice_settings"),
+        [["/set/data/direct_voice_settings", { rvc_model: "/new/voice.pth", rvc_index: "old.index" }]]);
 });
 
 test("a Seed-VC conversion saved by an earlier version keeps its runtime and reference fields until it is moved to RVC", async context => {

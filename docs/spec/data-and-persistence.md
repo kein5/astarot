@@ -112,7 +112,7 @@ The saved shape is still part of the realtime caption settings, but other featur
 |---|---|
 | Realtime captions | Sends the written forms and readings to the session as keywords (Haas) or a short hint (Qwen3-ASR). In the returned text, both partial and final, readings are changed to written forms, and written forms in Latin letters get the registered case. Returned text that is the hint read back (at least three pieces between commas and colons, at least four in five of them the hint's prefix or a term) is dropped: a partial is not shown, and a final is discarded without being sent (#1508) |
 | Cloud speech recognition (Whisper, Deepgram) | Corrects recognized text the same way when it enters message processing. The dictionary is not sent to the engine. Text from chat reading (OCR) is not corrected |
-| TTS | When the text's language is Japanese, replaces written forms that have readings with their first reading before passing the text to TTS. Applies to both the original and the translation of chat text and final microphone text. Text in other languages is not changed |
+| TTS | When the text's language is Japanese, replaces written forms that have readings with their first reading before passing the text to TTS. Applies to both the original and the translation of chat text and final microphone text. Text in other languages is not changed. The tags of Irodori-TTS v5 written in the text are not changed (#1998): the words in square brackets (`[public speech]`) and the names in angle brackets (`<whisper>`, `</whisper>`). A tag holds no other bracket, so a bracket not closed before the next one is read as text |
 | Translation | AI translation engines that use a system prompt (OpenAI-compatible, Gemini, Ollama, PLaMo and others) receive up to 20 written forms of the user's entries that appear in the source text, with an instruction to treat them as names. Words not in the source text and readings are not sent. The built-in VRChat terms are not passed. DeepL, Google, Papago and local translation receive nothing |
 
 #### Dictionary list and editing built-in terms
@@ -709,7 +709,7 @@ VAD は、リアルタイム字幕と同じ speech.cpp のサーバーの Silero
 |---|---|
 | リアルタイム字幕 | セッションに表記と読みをキーワード（Haas）か短いヒント（Qwen3-ASR）として送る。返った文は途中のものも確定したものも、読みを表記に直し、英字の表記を登録した大文字と小文字にそろえる。ヒントをそのまま書き返した文（読点やコロンで区切った3つ以上の部分の、5分の4以上がヒントの前置きか用語）は捨てる。途中のものは出さず、確定したものは送らずに破棄する（#1508） |
 | クラウドの音声認識（Whisper、Deepgram） | 認識した文がメッセージの処理に入るときに、同じように直す。エンジンには辞書を送らない。チャット読み取り（OCR）の文は直さない |
-| 読み上げ | 文の言語が日本語なら、読みのある表記を最初の読みに置き換えてから読み上げに渡す。チャットとマイクの確定文の原文と訳文のどちらにも当てる。日本語以外の文は変えない |
+| 読み上げ | 文の言語が日本語なら、読みのある表記を最初の読みに置き換えてから読み上げに渡す。チャットとマイクの確定文の原文と訳文のどちらにも当てる。日本語以外の文は変えない。文に書いたIrodori-TTS v5のタグは変えない（#1998）。角かっこの中の言葉（`[public speech]`）と、山かっこの中の名前（`<whisper>`、`</whisper>`）である。タグはほかのかっこを含まないので、次のかっこより前に閉じないかっこは文として読む |
 | 翻訳 | システムプロンプトを使うAIの翻訳エンジン（OpenAI互換、Gemini、Ollama、PLaMo など）には、原文に出てくる利用者の項目の表記を20個まで渡し、名前として扱うように指示する。原文にない語と読みは送らない。内蔵のVRChat用語は渡さない。DeepL、Google、Papago、ローカルの翻訳には渡さない |
 
 #### 辞書の一覧と内蔵の用語の編集

@@ -321,8 +321,8 @@ test("when the two models do not fit, Listening is offered Mic input's model and
     const share = find(find(tree, node => node.type === kitStandIns.DialogFooter), node => node.type === kitStandIns.Button && node.props.children === "recognition_fix.use_shared");
     s.events.length = 0;
     share?.props.onClick();
-    assert.deepEqual(s.events, [["close"], ["/set/data/speech_server_settings",
-        { profiles: { asr: { model: "/models/reazonspeech.gguf", listening_model: "" } } }]]);
+    // Only the field it changes: the core keeps the others as saved (AR-07).
+    assert.deepEqual(s.events, [["close"], ["/set/data/speech_server_settings", { profiles: { asr: { listening_model: "" } } }]]);
     s.render();
     assert.equal(s.events.some(event => event[0] === "receive"), false, "not before the settings come back");
     s.state.listening = "";

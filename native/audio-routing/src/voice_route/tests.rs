@@ -307,6 +307,7 @@ fn managed_start_mutes_and_settings_refresh_cannot_unmute() {
     assert!(!f.control.status().requested_muted);
 }
 
+// CT-23 (docs/spec/contracts.md): an old resume does not open a new mute.
 #[test]
 fn stale_resume_never_opens_bus_after_new_mute() {
     let f = fixture();
@@ -521,6 +522,7 @@ fn saved_mute_reaches_the_monitor_before_any_start() {
     control.close(LONG);
 }
 
+// CT-23 (docs/spec/contracts.md): an unreadable mute record starts muted.
 #[test]
 fn unreadable_saved_state_starts_muted_and_not_ready() {
     struct Broken;
@@ -567,6 +569,7 @@ fn monitor_calls() -> (Arc<Mutex<Vec<bool>>>, RouteOptions) {
     (seen, RouteOptions { poll_interval: Duration::from_millis(10), on_muted: Some(Arc::new(move |m| lock(&record).push(m))), ..RouteOptions::default() })
 }
 
+// CT-23 (docs/spec/contracts.md): the monitor opens only once the resume is saved.
 #[test]
 fn a_resume_opens_the_monitor_only_once_its_mute_state_is_saved() {
     // `test_saved_mute_reaches_monitor_before_any_start_and_resume_waits_for_persistence`.

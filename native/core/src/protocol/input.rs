@@ -458,19 +458,53 @@ impl FromRequest for Option<RenderedLayout> {
     }
 }
 
-/// The bundled speech servers' settings as the Settings page sends them
-/// (`/set/data/speech_server_settings`): the settings it read, given back with the
-/// `profile_order` it was answered with, which is left out whatever its value. The rest is
-/// [`normalize_settings`]'s: `version` 1 and a row of each profile, where a missing `version`, row
-/// or field takes its default, not the saved value. An unknown or misplaced field, one of the
-/// wrong type or a device that is not one refuses the object (`None`).
-impl FromRequest for Option<SpeechServerSettings> {
+/// A change of the bundled speech servers' settings (`/set/data/speech_server_settings`): some rows
+/// of [`normalize_settings`]'s, and some fields of each row (AR-07 in `docs/spec/atomicity.md`).
+/// The `profile_order` the settings are answered with is left out whatever its value, and
+/// `version`, when given, is 1. A row or a field the change leaves out keeps the saved value, so a
+/// model put in by a download or by another window meanwhile stays. An unknown or misplaced field,
+/// one of the wrong type or a device that is not one refuses the change (`None`). Each of those
+/// rules is on one field of one row, so the change is checked over the defaults here; the handler
+/// checks the settings it makes again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpeechServerSettingsChange(Map<String, Value>);
+
+impl FromRequest for Option<SpeechServerSettingsChange> {
     fn from_request(data: &Value) -> Self {
         let mut fields = data.clone();
         if let Some(object) = fields.as_object_mut() {
             object.remove("profile_order");
         }
-        normalize_settings(&fields).ok()
+        normalize_settings(&fields).ok()?;
+        let rows = fields.get("profiles").and_then(Value::as_object).cloned().unwrap_or_default();
+        Some(SpeechServerSettingsChange(rows))
+    }
+}
+
+impl ObjectSetting for SpeechServerSettingsChange {
+    /// The saved settings with each field of the change in its row; the order of the rows and of
+    /// their fields stays.
+    fn setting(&self, saved: &Value) -> Value {
+        let mut value = saved.clone();
+        if let Some(rows) = value.get_mut("profiles").and_then(Value::as_object_mut) {
+            for (profile, given) in &self.0 {
+                let (Some(row), Some(given)) = (rows.get_mut(profile).and_then(Value::as_object_mut), given.as_object()) else {
+                    continue;
+                };
+                for (name, field) in given {
+                    row.insert(name.clone(), field.clone());
+                }
+            }
+        }
+        value
+    }
+}
+
+impl SpeechServerSettingsChange {
+    /// The settings the change makes of the saved ones, checked as a request's are: `None` when
+    /// they are refused, which the boundary's check leaves only to a saved value of another shape.
+    pub fn settings(&self, saved: &SpeechServerSettings) -> Option<SpeechServerSettings> {
+        normalize_settings(&self.setting(&saved.to_json())).ok()
     }
 }
 
@@ -502,25 +536,53 @@ impl ObjectSetting for VoiceSettingsChange {
     }
 }
 
-/// The direct voice's settings as the RVC page sends them (`/set/data/direct_voice_settings`).
-/// Unless the engine is Seed-VC, an unknown field, or one of the wrong type or out of its range,
-/// refuses the object (`None`).
+/// A change of the direct voice's settings as the RVC page sends it
+/// (`/set/data/direct_voice_settings`). Unless the engine is Seed-VC, an unknown field, or one of
+/// the wrong type or out of its range, refuses the change (`None`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum DirectVoiceSettings {
     /// The engine Seed-VC, which ran on Python and ended with it (decision 10): refused before
     /// any other field is read, and nothing is saved.
     Retired,
-    /// The settings as [`normalize_direct`] makes them: the request's fields over the defaults,
-    /// not the saved value.
-    Settings(Value),
+    /// Some of the settings' fields.
+    Change(DirectVoiceChange),
 }
+
+/// Some fields of the direct voice's settings (AR-07 in `docs/spec/atomicity.md`). A field the
+/// change leaves out keeps the saved value, so a model and an index put in by a download meanwhile
+/// stay. Each of [`normalize_direct`]'s rules is on one field, so the change is checked over the
+/// defaults here; the handler checks the settings it makes again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DirectVoiceChange(Map<String, Value>);
 
 impl FromRequest for Option<DirectVoiceSettings> {
     fn from_request(data: &Value) -> Self {
         if data.get("engine").and_then(Value::as_str) == Some(RETIRED_ENGINE) {
             return Some(DirectVoiceSettings::Retired);
         }
-        normalize_direct(data).map(DirectVoiceSettings::Settings)
+        normalize_direct(data)?;
+        Some(DirectVoiceSettings::Change(DirectVoiceChange(data.as_object()?.clone())))
+    }
+}
+
+impl ObjectSetting for DirectVoiceChange {
+    fn setting(&self, saved: &Value) -> Value {
+        let mut value = saved.clone();
+        if let Some(fields) = value.as_object_mut() {
+            for (name, given) in &self.0 {
+                fields.insert(name.clone(), given.clone());
+            }
+        }
+        value
+    }
+}
+
+impl DirectVoiceChange {
+    /// The settings the change makes of the saved ones, as [`normalize_direct`] keeps them: `None`
+    /// when they are refused, which the boundary's check leaves only to a saved value of another
+    /// shape.
+    pub fn settings(&self, saved: &Value) -> Option<Value> {
+        normalize_direct(&self.setting(saved))
     }
 }
 
@@ -1253,20 +1315,26 @@ mod tests {
     }
 
     #[test]
-    fn the_speech_servers_settings_leave_out_the_profile_order_and_default_a_missing_field() {
-        let decode = |data: Value| Option::<SpeechServerSettings>::from_request(&data).map(|settings| settings.to_json());
-        let defaults = SpeechServerSettings::default().to_json();
+    fn a_speech_servers_settings_change_leaves_out_the_profile_order_and_keeps_a_missing_field() {
+        let decode = |data: Value| Option::<SpeechServerSettingsChange>::from_request(&data);
+        let saved = normalize_settings(&json!({ "profiles": {
+            "asr": { "model": "/m/asr.gguf", "vad_model": "/m/vad.gguf", "device": "Vulkan0" },
+            "japanese": { "low_latency": true },
+        } }))
+        .unwrap();
+        let made = |data: Value| decode(data).and_then(|change| change.settings(&saved)).map(|settings| settings.to_json());
         for empty in [json!({}), json!({ "version": 1 }), json!({ "profile_order": 5 }), json!({ "profile_order": ["asr"], "profiles": {} })] {
-            assert_eq!(decode(empty.clone()).as_ref(), Some(&defaults), "{empty}");
+            assert_eq!(made(empty.clone()), Some(saved.to_json()), "{empty}");
         }
-        // A missing row or field takes its default, whatever was saved; the order is the settings'.
-        let given = decode(json!({ "profiles": { "asr": { "device": "Vulkan0", "model": "/m/asr.gguf" } }, "profile_order": null })).unwrap();
+        // A missing row or field keeps the saved value; the order is the settings'.
+        let given = made(json!({ "profiles": { "asr": { "device": "cpu", "listening_model": "/m/listen.gguf" } }, "profile_order": null })).unwrap();
         assert_eq!(
             given["profiles"]["asr"].to_string(),
-            r#"{"model":"/m/asr.gguf","vad_model":"","diarization_model":"","listening_model":"","voice_file":"","device":"Vulkan0","low_latency":false}"#
+            r#"{"model":"/m/asr.gguf","vad_model":"/m/vad.gguf","diarization_model":"","listening_model":"/m/listen.gguf","voice_file":"","device":"cpu","low_latency":false}"#
         );
-        assert_eq!(given["profiles"]["japanese"], defaults["profiles"]["japanese"]);
-        assert_eq!(decode(json!({ "profiles": { "japanese": { "low_latency": true } } })).unwrap()["profiles"]["japanese"]["low_latency"], true);
+        assert_eq!(given["profiles"]["japanese"], saved.to_json()["profiles"]["japanese"]);
+        assert_eq!(made(json!({ "profiles": { "japanese": { "low_latency": false } } })).unwrap()["profiles"]["japanese"]["low_latency"], false);
+        assert_eq!(made(json!({ "profiles": { "asr": { "model": "" } } })).unwrap()["profiles"]["asr"]["model"], "");
         let profile = |name: &str, fields: Value| json!({ "profiles": { name: fields } });
         for refused in [
             json!(null),
@@ -1323,21 +1391,23 @@ mod tests {
     }
 
     #[test]
-    fn the_direct_voices_settings_are_over_the_defaults_and_refuse_seed_vc_first() {
+    fn a_direct_voice_change_keeps_a_missing_field_and_refuses_seed_vc_first() {
         let decode = |data: Value| Option::<DirectVoiceSettings>::from_request(&data);
         for retired in [json!({ "engine": "seed-vc" }), json!({ "engine": "seed-vc", "unknown": 1 }), json!({ "engine": "seed-vc", "rvc_pitch": 99 })] {
             assert_eq!(decode(retired.clone()), Some(DirectVoiceSettings::Retired), "{retired}");
         }
+        let saved = normalize_direct(&json!({ "mode": "converted", "rvc_model": "/m/voice.pth", "rvc_index": "/m/voice.index", "rvc_threads": 4 })).unwrap();
         let settings = |data: Value| match decode(data) {
-            Some(DirectVoiceSettings::Settings(settings)) => settings.to_string(),
-            other => panic!("not settings: {other:?}"),
+            Some(DirectVoiceSettings::Change(change)) => change.settings(&saved).map(|settings| settings.to_string()),
+            other => panic!("not a change: {other:?}"),
         };
-        // A missing field takes its default, whatever was saved; a whole number stays whole.
+        // A missing field keeps the saved value; a whole number stays whole.
         assert_eq!(
-            settings(json!({ "rvc_index_rate": 1, "rvc_pitch": -24, "mode": "converted" })),
-            r#"{"mode":"converted","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"","rvc_index":"","rvc_pitch":-24,"rvc_index_rate":1,"rvc_device":"auto","rvc_threads":0,"rvc_highpass":true}"#
+            settings(json!({ "rvc_index_rate": 1, "rvc_pitch": -24 })).unwrap(),
+            r#"{"mode":"converted","runtime":"","reference":"","engine":"rvc","rvc_runtime":"","rvc_model":"/m/voice.pth","rvc_index":"/m/voice.index","rvc_pitch":-24,"rvc_index_rate":1,"rvc_device":"auto","rvc_threads":4,"rvc_highpass":true}"#
         );
-        assert_eq!(settings(json!({})), crate::voice_settings::default_direct().to_string());
+        assert_eq!(settings(json!({})), Some(saved.to_string()));
+        assert_eq!(settings(json!({ "mode": "passthrough", "rvc_model": "" })).map(|made| made.contains(r#""mode":"passthrough","#) && made.contains(r#""rvc_model":"","#)), Some(true));
         for refused in [
             json!(null),
             json!("seed-vc"),

@@ -203,7 +203,7 @@ impl Opened {
     }
 }
 
-/// A factory for [`astarot_core::controller::Services::osc`] and the links it opened.
+/// A factory for [`AdapterPorts::osc`](astarot_core::controller::AdapterPorts::osc) and the links it opened.
 pub fn factory(receive_fails: bool) -> (OpenOsc, Opened) {
     let opened = Opened::default();
     let list = opened.clone();
