@@ -168,6 +168,9 @@ pub struct Budget {
     pub ram_limit: Option<u64>,
     /// Each switch of [`Feature::ALL`], in its order.
     pub switches: [Switch; 6],
+    /// Listening has a model of its own (#1242), on a server of its own: Mic input and Listening
+    /// then share nothing.
+    pub listening_apart: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -191,7 +194,13 @@ impl Budget {
         self.switches[Self::index(feature)]
     }
 
-    /// What the switches on use: Mic input and Listening share one server, counted once.
+    /// Whether `feature` shares the recognition server with the other recognition switch.
+    fn shares(&self, feature: Feature) -> bool {
+        !self.listening_apart && shares_recognition(feature)
+    }
+
+    /// What the switches on use: Mic input and Listening share one server, counted once, unless
+    /// Listening has its own.
     fn in_use(&self) -> Load {
         let mut total = Load::default();
         let mut recognition = false;
@@ -200,7 +209,7 @@ impl Budget {
             if !switch.on {
                 continue;
             }
-            if shares_recognition(feature) {
+            if self.shares(feature) {
                 if recognition {
                     continue;
                 }
@@ -213,7 +222,7 @@ impl Budget {
 
     /// What turning `feature` on adds: nothing when the server it shares is already on.
     fn added(&self, feature: Feature) -> Load {
-        if shares_recognition(feature) && Feature::ALL.iter().any(|other| *other != feature && shares_recognition(*other) && self.switch(*other).on) {
+        if self.shares(feature) && Feature::ALL.iter().any(|other| *other != feature && self.shares(*other) && self.switch(*other).on) {
             return Load::default();
         }
         self.switch(feature).load
@@ -297,10 +306,17 @@ pub fn loads(settings: &Settings<'_>, gpu_present: bool) -> [Load; 6] {
         let profile = settings.speech_servers.profile(profile);
         load_of(&profile.model, table).map_or(Load::default(), |load| placed(load, speech_placement(&profile.device, gpu_present)))
     };
-    let recognition = if settings.transcription_engine.as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE) && settings.realtime.bundled() {
-        speech(Profile::Asr, &ASR_LOADS)
-    } else {
+    let local_recognition = settings.transcription_engine.as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE) && settings.realtime.bundled();
+    let recognition = if local_recognition { speech(Profile::Asr, &ASR_LOADS) } else { Load::default() };
+    // Listening with a model of its own runs it on a server of its own, on the `asr` profile's
+    // device (#1242).
+    let asr = settings.speech_servers.profile(Profile::Asr);
+    let listening = if !local_recognition {
         Load::default()
+    } else if asr.listening_apart() {
+        load_of(&asr.listening_model, &ASR_LOADS).map_or(Load::default(), |load| placed(load, speech_placement(&asr.device, gpu_present)))
+    } else {
+        recognition
     };
     let voice = settings.voice;
     let mut tts = Load::default();
@@ -330,7 +346,7 @@ pub fn loads(settings: &Settings<'_>, gpu_present: bool) -> [Load; 6] {
     };
     let translation = settings.local_translation_weight.and_then(|weight| TRANSLATION_LOADS.iter().find(|(name, _)| *name == weight)).map_or(Load::default(), |(_, load)| *load);
     // In the order of Feature::ALL: translation, mic input, listening, chat reading, TTS, RVC.
-    [translation, recognition, recognition, CHAT_READING, tts, rvc]
+    [translation, recognition, listening, CHAT_READING, tts, rvc]
 }
 
 /// The sizes of this PC's memories, read once per run off the request thread.
@@ -386,18 +402,26 @@ impl Core {
             // What is loaded counts, whichever translator the selected tab uses now.
             self.local_translation_on_cpu()
         } else {
-            let engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
-            let local = engines.engine(&config.read(keys::SELECTED_TAB_NO)) == super::languages::LOCAL_ENGINE
-                && config.read(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE).device == "cpu";
-            local.then(|| config.read(keys::CTRANSLATE2_WEIGHT_TYPE))
+            // What turning it on loads: the local model, also beside a cloud translator while
+            // the local model can be used (`enable_translation`).
+            let on_cpu = config.read(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE).device == "cpu";
+            (on_cpu && self.translation_loads_local()).then(|| config.read(keys::CTRANSLATE2_WEIGHT_TYPE))
         };
         let voice = self.voice_budget();
+        // Text to speech that is on also holds the voices it loaded for another tab until they
+        // are released; one that is off loads the roles its start chooses.
+        let mut tts_roles = voice.tts_roles.clone();
+        for (role, held) in [("japanese", voice.japanese_held), ("multilingual", voice.multilingual_held)] {
+            if voice.tts_on && held && !tts_roles.contains(&role) {
+                tts_roles.push(role);
+            }
+        }
         let settings = Settings {
             transcription_engine: &config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
             realtime: &config.read(keys::REALTIME_ASR_SETTINGS),
             speech_servers: &speech_servers,
             voice: &config.read(keys::VOICE_SETTINGS),
-            tts_roles: &voice.tts_roles,
+            tts_roles: &tts_roles,
             voicevox_on_gpu: voice.voicevox_on_gpu,
             direct: &config.read(keys::DIRECT_VOICE_SETTINGS),
             local_translation_weight: weight.as_deref(),
@@ -413,7 +437,7 @@ impl Core {
             rvc_on,
         ];
         let switches = std::array::from_fn(|index| Switch { on: on[index], load: loads[index] });
-        Some(Budget { vram_limit, ram_limit, switches })
+        Some(Budget { vram_limit, ram_limit, switches, listening_apart: speech_servers.profile(Profile::Asr).listening_apart() })
     }
 }
 
@@ -430,7 +454,7 @@ mod tests {
 
     fn budget(on: [bool; 6], loads: [Load; 6]) -> Budget {
         let (vram_limit, ram_limit) = Budget::limits(machine(), 3);
-        Budget { vram_limit, ram_limit, switches: std::array::from_fn(|i| Switch { on: on[i], load: loads[i] }) }
+        Budget { vram_limit, ram_limit, switches: std::array::from_fn(|i| Switch { on: on[i], load: loads[i] }), listening_apart: false }
     }
 
     const ASR: Load = Load::mib(1007, 168);
@@ -486,12 +510,19 @@ mod tests {
         // Off together, each adds the server once.
         let held = over_budget(&budget([false, false, false, false, true, false], [Load::default(), ASR, ASR, CHAT_READING, heavy, Load::default()]));
         assert_eq!(held.keys().copied().collect::<Vec<_>>(), [Feature::TranscriptionSend, Feature::TranscriptionReceive]);
+        // Listening with a model of its own has a server of its own: it adds its model, and its
+        // memory counts while it is on.
+        // (Mic input on with 1,007 MiB; Listening's own model of 4,200 MiB passes the 5 GiB line.)
+        let apart = Budget { listening_apart: true, ..budget(on, [Load::default(), ASR, Load::mib(4200, 0), CHAT_READING, heavy, Load::default()]) };
+        assert_eq!(over_budget(&apart).keys().copied().collect::<Vec<_>>(), [Feature::TranscriptionReceive, Feature::Tts]);
+        let both = Budget { listening_apart: true, ..budget([false, true, true, false, false, false], [Load::default(), ASR, Load::mib(715, 127), CHAT_READING, Load::mib(3500, 0), Load::default()]) };
+        assert_eq!(over_budget(&both)[&Feature::Tts].predicted_bytes, (1007 + 715 + 3500) * MIB, "both servers count");
     }
 
     #[test]
     fn the_ram_line_holds_a_switch_with_main_memory_only() {
         let (vram_limit, _) = Budget::limits(machine(), 3);
-        let small = Budget { vram_limit, ram_limit: Some(MIB * 1000), switches: std::array::from_fn(|i| Switch { on: i == 4, load: [Load::mib(0, 853), ASR, ASR, CHAT_READING, TTS, Load::default()][i] }) };
+        let small = Budget { vram_limit, ram_limit: Some(MIB * 1000), switches: std::array::from_fn(|i| Switch { on: i == 4, load: [Load::mib(0, 853), ASR, ASR, CHAT_READING, TTS, Load::default()][i] }), listening_apart: false };
         let held = over_budget(&small);
         assert_eq!(held[&Feature::Translation], OverBudget { resource: Resource::Ram, predicted_bytes: (190 + 853) * MIB, limit_bytes: 1000 * MIB });
         assert_eq!(held.get(&Feature::Ocr), None, "190 + 56 MiB fits");
@@ -550,6 +581,12 @@ mod tests {
         // Text to speech that reads no Japanese starts no Japanese server, and counts none.
         assert_eq!(loads(&Settings { tts_roles: &["multilingual"], ..settings }, true)[4], Load::default());
         assert_eq!(loads(&Settings { tts_roles: &[], ..settings }, true)[4], Load::default());
+        // Listening with a model of its own counts that model; one without shares Mic input's.
+        let apart = speech_servers(json!({ "asr": {
+            "model": model("qwen3-asr-06b-q8", "q.gguf"), "listening_model": model("reazonspeech-v2-q8", "r.gguf"), "vad_model": model("silero-vad-v62", "v.gguf") } }));
+        assert_eq!(loads(&Settings { speech_servers: &apart, ..settings }, true)[1..3], [ASR, Load::mib(715, 127)]);
+        let same = speech_servers(json!({ "asr": { "model": model("qwen3-asr-06b-q8", "q.gguf"), "listening_model": model("qwen3-asr-06b-q8", "q.gguf") } }));
+        assert_eq!(loads(&Settings { speech_servers: &same, ..settings }, true)[1..3], [ASR, ASR]);
         // The voice changer on Automatic is counted as CUDA, the larger; DirectML as itself.
         let automatic = DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "auto" }));
         assert_eq!(loads(&Settings { direct: &automatic, ..settings }, true)[5], RVC_CUDA);

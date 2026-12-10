@@ -1927,7 +1927,8 @@ impl Core {
 
     /// What the resource budget (#1971) reads of the voice, without touching the states the UI
     /// observes: whether text to speech is on or a start of it is under way (its servers may be
-    /// loading their models), the roles it reads in as the start would choose them, whether
+    /// loading their models), the roles it reads in as the start would choose them, which of its
+    /// voices are loaded now, whether
     /// in-app VOICEVOX runs on the GPU, and whether the voice changer is asked to convert.
     /// Everything off and no role before the voice is made.
     pub(crate) fn voice_budget(&self) -> VoiceBudget {
@@ -1939,6 +1940,11 @@ impl Core {
             // A start that would be refused reads in no role, and loads nothing.
             tts_roles: Voice::roles_of(self, &settings, self.config().read(keys::ENABLE_TRANSLATION)).unwrap_or_default(),
             voicevox_on_gpu: matches!(settings.voicevox_device_on(voice.tts_platform()), astarot_tts::settings::Device::Gpu),
+            // A language's model stays loaded after the tab changes away from it, until it is
+            // released: what runs counts while text to speech is on.
+            japanese_held: self.speech_servers().is_running(Profile::Japanese)
+                || matches!(voice.voicevox.status()["state"].as_str(), Some("starting" | "ready")),
+            multilingual_held: self.speech_servers().is_running(Profile::Multilingual),
             rvc_on: voice.direct.converting_requested(),
         }
     }
@@ -2501,5 +2507,9 @@ pub(crate) struct VoiceBudget {
     pub tts_on: bool,
     pub tts_roles: Vec<&'static str>,
     pub voicevox_on_gpu: bool,
+    /// The Japanese voice's server, or in-app VOICEVOX, is loaded now.
+    pub japanese_held: bool,
+    /// The multilingual voice's server is loaded now.
+    pub multilingual_held: bool,
     pub rvc_on: bool,
 }

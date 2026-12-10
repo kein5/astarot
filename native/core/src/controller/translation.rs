@@ -1843,6 +1843,15 @@ mod tests {
 }
 
 impl Core {
+    /// Whether turning translation on loads the local model, for the resource budget (#1971).
+    pub(crate) fn translation_loads_local(&self) -> bool {
+        // As `enable_translation` decides: only a connected provider of the tab, with the local
+        // model unavailable, turns translation on without loading the local model.
+        let config = self.config();
+        let engine = config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&config.read(keys::SELECTED_TAB_NO)).to_owned();
+        !(engine != LOCAL_ENGINE && self.engine_status(&engine) && !self.engine_status(LOCAL_ENGINE))
+    }
+
     /// The local translation model loaded now, when it runs on the CPU: its weight, for the
     /// resource budget (#1971). A model stays loaded while the tab changes to another
     /// translator, so it is read here rather than from the selected tab.
