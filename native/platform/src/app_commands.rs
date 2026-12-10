@@ -71,6 +71,14 @@ impl AppCommands {
         }
     }
 
+    /// Wakes the UI thread with no command: its next turn carries out what waits for it.
+    pub fn wake(&self) {
+        let waker = self.waker.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(wake) = waker {
+            wake();
+        }
+    }
+
     /// Sets what wakes the UI thread. The UI calls it once it can be woken.
     pub fn set_waker(&self, waker: AppWaker) {
         *self.waker.lock().unwrap_or_else(PoisonError::into_inner) = Some(waker);
@@ -151,6 +159,21 @@ mod tests {
         }));
         assert_eq!(woken.load(Ordering::SeqCst), 0, "setting the waker wakes nothing");
         assert_eq!(commands.drain(), [AppCommand::ShowMainWindow]);
+    }
+
+    #[test]
+    fn a_wake_with_no_command_wakes_the_ui_and_leaves_the_inbox_empty() {
+        let commands = AppCommands::new();
+        // No waker yet: nothing happens.
+        commands.wake();
+        let woken = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&woken);
+        commands.set_waker(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        commands.wake();
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+        assert_eq!(commands.drain(), []);
     }
 
     #[test]

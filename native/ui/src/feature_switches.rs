@@ -711,6 +711,11 @@ impl FeatureSwitches {
         true
     }
 
+    /// Whether any press waits for the core's first answers.
+    pub fn has_queued(&self) -> bool {
+        !self.queued.is_empty()
+    }
+
     /// Whether a press of `feature` waits for the core's first answers.
     pub fn is_queued(&self, feature: Feature) -> bool {
         self.queued.contains(&feature)

@@ -2680,12 +2680,17 @@ impl SettingsApp {
         let link = self.core_link.clone();
         let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
         let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
-        // The switches read their state while the panel shows them, and only then.
+        // The switches read their state while the panel shows them, and only then. A press that
+        // waited for the core's first answers is made after the inbox's commands, not here
+        // ([`Self::press_waiting`]): a second press there takes it back first.
         let switch_wait = link.as_ref().map(|link| {
             self.switches.poll(link, now, &inputs);
-            self.press_queued_switch(link, &inputs, now);
             self.switches.next_poll(now)
         });
+        // The answers are in and a press waits for them: the app's next turn makes it.
+        if self.switches.has_queued() && self.switches.is_known() {
+            self.platform.commands.wake();
+        }
         // A core that has ended is read no more: no frame is asked for on its account.
         let ended = link.as_ref().is_some_and(|link| link.exit_code().is_some());
         if let Some(wait) = [voice_wait, switch_wait].into_iter().flatten().min().filter(|_| !ended) {
