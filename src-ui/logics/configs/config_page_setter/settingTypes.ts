@@ -293,6 +293,9 @@ export interface SettingValues {
     ObsBrowserSourceFontOutlineColor: string;
     // The RVC conversion's block in ms (#531).
     RvcBlockMs: number;
+    // Safe mode (#1971) and what its limit leaves of each memory, in GiB (#1925).
+    SafeMode: boolean;
+    ResourceBudgetDeductionGib: number;
     // Whether the launch starts the bundled speech servers before any switch (#1154).
     StartSpeechServersAtLaunch: boolean;
 
