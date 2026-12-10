@@ -50,7 +50,7 @@ In the tables, "projection" means the widget is drawn only through `to_cpui_them
 | Select | Present | `select` | Projection | Panel, device, TTS, user models, settings rows | Yes | |
 | Combobox | Partial | `combobox` | `combobox` | None | Yes | The Segal function and its tests exist, but no screen calls it. The plan says scaling does not reach its hit area; this inventory did not check that |
 | Toggle | Present | `toggle` | Projection | Panel | Yes | |
-| Toggle Group | Partial | `toggle_group` | Projection | None | — | Look unchecked |
+| Toggle Group | Partial | `toggle_group` | Projection | None | Yes | Look unchecked |
 | Tabs | Partial | `tabs` | `tabs`, `tab_panel` | None | — | The Segal functions and their tests exist, but no screen calls them |
 | Sidebar | Present | `sidebar_item` | `sidebar_entry`, `sidebar_action`, `sidebar_group`, `sidebar_group_rule`, `sidebar_width`, `sidebar_compact_width` | Settings frame | — | `sidebar` and `sidebar_item` are not called by any screen |
 | Dialog | Present | `dialog` | `dialog`, `focus_when_shown` | Model downloads, runtime setup, settings, servers, telemetry, translation, virtual mic | Yes | |
@@ -162,7 +162,7 @@ Segal は、ネイティブ UI で決めた二分割を保つ。対話する部�
 | Select | ある | `select` | 投影 | パネル、デバイス、TTS、ユーザーモデル、設定の行 | あり | |
 | Combobox | 部分的 | `combobox` | `combobox` | なし | あり | Segal の関数と試験はあるが、どの画面も呼んでいない。計画書は、当たり判定に拡大縮小が効かないとしている。この棚卸しでは確かめていない |
 | Toggle | ある | `toggle` | 投影 | パネル | あり | |
-| Toggle Group | 部分的 | `toggle_group` | 投影 | なし | — | 見た目は未確認 |
+| Toggle Group | 部分的 | `toggle_group` | 投影 | なし | あり | 見た目は未確認 |
 | Tabs | 部分的 | `tabs` | `tabs`、`tab_panel` | なし | — | Segal の関数と試験はあるが、どの画面も呼んでいない |
 | Sidebar | ある | `sidebar_item` | `sidebar_entry`、`sidebar_action`、`sidebar_group`、`sidebar_group_rule`、`sidebar_width`、`sidebar_compact_width` | 設定の枠 | — | `sidebar` と `sidebar_item` はどの画面も呼んでいない |
 | Dialog | ある | `dialog` | `dialog`、`focus_when_shown` | モデルの取得、ランタイムの準備、設定、サーバー、テレメトリー、翻訳、仮想マイク | あり | |
