@@ -34,8 +34,10 @@ jobs:
         shell: bash
         run: |
           cargo test --locked --manifest-path native/core/Cargo.toml --test voice --no-run 2> build.log || { cat build.log; exit 1; }
-          bin=$(grep -o 'Executable tests/voice.rs ([^)]*)' build.log | sed -E 's/.*\((.*)\)/\1/')
-          echo "VOICE_BIN=$(cygpath -u "$bin")" >> "$GITHUB_ENV"
+          tail -3 build.log
+          # Windows writes the test's path with a backslash: tests\voice.rs.
+          bin=$(grep -o 'Executable tests.voice\.rs ([^)]*)' build.log | sed -E 's/.*\((.*)\)/\1/')
+          echo "VOICE_BIN=$(cygpath -u "$bin")" | tee -a "$GITHUB_ENV"
           cargo nextest run --locked --manifest-path native/core/Cargo.toml --test voice --no-run
       - name: Repeat the voice tests in four ways
         shell: bash
