@@ -70,8 +70,10 @@ Python のサイドカーの中核（[`src-python/mainloop.py`](https://github.c
 ## 試験
 
 ```sh
-cargo test --locked --manifest-path native/core/Cargo.toml
+cargo nextest run --locked --manifest-path native/core/Cargo.toml
 ```
+
+`python tools/dev.py check --scope rust` と CI の `core-integration` と同じく、cargo-nextest で試験を 1 つずつ別のプロセスで流します。
 
 - `tests/config_reference.rs`: Python が書いた設定ファイル 50 通りを、Windows と Linux の規則で読み、Python と同じ内容を書き戻すことを確かめます。基準は `tests/data/python_config_reference.json` で、0.6.0 より前に `native/core/reference/dump_reference.py` が Python のバックエンドを実際に動かして作りました（[v0.5.2 のタグ](https://github.com/kein5/astarot/blob/v0.5.2/native/core/reference/dump_reference.py)。Python のバックエンドがないので、いまは作り直せません）。
 - `tests/error_codes.rs`: エラーコードが仕様書（`docs/spec/reference/error-codes.md`）と一致すること。中核のソースが使う大文字のコードが、すべて仕様書にあること。
