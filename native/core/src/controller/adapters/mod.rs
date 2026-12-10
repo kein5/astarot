@@ -194,6 +194,10 @@ pub(crate) struct Adapters {
     mute: Mutex<MuteState>,
     websocket: Mutex<Option<Arc<astarot_adapters::websocket::WebSocketServer>>>,
     obs: Mutex<Option<ObsSlot>>,
+    /// Set at the core's shutdown before the servers stop. A start reads it under the slot of its
+    /// server, which the stop takes after setting it, so a start either sees it and refuses or
+    /// comes first and is stopped (#2056).
+    servers_closed: AtomicBool,
     startup: Mutex<StartupNotices>,
     /// The avatar link's ear (#382), set once the core has made it.
     avatar: RwLock<Option<AvatarHook>>,
@@ -238,6 +242,7 @@ impl Adapters {
             mute: Mutex::new(MuteState::default()),
             websocket: Mutex::new(None),
             obs: Mutex::new(None),
+            servers_closed: AtomicBool::new(false),
             startup: Mutex::new(StartupNotices::default()),
             avatar: RwLock::new(None),
         })
@@ -352,9 +357,11 @@ impl Core {
     }
 
     /// Stops OSC, then the OBS page, then the WebSocket server (`Controller.shutdown`). Each stop
-    /// may take a few seconds at most; one that hangs is left behind.
+    /// may take a few seconds at most; one that hangs is left behind. Neither server starts again
+    /// afterwards: a switch that comes after the stop is refused.
     pub(crate) fn stop_adapters(&self) {
         let Some(adapters) = self.adapters() else { return };
+        adapters.servers_closed.store(true, Ordering::SeqCst);
         adapters.request_osc_stop();
         let osc = Arc::clone(adapters);
         stop_within(adapters, "OSC receive server", move || osc.stop_osc());

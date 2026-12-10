@@ -23,7 +23,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE,
     HTCLIENT, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsIconic, IsWindowVisible,
     IsZoomed,
-    MSG, PM_REMOVE, PeekMessageW, RegisterClassExW, RegisterWindowMessageW, SC_KEYMENU, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
+    MSG, PM_REMOVE, PeekMessageW, RegisterClassExW, RegisterWindowMessageW, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE,
     SW_SHOWNOACTIVATE, SendMessageW, ShowWindow, WM_CLOSE, WM_MOUSEMOVE, WM_NCHITTEST,
     WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
     WM_NCRBUTTONUP, WM_SYSCHAR, WM_SYSCOMMAND, WM_SYSKEYDOWN, WNDCLASSEXW, WS_OVERLAPPEDWINDOW,
@@ -294,32 +294,33 @@ fn pointer_on_the_buttons_is_followed_and_kept_from_the_window() {
 }
 
 #[test]
-fn alt_space_becomes_the_system_menu_command() {
+fn alt_space_goes_on_to_the_window_where_cpui_opens_the_menu() {
     let window = TestWindow::new("menu");
     window.send(WM_SYSKEYDOWN, VK_SPACE, ALT_DOWN);
     window.send(WM_SYSCHAR, b' ' as WPARAM, ALT_DOWN);
-    assert!(window.seen(WM_SYSKEYDOWN).is_empty(), "the window never gets the key: winit would report Space");
-    assert!(window.seen(WM_SYSCHAR).is_empty());
-    assert_eq!(
-        window.seen(WM_SYSCOMMAND).iter().map(|w| (*w & 0xfff0) as u32).collect::<Vec<_>>(),
-        [SC_KEYMENU],
-        "Windows asks for the system menu instead"
-    );
-
-    // Other Alt keys are the window's as before.
-    window.send(WM_SYSKEYDOWN, 0x41, ALT_DOWN);
-    window.send(WM_SYSCHAR, b'a' as WPARAM, ALT_DOWN);
-    assert_eq!(window.seen(WM_SYSKEYDOWN), [0x41]);
-    assert_eq!(window.seen(WM_SYSCHAR), [b'a' as WPARAM]);
+    // winit reports Alt+Space, and CPUI opens the window menu for it.
+    assert_eq!(window.seen(WM_SYSKEYDOWN), [VK_SPACE]);
+    assert_eq!(window.seen(WM_SYSCHAR), [b' ' as WPARAM]);
+    assert!(window.seen(WM_SYSCOMMAND).is_empty(), "the chrome opens no menu of its own");
 }
 
 #[test]
-fn close_request_is_the_message_alt_f4_ends_in() {
-    let window = TestWindow::new("close");
-    assert!(window.chrome.request_close());
-    assert!(window.seen(WM_CLOSE).is_empty(), "posted, not sent: the frame finishes first");
-    window.pump();
-    assert_eq!(window.seen(WM_CLOSE).len(), 1);
+fn a_right_click_on_the_caption_asks_for_the_window_menu_where_it_was() {
+    let window = TestWindow::new("caption-menu");
+    let (x, y) = (300, 12);
+    let mut point = POINT { x, y };
+    unsafe { ClientToScreen(window.hwnd, &mut point) };
+    let lparam = ((point.y as u16 as u32) << 16 | point.x as u16 as u32) as LPARAM;
+    window.send(WM_NCRBUTTONUP, HTCAPTION as WPARAM, lparam);
+    assert!(window.seen(WM_NCRBUTTONUP).is_empty(), "Windows opens nothing for a caption claimed by hit testing");
+    assert_eq!(window.wakes.load(Ordering::SeqCst), 1, "a frame is asked for to open it");
+    // In logical pixels of the window, in the scale of the frame it is handed to: the display's
+    // scale may have changed since the click.
+    let moved = ChromeMetrics { scale_factor: 1.5, ..METRICS };
+    let input = window.chrome.sync(moved, &window.waker);
+    assert_eq!(input.window_menu, Some((x as f32 / 1.5, y as f32 / 1.5)));
+    assert_eq!(window.sync().window_menu, None, "handed over once");
+    assert!(window.seen(WM_SYSCOMMAND).is_empty());
 }
 
 #[test]
@@ -461,7 +462,6 @@ fn chrome_lets_go_when_the_window_is_destroyed() {
     let input = window.sync();
     assert!(!input.native_pointer, "no window: CPUI's pointer drives the title bar again");
     assert_eq!(input.hovered, None);
-    assert!(!window.chrome.request_close());
     assert!(!window.chrome.hide_window());
     assert!(!window.chrome.show_window());
 }
@@ -471,7 +471,6 @@ fn chrome_without_its_window_does_nothing() {
     let chrome = Win32Chrome::for_title("astarot-window-chrome-test-no-such-window");
     let waker: ChromeWaker = Arc::new(|| {});
     assert!(!chrome.sync(METRICS, &waker).native_pointer);
-    assert!(!chrome.request_close());
 }
 
 /// The window's outer rectangle, as the chrome reads it.

@@ -244,7 +244,6 @@ pub fn refused_models(env: &crate::config::Environment) -> Vec<(String, &'static
 struct KeySpec {
     provider: Provider,
     name: &'static str,
-    wait: bool,
     /// `auth_validate`: a prefix and a minimum length in characters.
     prefix: &'static str,
     min_length: usize,
@@ -259,7 +258,6 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
     KeySpec {
         provider: Provider::Plamo,
         name: "plamo",
-        wait: WAIT,
         prefix: "",
         min_length: 72,
         invalid: UiErrorCode::AuthPlamoLength,
@@ -271,7 +269,6 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
     KeySpec {
         provider: Provider::Gemini,
         name: "gemini",
-        wait: OPEN,
         prefix: "",
         min_length: 39,
         invalid: UiErrorCode::AuthGeminiLength,
@@ -283,7 +280,6 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
     KeySpec {
         provider: Provider::OpenAi,
         name: "openai",
-        wait: OPEN,
         prefix: "sk-",
         min_length: 164,
         invalid: UiErrorCode::AuthOpenaiInvalid,
@@ -295,7 +291,6 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
     KeySpec {
         provider: Provider::Groq,
         name: "groq",
-        wait: OPEN,
         prefix: "gsk",
         min_length: 40,
         invalid: UiErrorCode::AuthGroqInvalid,
@@ -307,7 +302,6 @@ const KEY_PROVIDERS: [KeySpec; 5] = [
     KeySpec {
         provider: Provider::OpenRouter,
         name: "openrouter",
-        wait: OPEN,
         prefix: "",
         min_length: 20,
         invalid: UiErrorCode::AuthOpenrouterInvalid,
@@ -1759,47 +1753,52 @@ impl Core {
 
 // ------------------------------------------------------------------------- endpoints
 
+/// Every request that saves or deletes a key, a URL or a model choice of a translation service,
+/// or checks LM Studio or Ollama, waits for start-up to end (`WAIT`). Start-up checks the engines
+/// with the settings it read first and keeps what it found without the credential lock, so a
+/// save that ran meanwhile was overwritten (RV-14 in `docs/spec/atomicity.md`, #2056). The reads
+/// answer from the start.
 pub(crate) fn add(b: &mut Builder<'_>) {
     b.command("/set/data/deepl_auth_key", WAIT, |core, key| core.set_deepl_key(key));
     for (index, spec) in KEY_PROVIDERS.iter().enumerate() {
-        b.command(&format!("/set/data/{}_auth_key", spec.name), spec.wait, move |core, key| {
+        b.command(&format!("/set/data/{}_auth_key", spec.name), WAIT, move |core, key| {
             core.set_registry_key(&KEY_PROVIDERS[index], key)
         });
         let provider = spec.provider;
-        b.command(&format!("/set/data/selected_{}_model", spec.name), spec.wait, move |core, model| {
+        b.command(&format!("/set/data/selected_{}_model", spec.name), WAIT, move |core, model| {
             core.set_model(provider, model)
         });
     }
 
     // The official machine translation APIs (core only, #277).
-    b.command("/set/data/google_cloud_auth_key", OPEN, |core, key| core.set_google_cloud_key(key));
-    b.with("/set/data/papago_client_id", OPEN, |core, data| core.set_papago_client_id(data));
-    b.command("/set/data/papago_auth_key", OPEN, |core, secret| core.set_papago_key(secret));
+    b.command("/set/data/google_cloud_auth_key", WAIT, |core, key| core.set_google_cloud_key(key));
+    b.with("/set/data/papago_client_id", WAIT, |core, data| core.set_papago_client_id(data));
+    b.command("/set/data/papago_auth_key", WAIT, |core, secret| core.set_papago_key(secret));
 
     b.with("/get/data/connected_lmstudio", OPEN, |core, _| {
         ok(json!(core.translation.lmstudio_connected.load(Ordering::SeqCst)))
     });
-    b.with("/run/lmstudio_connection", OPEN, |core, _| core.check_local_server(Provider::LmStudio));
+    b.with("/run/lmstudio_connection", WAIT, |core, _| core.check_local_server(Provider::LmStudio));
     b.with("/get/data/selectable_lmstudio_model_list", OPEN, |core, _| {
         ok(json!(core.local_server_models(Provider::LmStudio)))
     });
-    b.command("/set/data/selected_lmstudio_model", OPEN, |core, model| core.set_model(Provider::LmStudio, model));
-    b.with("/set/data/lmstudio_url", OPEN, |core, data| core.set_server_url(Provider::LmStudio, data));
+    b.command("/set/data/selected_lmstudio_model", WAIT, |core, model| core.set_model(Provider::LmStudio, model));
+    b.with("/set/data/lmstudio_url", WAIT, |core, data| core.set_server_url(Provider::LmStudio, data));
 
-    b.command("/set/data/openai_compatible_auth_key", OPEN, |core, key| core.set_compatible_key(key));
-    b.with("/set/data/openai_compatible_auth_key_and_url", OPEN, |core, data| core.set_compatible_key_and_url(data));
-    b.command("/set/data/selected_openai_compatible_model", OPEN, |core, model| core.set_model(Provider::OpenAiCompatible, model));
+    b.command("/set/data/openai_compatible_auth_key", WAIT, |core, key| core.set_compatible_key(key));
+    b.with("/set/data/openai_compatible_auth_key_and_url", WAIT, |core, data| core.set_compatible_key_and_url(data));
+    b.command("/set/data/selected_openai_compatible_model", WAIT, |core, model| core.set_model(Provider::OpenAiCompatible, model));
 
     b.with("/get/data/connected_ollama", OPEN, |core, _| {
         ok(json!(core.translation.ollama_connected.load(Ordering::SeqCst)))
     });
-    b.with("/run/ollama_connection", OPEN, |core, _| core.check_local_server(Provider::Ollama));
+    b.with("/run/ollama_connection", WAIT, |core, _| core.check_local_server(Provider::Ollama));
     b.with("/get/data/selectable_ollama_model_list", OPEN, |core, _| {
         ok(json!(core.local_server_models(Provider::Ollama)))
     });
-    b.command("/set/data/selected_ollama_model", OPEN, |core, model| core.set_model(Provider::Ollama, model));
+    b.command("/set/data/selected_ollama_model", WAIT, |core, model| core.set_model(Provider::Ollama, model));
     // Core only: where Ollama runs (Python always used localhost:11434).
-    b.with("/set/data/ollama_url", OPEN, |core, data| core.set_server_url(Provider::Ollama, data));
+    b.with("/set/data/ollama_url", WAIT, |core, data| core.set_server_url(Provider::Ollama, data));
 
     b.command("/set/data/selected_ctranslate2_weight_type", OPEN, |core, choice| core.set_weight_type(choice));
     b.with("/set/enable/translation", WAIT, |core, _| core.enable_translation());

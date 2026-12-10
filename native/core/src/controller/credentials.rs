@@ -29,7 +29,8 @@ struct Translation {
     engine: &'static str,
     list: Setting<Vec<Value>>,
     selected: Setting<Option<String>>,
-    /// Whether the endpoints wait for start-up (`"status": False` in Python's `mapping`).
+    /// Whether the reads wait for start-up (`"status": False` in Python's `mapping`). The delete
+    /// always waits (#2056).
     wait: bool,
 }
 
@@ -187,7 +188,8 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     for provider in TRANSLATION {
         let Translation { name, engine, list, selected, wait } = provider;
         b.add(&format!("/get/data/{name}_auth_key"), wait, read(b.core, keys::AUTH_KEYS, engine));
-        b.with(&format!("/delete/data/{name}_auth_key"), wait, move |core, _| {
+        // The deletes wait for start-up, as the saves do (`translation::add`, #2056).
+        b.with(&format!("/delete/data/{name}_auth_key"), WAIT, move |core, _| {
             core.delete_translation_key(engine, Some((list, selected)))
         });
         b.get(&format!("/get/data/selectable_{name}_model_list"), wait, list);
@@ -195,14 +197,14 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     }
 
     b.add("/get/data/openai_compatible_auth_key", OPEN, read(b.core, keys::AUTH_KEYS, "OpenAI_Compatible"));
-    b.with("/delete/data/openai_compatible_auth_key", OPEN, |core, _| {
+    b.with("/delete/data/openai_compatible_auth_key", WAIT, |core, _| {
         core.delete_translation_key(
             "OpenAI_Compatible",
             Some((keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, keys::SELECTED_OPENAI_COMPATIBLE_MODEL)),
         )
     });
     b.get("/get/data/openai_compatible_url", OPEN, keys::OPENAI_COMPATIBLE_URL);
-    b.with("/set/data/openai_compatible_url", OPEN, |core, data| {
+    b.with("/set/data/openai_compatible_url", WAIT, |core, data| {
         let key_saved = |config: &Config| config.read(keys::AUTH_KEYS).has("OpenAI_Compatible");
         core.set_endpoint_url(keys::OPENAI_COMPATIBLE_URL, key_saved, UiErrorCode::ConnectionOpenaiCompatibleUrlInvalid, data)
     });
@@ -214,18 +216,18 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     // Core only (#277): the Ollama URL and the official machine translation APIs.
     b.get("/get/data/ollama_url", OPEN, keys::OLLAMA_URL);
     b.add("/get/data/google_cloud_auth_key", OPEN, read(b.core, keys::AUTH_KEYS, "Google_Cloud_API"));
-    b.with("/delete/data/google_cloud_auth_key", OPEN, |core, _| core.delete_translation_key("Google_Cloud_API", None));
+    b.with("/delete/data/google_cloud_auth_key", WAIT, |core, _| core.delete_translation_key("Google_Cloud_API", None));
     b.get("/get/data/papago_client_id", OPEN, keys::PAPAGO_CLIENT_ID);
     b.add("/get/data/papago_auth_key", OPEN, read(b.core, keys::AUTH_KEYS, "Papago_API"));
-    b.with("/delete/data/papago_auth_key", OPEN, |core, _| core.delete_translation_key("Papago_API", None));
+    b.with("/delete/data/papago_auth_key", WAIT, |core, _| core.delete_translation_key("Papago_API", None));
 
     // Recognition
     for service in TRANSCRIPTION {
         let name = service.name;
         b.add(&format!("/get/data/{name}_auth_key"), OPEN, read(b.core, keys::TRANSCRIPTION_AUTH_KEYS, service.engine));
-        b.with(&format!("/delete/data/{name}_auth_key"), OPEN, move |core, _| core.delete_transcription_key(&service));
+        b.with(&format!("/delete/data/{name}_auth_key"), WAIT, move |core, _| core.delete_transcription_key(&service));
     }
-    b.with("/set/data/custom_whisper_url", OPEN, |core, data| {
+    b.with("/set/data/custom_whisper_url", WAIT, |core, data| {
         let key_saved = |config: &Config| config.read(keys::TRANSCRIPTION_AUTH_KEYS).has("Custom_Whisper");
         core.set_endpoint_url(keys::TRANSCRIPTION_CUSTOM_URL, key_saved, UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, data)
     });

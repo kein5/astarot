@@ -108,7 +108,7 @@
     },
     {
       "endpoint": "/set/data/selected_groq_whisper_model",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -123,7 +123,7 @@
     },
     {
       "endpoint": "/set/data/selected_openai_whisper_model",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -143,7 +143,7 @@
     },
     {
       "endpoint": "/set/data/selected_custom_whisper_model",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -158,7 +158,7 @@
     },
     {
       "endpoint": "/set/data/selected_deepgram_model",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1503,47 +1503,47 @@
     },
     {
       "endpoint": "/set/data/websocket_host",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/websocket_port",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/run/regenerate_websocket_auth_token",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/websocket_tls",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/enable/websocket_server",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/disable/websocket_server",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/enable/obs_browser_source",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/disable/obs_browser_source",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/obs_browser_source_port",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1618,7 +1618,7 @@
     },
     {
       "endpoint": "/delete/data/gemini_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1638,7 +1638,7 @@
     },
     {
       "endpoint": "/delete/data/openai_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1658,7 +1658,7 @@
     },
     {
       "endpoint": "/delete/data/groq_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1678,7 +1678,7 @@
     },
     {
       "endpoint": "/delete/data/openrouter_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1698,7 +1698,7 @@
     },
     {
       "endpoint": "/delete/data/openai_compatible_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1708,7 +1708,7 @@
     },
     {
       "endpoint": "/set/data/openai_compatible_url",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1748,7 +1748,7 @@
     },
     {
       "endpoint": "/delete/data/google_cloud_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1763,7 +1763,7 @@
     },
     {
       "endpoint": "/delete/data/papago_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1773,7 +1773,7 @@
     },
     {
       "endpoint": "/delete/data/groq_whisper_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1783,7 +1783,7 @@
     },
     {
       "endpoint": "/delete/data/openai_whisper_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1793,7 +1793,7 @@
     },
     {
       "endpoint": "/delete/data/custom_whisper_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -1803,12 +1803,12 @@
     },
     {
       "endpoint": "/delete/data/deepgram_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/custom_whisper_url",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -2382,6 +2382,11 @@
       "immediate": false
     },
     {
+      "endpoint": "/run/fetch_vocabulary",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/run/open_filepath_vocabulary_exports",
       "wait_for_init": false,
       "immediate": false
@@ -2418,57 +2423,57 @@
     },
     {
       "endpoint": "/set/data/gemini_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/selected_gemini_model",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/openai_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/selected_openai_model",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/groq_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/selected_groq_model",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/openrouter_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/selected_openrouter_model",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/google_cloud_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/papago_client_id",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/papago_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -2478,7 +2483,7 @@
     },
     {
       "endpoint": "/run/lmstudio_connection",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -2488,27 +2493,27 @@
     },
     {
       "endpoint": "/set/data/selected_lmstudio_model",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/lmstudio_url",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/openai_compatible_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/openai_compatible_auth_key_and_url",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/selected_openai_compatible_model",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -2518,7 +2523,7 @@
     },
     {
       "endpoint": "/run/ollama_connection",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -2528,12 +2533,12 @@
     },
     {
       "endpoint": "/set/data/selected_ollama_model",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/ollama_url",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
@@ -2788,27 +2793,27 @@
     },
     {
       "endpoint": "/set/data/groq_whisper_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/openai_whisper_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/custom_whisper_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/custom_whisper_auth_key_and_url",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {
       "endpoint": "/set/data/deepgram_auth_key",
-      "wait_for_init": false,
+      "wait_for_init": true,
       "immediate": false
     },
     {

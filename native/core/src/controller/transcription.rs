@@ -17,7 +17,7 @@
 
 use super::audio_devices::{CaptureOwner, Reopened, Source, SourceGuard};
 use super::messages::{Guard, Recognized};
-use super::routes::{Builder, OPEN};
+use super::routes::{Builder, OPEN, WAIT};
 use super::{Core, ok};
 use crate::errors::{ErrorReply, UiErrorCode};
 use crate::protocol::Reply;
@@ -1374,20 +1374,22 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         let area = &core.transcription;
         ok(json!({ "mic": area.recorder_level(Source::Mic), "speaker": area.recorder_level(Source::Speaker) }))
     });
-    b.command("/set/data/groq_whisper_auth_key", OPEN, |core, key| {
+    // A key saved during start-up was overwritten by start-up's check of the one before, so the
+    // saves wait for it to end (RV-14 in `docs/spec/atomicity.md`, #2056).
+    b.command("/set/data/groq_whisper_auth_key", WAIT, |core, key| {
         let base = core.services().transcription.endpoints.groq.clone();
         core.set_transcription_key("Groq_Whisper", key, base)
     });
-    b.command("/set/data/openai_whisper_auth_key", OPEN, |core, key| {
+    b.command("/set/data/openai_whisper_auth_key", WAIT, |core, key| {
         let base = core.services().transcription.endpoints.openai.clone();
         core.set_transcription_key("OpenAI_Whisper", key, base)
     });
-    b.command("/set/data/custom_whisper_auth_key", OPEN, |core, key| {
+    b.command("/set/data/custom_whisper_auth_key", WAIT, |core, key| {
         let base = core.config().read(keys::TRANSCRIPTION_CUSTOM_URL);
         core.set_transcription_key("Custom_Whisper", key, base)
     });
-    b.with("/set/data/custom_whisper_auth_key_and_url", OPEN, |core, data| core.set_custom_whisper_key_and_url(data));
-    b.command("/set/data/deepgram_auth_key", OPEN, |core, key| {
+    b.with("/set/data/custom_whisper_auth_key_and_url", WAIT, |core, data| core.set_custom_whisper_key_and_url(data));
+    b.command("/set/data/deepgram_auth_key", WAIT, |core, key| {
         let base = core.services().transcription.endpoints.deepgram.clone();
         core.set_transcription_key("Deepgram", key, base)
     });
