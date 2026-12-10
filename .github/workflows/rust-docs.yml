@@ -22,6 +22,7 @@ on:
       - 'tools/check_voice_distribution.py'
       - 'tools/distribution_policy.py'
       - 'tools/ci/apt_install.sh'
+      - 'tools/ci/setup_pipewire.sh'
       - 'tools/ci/use_private_pipewire.sh'
       - '.github/workflows/rust-docs.yml'
   push:
