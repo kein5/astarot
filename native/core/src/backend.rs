@@ -217,6 +217,11 @@ impl Backend {
             self.startup_failed("The start-up stopped on an internal error");
             return;
         }
+        // Temporary check for Issue #1073 (never merged): widens the window between the start-up's
+        // line and the opening of the endpoints that wait for start-up. Unset, nothing changes.
+        if let Some(ms) = std::env::var("ASTAROT_DIAG_OPEN_DELAY_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
         {
             let mut startup = self.startup();
             // Open `WAIT` endpoints before advertising readiness so `is_ready()` and
