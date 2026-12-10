@@ -18,6 +18,7 @@
 use astarot_core::config::Config;
 use astarot_i18n::keys::config_page::hotkeys as text;
 use astarot_i18n::keys::cpui::settings::hotkeys as own_text;
+use astarot_i18n::keys::config_page::saved_phrases as phrase_text;
 use astarot_i18n::keys::{main_page, quick_chat};
 use astarot_i18n::tr;
 use astarot_platform::{Chord, HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
@@ -42,6 +43,16 @@ pub const SERVED: [&str; 9] = [
     "toggle_tts",
     "toggle_rvc",
 ];
+
+/// The actions bound now: the [`SERVED`] ones, and each saved phrase's while the Saved phrases
+/// feature is on.
+pub fn served_actions(config: &Config) -> Vec<&'static str> {
+    let mut served = SERVED.to_vec();
+    if crate::saved_phrases_page::is_on(config) {
+        served.extend(crate::saved_phrases_page::SLOTS);
+    }
+    served
+}
 
 /// The actions of the "Stop and mute" part, first on the page.
 const STOP: [&str; 2] = ["stop_voice", "toggle_voice_mute"];
@@ -74,6 +85,14 @@ pub fn row_id(action: &str) -> &'static str {
         "toggle_transcription_receive" => "hotkeys.toggle_transcription_receive",
         "toggle_tts" => "hotkeys.toggle_tts",
         "toggle_rvc" => "hotkeys.toggle_rvc",
+        "saved_phrase_1" => "hotkeys.saved_phrase_1",
+        "saved_phrase_2" => "hotkeys.saved_phrase_2",
+        "saved_phrase_3" => "hotkeys.saved_phrase_3",
+        "saved_phrase_4" => "hotkeys.saved_phrase_4",
+        "saved_phrase_5" => "hotkeys.saved_phrase_5",
+        "saved_phrase_6" => "hotkeys.saved_phrase_6",
+        "saved_phrase_7" => "hotkeys.saved_phrase_7",
+        "saved_phrase_8" => "hotkeys.saved_phrase_8",
         _ => "hotkeys.other",
     }
 }
@@ -94,7 +113,10 @@ pub fn action_label(action: &str) -> String {
         }
         "toggle_tts" => tr!(text::toggle_voice_switch::LABEL, name = main_page::TTS.to_string()).to_string(),
         "toggle_rvc" => tr!(text::toggle_voice_switch::LABEL, name = main_page::RVC.to_string()).to_string(),
-        other => other.to_owned(),
+        other => match crate::saved_phrases_page::slot_number(other) {
+            Some(number) => tr!(phrase_text::hotkey::LABEL, number = number).to_string(),
+            None => other.to_owned(),
+        },
     }
 }
 
@@ -271,7 +293,43 @@ impl HotkeysPage {
         }
         self.paused = false;
         let saved = config.hotkeys().hotkeys;
-        self.unbound = bind_saved_hotkeys(hotkeys, &saved, &SERVED)
+        self.unbound = bind_saved_hotkeys(hotkeys, &saved, &served_actions(config))
+            .into_iter()
+            .map(|(action, _)| {
+                let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();
+                (action, keys)
+            })
+            .collect();
+    }
+
+    /// Another page that sets keys is shown (the Saved phrases page): the hotkeys are dropped
+    /// while it is, as for this page, and bound again by [`Self::left`] when it goes.
+    pub fn pause(&mut self, hotkeys: &dyn HotkeyService) {
+        if !self.paused {
+            hotkeys.unregister_all();
+            self.paused = true;
+        }
+    }
+
+    /// The row of `action`'s keys, drawn on another page that sets keys while the hotkeys are
+    /// paused ([`Self::pause`]): the Saved phrases page draws each phrase's key with it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn action_row(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, action: &'static str, config: &Config, link: Option<&CoreLink>, hotkeys: &dyn HotkeyService) {
+        let saved = config.hotkeys().hotkeys;
+        let ready = link.is_some_and(CoreLink::is_ready);
+        let busy = self.writes.has_pending();
+        self.row(ui, theme, page, action, &saved, link, hotkeys, ready, busy);
+    }
+
+    /// Binds the saved keys of the actions served now again, where the page is not shown and the
+    /// actions served changed: the Saved phrases feature was turned on or off.
+    pub fn rebind(&mut self, config: &Config, hotkeys: &dyn HotkeyService) {
+        if self.paused {
+            return;
+        }
+        let saved = config.hotkeys().hotkeys;
+        let served = served_actions(config);
+        self.unbound = bind_saved_hotkeys(hotkeys, &saved, &served)
             .into_iter()
             .map(|(action, _)| {
                 let keys = saved_keys(&saved, &action).map(|names| shown_keys(&names)).unwrap_or_default();

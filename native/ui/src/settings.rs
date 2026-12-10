@@ -53,6 +53,7 @@ use crate::device_page::DevicePage;
 use crate::experimental_page::ExperimentalPage;
 use crate::hotkeys_page::HotkeysPage;
 use crate::rvc_page::RvcPage;
+use crate::saved_phrases_page::{PhraseSender, SavedPhrasesPage};
 use crate::ocr_page::OcrPage;
 use crate::transcription_page::TranscriptionPage;
 use crate::tts_page::TtsPage;
@@ -307,6 +308,11 @@ pub struct SettingsApp {
     tts_page: TtsPage,
     /// The Voice changer (RVC) page.
     rvc: RvcPage,
+    /// The Saved phrases page, and what sends a phrase for its hotkey and the control panel.
+    saved_phrases: SavedPhrasesPage,
+    phrase_sender: PhraseSender,
+    /// The hotkey actions bound last, which change with the Saved phrases feature.
+    served_bound: Vec<&'static str>,
     /// The Experimental features page, with the avatar link's parts and names.
     experimental: ExperimentalPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
@@ -586,6 +592,9 @@ impl SettingsApp {
             transcription_page: TranscriptionPage::new(),
             tts_page: TtsPage::new(),
             rvc: RvcPage::new(),
+            saved_phrases: SavedPhrasesPage::new(),
+            phrase_sender: PhraseSender::new(),
+            served_bound: Vec::new(),
             experimental: ExperimentalPage::new(),
             page_to_open: None,
             appearance: AppearancePage::new(),
@@ -874,12 +883,13 @@ impl SettingsApp {
             self.translation_page.left(&self.config, link.as_deref());
             self.transcription_page.left(&self.config, link.as_deref());
             self.tts_page.left(&self.config, link.as_deref());
+            self.saved_phrases.left(&self.config, link.as_deref());
             self.experimental.left(&self.config, link.as_deref());
             self.rvc.left(&self.config, link.as_deref());
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
                 let until = Instant::now() + EXIT_QUEUED_SAVE_WAIT;
-                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link))
+                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.saved_phrases.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link))
                     && Instant::now() < until
                 {
                     std::thread::sleep(Duration::from_millis(5));
@@ -2047,6 +2057,7 @@ impl App for SettingsApp {
         self.transcription_page.left(&self.config, self.core_link.as_deref());
         self.tts_page.left(&self.config, self.core_link.as_deref());
         self.rvc.left(&self.config, self.core_link.as_deref());
+        self.saved_phrases.left(&self.config, self.core_link.as_deref());
         // A volume check stops with the window: no device stays open for a meter nobody sees.
         // What is typed on the Device and Appearance pages is sent as on leaving them.
         self.device.left(&self.config, self.core_link.as_deref());
@@ -2091,6 +2102,9 @@ impl App for SettingsApp {
         if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() {
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
             self.device.left(&self.config, self.core_link.as_deref());
+            // A phrase typed on the Saved phrases page is saved as on leaving it: no frame of the
+            // page notices that it went.
+            self.saved_phrases.left(&self.config, self.core_link.as_deref());
         }
         if app.windows().contains(&Window::MAIN) {
             self.main_window_is_open();
@@ -2218,6 +2232,13 @@ impl SettingsApp {
             "toggle_transcription_receive" => self.press_switch(Feature::Listening),
             "toggle_rvc" => self.press_switch(Feature::Rvc),
             "open_quick_chat" => CommandEffect::OpenQuickChat,
+            // A saved phrase's key: the phrase is sent as typed text, or its audio plays.
+            phrase if crate::saved_phrases_page::slot_number(phrase).is_some() => {
+                if let Some(link) = self.core_link.clone() {
+                    self.phrase_sender.send(&self.config, &link, phrase, &mut self.notices);
+                }
+                CommandEffect::None
+            }
             // An action this screen does not serve is never bound; one that arrives anyway does
             // nothing.
             _ => CommandEffect::None,
@@ -2292,6 +2313,15 @@ impl SettingsApp {
     /// comes that way: it takes the place of the switch's own, vaguer refusal.
     fn hear_notices(&mut self, link: &CoreLink) {
         self.notices.poll(link);
+        self.phrase_sender.poll(link, &mut self.notices);
+        // The saved phrases' keys are bound while their feature is on, and only then.
+        let served = crate::hotkeys_page::served_actions(&self.config);
+        if self.served_bound != served {
+            if !self.served_bound.is_empty() {
+                self.hotkeys_page.rebind(&self.config, self.platform.hotkeys.as_ref());
+            }
+            self.served_bound = served;
+        }
         if self.notices.heard("/run/enable_ocr_capture") {
             self.switches.dismiss_refusal(Feature::ChatReading);
         }
@@ -2551,6 +2581,17 @@ impl SettingsApp {
             self.io_flow.view()
         });
         let language_refusal = self.languages.refusal().map(str::to_owned);
+        // The saved phrases with words or audio, while their feature is on.
+        let phrases: Vec<crate::panel::PhraseButton> = if crate::saved_phrases_page::is_on(&self.config) {
+            crate::saved_phrases_page::SLOTS
+                .iter()
+                .zip(crate::saved_phrases_page::slots(&self.config))
+                .filter(|(_, slot)| !slot.text.trim().is_empty() || slot.audio.is_some())
+                .map(|(id, slot)| crate::panel::PhraseButton { slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut draft = std::mem::take(&mut self.message.text);
         let actions = self.panel.show(
             ui,
@@ -2569,6 +2610,7 @@ impl SettingsApp {
                 quick,
                 quick_refusal: quick_refusal.as_deref(),
                 flow: flow.as_ref(),
+                phrases: &phrases,
             },
             &mut draft,
         );
@@ -2630,6 +2672,12 @@ impl SettingsApp {
                 PanelAction::SendMessage => {
                     if let Some(link) = &link {
                         self.message.submit(link, rules);
+                    }
+                    ui.request_repaint();
+                }
+                PanelAction::SendPhrase(slot) => {
+                    if let Some(link) = &link {
+                        self.phrase_sender.send(&self.config, link, slot, &mut self.notices);
                     }
                     ui.request_repaint();
                 }
@@ -3301,8 +3349,23 @@ impl SettingsApp {
             if self.hotkeys_page.take_open_quick_chat() {
                 self.platform.commands.send(AppCommand::OpenQuickChat);
             }
+        } else if page.id() == PageId::SavedPhrases && !self.hidden_in_tray && !self.window_minimized() {
+            // The Saved phrases page: each phrase, its audio and its key. The hotkeys are paused
+            // while it is shown, as on the Hotkeys page.
+            let link = self.core_link.clone();
+            if let Some(link) = &link {
+                self.hotkeys_page.poll(link);
+                if let Some(wait) = self.saved_phrases.poll(link, self.platform.dialogs.as_ref(), Instant::now()) {
+                    ui.request_repaint_after(wait);
+                }
+            }
+            self.saved_phrases.show(ui, theme, page, &self.config, link.as_deref(), self.platform.dialogs.as_ref(), &mut self.hotkeys_page, self.platform.hotkeys.as_ref());
         } else {
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
+        }
+        if page.id() != PageId::SavedPhrases {
+            // Another page is shown: a phrase typed and not saved yet is saved, as on leaving it.
+            self.saved_phrases.left(&self.config, self.core_link.as_deref());
         }
 
         // The Chat reading (OCR) page: what chat reading does and what keeps it from running,

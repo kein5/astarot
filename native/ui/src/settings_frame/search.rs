@@ -131,6 +131,8 @@ pub mod sections {
     pub const HOTKEYS_STOP: &str = "hotkeys_stop";
     /// The key that opens Quick Chat, and the button that opens it.
     pub const HOTKEYS_QUICK_CHAT: &str = "hotkeys_quick_chat";
+    /// The saved phrases: each one's words, audio and key.
+    pub const SAVED_PHRASES: &str = "saved_phrases";
     /// The features being tried out, and the avatar link's parts and names.
     pub const EXPERIMENTAL_FEATURES: &str = "experimental_features";
     /// The voice changer: its state, choosing RVC, its model, runtime and numbers, its input.

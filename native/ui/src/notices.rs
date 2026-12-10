@@ -230,7 +230,8 @@ impl Notices {
         }
     }
 
-    fn add(&mut self, notice: Notice) {
+    /// Keeps a notice of the app's own until a window takes it.
+    pub fn add(&mut self, notice: Notice) {
         // The same notice is not stacked, and one that says an earlier one is over puts it away.
         self.waiting.retain(|waiting| waiting.key != notice.key && Some(&waiting.key) != notice.replaces.as_ref());
         if self.waiting.len() == WAITING_MAX {
