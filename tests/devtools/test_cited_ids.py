@@ -34,8 +34,10 @@ DEFINED_IN = {
     "CT": "docs/spec/contracts.md",
     "OI": "docs/spec/open-issues.md",
 }
-CITED = re.compile(r"\b(" + "|".join(DEFINED_IN) + r")-(\d{2})\b")
-ADR = re.compile(r"\bADR-(\d{1,4})\b")
+# Bounded by ASCII letters, digits and `_` rather than \b, which does not part an ID from the
+# Japanese next to it (契約のCT-02); ARR-01 and RO-012 are still other names.
+CITED = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(DEFINED_IN) + r")-(\d{2})(?![A-Za-z0-9_])")
+ADR = re.compile(r"(?<![A-Za-z0-9_])ADR-(\d{1,4})(?![A-Za-z0-9_])")
 ADR_FILE = re.compile(r"^adr-(\d+)-")
 JAPANESE_VERSION = re.compile(r"\n---\n+# [^\n]*（日本語版）")
 
@@ -54,7 +56,8 @@ def defined_ids():
     ids = set()
     for document in set(DEFINED_IN.values()):
         text = english_version((ROOT / document).read_text(encoding="utf-8"))
-        ids.update(f"{prefix}-{number}" for prefix, number in CITED.findall(text))
+        # Only the prefixes this document defines: a citation in another document is no definition.
+        ids.update(f"{prefix}-{number}" for prefix, number in CITED.findall(text) if DEFINED_IN[prefix] == document)
     return ids
 
 
@@ -99,11 +102,14 @@ class CitedIdTests(unittest.TestCase):
 
     def test_a_citation_is_checked_by_its_prefix(self):
         ids, adrs = {"RO-01", "CT-30"}, {12}
-        text = "// RO-01 and CT-30 (ADR-012)\n// RO-02, CT-31 and ADR-999\n// ARR-01, SEC-02, RO-1\n"
+        text = ("// RO-01 and CT-30 (ADR-012)\n// RO-02, CT-31 and ADR-999\n// ARR-01, SEC-02, RO-1, RO-012\n"
+                "// 契約のCT-32、ADR-998参照\n")
         self.assertEqual(unknown_citations("a.rs", text, ids, adrs), [
             "a.rs:2: RO-02 is not in docs/spec/realtime-path.md",
             "a.rs:2: CT-31 is not in docs/spec/contracts.md",
             "a.rs:2: ADR-999 has no file in docs/adr",
+            "a.rs:4: CT-32 is not in docs/spec/contracts.md",
+            "a.rs:4: ADR-998 has no file in docs/adr",
         ])
 
 

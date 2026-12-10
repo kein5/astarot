@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # Document: the start of the header of the tests' column, in English and in Japanese. A table
 # whose header has neither is not read.
 COLUMNS = {
-    "docs/spec/failure-recovery.md": ("Tests that check it", "確かめている試験"),
+    "docs/spec/failure-recovery.md": ("Tests that check it", "確かめている試験", "What checks it", "確かめているもの"),
     "docs/spec/realtime-path.md": ("Pinned by", "試験"),
 }
 TEST_NAME = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+){3,}$")
@@ -117,7 +117,9 @@ class SpecNamedTestsTests(unittest.TestCase):
             text = (ROOT / document).read_text(encoding="utf-8")
             columns = tests_columns(text, headers)
             with self.subTest(document=document):
-                self.assertTrue(columns, f"{document}: no column starting with {headers}")
+                # Each header names a table: a header renamed would leave its table unread.
+                for header in headers:
+                    self.assertTrue(tests_columns(text, (header,)), f"{document}: no column starting with {header}")
                 missing = [f"{document}:{line}: {problem}" for line, cell in columns
                            for span in SPAN.findall(cell) for problem in self.repository.problems(span)]
                 self.assertEqual(missing, [], "rename the test in the table, or name the one that checks the row now")
