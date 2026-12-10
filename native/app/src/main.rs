@@ -148,7 +148,7 @@ fn main() -> Result<(), cpui::Error> {
     }
     if platform.hotkeys.is_supported() {
         let saved = config.hotkeys().hotkeys;
-        for (action, error) in bind_saved_hotkeys(platform.hotkeys.as_ref(), &saved, &SettingsApp::SERVED_HOTKEYS) {
+        for (action, error) in bind_saved_hotkeys(platform.hotkeys.as_ref(), &saved, &astarot_ui::hotkeys_page::served_actions(&config)) {
             // The action's name and the kind of failure: neither names a key the user typed.
             let reason = match error {
                 HotkeyError::AlreadyRegistered(_) => "already_registered",
