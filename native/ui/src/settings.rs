@@ -2139,7 +2139,6 @@ impl App for SettingsApp {
             let waker = app.waker();
             self.voice_clock = VoiceClock::start(move || waker.wake());
         }
-        self.sync_voice();
         // Also while no window draws: a stop of the GPU check pressed before the check ran is
         // sent, and a folder of the logs saved with "Open" is opened once it is taken.
         if let Some(link) = self.core_link.clone() {
@@ -2184,6 +2183,9 @@ impl App for SettingsApp {
                 }
             }
         }
+        // After the commands: a press that waited for the core's first answers is carried out
+        // here, and a second press already in the inbox takes it back before it is sent.
+        self.sync_voice();
         // A window closed to the tray leaves no window open and the app running. That holds
         // until the window is seen open again: a window asked for is not open yet when this
         // turn ends, and one that could not be made leaves the tray able to ask again.
@@ -2287,7 +2289,13 @@ impl SettingsApp {
     /// a hotkey pressed before the core answers then starts from it, and takes a start back
     /// where it would otherwise ask for it a second time.
     fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
-        if !self.switches.press(feature, link, self.realtime.as_deref(), inputs, now) {
+        let pressed = self.switches.press(feature, link, self.realtime.as_deref(), inputs, now);
+        // Mic input's start that waited and was taken back, from wherever: the tray no longer
+        // asked for it.
+        if feature == Feature::MicInput && !self.switches.is_queued(Feature::MicInput) {
+            self.tray_mic_asked = false;
+        }
+        if !pressed {
             return;
         }
         match (feature, self.switches.asked_of(feature)) {
@@ -2337,20 +2345,23 @@ impl SettingsApp {
             // The tray's Mic input waits in the switch's own queue, so that a second press from
             // anywhere takes it back. Once the answers are in, a blocked one is not pressed: the
             // control panel opens with why, as nothing else shows it for a press from the tray.
-            if !self.switches.is_queued(Feature::MicInput) {
-                self.tray_mic_asked = false;
-            }
+            let mut mic_blocked = false;
             if self.tray_mic_asked && self.switches.is_known() {
                 self.tray_mic_asked = false;
                 // The press that waits makes the switch look on its way: the reason is read as
                 // the switch would show it without that press.
                 if self.switches.block_unqueued(Feature::MicInput, &inputs, now).is_some() {
                     self.switches.forget_queued(Feature::MicInput);
-                    self.switches.explain(Feature::MicInput);
-                    self.platform.commands.send(AppCommand::OpenControlPanel);
+                    mic_blocked = true;
                 }
             }
             self.press_queued_switch(&link, &inputs, now);
+            // Said after the other presses that waited: each of them may show its own reason,
+            // and the panel opened for the tray's press shows Mic input's.
+            if mic_blocked {
+                self.switches.explain(Feature::MicInput);
+                self.platform.commands.send(AppCommand::OpenControlPanel);
+            }
         }
         Some(self.voice.next_poll(now))
     }
