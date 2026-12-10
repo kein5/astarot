@@ -647,6 +647,34 @@ fn the_start_up_asks_only_the_selected_service_and_checks_another_when_it_is_sel
 }
 
 #[test]
+fn a_key_deleted_while_its_engine_is_checked_does_not_come_back_with_the_old_key_s_models() {
+    // RV-06 (`docs/spec/atomicity.md`): selecting an engine the start-up left unchecked asks its
+    // service outside the credential lock, so a deletion of the key is not held up meanwhile.
+    // What the service then found for the old key is not kept: the deletion decided that the
+    // engine has no models and cannot be used.
+    let run = start(json!({
+        "SELECTED_TRANSCRIPTION_ENGINE": "Deepgram",
+        "TRANSCRIPTION_AUTH_KEYS": { "Groq_Whisper": KEY, "OpenAI_Whisper": null, "Custom_Whisper": null, "Deepgram": KEY },
+        "SELECTED_DEEPGRAM_MODEL": "nova-3",
+    }));
+    let (open, gate) = std::sync::mpsc::channel();
+    *run.asr.behaviour.compatible_models_gate.lock().unwrap() = Some(gate);
+    let mark = run.ui.send("/set/data/selected_transcription_engine", Some(json!("Groq_Whisper")));
+    eventually("Groq asked for its models", || run.asr.requested("GET /groq/") >= 1);
+    assert_eq!(run.ui.ok("/delete/data/groq_whisper_auth_key", None), Value::Null);
+    open.send(()).unwrap();
+    let answer = run.ui.wait_endpoint(mark, "/set/data/selected_transcription_engine");
+    assert_eq!(answer["status"], 200, "{answer}");
+
+    assert_eq!(run.ui.ok("/get/data/groq_whisper_auth_key", None), Value::Null);
+    assert_eq!(run.ui.ok("/get/data/selectable_groq_whisper_model_list", None), json!([]), "the old key's models came back");
+    assert_eq!(run.ui.ok("/get/data/selected_groq_whisper_model", None), Value::Null);
+    let offered = run.ui.ok("/get/data/selectable_transcription_engines", None);
+    assert!(!offered.as_array().unwrap().contains(&json!("Groq_Whisper")), "Groq is offered without a key: {offered}");
+    run.ui.stop();
+}
+
+#[test]
 fn a_saved_google_engine_loads_as_none_and_google_is_not_offered() {
     // A config.json of 0.4 or earlier with the retired Google web speech engine.
     let run = start(json!({ "SELECTED_TRANSCRIPTION_ENGINE": "Google", "LOCAL_ASR_MIGRATION": 2 }));
