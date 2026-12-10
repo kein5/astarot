@@ -290,8 +290,11 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
                 updateError(null);
                 settled();
             } else if (response === false || reply?.status) {
-                // Keep failed writes dirty even if a refresh has the same value.
-                if (reply?.status) uncertain.current = undefined;
+                // Keep failed writes dirty even if a refresh has the same value. A refusal that ran
+                // came after the earlier save under the same lock, which has been made or not. A 423
+                // did not run (its lock stayed busy, or start-up had not ended): the earlier save
+                // may still be made, and the next patch still sends what it gave.
+                if (reply?.status && reply.status !== 423) uncertain.current = undefined;
                 tracker.answered(id, false, reply?.result);
                 settled();
             } else {
