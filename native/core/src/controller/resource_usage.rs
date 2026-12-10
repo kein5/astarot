@@ -105,9 +105,20 @@ pub fn line_gpu(gpus: &[Gpu]) -> Option<&Gpu> {
     gpus.iter().filter(|gpu| gpu.total.is_some_and(|total| total >= INTEGRATED_BELOW)).max_by_key(|gpu| gpu.total)
 }
 
-/// One decimal of a percent, as the readout shows it.
-fn tenth(percent: f64) -> f64 {
-    (percent * 10.0).round() / 10.0
+/// The parts' shares to one decimal of a percent, as the readout shows them, and still 100% at most
+/// together: rounded each on its own, three shares of 33.36, 33.36 and 33.28% would add up to
+/// 100.1%. While they pass 100% together, the part rounded up the most gives a tenth back. Parts
+/// under 100% together are rounded as they are.
+fn tenths(share: CpuShare) -> CpuShare {
+    let exact = [share.speech, share.conversion, share.other].map(|percent| percent * 10.0);
+    let mut rounded = exact.map(f64::round);
+    while rounded.iter().sum::<f64>() > 1000.0 {
+        let up = |part: usize| rounded[part] - exact[part];
+        let Some(most) = (0..rounded.len()).filter(|&part| rounded[part] > 0.0).max_by(|&a, &b| up(a).total_cmp(&up(b))) else { break };
+        rounded[most] -= 1.0;
+    }
+    let [speech, conversion, other] = rounded.map(|tenths| tenths / 10.0);
+    CpuShare { speech, conversion, other }
 }
 
 impl ResourceUsage {
@@ -168,7 +179,7 @@ impl ResourceUsage {
         let ram = sample.map(|sample| Memory { app: sample.ram.clone(), size: sample.ram_size, used: sample.ram_used, line: ram_line });
         let vram = gpu.map(|gpu| Memory { app: gpu.app.clone(), size: gpu.total, used: gpu.used, line: vram_line });
         let level = level(&ram.iter().chain(vram.iter()).collect::<Vec<_>>());
-        let cpu = state.cpu.map(|share| CpuShare { speech: tenth(share.speech), conversion: tenth(share.conversion), other: tenth(share.other) });
+        let cpu = state.cpu.map(tenths);
         json!({
             "state": phase,
             "age_ms": oldest.map(|at| at.elapsed().as_millis() as u64),
@@ -227,6 +238,22 @@ mod tests {
         // What is not known never colours the readout.
         let unknown = Memory { app: AppUsage { speech: 9 * GIB, conversion: 0, other: 0 }, size: None, used: None, line: None };
         assert_eq!(level(&[&unknown]), Some(Level::Within));
+    }
+
+    #[test]
+    fn the_shares_to_a_tenth_stay_within_100_percent_together() {
+        let share = |speech, conversion, other| CpuShare { speech, conversion, other };
+        let parts = |share: CpuShare| [share.speech, share.conversion, share.other];
+        // One processor over 2 s, 667.2, 667.2 and 665.6 ms: 100.1% if each were rounded alone.
+        let held = tenths(share(33.36, 33.36, 33.28));
+        assert!(held.total() <= 100.0 + 1e-9, "{held:?}");
+        assert_eq!(parts(held).iter().filter(|&&part| part == 33.3).count(), 2, "one of the parts rounded up the most gives a tenth back: {held:?}");
+        assert_eq!(parts(held).iter().filter(|&&part| part == 33.4).count(), 1, "{held:?}");
+        // Under 100% together, each part is rounded as it is.
+        assert_eq!(parts(tenths(share(30.0, 30.04, 29.96))), [30.0, 30.0, 30.0]);
+        assert_eq!(parts(tenths(share(12.34, 0.06, 87.61))), [12.3, 0.1, 87.6]);
+        // A whole 100% stays whole.
+        assert_eq!(parts(tenths(share(0.0, 0.0, 100.0))), [0.0, 0.0, 100.0]);
     }
 
     #[test]
