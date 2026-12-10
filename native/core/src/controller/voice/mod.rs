@@ -1956,15 +1956,15 @@ impl Core {
             rvc: options.get("engine").and_then(Value::as_str) == Some("rvc"),
             device: options.get("device").and_then(Value::as_str).unwrap_or("auto").to_owned(),
         });
+        // A start that would be refused reads in no role, and loads nothing.
+        let roles = Voice::roles_of(self, &settings, self.config().read(keys::ENABLE_TRANSLATION)).unwrap_or_default();
         VoiceBudget {
             tts_on: enabled || starting,
             // Text to speech that is on starts no server when the tab changes: only a start reads
-            // the roles in. A start that would be refused reads in no role, and loads nothing.
-            tts_roles: if enabled && !starting {
-                Vec::new()
-            } else {
-                Voice::roles_of(self, &settings, self.config().read(keys::ENABLE_TRANSLATION)).unwrap_or_default()
-            },
+            // the roles in.
+            tts_roles: if enabled && !starting { Vec::new() } else { roles.clone() },
+            // While it is on, a message read now starts in-app VOICEVOX's worker.
+            spoken_roles: if enabled { roles } else { Vec::new() },
             voicevox_on_gpu: matches!(settings.voicevox_device_on(voice.tts_platform()), astarot_tts::settings::Device::Gpu),
             voicevox_running: voice.voicevox.placement().map(|device| device == astarot_voicevox::protocol::Device::Gpu),
             rvc_on: conversion.is_some(),
@@ -2518,10 +2518,12 @@ mod tests {
 
         let off = core.voice_budget();
         assert_eq!((off.tts_on, off.tts_roles.clone(), off.voicevox_running, off.conversion.clone(), off.rvc_on), (false, roles.clone(), None, None, false));
+        assert_eq!(off.spoken_roles, Vec::<&str>::new(), "off, no message is read");
 
         assert!(voice.bus.set_enabled(true, None));
         let on = core.voice_budget();
         assert_eq!((on.tts_on, on.tts_roles), (true, Vec::new()), "the tab or settings changed while it is on start nothing");
+        assert_eq!(on.spoken_roles, roles, "a message read now: in-app VOICEVOX starts its worker for it");
 
         let attempt = Arc::new(AtomicBool::new(false));
         voice.owner.lock().unwrap().attempts.push(Arc::clone(&attempt));
@@ -2563,6 +2565,8 @@ pub(crate) struct VoiceBudget {
     pub tts_on: bool,
     /// The roles a start reads in, while text to speech is off or starting; none while it is on.
     pub tts_roles: Vec<&'static str>,
+    /// The roles a message read now is read in, while text to speech is on.
+    pub spoken_roles: Vec<&'static str>,
     /// In-app VOICEVOX is saved to run on the GPU.
     pub voicevox_on_gpu: bool,
     /// In-app VOICEVOX's worker, starting or ready: whether it runs on the GPU.

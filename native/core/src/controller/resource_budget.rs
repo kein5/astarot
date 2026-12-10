@@ -413,6 +413,10 @@ pub struct Settings<'a> {
     /// them from the modes and the languages: a server of a role it does not read is not started.
     /// None while it is on and no start is under way: a change of tab starts no server.
     pub tts_roles: &'a [&'static str],
+    /// The roles a message read now is read in, while text to speech is on: in-app VOICEVOX
+    /// starts its worker for the next message (`InAppVoicevox::synthesize`), where a speech.cpp
+    /// server is started only by a start of text to speech.
+    pub spoken_roles: &'a [&'static str],
     /// Text to speech is on, or a start of it is under way: the servers and the worker that run
     /// count until they are released, whatever engine or server the settings name now.
     pub tts_on: bool,
@@ -469,7 +473,10 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
     // What a start would load for the roles it reads in, and while text to speech is on or
     // starting also what it holds: a server or a worker that runs counts until it is released.
     let japanese_server = reads("japanese") && voice.japanese_engine == astarot_tts::settings::SPEECHCPP && voice.japanese_server == "bundled";
-    let in_app = reads("japanese") && voice.japanese_engine == astarot_tts::settings::VOICEVOX_CORE;
+    // In-app VOICEVOX also while text to speech is on and a message read now is in Japanese: the
+    // message starts its worker, as the engine may have been chosen since the start.
+    let in_app = voice.japanese_engine == astarot_tts::settings::VOICEVOX_CORE
+        && (reads("japanese") || (settings.tts_on && settings.spoken_roles.contains(&"japanese")));
     let multilingual_server = reads("multilingual") && voice.multilingual_server == "bundled";
     let mut tts = Prediction::default();
     for (started, profile) in [(japanese_server, Profile::Japanese), (multilingual_server, Profile::Multilingual)] {
@@ -642,6 +649,7 @@ impl Core {
             running: &running,
             voice: &config.read(keys::VOICE_SETTINGS),
             tts_roles: &voice.tts_roles,
+            spoken_roles: &voice.spoken_roles,
             tts_on: voice.tts_on,
             voicevox_on_gpu: voice.voicevox_on_gpu,
             direct: &config.read(keys::DIRECT_VOICE_SETTINGS),
@@ -651,11 +659,11 @@ impl Core {
         };
         let predictions = predictions(&settings, machine.gpu.is_some());
         // A switch is on as it shows: its setting, or its realtime session (whose start turns the
-        // recorder's setting off), or a start of it under way.
+        // recorder's setting off) until it ends or fails, or a start of it under way.
         let on = [
             translation_on || self.starting(Feature::Translation),
-            config.read(keys::ENABLE_TRANSCRIPTION_SEND) || self.realtime_requested(Source::Mic) || self.starting(Feature::TranscriptionSend),
-            config.read(keys::ENABLE_TRANSCRIPTION_RECEIVE) || self.realtime_requested(Source::Speaker) || self.starting(Feature::TranscriptionReceive),
+            config.read(keys::ENABLE_TRANSCRIPTION_SEND) || self.realtime_session_on(Source::Mic) || self.starting(Feature::TranscriptionSend),
+            config.read(keys::ENABLE_TRANSCRIPTION_RECEIVE) || self.realtime_session_on(Source::Speaker) || self.starting(Feature::TranscriptionReceive),
             config.read(keys::ENABLE_OCR_CAPTURE) || self.starting(Feature::Ocr),
             voice.tts_on,
             voice.rvc_on || self.starting(Feature::Rvc),
@@ -817,6 +825,7 @@ mod tests {
             running: &none,
             voice: &voice,
             tts_roles: &["japanese"],
+            spoken_roles: &[],
             tts_on: false,
             voicevox_on_gpu: true,
             direct: &direct,
@@ -884,6 +893,7 @@ mod tests {
             running: &none,
             voice: &voice,
             tts_roles: &["japanese"],
+            spoken_roles: &[],
             tts_on: false,
             voicevox_on_gpu: true,
             direct: &cuda,
@@ -988,6 +998,7 @@ mod tests {
                 running,
                 voice: &self.voice,
                 tts_roles: &["japanese"],
+                spoken_roles: &[],
                 tts_on: false,
                 voicevox_on_gpu: false,
                 direct: &self.direct,
@@ -1069,6 +1080,9 @@ mod tests {
         let read = |running: &Running, on_gpu: bool, tts_on: bool, roles: &'static [&'static str]| {
             loads(&Settings { voice: &voicevox, voicevox_on_gpu: on_gpu, tts_on, tts_roles: roles, ..saved.settings(running) }, true)[4]
         };
+        let spoken = |running: &Running, on_gpu: bool, roles: &'static [&'static str]| {
+            loads(&Settings { voice: &voicevox, voicevox_on_gpu: on_gpu, tts_on: true, tts_roles: &[], spoken_roles: roles, ..saved.settings(running) }, true)[4]
+        };
         assert_eq!(read(&none, false, false, &["japanese"]), VOICEVOX_IN_APP.in_ram(), "not started: as saved");
         assert_eq!(read(&none, true, false, &["japanese"]), VOICEVOX_IN_APP);
         let on_gpu = Running { voicevox: Some(true), ..Running::default() };
@@ -1078,6 +1092,13 @@ mod tests {
         // Off, a worker left running counts for a start that reads Japanese with it.
         assert_eq!(read(&on_gpu, false, false, &["japanese"]), VOICEVOX_IN_APP);
         assert_eq!(read(&on_gpu, false, false, &["multilingual"]), Load::default());
+        // On, with no worker yet (the engine chosen since the start): the next message read in
+        // Japanese starts it on the saved device, so it counts there; one read in another language
+        // starts nothing.
+        assert_eq!(spoken(&none, true, &["japanese"]), VOICEVOX_IN_APP);
+        assert_eq!(spoken(&none, false, &["japanese"]), VOICEVOX_IN_APP.in_ram());
+        assert_eq!(spoken(&none, true, &["multilingual"]), Load::default());
+        assert_eq!(spoken(&on_cpu, true, &["japanese"]), VOICEVOX_IN_APP.in_ram(), "the worker that runs, until the next message replaces it");
     }
 
     /// The voice changer counts a conversion that runs by the device its start took, and one not

@@ -469,6 +469,12 @@ impl Core {
         self.realtime().state().requested[index(source)]
     }
 
+    /// Whether a source's realtime session counts as its switch on for the memories (#1971): asked
+    /// for, starting or running, and not ended, failed or stopping, as the switch shows it.
+    pub(crate) fn realtime_session_on(&self, source: Source) -> bool {
+        Self::realtime_active(&self.realtime().state(), source)
+    }
+
     /// Whether a source listens, or waits for Settings to close to listen again: proxy
     /// conversation keeps its session meanwhile (#1563).
     pub(crate) fn realtime_listening(&self, source: Source) -> bool {
@@ -1871,6 +1877,14 @@ mod tests {
         core.realtime().state().requested = [false, true];
         assert_eq!(on()[1..3], [false, true], "Listening's session");
         core.realtime().state().requested[1] = false;
+        // A session that has ended, failed or is stopping is not counted: the switch shows off,
+        // though the session is still asked for until its source is stopped.
+        let session = place_session(&core, Source::Mic);
+        assert_eq!(on()[1], true, "a session placed and starting");
+        assert!(session.close(std::time::Duration::from_secs(3)));
+        assert!(core.realtime().state().requested[0]);
+        assert_eq!(on()[1], false, "a session that has ended");
+        core.stop_realtime(Some(RealtimeSource(Source::Mic)));
     }
 
     // #1999: a switch ON that found Mic input's session running started nothing. Coming between a
@@ -2044,6 +2058,39 @@ mod tests {
         Core::new(config, Arc::new(crate::log::Log::disabled()), Arc::new(Silent), super::super::Services::default())
     }
 
+    /// What a start of `source`'s realtime session does under the state's lock, before it lets
+    /// the lock go: the session asked for and placed as the source's owner, not started.
+    fn place_session(core: &Arc<Core>, source: Source) -> Session {
+        let i = index(source);
+        let mut state = core.realtime().state();
+        let generation = advance(&mut state, i);
+        state.requested[i] = true;
+        let options = Options {
+            base_url: "http://127.0.0.1:9".into(),
+            model: speechcpp::Model {
+                id: "model".into(),
+                languages: vec!["ja".into()],
+                accepts_language: true,
+                detects_language: false,
+                options: Vec::new(),
+            },
+            language: "ja".into(),
+            vocabulary: Vec::new(),
+            silence_duration_ms: None,
+            vad_threshold_percent: None,
+            diarizes: false,
+            limits: Default::default(),
+            diagnostics: None,
+        };
+        let endpoint = Endpoint { cookie: 1, serial: 1, name: "mic".into(), media_class: "Audio/Source".into() };
+        let platform = Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new());
+        let session = Session::new(source, options, endpoint, platform);
+        let delivery = core.realtime_delivery(source, generation, &session, false, None, String::new());
+        let owner = Owner { id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint: "mic".into() };
+        state.owners[i] = Some(owner);
+        session
+    }
+
     // RR-05 (#1999): a start places its session and delivery as the source's owner under the
     // state's lock, lets the lock go, then starts them. A stop that lands in between stops the
     // owner first: the session refuses to start, and the start gives up before it starts the
@@ -2058,35 +2105,7 @@ mod tests {
         let source = Source::Mic;
         let i = index(source);
         // What the start does under the state's lock, before it lets the lock go.
-        let session = {
-            let mut state = core.realtime().state();
-            let generation = advance(&mut state, i);
-            state.requested[i] = true;
-            let options = Options {
-                base_url: "http://127.0.0.1:9".into(),
-                model: speechcpp::Model {
-                    id: "model".into(),
-                    languages: vec!["ja".into()],
-                    accepts_language: true,
-                    detects_language: false,
-                    options: Vec::new(),
-                },
-                language: "ja".into(),
-                vocabulary: Vec::new(),
-                silence_duration_ms: None,
-                vad_threshold_percent: None,
-                diarizes: false,
-                limits: Default::default(),
-                diagnostics: None,
-            };
-            let endpoint = Endpoint { cookie: 1, serial: 1, name: "mic".into(), media_class: "Audio/Source".into() };
-            let platform = Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new());
-            let session = Session::new(source, options, endpoint, platform);
-            let delivery = core.realtime_delivery(source, generation, &session, false, None, String::new());
-            let owner = Owner { id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint: "mic".into() };
-            state.owners[i] = Some(owner);
-            session
-        };
+        let session = place_session(&core, source);
         // The stop: the main window's `/run/stop_realtime_asr` for the source.
         core.stop_realtime(Some(RealtimeSource(source)));
         // The start goes on: its session refuses to start, so it does not start the delivery.

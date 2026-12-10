@@ -239,7 +239,11 @@ fn the_hub_tells_where_its_servers_run_and_where_auto_went_last() {
     assert_eq!(hub.placed(Profile::Japanese), None, "a server that has stopped runs nowhere");
     assert!(hub.auto_on_cpu(), "the run that has ended still tells where `auto` goes");
 
-    // A start that asked for the CPU tells nothing of `auto`.
+    // A start that asked for the CPU tells nothing of `auto`, also when it takes the place of the
+    // `auto` start's server.
+    start(Profile::Japanese, "cpu");
+    assert!(hub.auto_on_cpu(), "the start that took the `auto` start's place lost where it went");
+    stop(Profile::Japanese);
     start(Profile::Multilingual, "cpu");
     assert!(hub.auto_on_cpu());
     stop(Profile::Multilingual);

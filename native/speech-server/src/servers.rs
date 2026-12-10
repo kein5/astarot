@@ -27,6 +27,9 @@ struct Shared {
     /// One per profile, in [`Profile::ALL`] order.
     slots: [Slot; Profile::ALL.len()],
     next_owner: u64,
+    /// The latest `auto` start among the owners a later start has replaced, by owner id: whether
+    /// it computes on the CPU ([`SpeechServers::auto_on_cpu`]).
+    replaced_auto: Option<(u64, bool)>,
 }
 
 type EndHook = Box<dyn Fn(Profile, u64) + Send + Sync>;
@@ -53,7 +56,7 @@ impl SpeechServers {
     /// `on_end` is replaced by this owner's.
     pub fn with_hooks(launch: Launch, on_end: Option<EndHook>, hooks: Option<ServerHooks>) -> SpeechServers {
         let slot = || Slot { owner: None, generation: 0, run: None };
-        let shared = Shared { closed: false, slots: std::array::from_fn(|_| slot()), next_owner: 0 };
+        let shared = Shared { closed: false, slots: std::array::from_fn(|_| slot()), next_owner: 0, replaced_auto: None };
         SpeechServers { inner: Arc::new(Inner { launch, shared: Mutex::new(shared), on_end, hooks }) }
     }
 
@@ -111,7 +114,8 @@ impl SpeechServers {
     /// Whether the latest start that asked for `auto` computes on the CPU: an `auto` start on
     /// this PC chooses the same until a GPU, a driver or a Vulkan loader comes or goes (on Linux,
     /// the CPU build when the Vulkan build lists no device, [`Code::SpeechServerCpuFallback`]).
-    /// A run that has ended still tells it. False before any `auto` start has chosen its build.
+    /// A run that has ended still tells it, also once a start that asked for another device has
+    /// taken its place. False before any `auto` start has chosen its build.
     pub fn auto_on_cpu(&self) -> bool {
         let shared = self.inner.shared.lock().unwrap();
         shared
@@ -119,6 +123,7 @@ impl SpeechServers {
             .iter()
             .filter_map(|slot| slot.owner.as_ref())
             .filter_map(|(id, owner)| owner.placed().auto_on_cpu.map(|on_cpu| (*id, on_cpu)))
+            .chain(shared.replaced_auto)
             .max_by_key(|(id, _)| *id)
             .is_some_and(|(_, on_cpu)| on_cpu)
     }
@@ -137,6 +142,13 @@ impl SpeechServers {
             if matches!(old.health().state, State::Ready | State::Preparing) || !old.close(Duration::ZERO) {
                 return Err(Code::SpeechServerBusy);
             }
+        }
+        // The owner this start replaces still tells where its `auto` start went.
+        let replaced = shared.slots[profile.index()].owner.as_ref().and_then(|(id, old)| old.placed().auto_on_cpu.map(|on_cpu| (*id, on_cpu)));
+        if let Some((id, on_cpu)) = replaced
+            && shared.replaced_auto.is_none_or(|(latest, _)| latest < id)
+        {
+            shared.replaced_auto = Some((id, on_cpu));
         }
         let run = shared.slots[profile.index()].generation + 1;
         let id = shared.next_owner;
