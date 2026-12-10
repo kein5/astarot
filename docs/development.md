@@ -598,6 +598,7 @@ The development CLI does not install hooks on its own. To install them, a develo
 - No step rewrites files. To skip the hooks once, use `HK=0 git commit ...`.
 - The commit message hook moved to hk (2026-11-21, decision 2 of #837). Without hk, you can also install it with `cog install-hook commit-msg`. In a clone with both installed, Git 2.54 or later checks the message twice (this does no harm). hk's commit-msg step lets `fixup!` and similar commits through for `git rebase --autosquash`, and that part is written in shell, so it runs with `sh` on Windows too.
 - To run on every file, use `hk run pre-commit --all`. Even then, gitleaks reads only the staged changes. Check a range of commits with `check --scope secrets`.
+- The steps other than gitleaks read the files as they are in the working tree, not as they are staged: `hk.pkl` leaves hk's `stash` at its default, `none`, so unstaged changes stay in place. A diagram page rebuilt with `mise run diagrams` but left unstaged lets spec-diagrams pass while the commit keeps the old page, so stage the pages with their sources.
 - `check --scope hooks` checks `hk.pkl` with `hk validate`. The first time, it downloads the hk settings package at the pinned version from the GitHub releases.
 
 ## Use in CI and reproducibility
@@ -1302,6 +1303,7 @@ CLIは指定refとHEADの共通祖先を求め、その後のコミットだけ�
 - どの手順もファイルを書き換えません。1回だけ飛ばすときは `HK=0 git commit ...` です。
 - コミットメッセージのフックはhkに寄せました（2026-11-21、#837の判断2）。hkを使わないときは `cog install-hook commit-msg` でも入れられます。両方を入れた複製では、Git 2.54以降ではメッセージを2回確かめます（害はありません）。hkのcommit-msgは、`git rebase --autosquash` のために `fixup!` などのコミットを通す手順をシェルで書いているので、Windowsでも `sh` で動かします。
 - すべてのファイルに流すときは `hk run pre-commit --all` です。gitleaksはそのときもステージした変更だけを見ます。コミットの範囲は `check --scope secrets` で確かめます。
+- gitleaks以外の手順は、ステージした内容ではなく、作業ツリーにあるファイルを読みます。`hk.pkl` はhkの `stash` を既定の `none` のままにしているので、ステージしていない変更はそのまま残ります。`mise run diagrams` で作り直した図のページをステージしないままにすると、spec-diagramsは通り、コミットには古いページが残ります。ページは元の資料と一緒にステージします。
 - `check --scope hooks` は `hk.pkl` を `hk validate` で確かめます。初回は、固定した版のhkの設定のパッケージをGitHubのリリースから取得します。
 ## CIでの利用と再現性
 
