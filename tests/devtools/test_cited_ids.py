@@ -123,6 +123,18 @@ class CitedIdTests(unittest.TestCase):
         self.assertEqual(english_version(text), "| RO-01 | one |\n")
         self.assertEqual(english_version("| RO-01 | one |\n"), "| RO-01 | one |\n")
 
+    def test_a_citation_is_checked_by_its_prefix(self):
+        ids, adrs = {"RO-01", "CT-30"}, {12}
+        text = ("// RO-01 and CT-30 (ADR-012)\n// RO-02, CT-31 and ADR-999\n// ARR-01, SEC-02, RO-1, RO-012\n"
+                "// 契約のCT-32、ADR-998参照\n")
+        self.assertEqual(unknown_citations("a.rs", text, ids, adrs), [
+            "a.rs:2: RO-02 is not in docs/spec/realtime-path.md",
+            "a.rs:2: CT-31 is not in docs/spec/contracts.md",
+            "a.rs:2: ADR-999 has no file in docs/adr",
+            "a.rs:4: CT-32 is not in docs/spec/contracts.md",
+            "a.rs:4: ADR-998 has no file in docs/adr",
+        ])
+
     def test_the_inventory_rows_are_read_from_the_records_the_spec_links(self):
         documents = defining_documents()
         records = [name for name, prefixes in documents.items() if name.startswith("docs/records/")]
@@ -137,18 +149,9 @@ class CitedIdTests(unittest.TestCase):
         self.assertEqual(INVENTORY_LINK.findall(text),
                          ["atomicity-inventory-2026-12-10.md", "atomicity-inventory-2027-01-02.md"])
 
-    def test_a_citation_is_checked_by_its_prefix(self):
-        ids, adrs = {"RO-01", "CT-30", "RV-01"}, {12}
-        text = ("// RO-01 and CT-30 (ADR-012)\n// RO-02, CT-31 and ADR-999\n// ARR-01, SEC-02, RO-1, RO-012\n"
-                "// 契約のCT-32、ADR-998参照\n// RV-01 and RV-02\n")
-        self.assertEqual(unknown_citations("a.rs", text, ids, adrs), [
-            "a.rs:2: RO-02 is not in docs/spec/realtime-path.md",
-            "a.rs:2: CT-31 is not in docs/spec/contracts.md",
-            "a.rs:2: ADR-999 has no file in docs/adr",
-            "a.rs:4: CT-32 is not in docs/spec/contracts.md",
-            "a.rs:4: ADR-998 has no file in docs/adr",
-            "a.rs:5: RV-02 is not in the inventory docs/spec/atomicity.md links",
-        ])
+    def test_a_missing_inventory_row_names_the_records(self):
+        self.assertEqual(unknown_citations("a.rs", "// RV-01 and RV-02\n", {"RV-01"}, set()),
+                         ["a.rs:1: RV-02 is not in the inventory docs/spec/atomicity.md links"])
 
 
 if __name__ == "__main__":
