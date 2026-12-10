@@ -15,9 +15,11 @@ const reading = (level: ResourceUsage["level"] = "within"): ResourceUsage => ({
     vram: { gpu: "Test GPU", memory: { app: { speech: 3 * GIB, conversion: 0, other: 0 }, size: 8 * GIB, used: 5 * GIB, line: 4 * GIB } },
 });
 
-async function readout({ ready = true, compact = false, usage = reading() as ResourceUsage | null } = {}) {
+// The breakdown's stand-in, found in the tree by its type.
+const ResourceBreakdown = () => null;
+
+async function readout({ ready = true, compact = false, usage = reading() }: { ready?: boolean; compact?: boolean; usage?: ResourceUsage | null } = {}) {
     const runtime = hooks();
-    const ResourceBreakdown = () => null;
     const { ResourceReadout } = await loadModule<typeof import("./ResourceReadout.tsx")>(new URL("./ResourceReadout.tsx", import.meta.url), runtime, {
         "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { data: ready } }) },
         "@logics_main": { useIsMainPageCompactMode: () => ({ currentIsMainPageCompactMode: { data: compact } }) },
