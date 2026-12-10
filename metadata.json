@@ -1,57 +1,34 @@
 {
-  "updated_at": "2026-12-10T17:54:27Z",
-  "commit": "c34206ce0e05d4ee6a081dd372f843a7f2528488",
-  "workflow_run_id": 48581901923,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/48581901923",
-  "ui": {
-    "lines": {
-      "covered": 19688,
-      "total": 20003,
-      "pct": 98.42
-    },
-    "unit": {
-      "passed": true,
-      "files": 221,
-      "tests": 2349,
-      "failed": 0
-    },
-    "integration": {
-      "passed": true,
-      "files": 249,
-      "tests": 2137,
-      "failed": 0
-    },
-    "other": {
-      "passed": true,
-      "files": 2,
-      "tests": 58,
-      "failed": 0
-    }
-  },
+  "updated_at": "2026-12-10T18:44:47Z",
+  "commit": "c438b7ed6c82c0ac17e849213bb493a1c7a6fc71",
+  "workflow_run_id": 48588238740,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/48588238740",
+  "ui": null,
   "rust_coverage": {
-    "covered": 102079,
+    "covered": 102087,
     "count": 119343,
-    "pct": 85.53,
+    "pct": 85.54,
     "measured_crates": 30
   },
   "status": {
     "unit_passed": false,
     "integration_passed": false,
     "jobs": {
-      "rust-coverage": "success",
-      "core-integration (windows-latest)": "failure",
-      "crates (ubuntu-latest)": "success",
-      "headless (ubuntu-latest)": "success",
-      "integration (ubuntu-latest)": "failure",
-      "headless (windows-latest)": "success",
       "core-integration (ubuntu-latest)": "success",
+      "core-integration (windows-latest)": "success",
+      "integration (ubuntu-latest)": "success",
+      "rust-coverage": "success",
+      "integration (windows-latest)": "success",
       "crates (windows-latest)": "success",
-      "integration (windows-latest)": "success"
+      "headless (windows-latest)": "failure",
+      "headless (ubuntu-latest)": "failure",
+      "crates (ubuntu-latest)": "success"
     },
     "src_tauri_passed": true,
     "reasons": [
-      "native/core integration tests failed",
-      "core-integration (windows-latest): failure"
+      "missing UI metrics",
+      "headless (ubuntu-latest): failure",
+      "headless (windows-latest): failure"
     ]
   }
 }
