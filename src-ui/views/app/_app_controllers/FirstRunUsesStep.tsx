@@ -9,6 +9,7 @@ import {
     usageEnvironmentDescKey, usageEnvironmentLabelKey, usagePresetDescKey, usagePresetLabelKey,
 } from "../../../logics/configs/usagePresets.ts";
 import { LARGER_TEXT, displayDefaults } from "../../../logics/setup/setupUses.ts";
+import { DESKTOP_CAPTION_FIELDS, fieldChanges } from "../../../logics/configs/config_page_setter/fieldChanges.ts";
 import type { DisplayDefault } from "../../../logics/setup/setupUses.ts";
 import * as ui from "./FirstRunSetupController.css.ts";
 import { Button, DialogFooter } from "astarot-segal";
@@ -43,9 +44,11 @@ export const FirstRunUsesStep = ({ onLater, onNext }: { onLater: () => void; onN
         desktopCaptions: vr.currentIsEnabledOverlayDesktop.data, vrCaptions: vr.currentIsEnabledOverlaySmallLog.data,
         uiScaling: currentUiScaling.data, desktopSettings: vr.currentOverlayDesktopSettings.data,
     });
-    // Larger captions on the desktop, never smaller than they are.
+    // Larger captions on the desktop, never smaller than they are. Only the size and the opacity
+    // are sent, so the rest stays as saved (AR-07).
     const setOverlayDesktop = (settings: NonNullable<typeof vr.currentOverlayDesktopSettings.data>) =>
-        vr.setOverlayDesktopSettings({ ...settings, font_size: Math.max(settings.font_size, LARGER_TEXT.font_size), opacity: Math.max(settings.opacity, LARGER_TEXT.opacity) });
+        vr.setOverlayDesktopSettings(fieldChanges(DESKTOP_CAPTION_FIELDS,
+            { font_size: Math.max(settings.font_size, LARGER_TEXT.font_size), opacity: Math.max(settings.opacity, LARGER_TEXT.opacity) }));
     const apply = (offer: DisplayDefault) => {
         if (offer === "desktop_captions") vr.toggleIsEnabledOverlayDesktop();
         if (offer === "vr_captions") vr.toggleIsEnabledOverlaySmallLog();

@@ -30,6 +30,7 @@ import { lineOf } from "../common/inFlightRequests.ts";
 import * as recommendedModelsModule from "../voice/recommendedModels.ts";
 import * as routeSwitchesModule from "../routes/routeSwitches.ts";
 import * as acceptedJobModule from "../voice/acceptedJob.ts";
+import * as fieldChangesModule from "../configs/config_page_setter/fieldChanges.ts";
 import type { Atom, PrimitiveAtom } from "jotai/vanilla";
 import type { TestContext } from "vitest";
 
@@ -426,6 +427,9 @@ const sharedModule = (name: string, dependencies: Record<string, unknown>,
     // The job the core accepted for a download or a check, and the wait that follows it (#517, #1820):
     // pure, so every module a test loads follows jobs as the app's do.
     if (named(name, "acceptedJob")) return acceptedJobModule;
+    // The requests that change some fields of a setting saved as an object (AR-07): pure, so every
+    // module a test loads sends them as the app's do.
+    if (named(name, "fieldChanges")) return fieldChangesModule;
     const state = WINDOW_STATE.find(module => named(name, module));
     if (state) return run(hooksOfWindows.windowState[state], dependency => { throw new Error(`Unexpected dependency: ${dependency}`); });
     if (named(name, "createDomainStore")) {

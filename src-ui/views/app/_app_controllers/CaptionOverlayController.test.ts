@@ -268,7 +268,8 @@ test("Ctrl and + or - step the size within the slider's range, and quick presses
     s.state.settings = { ...s.state.settings, font_size: 34 };
     await s.render();
     step(-1);
-    assert.deepEqual(s.saved.at(-1), ["settings", { position: "bottom", font_size: 32, display_duration: 6, opacity: 0.6 }]);
+    // The size alone: the settings window may have changed the rest (AR-07).
+    assert.deepEqual(s.saved.at(-1), ["settings", { position: null, font_size: 32, display_duration: null, opacity: null }]);
     // At either end nothing more is sent, and a payload that is not a step is ignored.
     s.saved.length = 0;
     s.state.settings = { ...s.state.settings, font_size: 72 };

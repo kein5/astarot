@@ -7,6 +7,7 @@ import { useAppearance, useVr } from "@logics_configs";
 import { captionLines, stampLines } from "../../../logics/captionOverlay/lines";
 import type { CaptionSnapshot, CaptionStamp } from "../../../logics/captionOverlay/lines";
 import { placementOf, steppedFontSize } from "../../../logics/captionOverlay/adjust";
+import { DESKTOP_CAPTION_FIELDS, fieldChanges } from "../../../logics/configs/config_page_setter/fieldChanges.ts";
 import { useIoFlow } from "../../../logics/flow/useIoFlow";
 import { overlayCount } from "../../../logics/flow/ioFlow.ts";
 import { flowNote, stripItems } from "../../../logics/flow/flowText.ts";
@@ -88,7 +89,8 @@ export const CaptionOverlayController = () => {
         const next = steppedFontSize(from, payload);
         if (next === from) return;
         asked.current.sizes.push(next);
-        void setOverlayDesktopSettings({ ...settings, font_size: next });
+        // The size alone: the settings window may have changed the rest (AR-07).
+        void setOverlayDesktopSettings(fieldChanges(DESKTOP_CAPTION_FIELDS, { font_size: next }));
     }, { enabled: supported, onError: () => {} });
 
     useEffect(() => {

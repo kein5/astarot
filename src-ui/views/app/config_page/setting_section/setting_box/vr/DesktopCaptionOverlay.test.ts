@@ -6,6 +6,8 @@ import { flush } from "../../../../../../logics/test/bridgeHarness.ts";
 import * as adjust from "../../../../../../logics/captionOverlay/adjust.ts";
 
 const DEFAULT_SETTINGS = { position: "bottom", font_size: 28, display_duration: 6, opacity: 0.6 };
+// A request that changes no field: the core keeps a field sent as null (AR-07).
+const NONE = { position: null, font_size: null, display_duration: null, opacity: null };
 
 interface Options {
     settings?: typeof DEFAULT_SETTINGS;
@@ -76,7 +78,7 @@ test("the reset puts a dragged window back on its edge and the size back to the 
     // The edge the user chose stays; only what Ctrl changed goes back.
     assert.deepEqual(s.saved, [
         ["placement", { x: null, y: null }],
-        ["settings", { ...DEFAULT_SETTINGS, position: "top", font_size: 28 }],
+        ["settings", { ...NONE, font_size: 28 }],
     ]);
 });
 
@@ -89,13 +91,13 @@ test("the reset sends nothing that is already at its default", async context => 
 test("choosing an edge moves a dragged window back to it", async context => {
     const moved = await setup(context, { placement: { x: 300, y: 200 } });
     moved.item("desktop_overlay_position").props.selectFunction("top");
-    assert.deepEqual(moved.saved, [["settings", { ...DEFAULT_SETTINGS, position: "top" }], ["placement", { x: null, y: null }]]);
+    assert.deepEqual(moved.saved, [["settings", { ...NONE, position: "top" }], ["placement", { x: null, y: null }]]);
 });
 
 test("choosing an edge for a window that was never dragged saves only the edge", async context => {
     const s = await setup(context);
     s.item("desktop_overlay_position").props.selectFunction("top");
-    assert.deepEqual(s.saved, [["settings", { ...DEFAULT_SETTINGS, position: "top" }]]);
+    assert.deepEqual(s.saved, [["settings", { ...NONE, position: "top" }]]);
     // The controls are explained where they are set.
     assert.equal(s.item("desktop_overlay_position").props.desc, "config_page.vr.desktop_overlay_position.desc");
     assert.equal(s.item("desktop_overlay_font_size").props.desc, "config_page.vr.desktop_overlay_font_size.desc");
@@ -135,9 +137,9 @@ test("the size, how long a caption stays and how opaque it is are saved with the
     assert.equal(opacity.props.variable, 60);
     opacity.props.setterFunction(35);
     assert.deepEqual(s.saved, [
-        ["settings", { ...DEFAULT_SETTINGS, font_size: 40 }],
-        ["settings", { ...DEFAULT_SETTINGS, display_duration: 10 }],
-        ["settings", { ...DEFAULT_SETTINGS, opacity: 0.35 }],
+        ["settings", { ...NONE, font_size: 40 }],
+        ["settings", { ...NONE, display_duration: 10 }],
+        ["settings", { ...NONE, opacity: 0.35 }],
     ]);
 });
 
