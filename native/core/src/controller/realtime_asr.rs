@@ -1085,7 +1085,9 @@ impl Core {
 
     /// `_enableRealtimeToggle`. `losses`: how many times mute sync had been lost when the ON came.
     /// Settings' resume is declined after a loss since Mic input last started (#1999), as after a
-    /// stop of the bundled server.
+    /// stop of the bundled server: it starts nothing, and answers whether a session runs. A start
+    /// on Settings' page turns its session on before it counts as Mic input's start, and a resume
+    /// that comes between finds that session running.
     pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, on: TranscriptionOn, losses: u64, microphone: &Ticket<'_>) -> Reply {
         let i = index(source);
         let declined = self.transcription().resume_declined(source, on.settings_resume, losses);
@@ -1098,7 +1100,7 @@ impl Core {
         };
         if refused_resume {
             self.publish_realtime_toggle(source, None);
-            return ok(json!(false));
+            return ok(json!(Self::realtime_active(&self.realtime().state(), source)));
         }
         let (expected, active) = {
             let state = self.realtime().state();
@@ -1796,6 +1798,32 @@ fn given_hint(options: &Options) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // #1999: a start on Settings' page turns its session on (`requested`) before it counts as Mic
+    // input's start (`mic_started`), so Settings' resume that comes between, on its own lock key,
+    // is declined with the count from before. It answered `false`, and the window then showed
+    // Mic input off while its session ran: the page's start told the switch nothing more, as it
+    // had shown on already. Nothing outside stops the page's start there, so the test sets the
+    // state it leaves, and sends the resume with the count of a loss since Mic input last started.
+    #[test]
+    fn a_declined_resume_answers_whether_a_session_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        core.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some(crate::languages::LOCAL_SPEECH_ENGINE.to_string())).unwrap();
+        assert!(core.realtime_toggles());
+        let resume = TranscriptionOn { settings_resume: true, generation: RealtimeGeneration::Unstamped, mute_sync_losses: Some(1) };
+        let generation = core.realtime().state().generation[0];
+
+        // No session runs: the resume starts nothing and answers off.
+        assert_eq!(core.set_enable_transcription(Source::Mic, resume).result, json!(false));
+        assert_eq!(core.realtime().state().generation[0], generation, "the resume started a session");
+
+        // The page's session runs: the resume still starts nothing, and answers on.
+        core.realtime().state().requested[0] = true;
+        assert_eq!(core.set_enable_transcription(Source::Mic, resume).result, json!(true), "the switch said off while the session ran");
+        assert_eq!(core.realtime().state().generation[0], generation, "the resume started a session");
+    }
 
     #[test]
     fn the_hint_a_session_gives_is_the_one_its_model_takes() {
