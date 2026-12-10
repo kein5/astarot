@@ -314,6 +314,11 @@ impl SavedPhrasesPage {
         {
             self.recording.take(status);
         }
+        // A recording that waits for its phrase's save is looked at again in the next frame: the
+        // field takes the saved text there, and the recording can start.
+        if self.record_after_save.is_some() {
+            return Some(Duration::from_millis(50));
+        }
         // Asked about only while it runs.
         if self.recording.slot.is_none() || self.record.is_pending() {
             return None;
@@ -442,7 +447,9 @@ impl SavedPhrasesPage {
     ) {
         let label = tr!(text::audio::LABEL, number = number).to_string();
         let recording_here = self.recording.slot == Some(id) || self.record_after_save == Some(id);
-        let recording_elsewhere = self.recording.slot.is_some() && !recording_here;
+        // A recording that runs, or waits for its phrase's save, in another slot.
+        let recording_elsewhere = (self.recording.slot.is_some() && self.recording.slot != Some(id))
+            || self.record_after_save.is_some_and(|slot| slot != id);
         let busy = self.audio_change.is_some() || self.record.is_pending();
         let status = if recording_here {
             match self.recording.stage.as_deref() {
