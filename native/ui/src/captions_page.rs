@@ -86,8 +86,8 @@ pub fn vr_in_sight(environment: Environment, small_log: bool, large_log: bool, s
     environment != Environment::Desktop || small_log || large_log || steamvr_on || vr_panel
 }
 
-/// The row of the single-line captions' switch: the avatar's toggle waits while a press of it is
-/// on its way.
+/// The row of the single-line captions' switch. An avatar's toggle sets the captions through it
+/// too: one change on its way at a time, and a refusal shows under the row.
 pub const SMALL_LOG_ROW: &str = "vr.overlay_small_log";
 
 /// The page over a [`CoreLink`].

@@ -316,10 +316,8 @@ pub struct SettingsApp {
     served_bound: Vec<&'static str>,
     /// The Experimental features page, with the avatar link's parts and names.
     experimental: ExperimentalPage,
-    /// What the avatar's toggles asked of the switches and the languages, and the press of the
-    /// single-line captions on its way.
+    /// What the avatar's toggles asked of the switches and the languages.
     avatar_controls: AvatarControls,
-    captions_press: crate::core_link::RequestSlot,
     /// The language choices were asked to be read again for the languages an avatar's toggles
     /// asked for, by how many had been asked for then: a later ask reads them again.
     avatar_language_read: Option<u64>,
@@ -605,7 +603,6 @@ impl SettingsApp {
             served_bound: Vec::new(),
             experimental: ExperimentalPage::new(),
             avatar_controls: AvatarControls::new(),
-            captions_press: crate::core_link::RequestSlot::new(),
             avatar_language_read: None,
             page_to_open: None,
             appearance: AppearancePage::new(),
@@ -2360,14 +2357,13 @@ impl SettingsApp {
         let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
         let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
         self.switches.poll(link, now, &inputs);
-        let _ = self.captions_press.poll(link);
-        // The captions page's own switch writes the same setting: a press of it on its way is
-        // answered first, and the avatar's value is compared with the setting it leaves.
+        // The single-line captions are set as by the captions page's own switch, through its row:
+        // one change on its way at a time, whoever asked for it, and a refusal shows under the row
+        // as for a press of it.
         let captions_writes = self.captions.writes_mut();
         captions_writes.poll(link);
-        let captions_pressed = captions_writes.is_pending(crate::captions_page::SMALL_LOG_ROW);
+        let captions_changing = captions_writes.is_pending(crate::captions_page::SMALL_LOG_ROW);
         let captions_on: bool = self.config.read(keys::OVERLAY_SMALL_LOG);
-        let captions_changing = self.captions_press.is_pending() || captions_pressed;
         let switches = &self.switches;
         let presses = self.avatar_controls.presses(|target| match target {
             Target::Translation | Target::Tts => {
@@ -2384,7 +2380,8 @@ impl SettingsApp {
                 Target::Translation => self.press_switch_with(Feature::Translation, link, &inputs, now),
                 Target::Tts => self.press_switch_with(Feature::Tts, link, &inputs, now),
                 Target::Captions => {
-                    self.captions_press.send(link, &crate::core_link::endpoint::set_enabled("overlay_small_log", !captions_on), None);
+                    let change = crate::core_link::endpoint::set_enabled("overlay_small_log", !captions_on);
+                    self.captions.writes_mut().send(link, crate::captions_page::SMALL_LOG_ROW, &change, None);
                 }
             }
         }
