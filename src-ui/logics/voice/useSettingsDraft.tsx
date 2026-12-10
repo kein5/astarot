@@ -36,6 +36,7 @@ interface DraftOptions<T> {
 // them (changedFields); 0, the top-level fields, unless given. `together`: groups of fields saved
 // as one (a model and its index, a source's input): a patch that gives one field of a group gives
 // the others as the draft holds them, so the setter never keeps another window's value beside it.
+// Moving the draft onto a newer saved value keeps a group the user changed whole, too (rebaseGroups).
 // A field below the top level is named by its path, its levels joined by dots (`mic.endpoint`).
 export type SettingsDraftOptions<T> = DraftOptions<T> & (
     | { write?: DraftWrite<T>; patch?: never; patchDepth?: never; together?: never }
@@ -190,6 +191,25 @@ function withGroups(given: DraftPatch, value: object, together: readonly (readon
     return united;
 }
 
+// The draft moved onto a newer saved value (rebaseDraft), with each group in `together` that the
+// user changed from `base` kept whole as the draft holds it. The fields of a group make one choice,
+// so none of them goes with the newer value apart from the rest: one the user did not change, or one
+// the newer value leaves out (the core leaves out a realtime source's `follow_devices` where the
+// device implies it), would otherwise make another choice with the fields the user chose.
+function rebaseGroups<T>(base: unknown, draft: T, saved: T, together: readonly (readonly string[])[]): T {
+    let rebased = rebaseDraft(base, draft, saved);
+    if (!isFields(rebased)) return rebased;
+    for (const group of together) {
+        const paths = group.map(name => name.split("."));
+        if (paths.every(path => JSON.stringify(fieldAt(draft, path)) === JSON.stringify(fieldAt(base, path)))) continue;
+        for (const path of paths) {
+            const field = fieldAt(draft, path);
+            if (field !== undefined) rebased = withField(rebased as DraftPatch, path, field) as T;
+        }
+    }
+    return rebased;
+}
+
 // The form's own write of a whole draft. With `patch` it passes the setter only the draft's fields
 // that differ from the saved value (changedFields), with the rest of their groups (`together`),
 // and tells `sent` the patch it gave.
@@ -222,6 +242,10 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
 export function useSettingsDraft<T extends object>(saved: T | null | undefined, _error: unknown, updateError: (code: string | null) => void,
     options: SettingsDraftOptions<T> = {}): SettingsDraft<T> {
     const { canSave = true, savedFromResponse } = options;
+    // The groups of fields that make one choice (`together`), for moving the draft onto a newer
+    // saved value as well as for the patch. A ref: the effect below reads the latest.
+    const groups = useRef<readonly (readonly string[])[]>([]);
+    groups.current = options.together ?? [];
     // The fields of the saves whose outcome is not known (their answer did not come in time, or did
     // not say what was saved): any of them may still be saved before the next save. Until a save is
     // answered, a patch also sends these fields as the draft holds them (formWrite). `lastPatch`:
@@ -281,11 +305,11 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
         // The first saved value, or one after it went away: the draft is made from it.
         if (current.current.draft === null || previousKey === undefined || previousKey === "null") { setDraft(saved); return; }
         const previous: unknown = JSON.parse(previousKey);
-        const rebased = rebaseDraft(previous, current.current.draft, saved);
+        const rebased = rebaseGroups(previous, current.current.draft, saved, groups.current);
         // Even a newer edit back to the old saved value must survive the
         // atom update that arrives just before this write's response.
         const sent = tracker.get().request ?? tracker.get().late;
-        setDraft(sent ? rebaseDraft(sent.value, current.current.draft, rebased) : rebased);
+        setDraft(sent ? rebaseGroups(sent.value, current.current.draft, rebased, groups.current) : rebased);
     }, [savedKey, saved, tracker]);
     const discard = () => { setDraft(saved); tracker.reset(); updateError(null); committing.current = false; again.current = false; };
     // The save may or may not have been made: the write failed on its way, or the answer was not
@@ -320,7 +344,7 @@ export function useSettingsDraft<T extends object>(saved: T | null | undefined, 
                     unconfirmed(id);
                     return;
                 }
-                setDraft(value => rebaseDraft(sent, value, canonical));
+                setDraft(value => rebaseGroups(sent, value, canonical, groups.current));
                 previousSavedKey.current = JSON.stringify(canonical);
                 // The core answers in order: a save sent before this one has been made, or not.
                 uncertain.current = undefined;

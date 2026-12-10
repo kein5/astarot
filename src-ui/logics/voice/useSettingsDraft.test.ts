@@ -719,6 +719,45 @@ test("a field added while a save waits stays in the next patch though the answer
     assert.deepEqual(given.at(-1), { mic: { endpoint: "D", follow_default: false, follow_devices: false } });
 });
 
+// A source's input is one choice of three fields. A device pinned while a save of the language
+// waits keeps the whole choice when the answer comes, though another window made the source follow
+// the Device page meanwhile and the answer leaves out follow_devices: the false the device came
+// with is the same as when the save was sent, yet it goes with the device and not with the answer.
+test("a group the user changed while a save waits stays whole when the answer leaves one of its fields out", async context => {
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    let saved: Record<string, unknown> = { mic: { language: "ja", endpoint: null, follow_default: true, follow_devices: false } };
+    const answers: ((answer: unknown) => void)[] = [];
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        const clock = requestClock(options);
+        return new Promise<Answer>(resolve => answers.push(answer => { clock.end(); resolve(unchecked<Answer>(answer)); }));
+    };
+    const options = { patch, patchDepth: 1, together: [["mic.endpoint", "mic.follow_default", "mic.follow_devices"]] as const };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, options)); return runtime.render(() => useSettingsDraft(saved, null, () => {}, options)); };
+    render().setDraft({ mic: { language: "en", endpoint: null, follow_default: true, follow_devices: false } });
+    render().commit();
+    assert.deepEqual(given, [{ mic: { language: "en" } }]);
+    render().setDraft({ mic: { language: "en", endpoint: "D", follow_default: false, follow_devices: false } });
+    saved = { mic: { language: "en", endpoint: null, follow_default: true } };
+    answers[0]({ status: 200, result: saved });
+    await flush();
+    render().commit();
+    assert.deepEqual(given.at(-1), { mic: { endpoint: "D", follow_default: false, follow_devices: false } });
+    // A group the user did not change goes with the newer saved value.
+    saved = { mic: { language: "en", endpoint: "D", follow_default: false, follow_devices: false } };
+    answers[1]({ status: 200, result: saved });
+    await flush();
+    render().setDraft({ mic: { language: "fr", endpoint: "D", follow_default: false, follow_devices: false } });
+    saved = { mic: { language: "en", endpoint: null, follow_default: true } };
+    render(); render();
+    assert.deepEqual(render().draft, { mic: { language: "fr", endpoint: null, follow_default: true } });
+});
+
 // Down to the levels a setter merges field by field, a patch has only an object's changed fields
 // (AR-07 in docs/spec/atomicity.md): the setter keeps what another window saved in the others.
 // Below them, and for a list, a changed value is given whole.
