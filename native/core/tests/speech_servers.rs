@@ -507,16 +507,37 @@ fn a_downloaded_model_replaces_a_setting_only_while_its_server_is_stopped() {
     ui.stop();
 }
 
-/// Stand-in bundles laid out as the packages ship them: each `(folder, variant, markers)` is a
-/// copy of the stand-in with a `bundle.json` naming its variant and the marker files that say
-/// how it behaves (`cpu-only`, `no-loader`), pinned by the copy's own hash.
+/// A folder for one test, beside the stand-in on its file system, so that `place` can link it.
+/// Cargo does not make `CARGO_TARGET_TMPDIR` again once it was removed, so it is made here.
+fn folder() -> tempfile::TempDir {
+    let parent = env!("CARGO_TARGET_TMPDIR");
+    std::fs::create_dir_all(parent).unwrap();
+    tempfile::tempdir_in(parent).unwrap()
+}
+
+/// Puts the stand-in at `to`. On Unix as a hard link, never as a copy (#1073): a copy is open for
+/// writing while it is written, a server another test of this process starts at that moment holds
+/// that descriptor until it runs its own program, and starting the copy then fails with "Text file
+/// busy" (ETXTBSY). Windows has no such failure, and a file a running stand-in was started from
+/// cannot be removed there under any of its names, so it is a copy there.
+fn place(to: &Path) {
+    #[cfg(unix)]
+    std::fs::hard_link(FAKE, to).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(FAKE, to).unwrap();
+}
+
+/// Stand-in bundles laid out as the packages ship them: each `(folder, variant, markers)` is the
+/// stand-in (put there by `place`) with a `bundle.json` naming its variant and the marker files
+/// that say how it behaves (`cpu-only`, `no-loader`), pinned by its hash. `dir` comes from
+/// `folder`.
 fn bundled_services(dir: &Path, layout: &[(&str, &str, &[&str])]) -> Services {
     let mut pins = Vec::new();
     for (folder, variant, markers) in layout {
         let folder = dir.join(folder);
         std::fs::create_dir_all(&folder).unwrap();
         let binary = folder.join(astarot_speech_server::bundle::EXECUTABLE);
-        std::fs::copy(FAKE, &binary).unwrap();
+        place(&binary);
         std::fs::write(folder.join("bundle.json"), json!({ "schema": 1, "version": astarot_speech_server::bundle::VERSION, "variant": variant }).to_string()).unwrap();
         for marker in *markers {
             std::fs::write(folder.join(marker), b"").unwrap();
@@ -555,7 +576,7 @@ const LINUX: [(&str, &str, &[&str]); 2] = [("speechcpp", "linux-x64-vulkan", &[]
 
 #[test]
 fn linux_runs_the_cpu_choice_on_the_cpu_build_and_a_gpu_on_the_vulkan_build() {
-    let (models, dir) = (Models::new(), tempfile::tempdir().unwrap());
+    let (models, dir) = (Models::new(), folder());
     let ui = Ui::with(Setup { services: bundled_services(dir.path(), &LINUX), ..Setup::default() });
     let snapshot = ui.ready();
     assert!(snapshot.get("/get/data/speech_server_devices").is_none());
@@ -572,7 +593,7 @@ fn linux_runs_the_cpu_choice_on_the_cpu_build_and_a_gpu_on_the_vulkan_build() {
 
 #[test]
 fn linux_auto_runs_the_cpu_build_with_a_notice_when_the_vulkan_build_does_not_start() {
-    let (models, dir) = (Models::new(), tempfile::tempdir().unwrap());
+    let (models, dir) = (Models::new(), folder());
     let layout: [(&str, &str, &[&str]); 2] = [("speechcpp", "linux-x64-vulkan", &["no-loader"]), LINUX[1]];
     let ui = Ui::with(Setup { services: bundled_services(dir.path(), &layout), ..Setup::default() });
     assert!(ui.ready().get("/get/data/speech_server_devices").is_none());
@@ -596,7 +617,7 @@ fn linux_auto_runs_the_cpu_build_with_a_notice_when_the_vulkan_build_does_not_st
 
 #[test]
 fn windows_runs_every_choice_on_its_one_vulkan_build() {
-    let (models, dir) = (Models::new(), tempfile::tempdir().unwrap());
+    let (models, dir) = (Models::new(), folder());
     let layout: [(&str, &str, &[&str]); 1] = [("speechcpp", "windows-x64-vulkan", &[])];
     let ui = Ui::with(Setup { services: bundled_services(dir.path(), &layout), ..Setup::default() });
     assert!(ui.ready().get("/get/data/speech_server_devices").is_none());
@@ -616,7 +637,7 @@ fn device_probe_count(bundle_dir: &Path) -> usize {
 
 #[test]
 fn devices_are_enumerated_lazily_cached_and_refreshed_on_request() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let layout: [(&str, &str, &[&str]); 1] = [("speechcpp", "windows-x64-vulkan", &["count-devices"])];
     let ui = Ui::with(Setup { services: bundled_services(dir.path(), &layout), ..Setup::default() });
     let bundle = dir.path().join("speechcpp");
@@ -644,7 +665,7 @@ fn devices_are_enumerated_lazily_cached_and_refreshed_on_request() {
 
 #[test]
 fn unavailable_device_probe_is_not_cached_and_retries_on_next_request() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let layout: [(&str, &str, &[&str]); 2] = [("speechcpp", "linux-x64-vulkan", &["count-devices", "no-loader"]), LINUX[1]];
     let ui = Ui::with(Setup { services: bundled_services(dir.path(), &layout), ..Setup::default() });
     let bundle = dir.path().join("speechcpp");
