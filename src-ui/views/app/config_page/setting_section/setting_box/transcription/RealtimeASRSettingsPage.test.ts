@@ -443,7 +443,8 @@ test("the dictionary's built-in terms can be left out, and its help is the legen
     tree = f.draw();
     assert.equal(findIn(tree, node => node.type === "input" && node.props.type === "checkbox").props.checked, false);
     assert.deepEqual(findIn(tree, node => node.type === "vocabulary-list").props.vocabulary, { terms: [], builtin: false });
-    assert.deepEqual(saves(f).map(value => fieldOf(value, "vocabulary")), [{ terms: [], builtin: false }]);
+    // Only what changed goes: the core keeps the terms as saved (AR-07).
+    assert.deepEqual(saves(f).map(value => fieldOf(value, "vocabulary")), [{ builtin: false }]);
     const hinted = await captionsForm(context, {}, { hints: true });
     const legend = findIn(hinted.open(), node => node.props?.["data-hint-host"] === true);
     assert.equal(textOf(legend), "realtime.vocabulary");
@@ -460,7 +461,7 @@ test("a choice saves at once with no Save button, and nothing is sent again whil
     assert.equal(saves(f).length, 0, "nothing to save");
     selectNamed(tree, "realtime.vad_threshold").props.onChange({ target: { value: "0.5" } });
     f.draw();
-    assert.deepEqual(f.sent.at(-1), ["/set/data/realtime_asr_settings", { ...settings, vad_threshold: 0.5 }]);
+    assert.deepEqual(f.sent.at(-1), ["/set/data/realtime_asr_settings", { vad_threshold: 0.5 }]);
     tree = f.draw();
     assert.equal(findIn(tree, node => node.type === "form").props["aria-busy"], true);
     findIn(tree, node => node.type === "form").props.onSubmit({ preventDefault() {} });

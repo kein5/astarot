@@ -105,14 +105,20 @@ const isFields = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 // The fields of `value` that differ from `saved`. Down to `depth` levels, a field that is an object
 // in both gives only its own fields that differ: the levels a setter merges field by field. Below
-// them an object is one value, given whole (a device the setter takes whole, for one).
+// them an object is one value, given whole (a device the setter takes whole, for one). A field the
+// draft left out that `saved` has goes as null, which a merging setter takes for its default (the
+// realtime captions' silence, for one): left out of the patch, it would keep the saved value.
 export function changedFields(value: object, saved: unknown, depth = 0): DraftPatch {
     const changes: [string, unknown][] = [];
-    const fields: [string, unknown][] = Object.entries(value);
+    const fields: [string, unknown][] = Object.entries(value).filter(([, field]) => field !== undefined);
     for (const [key, field] of fields) {
         const before = isFields(saved) ? saved[key] : undefined;
         if (JSON.stringify(field) === JSON.stringify(before)) continue;
         changes.push([key, depth > 0 && isFields(field) && isFields(before) ? changedFields(field, before, depth - 1) : field]);
+    }
+    const kept = new Set(fields.map(([key]) => key));
+    if (isFields(saved)) for (const [key, before] of Object.entries(saved)) {
+        if (!kept.has(key) && before !== undefined && before !== null) changes.push([key, null]);
     }
     return Object.fromEntries(changes);
 }

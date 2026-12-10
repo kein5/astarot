@@ -497,7 +497,7 @@ test("a form's patch is given only the changed fields", async context => {
 // Down to the levels a setter merges field by field, a patch has only an object's changed fields
 // (AR-07 in docs/spec/atomicity.md): the setter keeps what another window saved in the others.
 // Below them, and for a list, a changed value is given whole.
-test("a patch looks into objects as deep as it is asked, and gives a list whole", async context => {
+test("a patch looks into objects as deep as it is asked, gives a list whole and a field left out as null", async context => {
     const runtime = hooks();
     context.onTestFinished(() => runtime.unmount());
     const { changedFields } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
@@ -515,6 +515,14 @@ test("a patch looks into objects as deep as it is asked, and gives a list whole"
     // A field that is not an object in the saved value is given whole.
     assert.deepEqual(changedFields({ profiles: { asr: row } }, { profiles: null }, 2), { profiles: { asr: row } });
     assert.deepEqual(changedFields({ terms: ["a"] }, null, 2), { terms: ["a"] });
+    // A field the draft left out goes as null, which the setter takes for its default, in a row
+    // too; a field that is null or missing in the saved value is not sent.
+    const realtime = { server: "bundled", silence_duration_ms: 600, mic: { language: "ja", endpoint: null } };
+    const { silence_duration_ms: _, ...defaulted } = realtime;
+    assert.deepEqual(changedFields(defaulted, realtime, 1), { silence_duration_ms: null });
+    assert.deepEqual(changedFields({ ...realtime, mic: { endpoint: null } }, realtime, 1), { mic: { language: null } });
+    assert.deepEqual(changedFields({ ...defaulted, vad_threshold: undefined }, defaulted, 1), {});
+    assert.deepEqual(changedFields({ server: "bundled" }, { server: "bundled", model: null }), {});
 });
 
 test("one save at a time, and a new save clears the page's error", async context => {
