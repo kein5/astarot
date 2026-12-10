@@ -71,6 +71,30 @@ test("a press that could not be sent is said; a read that could not be sent says
     assert.deepEqual([s.api().view.error, s.api().view.pending], [{ code: "backend_unavailable", endpoint: STOP }, null]);
 });
 
+// CT-16 (docs/spec/contracts.md): what the hotkeys, the tray menu and the control panel call never
+// starts a conversation. Without an open one they ask for nothing; with one open they act on it
+// and never ask for a start.
+test("the Talk AI actions the hotkeys call never start a conversation", async context => {
+    const s = await load(context);
+    s.talk();
+    s.api();
+    await flush();
+    s.asked();
+    const names = Object.keys(s.actions) as (keyof TalkAiActions)[];
+    assert.deepEqual([...names].sort(), ["endTurn", "interrupt", "resume", "stop", "stopAnswer"]);
+    assert.ok(names.every(name => typeof s.actions[name] === "function"), "the session and the proxy set every action");
+    const press = async () => {
+        for (const name of names) s.actions[name]?.();
+        await flush();
+        return s.asked();
+    };
+    assert.deepEqual(await press(), [], "an action asked for something without an open conversation");
+    s.talk().updateStatus({ session_id: 4, phase: "ready", mode: "proxy", proxy_state: "yielded", manual_turns: true });
+    const asked = await press();
+    assert.ok(asked.includes(RESUME), `the open session takes the actions: ${asked.join(", ")}`);
+    assert.deepEqual(asked.filter(endpoint => endpoint.startsWith("/set/enable/")), [], "an action asked for a start");
+});
+
 test("an open session's resume, from the page or a hotkey, says its refusal in the section", async context => {
     const s = await load(context, endpoint => endpoint === RESUME ? { status: 409, result: { error_code: "talk_not_active" } } : true);
     // Without an open proxy session, nothing is asked.

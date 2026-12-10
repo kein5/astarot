@@ -842,6 +842,7 @@ test("the voice hotkeys press the controls the main window published", async () 
     assert.deepEqual(state.actions, ["pressStop", "toggleMute", "toggleTts", "toggleRvc"]);
 });
 
+// CT-16 (docs/spec/contracts.md): Talk AI's hotkeys only call the actions on an open conversation.
 // #1501: Talk AI's hotkeys act on the open conversation through the session's handlers; none starts one.
 // #1565 (PR #1644 ★1 (b)): Resume goes to the proxy's own handler, while the proxy conversation's
 // experimental feature is on.
