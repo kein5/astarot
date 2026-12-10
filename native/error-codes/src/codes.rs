@@ -235,6 +235,11 @@ codes! {
     SpeechServerModelTasks = "speech_server_model_tasks" => failure(SpeechServer),
     /// #517: speech.cpp could not read a model file (not GGUF, or cut short).
     SpeechServerModelUnreadable = "speech_server_model_unreadable" => failure(SpeechServer),
+    /// #2006: a model file that a later release of speech.cpp reads, not a damaged one.
+    SpeechServerModelTooNew = "speech_server_model_too_new" => failure(SpeechServer),
+    /// #2006: a model file of a kind this speech.cpp does not run (a family it lacks, or another
+    /// program's GGUF file).
+    SpeechServerModelUnsupported = "speech_server_model_unsupported" => failure(SpeechServer),
     SpeechServerLowLatencyRequiresGpuIrodori = "speech_server_low_latency_requires_gpu_irodori" => failure(SpeechServer),
     SpeechBundleMissingOrInvalid = "speech_bundle_missing_or_invalid" => failure(SpeechServer),
     SpeechServerCleanupUnconfirmed = "speech_server_cleanup_unconfirmed" => failure(SpeechServer),

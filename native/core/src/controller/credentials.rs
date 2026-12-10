@@ -83,13 +83,26 @@ fn notification<T>(key: Setting<T>) -> String {
 }
 
 impl Core {
+    /// Sets one engine's entry of a status map (`SELECTABLE_TRANSLATION_ENGINE_STATUS`,
+    /// `SELECTABLE_TRANSCRIPTION_ENGINE_STATUS`) in the map as it is now. Requests, the messages'
+    /// threads and the checks each write their own engine's entry, some under the credential lock
+    /// and some under none: a map read, changed and stored back put another engine's entry
+    /// written meanwhile back to what it was (`docs/spec/atomicity.md`, AR-04, RV-04).
+    pub(crate) fn set_status_entry(&self, status_key: Setting<Value>, engine: &str, available: bool) {
+        self.config().update(status_key.name(), |status| match status {
+            Value::Object(map) => {
+                let mut map = map.clone();
+                map.insert(engine.to_string(), json!(available));
+                Value::Object(map)
+            }
+            Value::Null => json!({ engine: available }),
+            other => other.clone(),
+        });
+    }
+
     /// Marks an engine unavailable in one of the status maps.
     fn mark_unavailable(&self, status_key: Setting<Value>, engine: &str) {
-        let mut status = self.config().read(status_key);
-        if let Some(map) = status.as_object_mut() {
-            map.insert(engine.to_string(), json!(false));
-        }
-        self.config().store_json(status_key, status);
+        self.set_status_entry(status_key, engine, false);
     }
 
     /// Empties a model list and its choice, and tells the UI (`setattr(config, ..., [])`, `None`).
@@ -100,12 +113,14 @@ impl Core {
         self.notify(&notification(selected), self.config().read_json(selected));
     }
 
-    /// `_delTranslationEngineAuthKey` (and `delDeeplAuthKey`, which has no models).
+    /// `_delTranslationEngineAuthKey` (and `delDeeplAuthKey`, which has no models). The session
+    /// made with the key goes with it, so no translation or check takes it up again (#2054).
     pub(crate) fn delete_translation_key(&self, engine: &str, models: Option<(Setting<Vec<Value>>, Setting<Option<String>>)>) -> Reply {
         let _guard = self.credential_lock.lock().unwrap();
         if self.config().update_key(keys::AUTH_KEYS, engine, None).is_err() {
             return Reply::status(500, "Internal error");
         }
+        self.forget_translator(engine);
         if let Some((list, selected)) = models {
             self.forget_models(list, selected);
         }
@@ -214,4 +229,60 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         let key_saved = |config: &Config| config.read(keys::TRANSCRIPTION_AUTH_KEYS).has("Custom_Whisper");
         core.set_endpoint_url(keys::TRANSCRIPTION_CUSTOM_URL, key_saved, UiErrorCode::ConnectionTranscriptionCustomUrlInvalid, data)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::keys;
+    use crate::controller::{Core, Services};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    /// A core that is made and never started, with its settings in `dir`.
+    fn core(dir: &std::path::Path) -> Arc<Core> {
+        crate::controller::test_support::core(dir, Services::default())
+    }
+
+    // RV-04 (`docs/spec/atomicity.md`): each writer of an engine status map read the whole map,
+    // set its own engine's entry and stored the map back. Two writers of two engines at once,
+    // say a key accepted under the credential lock and a provider failing on a message's thread,
+    // put the other's entry back to what it was. Nothing outside can stop a writer between its
+    // read and its store, so the test lets many writers of different engines run together: each
+    // engine's last write must be what its entry says at the end, whatever ran meanwhile.
+    #[test]
+    fn an_engine_s_status_never_puts_back_another_engine_s_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let engines: Vec<String> = (0..8).map(|i| format!("Engine_{i}")).collect();
+        for status in [keys::SELECTABLE_TRANSLATION_ENGINE_STATUS, keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS] {
+            core.config().store_json(status, json!({}));
+            std::thread::scope(|scope| {
+                for engine in &engines {
+                    let core = &core;
+                    scope.spawn(move || {
+                        for round in 0..200 {
+                            core.set_status_entry(status, engine, round % 2 == 1);
+                        }
+                    });
+                }
+            });
+            let entries = core.config().read_json(status);
+            for engine in &engines {
+                assert_eq!(entries[engine.as_str()], json!(true), "{}: {engine} lost its last write: {entries}", status.name());
+            }
+        }
+    }
+
+    #[test]
+    fn a_status_entry_keeps_the_others_and_starts_a_map_that_is_not_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let status = keys::SELECTABLE_TRANSCRIPTION_ENGINE_STATUS;
+        core.config().store_json(status, json!({ "Deepgram": true, "OpenAI_Whisper": false }));
+        core.set_status_entry(status, "OpenAI_Whisper", true);
+        assert_eq!(core.config().read_json(status), json!({ "Deepgram": true, "OpenAI_Whisper": true }));
+        core.config().store_json(status, Value::Null);
+        core.set_status_entry(status, "Deepgram", false);
+        assert_eq!(core.config().read_json(status), json!({ "Deepgram": false }));
+    }
 }

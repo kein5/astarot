@@ -189,6 +189,9 @@ fn a_server_that_ends_is_logged_with_its_exit_status_and_speech_cpp_s_own_code()
         ("oom", Code::SpeechServerOutOfMemory, "speech_server_out_of_memory: speech_server.launch: out_of_memory (exit status 1)"),
         ("device_option", Code::SpeechServerDeviceFailed, "speech_server_device_failed: speech_server.launch: device (exit status 1)"),
         ("unreadable", Code::SpeechServerModelUnreadable, "speech_server_model_unreadable: speech_server.launch: model_file (exit status 1)"),
+        // #2006: the same category of speech.cpp, told by what its line says of the file.
+        ("too_new", Code::SpeechServerModelTooNew, "speech_server_model_too_new: speech_server.launch: model_file (exit status 1)"),
+        ("unsupported", Code::SpeechServerModelUnsupported, "speech_server_model_unsupported: speech_server.launch: model_file (exit status 1)"),
         // A failure with no code of its own: the code stays `speech_server_exited`, and the log
         // says which it was.
         ("io", Code::SpeechServerExited, "speech_server_exited: speech_server.launch: io (exit status 1)"),

@@ -169,21 +169,35 @@ impl Core {
         let config = self.config();
         let env = config.environment();
         let ids = super::translation::weight_ids(env);
+        // The folders are looked at first, outside the settings' lock. A built-in weight keeps
+        // what start-up and the downloads found, read as the table is written: a download applied
+        // while the folders were looked at stays marked (`docs/spec/atomicity.md`, AR-04, RV-09).
         let before = config.read_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT);
-        let dict: Map<String, Value> = ids
+        let looked: Map<String, Value> = ids
             .iter()
+            .filter(|id| id.starts_with("user:") || before.get(id.as_str()).is_none())
             .map(|id| {
-                // A built-in weight keeps what start-up and the downloads found.
-                let present = if id.starts_with("user:") || before.get(id).is_none() {
-                    (self.services().translation.weight_available)(id) || super::translation::default_weight_available(env, id)
-                } else {
-                    before[id] == true
-                };
+                let present = (self.services().translation.weight_available)(id) || super::translation::default_weight_available(env, id);
                 (id.clone(), json!(present))
             })
             .collect();
         config.store_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_LIST, json!(ids));
-        config.store_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT, Value::Object(dict));
+        config.update(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT.name(), |now| {
+            let dict: Map<String, Value> = ids
+                .iter()
+                .map(|id| {
+                    let present = match (looked.get(id), now.get(id)) {
+                        (Some(looked), _) if id.starts_with("user:") => looked.clone(),
+                        (_, Some(now)) => json!(*now == true),
+                        (Some(looked), None) => looked.clone(),
+                        // Gone from the table meanwhile: what it said when this began.
+                        (None, None) => json!(before[id] == true),
+                    };
+                    (id.clone(), present)
+                })
+                .collect();
+            Value::Object(dict)
+        });
     }
 
     /// Adds an entry. Engine: `{group, name, runtime, folder, languages?}` (`llamacpp`: `file` in
@@ -321,4 +335,72 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/register_translation_catalog_entry", WAIT, |core, data| core.register_translation_entry(data));
     b.with("/run/remove_translation_catalog_entry", WAIT, |core, data| core.remove_translation_entry(data));
     b.with("/run/use_translation_catalog_entry", WAIT, |core, data| core.use_translation_entry(data));
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::{Config, Environment, Platform, keys};
+    use crate::controller::{Core, Services};
+    use crate::dispatch::Output;
+    use crate::log::Log;
+    use serde_json::{Value, json};
+    use std::sync::{Arc, Mutex};
+
+    struct Silent;
+
+    impl Output for Silent {
+        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
+        fn received(&self, _: &str, _: &Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    // RV-09 (`docs/spec/atomicity.md`): the refresh after a catalog entry came or went read the
+    // table of the weights on this PC, looked at the folders, and wrote the table back from what
+    // it had read. A translation model whose download was applied while the folders were looked
+    // at was marked downloaded and then not any more. The stand-in for the folders applies such a
+    // download (as `translation_model_downloaded` writes it) the first time it is asked.
+    #[test]
+    fn a_download_applied_while_the_folders_are_looked_at_stays_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.path().to_path_buf(),
+            app_dir: dir.path().join("app"),
+            data_dir: dir.path().join("data"),
+            platform: Platform::current(),
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("test-token".into()),
+        };
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        let ids = crate::controller::translation::weight_ids(config.environment());
+        let downloaded = ids.iter().find(|id| !id.starts_with("user:")).expect("a built-in weight").clone();
+        let applied = Arc::new(Mutex::new(false));
+        let mut services = Services::default();
+        let (shared, marked, weight) = (Arc::clone(&config), Arc::clone(&applied), downloaded.clone());
+        services.translation.weight_available = Arc::new(move |_| {
+            let mut applied = marked.lock().unwrap();
+            if !*applied {
+                *applied = true;
+                shared.update(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT.name(), |weights| {
+                    let mut weights = weights.clone();
+                    weights[weight.as_str()] = json!(true);
+                    weights
+                });
+            }
+            false
+        });
+        let core = Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), services);
+        // No weight is known yet, so the refresh looks at the folder of each.
+        core.config().store_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT, json!({}));
+
+        core.refresh_translation_weights();
+
+        assert!(*applied.lock().unwrap(), "the folders were looked at");
+        let weights = core.config().read_json(keys::SELECTABLE_CTRANSLATE2_WEIGHT_TYPE_DICT);
+        assert_eq!(weights[downloaded.as_str()], json!(true), "the applied download was unmarked: {weights}");
+        for id in ids.iter().filter(|id| **id != downloaded) {
+            assert_eq!(weights[id.as_str()], json!(false), "{id}: {weights}");
+        }
+    }
 }

@@ -65,12 +65,12 @@ const orRefusal = (check: Check, field: string): Check => (value, at) =>
     isRecord(value) && value[field] === undefined ? refusal(value, at) : check(value, at);
 
 // What the model of a speech server takes (ModelOptions in native/tts/src/model_options.rs): its
-// name, the range of a fixed seed, whether it takes instructions, and its voices, which the
-// generation options list by name.
+// name, the range of a fixed seed, whether it takes instructions, a voice caption and tags
+// (Irodori-TTS v5, #1998), and its voices, which the generation options list by name.
 const voice = object({ name: string, language: optional(string), gender: optional(string), description: optional(string) });
 const capabilities = object({
     model: optional(nullable(string)), seed: optional(nullable(object({ minimum: number, maximum: number }))),
-    instructions: optional(boolean), voices: optional(listOf(voice)),
+    instructions: optional(boolean), voice_caption: optional(boolean), tags: optional(boolean), voices: optional(listOf(voice)),
 });
 
 // /get/data/tts_model_options for one role (model_options in voice/mod.rs), with the server and URL

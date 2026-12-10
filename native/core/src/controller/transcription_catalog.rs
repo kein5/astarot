@@ -150,16 +150,16 @@ impl Core {
             // Locked or not answering: a temporary failure, not a missing key (ADR-013).
             Err(_) => return failure(UiErrorCode::TranscriptionCatalogKeyUnreadable.as_str()),
         };
-        if self.set_custom_whisper_key_and_url(&json!({ "url": entry["url"], "auth_key": key })).status != 200 {
+        let used = self.set_custom_whisper_key_and_url(&json!({ "url": entry["url"], "auth_key": key }));
+        if used.status != 200 {
             return failure(UiErrorCode::TranscriptionCatalogConnectFailed.as_str());
         }
         // The connection chose a model already (the saved one if listed, else the first); the
         // entry's model replaces it when the endpoint lists it.
         let model = entry["model"].as_str().unwrap_or_default();
-        let config = self.config();
-        let listed = model.is_empty()
-            || (config.read_json(keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST).as_array().is_some_and(|list| list.contains(&json!(model)))
-                && config.write_json(keys::SELECTED_CUSTOM_WHISPER_MODEL, json!(model)).is_ok());
+        let Some(listed) = self.choose_entry_model(model, &used.result) else {
+            return ok(self.transcription_catalog_view());
+        };
         if listed && !model.is_empty() {
             self.notify("selected_custom_whisper_model", json!(model));
         }
@@ -169,6 +169,29 @@ impl Core {
         }
         ok(view)
     }
+
+    /// Chooses an entry's `model` (empty for none) on the custom Whisper server it was just
+    /// connected with, `used` (`{"url", "auth_key"}`): whether the server lists it. Under the
+    /// credential lock, and only while `used` is still the saved address and key: another change
+    /// of the custom server since then brought its own list, which the entry's model is not
+    /// checked against (`docs/spec/atomicity.md`, AR-01, RV-12). `None` then, and nothing is
+    /// chosen; the catalog's view says the entry is not in use.
+    fn choose_entry_model(&self, model: &str, used: &Value) -> Option<bool> {
+        let config = self.config();
+        let _guard = self.credential_lock.lock().unwrap();
+        let saved = json!({
+            "url": config.read_json(keys::TRANSCRIPTION_CUSTOM_URL),
+            "auth_key": config.read(keys::TRANSCRIPTION_AUTH_KEYS).get("Custom_Whisper"),
+        });
+        if saved != *used {
+            return None;
+        }
+        Some(
+            model.is_empty()
+                || (config.read_json(keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST).as_array().is_some_and(|list| list.contains(&json!(model)))
+                    && config.write_json(keys::SELECTED_CUSTOM_WHISPER_MODEL, json!(model)).is_ok()),
+        )
+    }
 }
 
 pub(crate) fn add(b: &mut Builder<'_>) {
@@ -176,4 +199,97 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/register_transcription_catalog_entry", WAIT, |core, data| core.register_transcription_entry(data));
     b.with("/run/remove_transcription_catalog_entry", WAIT, |core, data| core.remove_transcription_entry(data));
     b.with("/run/use_transcription_catalog_entry", WAIT, |core, data| core.use_transcription_entry(data));
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::{Config, Environment, Platform, keys};
+    use crate::controller::{Core, Services};
+    use crate::dispatch::Output;
+    use crate::log::Log;
+    use serde_json::{Value, json};
+    use std::sync::{Arc, mpsc};
+    use std::time::{Duration, Instant};
+
+    struct Silent;
+
+    impl Output for Silent {
+        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
+        fn received(&self, _: &str, _: &Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    /// A core that is made and never started, with its settings in `dir`.
+    fn core(dir: &std::path::Path) -> Arc<Core> {
+        let env = Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.to_path_buf(),
+            app_dir: dir.join("app"),
+            data_dir: dir.join("data"),
+            platform: Platform::current(),
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("test-token".into()),
+        };
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
+    }
+
+    /// Waits until `chooser` asks for the credential lock that the test holds. From then on,
+    /// nothing it does under the lock can have happened yet, however slowly it was started.
+    fn wait_until_asked<T>(core: &Core, chooser: &std::thread::JoinHandle<T>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core.credential_lock.waiting() == 0 {
+            assert!(!chooser.is_finished(), "the choice ended without asking for the credential lock");
+            assert!(Instant::now() < deadline, "the choice did not ask for the credential lock within 10 s");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    // RV-12 (`docs/spec/atomicity.md`): using an entry connects the custom Whisper server with its
+    // address and key, then chooses the entry's model. A key typed in, or another entry used, in
+    // between brought its own server and list: the entry's model is not chosen against them. The
+    // choice also waits for the credential lock, under which those changes write the list.
+    #[test]
+    fn an_entry_s_model_is_chosen_only_on_the_server_it_connected_and_under_the_credential_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let config = core.config();
+        let url = "http://127.0.0.1:9/v1";
+        config.write_json(keys::TRANSCRIPTION_CUSTOM_URL, json!(url)).unwrap();
+        config.update_key(keys::TRANSCRIPTION_AUTH_KEYS, "Custom_Whisper", Some("newer-key")).unwrap();
+        config.store_json(keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST, json!(["small", "large"]));
+        config.store_json(keys::SELECTED_CUSTOM_WHISPER_MODEL, json!("small"));
+
+        // Connected with another key than the one saved now: nothing is chosen.
+        assert_eq!(core.choose_entry_model("large", &json!({ "url": url, "auth_key": "entry-key" })), None);
+        assert_eq!(config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL), json!("small"));
+        // Connected with another address: nothing is chosen either.
+        assert_eq!(core.choose_entry_model("large", &json!({ "url": "http://127.0.0.1:8/v1", "auth_key": "newer-key" })), None);
+        assert_eq!(config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL), json!("small"));
+
+        // The saved server: the choice waits while the credential lock is held, and is checked
+        // against the list as it is once the lock is free.
+        let used = json!({ "url": url, "auth_key": "newer-key" });
+        let guard = core.credential_lock.lock().unwrap();
+        let (told, chosen) = mpsc::channel();
+        let chooser = {
+            let core = Arc::clone(&core);
+            let used = used.clone();
+            std::thread::spawn(move || told.send(core.choose_entry_model("large", &used)).unwrap())
+        };
+        wait_until_asked(&core, &chooser);
+        config.store_json(keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST, json!(["small"]));
+        drop(guard);
+        assert_eq!(chosen.recv().unwrap(), Some(false), "chosen against the list before the lock");
+        chooser.join().unwrap();
+        assert_eq!(config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL), json!("small"));
+
+        // A listed model on the saved server is chosen; no model keeps the connection's choice.
+        config.store_json(keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST, json!(["small", "large"]));
+        assert_eq!(core.choose_entry_model("large", &used), Some(true));
+        assert_eq!(config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL), json!("large"));
+        assert_eq!(core.choose_entry_model("", &used), Some(true));
+        assert_eq!(config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL), json!("large"));
+    }
 }

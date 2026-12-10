@@ -1,6 +1,7 @@
 //! The real bundled speech.cpp with a real model, for a PC that has both. Skipped unless
 //! ASTAROT_SPEECHCPP_BUNDLE names a `build/speechcpp` folder and ASTAROT_SPEECH_MODEL a speech
-//! (synthesis) model file. ASTAROT_SPEECH_DEVICE picks the device, "cpu" unless given.
+//! (synthesis) model file. ASTAROT_SPEECH_DEVICE picks the device, "cpu" unless given. The check of
+//! the files speech.cpp refuses (#2006) needs the bundle alone.
 //!
 //! The stop checks of #1342 also need ASTAROT_SPEECH_STANDBY_MODEL, an Irodori-TTS model, and a
 //! GPU in ASTAROT_SPEECH_DEVICE ("gpu" or a name such as "Vulkan1"). ASTAROT_SPEECH_STOPS sets how
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use astarot_speech_server::server::{Hooks, Launch, SpeechServer, State, END_CHECK_LIMIT};
 use astarot_speech_server::settings::{start_options, Profile};
+use astarot_speech_server::Code;
 use serde_json::json;
 
 #[test]
@@ -38,6 +40,81 @@ fn the_real_server_starts_answers_and_stops() {
     assert!(server.close(Duration::from_secs(5)));
     assert!(gone(pid));
     assert_eq!(server.health().state, State::Stopped);
+}
+
+/// #2006 on the real bundled speech.cpp, with no model: a GGUF header made for each refusal. The
+/// app reads which refusal it was from the words of speech.cpp's `model_file` line, so a release
+/// that words them otherwise shows here as `speech_server_model_unreadable`. Needs only
+/// ASTAROT_SPEECHCPP_BUNDLE.
+#[test]
+fn the_real_server_tells_a_file_for_another_speech_cpp_from_an_unreadable_one() {
+    let Some(bundle) = std::env::var_os("ASTAROT_SPEECHCPP_BUNDLE") else {
+        return;
+    };
+    let folder = std::env::temp_dir().join(format!("astarot-model-files-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let newer = [text("general.architecture", "irodori-tts"), number("speech.layout", 99), text("speech.requires", "9.9.9")];
+    for (name, header, code) in [
+        // A layout that a later release reads, and names.
+        ("newer", gguf(&newer), Code::SpeechServerModelTooNew),
+        // A model family that no build has.
+        ("family", gguf(&[text("general.architecture", "future-family"), number("speech.layout", 1)]), Code::SpeechServerModelUnsupported),
+        // Another program's file, with no speech.layout.
+        ("foreign", gguf(&[text("general.architecture", "llama")]), Code::SpeechServerModelUnsupported),
+        // A file that begins as GGUF and ends there.
+        ("cut", b"GGUF\x03\0\0\0".to_vec(), Code::SpeechServerModelUnreadable),
+    ] {
+        let model = folder.join(format!("{name}.gguf"));
+        std::fs::write(&model, header).unwrap();
+        let settings = json!({"profiles": {"multilingual": {"model": model.to_str().unwrap(), "device": "cpu"}}});
+        let options = start_options(&settings, Profile::Multilingual).unwrap();
+        let server = SpeechServer::new(Profile::Multilingual, options, Launch::bundled(&bundle), Hooks::default());
+        server.start().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !matches!(server.health().state, State::Ready | State::Failed) {
+            assert!(Instant::now() < deadline, "{name}: {:?}", server.health());
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let health = server.health();
+        assert_eq!((health.state, health.error_code), (State::Failed, Some(code)), "{name}");
+        assert!(server.close(Duration::from_secs(5)));
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// A GGUF file of version 3 with these keys and no tensors: all of it that speech.cpp reads before
+/// it refuses the file.
+fn gguf(keys: &[Vec<u8>]) -> Vec<u8> {
+    let mut file = b"GGUF".to_vec();
+    file.extend(3u32.to_le_bytes());
+    file.extend(0u64.to_le_bytes());
+    file.extend((keys.len() as u64).to_le_bytes());
+    keys.iter().for_each(|key| file.extend(key));
+    file.resize(file.len().next_multiple_of(32), 0);
+    file
+}
+
+/// A key's name and its GGUF type.
+fn key(name: &str, kind: u32) -> Vec<u8> {
+    let mut key = (name.len() as u64).to_le_bytes().to_vec();
+    key.extend(name.as_bytes());
+    key.extend(kind.to_le_bytes());
+    key
+}
+
+/// A string key (GGUF type 8).
+fn text(name: &str, value: &str) -> Vec<u8> {
+    let mut key = key(name, 8);
+    key.extend((value.len() as u64).to_le_bytes());
+    key.extend(value.as_bytes());
+    key
+}
+
+/// A 32-bit unsigned key (GGUF type 4).
+fn number(name: &str, value: u32) -> Vec<u8> {
+    let mut key = key(name, 4);
+    key.extend(value.to_le_bytes());
+    key
 }
 
 /// The bundle, the Irodori-TTS model and the GPU device of the stop checks; None skips them.

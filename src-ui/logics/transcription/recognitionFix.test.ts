@@ -72,7 +72,7 @@ test("a bundled server's failure is offered its fix: another try, or its setting
         assert.deepEqual([found?.kind, found?.reason, found && retriesServer(found)], ["server", reason, true], reason);
     }
     for (const reason of ["speech_server_start_failed", "speech_server_device_failed", "speech_server_vulkan_missing", "speech_server_out_of_memory", "speech_server_model_invalid",
-        "speech_server_model_unreadable"]) {
+        "speech_server_model_unreadable", "speech_server_model_too_new", "speech_server_model_unsupported"]) {
         const found = fix(reason);
         assert.deepEqual([found?.kind, found && retriesServer(found)], ["server", false], reason);
     }
@@ -120,8 +120,11 @@ test("a damaged model the switch's server loads is offered to download again, an
     assert.deepEqual(damagedModels(fix(SEND), catalog, ["gone"], asr), []);
     // A file refused before the start (gone, or not GGUF) is offered the same way.
     assert.deepEqual(ids(damagedModels(fix(SEND, "speech_server_model_invalid"), catalog, ["asr-a"], asr)), [["asr-a", path("asr-a"), null]]);
-    // Other failures, and no catalog or settings yet: none.
+    // Other failures, and no catalog or settings yet: none. A file for another speech.cpp (#2006) is
+    // not damaged, so even a download marked for an earlier failure is not offered for it.
     assert.deepEqual(damagedModels(fix(SEND, "speech_server_out_of_memory"), catalog, ["asr-a"], asr), []);
+    assert.deepEqual(damagedModels(fix(SEND, "speech_server_model_too_new"), catalog, ["asr-a"], asr), []);
+    assert.deepEqual(damagedModels(fix(SEND, "speech_server_model_unsupported"), catalog, ["asr-a"], asr), []);
     assert.deepEqual(damagedModels(fix(SEND), null, ["asr-a"], asr), []);
     assert.deepEqual(damagedModels(fix(SEND), catalog, ["asr-a"], null), []);
     // A Windows destination joins its file with a backslash, as the core writes the path; a folder

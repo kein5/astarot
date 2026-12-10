@@ -35,6 +35,8 @@ mod subsystem;
 pub mod steamvr;
 mod telemetry;
 mod terms;
+#[cfg(test)]
+mod test_support;
 pub mod translation;
 mod translation_catalog;
 mod transcription_catalog;
@@ -203,6 +205,9 @@ pub struct Core {
     /// The VR windows' saved settings (the subtitle logs', the VR panel's and the launcher's)
     /// change under this lock (`_VR_WINDOW_SETTINGS_LOCK`).
     pub(crate) vr_window_lock: OrderedMutex<()>,
+    /// The usage events' setting and the notice's answer are written, and sending started or
+    /// stopped as they then allow, under this lock ([`telemetry`]).
+    pub(crate) telemetry_lock: OrderedMutex<()>,
     translation_available: Mutex<Option<bool>>,
     speech: speech::SpeechServers,
     /// The model downloads and the usage events, made on first use.
@@ -263,6 +268,7 @@ impl Core {
             language_lock: OrderedMutex::at(Level::Language),
             credential_lock: OrderedMutex::at(Level::Credentials),
             vr_window_lock: OrderedMutex::at(Level::VrWindows),
+            telemetry_lock: OrderedMutex::at(Level::Telemetry),
             translation_available: Mutex::new(None),
             speech,
             ops: std::sync::OnceLock::new(),
@@ -339,6 +345,7 @@ impl Core {
     /// Stamps a request before it waits in the queue (generations of the voice features).
     pub fn stamp(&self, endpoint: &str, data: &mut Value) {
         self.stamp_realtime(endpoint, data);
+        self.stamp_mute_sync(endpoint, data);
         self.stamp_voice(endpoint, data);
     }
 
@@ -359,6 +366,12 @@ impl Core {
         self.shutdown_requested.load(Ordering::SeqCst)
     }
 
+    /// Marks the run as stopping before [`Core::shutdown`] runs on another thread: what checks
+    /// [`Core::shutdown_requested`], the start-up between its steps among others, stops from now.
+    pub(crate) fn request_shutdown(&self) {
+        self.shutdown_requested.store(true, Ordering::SeqCst);
+    }
+
     /// Stops what runs and saves the settings (`Controller.shutdown`). Runs once; a second call
     /// returns once the first has finished.
     ///
@@ -366,7 +379,7 @@ impl Core {
     /// the speakers and the servers first, then the servers and the devices, then the outputs,
     /// then the settings are saved, and the usage events last. [`Core::subsystems`] lists them.
     pub fn shutdown(&self) {
-        self.shutdown_requested.store(true, Ordering::SeqCst);
+        self.request_shutdown();
         let mut done = self.shut_down.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if *done {
             return;
