@@ -48,8 +48,8 @@ test("a tab, a translator and a swap are sent with the request's id, its window 
     assert.equal(s.settings().swapSelectedLanguages(), "request-3");
     assert.deepEqual(s.sent, [
         ["/set/data/selected_tab_no", "3", request("request-1")],
-        // Only the selected tab's translator changes.
-        ["/set/data/selected_translation_engines", { 1: "CTranslate2", 2: "DeepL_API", 3: "Google" }, request("request-2")],
+        // Only the selected tab's translator is sent: the core keeps the other tabs' as saved (AR-07).
+        ["/set/data/selected_translation_engines", { 2: "DeepL_API" }, request("request-2")],
         ["/run/swap_your_language_and_target_language", undefined, request("request-3")],
     ]);
     assert.deepEqual(s.held(), ["2", YOUR, TARGET, ENGINES], "the settings wait for the core's answer");
@@ -70,27 +70,29 @@ test("a write that could not be sent is logged, and its id is still the caller's
     assert.equal(String(errors.mock.calls[0]?.[0]), "Error: not sent");
 });
 
-test("your language is the selected tab's first, turned on; the other tabs keep theirs", async () => {
+// A language write names only the tab and the slots it changes; the core keeps the other tabs and
+// slots as they are saved, not as this window last saw them (AR-07 in docs/spec/atomicity.md).
+test("your language is the selected tab's first, turned on, sent alone", async () => {
     const s = await setup();
     s.settings().setSelectedYourLanguages({ language: "Chinese Simplified", country: "China" });
     assert.deepEqual(s.sent[0]?.slice(0, 2), ["/set/data/selected_your_languages",
-        { 1: YOUR[1], 2: { 1: language("Chinese Simplified", "China") } }]);
+        { 2: { 1: language("Chinese Simplified", "China") } }]);
 });
 
-test("a target language changes its own slot of the selected tab, which stays on or off as it was", async () => {
+test("a target language sends its own slot of the selected tab alone, which stays on or off as it was", async () => {
     const s = await setup();
     s.settings().setSelectedTargetLanguages({ target_key: "3", language: "Italian", country: "Italy" });
     assert.deepEqual(s.sent[0]?.slice(0, 2), ["/set/data/selected_target_languages",
-        { 1: TARGET[1], 2: { ...TARGET[2], 3: language("Italian", "Italy", false) } }]);
+        { 2: { 3: language("Italian", "Italy", false) } }]);
 });
 
-test("target languages in order fill the slots from the first and turn the rest off, keeping their languages", async () => {
+test("target languages in order fill the selected tab's slots from the first and turn the rest off, keeping their languages", async () => {
     const s = await setup();
     s.settings().setTargetLanguagesInOrder([{ language: "French", country: "France" }, { language: "Korean", country: "South Korea" }]);
     assert.deepEqual(s.sent[0]?.slice(0, 2), ["/set/data/selected_target_languages",
-        { 1: TARGET[1], 2: { 1: language("French", "France"), 2: language("Korean", "South Korea"), 3: language("Spanish", "Spain", false) } }]);
+        { 2: { 1: language("French", "France"), 2: language("Korean", "South Korea"), 3: language("Spanish", "Spain", false) } }]);
     s.settings().setTargetLanguagesInOrder([{ language: "French", country: "France" }]);
-    assert.deepEqual(s.sent[1]?.[1], { 1: TARGET[1],
+    assert.deepEqual(s.sent[1]?.[1], {
         2: { 1: language("French", "France"), 2: language("German", "Germany", false), 3: language("Spanish", "Spain", false) } });
     // None, or more than the three slots: nothing is sent.
     const many = ["English", "German", "French", "Korean"].map(name => ({ language: name, country: "" }));
@@ -101,22 +103,23 @@ test("target languages in order fill the slots from the first and turn the rest 
 
 test("adding turns on the second slot, then the third; removing turns off the third, then the second", async () => {
     const s = await setup();
-    const tab = (slots: Record<string, ReturnType<typeof language>>) => ({ 1: TARGET[1], 2: slots });
+    // Only the slot that turns is sent, in the selected tab.
+    const tab = (slots: Record<string, ReturnType<typeof language>>) => ({ 2: slots });
     // The second slot is on: adding turns on the third, removing finds it off and turns off the second.
     s.settings().addTargetLanguage();
     s.settings().removeTargetLanguage();
     assert.deepEqual(s.sent.map(([endpoint, value]) => [endpoint, value]), [
-        ["/set/data/selected_target_languages", tab({ ...TARGET[2], 3: language("Spanish", "Spain") })],
-        ["/set/data/selected_target_languages", tab({ ...TARGET[2], 2: language("German", "Germany", false) })],
+        ["/set/data/selected_target_languages", tab({ 3: language("Spanish", "Spain") })],
+        ["/set/data/selected_target_languages", tab({ 2: language("German", "Germany", false) })],
     ]);
     // Only the first on: adding turns on the second.
     s.stores.updateStore_SelectedTargetLanguages({ ...TARGET, 2: { ...TARGET[2], 2: language("German", "Germany", false) } });
     s.settings().addTargetLanguage();
-    assert.deepEqual(s.sent[2]?.[1], tab({ ...TARGET[2], 2: language("German", "Germany") }));
+    assert.deepEqual(s.sent[2]?.[1], tab({ 2: language("German", "Germany") }));
     // All three on: removing turns off the third.
     s.stores.updateStore_SelectedTargetLanguages({ ...TARGET, 2: { ...TARGET[2], 3: language("Spanish", "Spain") } });
     s.settings().removeTargetLanguage();
-    assert.deepEqual(s.sent[3]?.[1], tab({ ...TARGET[2], 3: language("Spanish", "Spain", false) }));
+    assert.deepEqual(s.sent[3]?.[1], tab({ 3: language("Spanish", "Spain", false) }));
 });
 
 // #1327: a language write goes out through sendCommand with what the main window knows of it (its

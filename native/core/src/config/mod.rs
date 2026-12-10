@@ -254,9 +254,19 @@ impl Config {
     /// holds, so a value stored meanwhile is the one `change` reads, and an older one is never
     /// written back over it. Returns the value as stored.
     pub fn set_from(&self, name: &str, change: impl FnOnce(&Value) -> Value) -> Result<Value, Invalid> {
+        self.set_when(name, |now| Some(change(now))).map(|stored| stored.expect("a change that always writes"))
+    }
+
+    /// [`Config::set_from`] where `change` may leave the value as it is (`None`): then nothing is
+    /// stored or saved, and `Ok(None)` says so. A write made against the value it read
+    /// (`/set/data/usage_presets` with the value it expects) compares under the lock it writes
+    /// under, so no other set comes between.
+    pub fn set_when(&self, name: &str, change: impl FnOnce(&Value) -> Option<Value>) -> Result<Option<Value>, Invalid> {
         let (immediate, serialize) = {
             let mut state = self.state.lock().unwrap();
-            let value = change(state.values.get(name).unwrap_or(&Value::Null));
+            let Some(value) = change(state.values.get(name).unwrap_or(&Value::Null)) else {
+                return Ok(None);
+            };
             let stored = self.check(&state, name, &value)?;
             Self::store(&mut state, name, stored);
             state.file.newer.remove(name);
@@ -267,7 +277,7 @@ impl Config {
         if serialize {
             self.schedule_save(immediate);
         }
-        Ok(self.get(name))
+        Ok(Some(self.get(name)))
     }
 
     /// Stores several values only if every one passes (`setSelectedLanguages`).

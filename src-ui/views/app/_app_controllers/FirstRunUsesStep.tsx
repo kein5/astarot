@@ -5,7 +5,7 @@ import { useAppearance, useUsageEnvironment, useUsagePresets, useVr } from "@log
 import { useWindow } from "@logics_common";
 import { createLanguageNames } from "../../../logics/common/languageNames.ts";
 import {
-    ALL_PRESET_ID, USAGE_ENVIRONMENTS, USAGE_PRESETS, pickedEnvironment, pickedPresets, togglePreset,
+    ALL_PRESET_ID, USAGE_ENVIRONMENTS, USAGE_PRESETS, pickedEnvironment, pickedPresets, presetsChange, togglePreset,
     usageEnvironmentDescKey, usageEnvironmentLabelKey, usagePresetDescKey, usagePresetLabelKey,
 } from "../../../logics/configs/usagePresets.ts";
 import { LARGER_TEXT, displayDefaults } from "../../../logics/setup/setupUses.ts";
@@ -105,7 +105,7 @@ export const FirstRunUsesStep = ({ onLater, onNext }: { onLater: () => void; onN
                         return <label key={use} className={ui.useCard}>
                             <input type="checkbox" className={ui.nativeCheck} checked={checked} disabled={usesPending || last}
                                 aria-labelledby={`${id}-${use}-name`} aria-describedby={`${id}-${use}`} data-setup-use={use}
-                                onChange={() => setUsagePresets(togglePreset(picked, use))} />
+                                onChange={() => setUsagePresets(presetsChange(togglePreset(picked, use), currentUsagePresets.data))} />
                             <span id={`${id}-${use}-name`} className={ui.useName}>{t(usagePresetLabelKey(use))}</span>
                             <span id={`${id}-${use}`} className={ui.useLine}>{t(usagePresetDescKey(use))}</span>
                         </label>;
@@ -113,7 +113,7 @@ export const FirstRunUsesStep = ({ onLater, onNext }: { onLater: () => void; onN
                 </div>
                 <label className={ui.everything}>
                     <input type="checkbox" className={ui.nativeCheck} checked={everything} disabled={usesPending} data-setup-use={ALL_PRESET_ID}
-                        onChange={() => setUsagePresets(everything ? DEFAULT_USES : [ALL_PRESET_ID])} />
+                        onChange={() => setUsagePresets(presetsChange(everything ? DEFAULT_USES : [ALL_PRESET_ID], currentUsagePresets.data))} />
                     <span>{t("first_run_setup.uses.everything")}</span>
                 </label>
             </fieldset>

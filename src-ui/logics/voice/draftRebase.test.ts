@@ -22,3 +22,12 @@ test("key order follows the saved value so dirty checks stay stable", () => {
     const rebased = rebaseDraft({ a: 1, b: 2 }, { b: 3, a: 1 }, { a: 4, b: 2 });
     assert.equal(JSON.stringify(rebased), JSON.stringify({ a: 4, b: 3 }));
 });
+test("a field the user added stays though the newer saved value leaves it out, after the saved fields", () => {
+    const rebased = rebaseDraft({ a: 1 }, { follows: false, a: 1 }, { a: 2 });
+    assert.equal(JSON.stringify(rebased), JSON.stringify({ a: 2, follows: false }));
+    assert.deepEqual(rebaseDraft({ a: 1, follows: true }, { a: 1, follows: false }, { a: 2 }), { a: 2, follows: false }, "an edited one stays too");
+});
+test("a field the user did not edit goes when the newer saved value leaves it out", () => {
+    assert.deepEqual(rebaseDraft({ a: 1, follows: false }, { a: 3, follows: false }, { a: 2 }), { a: 3 });
+    assert.deepEqual(rebaseDraft({ a: 1 }, { a: 3, follows: undefined }, { a: 2 }), { a: 3 });
+});
