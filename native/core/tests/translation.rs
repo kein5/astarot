@@ -362,6 +362,7 @@ fn a_url_the_client_cannot_read_is_refused_when_saved_and_the_connection_stays()
         format!("http://127.0.0.1:{port}/ollama#"),
         format!("http://127.0.0.1:{port}/ollama\u{7f}"),
         format!("http://127.0.0.1:{port}/\u{80}ollama"),
+        format!("http://\u{212a}.local:{port}/ollama"),
     ];
     let compatible = ui.ok("/get/data/openai_compatible_url", None);
     for bad in &unreadable {

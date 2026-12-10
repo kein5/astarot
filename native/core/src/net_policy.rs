@@ -54,7 +54,10 @@ fn urlsplit(url: &str) -> Option<Split<'_>> {
 /// an IPv6 address and nothing else, only `:` and the port may follow them, and a host outside
 /// them has no bracket (RFC 3986). The HTTP client reads a URL by the same rule
 /// (`astarot_net_transport::url::Url::parse`), so that a URL saved here is one it can use. Python
-/// also takes an IPvFuture or a zone ID in the brackets, which the client cannot read.
+/// also takes an IPvFuture or a zone ID in the brackets, which the client cannot read. The host is
+/// lowered in ASCII only, as the client compares it. Python lowers in Unicode, which turns the
+/// Kelvin sign (U+212A) into `k`, so that `http://\u{212a}.local/` passed here as a `.local` name
+/// the client refuses.
 fn host_and_port(hostinfo: &str) -> Result<(String, Option<u32>), ()> {
     let (host, port) = if let Some(bracketed) = hostinfo.strip_prefix('[') {
         let (host, after) = bracketed.split_once(']').ok_or(())?;
@@ -82,7 +85,7 @@ fn host_and_port(hostinfo: &str) -> Result<(String, Option<u32>), ()> {
             Some(value)
         }
     };
-    Ok((host.to_lowercase(), port))
+    Ok((host.to_ascii_lowercase(), port))
 }
 
 fn percent_decode(text: &str) -> String {
@@ -218,18 +221,23 @@ mod tests {
         assert!(!is_loopback_url("http://[127.0.0.1]/"));
     }
 
-    /// The HTTP client refuses these when it connects: DEL and the C1 control characters, and a
-    /// `#` with nothing after it. Before, they were saved and then refused only at the connection.
+    /// The HTTP client refuses these when it connects: DEL and the C1 control characters, a `#`
+    /// with nothing after it, and over plain HTTP a name with a Kelvin sign (U+212A), which is a
+    /// `.local` name only when lowered in Unicode. Before, they were saved and then refused only at
+    /// the connection.
     #[test]
     fn what_the_client_refuses_is_not_saved() {
         for bad in [
             "https://api.example.com/v1\u{7f}", "https://api.example.com/\u{80}v1", "https://api.example.com\u{9f}/v1",
             "https://api.example.com/v1\u{8d}", "http://localhost:11434/#", "https://api.example.com/v1#", "https://api.example.com#",
+            "http://\u{212a}.local/", "http://ma\u{212a}er.local:1234/v1",
         ] {
             assert!(validate_api_url(bad, true).is_err(), "{bad:?}");
             assert!(!valid_saved_api_url(&serde_json::json!(bad)), "{bad:?}");
             assert!(astarot_translation::http::Url::parse(bad).is_err(), "{bad:?}");
         }
+        // Over HTTPS any name goes, and the client reads it.
+        assert!(validate_api_url("https://\u{212a}.local/", false).is_ok());
     }
 
     #[test]
