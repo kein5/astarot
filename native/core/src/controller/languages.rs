@@ -286,8 +286,24 @@ impl Core {
         None
     }
 
-    /// `fallbackUnsupportedLanguagesForTranscriptionEngine`, on every tab.
+    /// `fallbackUnsupportedLanguagesForTranscriptionEngine`, on every tab. Under the language
+    /// lock, as the user's language changes are: read outside it, a language the user chose
+    /// meanwhile was put back by the fallback's write (`docs/spec/atomicity.md`, RV-07). Its
+    /// callers hold the credential lock at most, which comes before it.
     pub fn fallback_unsupported_transcription_languages(&self, engine: &str) -> bool {
+        let changed = self.fall_back_transcription_languages_locked(engine);
+        if changed {
+            let config = self.config();
+            self.notify("selected_your_languages", config.read_json(keys::SELECTED_YOUR_LANGUAGES));
+            self.notify("selected_target_languages", config.read_json(keys::SELECTED_TARGET_LANGUAGES));
+        }
+        changed
+    }
+
+    /// What [`Core::fallback_unsupported_transcription_languages`] changes, read and written
+    /// under the language lock.
+    fn fall_back_transcription_languages_locked(&self, engine: &str) -> bool {
+        let _guard = self.language_lock.lock().unwrap();
         let config = self.config();
         let mut your = config.read(keys::SELECTED_YOUR_LANGUAGES);
         let mut target = config.read(keys::SELECTED_TARGET_LANGUAGES);
@@ -325,8 +341,6 @@ impl Core {
         if changed {
             let pairs = [(keys::SELECTED_YOUR_LANGUAGES.name(), your.to_stored()), (keys::SELECTED_TARGET_LANGUAGES.name(), target.to_stored())];
             let _ = config.set_many(&pairs);
-            self.notify("selected_your_languages", config.read_json(keys::SELECTED_YOUR_LANGUAGES));
-            self.notify("selected_target_languages", config.read_json(keys::SELECTED_TARGET_LANGUAGES));
         }
         changed
     }
@@ -376,8 +390,9 @@ pub fn set_engines(core: &Core, engines: Option<EnginesChoice>) -> Reply {
 /// of the saved one, stored through the key's check; then the engine follows. A refused input, or
 /// a value the check refuses, answers `VALIDATION_CONFIG_VALUE_INVALID` with the saved value.
 pub fn set_languages<T, S: SlotsOfTab>(core: &Core, key: Setting<T>, languages: Option<LanguagesChoice<S>>) -> Reply {
-    // The saved value is read as the new one is written: a slot the request leaves keeps what a
-    // write without the language lock (the recognition engine's fallback) stored meanwhile.
+    // The saved value is read as the new one is written, under the language lock that every
+    // write of the languages takes (the recognition engine's fallback included): a slot the
+    // request leaves keeps what is saved.
     language_write(core, key, |config| languages.and_then(|languages| config.write_json_from(key, |saved| languages.setting(saved)).ok()))
 }
 
@@ -442,4 +457,81 @@ pub fn swap_languages(core: &Core) -> Reply {
     result.insert("your".into(), config.read_json(keys::SELECTED_YOUR_LANGUAGES));
     result.insert("target".into(), config.read_json(keys::SELECTED_TARGET_LANGUAGES));
     ok(Value::Object(result))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::{Config, Environment, LanguageChoice, Platform, TABS, TabSlots, keys};
+    use crate::controller::{Core, Services};
+    use crate::dispatch::Output;
+    use crate::log::Log;
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    struct Silent;
+
+    impl Output for Silent {
+        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
+        fn received(&self, _: &str, _: &Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    fn core(dir: &std::path::Path) -> Arc<Core> {
+        let env = Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.to_path_buf(),
+            app_dir: dir.join("app"),
+            data_dir: dir.join("data"),
+            platform: Platform::current(),
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("test-token".into()),
+        };
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
+    }
+
+    fn own_language(core: &Core) -> String {
+        core.config().read(keys::SELECTED_YOUR_LANGUAGES).tab("1").first().map(|own| own.language.clone()).unwrap_or_default()
+    }
+
+    // RV-07 (`docs/spec/atomicity.md`): the recognition engine's fallback read both language
+    // settings, replaced what the engine cannot hear and wrote both back, without the language
+    // lock the user's language changes are written under. A language the user chose between its
+    // read and its write was put back. Nothing outside can stop the fallback between the two, so
+    // the test holds the language lock as a language change does, and the fallback must wait for
+    // it: with the lock held it neither ends nor writes.
+    #[test]
+    fn the_recognition_fallback_waits_for_the_language_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let config = core.config();
+        // A Deepgram model that hears Japanese only, and Korean as every tab's own language.
+        config.store_json(keys::DEEPGRAM_MODEL_LANGUAGES, json!({ "nova-3": ["ja"] }));
+        config.store_json(keys::SELECTED_DEEPGRAM_MODEL, json!("nova-3"));
+        let mut your = config.read(keys::SELECTED_YOUR_LANGUAGES);
+        for tab in TABS {
+            if let Some(own) = your.tab_mut(tab).and_then(TabSlots::first_mut) {
+                *own = LanguageChoice::new("Korean", "South Korea", true);
+            }
+        }
+        config.write(keys::SELECTED_YOUR_LANGUAGES, your).unwrap();
+
+        let held = core.language_lock.lock().unwrap();
+        let fallback = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || core.fallback_unsupported_transcription_languages("Deepgram")
+        });
+        let deadline = Instant::now() + Duration::from_millis(300);
+        while !fallback.is_finished() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!fallback.is_finished(), "the fallback ran while the language lock was held");
+        assert_eq!(own_language(&core), "Korean", "the fallback wrote while the language lock was held");
+        drop(held);
+
+        assert!(fallback.join().unwrap(), "the fallback replaced the language the engine cannot hear");
+        assert_eq!(own_language(&core), "Japanese");
+    }
 }
