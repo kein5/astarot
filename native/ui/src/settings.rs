@@ -50,6 +50,7 @@ use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
 use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
+use crate::experimental_page::ExperimentalPage;
 use crate::hotkeys_page::HotkeysPage;
 use crate::ocr_page::OcrPage;
 use crate::transcription_page::TranscriptionPage;
@@ -303,6 +304,8 @@ pub struct SettingsApp {
     translation_page: TranslationPage,
     transcription_page: TranscriptionPage,
     tts_page: TtsPage,
+    /// The Experimental features page, with the avatar link's parts and names.
+    experimental: ExperimentalPage,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -583,6 +586,7 @@ impl SettingsApp {
             translation_page: TranslationPage::new(),
             transcription_page: TranscriptionPage::new(),
             tts_page: TtsPage::new(),
+            experimental: ExperimentalPage::new(),
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme,
@@ -870,10 +874,11 @@ impl SettingsApp {
             self.translation_page.left(&self.config, link.as_deref());
             self.transcription_page.left(&self.config, link.as_deref());
             self.tts_page.left(&self.config, link.as_deref());
+            self.experimental.left(&self.config, link.as_deref());
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
                 let until = Instant::now() + EXIT_QUEUED_SAVE_WAIT;
-                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link))
+                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.experimental.waits(link))
                     && Instant::now() < until
                 {
                     std::thread::sleep(Duration::from_millis(5));
@@ -3539,6 +3544,20 @@ impl SettingsApp {
             });
         }
 
+        // The Experimental features page: each feature's switch, and the avatar link's parts
+        // and names while it is on.
+        if page.id() == PageId::ExperimentalFeatures {
+            let link = self.core_link.clone();
+            if let Some(link) = &link {
+                self.experimental.poll(link);
+            }
+            if let Some(open) = self.experimental.show(ui, theme, page, &self.config, link.as_deref()) {
+                self.page_to_open = Some(open);
+            }
+        } else {
+            // Another page is shown: a name typed and not saved yet is saved, as on leaving it.
+            self.experimental.left(&self.config, self.core_link.as_deref());
+        }
         // A page this screen has nothing for yet says so.
         if !page.has_content() {
             page.pending(ui);
