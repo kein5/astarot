@@ -1,0 +1,295 @@
+//! The first-run setup, drawn off screen without a core: what each step says, that the uses are
+//! saved as they are chosen and nothing else is, the ways out, and what the second step leads
+//! to. Opening it by itself, and what reaches a running core, are covered in
+//! `native/app/tests/first_run.rs`.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use astarot_core::config::secrets::MemoryStore;
+use astarot_core::config::{Config, Environment as CoreEnvironment, Platform as CorePlatform, keys};
+use astarot_i18n::keys::first_run_setup as text;
+use astarot_i18n::tr;
+use astarot_ui::first_run::{DisplayDefault, FirstRun, Found, Outcome, larger_desktop_look, Recognition, Step, display_defaults, recognition_of};
+use astarot_ui::settings_frame::PageId;
+use cpui::accesskit::{Node, NodeId, Role};
+use cpui::{App, Context, Key, Offscreen, Rect, Ui};
+use segal_cpui::SegalTheme;
+
+fn open_config(dir: &Path) -> Arc<Config> {
+    let env = CoreEnvironment {
+        version: "0.8.0-cpui-test".to_string(),
+        state_dir: dir.to_path_buf(),
+        app_dir: dir.to_path_buf(),
+        data_dir: dir.to_path_buf(),
+        platform: CorePlatform::current(),
+        compute_devices: vec![CoreEnvironment::cpu_device()],
+        devices: None,
+        websocket_token: Some("test-token".to_string()),
+    };
+    Config::open_with(env, MemoryStore::new())
+}
+
+struct Host {
+    first_run: FirstRun,
+    config: Arc<Config>,
+    theme: SegalTheme,
+    found: Found,
+    outcomes: Vec<Outcome>,
+}
+
+impl App for Host {
+    fn ui(&mut self, ui: &mut Ui<'_>) {
+        let theme = self.theme;
+        ui.column().fill().bg(theme.palette.canvas).children(|ui| {
+            ui.button("behind the setup");
+        });
+        let outcome = self.first_run.show(ui, &theme, &self.config, None, &self.found);
+        if outcome != Outcome::default() {
+            self.outcomes.push(outcome);
+        }
+    }
+}
+
+struct Stage {
+    ctx: Context,
+    target: Offscreen,
+    app: Host,
+    start: Instant,
+    ms: u64,
+    _dir: tempfile::TempDir,
+}
+
+impl Stage {
+    fn new(found: Found) -> Self {
+        Self::with_height(found, 1400.0)
+    }
+
+    /// In a window `height` high.
+    fn with_height(found: Found, height: f32) -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut first_run = FirstRun::new();
+        first_run.set_for_test(true, false);
+        first_run.open();
+        let app = Host { first_run, config, theme, found, outcomes: Vec::new() };
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let target = Offscreen::new(900.0, height, 1.0).expect("offscreen");
+        let mut stage = Self { ctx, target, app, start: Instant::now(), ms: 0, _dir: dir };
+        stage.frames(4);
+        stage
+    }
+
+    fn frames(&mut self, count: u32) {
+        for _ in 0..count {
+            self.ms += 16;
+            self.ctx.input.time = Some(self.start + Duration::from_millis(self.ms));
+            let _ = self.ctx.frame(&mut self.target, &mut self.app);
+        }
+    }
+
+    fn key(&mut self, key: Key) {
+        self.ctx.input.keys.push(key);
+        self.frames(3);
+    }
+
+    fn nodes(&self) -> Vec<(NodeId, Node)> {
+        self.ctx.accessibility().nodes
+    }
+
+    fn find(&self, role: Role, label: &str) -> Option<Node> {
+        self.nodes().into_iter().find(|(_, n)| n.role() == role && n.label() == Some(label)).map(|(_, n)| n)
+    }
+
+    fn says(&self, words: &str) -> bool {
+        self.nodes().iter().any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|text| text.contains(words)))
+    }
+
+    fn click(&mut self, role: Role, label: &str) {
+        let node = self.find(role, label).unwrap_or_else(|| panic!("no {role:?} named {label}"));
+        let b = node.bounds().expect("bounds");
+        let r = Rect::new(b.x0 as f32, b.y0 as f32, (b.x1 - b.x0) as f32, (b.y1 - b.y0) as f32);
+        self.ctx.input.pointer = Some((r.x + r.w / 2.0, r.y + r.h / 2.0));
+        self.frames(1);
+        (self.ctx.input.pressed, self.ctx.input.down) = (true, true);
+        self.frames(1);
+        (self.ctx.input.released, self.ctx.input.down) = (true, false);
+        self.frames(1);
+        self.ctx.input.pointer = None;
+        self.frames(3);
+    }
+
+    fn focused(&self) -> Option<(Role, String)> {
+        let tree = self.ctx.accessibility();
+        let focus = tree.focus;
+        let node = tree.nodes.into_iter().find(|(id, n)| *id == focus && n.role() != Role::Window)?.1;
+        Some((node.role(), node.label().unwrap_or_default().to_owned()))
+    }
+
+    fn purpose(&self, id: &str) -> String {
+        let purpose = astarot_ui::settings_frame::Purpose::from_id(id).expect("a use");
+        format!("{} — {}", purpose.label(), purpose.description())
+    }
+
+    fn uses(&self) -> Vec<String> {
+        self.app.config.read(keys::USAGE_PRESETS)
+    }
+}
+
+#[test]
+fn the_first_step_asks_the_language_and_the_uses_in_both_languages() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let stage = Stage::new(Found::default());
+        for key in [text::TITLE, text::uses::HEADING, text::uses::LEAD, text::uses::ENVIRONMENT, text::uses::PURPOSES] {
+            assert!(stage.says(&key.to_string()), "{language}: {key:?}");
+        }
+        assert!(stage.says("UI Language / 言語"), "{language}");
+        assert!(stage.find(Role::RadioButton, "English").is_some() && stage.find(Role::RadioButton, "日本語").is_some(), "{language}");
+        assert!(stage.find(Role::CheckBox, &text::uses::EVERYTHING.to_string()).is_some(), "{language}");
+        // "Next" has the keyboard when it opens.
+        assert_eq!(stage.focused(), Some((Role::Button, text::uses::NEXT.to_string())), "{language}");
+    }
+}
+
+#[test]
+fn in_a_low_window_tab_goes_round_every_control_of_the_step() {
+    let _language = astarot_i18n::testing::use_language("en");
+    // The dialog is higher than the window: its first controls are scrolled out of view.
+    let mut stage = Stage::with_height(Found::default(), 360.0);
+    assert_eq!(stage.focused(), Some((Role::Button, text::uses::NEXT.to_string())));
+    // From "Next", the last control, Tab goes round to the first one the keyboard can use:
+    // the first place the app is used (the language waits for a core here).
+    stage.key(Key::Tab);
+    let first = astarot_ui::settings_frame::usage::Environment::ALL[0].label().to_string();
+    assert_eq!(stage.focused(), Some((Role::RadioButton, first)));
+    // And back with Shift+Tab, to "Next".
+    stage.ctx.input.shift = true;
+    stage.ctx.input.keys.push(Key::Tab);
+    stage.frames(1);
+    stage.ctx.input.shift = false;
+    stage.frames(2);
+    assert_eq!(stage.focused(), Some((Role::Button, text::uses::NEXT.to_string())));
+}
+
+#[test]
+fn the_uses_are_saved_as_they_are_chosen_and_the_last_one_stays() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Found::default());
+    // A new profile uses the app for translation.
+    assert_eq!(stage.uses(), ["translation"]);
+    let translation = stage.purpose("translation");
+    assert!(stage.find(Role::CheckBox, &translation).expect("translation").is_disabled(), "the last use picked stays");
+
+    let voice = stage.purpose("voice_changer");
+    stage.click(Role::CheckBox, &voice);
+    assert_eq!(stage.uses(), ["translation", "voice_changer"]);
+    stage.click(Role::CheckBox, &translation);
+    assert_eq!(stage.uses(), ["voice_changer"]);
+
+    // "Show everything" and the uses exclude each other; unticked, it goes back to translation.
+    stage.click(Role::CheckBox, &text::uses::EVERYTHING.to_string());
+    assert_eq!(stage.uses(), ["all"]);
+    stage.click(Role::CheckBox, &text::uses::EVERYTHING.to_string());
+    assert_eq!(stage.uses(), ["translation"]);
+
+    stage.click(Role::RadioButton, "Desktop");
+    assert_eq!(stage.app.config.read(keys::USAGE_ENVIRONMENT), "desktop");
+    assert_eq!(stage.app.first_run.step(), Step::Uses, "choosing does not move on");
+}
+
+#[test]
+fn later_and_escape_close_the_setup_and_write_nothing() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Found::default());
+    let before = (stage.uses(), stage.app.config.read(keys::USAGE_ENVIRONMENT), stage.app.config.read(keys::OVERLAY_SMALL_LOG));
+    stage.click(Role::Button, &text::LATER.to_string());
+    assert!(!stage.app.first_run.is_open());
+    stage.frames(5);
+    assert!(stage.find(Role::Button, &text::uses::NEXT.to_string()).is_none());
+    assert_eq!((stage.uses(), stage.app.config.read(keys::USAGE_ENVIRONMENT), stage.app.config.read(keys::OVERLAY_SMALL_LOG)), before);
+    assert!(stage.app.first_run.is_suggested(), "the suggestion stands");
+
+    let mut stage = Stage::new(Found::default());
+    stage.key(Key::Escape);
+    stage.frames(5);
+    assert!(!stage.app.first_run.is_open());
+    assert!(stage.app.outcomes.is_empty(), "nothing to do for the host");
+}
+
+#[test]
+fn the_display_settings_are_offered_behind_one_unticked_checkbox() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Found { desktop_captions: Some(false), ..Found::default() });
+    // Used in both places, with both captions off: both are offered, larger text is not.
+    let offers = display_defaults(&stage.app.config, Some(false));
+    assert_eq!(offers, [DisplayDefault::DesktopCaptions, DisplayDefault::VrCaptions]);
+    let words = tr!(text::uses::DISPLAY_DEFAULTS, items = "captions on the desktop, the one-line captions in VR").to_string();
+    let checkbox = stage.find(Role::CheckBox, &words).expect("the offer");
+    assert!(checkbox.toggled() != Some(cpui::accesskit::Toggled::True), "unticked");
+    // Next without the tick turns nothing on.
+    stage.click(Role::Button, &text::uses::NEXT.to_string());
+    assert_eq!(stage.app.first_run.step(), Step::Prepare);
+    assert!(stage.app.outcomes.iter().all(|outcome| outcome.display.is_empty()));
+
+    // Ticked, Next hands the host what to turn on.
+    let mut stage = Stage::new(Found { desktop_captions: Some(false), ..Found::default() });
+    stage.click(Role::CheckBox, &words);
+    stage.click(Role::Button, &text::uses::NEXT.to_string());
+    assert_eq!(stage.app.outcomes.last().map(|outcome| outcome.display.clone()), Some(vec![DisplayDefault::DesktopCaptions, DisplayDefault::VrCaptions]));
+
+    // Captions and reading support, with the window below 120%: larger text too. Where the
+    // desktop captions cannot show, they are not offered.
+    stage.app.config.write(keys::USAGE_PRESETS, vec!["accessibility".to_owned()]).expect("uses");
+    stage.app.config.write(keys::UI_SCALING, 100).expect("scaling");
+    assert_eq!(display_defaults(&stage.app.config, None), [DisplayDefault::VrCaptions, DisplayDefault::LargerText]);
+    stage.app.config.write(keys::USAGE_ENVIRONMENT, "desktop".to_owned()).expect("environment");
+    stage.app.config.write(keys::UI_SCALING, 120).expect("scaling");
+    let look = larger_desktop_look(&stage.app.config.read_json(keys::OVERLAY_DESKTOP_SETTINGS));
+    stage.app.config.write_json(keys::OVERLAY_DESKTOP_SETTINGS, look).expect("the larger look");
+    assert_eq!(display_defaults(&stage.app.config, Some(true)), Vec::<DisplayDefault>::new(), "nothing would change");
+}
+
+#[test]
+fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::new(Found { mic: Some("USB Mic".into()), virtual_mic: Some(false), desktop_captions: None });
+    stage.app.config.write(keys::USAGE_PRESETS, vec!["voice_changer".to_owned()]).expect("uses");
+    stage.click(Role::Button, &text::uses::NEXT.to_string());
+    assert!(stage.says(&text::found::HEADING.to_string()));
+    assert!(stage.says("Microphone: USB Mic"));
+    assert!(stage.says(&format!("Virtual microphone: {}", text::found::VIRTUAL_MIC_MISSING)));
+    // The voice changer needs neither speech recognition nor translation.
+    assert!(!stage.says(&text::recognition::HEADING.to_string()));
+    assert!(!stage.says(&text::translation::HEADING.to_string()));
+    assert!(stage.says(&text::rvc::WHAT.to_string()));
+    let rvc = "Set up on the Voice changer (RVC) page";
+    assert!(stage.find(Role::Button, rvc).is_some(), "{:?}", stage.nodes().iter().filter(|(_, n)| n.role() == Role::Button).map(|(_, n)| n.label().unwrap_or_default().to_owned()).collect::<Vec<_>>());
+    stage.click(Role::Button, rvc);
+    assert_eq!(stage.app.outcomes.last().and_then(|outcome| outcome.open_page), Some(PageId::Rvc));
+    assert!(!stage.app.first_run.is_open(), "the setup closes for the page");
+
+    // The virtual microphone's guide, from its row.
+    let mut stage = Stage::new(Found { mic: None, virtual_mic: Some(false), desktop_captions: None });
+    stage.app.config.write(keys::USAGE_PRESETS, vec!["voice_changer".to_owned()]).expect("uses");
+    stage.click(Role::Button, &text::uses::NEXT.to_string());
+    assert!(stage.says(&text::found::MIC_MISSING.to_string()));
+    stage.click(Role::Button, &text::found::VIRTUAL_MIC_OPEN.to_string());
+    assert!(stage.app.outcomes.last().is_some_and(|outcome| outcome.open_virtual_mic_guide));
+
+    // Everything: speech recognition, which a new profile has not set up, and each page.
+    let mut stage = Stage::new(Found::default());
+    stage.click(Role::CheckBox, &text::uses::EVERYTHING.to_string());
+    stage.click(Role::Button, &text::uses::NEXT.to_string());
+    assert_eq!(recognition_of(&stage.app.config), Recognition::NeedsSetup { model: true, vad: true });
+    assert!(stage.says(&format!("Speech recognition: {}", text::found::RECOGNITION_NEEDS_SETUP)));
+    for page in ["Open the Speech recognition (ASR) page", "Open the Translation page", "Open the Text to speech (TTS) page"] {
+        assert!(stage.says(page), "{page}");
+    }
+    // Done closes it; without a core nothing is written.
+    stage.click(Role::Button, &text::DONE.to_string());
+    assert!(!stage.app.first_run.is_open());
+}

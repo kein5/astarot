@@ -15,6 +15,7 @@ use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::appearance_page::AppearancePage;
 use astarot_ui::captions_page::CaptionsPage;
 use astarot_ui::device_page::{DevicePage, Source};
+use astarot_ui::experimental_page::ExperimentalPage;
 use astarot_ui::hotkeys_page::HotkeysPage;
 use astarot_ui::ocr_page::OcrPage;
 use astarot_ui::transcription_page::TranscriptionPage;
@@ -57,6 +58,7 @@ struct Host {
     translation: TranslationPage,
     transcription: TranscriptionPage,
     tts: TtsPage,
+    experimental: ExperimentalPage,
 }
 
 /// A copy of the app that looks for updates and is updated by hand; nothing newer is out.
@@ -152,6 +154,9 @@ impl App for Host {
                 if shown != PageId::Tts {
                     self.tts.left(config, Some(&link));
                 }
+                if shown != PageId::ExperimentalFeatures {
+                    self.experimental.left(config, Some(&link));
+                }
                 match shown {
                 PageId::Vrchat => {
                     self.vrchat.poll(&link, config, Instant::now());
@@ -222,6 +227,12 @@ impl App for Host {
                     self.transcription.poll(&link, config, now);
                     self.transcription.show(ui, &theme, page, config, Some(&link), &self.urls, now);
                 }
+                PageId::ExperimentalFeatures => {
+                    self.experimental.poll(&link);
+                    if let Some(open) = self.experimental.show(ui, &theme, page, config, Some(&link)) {
+                        page_opened(open);
+                    }
+                }
                 _ => page.pending(ui),
                 }
             });
@@ -240,7 +251,7 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new() };
+    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), experimental: ExperimentalPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -1760,7 +1771,20 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
     stage.frames_until("the field empties", |stage| stage.node(Role::TextInput, filter).value().unwrap_or_default().is_empty());
     // The buttons take a press again once the core has answered the change before.
     stage.frames_until("the word's button can be pressed", |stage| !stage.node(Role::Button, "Remove spam").is_disabled());
-    stage.click(Role::Button, "Remove spam");
+    // By the keyboard, back from the field to the word's button: a press by the pointer can
+    // miss a button that the list moved meanwhile.
+    for _ in 0..6 {
+        if stage.focused() == Some((Role::Button, "Remove spam".to_owned())) {
+            break;
+        }
+        stage.ctx.input.shift = true;
+        stage.ctx.input.keys.push(Key::Tab);
+        stage.frames(1);
+        stage.ctx.input.shift = false;
+        stage.frames(2);
+    }
+    assert_eq!(stage.focused(), Some((Role::Button, "Remove spam".to_owned())));
+    stage.key(Key::Space);
     stage.frames_until("the core removes the word", |stage| stage.app.config().transcription().mic_word_filter == ["ham"]);
 
     // A record timeout longer than the phrase timeout is not sent; once the phrase timeout is
@@ -1816,7 +1840,19 @@ fn the_transcription_page_saves_the_word_filter_the_timeouts_the_address_and_the
 #[test]
 fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     let _language = astarot_i18n::testing::use_language("en");
-    let run = Run::start();
+    // VOICEVOX is looked for on a server of the test's own, not at its usual port of this PC:
+    // it counts the connections and closes each at once.
+    let engine_server = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let engine_url = format!("http://{}", engine_server.local_addr().expect("its address"));
+    let reached = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&reached);
+    std::thread::spawn(move || {
+        for stream in engine_server.incoming().flatten() {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(stream);
+        }
+    });
+    let run = Run::start_with(move |settings, _| settings["VOICE_SETTINGS"]["voicevox_url"] = serde_json::json!(engine_url));
     run.ready();
     let mut stage = stage_on(&run, PageId::Tts);
     let voice = |stage: &Stage<Host>, field: &str| stage.app.config().get("VOICE_SETTINGS")[field].as_str().unwrap_or_default().to_owned();
@@ -1862,6 +1898,7 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     assert_eq!(voice(&stage, "engine_voice_id"), "");
     stage.frames_until("the engine was checked", |stage| stage.app.tts.engine_result().is_some());
     assert_eq!(stage.app.tts.engine_result().expect("an answer")["engine"], "voicevox");
+    assert!(reached.load(std::sync::atomic::Ordering::SeqCst) > 0, "the check went to the test's server");
     stage.frames_until("the rows are free again", |stage| !stage.app.tts.is_saving());
 
     // The monitor, under "More settings": on, then a step of its volume by the keyboard.
@@ -1874,5 +1911,48 @@ fn the_tts_page_saves_what_is_read_the_voice_the_engine_and_the_monitor() {
     stage.frames_until("the keyboard is on the volume", |stage| stage.focused() == Some((Role::Slider, "Monitor volume".to_owned())));
     stage.key(Key::Left);
     stage.frames_until("the core saves the volume", |stage| voice(stage, "monitor_volume") == "95");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+// ------------------------------------------------------------------------- the Experimental page
+
+#[test]
+fn a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are_saved() {
+    let _language = astarot_i18n::testing::use_language("en");
+    use astarot_i18n::keys::config_page::experimental_features::items::avatar_parameters as avatar;
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::ExperimentalFeatures);
+    let features = |stage: &Stage<Host>| stage.app.config().read_json(keys::EXPERIMENTAL_FEATURES);
+
+    // The avatar link's switch, with the keyboard: only that feature is turned on.
+    let link_switch = avatar::LABEL.to_string();
+    stage.tab_to(Role::Switch, &link_switch);
+    stage.key(Key::Space);
+    stage.frames_until("the core saves the feature", |stage| features(stage)["avatar_parameters"] == serde_json::json!(true));
+    assert_eq!(features(&stage)["saved_phrases"], serde_json::json!(false));
+    stage.frames_until("its parts show", |stage| stage.find(Role::Switch, &avatar::controls::LABEL.to_string()).is_some());
+
+    // A part turned off: saved, and its names go.
+    let controls = avatar::controls::LABEL.to_string();
+    stage.click(Role::Switch, &controls);
+    stage.frames_until("the core saves the part", |stage| stage.app.config().read_json(keys::AVATAR_PARAMETERS)["controls"] == serde_json::json!(false));
+    stage.frames_until("its names go", |stage| stage.find(Role::TextInput, &avatar::names::toggle_tts::LABEL.to_string()).is_none());
+
+    // A name the core would refuse is not sent, and why is said under it.
+    let rvc = avatar::names::rvc::LABEL.to_string();
+    stage.click(Role::TextInput, &rvc);
+    stage.key(Key::SelectAll);
+    stage.type_text("ASTAROT/Speaking");
+    stage.key(Key::Enter);
+    assert!(stage.says("Another value already uses this name."), "the speaking value has it");
+    assert_eq!(stage.app.config().read_json(keys::AVATAR_PARAMETERS)["names"]["rvc"], serde_json::json!("ASTAROT/RVC"));
+
+    // A good one is saved by itself, the other names as they were.
+    stage.key(Key::SelectAll);
+    stage.type_text("Mine/RVC");
+    stage.key(Key::Enter);
+    stage.frames_until("the core saves the name", |stage| stage.app.config().read_json(keys::AVATAR_PARAMETERS)["names"]["rvc"] == serde_json::json!("Mine/RVC"));
+    assert_eq!(stage.app.config().read_json(keys::AVATAR_PARAMETERS)["names"]["speaking"], serde_json::json!("ASTAROT/Speaking"));
     assert!(run.link.shutdown(TIMEOUT));
 }

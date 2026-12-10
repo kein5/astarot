@@ -129,6 +129,8 @@ pub mod sections {
     pub const VR_FONT: &str = "vr_font";
     /// The keys that stop and mute the app's voice, with the note that the hotkeys are paused.
     pub const HOTKEYS_STOP: &str = "hotkeys_stop";
+    /// The features being tried out, and the avatar link's parts and names.
+    pub const EXPERIMENTAL_FEATURES: &str = "experimental_features";
     /// The keys of the window and of the feature switches.
     pub const HOTKEYS_TOGGLES: &str = "hotkeys_toggles";
     /// What chat reading does, and the language it reads.
@@ -1007,6 +1009,30 @@ pub const SETTINGS: &[SettingEntry] = &[
             &[config_page::hotkeys::SECTION_LABEL_TOGGLES, main_page::RVC],
         )
     },
+    entry(
+        "experimental_features.saved_phrases",
+        PageId::ExperimentalFeatures,
+        sections::EXPERIMENTAL_FEATURES,
+        config_page::experimental_features::items::saved_phrases::LABEL,
+        Some(config_page::experimental_features::items::saved_phrases::DESC),
+        &[config_page::experimental_features::SECTION_LABEL],
+    ),
+    entry(
+        "experimental_features.talk_ai_proxy",
+        PageId::ExperimentalFeatures,
+        sections::EXPERIMENTAL_FEATURES,
+        config_page::experimental_features::items::talk_ai_proxy::LABEL,
+        Some(config_page::experimental_features::items::talk_ai_proxy::DESC),
+        &[config_page::experimental_features::SECTION_LABEL],
+    ),
+    entry(
+        "experimental_features.avatar_parameters",
+        PageId::ExperimentalFeatures,
+        sections::EXPERIMENTAL_FEATURES,
+        config_page::experimental_features::items::avatar_parameters::LABEL,
+        Some(config_page::experimental_features::items::avatar_parameters::DESC),
+        &[config_page::experimental_features::SECTION_LABEL],
+    ),
     entry("appearance.ui_language", PageId::Appearance, sections::APPEARANCE_LOOK, config_page::appearance::ui_language::LABEL, None, &[]),
     entry(
         "appearance.theme",

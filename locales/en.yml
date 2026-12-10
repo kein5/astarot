@@ -4458,6 +4458,13 @@ cpui:
         frame:
             # Shown on a page whose settings this screen does not have yet.
             page_pending: "The settings of this page are not ready yet."
+    # The first-run setup of this screen (native/ui/src/first_run.rs). It downloads nothing
+    # itself: each feature's page asks for the consent.
+    first_run:
+        prepare_heading: "What to prepare"
+        prepare_lead: "Models are downloaded on each feature's page, after you check their license and size. Nothing starts until you press a button there."
+        language_later: "The screen changes to this language after ASTAROT restarts."
+        done_hint: "You can open First-run setup again on the Speech recognition page while speech recognition is not set up."
     # The state and the failures of the realtime voice route (native/ui/src/realtime.rs).
     realtime:
         phase_initializing: "Initializing"
