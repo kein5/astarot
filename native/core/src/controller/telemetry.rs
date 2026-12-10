@@ -7,8 +7,15 @@
 //! `ASTAROT_TELEMETRY=off` (or `VRCT_TELEMETRY=off`) turns it off for good and the notice is not
 //! asked either.
 //!
+//! Every path that starts or stops sending (the switch, the notice's answer, the start-up and the
+//! end of the run) writes the setting, reads whether sending is allowed and starts or stops it
+//! under `Core::telemetry_lock`. Sending then runs exactly while the saved settings allow it: an
+//! answer of "send" and the switch turned off at once cannot leave it running with the setting
+//! off (RV-10 in `docs/spec/atomicity.md`).
+//!
 //! [`controller.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/controller.py
 
+use super::lock_order::OrderedGuard;
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::errors::UiErrorCode;
@@ -38,6 +45,13 @@ pub(crate) fn forced_off_from_environment() -> bool {
 }
 
 impl Core {
+    /// The lock under which sending starts and stops (see the module's notes). A panic under it
+    /// leaves nothing half-done that the next holder must not see, so a poisoned lock is taken
+    /// as it is.
+    fn telemetry_guard(&self) -> OrderedGuard<'_, ()> {
+        self.telemetry_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn telemetry_forced_off(&self) -> bool {
         (self.services().ops.telemetry_forced_off)()
     }
@@ -68,6 +82,7 @@ impl Core {
     pub(crate) fn start_telemetry(&self) {
         self.step("Telemetry Init");
         let _ = self.ops();
+        let _sending = self.telemetry_guard();
         if self.telemetry_allowed() {
             self.telemetry_init();
         }
@@ -76,6 +91,7 @@ impl Core {
     /// At shutdown, after the settings are saved (`model.telemetryShutdown`).
     pub(crate) fn stop_telemetry(&self) {
         if let Some(ops) = self.ops.get() {
+            let _sending = self.telemetry_guard();
             ops.stop_reporting();
             ops.telemetry.shutdown();
         }
@@ -91,6 +107,7 @@ impl Core {
 
 pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/set/enable/telemetry", OPEN, |core, _| {
+        let _sending = core.telemetry_guard();
         let _ = core.config().write(keys::ENABLE_TELEMETRY, true);
         if core.telemetry_allowed() {
             core.telemetry_init();
@@ -100,6 +117,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/set/disable/telemetry", OPEN, |core, _| {
         // Turning it off answers the notice too: an answer that sends nothing is safe from any
         // caller.
+        let _sending = core.telemetry_guard();
         let _ = core.config().write_json(keys::TELEMETRY_NOTICE, json!(NOTICE_VERSION));
         if core.config().read(keys::ENABLE_TELEMETRY) {
             let _ = core.config().write(keys::ENABLE_TELEMETRY, false);
@@ -112,6 +130,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         // The answer is exactly {"send": true} or {"send": false}.
         let send = data.as_object().filter(|o| o.len() == 1).and_then(|o| o.get("send")).and_then(Value::as_bool);
         let Some(send) = send else { return Reply::status(400, json!({ "error_code": UiErrorCode::TelemetryNoticeInvalid.as_str() })) };
+        let _sending = core.telemetry_guard();
         let config = core.config();
         let _ = config.write_json(keys::ENABLE_TELEMETRY, json!(send));
         let _ = config.write_json(keys::TELEMETRY_NOTICE, json!(NOTICE_VERSION));
@@ -137,7 +156,154 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{forced_off_by, forced_off_with};
+    use super::{NOTICE_VERSION, forced_off_by, forced_off_with};
+    use crate::config::{Config, Environment, Platform, keys};
+    use crate::controller::{Core, Services, routes};
+    use crate::dispatch::{Output, Routes};
+    use crate::log::Log;
+    use crate::protocol::Reply;
+    use astarot_ops::telemetry::Telemetry;
+    use astarot_ops::telemetry::client::{INGEST_KEY, IngestClient};
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    struct Silent;
+
+    impl Output for Silent {
+        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
+        fn received(&self, _: &str, _: &Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    /// A core that is made and never started, with its settings in `dir`. Its usage events go
+    /// to a port where nothing listens, so a send that starts fails at once and nothing leaves
+    /// the PC.
+    fn core(dir: &std::path::Path) -> Arc<Core> {
+        let env = Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.to_path_buf(),
+            app_dir: dir.join("app"),
+            data_dir: dir.join("data"),
+            platform: Platform::current(),
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("test-token".into()),
+        };
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        let services = Services::default().with(|s| {
+            s.ops.telemetry = Arc::new(|| Telemetry::new(IngestClient::with("http://127.0.0.1:9/v1/events", INGEST_KEY, Duration::from_secs(1))));
+            s.ops.telemetry_forced_off = Arc::new(|| false);
+            s.ops.speech_binary = Arc::new(|_| Err("no speech.cpp in the tests".into()));
+        });
+        Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), services)
+    }
+
+    fn call(routes: &Routes, endpoint: &str, data: Value) -> Reply {
+        (routes.get(endpoint).expect("routed").handler)(&data)
+    }
+
+    fn sending(core: &Core) -> bool {
+        core.ops().telemetry.is_enabled()
+    }
+
+    /// Waits until `count` threads ask for the telemetry lock that the test holds. From then
+    /// on, nothing they do under the lock can have happened yet, however slowly they started.
+    /// `ended` says whether one of them has ended, which it must not before it asks.
+    fn wait_until_asked(core: &Core, count: usize, ended: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core.telemetry_lock.waiting() < count {
+            assert!(!ended(), "a thread ended without asking for the telemetry lock");
+            assert!(Instant::now() < deadline, "{count} threads did not ask for the telemetry lock within 10 s");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    // RV-10 (`docs/spec/atomicity.md`): an answer of "send" read that sending was allowed, the
+    // switch was turned off before it started sending, and then it started: sending ran with
+    // the setting off. Both now write, read and start or stop under the telemetry lock, so
+    // whichever comes first, sending runs exactly when the saved settings allow it.
+    #[test]
+    fn an_answer_and_the_switch_turned_off_at_once_leave_sending_as_the_settings_say() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let routes = Arc::new(routes(&core));
+        assert!(!core.telemetry_notice_answered());
+
+        let guard = core.telemetry_lock.lock().unwrap();
+        let answer = std::thread::spawn({
+            let routes = Arc::clone(&routes);
+            move || call(&routes, "/set/data/telemetry_notice", json!({ "send": true }))
+        });
+        wait_until_asked(&core, 1, || answer.is_finished());
+        let off = std::thread::spawn({
+            let routes = Arc::clone(&routes);
+            move || call(&routes, "/set/disable/telemetry", Value::Null)
+        });
+        wait_until_asked(&core, 2, || answer.is_finished() || off.is_finished());
+        // Neither has written anything yet: the writes are under the lock too.
+        assert!(!core.telemetry_notice_answered());
+        assert!(!sending(&core));
+        drop(guard);
+        assert_eq!(answer.join().unwrap().status, 200);
+        assert_eq!(off.join().unwrap().status, 200);
+
+        assert!(core.telemetry_notice_answered());
+        assert_eq!(sending(&core), core.telemetry_allowed(), "sending runs exactly when the settings allow it");
+        core.stop_telemetry();
+    }
+
+    // The start-up's start and the switch turned off at once: the same as above.
+    #[test]
+    fn the_start_up_and_the_switch_turned_off_at_once_leave_sending_as_the_settings_say() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let routes = Arc::new(routes(&core));
+        core.config().store_json(keys::TELEMETRY_NOTICE, json!(NOTICE_VERSION));
+        core.config().store_json(keys::ENABLE_TELEMETRY, json!(true));
+        assert!(core.telemetry_allowed());
+
+        let guard = core.telemetry_lock.lock().unwrap();
+        let start = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || core.start_telemetry()
+        });
+        wait_until_asked(&core, 1, || start.is_finished());
+        let off = std::thread::spawn({
+            let routes = Arc::clone(&routes);
+            move || call(&routes, "/set/disable/telemetry", Value::Null)
+        });
+        wait_until_asked(&core, 2, || start.is_finished() || off.is_finished());
+        assert!(core.config().read(keys::ENABLE_TELEMETRY), "the switch has not been turned off yet");
+        drop(guard);
+        start.join().unwrap();
+        assert_eq!(off.join().unwrap().status, 200);
+
+        assert!(!core.config().read(keys::ENABLE_TELEMETRY));
+        assert!(!sending(&core), "turned off, whether before or after the start-up's start");
+        core.stop_telemetry();
+    }
+
+    // The end of the run waits for a start in progress and stops what it started.
+    #[test]
+    fn the_end_of_the_run_stops_sending_after_a_start_in_progress() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let routes = routes(&core);
+        assert_eq!(call(&routes, "/set/data/telemetry_notice", json!({ "send": true })).status, 200);
+        assert!(sending(&core));
+
+        let guard = core.telemetry_lock.lock().unwrap();
+        let stop = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || core.stop_telemetry()
+        });
+        wait_until_asked(&core, 1, || stop.is_finished());
+        assert!(sending(&core), "the end of the run waits for the lock before it stops sending");
+        drop(guard);
+        stop.join().unwrap();
+        assert!(!sending(&core));
+    }
 
     #[test]
     fn only_off_forces_it_off() {
