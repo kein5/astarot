@@ -285,15 +285,27 @@ fn files_holding(dir: &std::path::Path, texts: &[&str]) -> Vec<std::path::PathBu
     let forms: Vec<String> = texts.iter().flat_map(|&text| [text.to_owned(), escaped(text)]).collect();
     let mut found = Vec::new();
     let mut folders = vec![dir.to_path_buf()];
+    // A file or folder gone by the time it is read holds nothing. Any other error leaves it
+    // unread, and then the test cannot say the conversation is not there.
+    let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
     while let Some(folder) = folders.pop() {
-        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
-        for entry in entries.flatten() {
-            let path = entry.path();
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if gone(&error) => continue,
+            Err(error) => panic!("cannot read {}: {error}", folder.display()),
+        };
+        for entry in entries {
+            let path = entry.unwrap_or_else(|error| panic!("cannot read an entry of {}: {error}", folder.display())).path();
             if path.is_dir() {
                 folders.push(path);
                 continue;
             }
-            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).to_lowercase();
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) if gone(&error) => continue,
+                Err(error) => panic!("cannot read {}: {error}", path.display()),
+            };
+            let text = String::from_utf8_lossy(&bytes).to_lowercase();
             if forms.iter().any(|form| text.contains(form.as_str())) {
                 found.push(path);
             }
