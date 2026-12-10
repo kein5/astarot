@@ -1,7 +1,8 @@
 //! Windows work for the title bar ASTAROT draws itself (`segal_cpui::title_bar`).
 //!
-//! CPUI 0.1.4 opens a window without decorations but leaves these to the app, so they are done
-//! here, on the window's own procedure, until CPUI can:
+//! CPUI opens a window without decorations, and since 0.2.0 it closes it through
+//! `App::close_requested` (`Ui::request_close`), opens the window menu (`Ui::show_window_menu`)
+//! and answers Alt+Space with it. These are left to the app, on the window's own procedure:
 //!
 //! - **Hit testing** (`WM_NCHITTEST`). The title bar answers as a caption and its buttons as
 //!   caption buttons, so Windows moves, snaps and maximizes the window itself, and CPUI's own
@@ -10,17 +11,15 @@
 //!   snap layouts.
 //! - **The buttons' pointer.** A caption button gets no client mouse messages, so hover, press
 //!   and click are followed here and handed to the title bar through [`WindowChrome::sync`].
-//! - **The system menu.** Alt+Space goes to Windows instead of winit, which swallows it. A right
-//!   click on the caption opens the same menu here: Windows does not do it for a caption that
-//!   is only claimed by hit testing.
+//! - **The window menu on a right click on the caption.** Windows does not open it for a caption
+//!   that is only claimed by hit testing, and CPUI does not see the click: the click is handed
+//!   to the title bar through [`WindowChrome::sync`], which asks CPUI to open the menu.
 //! - **Round corners.** Windows 11 rounds a window without a frame only when asked
 //!   (`DWMWA_WINDOW_CORNER_PREFERENCE`), and not while it is snapped; the title bar bends its
 //!   border to match, and the
 //!   border Windows draws over a rounded window gets the same color (`DWMWA_BORDER_COLOR`).
 //! - **Hiding** the window (`SW_HIDE`), for closing to the tray, and showing it again, for the
 //!   tray's "open".
-//! - **One way to close.** The close button posts `WM_CLOSE`, as Alt+F4 and the system menu do,
-//!   so `App::close_requested` decides for all of them.
 //! - **The window's place.** The window is put where it was saved, to the pixel, when it is
 //!   found, and each later move or resize is reported through [`WindowChrome::sync`] so the
 //!   app can save it (`crate::window_geometry`).
@@ -32,7 +31,6 @@
 //!
 //! It subclasses the window (`SetWindowSubclass`), so it sees each message before winit. It
 //! answers only the messages listed in [`win32::chrome_proc`]; all others reach winit unchanged.
-//! Three of them winit never sees: `WM_SYSKEYDOWN`, `WM_SYSCHAR` and `WM_SYSKEYUP` for Alt+Space.
 //! CPUI is not told that the window is hidden; it draws again when the window is shown.
 
 use std::sync::Arc;
@@ -248,28 +246,22 @@ pub mod win32 {
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent, VK_SPACE,
-    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        DefWindowProcW, EnableMenuItem, EnumThreadWindows, GetClientRect, GetSystemMenu, GetWindowRect, SWP_NOACTIVATE,
-        SWP_NOZORDER, SetWindowPos, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_WINDOWPOSCHANGED,
-        GetWindowTextLengthW, GetWindowTextW, HTCAPTION, HTCLOSE, HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsIconic,
-        IsZoomed, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED, PostMessageW, RegisterWindowMessageW, SC_CLOSE, SC_MAXIMIZE,
-        SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE, SIZE_MINIMIZED, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow,
-        SetMenuDefaultItem, ShowWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_CLOSE, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
-        WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEHOVER, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE,
-        WM_NCRBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SHOWWINDOW, WM_SIZE, WM_SYSCHAR,
-        WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP,
+        EnumThreadWindows, GetClientRect, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, HTCAPTION, HTCLOSE,
+        HTLEFT, HTMAXBUTTON, HTMINBUTTON, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsIconic, IsZoomed, PostMessageW,
+        RegisterWindowMessageW, SIZE_MINIMIZED, SW_HIDE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER,
+        SetForegroundWindow, SetWindowPos, ShowWindow, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOUSEMOVE, WM_NCDESTROY,
+        WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSEHOVER, WM_NCMOUSELEAVE,
+        WM_NCMOUSEMOVE, WM_NCRBUTTONDBLCLK, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SHOWWINDOW, WM_SIZE,
+        WM_WINDOWPOSCHANGED,
     };
 
     use super::hit::{self, Hit, Layout};
 
     /// Tells this subclass from any other on the window.
     const SUBCLASS_ID: usize = 0x4153_5452; // "ASTR"
-    /// Bit 29 of a key message's `lParam`: Alt is down.
-    const ALT_DOWN: LPARAM = 1 << 29;
 
     #[derive(Default)]
     struct State {
@@ -298,6 +290,11 @@ pub mod win32 {
         rect: Option<WindowRect>,
         /// The rectangle to report at the next `sync`: the window moved or was resized.
         moved_to: Option<WindowRect>,
+        /// Physical pixels per logical pixel, as the title bar last told.
+        scale: f32,
+        /// Where a right click on the caption asked for the window menu, in logical pixels of
+        /// the window, until the next `sync` hands it on.
+        window_menu: Option<(f32, f32)>,
     }
 
     struct Shared {
@@ -488,6 +485,7 @@ pub mod win32 {
             let mut state = self.shared.state();
             state.layout =
                 Layout::new(metrics.bar_bottom, metrics.button_width, metrics.frame_inset, metrics.scale_factor);
+            state.scale = metrics.scale_factor;
             state.waker = Some(Arc::clone(waker));
             ChromeInput {
                 native_pointer: state.hwnd != 0,
@@ -496,14 +494,8 @@ pub mod win32 {
                 pressed: state.pressed,
                 clicked: std::mem::take(&mut state.clicked),
                 moved_to: state.moved_to.take(),
+                window_menu: state.window_menu.take(),
             }
-        }
-
-        fn request_close(&self) -> bool {
-            let Some(hwnd) = self.shared.hwnd() else {
-                return false;
-            };
-            unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0 }
         }
 
         fn hide_window(&self) -> bool {
@@ -667,31 +659,25 @@ pub mod win32 {
         }
     }
 
-    /// Opens the window's system menu at the screen point (`x`, `y`) and carries out what is
-    /// chosen, as a right click on a system title bar does. Returns when the menu has closed.
-    fn show_system_menu(hwnd: HWND, x: i32, y: i32) {
-        unsafe {
-            let menu = GetSystemMenu(hwnd, 0);
-            if menu.is_null() {
-                return;
-            }
-            let maximized = IsZoomed(hwnd) != 0;
-            let enable = |command: u32, enabled: bool| {
-                EnableMenuItem(menu, command, MF_BYCOMMAND | if enabled { MF_ENABLED } else { MF_GRAYED });
-            };
-            enable(SC_RESTORE, maximized);
-            enable(SC_MOVE, !maximized);
-            enable(SC_SIZE, !maximized);
-            enable(SC_MINIMIZE, true);
-            enable(SC_MAXIMIZE, !maximized);
-            enable(SC_CLOSE, true);
-            SetMenuDefaultItem(menu, SC_CLOSE, 0);
-            let command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, hwnd, std::ptr::null());
-            if command != 0 {
-                // Through the window as any system command: winit follows minimize and restore,
-                // and Close ends in `WM_CLOSE`.
-                PostMessageW(hwnd, WM_SYSCOMMAND, command as WPARAM, 0);
-            }
+    /// Asks the next frame to open the window menu where the right click on the caption at the
+    /// screen point in `lparam` was: CPUI opens it (`Ui::show_window_menu`). A caption claimed by
+    /// hit testing gets no menu from Windows, and CPUI does not see the click.
+    fn ask_window_menu(shared: &Shared, hwnd: HWND, lparam: LPARAM) {
+        let mut point = POINT {
+            x: i32::from(lparam as u32 as u16 as i16),
+            y: i32::from((lparam as u32 >> 16) as u16 as i16),
+        };
+        if unsafe { ScreenToClient(hwnd, &mut point) } == 0 {
+            return;
+        }
+        let waker = {
+            let mut state = shared.state();
+            let scale = if state.scale > 0.0 { state.scale } else { 1.0 };
+            state.window_menu = Some((point.x as f32 / scale, point.y as f32 / scale));
+            state.waker.clone()
+        };
+        if let Some(wake) = waker {
+            wake();
         }
     }
 
@@ -715,11 +701,9 @@ pub mod win32 {
     /// - `WM_NCMOUSEMOVE`, `WM_NCMOUSEHOVER`, `WM_NCLBUTTONDOWN`, `WM_NCLBUTTONUP`,
     ///   `WM_NCLBUTTONDBLCLK` and the right button's three, on a window button only: Windows
     ///   would draw and track its own caption buttons for them.
-    /// - `WM_NCRBUTTONDOWN` and `WM_NCRBUTTONUP` on the caption: the release opens the system
-    ///   menu.
+    /// - `WM_NCRBUTTONDOWN` and `WM_NCRBUTTONUP` on the caption: the release asks CPUI for the
+    ///   window menu.
     /// - The registered message of `show_window`: shows the window and brings it to the front.
-    /// - `WM_SYSKEYDOWN`, `WM_SYSCHAR`, `WM_SYSKEYUP` for Alt+Space: `DefWindowProcW` turns them
-    ///   into the system menu, where winit would report a Space key.
     ///
     /// Only watches, and passes on: `WM_NCMOUSELEAVE`, `WM_MOUSEMOVE`, `WM_SIZE`,
     /// `WM_SHOWWINDOW`, `WM_ENTERSIZEMOVE`, `WM_EXITSIZEMOVE`, `WM_WINDOWPOSCHANGED`,
@@ -825,18 +809,10 @@ pub mod win32 {
                 }
                 if wparam == HTCAPTION as WPARAM {
                     if msg == WM_NCRBUTTONUP {
-                        let x = i32::from(lparam as u32 as u16 as i16);
-                        let y = i32::from((lparam as u32 >> 16) as u16 as i16);
-                        show_system_menu(hwnd, x, y);
+                        ask_window_menu(shared, hwnd, lparam);
                     }
                     return 0;
                 }
-            }
-            WM_SYSKEYDOWN | WM_SYSKEYUP if wparam == VK_SPACE as WPARAM && lparam & ALT_DOWN != 0 => {
-                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
-            }
-            WM_SYSCHAR if wparam == b' ' as WPARAM && lparam & ALT_DOWN != 0 => {
-                return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
             }
             WM_NCDESTROY => {
                 let result = unsafe {

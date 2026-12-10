@@ -1,9 +1,10 @@
 //! Boundary for the window work a custom title bar needs from the OS.
 //!
-//! CPUI draws the title bar; this is what CPUI 0.1.4 cannot do for it: hit testing that lets the
-//! OS move, resize and snap the window, hiding the window, and a close request that takes the
-//! same path as Alt+F4. The Windows implementation lives in `astarot-app`. When CPUI grows these,
-//! the implementation can go and the callers stay.
+//! CPUI draws the title bar, and since 0.2.0 closes the window through `App::close_requested`,
+//! opens the window menu and answers Alt+Space. This is what is left to the OS work: hit testing
+//! that lets the OS move, resize and snap the window, the window menu on a right click on a
+//! caption claimed by that hit testing, and hiding the window. The Windows implementation lives in
+//! `astarot-app`. When CPUI grows these, the implementation can go and the callers stay.
 
 use std::sync::Arc;
 
@@ -42,7 +43,7 @@ pub struct WindowRect {
 }
 
 /// What the pointer does on the window buttons, as the OS reports it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChromeInput {
     /// Whether the OS, not CPUI, delivers the pointer on the title bar: the title bar then draws
     /// hover and press from here.
@@ -56,6 +57,9 @@ pub struct ChromeInput {
     /// Where the window is now, when it was moved or resized since the last call. Not reported
     /// while the window is minimized, nor for the place it was opened at.
     pub moved_to: Option<WindowRect>,
+    /// Where a right click on the caption asked for the window menu, in logical pixels of the
+    /// window: the title bar opens it with `Ui::show_window_menu`.
+    pub window_menu: Option<(f32, f32)>,
 }
 
 /// Asks for a frame from any thread, when what [`WindowChrome::sync`] returns has changed.
@@ -66,9 +70,6 @@ pub trait WindowChrome: Send + Sync {
     /// Called once a frame from the UI thread: tells where the title bar is and returns what the
     /// pointer did on its buttons.
     fn sync(&self, metrics: ChromeMetrics, waker: &ChromeWaker) -> ChromeInput;
-    /// Asks the window to close as Alt+F4 does, so that `App::close_requested` decides. Returns
-    /// `false` when there is no such path here: the caller then asks `close_requested` itself.
-    fn request_close(&self) -> bool;
     /// Hides the window and keeps it alive. Returns whether it is hidden.
     fn hide_window(&self) -> bool;
     /// Asks a hidden or minimized window to show itself again and come to the front. Returns
@@ -108,17 +109,13 @@ impl WorkArea {
     }
 }
 
-/// No OS work: CPUI's own pointer drives the title bar, and closing quits.
+/// No OS work: CPUI's own pointer drives the title bar.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopWindowChrome;
 
 impl WindowChrome for NoopWindowChrome {
     fn sync(&self, _metrics: ChromeMetrics, _waker: &ChromeWaker) -> ChromeInput {
         ChromeInput::default()
-    }
-
-    fn request_close(&self) -> bool {
-        false
     }
 
     fn hide_window(&self) -> bool {
@@ -146,7 +143,6 @@ mod tests {
             frame_color: 0x4e3d5d,
         };
         assert_eq!(chrome.sync(metrics, &waker), ChromeInput::default());
-        assert!(!chrome.request_close());
         assert!(!chrome.hide_window());
         assert!(!chrome.show_window());
         assert_eq!(chrome.work_area(), None);

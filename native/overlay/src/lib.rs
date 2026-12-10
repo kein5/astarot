@@ -9,10 +9,12 @@
 //! 3. **Talk AI avatar overlay** (`avatar_overlay`): frameless, transparent, always-on-top,
 //!    click-through corner window.
 //!
-//! `cpui 0.1.3` does not implement `decorations = false`, `transparent = true`, `click_through`,
-//! `skip_taskbar`, or programmatic multi-monitor window placement. Keeping this crate separate from
-//! `astarot-ui` confines those OS-specific window APIs (Win32 `WS_EX_LAYERED` / `WS_EX_TRANSPARENT`
-//! / DWM, Wayland layer-shell / X11 override-redirect) behind [`OverlayBackend`].
+//! These were missing from CPUI when this crate was written. Since `cpui 0.2.0` (cpui#80) its own
+//! window options cover them on Windows. On X11 it lacks `skip_taskbar` and, without a
+//! compositing manager, transparency, and Wayland lacks most of them
+//! ([`CPUI_0_2_0_MISSING_FEATURES`]). Keeping this crate separate from `astarot-ui` confines the
+//! OS-specific window APIs it uses meanwhile (Win32 `WS_EX_LAYERED` / `WS_EX_TRANSPARENT` / DWM,
+//! Wayland layer-shell / X11 override-redirect) behind [`OverlayBackend`].
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -168,24 +170,43 @@ pub struct OverlayCapabilities {
     pub programmatic_placement: bool,
 }
 
-/// Capabilities available directly through `cpui 0.1.3`'s stock window options (no OS shim).
-pub const CPUI_0_1_3_CAPABILITIES: OverlayCapabilities = OverlayCapabilities {
+/// What `cpui 0.2.0`'s own window options give an overlay on Windows, as its documentation says:
+/// `Options::decorations`, `transparent`, `always_on_top`, `click_through` (also
+/// `Ui::set_click_through` while open), `skip_taskbar` and `position`, with the screens' work
+/// areas from `Ui::monitors` (cpui#80).
+pub const CPUI_0_2_0_WINDOWS_CAPABILITIES: OverlayCapabilities = OverlayCapabilities {
     always_on_top: true,
-    frameless: false,
+    frameless: true,
+    transparent: true,
+    click_through: true,
+    skip_taskbar: true,
+    programmatic_placement: true,
+};
+
+/// The same on X11. Transparency needs a compositing manager: without one the window stays
+/// opaque. `skip_taskbar` is ignored.
+pub const CPUI_0_2_0_X11_CAPABILITIES: OverlayCapabilities = OverlayCapabilities {
+    skip_taskbar: false,
+    ..CPUI_0_2_0_WINDOWS_CAPABILITIES
+};
+
+/// The same on Wayland, where CPUI keeps the window opaque and ignores `always_on_top`,
+/// `skip_taskbar` and the window's position.
+pub const CPUI_0_2_0_WAYLAND_CAPABILITIES: OverlayCapabilities = OverlayCapabilities {
+    always_on_top: false,
+    frameless: true,
     transparent: false,
-    click_through: false,
+    click_through: true,
     skip_taskbar: false,
     programmatic_placement: false,
 };
 
-/// Documented gaps in `cpui 0.1.3` that must be provided by an OS-native backend in this crate
-/// (or adopted if upstream CPUI adds them later).
-pub const CPUI_0_1_3_MISSING_FEATURES: &[&str] = &[
-    "decorations = false (frameless window without title bar / border)",
-    "transparent = true (per-pixel alpha compositing with desktop)",
-    "click_through (ignore cursor events / WS_EX_TRANSPARENT / input shape)",
-    "skip_taskbar (WS_EX_TOOLWINDOW / skip-taskbar hint)",
-    "programmatic multi-monitor placement (set_position / monitor work area)",
+/// What `cpui 0.2.0` still lacks for these overlays, which the OS-native backends of this crate
+/// provide.
+pub const CPUI_0_2_0_MISSING_FEATURES: &[&str] = &[
+    "X11: transparency without a compositing manager",
+    "X11, Wayland: skip_taskbar (skip-taskbar hint)",
+    "Wayland: transparent windows, always on top and programmatic placement",
     "Wayland layer-shell / X11 override-redirect overlay surface negotiation",
 ];
 
@@ -326,11 +347,6 @@ impl NoopOverlayBackend {
         }
     }
 
-    /// Creates a no-op backend reporting only what `cpui 0.1.3` natively provides.
-    pub fn cpui_0_1_3_baseline() -> Self {
-        Self::with_capabilities(CPUI_0_1_3_CAPABILITIES)
-    }
-
     /// Returns the stored specification for an open overlay, if any.
     pub fn spec(&self, kind: OverlayKind) -> Option<&OverlayWindowSpec> {
         self.open_windows.get(&kind)
@@ -446,20 +462,23 @@ mod tests {
     };
 
     #[test]
-    fn cpui_0_1_3_baseline_rejects_frameless_transparent_overlays_explicitly() {
-        let mut mgr = OverlayManager::new(NoopOverlayBackend::cpui_0_1_3_baseline());
+    fn cpui_0_2_0_holds_the_caption_overlay_on_windows_only() {
         let caption = OverlayWindowSpec::caption_default(OverlayRect {
             x: 100,
             y: 800,
             width: 900,
             height: 120,
         });
-        assert_eq!(
-            mgr.show(&caption),
-            Err(OverlayError::Unsupported("frameless (decorations = false)"))
-        );
+        let mut mgr = OverlayManager::new(NoopOverlayBackend::with_capabilities(CPUI_0_2_0_WINDOWS_CAPABILITIES));
+        assert_eq!(mgr.show(&caption), Ok(()));
+        assert_eq!(CPUI_0_2_0_WINDOWS_CAPABILITIES, FULL_OS_CAPS, "every overlay, the companion handle too");
+        // The caption stays out of the taskbar, which CPUI leaves to Windows alone.
+        let mut mgr = OverlayManager::new(NoopOverlayBackend::with_capabilities(CPUI_0_2_0_X11_CAPABILITIES));
+        assert_eq!(mgr.show(&caption), Err(OverlayError::Unsupported("skip_taskbar")));
+        let mut mgr = OverlayManager::new(NoopOverlayBackend::with_capabilities(CPUI_0_2_0_WAYLAND_CAPABILITIES));
+        assert_eq!(mgr.show(&caption), Err(OverlayError::Unsupported("always_on_top")));
         assert!(!mgr.is_open(OverlayKind::Caption));
-        assert!(!CPUI_0_1_3_MISSING_FEATURES.is_empty());
+        assert!(!CPUI_0_2_0_MISSING_FEATURES.is_empty());
     }
 
     #[test]
