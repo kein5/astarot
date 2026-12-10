@@ -224,6 +224,46 @@ fn the_dictionary_is_written_out_to_a_file_the_settings_read_back() {
     run.ui.stop();
 }
 
+/// A server on this PC that answers every request with `answer`, a whole HTTP response.
+fn answering(answer: &'static [u8]) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut head = [0u8; 2048];
+            let _ = stream.read(&mut head);
+            let _ = stream.write_all(answer);
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+// #2049: a dictionary file read from a URL. The core fetches it and hands its text to the settings
+// page, which reads it as a file it picked; neither the URL nor the terms reach the log.
+#[test]
+fn a_dictionary_is_read_from_a_url_for_the_settings_page() {
+    let run = start(json!({}), Platform::Windows);
+    let base = answering("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 20\r\nConnection: close\r\n\r\n猫丸=ねこまる\n".as_bytes());
+    let url = format!("{base}/secret-dictionary.txt");
+    let answer = run.ui.ok("/run/fetch_vocabulary", Some(json!({ "url": format!("  {url} ") })));
+    assert_eq!(answer, json!({ "text": "猫丸=ねこまる\n" }));
+    let page = answering(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>");
+    for (data, code) in [
+        (json!({ "url": format!("{page}/") }), "realtime_vocabulary_unreadable"),
+        (json!({ "url": "http://example.com/terms.txt" }), "realtime_vocabulary_url_invalid"),
+        (json!({}), "realtime_vocabulary_url_invalid"),
+        // Nothing listens there (the test's network reaches only this PC).
+        (json!({ "url": "https://example.com/terms.txt" }), "realtime_vocabulary_fetch_failed"),
+    ] {
+        let refused = run.ui.request("/run/fetch_vocabulary", Some(data.clone()));
+        assert_eq!((refused["status"].as_u64(), &refused["result"]["error_code"]), (Some(400), &json!(code)), "{data}");
+    }
+    let log = run.process_log();
+    assert!(!log.contains("猫丸") && !log.contains("secret-dictionary"), "the URL or a term reached process.log");
+    run.ui.stop();
+}
+
 #[test]
 fn a_stop_or_mute_cancels_speech_and_a_stale_stamp_is_refused() {
     let run = start(json!({}), Platform::Windows);

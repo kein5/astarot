@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (597: get 263, set 152, delete 13, enable 53, disable 56, run 60)
+## Requests (598: get 263, set 152, delete 13, enable 53, disable 56, run 61)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -494,6 +494,7 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/run/open_filepath_config_file` | run | accepted | useOpenFolder.openedFolder_ConfigFile |  |
 | `/run/open_filepath_logs` | run | accepted | useOpenFolder.openedFolder_MessageLogs |  |
 | `/run/export_vocabulary` | run | accepted | (receive only) | masked in the log |
+| `/run/fetch_vocabulary` | run | accepted | (receive only) | masked in the log |
 | `/run/open_filepath_vocabulary_exports` | run | accepted | useOpenFolder.openedFolder_VocabularyExports | masked in the log |
 | `/get/data/gpu_check_state` | get | accepted | useGpuCheck.updateState |  |
 | `/run/start_gpu_check` | run | accepted | useGpuCheck.updateAnswer |  |
@@ -820,7 +821,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（597件: 取得 263、設定 152、削除 13、有効化 53、無効化 56、実行 60）
+## 要求（598件: 取得 263、設定 152、削除 13、有効化 53、無効化 56、実行 61）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -1302,6 +1303,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/open_filepath_config_file` | 実行 | 可 | useOpenFolder.openedFolder_ConfigFile |  |
 | `/run/open_filepath_logs` | 実行 | 可 | useOpenFolder.openedFolder_MessageLogs |  |
 | `/run/export_vocabulary` | 実行 | 可 | （受け取るだけ） | ログで伏せる |
+| `/run/fetch_vocabulary` | 実行 | 可 | （受け取るだけ） | ログで伏せる |
 | `/run/open_filepath_vocabulary_exports` | 実行 | 可 | useOpenFolder.openedFolder_VocabularyExports | ログで伏せる |
 | `/get/data/gpu_check_state` | 取得 | 可 | useGpuCheck.updateState |  |
 | `/run/start_gpu_check` | 実行 | 可 | useGpuCheck.updateAnswer |  |

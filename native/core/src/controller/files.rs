@@ -10,7 +10,9 @@ use super::{Core, ok, ok_true};
 use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
+use astarot_translation::http::{Deadline, HttpError, Request, Timeouts, Transport, Url};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use crate::config::keys;
 
 /// Where the term dictionary is written out: a folder of its own beside the settings.
@@ -36,6 +38,71 @@ fn open_folder(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The most a dictionary read from a URL may have: as much as a file the settings page reads
+/// (`MAX_IMPORT_BYTES` in `src-ui/logics/transcription/vocabularyTerms.ts`).
+const MAX_VOCABULARY_DOWNLOAD: usize = 256 * 1024;
+/// How many redirects a dictionary's URL may take (a shared file's link often redirects once).
+const MAX_VOCABULARY_REDIRECTS: usize = 3;
+/// How long reading a dictionary from a URL may take, its redirects included.
+const VOCABULARY_FETCH_TIME: Duration = Duration::from_secs(20);
+
+/// Where a redirect leads: an absolute URL, or a path on the same host. Anything else (a path
+/// relative to the page) is not followed.
+fn redirect_target(from: &str, location: &str) -> Option<String> {
+    let lowered = location.to_ascii_lowercase();
+    if lowered.starts_with("https://") || lowered.starts_with("http://") {
+        return Some(location.to_string());
+    }
+    let base = Url::parse(from).ok()?;
+    let scheme = if base.tls { "https" } else { "http" };
+    if let Some(rest) = location.strip_prefix("//") {
+        return Some(format!("{scheme}://{rest}"));
+    }
+    location.starts_with('/').then(|| format!("{scheme}://{}{location}", base.host_header()))
+}
+
+/// The text of the dictionary file at `url` (#2049), or the code the settings page says the
+/// failure by. Each URL, a redirect's too, must pass the rule of the API addresses
+/// ([`crate::net_policy::validate_api_url`]): HTTPS, or HTTP on this PC and the LAN, no user info,
+/// no query parameter that looks like a secret. The text is UTF-8 (a byte order mark is dropped)
+/// of at most [`MAX_VOCABULARY_DOWNLOAD`] bytes; a web page is refused, since its markup would read
+/// as terms.
+pub(crate) fn fetch_vocabulary_text(transport: &Transport, url: &str) -> Result<String, UiErrorCode> {
+    if crate::net_policy::validate_api_url(url, false).is_err() {
+        return Err(UiErrorCode::RealtimeVocabularyUrlInvalid);
+    }
+    let deadline = Deadline::after(VOCABULARY_FETCH_TIME);
+    let mut url = url.to_string();
+    for _ in 0..=MAX_VOCABULARY_REDIRECTS {
+        let timeouts = deadline.cut(Timeouts::all(10.0)).map_err(|_| UiErrorCode::RealtimeVocabularyFetchFailed)?;
+        let response = transport(&Request::get(&url), timeouts).map_err(|error| match error {
+            HttpError::Url => UiErrorCode::RealtimeVocabularyUrlInvalid,
+            _ => UiErrorCode::RealtimeVocabularyFetchFailed,
+        })?;
+        if matches!(response.status, 301 | 302 | 303 | 307 | 308) {
+            // A redirect the rule refuses is the server's doing, not the address the user gave.
+            let next = response.header("location").and_then(|location| redirect_target(&url, location.trim()));
+            url = next
+                .filter(|next| crate::net_policy::validate_api_url(next, false).is_ok())
+                .ok_or(UiErrorCode::RealtimeVocabularyFetchFailed)?;
+            continue;
+        }
+        if !response.ok() {
+            return Err(UiErrorCode::RealtimeVocabularyFetchFailed);
+        }
+        if response.body.len() > MAX_VOCABULARY_DOWNLOAD {
+            return Err(UiErrorCode::RealtimeVocabularyTooLarge);
+        }
+        let media = response.header("content-type").unwrap_or_default().to_ascii_lowercase();
+        if media.contains("text/html") || media.contains("application/xhtml") {
+            return Err(UiErrorCode::RealtimeVocabularyUnreadable);
+        }
+        let body = response.body.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&response.body);
+        return String::from_utf8(body.to_vec()).map_err(|_| UiErrorCode::RealtimeVocabularyUnreadable);
+    }
+    Err(UiErrorCode::RealtimeVocabularyFetchFailed)
+}
+
 impl Core {
     /// `/run/export_vocabulary` (#792): the dictionary the settings page shows, written out as a
     /// file the page reads back (`voice_settings::vocabulary_file`). What is written is checked as
@@ -56,6 +123,20 @@ impl Core {
         }
     }
 
+    /// `/run/fetch_vocabulary` (#2049): the text of a dictionary file at the URL the settings page
+    /// gives (`{"url": "..."}`), which the page then reads as a file it picked
+    /// (`importVocabulary`). The core fetches it, as the page's own rules let it reach only the
+    /// core, and the core's network goes through the system's proxy. A refusal is a 400 with the
+    /// code the page says it by. Neither the URL nor the text reaches the log: the endpoint's name
+    /// holds "vocabulary".
+    fn fetch_vocabulary(&self, data: &Value) -> Reply {
+        let url = data.get("url").and_then(Value::as_str).map(str::trim).unwrap_or_default();
+        match fetch_vocabulary_text(&self.services().translation.transport, url) {
+            Ok(text) => ok(json!({ "text": text })),
+            Err(code) => Reply::status(400, json!({ "error_code": code.as_str() })),
+        }
+    }
+
     fn open_folder_reply(&self, path: &Path) -> Reply {
         match open_folder(path) {
             Ok(()) => ok_true(),
@@ -70,10 +151,108 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.with("/run/open_filepath_config_file", OPEN, |core, _| core.open_folder_reply(&core.config().environment().state_dir));
     b.with("/run/open_filepath_logs", OPEN, |core, _| core.open_folder_reply(&core.conversation_log_directory()));
     b.with("/run/export_vocabulary", OPEN, |core, data| core.export_vocabulary(data));
+    b.with("/run/fetch_vocabulary", OPEN, |core, data| core.fetch_vocabulary(data));
     // The folder is made when it is asked for before anything was written out.
     b.with("/run/open_filepath_vocabulary_exports", OPEN, |core, _| {
         let dir = exports_dir(core);
         let _ = std::fs::create_dir_all(&dir);
         core.open_folder_reply(&dir)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astarot_translation::http::Response;
+    use std::sync::{Arc, Mutex};
+
+    /// A network that answers each URL from `answers` and keeps the URLs it was asked for.
+    fn network(answers: Vec<(&'static str, Response)>) -> (Transport, Arc<Mutex<Vec<String>>>) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&asked);
+        let transport: Transport = Arc::new(move |request: &Request<'_>, _: Timeouts| {
+            seen.lock().unwrap().push(request.url.to_string());
+            answers.iter().find(|(url, _)| *url == request.url).map(|(_, answer)| answer.clone()).ok_or(HttpError::Unreachable)
+        });
+        (transport, asked)
+    }
+
+    fn text(status: u16, media: &str, body: &[u8]) -> Response {
+        Response { status, headers: vec![("content-type".into(), media.into())], body: body.to_vec() }
+    }
+
+    fn moved(to: &str) -> Response {
+        Response { status: 302, headers: vec![("location".into(), to.into())], body: Vec::new() }
+    }
+
+    #[test]
+    fn a_dictionary_file_is_read_as_utf8_text() {
+        let (transport, _) = network(vec![
+            ("https://example.com/terms.txt", text(200, "text/plain; charset=utf-8", "\u{feff}猫丸=ねこまる\n# note\n".as_bytes())),
+            ("https://example.com/any", text(200, "application/octet-stream", b"Quest")),
+        ]);
+        assert_eq!(fetch_vocabulary_text(&transport, "https://example.com/terms.txt").unwrap(), "猫丸=ねこまる\n# note\n");
+        assert_eq!(fetch_vocabulary_text(&transport, "https://example.com/any").unwrap(), "Quest");
+    }
+
+    #[test]
+    fn an_address_the_api_rule_refuses_is_not_asked() {
+        let (transport, asked) = network(vec![]);
+        for url in ["", "example.com/terms.txt", "http://example.com/terms.txt", "ftp://example.com/terms.txt",
+            "https://user:pw@example.com/terms.txt", "https://example.com/terms.txt?token=1"] {
+            assert_eq!(fetch_vocabulary_text(&transport, url), Err(UiErrorCode::RealtimeVocabularyUrlInvalid), "{url}");
+        }
+        assert!(asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failure_a_web_page_and_a_large_or_unreadable_answer_are_told_apart() {
+        let large = vec![b'a'; MAX_VOCABULARY_DOWNLOAD + 1];
+        let (transport, _) = network(vec![
+            ("https://example.com/missing", text(404, "text/plain", b"not found")),
+            ("https://example.com/page", text(200, "text/html; charset=utf-8", b"<a href=\"x\">")),
+            ("https://example.com/large", text(200, "text/plain", &large)),
+            ("https://example.com/sjis", text(200, "text/plain", b"\x94\x4c=\x82\xcb\x82\xb1")),
+        ]);
+        let fetched = |url| fetch_vocabulary_text(&transport, url);
+        assert_eq!(fetched("https://example.com/missing"), Err(UiErrorCode::RealtimeVocabularyFetchFailed));
+        assert_eq!(fetched("https://example.com/nowhere"), Err(UiErrorCode::RealtimeVocabularyFetchFailed));
+        assert_eq!(fetched("https://example.com/page"), Err(UiErrorCode::RealtimeVocabularyUnreadable));
+        assert_eq!(fetched("https://example.com/large"), Err(UiErrorCode::RealtimeVocabularyTooLarge));
+        assert_eq!(fetched("https://example.com/sjis"), Err(UiErrorCode::RealtimeVocabularyUnreadable));
+        // As large as a file the page reads is taken.
+        let (transport, _) = network(vec![("https://example.com/full", text(200, "text/plain", &large[1..]))]);
+        assert_eq!(fetch_vocabulary_text(&transport, "https://example.com/full").map(|t| t.len()), Ok(MAX_VOCABULARY_DOWNLOAD));
+    }
+
+    #[test]
+    fn redirects_are_followed_a_few_times_each_under_the_same_rule() {
+        let (transport, asked) = network(vec![
+            ("https://example.com/s/1", moved("/raw/1")),
+            ("https://example.com/raw/1", moved("https://cdn.example.net/1.txt")),
+            ("https://cdn.example.net/1.txt", text(200, "text/plain", b"Quest")),
+            ("https://example.com/plain", moved("http://example.org/1.txt")),
+            ("https://example.com/loop", moved("https://example.com/loop")),
+            ("https://example.com/relative", moved("1.txt")),
+        ]);
+        assert_eq!(fetch_vocabulary_text(&transport, "https://example.com/s/1").unwrap(), "Quest");
+        assert_eq!(*asked.lock().unwrap(), ["https://example.com/s/1", "https://example.com/raw/1", "https://cdn.example.net/1.txt"]);
+        // Plain HTTP to a public host is refused after a redirect too, and is not asked.
+        asked.lock().unwrap().clear();
+        assert_eq!(fetch_vocabulary_text(&transport, "https://example.com/plain"), Err(UiErrorCode::RealtimeVocabularyFetchFailed));
+        assert_eq!(*asked.lock().unwrap(), ["https://example.com/plain"]);
+        asked.lock().unwrap().clear();
+        assert_eq!(fetch_vocabulary_text(&transport, "https://example.com/loop"), Err(UiErrorCode::RealtimeVocabularyFetchFailed));
+        assert_eq!(asked.lock().unwrap().len(), MAX_VOCABULARY_REDIRECTS + 1);
+        assert_eq!(fetch_vocabulary_text(&transport, "https://example.com/relative"), Err(UiErrorCode::RealtimeVocabularyFetchFailed));
+    }
+
+    #[test]
+    fn a_redirect_target_keeps_the_scheme_and_host_of_a_path() {
+        assert_eq!(redirect_target("https://example.com:8443/a", "/b?c=1").as_deref(), Some("https://example.com:8443/b?c=1"));
+        assert_eq!(redirect_target("http://[::1]:8080/a", "/b").as_deref(), Some("http://[::1]:8080/b"));
+        assert_eq!(redirect_target("https://example.com/a", "//cdn.example.net/b").as_deref(), Some("https://cdn.example.net/b"));
+        assert_eq!(redirect_target("https://example.com/a", "HTTPS://cdn.example.net/b").as_deref(), Some("HTTPS://cdn.example.net/b"));
+        assert_eq!(redirect_target("https://example.com/a", "b"), None);
+    }
 }

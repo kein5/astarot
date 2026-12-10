@@ -136,6 +136,7 @@ export const ANSWER_ONLY_ENDPOINTS: readonly string[] = [
     "/run/config_save_failed", // Shown by receiveRoutes itself.
     // The reply goes to the button that asked (requestCommand, ipcClient.ts), which says what came of it.
     "/run/export_vocabulary",
+    "/run/fetch_vocabulary",
     // A saved phrase's audio played alone (#1746): the main window's sender says a refusal.
     "/run/play_saved_phrases_audio",
     "/run/secret_store_failed", // A 400: shown by the error handling.

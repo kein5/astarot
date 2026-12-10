@@ -2382,6 +2382,11 @@
       "immediate": false
     },
     {
+      "endpoint": "/run/fetch_vocabulary",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/run/open_filepath_vocabulary_exports",
       "wait_for_init": false,
       "immediate": false

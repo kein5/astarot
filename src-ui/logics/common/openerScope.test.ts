@@ -44,6 +44,8 @@ const NOT_LINKS = new Set(["https://api.openai.com/v1", "http://127.0.0.1:8080",
     "http://192.168.1.10:8000/v1",
     // The proxy conversation's default local server, Ollama's (ui_config_setter.ts, #1564).
     "http://127.0.0.1:11434/v1",
+    // The example in the field of a dictionary file's URL (VocabularyFiles.tsx, #2049).
+    "https://example.com/vocabulary.txt",
     // The SVG namespace of the images the forms' styles draw as data: URLs (VoiceSettings.css.ts).
     "http://www.w3.org/2000/svg"]);
 
