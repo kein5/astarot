@@ -42,6 +42,9 @@ NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/server-r
 # the crates above build it).
 # tests/devtools/test_cargo_workspace.py keeps the root manifest's list equal to this one.
 CARGO_MEMBERS = ("src-tauri", *NATIVE_CRATES, "native/browser-core-bridge", "native/test-fakes")
+# The ADR catalog, and the exit code of its --stale when an implementation check is old.
+ADR_CATALOG = "tools/adr_catalog.py"
+ADR_STALE = 3
 # rustdoc's settings for the rustdoc scope: a link in a documentation comment that names nothing,
 # or names two things, fails. Rustdoc flags in the environment take the place of these settings, so
 # rustdoc_environment() adds the same flag to them.
@@ -242,6 +245,14 @@ def checks_plan(args, root):
         if scope == "tooling":
             steps.append(Step("developer CLI tests", [sys.executable, "-m", "unittest",
                 "discover", "-s", "tests/devtools", "-v"]))
+            # The ADRs whose implementation was last checked long ago (the tests above run
+            # adr_catalog.py --check, which fails on errors). Only a reminder: it never stops the plan.
+            if (root / ADR_CATALOG).is_file():
+                steps.append(Step("ADR implementation dates", [sys.executable, ADR_CATALOG, "--stale"],
+                    warn_on=(ADR_STALE,),
+                    warning="An ADR's implementation was last checked long ago (the lines above). Check it "
+                            "again and update implementation_status, implementation_checked and evidence "
+                            "(docs/adr/README.md). This only warns."))
         elif scope in ("node", "ui"):
             if scope == "ui" and "node" in selected:
                 pass
