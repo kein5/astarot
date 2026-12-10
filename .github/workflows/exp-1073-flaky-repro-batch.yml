@@ -1,0 +1,93 @@
+# A measurement for issue #1073, never merged. Four tests of native/core failed once each in
+# November, under `cargo test`, which runs the tests of a file in one process:
+#   updates.rs                 without_a_host_updater_an_update_reports_that_it_could_not_download
+#   speech_servers.rs          a_start_prepares_then_becomes_ready_and_a_stop_invalidates_its_generation
+#   translation_llama.rs       a_translation_llm_runs_on_the_server_it_starts_and_hands_other_models_back
+#   recognition_revocation.rs  moving_to_another_device_keeps_what_was_heard
+# This runs their files 100 times with `cargo test` (as CI ran them then) and 30 times with
+# `cargo nextest` (each test in a process of its own, as CI runs them now), on Linux and Windows.
+# The branch also prints how long the Stop of the speech_servers test took to be answered.
+name: "Experiment: #1073 flaky repro batch"
+on:
+  push:
+    branches: [diag/1073-flaky-repro-batch]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  repeat:
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        shard: [1, 2]
+        exclude:
+          - os: ubuntu-latest
+            shard: 2
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: 2026.11.8
+          install_args: rust python cargo-nextest
+          cache_save: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      - name: Build the four test files
+        run: cargo test --locked --manifest-path native/core/Cargo.toml --test updates --test speech_servers --test translation_llama --test recognition_revocation --no-run
+      - name: Run each file 100 times with cargo test
+        shell: bash
+        run: |
+          mkdir -p results
+          for run in $(seq 1 100); do
+            for t in updates speech_servers translation_llama recognition_revocation; do
+              start=$(date +%s)
+              set +e
+              # Only speech_servers prints (the Stop's time); the others run as CI ran them.
+              extra=()
+              if [ "$t" = speech_servers ]; then extra=(-- --nocapture); fi
+              cargo test --locked --manifest-path native/core/Cargo.toml --test "$t" "${extra[@]}" > "results/cargo-$t-$run.log" 2>&1
+              code=$?
+              set -e
+              grep -a -o "STOP_ELAPSED_US [0-9]*" "results/cargo-$t-$run.log" >> results/stop-elapsed.txt || true
+              if [ "$code" -ne 0 ]; then
+                echo "cargo $t run $run exit $code seconds $(( $(date +%s) - start ))" | tee -a results/summary.txt
+                grep -a -E "^test .* FAILED|panicked at|os error|Os \{" "results/cargo-$t-$run.log" | tee -a results/summary.txt || true
+              else
+                rm "results/cargo-$t-$run.log"
+              fi
+            done
+            if [ $((run % 10)) -eq 0 ]; then
+              if command -v ss > /dev/null; then waiting=$(ss -tan state time-wait | tail -n +2 | wc -l); else waiting=$(netstat -an | grep -c TIME_WAIT || true); fi
+              echo "after run $run: TIME_WAIT sockets $waiting" | tee -a results/summary.txt
+            fi
+          done
+          echo "cargo test: 100 runs of each file done" | tee -a results/summary.txt
+      - name: Run the four files 30 times with cargo nextest
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          mkdir -p results
+          for run in $(seq 1 30); do
+            set +e
+            cargo nextest run --locked --manifest-path native/core/Cargo.toml --profile ci --no-fail-fast \
+              -E 'binary(updates) | binary(speech_servers) | binary(translation_llama) | binary(recognition_revocation)' \
+              > "results/nextest-$run.log" 2>&1
+            code=$?
+            set -e
+            echo "nextest run $run exit $code" | tee -a results/summary.txt
+            grep -a -E "^\s+(FAIL|SIGSEGV|ABORT|TIMEOUT) \[" "results/nextest-$run.log" | tee -a results/summary.txt || true
+            if [ "$code" -eq 0 ]; then rm "results/nextest-$run.log"; fi
+          done
+          echo "nextest: 30 runs done" | tee -a results/summary.txt
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: repeat-${{ matrix.os }}-${{ matrix.shard }}
+          path: results/
+          retention-days: 14

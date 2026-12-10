@@ -323,6 +323,7 @@ fn a_start_prepares_then_becomes_ready_and_a_stop_invalidates_its_generation() {
     // The Stop is answered at once, without waiting for the child, and takes the address away.
     let began = Instant::now();
     let stopped = ui.request("/run/stop_speech_server", Some(json!({ "profile": "japanese" })));
+    eprintln!("STOP_ELAPSED_US {}", began.elapsed().as_micros());
     assert!(began.elapsed() < Duration::from_secs(1), "{:?}", began.elapsed());
     assert_eq!(stopped["status"], 200);
     assert_eq!(stopped["result"]["japanese"]["base_url"], Value::Null);
