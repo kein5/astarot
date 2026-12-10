@@ -312,6 +312,9 @@ impl PcmStream {
         connection.set_deadline(Some(first_audio_deadline));
         let mut response = connection.response().map_err(|e| transport(e, true))?;
         if response.status != 200 {
+            // A refusal's body is waited for no longer than a later chunk of audio, not for the rest
+            // of the first audio's budget: a server that stalls in it would hold the one speech worker.
+            response.set_deadline(Some(first_audio_deadline.min(Instant::now() + client.timeout)));
             let refused = refused_field(&mut response);
             // A cancel while a refusal's body is read fails the read, and is the answer then.
             token.check()?;

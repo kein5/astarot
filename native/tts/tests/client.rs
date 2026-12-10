@@ -116,6 +116,29 @@ fn a_refusal_that_names_the_caption_the_instructions_or_the_text_says_which() {
 }
 
 #[test]
+fn a_refusal_whose_body_stalls_keeps_its_status_after_a_chunk_timeout() {
+    let release = Event::new();
+    let gate = release.clone();
+    let server = PcmServer::start(ServerOptions {
+        status: 400,
+        content_type: "application/json".into(),
+        rate: None,
+        chunks: vec![br#"{"error":{"param":"input"}}"#.to_vec()],
+        before_chunk: Some(Arc::new(move |_| {
+            gate.wait(Some(Duration::from_secs(5)));
+        })),
+        ..Default::default()
+    });
+    // The body is waited for as long as a later chunk (200 ms), not for the first audio's 10 s.
+    let client = SpeechCppTts::with_timeouts(&server.url, millis(200), Duration::from_secs(10)).unwrap();
+    let started = Instant::now();
+    let error = collect(&client, "x", &CancelToken::new(), &none()).unwrap_err();
+    release.set();
+    assert_eq!(error.code(), "http_400");
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
+#[test]
 fn content_type_parameters_and_case_are_accepted() {
     let server = PcmServer::start(ServerOptions { content_type: "Audio/PCM; rate=48000".into(), ..Default::default() });
     assert!(speak(&server.url).is_ok());
