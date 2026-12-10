@@ -103,6 +103,10 @@ With Irodori-TTS v5, you can describe the voice and the way of speaking in words
 
 "Voice description" and "Tag before each text" appear once the running model takes them, or while one of them holds a value. Before you change to another model, clear them: a model that does not take them reads nothing, and says which field to clear.
 
+A message can hold tags as well, where they should apply: a free tag in square brackets, such as `[soft breathy giggle]` or `[pause]`, and a tag around the words it applies to, `<whisper>`, `<emphasis>`, `<soft>`, `<fast>`, `<slow>`, `<stress>` or `<forceful>`, closed as `</whisper>`. `明日は晴れです。<whisper>ここだけの話ですが、</whisper>午後は暑くなります。` whispers the middle part. The tags are part of the message: the chatbox shows them, and the translation gets them too, which may not keep them. Models other than Irodori-TTS v5 read them aloud. The readings of the "Term dictionary" are not applied to the words of a tag.
+
+When a voice description, an instruction or a message is longer than the model takes, the model refuses it, and the "Text to speech (TTS)" page says which one to shorten. Irodori-TTS v5 counts the length in tokens, so a voice description with many kanji can be too long under 500 characters.
+
 ### Stop
 
 There are three ways to stop, each with a different scope. "Stop speech" and "Mute ASTAROT's audio output" are always at the top of the main screen. When the window is too narrow for its name, the mute button shows only "Mute".
