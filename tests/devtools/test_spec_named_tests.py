@@ -9,7 +9,8 @@ This reads the column of the tests in each table, in English and in Japanese, an
 name written in backticks:
 
 - A name in snake_case with at least three underscores is a test function. It is defined as
-  `fn <name>` in a Rust file or `def <name>` in a Python file that git tracks.
+  `fn <name>` in a Rust file or `def <name>` in a Python file that git tracks, outside comments
+  and strings: a test commented out is gone.
 - A path is a file or a folder that git tracks: from the repository's root, or the end of such a
   path (a path inside a crate, such as `config/persistence.rs`, or a file name alone).
 - A command (a span with spaces) has each of its paths checked the same way.
@@ -17,6 +18,7 @@ name written in backticks:
 Other names (constants, windows, macros) are not read. Whether a named test really checks what
 the row says is for review: this only keeps the names pointing at something.
 """
+import ast
 import re
 import subprocess
 import unittest
@@ -41,7 +43,30 @@ PATH_SUFFIXES = (".rs", ".ts", ".tsx", ".js", ".mjs", ".py", ".json", ".toml", "
 SPAN = re.compile(r"`([^`]+)`")
 CELL_SPLIT = re.compile(r"(?<!\\)\|")
 SEPARATOR = re.compile(r"^\|(?:\s*:?-+:?\s*\|)+$")
-DEFINITION = re.compile(r"\b(?:fn|def)\s+([A-Za-z_][A-Za-z0-9_]*)")
+RUST_FN = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
+# What is not Rust code: comments (doc comments too; block comments are taken as not nested),
+# strings (raw and byte strings too) and characters, so that the quote of '"' opens no string.
+RUST_NOT_CODE = re.compile(
+    r"//[^\n]*"
+    r"|/\*.*?\*/"
+    r"|(?<![A-Za-z0-9_])b?r(#*)\".*?\"\1"
+    r"|(?<![A-Za-z0-9_])b?\"(?:\\.|[^\"\\])*\""
+    r"|(?<![A-Za-z0-9_])b?'(?:\\(?:u\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'",
+    re.S)
+
+
+def rust_functions(text):
+    """The names of the functions a Rust file defines, outside its comments and strings."""
+    return set(RUST_FN.findall(RUST_NOT_CODE.sub(" ", text)))
+
+
+def python_functions(text):
+    """The names of the functions a Python file defines; a file that does not parse defines none."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return set()
+    return {node.name for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
 
 
 def tracked_files():
@@ -94,7 +119,7 @@ class Repository:
         for name in self.files:
             if name.endswith((".rs", ".py")):
                 text = (ROOT / name).read_text(encoding="utf-8", errors="replace")
-                self.functions.update(DEFINITION.findall(text))
+                self.functions.update(rust_functions(text) if name.endswith(".rs") else python_functions(text))
 
     def has_path(self, path):
         path = path.rstrip("/")
@@ -145,6 +170,28 @@ class SpecNamedTestsTests(unittest.TestCase):
         self.assertEqual(repository.problems("python tools/gone.py --check"), ["`tools/gone.py` in `python tools/gone.py --check`"])
         for other in ("RUN_MAPPING", "quick_chat", "format!", "cargo metadata"):
             self.assertEqual(repository.problems(other), [], other)
+
+    def test_a_function_in_a_comment_or_a_string_is_not_defined(self):
+        rust = "\n".join((
+            "fn a_test_that_is_written() {}",
+            "// fn a_test_commented_out_by_line() {}",
+            "/* fn a_test_commented_out_by_block() {} */",
+            "/// fn a_test_named_in_a_doc_comment() {}",
+            'const S: &str = "fn a_test_named_in_a_string() {} \\" fn a_test_after_an_escaped_quote() {}";',
+            'const R: &str = r#"fn a_test_named_in_a_raw_string() {} " fn a_test_after_a_quote() {}"#;',
+            "fn takes<'a>(x: &'a str) -> char { '\"' }",
+            "fn a_test_after_a_quote_character() {}",
+        ))
+        self.assertEqual(rust_functions(rust), {"a_test_that_is_written", "takes", "a_test_after_a_quote_character"})
+        python = "\n".join((
+            "def a_test_that_is_written():",
+            "    '''def a_test_named_in_a_docstring(): pass'''",
+            "    # def a_test_commented_out(): pass",
+            "    return 'def a_test_named_in_a_string(): pass'",
+            "async def an_async_test_that_is_written(): pass",
+        ))
+        self.assertEqual(python_functions(python), {"a_test_that_is_written", "an_async_test_that_is_written"})
+        self.assertEqual(python_functions("def broken(:"), set())
 
     def test_only_the_tests_column_is_read(self):
         text = "\n".join((
