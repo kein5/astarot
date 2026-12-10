@@ -122,6 +122,16 @@ impl Stage {
         self.frames(3);
     }
 
+    /// Tab and back: the keyboard leaves the widget it is on and comes back to it.
+    fn tab_away_and_back(&mut self) {
+        self.key(Key::Tab);
+        self.ctx.input.shift = true;
+        self.ctx.input.keys.push(Key::Tab);
+        self.frames(1);
+        self.ctx.input.shift = false;
+        self.frames(2);
+    }
+
     fn click(&mut self, role: Role, label: &str) {
         let r = self.rect(role, label);
         self.ctx.input.pointer = Some((r.x + r.w / 2.0, r.y + r.h / 2.0));
@@ -159,9 +169,12 @@ impl Stage {
         self.nodes().iter().any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|text| text.contains(words)))
     }
 
-    /// The words of the tooltip that is open, if one is.
+    /// The words of the tooltip that is open, if one is: CPUI's tooltip holds them as its text.
     fn tooltip(&self) -> Option<String> {
-        self.nodes().into_iter().find(|(_, n)| n.role() == Role::Tooltip).and_then(|(_, n)| n.value().map(str::to_owned))
+        let nodes = self.nodes();
+        let (_, tip) = nodes.iter().find(|(_, n)| n.role() == Role::Tooltip)?;
+        let words = |n: &Node| n.value().or(n.label()).map(str::to_owned);
+        words(tip).or_else(|| nodes.iter().filter(|(id, _)| tip.children().contains(id)).find_map(|(_, n)| words(n)))
     }
 
     fn focused(&self) -> Option<(Role, String)> {
@@ -246,7 +259,9 @@ fn stop_is_asked_for_once_while_speech_plays_or_waits() {
     stage.click(Role::Button, name);
     assert_eq!(stage.take_asked(), [PanelAction::StopSpeech]);
 
-    // By the keyboard too, where its tooltip says what a press stops.
+    // By the keyboard too, where its tooltip says what a press stops. The press left the focus
+    // on it, where no tooltip opens: the keyboard comes to it.
+    stage.tab_away_and_back();
     stage.tab_to(Role::Button, name);
     assert_eq!(stage.tooltip(), Some(voice::STOP.to_string()));
     stage.key(Key::Enter);
@@ -308,6 +323,8 @@ fn mute_shows_the_reported_mute_and_asks_for_the_toggle() {
     stage.app.voice = muted("muted");
     stage.frames(3);
     assert_eq!(stage.node(Role::Button, &mute_name()).toggled(), Some(Toggled::True));
+    // The press left the focus on it, where no tooltip opens: the keyboard comes to it.
+    stage.tab_away_and_back();
     stage.tab_to(Role::Button, &mute_name());
     // With the keyboard on it, its tooltip says what it silences and that recognition goes on.
     assert_eq!(stage.tooltip(), Some(voice::MUTE_SCOPE_EXTERNAL.to_string()));

@@ -8,8 +8,8 @@
 //! and its sizes stay within bounds at any UI scaling. The icons are drawn on whole pixels.
 //!
 //! The window buttons are declared after the content, so they come last in the Tab order. Their
-//! keyboard focus is one inset frame: CPUI's own ring, drawn outside a canvas, is clipped away
-//! because the top and right edges of the window would cut it.
+//! keyboard focus is CPUI's own ring, which CPUI draws inside a button where the edge of the
+//! window would cut it.
 //!
 //! One tooltip serves the pointer and the keyboard. It closes on a press, on Escape and when the
 //! window loses the keyboard, and it is drawn, not declared as text: each button already carries
@@ -32,9 +32,6 @@ const HAIRLINE: f32 = 1.0;
 const ICON_SIZE: f32 = 10.0;
 /// How far the back square of the restore icon stands out behind the front one, in logical px.
 const ICON_RESTORE_OFFSET: f32 = 2.0;
-/// The keyboard focus frame: this far inside the button, and this thick.
-const FOCUS_INSET: f32 = 1.0;
-const FOCUS_WIDTH: f32 = 2.0;
 /// How long the pointer rests on a button before its tooltip shows, as CPUI's tooltips wait.
 const TOOLTIP_DELAY: Duration = Duration::from_millis(100);
 /// After a tooltip, how long the next one shows without that wait.
@@ -126,8 +123,8 @@ impl TitleBarMetrics {
     ///
     /// `pixels` is the display's scale, physical pixels per logical one. Every size is a whole
     /// number of physical pixels, so the bar's edges and its buttons' lie on pixels at 125% or
-    /// 150% too: fills and lines stay sharp, and the box around each button cuts CPUI's focus
-    /// ring off exactly instead of letting a pixel of it through.
+    /// 150% too: fills and lines stay sharp, and CPUI's focus ring inside each button lies on
+    /// whole pixels.
     pub fn new(theme: &SegalTheme, window_width: f32, maximized: bool, pixels: f32) -> Self {
         let pixels = pixels.max(0.25);
         let whole = |logical: f32| (logical * pixels).round().max(1.0) / pixels;
@@ -394,7 +391,7 @@ fn window_button(ui: &mut Ui<'_>, theme: &SegalTheme, spec: ButtonSpec<'_>) -> B
     let close = button == TitleBarButton::Close;
     let mut result = ButtonResult::default();
 
-    // The box cuts off the ring CPUI draws outside a focused canvas: see the module comment.
+    // The box keeps CPUI's focus ring within the button: see the module comment.
     ui.row().w(w).h(h).overflow_hidden().children(|ui| {
         let response = ui
             .canvas(w, h)
@@ -424,17 +421,6 @@ fn window_button(ui: &mut Ui<'_>, theme: &SegalTheme, spec: ButtonSpec<'_>) -> B
                 let ink = resting.mix(lit, strength);
                 let origin = (r.rect().x, r.rect().y);
                 draw_icon(painter, button, maximized, origin, (w, h), pixels, ink);
-
-                // A window that is not the active one shows no keyboard focus.
-                let ring = if window_focused { r.focus_ring() } else { 0.0 };
-                if ring > 0.0 {
-                    let color = p.focus.alpha(ring);
-                    let (i, t) = (FOCUS_INSET, FOCUS_WIDTH);
-                    painter.rect(Rect::new(i, i, w - 2.0 * i, t), color);
-                    painter.rect(Rect::new(i, h - i - t, w - 2.0 * i, t), color);
-                    painter.rect(Rect::new(i, i + t, t, h - 2.0 * (i + t)), color);
-                    painter.rect(Rect::new(w - i - t, i + t, t, h - 2.0 * (i + t)), color);
-                }
             });
         let (hovered, pressed) = match native_pointer {
             Some(pointer) => (pointer.hovered == Some(button), pointer.pressed == Some(button)),
@@ -774,8 +760,14 @@ mod tests {
         assert_eq!(stage.app.content_clicks, 0);
     }
 
+    /// CPUI's focus ring as it shows on the bar's fill.
+    fn ring_on_rail(stage: &Stage) -> u32 {
+        let (p, ring) = (stage.app.theme.palette, stage.ctx.theme().ring);
+        rgb(p.rail.mix(ring.alpha(1.0), ring.a))
+    }
+
     #[test]
-    fn keyboard_focus_is_one_inset_frame() {
+    fn keyboard_focus_is_cpuis_ring_inside_the_button() {
         let mut stage = Stage::new(860.0, 640.0);
         let p = stage.app.theme.palette;
         for _ in 0..3 {
@@ -784,9 +776,10 @@ mod tests {
         assert_eq!(stage.focused_label().as_deref(), Some(LABELS.maximize));
         // The maximize button spans x 771..815, y 1..35.
         let (left, top) = (860 - 1 - 88, 1);
-        assert_eq!(stage.pixel(left + 2, top + 17), rgb(p.focus), "the frame, inside the button");
-        assert_eq!(stage.pixel(left + 22, top + 2), rgb(p.focus), "the frame's top edge");
-        assert_eq!(stage.pixel(left, top + 17), rgb(p.rail), "no line on the button's very edge");
+        let ring = ring_on_rail(&stage);
+        assert_eq!(stage.pixel(left + 1, top + 17), ring, "the ring, inside the button");
+        assert_eq!(stage.pixel(left + 22, top + 1), ring, "the ring's top edge");
+        assert_eq!(stage.pixel(left + 22, top + 17), rgb(p.rail), "and none in the middle");
         // Nothing of CPUI's ring spills over the neighbors, the hairline or the border.
         assert_eq!(stage.pixel(left - 2, top + 17), rgb(p.rail), "left neighbor");
         assert_eq!(stage.pixel(left + 44 + 1, top + 17), rgb(p.rail), "right neighbor");
@@ -1028,7 +1021,7 @@ mod tests {
                 let right = left + button;
                 let rows = [inset + 2, inset + bar / 2, inset + bar - 3];
                 for y in rows {
-                    assert_eq!(stage.pixel(left + inset + 1, y), rgb(p.focus), "our frame, scale {scale}");
+                    assert_eq!(stage.pixel(left + inset, y), ring_on_rail(&stage), "the ring inside, scale {scale}");
                     for x in [left - 1, left - 2, left - 3] {
                         assert_eq!(stage.pixel(x, y), rgb(p.rail), "ring left of button {from_right} at ({x}, {y}), scale {scale}");
                     }
@@ -1043,21 +1036,19 @@ mod tests {
     }
 
     #[test]
-    fn window_that_is_not_active_shows_no_keyboard_focus() {
+    fn window_that_is_not_active_shows_no_tooltip_and_keeps_the_focus() {
         let mut stage = Stage::new(860.0, 640.0);
-        let p = stage.app.theme.palette;
         for _ in 0..3 {
             stage.key(Key::Tab);
         }
-        let (left, top) = (860 - 1 - 88, 1);
-        assert_eq!(stage.pixel(left + 2, top + 17), rgb(p.focus));
+        assert_eq!(stage.app.state.tooltip(), Some(TitleBarButton::Maximize));
         stage.ctx.set_window_focused(false);
         stage.frames(2);
-        assert_eq!(stage.pixel(left + 2, top + 17), rgb(p.rail), "no frame while another window has the keyboard");
-        assert_eq!(stage.app.state.tooltip(), None);
+        // CPUI's ring stays on the button, as it does on every other widget of the window.
+        assert_eq!(stage.app.state.tooltip(), None, "no tooltip while another window has the keyboard");
         stage.ctx.set_window_focused(true);
         stage.frames(2);
-        assert_eq!(stage.pixel(left + 2, top + 17), rgb(p.focus), "and it is back with the window");
+        assert_eq!(stage.app.state.tooltip(), Some(TitleBarButton::Maximize), "and it is back with the window");
         assert_eq!(stage.focused_label().as_deref(), Some(LABELS.maximize), "focus never moved");
     }
 

@@ -561,7 +561,8 @@ pub fn text_field_with(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts
     }
     land(ui, page, spec.id, &response, disabled);
     let focused = response.focused();
-    if focused && ui.key_pressed(cpui::Key::Escape) {
+    // CPUI takes the keyboard out of the field on Escape, in the same frame.
+    if (focused || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
         // The saved text again, and nothing is sent. It is what an edit is told from from now
         // on: a text typed after it that differs is an edit, even when it is the one before.
         field.text = spec.saved.to_owned();

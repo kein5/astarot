@@ -3069,7 +3069,8 @@ impl SettingsApp {
                             self.llm_instructions_edit_base = Some(live);
                         }
                     }
-                    if focused && ui.key_pressed(cpui::Key::Escape) {
+                    // CPUI takes the keyboard out of the field on Escape, in the same frame.
+                    if (focused || response.lost_focus()) && ui.key_pressed(cpui::Key::Escape) {
                         self.llm_instructions_request = Some(FieldRequest::Revert);
                     } else if response.submitted() {
                         self.llm_instructions_request = Some(FieldRequest::Save);
