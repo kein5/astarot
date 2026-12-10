@@ -4,7 +4,7 @@
 //!
 //! A slot of `SAVED_PHRASES` holds `"audio": {"file", "source", "name", "ms"}` beside its phrase
 //! while it has audio (`schema::saved_phrase`). The file is in the folder `saved_phrases/` beside
-//! `config.json`, under a name the core chose ([`schema::is_saved_phrase_audio_file`]); a set of
+//! `config.json`, under a name the core chose ([`is_saved_phrase_audio_file`]); a set of
 //! the phrases keeps it, and only these endpoints change it:
 //!
 //! - `/run/import_saved_phrases_audio` `{"slot", "path"}`: reads the WAV file at `path`

@@ -1,6 +1,6 @@
 //! The folders that hold the settings and the models, when they move (ADR-014, 2.4).
 //!
-//! 0.6.0 renames the Linux folders from `vrct-vox` to `astarot` ([`linux`]), and the Windows
+//! 0.6.0 renames the Linux folders from `vrct-vox` to `astarot` (`linux`), and the Windows
 //! installer moves its installation folder (ADR-014, 2.5; [`installer`]). Either way the files
 //! keep their place inside the folder, but what the app saved as an absolute path under the old
 //! folder must now point into the new one. [`relocate_saved_paths`] rewrites those paths in the

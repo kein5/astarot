@@ -61,7 +61,8 @@ test("it asks the UI language, where and what for, and saves each choice as it i
     assert.deepEqual(uses.map(node => [node.props["data-setup-use"], node.props.checked, node.props.disabled]),
         [["translation", true, true], ["nonverbal", false, false], ["voice_changer", false, false], ["accessibility", false, false], ["all", false, false]]);
     uses[1].props.onChange();
-    assert.deepEqual(s.calls, [["language", "ja"], ["environment", "desktop"], ["presets", ["translation", "nonverbal"]]]);
+    // The uses are changed against the list as it was read (AR-07).
+    assert.deepEqual(s.calls, [["language", "ja"], ["environment", "desktop"], ["presets", { value: ["translation", "nonverbal"], expected: ["translation"] }]]);
     // Each use is named by its name alone, and its line, on screen under it, is its description.
     for (const use of uses.slice(0, 4)) {
         const name = nodesIn(tree).find(node => node.props?.id === use.props["aria-labelledby"]);
@@ -76,14 +77,14 @@ test("it asks the UI language, where and what for, and saves each choice as it i
 test("Show everything is one quiet choice that comes and goes with the specific uses", async context => {
     const s = await setup(context);
     s.inputs(s.render(), "data-setup-use").find(node => node.props["data-setup-use"] === "all")?.props.onChange();
-    assert.deepEqual(s.calls.at(-1), ["presets", ["all"]]);
+    assert.deepEqual(s.calls.at(-1), ["presets", { value: ["all"], expected: ["translation"] }]);
     const all = await setup(context, { presets: ["all"] });
     const uses = all.inputs(all.render(), "data-setup-use");
     assert.deepEqual(uses.map(node => node.props.checked), [false, false, false, false, true]);
     uses[4].props.onChange();
-    assert.deepEqual(all.calls.at(-1), ["presets", ["translation"]], "unticked, the default use");
+    assert.deepEqual(all.calls.at(-1), ["presets", { value: ["translation"], expected: ["all"] }], "unticked, the default use");
     uses[2].props.onChange();
-    assert.deepEqual(all.calls.at(-1), ["presets", ["voice_changer"]]);
+    assert.deepEqual(all.calls.at(-1), ["presets", { value: ["voice_changer"], expected: ["all"] }]);
 });
 
 test("the display settings are offered behind one checkbox and applied by Next only when ticked", async context => {

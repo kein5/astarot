@@ -296,6 +296,7 @@ mod tests {
         }
     }
 
+    // CT-15 (docs/spec/contracts.md): upkeep keeps the auto-launch flag as it is.
     #[test]
     fn the_flag_ends_as_asked_and_upkeep_keeps_it() {
         let install = Install { manifest: PathBuf::from("/app/astarot.vrmanifest"), binary: PathBuf::from("/app/astarot.exe") };
@@ -328,6 +329,7 @@ mod tests {
         fake.connect().unwrap()
     }
 
+    // CT-15 (docs/spec/contracts.md): registering leaves the auto-launch flag off.
     #[test]
     fn upkeep_registers_the_install_and_leaves_the_flag_off() {
         let dir = TempDir::new();

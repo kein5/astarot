@@ -137,7 +137,7 @@ mod tests {
     #[test]
     fn the_codes_of_the_full_body_are_those_of_the_table_in_its_order() {
         let listed: Vec<UiErrorCode> = codes().collect();
-        assert_eq!(listed.len(), 114, "the codes of docs/spec/reference/error-codes.md");
+        assert_eq!(listed.len(), 115, "the codes of docs/spec/reference/error-codes.md");
         assert_eq!(listed[0], UiErrorCode::OverlayRuntimeFailed);
         assert!(listed.iter().all(|code| code.body().is_some()));
         assert!(listed.windows(2).all(|pair| (pair[0] as usize) < (pair[1] as usize)), "in the table's order");

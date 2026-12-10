@@ -511,62 +511,88 @@ fn the_status_says_when_the_answer_goes_into_the_virtual_microphone() {
     ui.stop();
 }
 
+/// RR-16 (#1999): the voice is sent once the microphone's first block comes, which is after
+/// `/set/enable/talk_ai_audio` has answered. The core says so then (`/run/talk_ai_status`), once,
+/// so no window waits for its next read of the status to show it.
+#[test]
+fn the_status_is_sent_once_the_voice_starts_to_go_out() {
+    use astarot_transcription::capture::Source;
+    use common::{fake_capture::FakeCapture, fake_voice::FakeVoice};
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
+    let (address, answer, server) = answering_server();
+    let fake_capture = FakeCapture::new();
+    fake_capture.add_endpoint(Source::Mic, "talk-mic", "Microphone");
+    fake_capture.set_default(Source::Mic, Some("talk-mic"));
+    // The microphone opens and gives nothing until the test lets it.
+    fake_capture.stall(Source::Mic, true);
+    let fake_voice = FakeVoice::new();
+    let mut setup = Setup::default();
+    setup.services.transcription.capture = fake_capture.factory();
+    setup.services.voice = fake_voice.platform();
+    let (ui, session_id) = open_conversation(setup, &address);
+    let answered = ui.ok(
+        "/set/enable/talk_ai_audio",
+        Some(json!({ "session_id": session_id, "indicator_visible": true })),
+    );
+    assert_eq!(answered["sending_audio"], false, "nothing came from the microphone yet");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fake_capture.running(Source::Mic) == 0 {
+        assert!(Instant::now() < deadline, "the conversation opens the microphone");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let sending = |line: &serde_json::Value| line["endpoint"] == "/run/talk_ai_status" && line["result"]["sending_audio"] == true;
+    let from = ui.lines().len();
+    assert!(ui.on(0, "/run/talk_ai_status").iter().all(|line| !sending(line)), "nothing was sent yet");
+
+    fake_capture.stall(Source::Mic, false);
+    let told = ui.wait_from(from, "status that says the voice is sent", sending);
+    assert_eq!(told["result"]["session_id"], session_id);
+    assert_eq!(told["result"]["phase"], "ready");
+    assert_eq!(ui.ok("/get/data/talk_ai_status", None)["sending_audio"], true);
+
+    // Two answers play, the second sent once the first has played: the playback loop has turned
+    // again before it plays the second, and says nothing more. What it says comes before the
+    // answer to the next request.
+    let played = || fake_voice.played().iter().map(|output| output.bytes.len()).sum::<usize>();
+    for item in ["first", "second"] {
+        let before = played();
+        answer.send(item).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while played() == before {
+            assert!(Instant::now() < deadline, "the {item} answer plays");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    assert_eq!(ui.ok("/get/data/talk_ai_status", None)["sending_audio"], true);
+    let said = || ui.on(from, "/run/talk_ai_status").iter().filter(|line| sending(line)).count();
+    assert_eq!(said(), 1, "said once");
+
+    // The stop takes the state's lock that the notice is sent under: none comes after its answer.
+    let stopped = ui.ok("/set/disable/talk_ai", None);
+    assert_eq!(stopped["sending_audio"], false);
+    assert_eq!(said(), 1, "nothing more after the stop");
+    drop(answer);
+    server.join().unwrap();
+    ui.stop();
+}
+
 /// Into the virtual microphone, Talk AI's answer follows the voice's Mute, as speech does; Stop
 /// speech is for text to speech only (#1499, decided on 2026-11-29 in PR #1497 ★5).
 #[test]
 fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() {
     use astarot_transcription::capture::Source;
     use common::{fake_capture::FakeCapture, fake_voice::FakeVoice};
-    use serde_json::Value;
     use std::{
-        net::TcpListener,
-        sync::mpsc,
         thread,
         time::{Duration, Instant},
     };
-    use tungstenite::Message;
 
     const VIRTUAL: &str = "astarot.managed.tts";
-    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
-    let (answer, answers) = mpsc::channel::<&'static str>();
-    let server = thread::spawn(move || {
-        let stream = listen.accept().unwrap().0;
-        stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
-        let mut socket = tungstenite::accept(stream).unwrap();
-        socket
-            .send(Message::text(r#"{"type":"session.created","session":{}}"#))
-            .unwrap();
-        let mut updated = false;
-        loop {
-            match socket.read() {
-                Ok(message) if message.is_close() => break,
-                Ok(message) => {
-                    let event: Value = serde_json::from_str(message.to_text().unwrap_or("{}")).unwrap_or_default();
-                    if !updated && event["type"] == "session.update" {
-                        updated = true;
-                        socket
-                            .send(Message::text(r#"{"type":"session.updated","session":{}}"#))
-                            .unwrap();
-                    }
-                }
-                Err(tungstenite::Error::Io(error)) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
-                Err(_) => break,
-            }
-            match answers.try_recv() {
-                Ok(item) => {
-                    socket.send(Message::text(format!(r#"{{"type":"response.created","response":{{"id":"r-{item}"}}}}"#))).unwrap();
-                    socket
-                        .send(Message::text(format!(r#"{{"type":"response.output_audio.delta","response_id":"r-{item}","item_id":"{item}","delta":"AQACAA=="}}"#)))
-                        .unwrap();
-                    socket.send(Message::text(format!(r#"{{"type":"response.done","response":{{"id":"r-{item}","status":"completed"}}}}"#))).unwrap();
-                }
-                Err(mpsc::TryRecvError::Disconnected) => break,
-                Err(mpsc::TryRecvError::Empty) => {}
-            }
-        }
-    });
-
+    let (address, answer, server) = answering_server();
     let fake_capture = FakeCapture::new();
     fake_capture.add_endpoint(Source::Mic, "talk-mic", "Microphone");
     fake_capture.set_default(Source::Mic, Some("talk-mic"));
@@ -574,19 +600,7 @@ fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() 
     let mut setup = Setup::default();
     setup.services.transcription.capture = fake_capture.factory();
     setup.services.voice = fake_voice.platform();
-    let ui = Ui::with(setup);
-    ui.ready();
-    ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
-    ui.ok("/set/data/talk_ai_local_url", Some(json!(address)));
-    let started = ui.ok(
-        "/set/enable/talk_ai",
-        Some(json!({ "provider": "vllm_omni", "destination": address, "consent": {"audio": true} })),
-    );
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while ui.ok("/get/data/talk_ai_status", None)["phase"] != "ready" {
-        assert!(Instant::now() < deadline);
-        thread::sleep(Duration::from_millis(10));
-    }
+    let (ui, session_id) = open_conversation(setup, &address);
     ui.ok("/run/mute_voice", None);
     // #977: the AI's avatar is on, and must not go on thinking over an answer that is muted.
     ui.ok("/set/enable/talk_ai_avatar_overlay", None);
@@ -594,7 +608,7 @@ fn the_answer_into_the_virtual_microphone_goes_quiet_while_the_voice_is_muted() 
     ui.ok(
         "/set/enable/talk_ai_audio",
         Some(json!({
-            "session_id": started["session_id"], "indicator_visible": true, "output": VIRTUAL, "share_output": true
+            "session_id": session_id, "indicator_visible": true, "output": VIRTUAL, "share_output": true
         })),
     );
     let played = || fake_voice.played().iter().filter(|output| output.device == VIRTUAL).map(|output| output.bytes.len()).sum::<usize>();
@@ -802,11 +816,7 @@ fn the_local_server_is_checked_only_on_request_and_says_why_it_did_not_answer() 
 /// started with `setup`. The service's thread ends with the conversation.
 fn ready_conversation(setup: Setup) -> (Ui, serde_json::Value, std::thread::JoinHandle<()>) {
     use serde_json::Value;
-    use std::{
-        net::TcpListener,
-        thread,
-        time::{Duration, Instant},
-    };
+    use std::{net::TcpListener, thread, time::Duration};
     use tungstenite::Message;
 
     let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -827,6 +837,18 @@ fn ready_conversation(setup: Setup) -> (Ui, serde_json::Value, std::thread::Join
             }
         }
     });
+    let (ui, session_id) = open_conversation(setup, &address);
+    (ui, session_id, server)
+}
+
+/// Opens a conversation with the local server at `address` and waits until it is ready: the window
+/// and the conversation's id.
+fn open_conversation(setup: Setup, address: &str) -> (Ui, serde_json::Value) {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
     let ui = Ui::with(setup);
     ui.ready();
     ui.ok("/set/data/talk_ai_provider", Some(json!("vllm_omni")));
@@ -840,7 +862,57 @@ fn ready_conversation(setup: Setup) -> (Ui, serde_json::Value, std::thread::Join
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(10));
     }
-    (ui, started["session_id"].clone(), server)
+    (ui, started["session_id"].clone())
+}
+
+/// A local talk AI server that answers each name sent into the channel with one answer of 4 bytes
+/// of audio. It ends when the channel is dropped or the conversation closes.
+fn answering_server() -> (String, std::sync::mpsc::Sender<&'static str>, std::thread::JoinHandle<()>) {
+    use serde_json::Value;
+    use std::{net::TcpListener, sync::mpsc, thread, time::Duration};
+    use tungstenite::Message;
+
+    let listen = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = format!("ws://{}/v1/realtime", listen.local_addr().unwrap());
+    let (answer, answers) = mpsc::channel::<&'static str>();
+    let server = thread::spawn(move || {
+        let stream = listen.accept().unwrap().0;
+        stream.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        let mut socket = tungstenite::accept(stream).unwrap();
+        socket
+            .send(Message::text(r#"{"type":"session.created","session":{}}"#))
+            .unwrap();
+        let mut updated = false;
+        loop {
+            match socket.read() {
+                Ok(message) if message.is_close() => break,
+                Ok(message) => {
+                    let event: Value = serde_json::from_str(message.to_text().unwrap_or("{}")).unwrap_or_default();
+                    if !updated && event["type"] == "session.update" {
+                        updated = true;
+                        socket
+                            .send(Message::text(r#"{"type":"session.updated","session":{}}"#))
+                            .unwrap();
+                    }
+                }
+                Err(tungstenite::Error::Io(error)) if matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+            match answers.try_recv() {
+                Ok(item) => {
+                    socket.send(Message::text(format!(r#"{{"type":"response.created","response":{{"id":"r-{item}"}}}}"#))).unwrap();
+                    socket
+                        .send(Message::text(format!(r#"{{"type":"response.output_audio.delta","response_id":"r-{item}","item_id":"{item}","delta":"AQACAA=="}}"#)))
+                        .unwrap();
+                    socket.send(Message::text(format!(r#"{{"type":"response.done","response":{{"id":"r-{item}","status":"completed"}}}}"#))).unwrap();
+                }
+                Err(mpsc::TryRecvError::Disconnected) => break,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+    });
+
+    (address, answer, server)
 }
 
 /// Where the microphone comes from in [`the_microphone_is_checked_against_the_answer_s_output_on_every_path`].

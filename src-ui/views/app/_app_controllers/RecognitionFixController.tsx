@@ -7,7 +7,7 @@ import { resolveErrorText } from "../../../logics/errors/errorText.ts";
 import { useMainFunction } from "@logics_main";
 import { useNotificationStatus } from "@logics_common";
 import { useRecognitionFix } from "../../../logics/transcription/useRecognitionFix";
-import { FILE_REASONS, damagedBody, damagedModels, detectingAsr, firstLanguage, languageSettingId, loadsDownload, retriesServer, stillLoads, withLanguage }
+import { FILE_REASONS, damagedBody, damagedModels, detectingAsr, firstLanguage, languageSettingId, loadsDownload, retriesServer, stillLoads, languageChange }
     from "../../../logics/transcription/recognitionFix";
 import { followedJob } from "../../../logics/voice/acceptedJob.ts";
 import type { RecognitionFix } from "../../../logics/transcription/recognitionFix";
@@ -228,7 +228,7 @@ export const RecognitionFixController = () => {
         chosen.current = { fix, language };
         close();
         setRequest(null);
-        void sendRealtime("/set/data/realtime_asr_settings", withLanguage(realtime, fix.source, language));
+        void sendRealtime("/set/data/realtime_asr_settings", languageChange(fix.source, language));
     } : undefined;
     const detecting = offersModel ? detectingAsr(catalog) : null;
     // The name of Mic input's model, for the offer to share it: its catalog entry's, if it is one.
@@ -242,7 +242,8 @@ export const RecognitionFixController = () => {
         sharing.current = fix;
         close();
         setRequest(null);
-        void sendSpeech("/set/data/speech_server_settings", { ...speech, profiles: { ...speech.profiles, asr: { ...asr, listening_model: "" } } });
+        // Only the field it changes: the core keeps the other saved settings (AR-07).
+        void sendSpeech("/set/data/speech_server_settings", { profiles: { asr: { listening_model: "" } } });
     } : undefined;
     const detectBody = fix.source === "speaker" ? "recognition_fix.detect_body_listening" : "recognition_fix.detect_body";
     // Named by its title, without a description, as the other dialogs of the kit (D-23, D-43).

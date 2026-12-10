@@ -12,7 +12,7 @@ export interface DirectVoiceSelection {
 // The form's saved value, with the mode and engine as saved on every page. A save
 // from the save bar writes them back unchanged, so saving the RVC fields or input
 // forwarding never switches what direct voice does (#429, #436). Switching to RVC
-// is its own button on the RVC page (directRvcSelection).
+// is its own button on the RVC page (DIRECT_RVC_SELECTION).
 export const directSavedDraft = <T extends DirectVoiceSelection>(defaults: T, settings: DirectVoiceSelection | null | undefined,
     _variant: DirectVoiceVariant): T | null => {
     if (!settings) return null;
@@ -30,7 +30,7 @@ export const directSelectionPending = (_draft: DirectVoiceSelection, settings: D
     variant: DirectVoiceVariant): boolean =>
     variant === "rvc" && !!settings && (settings.mode !== "converted" || settings.engine !== "rvc");
 
-// What the RVC page's "Use RVC for direct voice" button writes: the saved settings,
-// not the draft, with converted RVC selected. Unsaved edits stay in the draft.
-export const directRvcSelection = <T extends DirectVoiceSelection>(defaults: T, settings: DirectVoiceSelection): T =>
-    ({ ...defaults, ...settings, mode: "converted", engine: "rvc" }) as T;
+// What the RVC page's "Use RVC for direct voice" button writes: converted RVC, and no other
+// field. The core keeps the other saved fields (AR-07 in docs/spec/atomicity.md), and unsaved
+// edits stay in the draft.
+export const DIRECT_RVC_SELECTION = { mode: "converted", engine: "rvc" } as const satisfies DirectVoiceSelection;

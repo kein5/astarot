@@ -7,9 +7,10 @@ import { errorKeys, isActive } from "../../../logics/talk_ai/talkAi.ts";
 import { partnerIsLocal } from "../../../logics/talk_ai/talkView.ts";
 import { isSettingsWindowOpen, settingsHaveAWindow } from "../../../logics/common/settingsWindow.ts";
 
-// How often the open conversation's status is asked for: whether the voice and the screen are
-// being sent, which the core says only when asked. The core's notices (/run/talk_ai_status) say
-// when it is ready and when it ends.
+// How often the open conversation's status is asked for: whether the screen is being sent, which
+// the core says only when asked, and the voice's, which an answer may have read just before it
+// changed. The core's notices (/run/talk_ai_status) say when it is ready, when the voice starts to
+// be sent (RR-16) and when it ends.
 export const TALK_AI_POLL_MS = 1000;
 
 // Says once why a conversation ended when it ended by a failure (the settings page may be closed by

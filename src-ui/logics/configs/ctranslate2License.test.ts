@@ -6,12 +6,14 @@ import { translationCatalogIds } from "../main/setupNeeds.ts";
 
 const byId = Object.fromEntries(ctranslate2_weight_type_status.map(weight => [weight.id, weight]));
 
+// CT-11 (docs/spec/contracts.md): the default weight is not under a restricted license.
 test("the default CTranslate2 weight is the MIT-licensed M2M100 418M", () => {
     const defaults = ctranslate2_weight_type_status.filter(weight => weight.is_default);
     assert.deepEqual(defaults.map(weight => weight.id), ["m2m100_418M-ct2-int8"]);
     assert.equal(isNonCommercialWeight(defaults[0]), false);
 });
 
+// CT-11 (docs/spec/contracts.md): each weight states its license.
 test("every weight states its license, and only NLLB is non-commercial", () => {
     for (const weight of ctranslate2_weight_type_status) {
         assert.ok(weight.license, `${weight.id} has no license`);

@@ -149,6 +149,10 @@ codes! {
     ValidationCannotSetIp = "VALIDATION_CANNOT_SET_IP" => reply(Validation, Error, action: true, reported: true, "Cannot set IP address"),
     ValidationOscPortInvalid = "VALIDATION_OSC_PORT_INVALID" => reply(Validation, Warning, action: true, reported: true, "OSC port must be a number"),
     ValidationConfigValueInvalid = "VALIDATION_CONFIG_VALUE_INVALID" => reply(Validation, Warning, action: true, reported: true, "The provided value was rejected"),
+    /// A write made against a value it read found another value saved (AR-07 in
+    /// `docs/spec/atomicity.md`): nothing changed, and `data` is the saved value. An expected state,
+    /// not reported.
+    ValidationConfigValueChanged = "VALIDATION_CONFIG_VALUE_CHANGED" => reply(Validation, Warning, action: true, reported: false, "The setting changed before this change reached it"),
     AuthDeeplLength = "AUTH_DEEPL_LENGTH" => reply(Auth, Warning, action: true, reported: true, "DeepL auth key length is not correct"),
     AuthDeeplFailed = "AUTH_DEEPL_FAILED" => reply(Auth, Error, action: true, reported: true, "Authentication failure of deepL auth key"),
     AuthPlamoLength = "AUTH_PLAMO_LENGTH" => reply(Auth, Warning, action: true, reported: true, "Plamo auth key length is not correct"),

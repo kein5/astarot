@@ -66,6 +66,7 @@ test("early push does not release the shared write guard", async () => {
     } finally {adapter.resetLanguageMutations();}
 });
 
+// CT-42 (docs/spec/contracts.md): the state is read again on failure.
 test("failure publishes resync ownership before its result and retains it until all five GETs", async () => {
     const {adapter,values,history,request,calls,send} = await setup();
     try {

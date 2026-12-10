@@ -12,6 +12,7 @@ import {
     USAGE_PRESETS,
     pickedEnvironment,
     pickedPresets,
+    presetsChange,
     togglePreset,
     usageEnvironmentDescKey,
     usageEnvironmentLabelKey,
@@ -112,7 +113,7 @@ export const UsagePresetSelector = ({ isCompact }: { isCompact: boolean }) => {
                                         <label className={styles.item}>
                                             <input type="checkbox" className={styles.checkbox} checked={checked} disabled={pending || last}
                                                 aria-describedby={descId} data-usage-preset={id}
-                                                onChange={() => setUsagePresets(togglePreset(picked, id))} />
+                                                onChange={() => setUsagePresets(presetsChange(togglePreset(picked, id), currentUsagePresets.data))} />
                                             <span className={styles.itemLabel}>
                                                 <span>{t(usagePresetLabelKey(id))}</span>
                                                 <HelpSvg aria-hidden="true" className={styles.hintMark} />

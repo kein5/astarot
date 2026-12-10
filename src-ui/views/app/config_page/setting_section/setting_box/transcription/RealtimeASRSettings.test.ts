@@ -47,6 +47,20 @@ interface Models {
 async function fixture(context: TestContext, { hints = false, part = "captions", models }: { hints?: boolean; part?: "captions" | "server"; models?: Models } = {}) {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = hooks(), calls: [string, unknown][] = [], listeners: Listener[] = [], responses: Reply[] = [];
+    // What each save makes of the settings saved when it is sent, as the core merges a change
+    // (AR-07): an object field in both takes the change's fields, any other field the change's
+    // value, and a null takes the default, which the settings leave out (a source's device stays,
+    // as null).
+    const stored: [string, RealtimeAsrSettings][] = [];
+    const merged = (saved: unknown, change: unknown, depth = 1): unknown => {
+        if (!isRecord(change) || Array.isArray(change) || !isRecord(saved)) return change;
+        const value: Record<string, unknown> = { ...saved };
+        for (const [key, field] of Object.entries(change)) {
+            if (field === null && key !== "endpoint") delete value[key];
+            else value[key] = depth > 0 && isRecord(value[key]) ? merged(value[key], field, depth - 1) : field;
+        }
+        return value;
+    };
     const window = {
         addEventListener(type: string, fn: Listener["fn"], options?: { capture?: boolean }) { listeners.push({ type, fn, capture: !!options?.capture }); },
         removeEventListener(type: string, fn: Listener["fn"]) { const i = listeners.findIndex(row => row.type === type && row.fn === fn); if (i >= 0) listeners.splice(i, 1); },
@@ -69,6 +83,9 @@ async function fixture(context: TestContext, { hints = false, part = "captions",
         send: (endpoint, data, write) => {
             calls.push([endpoint, data]);
             if (!endpoint.startsWith("/set/")) return true;
+            const value = merged(asr.settings, data);
+            assert.ok(isSettings(value), endpoint);
+            stored.push([endpoint, value]);
             const clock = requestClock(write);
             return new Promise(resolve => responses.push(answer => { clock.end(); resolve(answer); }));
         },
@@ -120,11 +137,9 @@ async function fixture(context: TestContext, { hints = false, part = "captions",
     // #1111: the form saves when focus leaves it, on Enter in the address, and a choice at once.
     const form = () => findIn(render(), node => node.type === "form").props;
     const leave = () => { form().onBlur({ relatedTarget: null }); render(); };
-    // The page writes nothing but its settings, whole.
-    const writes = () => calls.filter(([endpoint]) => endpoint.startsWith("/set/")).map(([endpoint, value]): [string, RealtimeAsrSettings] => {
-        assert.ok(isSettings(value), endpoint);
-        return [endpoint, value];
-    });
+    // The page writes nothing but its settings: what each save made of them, and the change it sent.
+    const writes = () => stored;
+    const patches = () => calls.filter(([endpoint]) => endpoint.startsWith("/set/")).map(([, value]) => value);
     const reply = () => {
         const respond = responses.shift();
         assert.ok(respond);
@@ -145,7 +160,7 @@ async function fixture(context: TestContext, { hints = false, part = "captions",
     };
     context.onTestFinished(() => { runtime.unmount(); });
     render();
-    return { runtime, asr, render, field, changeURL, form, leave, writes, acknowledge, refuse, window, listeners, calls };
+    return { runtime, asr, render, field, changeURL, form, leave, writes, patches, acknowledge, refuse, window, listeners, calls };
 }
 
 // #792: the page asks for the built-in terms and hands them, with the dictionary, to one list where
@@ -180,6 +195,8 @@ test("the server's address saves by itself when focus leaves the form, not while
     assert.deepEqual(s.writes(), []);
     s.leave();
     assert.deepEqual(s.writes().map(([, value]) => value.base_url), ["http://localhost:9090"]);
+    // Only the address goes: the core keeps the rest as saved (AR-07).
+    assert.deepEqual(s.patches(), [{ base_url: "http://localhost:9090" }]);
     s.runtime.unmount();
     assert.equal(s.listeners.length, 0);
 });
@@ -317,6 +334,8 @@ test("the silence that ends an utterance is saved when chosen and left out for t
     select().onChange({ target: { value: "" } });
     s.render();
     assert.equal("silence_duration_ms" in s.writes()[1][1], false);
+    // The default goes as null: a field left out of the change would keep the saved silence.
+    assert.deepEqual(s.patches(), [{ silence_duration_ms: 300 }, { silence_duration_ms: null }]);
     await s.acknowledge(s.writes()[1][1]);
     assert.equal(select().value, "");
     assert.equal(s.writes().length, 2);
@@ -358,6 +377,7 @@ test("the speech detection threshold is saved when chosen and left out for the s
     select().onChange({ target: { value: "" } });
     s.render();
     assert.equal("vad_threshold" in s.writes()[1][1], false);
+    assert.deepEqual(s.patches(), [{ vad_threshold: 0.3 }, { vad_threshold: null }]);
     await s.acknowledge(s.writes()[1][1]);
     assert.equal(select().value, "");
 });

@@ -128,10 +128,11 @@ export const useLanguageSettings = () => {
         void sendCommand("/get/data/selected_your_languages");
     };
 
+    // A write names only the tab and the slots it changes, and the core keeps the rest as it is
+    // saved (AR-07 in docs/spec/atomicity.md): a language another window or the core chose for
+    // another tab or slot meanwhile stays.
     const setSelectedYourLanguages = (selected_language_data: SelectableLanguage) => {
-
         const send_obj: LanguageSelections = {
-            ...currentSelectedYourLanguages.data,
             [currentSelectedPresetTabNumber.data]: {
                 1: { // Fixed key 1.
                     language: selected_language_data.language,
@@ -150,13 +151,11 @@ export const useLanguageSettings = () => {
     };
 
     const setSelectedTargetLanguages = (selected_language_data: TargetLanguageChoice) => {
-
         const tab_no = currentSelectedPresetTabNumber.data;
         const target_key = selected_language_data.target_key;
+        // A slot is sent whole, so its switch goes as this window shows it.
         const send_obj: LanguageSelections = {
-            ...currentSelectedTargetLanguages.data,
             [tab_no]: {
-                ...currentSelectedTargetLanguages.data[tab_no],
                 [target_key]: {
                     ...currentSelectedTargetLanguages.data[tab_no][target_key],
                     language: selected_language_data.language,
@@ -181,20 +180,14 @@ export const useLanguageSettings = () => {
                 ? { language: language.language, country: language.country, enable: true }
                 : { ...current[target_key], enable: false };
         }
-        return sendMutation("/set/data/selected_target_languages", {
-            ...currentSelectedTargetLanguages.data,
-            [tab_no]: updated,
-        });
+        return sendMutation("/set/data/selected_target_languages", { [tab_no]: updated });
     };
 
     const addTargetLanguage = () => {
-
         const tab_no = currentSelectedPresetTabNumber.data;
         const target_key = currentSelectedTargetLanguages.data[tab_no]["2"].enable === true ? "3" : "2";
         const send_obj: LanguageSelections = {
-            ...currentSelectedTargetLanguages.data,
             [tab_no]: {
-                ...currentSelectedTargetLanguages.data[tab_no],
                 [target_key]: {
                     ...currentSelectedTargetLanguages.data[tab_no][target_key],
                     enable: true,
@@ -204,13 +197,10 @@ export const useLanguageSettings = () => {
         return sendMutation("/set/data/selected_target_languages", send_obj);
     };
     const removeTargetLanguage = () => {
-
         const tab_no = currentSelectedPresetTabNumber.data;
         const target_key = currentSelectedTargetLanguages.data[tab_no]["3"].enable === false ? "2" : "3";
         const send_obj: LanguageSelections = {
-            ...currentSelectedTargetLanguages.data,
             [tab_no]: {
-                ...currentSelectedTargetLanguages.data[tab_no],
                 [target_key]: {
                     ...currentSelectedTargetLanguages.data[tab_no][target_key],
                     enable: false,
@@ -235,11 +225,7 @@ export const useLanguageSettings = () => {
     };
 
     const setSelectedTranslationEngines = (selected_translator: string) => {
-
-        const send_obj = {
-            ...currentSelectedTranslationEngines.data,
-            [currentSelectedPresetTabNumber.data]: selected_translator,
-        };
+        const send_obj = { [currentSelectedPresetTabNumber.data]: selected_translator };
         return sendMutation("/set/data/selected_translation_engines", send_obj);
     };
 

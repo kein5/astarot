@@ -182,7 +182,7 @@ test("a language is chosen here, saved, and the switch is turned on again once i
     assert.deepEqual(s.buttons(s.render()), [["recognition_fix.close", undefined], ["recognition_fix.open_setting", undefined]]);
     s.click("use_language");
     assert.equal(s.render(), null);
-    assert.deepEqual(s.events, [["close"], ["/set/data/realtime_asr_settings", { server: "bundled", mic: { language: "ja" }, speaker: { language: "en" } }]]);
+    assert.deepEqual(s.events, [["close"], ["/set/data/realtime_asr_settings", { speaker: { language: "en" } }]]);
     // Not before the settings come back with it.
     s.render();
     assert.equal(s.events.some(event => event[0] === "receive"), false);
@@ -321,8 +321,8 @@ test("when the two models do not fit, Listening is offered Mic input's model and
     const share = find(find(tree, node => node.type === kitStandIns.DialogFooter), node => node.type === kitStandIns.Button && node.props.children === "recognition_fix.use_shared");
     s.events.length = 0;
     share?.props.onClick();
-    assert.deepEqual(s.events, [["close"], ["/set/data/speech_server_settings",
-        { profiles: { asr: { model: "/models/reazonspeech.gguf", listening_model: "" } } }]]);
+    // Only the field it changes: the core keeps the others as saved (AR-07).
+    assert.deepEqual(s.events, [["close"], ["/set/data/speech_server_settings", { profiles: { asr: { listening_model: "" } } }]]);
     s.render();
     assert.equal(s.events.some(event => event[0] === "receive"), false, "not before the settings come back");
     s.state.listening = "";
@@ -452,7 +452,7 @@ test("for Mic input, the switch turned on again is Mic input's", async context =
     const select = find(s.render(), node => node.type === "select");
     select?.props.onChange({ target: { value: "en" } });
     s.click("use_language");
-    assert.deepEqual(s.events.at(-1), ["/set/data/realtime_asr_settings", { server: "bundled", mic: { language: "en" }, speaker: { language: "auto" } }]);
+    assert.deepEqual(s.events.at(-1), ["/set/data/realtime_asr_settings", { mic: { language: "en" } }]);
     s.state.realtime = { server: "bundled", mic: { language: "en" }, speaker: { language: "auto" } };
     s.render();
     s.render();

@@ -70,7 +70,7 @@ test("a refusal of the bundled server's settings stops the recognition's run at 
     const w = world();
     const s = await recognition(context, [{ kind: "server" }, { kind: "engine" }], w);
     s.render();
-    assert.deepEqual(w.sent, [["/set/data/realtime_asr_settings", { version: 1, server: "bundled" }]]);
+    assert.deepEqual(w.sent, [["/set/data/realtime_asr_settings", { server: "bundled" }]]);
     assert.equal(s.run.box.value?.sentServer, true);
     s.render();
     w.realtimeError = "realtime_settings_invalid";
@@ -122,7 +122,7 @@ test("the bundled server waits for the realtime settings: nothing is sent withou
     // The run is already at the server step when the settings arrive (#1648): it sends the request then, once.
     w.realtimeSettings = { version: 1, server: "external" };
     s.render();
-    assert.deepEqual(w.sent, [["/set/data/realtime_asr_settings", { version: 1, server: "bundled" }]]);
+    assert.deepEqual(w.sent, [["/set/data/realtime_asr_settings", { server: "bundled" }]]);
     assert.equal(s.run.box.value?.sentServer, true);
     s.render();
     assert.equal(w.sent.length, 1, "the request is sent once");
