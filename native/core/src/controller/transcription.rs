@@ -862,6 +862,12 @@ impl Core {
                 // says off. A loss after this check finds the switch on and cuts the recorder off
                 // itself, so the key is not written on again.
                 if started && self.transcription.mute_sync_lost_since(source, losses) {
+                    // The loss may still be on its way to its cut-off, which reads the switch. The
+                    // recorder this start opened is cut off here first, while the switch is on,
+                    // and the switch goes off before a volume meter takes a new revision, so
+                    // that cut-off cannot make the meter's revision old.
+                    self.transcription.revisions[index(source)].fetch_add(1, Ordering::SeqCst);
+                    let _ = self.config().write_json(key, json!(false));
                     let _ = self.reconfigure(source, Some(false), None, None, None);
                     started = false;
                 }
