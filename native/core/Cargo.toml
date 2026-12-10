@@ -95,6 +95,10 @@ windows = { workspace = true, features = [
     "Win32_System_Performance",
     # The main memory's size for safe mode's limit (src/controller/resource_budget.rs, #1971).
     "Win32_System_SystemInformation",
+    # The memory and processor time of the app's processes for the resource readout
+    # (src/process_usage/windows.rs, #1924).
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
 ] }
 
 # GetSystemTimes for the CPU usage examples/pipeline_latency.rs records on Windows

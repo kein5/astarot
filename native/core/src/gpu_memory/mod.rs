@@ -83,6 +83,18 @@ pub enum Unread {
 pub const UNSUPPORTED: Unread = Unread::Unsupported;
 pub const FAILED: Unread = Unread::Failed;
 
+/// Every running process with its parent and executable, read from the OS: `/proc` on Linux,
+/// a process snapshot on Windows; none elsewhere. The resource readout counts the app's
+/// processes from the same list ([`crate::process_usage`], #1924).
+pub fn process_rows() -> Vec<ProcessRow> {
+    #[cfg(target_os = "linux")]
+    return linux::processes();
+    #[cfg(windows)]
+    return windows::processes();
+    #[cfg(not(any(windows, target_os = "linux")))]
+    Vec::new()
+}
+
 /// The reader for this OS.
 pub fn native_reader() -> Reader {
     std::sync::Arc::new(|| read_from(std::process::id()))

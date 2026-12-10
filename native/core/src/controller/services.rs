@@ -53,6 +53,9 @@ pub struct Services {
     pub secret_store: crate::config::secrets::StoreSource,
     /// Reads the GPUs' memory for the flow panel ([`crate::gpu_memory`]); tests give a fixed one.
     pub gpu_memory: crate::gpu_memory::Reader,
+    /// Reads the main memory and processor time of the app's processes for the resource readout
+    /// ([`crate::process_usage`], #1924); tests give a fixed one.
+    pub process_usage: crate::process_usage::Reader,
     /// Reads the sizes of the GPU memory and the main memory safe mode's limit is drawn from
     /// ([`super::resource_budget`], #1971), once per run off the request thread. Tests give fixed
     /// sizes, or none.
@@ -271,6 +274,7 @@ impl Default for Services {
             software_updates: Arc::new(updates::Disabled),
             secret_store: Arc::new(crate::config::secrets::default_store),
             gpu_memory: crate::gpu_memory::native_reader(),
+            process_usage: crate::process_usage::native_reader(),
             machine_memory: Arc::new(super::resource_budget::native_machine),
         }
     }
