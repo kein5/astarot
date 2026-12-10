@@ -432,6 +432,11 @@ impl LocalTranslation for OnnxTranslation {
         self.loaded.lock().unwrap().as_ref().map(|l| l.placement.clone())
     }
 
+    fn starts_on_cpu(&self, setup: &LocalSetup) -> Option<bool> {
+        // A model that is not on this PC tells nothing: its start fails before it runs.
+        self.choose(setup).ok().map(|(_, at, _)| at.provider == Provider::Cpu)
+    }
+
     fn languages(&self, weight: &str) -> Option<Value> {
         self.custom(weight).map(|m| m.languages)
     }

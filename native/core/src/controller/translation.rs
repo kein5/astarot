@@ -123,6 +123,12 @@ pub trait LocalTranslation: Send + Sync {
     fn placement(&self) -> Option<Placement> {
         None
     }
+    /// Whether loading `setup` would run on the CPU, as the start would decide it (a GPU
+    /// without a variant for it runs a CPU variant); `None` when it cannot tell. Read by the
+    /// resource budget (#1971), so it loads nothing.
+    fn starts_on_cpu(&self, _setup: &LocalSetup) -> Option<bool> {
+        None
+    }
     /// The language table (`{"source": {name: code}, "target": ...}`) of a weight the built-in
     /// table does not have: a model the user added.
     fn languages(&self, _weight: &str) -> Option<Value> {
@@ -1844,6 +1850,13 @@ mod tests {
 
 impl Core {
     /// Whether turning translation on loads the local model, for the resource budget (#1971).
+    /// Whether turning translation on would run the local model on the CPU: as the start
+    /// decides it where the runtime can tell, else the device the settings name (#1971).
+    pub(crate) fn local_translation_starts_on_cpu(&self) -> bool {
+        let setup = self.local_setup();
+        self.translation.local.starts_on_cpu(&setup).unwrap_or(setup.device.device == "cpu")
+    }
+
     pub(crate) fn translation_loads_local(&self) -> bool {
         // As `enable_translation` decides: only a connected provider of the tab, with the local
         // model unavailable, turns translation on without loading the local model.

@@ -155,6 +155,13 @@ impl LocalTranslation for LocalTranslationRegistry {
         self.current().placement()
     }
 
+    fn starts_on_cpu(&self, setup: &LocalSetup) -> Option<bool> {
+        match self.runner(&setup.weight) {
+            Some(place) => self.others[place].starts_on_cpu(setup),
+            None => self.built_in.starts_on_cpu(setup),
+        }
+    }
+
     fn languages(&self, weight: &str) -> Option<Value> {
         self.asked().find_map(|backend| backend.languages(weight))
     }

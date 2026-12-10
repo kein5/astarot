@@ -285,6 +285,9 @@ fn placed(load: Load, placement: Placement) -> Load {
 /// What each switch is predicted to use with the saved settings.
 pub struct Settings<'a> {
     pub transcription_engine: &'a Value,
+    /// Whether the VAD of Mic input's and of Listening's recorder is on (`MIC_ENABLE_VAD`,
+    /// `SPEAKER_ENABLE_VAD`): under a cloud engine it runs on the bundled recognition server.
+    pub vad: (bool, bool),
     pub realtime: &'a RealtimeAsrSettings,
     pub speech_servers: &'a SpeechServerSettings,
     pub voice: &'a VoiceSettings,
@@ -306,17 +309,20 @@ pub fn loads(settings: &Settings<'_>, gpu_present: bool) -> [Load; 6] {
         let profile = settings.speech_servers.profile(profile);
         load_of(&profile.model, table).map_or(Load::default(), |load| placed(load, speech_placement(&profile.device, gpu_present)))
     };
-    let local_recognition = settings.transcription_engine.as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE) && settings.realtime.bundled();
-    let recognition = if local_recognition { speech(Profile::Asr, &ASR_LOADS) } else { Load::default() };
+    // A source uses the bundled recognition server when the local engine listens through it, and
+    // also under a cloud engine while its recorder's VAD (Silero on that server) is on.
+    let local_engine = settings.transcription_engine.as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
+    let uses_server = |vad: bool| settings.realtime.bundled() && (local_engine || vad);
+    let recognition = if uses_server(settings.vad.0) { speech(Profile::Asr, &ASR_LOADS) } else { Load::default() };
     // Listening with a model of its own runs it on a server of its own, on the `asr` profile's
     // device (#1242).
     let asr = settings.speech_servers.profile(Profile::Asr);
-    let listening = if !local_recognition {
+    let listening = if !uses_server(settings.vad.1) {
         Load::default()
     } else if asr.listening_apart() {
         load_of(&asr.listening_model, &ASR_LOADS).map_or(Load::default(), |load| placed(load, speech_placement(&asr.device, gpu_present)))
     } else {
-        recognition
+        load_of(&asr.model, &ASR_LOADS).map_or(Load::default(), |load| placed(load, speech_placement(&asr.device, gpu_present)))
     };
     let voice = settings.voice;
     let mut tts = Load::default();
@@ -404,8 +410,8 @@ impl Core {
         } else {
             // What turning it on loads: the local model, also beside a cloud translator while
             // the local model can be used (`enable_translation`).
-            let on_cpu = config.read(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE).device == "cpu";
-            (on_cpu && self.translation_loads_local()).then(|| config.read(keys::CTRANSLATE2_WEIGHT_TYPE))
+            // On the CPU also when the start falls back to a CPU variant for want of a GPU one.
+            (self.translation_loads_local() && self.local_translation_starts_on_cpu()).then(|| config.read(keys::CTRANSLATE2_WEIGHT_TYPE))
         };
         let voice = self.voice_budget();
         // Text to speech that is on also holds the voices it loaded for another tab until they
@@ -418,6 +424,7 @@ impl Core {
         }
         let settings = Settings {
             transcription_engine: &config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
+            vad: (config.read(keys::MIC_ENABLE_VAD), config.read(keys::SPEAKER_ENABLE_VAD)),
             realtime: &config.read(keys::REALTIME_ASR_SETTINGS),
             speech_servers: &speech_servers,
             voice: &config.read(keys::VOICE_SETTINGS),
@@ -555,6 +562,7 @@ mod tests {
         let engine = json!("SpeechCpp");
         let settings = Settings {
             transcription_engine: &engine,
+            vad: (false, false),
             realtime: &realtime,
             speech_servers: &servers,
             voice: &voice,
@@ -573,6 +581,9 @@ mod tests {
         let cloud = json!("Deepgram");
         let quiet = loads(&Settings { speech_servers: &unmeasured, transcription_engine: &cloud, local_translation_weight: None, ..settings }, true);
         assert_eq!(quiet[..2], [Load::default(), Load::default()]);
+        // Under a cloud engine, a recorder whose VAD is on uses the bundled server and its model.
+        let vad = loads(&Settings { transcription_engine: &cloud, vad: (true, false), ..settings }, true);
+        assert_eq!(vad[1..3], [ASR, Load::default()]);
         assert_eq!(quiet[4], Load::default());
         let voicevox = VoiceSettings::read_fields(&json!({ "japanese_engine": "voicevox_core", "multilingual_server": "external" })).unwrap();
         assert_eq!(loads(&Settings { voice: &voicevox, ..settings }, true)[4], VOICEVOX_IN_APP);
