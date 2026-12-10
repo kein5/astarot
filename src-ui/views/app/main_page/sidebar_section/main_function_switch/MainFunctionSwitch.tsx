@@ -151,7 +151,10 @@ export const MainFunctionSwitch = () => {
     const [showOthers, setShowOthers] = useState(false);
     const { leads, settle } = useSetupLeads();
     // A greyed switch that is pressed opens why and the step that fixes it (#1314, M-1).
-    const [blockedPress, setBlockedPress] = useState<{ id: SwitchBlockId; name: string; block: SwitchBlock } | null>(null);
+    // The dialog says why the switch did not turn on when it was pressed: the hold and the forecast
+    // of that moment, kept together while it is open (a switch turned off meanwhile changes the
+    // next forecast, not this one).
+    const [blockedPress, setBlockedPress] = useState<{ name: string; block: SwitchBlock; forecast: ForecastView | null } | null>(null);
     // The forecast of a switch that is off and waits for nothing, which can be turned on or is held
     // off only by safe mode (#1971): for another hold, what is missing comes first. A switch that says
     // something of itself under its name (its server starting, its captions stopped on an error) is
@@ -199,7 +202,8 @@ export const MainFunctionSwitch = () => {
                     SvgComponent={item.SvgComponent}
                     settingsLabel={settingsLabel(destination, t)}
                     openSettings={() => prepare(destination)}
-                    onBlockedPress={block ? () => setBlockedPress({ id: item.switch_id, name: item.label, block }) : undefined}
+                    onBlockedPress={block ? () => setBlockedPress({ name: item.label, block,
+                        forecast: block.reason === "resource_budget" ? forecastOf(item.switch_id, block, undefined) : null }) : undefined}
                     lead={leads.includes(item.switch_id) && item.currentState.data !== true}
                     forecast={forecast}
                 />;
@@ -209,7 +213,7 @@ export const MainFunctionSwitch = () => {
             ...(blockedPress ? [<BlockedSwitchDialog key="blocked_switch_dialog" name={blockedPress.name}
                 reason={switchBlockText(blockedPress.block, t)}
                 fixLabel={blockedPress.block.action ? settingsLabel(blockedPress.block.action, t) : null}
-                forecast={blockedPress.block.reason === "resource_budget" ? forecastOf(blockedPress.id, blockedPress.block, undefined) : null}
+                forecast={blockedPress.forecast}
                 onFix={() => prepare(blockedPress.block.action)} onClose={() => setBlockedPress(null)} />] : [])]}
         </div>
     );

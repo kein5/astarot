@@ -42,6 +42,8 @@ interface Setup {
 // The switches, every one in sight and off; the icon buttons' destinations are kept.
 const load = async ({ t = english, compact = false, ready = true, blocks = {}, forecast = null, statuses = {}, realtime = {} }: Setup = {}) => {
     const runtime = hooks(), prepared: unknown[] = [];
+    // The latest forecast the poll has read; a test sets a newer one.
+    const read = { forecast };
     const module = await loadModule<SwitchModule>(new URL("./MainFunctionSwitch.tsx", import.meta.url), runtime, {
         "@useI18n": { useI18n: () => ({ t }) },
         "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { data: ready } }) },
@@ -63,14 +65,14 @@ const load = async ({ t = english, compact = false, ready = true, blocks = {}, f
         "../../../../../logics/configs/usagePresets.ts": usagePresets,
         "../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
         "./BlockedSwitchDialog": { BlockedSwitchDialog: "blocked-switch-dialog" },
-        "../../../../../logics/resources/useResourceForecast.ts": { useResourceForecast: () => ({ currentResourceForecast: { data: forecast } }) },
+        "../../../../../logics/resources/useResourceForecast.ts": { useResourceForecast: () => ({ currentResourceForecast: { data: read.forecast } }) },
         "../../../../../logics/resources/resourceForecast.ts": resourceForecast,
         // The tooltip as what it shows: the switch's other words and the forecast's.
         "../../../resource_usage/ForecastBars": { forecastTooltip: (words: unknown, view: ForecastView) => ({ words, forecast: view.said }) },
     });
     const rows = (): TreeNode[] => runtime.render(module.MainFunctionSwitch).props.children;
     const row = (id: string) => findIn({ props: { children: rows() } }, node => node.props?.switch_id === id, `${id}'s row`);
-    return { ...module, runtime, prepared, row };
+    return { ...module, runtime, prepared, row, read };
 };
 
 test("a switch held off for missing speech recognition models leads its icon to getting the recommended models", async () => {
@@ -166,8 +168,14 @@ test("a switch held off by safe mode shows the forecast under why; one held off 
     assert.equal(tts.props.title, english("main_page.switch_blocked.tts_model"));
     // Pressed, the switch safe mode holds off opens its dialog with the same forecast.
     s.row("ocr").props.onBlockedPress();
-    const dialog = findIn({ props: { children: s.runtime.render(s.MainFunctionSwitch).props.children } }, node => node.type === "blocked-switch-dialog", "dialog");
-    assert.equal(dialog.props.forecast?.said, saidOf("ocr"));
+    const dialog = () => findIn({ props: { children: s.runtime.render(s.MainFunctionSwitch).props.children } }, node => node.type === "blocked-switch-dialog", "dialog");
+    assert.equal(dialog().props.forecast?.said, saidOf("ocr"));
+    // A newer forecast while it is open (a switch turned off by its hotkey): the dialog keeps the
+    // forecast of the press, which its reason's figures come from.
+    s.read.forecast = { ...forecast, in_use: { vram: 0, ram: GIB, measured: true } };
+    assert.notEqual(resourceForecast.forecastView(s.read.forecast, "ocr", english)?.said, saidOf("ocr"));
+    assert.equal(dialog().props.forecast?.said, saidOf("ocr"));
+    assert.equal(dialog().props.reason, s.row("ocr").props.blockedReason);
     s.row("tts").props.onBlockedPress();
     const other = findIn({ props: { children: s.runtime.render(s.MainFunctionSwitch).props.children } }, node => node.type === "blocked-switch-dialog", "dialog");
     assert.equal(other.props.forecast, null);
