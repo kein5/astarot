@@ -27,6 +27,8 @@ pub enum AppCommand {
     StopSpeech,
     /// Mute, or unmute while muted.
     ToggleMute,
+    /// Turn Mic input on, or off while it is on, as the control panel's switch does.
+    ToggleMicInput,
     /// End the app, as closing its last window does.
     Quit,
     /// End the app and start it again, for a setting that applies from the next start.
@@ -63,6 +65,14 @@ impl AppCommands {
     pub fn send(&self, command: AppCommand) {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner).push_back(command);
         // Cloned out of the lock: the waker runs code this type does not own.
+        let waker = self.waker.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(wake) = waker {
+            wake();
+        }
+    }
+
+    /// Wakes the UI thread with no command: its next turn carries out what waits for it.
+    pub fn wake(&self) {
         let waker = self.waker.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if let Some(wake) = waker {
             wake();
@@ -149,6 +159,21 @@ mod tests {
         }));
         assert_eq!(woken.load(Ordering::SeqCst), 0, "setting the waker wakes nothing");
         assert_eq!(commands.drain(), [AppCommand::ShowMainWindow]);
+    }
+
+    #[test]
+    fn a_wake_with_no_command_wakes_the_ui_and_leaves_the_inbox_empty() {
+        let commands = AppCommands::new();
+        // No waker yet: nothing happens.
+        commands.wake();
+        let woken = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&woken);
+        commands.set_waker(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        commands.wake();
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+        assert_eq!(commands.drain(), []);
     }
 
     #[test]

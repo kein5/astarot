@@ -711,6 +711,31 @@ impl FeatureSwitches {
         true
     }
 
+    /// Whether any press waits for the core's first answers.
+    pub fn has_queued(&self) -> bool {
+        !self.queued.is_empty()
+    }
+
+    /// Whether a press of `feature` waits for the core's first answers.
+    pub fn is_queued(&self, feature: Feature) -> bool {
+        self.queued.contains(&feature)
+    }
+
+    /// Why `feature` cannot turn on, as its view would say with no press of it waiting: a press
+    /// that waits counts as on its way, and the view says no reason then.
+    pub fn block_unqueued(&mut self, feature: Feature, inputs: &SwitchInputs<'_>, now: Instant) -> Option<Block> {
+        let queued = std::mem::take(&mut self.queued);
+        let block = self.view(feature, inputs, now).block;
+        self.queued = queued;
+        block
+    }
+
+    /// Takes back the press of `feature` that waits for the core's first answers: it was
+    /// started or stopped another way since, and the press would undo that.
+    pub fn forget_queued(&mut self, feature: Feature) {
+        self.queued.retain(|queued| *queued != feature);
+    }
+
     /// Whether a press still waits for an answer of the core. While one does, the answers are
     /// taken also with no panel open ([`Self::poll`]): the voice changer starts in two steps,
     /// and the second is sent when the first is answered.
@@ -782,6 +807,12 @@ impl FeatureSwitches {
     /// The blocked switch whose reason is shown.
     pub fn explained(&self) -> Option<Feature> {
         self.explained
+    }
+
+    /// Shows why `feature` cannot turn on, as a press of the blocked switch does, without taking
+    /// it away when it is shown already: for a press from the tray, which opens the panel.
+    pub fn explain(&mut self, feature: Feature) {
+        self.explained = Some(feature);
     }
 
     /// The input the voice changer's page chose, by its id; none leaves it to the one the core
@@ -964,6 +995,23 @@ mod tests {
         // A press that still waits was not sent: any switch takes it back.
         assert!(SwitchView { waiting: true, ..view(Feature::Listening, false, true, true) }.pressable());
         assert!(view(Feature::Listening, true, false, false).pressable());
+    }
+
+    #[test]
+    fn a_press_that_waits_hides_the_reason_but_the_reason_is_still_found() {
+        let now = Instant::now();
+        let mut switches = FeatureSwitches { queued: vec![Feature::MicInput], ..FeatureSwitches::default() };
+        let block = Block { reason: "transcription_model".into(), action: None, missing: Vec::new() };
+        switches.blocks.insert(Feature::MicInput.id().to_owned(), block.clone());
+        // The waiting press counts as on its way: the view says no reason.
+        let view = switches.view(Feature::MicInput, &no_inputs(), now);
+        assert!(view.waiting && view.pending && view.block.is_none());
+        // Without it, the switch is blocked, and the press still waits.
+        assert_eq!(switches.block_unqueued(Feature::MicInput, &no_inputs(), now), Some(block));
+        assert!(switches.is_queued(Feature::MicInput));
+        // Taken back, it is gone.
+        switches.forget_queued(Feature::MicInput);
+        assert!(!switches.is_queued(Feature::MicInput));
     }
 
     #[test]

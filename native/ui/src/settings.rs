@@ -355,6 +355,9 @@ pub struct SettingsApp {
     quick_message: MessageBox,
     quick_chat_theme: Option<cpui::Theme>,
     quick_sent_at: Option<Instant>,
+    /// The start of Mic input that waits in the switches' queue was asked for from the tray:
+    /// once the core's answers are in, a blocked one opens the control panel with why.
+    tray_mic_asked: bool,
     /// The main window closed for good: the app ends, whatever other window is open.
     ended: bool,
 }
@@ -375,6 +378,10 @@ const CONTROL_PANEL_TITLE: &str = "ASTAROT Control Panel";
 /// The control panel's size when it opens and the smallest it gets, in logical px.
 const CONTROL_PANEL_SIZE: (f32, f32) = (340.0, 420.0);
 const CONTROL_PANEL_MIN_SIZE: (f32, f32) = (280.0, 240.0);
+/// How far the control panel's content stays from the right and the bottom edge of the work
+/// area, in logical px: a gap of 12, and the system's border and title bar, which the size leaves
+/// out.
+const CONTROL_PANEL_GAP: (f32, f32) = (28.0, 60.0);
 
 /// Wakes the app every [POLL_EVERY] from a thread of its own, until dropped or stopped.
 struct VoiceClock {
@@ -622,6 +629,7 @@ impl SettingsApp {
             quick_message: MessageBox::new(),
             quick_chat_theme: None,
             quick_sent_at: None,
+            tray_mic_asked: false,
             ended: false,
         };
         app.sync_from_config();
@@ -1928,6 +1936,12 @@ impl App for SettingsApp {
             self.record_write_ok(tr!(text::developer::RELOADED).to_string());
         }
 
+        // Started or stopped here, Mic input takes no start that waited for the core's first
+        // answers: it would undo what was asked last.
+        if realtime_actions.start_mic || realtime_actions.stop_mic {
+            self.switches.forget_queued(Feature::MicInput);
+            self.tray_mic_asked = false;
+        }
         if let Some(ref realtime) = self.realtime {
             if realtime_actions.start_mic {
                 realtime.start_mic_pipeline();
@@ -2130,7 +2144,9 @@ impl App for SettingsApp {
             let waker = app.waker();
             self.voice_clock = VoiceClock::start(move || waker.wake());
         }
-        self.sync_voice();
+        // The voice's answers first, so that a command reads the state as the core has it; the
+        // presses that waited are made only after the commands, below.
+        self.read_voice();
         // Also while no window draws: a stop of the GPU check pressed before the check ran is
         // sent, and a folder of the logs saved with "Open" is opened once it is taken.
         if let Some(link) = self.core_link.clone() {
@@ -2175,6 +2191,9 @@ impl App for SettingsApp {
                 }
             }
         }
+        // After the commands: a press that waited for the core's first answers is carried out
+        // here, and a second press already in the inbox takes it back before it is sent.
+        self.sync_voice();
         // A window closed to the tray leaves no window open and the app running. That holds
         // until the window is seen open again: a window asked for is not open yet when this
         // turn ends, and one that could not be made leaves the tray able to ask again.
@@ -2278,7 +2297,13 @@ impl SettingsApp {
     /// a hotkey pressed before the core answers then starts from it, and takes a start back
     /// where it would otherwise ask for it a second time.
     fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
-        if !self.switches.press(feature, link, self.realtime.as_deref(), inputs, now) {
+        let pressed = self.switches.press(feature, link, self.realtime.as_deref(), inputs, now);
+        // Mic input's start that waited and was taken back, from wherever: the tray no longer
+        // asked for it.
+        if feature == Feature::MicInput && !self.switches.is_queued(Feature::MicInput) {
+            self.tray_mic_asked = false;
+        }
+        if !pressed {
             return;
         }
         match (feature, self.switches.asked_of(feature)) {
@@ -2300,28 +2325,69 @@ impl SettingsApp {
         &self.voice
     }
 
-    /// Takes what the core answered about the voice, reads its state again when that is a
-    /// second old, and tells the tray menu what its two voice items can do. Returns how long
-    /// until there is something to do again, or nothing without a core.
+    /// [Self::read_voice], then the presses that waited for the core's first answers, once they
+    /// are in. Returns how long until there is something to do again, or nothing without a core.
     pub fn sync_voice(&mut self) -> Option<Duration> {
+        let wait = self.read_voice();
+        self.press_waiting();
+        wait
+    }
+
+    /// Takes what the core answered about the voice, reads its state again when that is a
+    /// second old, and tells the tray menu what its two voice items can do. Makes no press: a
+    /// command in the inbox may still take back one that waits. Returns how long until there is
+    /// something to do again, or nothing without a core.
+    fn read_voice(&mut self) -> Option<Duration> {
         let link = self.core_link.clone()?;
         let now = Instant::now();
         self.hear_notices(&link);
         self.voice.poll(&link, now);
-        let tray_voice = self.voice.state().tray_voice(link.is_ready());
+        let mut tray_voice = self.voice.state().tray_voice(link.is_ready());
+        // The menu's Mic input says what a press does, once the core is ready to take it.
+        // A start on its way counts as on: a press then takes it back, as the panel's switch does.
+        tray_voice.mic_input = self.realtime.as_ref().filter(|_| link.is_ready()).map(|realtime| {
+            let snap = realtime.snapshot();
+            snap.mic_active || snap.mic_request_pending || snap.phase == RealtimePhase::Starting
+        });
         if self.tray_voice != Some(tray_voice) {
             self.tray_voice = Some(tray_voice);
             self.platform.tray.set_voice(Some(tray_voice));
         }
+        Some(self.voice.next_poll(now))
+    }
+
+    /// Makes the presses that waited for the core's first answers, once they are in. Only after
+    /// the inbox's commands: a second press there takes a waiting one back before it is sent.
+    fn press_waiting(&mut self) {
+        let Some(link) = self.core_link.clone() else { return };
+        let now = Instant::now();
         // A switch pressed by its hotkey is answered here too, with no panel open: the voice
         // changer's start goes on once the core has named the microphone to convert.
         if self.switches.is_waiting() {
             let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
             let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
             self.switches.poll(&link, now, &inputs);
+            // The tray's Mic input waits in the switch's own queue, so that a second press from
+            // anywhere takes it back. Once the answers are in, a blocked one is not pressed: the
+            // control panel opens with why, as nothing else shows it for a press from the tray.
+            let mut mic_blocked = false;
+            if self.tray_mic_asked && self.switches.is_known() {
+                self.tray_mic_asked = false;
+                // The press that waits makes the switch look on its way: the reason is read as
+                // the switch would show it without that press.
+                if self.switches.block_unqueued(Feature::MicInput, &inputs, now).is_some() {
+                    self.switches.forget_queued(Feature::MicInput);
+                    mic_blocked = true;
+                }
+            }
             self.press_queued_switch(&link, &inputs, now);
+            // Said after the other presses that waited: each of them may show its own reason,
+            // and the panel opened for the tray's press shows Mic input's.
+            if mic_blocked {
+                self.switches.explain(Feature::MicInput);
+                self.platform.commands.send(AppCommand::OpenControlPanel);
+            }
         }
-        Some(self.voice.next_poll(now))
     }
 
     /// Reads what the core said by itself since the last look. Why Chat reading did not start
@@ -2477,14 +2543,16 @@ impl SettingsApp {
     }
 
     /// What the control panel's window opens with: the main window's look, in the panel's size
-    /// and with the system's title bar, so it can be moved and closed as any window.
-    fn control_panel_options(&self) -> cpui::Options {
+    /// and with the system's title bar, so it can be moved and closed as any window. It opens in
+    /// the bottom right corner of the primary monitor's work area, beside the tray, where that is
+    /// known; elsewhere the system places it.
+    pub fn control_panel_options(&self) -> cpui::Options {
         let mut options = self.main_window_options.clone().unwrap_or_default();
         options.title = CONTROL_PANEL_TITLE.to_owned();
         options.size = CONTROL_PANEL_SIZE;
         options.min_size = Some(CONTROL_PANEL_MIN_SIZE);
         options.max_size = None;
-        options.position = None;
+        options.position = self.platform.chrome.work_area().map(|area| area.bottom_right(CONTROL_PANEL_SIZE, CONTROL_PANEL_GAP));
         options.decorations = true;
         options.integrated_title_bar = false;
         options.fullscreen = false;
@@ -2615,18 +2683,23 @@ impl SettingsApp {
         }
         // While the panel shows the voice, it reads it: a frame is drawn when the next read or
         // the next change of the stop's words is due.
-        let voice_wait = self.sync_voice();
+        let voice_wait = self.read_voice();
         let now = Instant::now();
         self.panel_drawn = Some(now);
         let link = self.core_link.clone();
         let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
         let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
-        // The switches read their state while the panel shows them, and only then.
+        // The switches read their state while the panel shows them, and only then. A press that
+        // waited for the core's first answers is made after the inbox's commands, not here
+        // ([`Self::press_waiting`]): a second press there takes it back first.
         let switch_wait = link.as_ref().map(|link| {
             self.switches.poll(link, now, &inputs);
-            self.press_queued_switch(link, &inputs, now);
             self.switches.next_poll(now)
         });
+        // The answers are in and a press waits for them: the app's next turn makes it.
+        if self.switches.has_queued() && self.switches.is_known() {
+            self.platform.commands.wake();
+        }
         // A core that has ended is read no more: no frame is asked for on its account.
         let ended = link.as_ref().is_some_and(|link| link.exit_code().is_some());
         if let Some(wait) = [voice_wait, switch_wait].into_iter().flatten().min().filter(|_| !ended) {
@@ -2788,7 +2861,7 @@ impl SettingsApp {
                     // The panel shows the stop's state, so its press is sent only while offered.
                     if let Some(link) = self.core_link.clone() {
                         self.voice.press_stop(&link, Instant::now());
-                        self.sync_voice();
+                        self.read_voice();
                     }
                     ui.request_repaint();
                 }
@@ -2868,14 +2941,41 @@ impl SettingsApp {
             AppCommand::StopSpeech => {
                 if let Some(link) = self.core_link.clone() {
                     self.voice.press_stop_unseen(&link, Instant::now());
-                    self.sync_voice();
+                    self.read_voice();
                 }
                 CommandEffect::None
             }
             AppCommand::ToggleMute => {
                 if let Some(link) = self.core_link.clone() {
                     self.voice.toggle_mute(&link);
-                    self.sync_voice();
+                    self.read_voice();
+                }
+                CommandEffect::None
+            }
+            // The tray menu's Mic input: the same press as the control panel's switch and its
+            // hotkey, with their rules.
+            // When the switch cannot turn on, the control panel opens with why and where to set
+            // it up: nothing else shows it when the press came from the tray.
+            AppCommand::ToggleMicInput => {
+                if let Some(link) = self.core_link.clone() {
+                    let now = Instant::now();
+                    let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+                    let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+                    self.switches.poll(&link, now, &inputs);
+                    let queued = self.switches.is_queued(Feature::MicInput);
+                    // Blocked once the answers are in: the panel opens with why. A start that
+                    // waits is taken back by the press below instead, as from anywhere else.
+                    if !queued && self.switches.is_known() && self.switches.view(Feature::MicInput, &inputs, now).block.is_some() {
+                        self.switches.explain(Feature::MicInput);
+                        return CommandEffect::OpenControlPanel;
+                    }
+                    // The switch's own press: on, or on its way, it stops at once; off before the
+                    // core's first answers, the start waits in the switch's queue, and a second
+                    // press from the tray, the panel or a hotkey takes it back.
+                    self.press_switch_with(Feature::MicInput, &link, &inputs, now);
+                    // A start the tray made wait opens the panel if it turns out blocked.
+                    self.tray_mic_asked = !queued && self.switches.is_queued(Feature::MicInput);
+                    return CommandEffect::None;
                 }
                 CommandEffect::None
             }

@@ -20,6 +20,8 @@ pub enum TrayAction {
     OpenControlPanel,
     StopSpeech,
     ToggleMute,
+    /// Turn Mic input on, or off while it is on, as the control panel's switch does.
+    ToggleMicInput,
     Quit,
 }
 
@@ -45,6 +47,9 @@ pub struct TrayVoice {
     pub can_toggle_mute: bool,
     /// Whether the route is muted: the mute item carries a check mark.
     pub muted: bool,
+    /// Whether Mic input is on; none until the core is ready and says so. The menu's Mic input
+    /// item says what a press does, and cannot be pressed while this is none.
+    pub mic_input: Option<bool>,
 }
 
 /// The words of the tray menu, in the UI language.
@@ -55,6 +60,9 @@ pub struct TrayLabels {
     pub open_panel: String,
     pub stop_speech: String,
     pub mute: String,
+    /// The Mic input item's words while Mic input is off, and while it is on.
+    pub mic_on: String,
+    pub mic_off: String,
     pub quit: String,
 }
 
@@ -66,8 +74,9 @@ pub enum TrayMenuEntry {
 }
 
 /// The tray menu, top to bottom, as every tray backend shows it. The voice items come first,
-/// so that the voice is silenced at once from the tray, and only while `voice` is known. The
-/// control panel has a line of its own under the windows, as in the shipping app's menu.
+/// so that the voice is silenced at once from the tray, and only while `voice` is known. Mic
+/// input follows the windows, and can be pressed once the core has said whether it is on. The
+/// control panel has a line of its own under them, as in the shipping app's menu.
 pub fn tray_menu(labels: &TrayLabels, voice: Option<TrayVoice>) -> Vec<TrayMenuEntry> {
     let item = |action, label: &str, enabled, checked| TrayMenuEntry::Item {
         action,
@@ -83,6 +92,9 @@ pub fn tray_menu(labels: &TrayLabels, voice: Option<TrayVoice>) -> Vec<TrayMenuE
     }
     menu.push(item(TrayAction::OpenMainWindow, &labels.open_main, true, false));
     menu.push(item(TrayAction::OpenSettings, &labels.open_settings, true, false));
+    let mic = voice.and_then(|voice| voice.mic_input);
+    let mic_words = if mic == Some(true) { &labels.mic_off } else { &labels.mic_on };
+    menu.push(item(TrayAction::ToggleMicInput, mic_words, mic.is_some(), false));
     menu.push(TrayMenuEntry::Separator);
     menu.push(item(TrayAction::OpenControlPanel, &labels.open_panel, true, false));
     menu.push(TrayMenuEntry::Separator);
@@ -117,6 +129,8 @@ mod tests {
             open_panel: "Open the ASTAROT control panel".into(),
             stop_speech: "Stop speech".into(),
             mute: "Mute".into(),
+            mic_on: "Turn on mic input".into(),
+            mic_off: "Turn off mic input".into(),
             quit: "Quit".into(),
         }
     }
@@ -138,21 +152,38 @@ mod tests {
             [
                 Some(TrayAction::OpenMainWindow),
                 Some(TrayAction::OpenSettings),
+                Some(TrayAction::ToggleMicInput),
                 None,
                 Some(TrayAction::OpenControlPanel),
                 None,
                 Some(TrayAction::Quit)
             ]
         );
+        // Mic input is in its place before the core is ready, and cannot be pressed until then.
         assert!(menu.iter().all(|entry| match entry {
+            TrayMenuEntry::Item { action: TrayAction::ToggleMicInput, enabled, label, .. } => !*enabled && label == "Turn on mic input",
             TrayMenuEntry::Item { enabled, checked, .. } => *enabled && !*checked,
             TrayMenuEntry::Separator => true,
         }));
     }
 
     #[test]
+    fn the_mic_input_item_says_what_a_press_does() {
+        let voice = |mic_input| Some(TrayVoice { mic_input, ..TrayVoice::default() });
+        let mic = |menu: Vec<TrayMenuEntry>| {
+            menu.into_iter().find_map(|entry| match entry {
+                TrayMenuEntry::Item { action: TrayAction::ToggleMicInput, label, enabled, .. } => Some((label, enabled)),
+                _ => None,
+            })
+        };
+        assert_eq!(mic(tray_menu(&labels(), voice(Some(false)))), Some(("Turn on mic input".into(), true)));
+        assert_eq!(mic(tray_menu(&labels(), voice(Some(true)))), Some(("Turn off mic input".into(), true)));
+        assert_eq!(mic(tray_menu(&labels(), voice(None))), Some(("Turn on mic input".into(), false)));
+    }
+
+    #[test]
     fn the_voice_items_come_first_and_show_what_they_can_do() {
-        let voice = TrayVoice { can_stop_speech: false, can_toggle_mute: true, muted: true };
+        let voice = TrayVoice { can_stop_speech: false, can_toggle_mute: true, muted: true, mic_input: None };
         let menu = tray_menu(&labels(), Some(voice));
         assert_eq!(
             actions(&menu),
@@ -162,6 +193,7 @@ mod tests {
                 None,
                 Some(TrayAction::OpenMainWindow),
                 Some(TrayAction::OpenSettings),
+                Some(TrayAction::ToggleMicInput),
                 None,
                 Some(TrayAction::OpenControlPanel),
                 None,
