@@ -546,6 +546,63 @@ fn mute_sync_holds_the_microphone_back_and_losing_it_stops_recognition() {
     run.ui.stop();
 }
 
+// RR-03 (#1999): losing mute sync writes Mic input off and leaves the recorder's stop to a thread
+// that waits for the source's lock. A start of Mic input that held the lock then, waiting for the
+// microphone to open, answered on once it opened; the thread then closed the microphone and told
+// nothing, so the switch showed on with nothing recording. The loss now wins over a start under
+// way: the start closes what it opened and answers off. Turning Mic input on again after that
+// keeps it on, whether that start or the loss's thread takes the lock first.
+#[test]
+fn a_start_under_way_when_mute_sync_is_lost_answers_off_and_a_start_after_it_stays_on() {
+    // With the volume meter on, the start's stop leaves the meter reporting levels.
+    for meter in [false, true] {
+        let run = start(cloud());
+        assert_eq!(run.ui.wait_endpoint(0, "/run/enable_osc_query")["result"]["data"], true);
+        assert_eq!(run.ui.ok("/set/enable/vrc_mic_mute_sync", None), true);
+        if meter {
+            assert_eq!(run.ui.ok("/set/enable/check_mic_threshold", None), true);
+        }
+        // Mic input starts, and the microphone's open waits, as Windows waits for its permission
+        // question to be answered.
+        run.capture.hold("{a}");
+        let mark = run.ui.send("/set/enable/transcription_send", None);
+        eventually("the start waits for the microphone", || run.capture.waiting("{a}"));
+
+        // Mute sync is lost meanwhile (OSC turned to a remote destination).
+        let lost = run.ui.lines().len();
+        run.ui.ok("/set/data/osc_ip_address", Some(json!("127.0.0.3")));
+        assert_eq!(run.ui.on(lost, "/set/disable/transcription_send")[0]["result"], false);
+        run.capture.let_go("{a}");
+        assert_eq!(
+            run.ui.wait_endpoint(mark, "/set/enable/transcription_send")["result"],
+            false,
+            "the start answered on after mute sync was lost (meter: {meter})"
+        );
+        if meter {
+            assert_eq!(run.capture.running(Source::Mic), 1, "the meter's capture");
+            let mark = run.ui.lines().len();
+            run.capture.hear(Source::Mic, &[speech(300)]);
+            eventually("a loud level after the stop", || {
+                run.ui.on(mark, "/run/check_mic_volume").iter().any(|l| l["result"].as_u64() == Some(3000))
+            });
+        } else {
+            assert_eq!(run.capture.running(Source::Mic), 0, "the microphone the start opened stayed open");
+        }
+
+        // Turned on again: it stays on and recognizes.
+        let mark = run.ui.lines().len();
+        assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+        run.capture.hear(Source::Mic, &[speech(800), quiet(1500)]);
+        run.heard(mark, "/run/transcription_send_mic_message");
+        assert_eq!(run.capture.running(Source::Mic), 1);
+        assert!(
+            run.ui.on(mark, "/set/disable/transcription_send").is_empty(),
+            "the switch was told off after it was turned on again (meter: {meter})"
+        );
+        run.ui.stop();
+    }
+}
+
 #[test]
 fn keys_are_checked_with_their_service_and_a_refusal_keeps_the_saved_one() {
     let run = start(json!({}));

@@ -135,9 +135,11 @@ pub fn open_osc(ip_address: &str, port: u16) -> io::Result<Arc<dyn Osc>> {
 /// Both are called under the mute lock: they must not block or call back into the adapters.
 #[derive(Clone)]
 pub struct MicMuteHooks {
-    /// VRChat's mute holds the microphone back (`true`) or lets it go: on each change only.
+    /// VRChat's mute holds the microphone back (`true`) or lets it go: on the first report and
+    /// on each change.
     pub held_back: Arc<dyn Fn(bool) + Send + Sync>,
     /// Mute sync was lost: the microphone's recognition turns off (`setDisableTranscriptionSend`).
+    /// What it would stop waits for the source's lock on a thread of its own.
     pub sync_lost: Arc<dyn Fn() + Send + Sync>,
 }
 

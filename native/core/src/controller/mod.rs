@@ -339,6 +339,7 @@ impl Core {
     /// Stamps a request before it waits in the queue (generations of the voice features).
     pub fn stamp(&self, endpoint: &str, data: &mut Value) {
         self.stamp_realtime(endpoint, data);
+        self.stamp_mute_sync(endpoint, data);
         self.stamp_voice(endpoint, data);
     }
 
