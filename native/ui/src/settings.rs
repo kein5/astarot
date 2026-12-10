@@ -2774,15 +2774,19 @@ impl SettingsApp {
                     let now = Instant::now();
                     let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
                     let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+                    // A second press while the first waits takes it back, as a waiting switch
+                    // does, also when the core's answers came in between the two presses.
+                    if self.tray_mic_waiting {
+                        self.tray_mic_waiting = false;
+                        return CommandEffect::None;
+                    }
                     self.switches.poll(&link, now, &inputs);
                     // Before the core has said what the switches miss, the press waits for it
                     // here, so that a blocked switch still opens the panel when it is answered.
-                    // A second press while it waits takes it back, as a waiting switch does.
                     if !self.switches.is_known() {
-                        self.tray_mic_waiting = !self.tray_mic_waiting;
+                        self.tray_mic_waiting = true;
                         return CommandEffect::None;
                     }
-                    self.tray_mic_waiting = false;
                     if self.switches.view(Feature::MicInput, &inputs, now).block.is_some() {
                         self.switches.explain(Feature::MicInput);
                         return CommandEffect::OpenControlPanel;
