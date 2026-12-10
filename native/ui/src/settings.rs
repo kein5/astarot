@@ -2139,6 +2139,9 @@ impl App for SettingsApp {
             let waker = app.waker();
             self.voice_clock = VoiceClock::start(move || waker.wake());
         }
+        // The voice's answers first, so that a command reads the state as the core has it; the
+        // presses that waited are made only after the commands, below.
+        self.read_voice();
         // Also while no window draws: a stop of the GPU check pressed before the check ran is
         // sent, and a folder of the logs saved with "Open" is opened once it is taken.
         if let Some(link) = self.core_link.clone() {
@@ -2317,10 +2320,19 @@ impl SettingsApp {
         &self.voice
     }
 
-    /// Takes what the core answered about the voice, reads its state again when that is a
-    /// second old, and tells the tray menu what its two voice items can do. Returns how long
-    /// until there is something to do again, or nothing without a core.
+    /// [Self::read_voice], then the presses that waited for the core's first answers, once they
+    /// are in. Returns how long until there is something to do again, or nothing without a core.
     pub fn sync_voice(&mut self) -> Option<Duration> {
+        let wait = self.read_voice();
+        self.press_waiting();
+        wait
+    }
+
+    /// Takes what the core answered about the voice, reads its state again when that is a
+    /// second old, and tells the tray menu what its two voice items can do. Makes no press: a
+    /// command in the inbox may still take back one that waits. Returns how long until there is
+    /// something to do again, or nothing without a core.
+    fn read_voice(&mut self) -> Option<Duration> {
         let link = self.core_link.clone()?;
         let now = Instant::now();
         self.hear_notices(&link);
@@ -2336,6 +2348,14 @@ impl SettingsApp {
             self.tray_voice = Some(tray_voice);
             self.platform.tray.set_voice(Some(tray_voice));
         }
+        Some(self.voice.next_poll(now))
+    }
+
+    /// Makes the presses that waited for the core's first answers, once they are in. Only after
+    /// the inbox's commands: a second press there takes a waiting one back before it is sent.
+    fn press_waiting(&mut self) {
+        let Some(link) = self.core_link.clone() else { return };
+        let now = Instant::now();
         // A switch pressed by its hotkey is answered here too, with no panel open: the voice
         // changer's start goes on once the core has named the microphone to convert.
         if self.switches.is_waiting() {
@@ -2363,7 +2383,6 @@ impl SettingsApp {
                 self.platform.commands.send(AppCommand::OpenControlPanel);
             }
         }
-        Some(self.voice.next_poll(now))
     }
 
     /// Reads what the core said by itself since the last look. Why Chat reading did not start
@@ -2655,7 +2674,7 @@ impl SettingsApp {
         }
         // While the panel shows the voice, it reads it: a frame is drawn when the next read or
         // the next change of the stop's words is due.
-        let voice_wait = self.sync_voice();
+        let voice_wait = self.read_voice();
         let now = Instant::now();
         self.panel_drawn = Some(now);
         let link = self.core_link.clone();
@@ -2828,7 +2847,7 @@ impl SettingsApp {
                     // The panel shows the stop's state, so its press is sent only while offered.
                     if let Some(link) = self.core_link.clone() {
                         self.voice.press_stop(&link, Instant::now());
-                        self.sync_voice();
+                        self.read_voice();
                     }
                     ui.request_repaint();
                 }
@@ -2908,14 +2927,14 @@ impl SettingsApp {
             AppCommand::StopSpeech => {
                 if let Some(link) = self.core_link.clone() {
                     self.voice.press_stop_unseen(&link, Instant::now());
-                    self.sync_voice();
+                    self.read_voice();
                 }
                 CommandEffect::None
             }
             AppCommand::ToggleMute => {
                 if let Some(link) = self.core_link.clone() {
                     self.voice.toggle_mute(&link);
-                    self.sync_voice();
+                    self.read_voice();
                 }
                 CommandEffect::None
             }

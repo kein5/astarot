@@ -1086,6 +1086,27 @@ fn a_second_tray_press_while_the_core_answers_takes_the_first_back() {
     assert!(!snap.mic_active && !snap.mic_request_pending && snap.phase != astarot_ui::RealtimePhase::Starting);
     assert_eq!(snap.last_error, None, "no start was asked");
     assert!(!commands.drain().contains(&astarot_platform::AppCommand::OpenControlPanel));
+
+    // The answers came while the tray's start waited, and the inbox holds Mute, then the tray
+    // again: Mute reads the voice and makes no press, and the tray's second press takes the
+    // start back before anything is sent.
+    let platform = Platform::noop("0.8.0-cpui-test", true);
+    let mut app = SettingsApp::new(realtime.config(), platform, FontConfig::default())
+        .with_realtime(Arc::clone(&realtime))
+        .with_bench_disabled();
+    assert_eq!(app.apply_command(astarot_platform::AppCommand::ToggleMicInput), astarot_ui::settings::CommandEffect::None);
+    std::thread::sleep(Duration::from_millis(200));
+    app.apply_command(astarot_platform::AppCommand::ToggleMute);
+    let snap = realtime.snapshot();
+    assert!(!snap.mic_active && !snap.mic_request_pending && snap.phase != astarot_ui::RealtimePhase::Starting, "Mute made no press");
+    assert_eq!(app.apply_command(astarot_platform::AppCommand::ToggleMicInput), astarot_ui::settings::CommandEffect::None);
+    for _ in 0..20 {
+        app.sync_voice();
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let snap = realtime.snapshot();
+    assert!(!snap.mic_active && !snap.mic_request_pending && snap.phase != astarot_ui::RealtimePhase::Starting);
+    assert_eq!(snap.last_error, None, "no start was asked");
     realtime.shutdown();
 }
 
