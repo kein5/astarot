@@ -58,6 +58,15 @@ export const level = style({ fontWeight: 600, overflowWrap: "anywhere" });
 globalStyle(`${button}[data-usage-level="over_line"] ${level}`, { color: vars.vox_state_warning });
 globalStyle(`${button}[data-usage-level="nearly_full"] ${level}`, { color: vars.vox_state_failed });
 
+// The popover of the breakdown: no taller than the room the window leaves it, the breakdown
+// scrolling inside, as the combobox's list does (a short window, the three figures, Japanese).
+export const popover = style({
+    boxSizing: "border-box",
+    maxHeight: "var(--radix-popover-content-available-height)",
+    overflowY: "auto",
+    overscrollBehavior: "contain",
+});
+
 // The breakdown beside the rail: as wide as it needs up to a column of text, never wider than the
 // window.
 export const panel = style({ display: "grid", gap: ".8rem", width: "30rem", maxWidth: "calc(100vw - 4rem)" });

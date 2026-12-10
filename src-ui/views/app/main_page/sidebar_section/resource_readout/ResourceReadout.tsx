@@ -47,7 +47,10 @@ export const ResourceReadout = () => {
                     </Button>
                 </PopoverTrigger>
             </Tooltip>
+            {/* Portaled to the body: its mark keeps a press inside it from closing the opened rail
+                (SidebarSection.tsx). */}
             <PopoverContent side="right" align="end" id={panel} role="group" aria-label={t("resource_usage.title")}
+                data-resource-breakdown="" className={styles.popover}
                 tabIndex={undefined} onOpenAutoFocus={event => event.preventDefault()}>
                 <div className={styles.panel}>
                     <p className={styles.title}>{t("resource_usage.title")}</p>

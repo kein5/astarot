@@ -18,7 +18,9 @@ import { Button, Tooltip } from "astarot-segal";
 
 // The top bar's toggle (SidebarCompactModeButton) and the portaled translator list carry these.
 const TOGGLE = "[data-sidebar-toggle]";
-const TRANSLATOR_POPOVER = "[data-translator-selector]";
+// The popovers the rail opens are portaled to the body: the translator choice and the breakdown of
+// what the app uses (#1924).
+const RAIL_POPOVERS = "[data-translator-selector], [data-resource-breakdown]";
 
 const isNode = (target: EventTarget | null): target is Node => target !== null && "nodeType" in target;
 const isElement = (target: EventTarget | null): target is Element => isNode(target) && "closest" in target;
@@ -50,8 +52,8 @@ export const SidebarSection = () => {
             if (isNode(event.target) && root.current?.contains(event.target)) return;
             // The toggle handles its own press; closing here as well would reopen the rail.
             if (isElement(event.target) && event.target.closest(TOGGLE)) return;
-            // The translator popover is portaled to the body; pressing inside it belongs to the rail.
-            if (isElement(event.target) && event.target.closest(TRANSLATOR_POPOVER)) return;
+            // A popover the rail opened is portaled to the body; pressing inside it belongs to the rail.
+            if (isElement(event.target) && event.target.closest(RAIL_POPOVERS)) return;
             latest.current();
         };
         const closeOnEscape = (event: KeyboardEvent) => {
