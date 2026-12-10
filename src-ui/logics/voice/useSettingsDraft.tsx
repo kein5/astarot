@@ -33,10 +33,12 @@ interface DraftOptions<T> {
 
 // The form's own write: `write` of the whole draft, or `patch` of its changed fields only.
 // `patchDepth`: how many levels of objects the patch looks into, as deep as the setter merges
-// them (changedFields); 0, the top-level fields, unless given.
+// them (changedFields); 0, the top-level fields, unless given. `together`: groups of top-level
+// fields saved as one (a model and its index): a patch that gives one field of a group gives the
+// others as the draft holds them, so the setter never keeps another window's value beside it.
 export type SettingsDraftOptions<T> = DraftOptions<T> & (
-    | { write?: DraftWrite<T>; patch?: never; patchDepth?: never }
-    | { patch: DraftPatchWrite; patchDepth?: number; write?: never });
+    | { write?: DraftWrite<T>; patch?: never; patchDepth?: never; together?: never }
+    | { patch: DraftPatchWrite; patchDepth?: number; together?: readonly (readonly (keyof T & string)[])[]; write?: never });
 
 // A choice: it saves at once. A slider saves when it is let go.
 const choosesAtOnce = (target: unknown): boolean => isRecord(target) &&
@@ -146,19 +148,28 @@ function resentFields(value: unknown, sent: DraftPatch, depth: number): DraftPat
     return Object.fromEntries(changes);
 }
 
+// A patch with the fields of each group in `together` it gives one of, as the draft holds them.
+function withGroups(given: DraftPatch, value: object, together: readonly (readonly string[])[]): DraftPatch {
+    const fields: Readonly<Record<string, unknown>> = isFields(value) ? value : {};
+    const added = together.filter(group => group.some(key => key in given)).flat()
+        .filter(key => !(key in given) && fields[key] !== undefined);
+    return added.length === 0 ? given : { ...given, ...Object.fromEntries(added.map(key => [key, fields[key]])) };
+}
+
 // The form's own write of a whole draft. With `patch` it passes the setter only the draft's fields
-// that differ from the saved value (changedFields), and tells `sent` the patch it gave.
+// that differ from the saved value (changedFields), with the rest of their groups (`together`),
+// and tells `sent` the patch it gave.
 // `uncertain`: the patch of an earlier save whose outcome is not known, which may still be saved
 // before this one: of the fields it gave, those the draft now holds otherwise go too, so that an
 // edit back to the saved value is not lost. A field it did not give is not sent again: another
 // window may have saved it since.
-function formWrite<T extends object>({ write, patch, patchDepth = 0 }: SettingsDraftOptions<T>, saved: T | null | undefined,
+function formWrite<T extends object>({ write, patch, patchDepth = 0, together = [] }: SettingsDraftOptions<T>, saved: T | null | undefined,
     uncertain: () => DraftPatch | undefined, sent: (patch: DraftPatch) => void): DraftWrite<T> | undefined {
     if (!patch) return write;
     return (value, answer) => {
         const changes = changedFields(value, saved, patchDepth);
         const earlier = uncertain();
-        const given = earlier === undefined ? changes : unitePatches(changes, resentFields(value, earlier, patchDepth));
+        const given = withGroups(earlier === undefined ? changes : unitePatches(changes, resentFields(value, earlier, patchDepth)), value, together);
         sent(given);
         return patch(given, answer);
     };

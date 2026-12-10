@@ -110,8 +110,10 @@ export const DirectVoiceSettings = ({ variant = "all", subheading = false, monit
         // Saves by itself (#1111, decided 3): a choice at once, numbers and paths when focus leaves
         // their group or on Enter, a dropped file or a runtime put to use at once. It sends the
         // fields it changed: the core keeps the others as saved, so a model a download put in
-        // meanwhile stays (AR-07 in docs/spec/atomicity.md).
-        patch: (value, write) => send("/set/data/direct_voice_settings", value, write), canSave: draft => !busy && validNumbers(draft) });
+        // meanwhile stays (AR-07 in docs/spec/atomicity.md). A model and its index go as a pair:
+        // a changed model is never saved beside an index a download put in meanwhile.
+        patch: (value, write) => send("/set/data/direct_voice_settings", value, write), together: [["rvc_model", "rvc_index"]],
+        canSave: draft => !busy && validNumbers(draft) });
     const { draft, setDraft, saving, dirty } = form;
     const [selecting, setSelecting] = useState(false);
     const selectRvc = async () => {

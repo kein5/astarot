@@ -562,6 +562,35 @@ test("a patch after a save not answered in time leaves out a field that save did
         "the model, which the first save did not send, is left to the saved value");
 });
 
+// Fields saved as one (a model and its index): a patch with one of them gives the others as the
+// draft holds them, so the setter never keeps another window's value beside the one changed here.
+test("a patch with one field of a group gives the rest of the group", async context => {
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    let saved = { model: "a.pth", index: "a.index", pitch: 0 };
+    const answers: ((answer: unknown) => void)[] = [];
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        const clock = requestClock(options);
+        return new Promise<Answer>(resolve => answers.push(answer => { clock.end(); resolve(unchecked<Answer>(answer)); }));
+    };
+    const options = { patch, together: [["model", "index"]] as const };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, options)); return runtime.render(() => useSettingsDraft(saved, null, () => {}, options)); };
+    render().setDraft({ ...saved, model: "b.pth" });
+    render().commit();
+    assert.deepEqual(given, [{ model: "b.pth", index: "a.index" }], "the index as the form holds it goes with the model");
+    saved = { ...saved, model: "b.pth" };
+    answers[0]({ status: 200, result: saved });
+    await flush();
+    render().setDraft({ ...saved, pitch: 2 });
+    render().commit();
+    assert.deepEqual(given.at(-1), { pitch: 2 }, "a field of no group goes alone");
+});
+
 // Down to the levels a setter merges field by field, a patch has only an object's changed fields
 // (AR-07 in docs/spec/atomicity.md): the setter keeps what another window saved in the others.
 // Below them, and for a list, a changed value is given whole.
