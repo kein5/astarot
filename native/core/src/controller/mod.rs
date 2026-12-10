@@ -203,6 +203,9 @@ pub struct Core {
     /// The VR windows' saved settings (the subtitle logs', the VR panel's and the launcher's)
     /// change under this lock (`_VR_WINDOW_SETTINGS_LOCK`).
     pub(crate) vr_window_lock: OrderedMutex<()>,
+    /// The usage events' setting and the notice's answer are written, and sending started or
+    /// stopped as they then allow, under this lock ([`telemetry`]).
+    pub(crate) telemetry_lock: OrderedMutex<()>,
     translation_available: Mutex<Option<bool>>,
     speech: speech::SpeechServers,
     /// The model downloads and the usage events, made on first use.
@@ -263,6 +266,7 @@ impl Core {
             language_lock: OrderedMutex::at(Level::Language),
             credential_lock: OrderedMutex::at(Level::Credentials),
             vr_window_lock: OrderedMutex::at(Level::VrWindows),
+            telemetry_lock: OrderedMutex::at(Level::Telemetry),
             translation_available: Mutex::new(None),
             speech,
             ops: std::sync::OnceLock::new(),

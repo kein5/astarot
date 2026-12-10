@@ -36,6 +36,11 @@ pub(crate) enum Level {
     Language,
     /// The VR windows' saved settings (`Core::vr_window_lock`).
     VrWindows,
+    /// Sending usage events starts and stops under it, together with the writes of the switch
+    /// and the notice's answer it follows (`Core::telemetry_lock`). Nothing of the core's is
+    /// taken under it; the end of the run takes it after the guard of the stop, and lets it go
+    /// before it waits for sending to stop.
+    Telemetry,
 }
 
 /// A [`Mutex`] at a [`Level`] of the core's lock order.
