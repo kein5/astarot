@@ -181,9 +181,10 @@ fn the_level_says_when_the_app_passes_a_line_or_a_memory_is_nearly_full() {
     assert_eq!(until("over the line", &ui, |a| !a["level"].is_null() && !a["vram"].is_null())["level"], "over_line");
     // Leaving 2 GiB draws the line at 6 GiB: within it.
     ui.ok("/set/data/resource_budget_deduction_gib", Some(json!(2)));
-    let within = until("the new line", &ui, |a| a["vram"]["memory"]["line"] == json!(6 * GIB));
+    // Both lines are drawn anew; the GPUs and the processes are read on threads of their own, and
+    // either may answer first.
+    let within = until("the new lines", &ui, |a| a["vram"]["memory"]["line"] == json!(6 * GIB) && a["ram"]["line"] == json!(30 * GIB));
     assert_eq!(within["level"], "within");
-    assert_eq!(within["ram"]["line"], json!(30 * GIB));
     // Another program fills the GPU: nearly full, whoever fills it.
     used.store(8 * GIB - 100 * MIB, Ordering::SeqCst);
     speech.store(GIB, Ordering::SeqCst);
