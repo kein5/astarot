@@ -37,7 +37,9 @@ jobs:
           tail -3 build.log
           # Windows writes the test's path with a backslash: tests\voice.rs.
           bin=$(grep -o 'Executable tests.voice\.rs ([^)]*)' build.log | sed -E 's/.*\((.*)\)/\1/')
-          echo "VOICE_BIN=$(cygpath -u "$bin")" | tee -a "$GITHUB_ENV"
+          # cargo gives the path from the workspace; the loops run in native/core.
+          echo "VOICE_BIN=$(realpath "$(cygpath -u "$bin")")" | tee -a "$GITHUB_ENV"
+          test -x "$(realpath "$(cygpath -u "$bin")")"
           cargo nextest run --locked --manifest-path native/core/Cargo.toml --test voice --no-run
       - name: Repeat the voice tests in four ways
         shell: bash
@@ -48,7 +50,8 @@ jobs:
           mkdir -p "$out"
           set +e
           record() { # phase run rc log
-            local target=pass
+            local target=missing
+            if grep -q "$test .*ok\|PASS .*$test" "$4"; then target=pass; fi
             if grep -q "$test .*FAILED\|FAIL .*$test" "$4"; then target=FAIL; fi
             printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$target" >> "$out/results.tsv"
             if [ "$3" -ne 0 ]; then
@@ -70,7 +73,7 @@ jobs:
           done
           # D: the voice tests under cargo-nextest's ci profile, every test a process of its own (as CI runs them now).
           for i in $(seq 1 5); do cargo nextest run --locked --manifest-path Cargo.toml --test voice --profile ci --no-fail-fast > d.log 2>&1; record D "$i" $? d.log; done
-          awk -F'\t' '{runs[$1]++; if ($3 != 0) failed[$1]++; if ($4 == "FAIL") target[$1]++} END {for (p in runs) printf "phase %s: runs %d, failed runs %d, target failed %d\n", p, runs[p], failed[p]+0, target[p]+0}' "$out/results.tsv" | sort | tee -a "$GITHUB_STEP_SUMMARY"
+          awk -F'\t' '{runs[$1]++; if ($3 != 0) failed[$1]++; if ($4 == "FAIL") target[$1]++; if ($4 == "pass") passed[$1]++} END {for (p in runs) printf "phase %s: runs %d, failed runs %d, target passed %d, target failed %d\n", p, runs[p], failed[p]+0, passed[p]+0, target[p]+0}' "$out/results.tsv" | sort | tee -a "$GITHUB_STEP_SUMMARY"
           if awk -F'\t' '$4 == "FAIL"' "$out/results.tsv" | grep -q .; then echo "::error::the target test failed"; exit 1; fi
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -79,31 +82,3 @@ jobs:
           path: diag/
           if-no-files-found: ignore
           retention-days: 14
-  read-diag:
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        threads: [8, 16]
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
-        with:
-          version: 2026.11.8
-          install_args: rust
-          cache_save: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          save-if: false
-      - name: The old and the new receive, against a server that answers in chunks
-        shell: bash
-        env:
-          DIAG_ITER: "200"
-          DIAG_THREADS: ${{ matrix.threads }}
-        run: |
-          for _ in 1 2; do
-            cargo test --locked --manifest-path native/tts/Cargo.toml --test diag_1073_read -- --test-threads=1 --nocapture 2>&1 | grep -E "DIAG1073|test result|panicked"
-          done | tee -a "$GITHUB_STEP_SUMMARY"
