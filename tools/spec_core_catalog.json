@@ -5530,7 +5530,7 @@
     {
       "key": "RESOURCE_BUDGET_DEDUCTION_GIB",
       "kind": "saved",
-      "default": 3
+      "default": 4
     },
     {
       "key": "LEGACY_MODEL_DOWNLOAD_CONSENTS",

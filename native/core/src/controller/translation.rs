@@ -1841,3 +1841,14 @@ mod tests {
         }
     }
 }
+
+impl Core {
+    /// The local translation model loaded now, when it runs on the CPU: its weight, for the
+    /// resource budget (#1971). A model stays loaded while the tab changes to another
+    /// translator, so it is read here rather than from the selected tab.
+    pub(crate) fn local_translation_on_cpu(&self) -> Option<String> {
+        let loaded = self.translation.local.loaded()?;
+        let on_cpu = self.translation.local.placement().map_or(loaded.device.device == "cpu", |placement| placement.device == "cpu");
+        on_cpu.then_some(loaded.weight)
+    }
+}

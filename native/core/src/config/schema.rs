@@ -117,7 +117,7 @@ pub fn is_valid_output_volume(value: &Value) -> bool {
 
 /// `RESOURCE_BUDGET_DEDUCTION_GIB` (#1925, #1971): what the budget line leaves for VRChat and the
 /// rest of the PC, in whole GiB, from each memory's size.
-pub const DEFAULT_BUDGET_DEDUCTION_GIB: i64 = 3;
+pub const DEFAULT_BUDGET_DEDUCTION_GIB: i64 = 4;
 /// The largest deduction the setting takes.
 pub const MAX_BUDGET_DEDUCTION_GIB: i64 = 64;
 
@@ -1160,7 +1160,7 @@ pub fn keys() -> Vec<Key> {
         key("AUTO_DOWNLOAD_MODELS", b()),
         // Safe mode (#1971): a main switch whose predicted memory would pass the budget line
         // cannot be turned on. The line is each memory's size less the deduction, in GiB
-        // (#1925: a fixed deduction, 3 GiB by default, for VRChat and the rest of the PC).
+        // (#1925: a fixed deduction, 4 GiB by default as the model warnings keep, for VRChat and the rest of the PC).
         key("SAFE_MODE", b()),
         key("RESOURCE_BUDGET_DEDUCTION_GIB", int_in(0, MAX_BUDGET_DEDUCTION_GIB)),
         immediate("LEGACY_MODEL_DOWNLOAD_CONSENTS", managed(Ty::Dict, false, |v, _| {

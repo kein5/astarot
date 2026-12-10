@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { getDefaultStore } from "jotai";
-import { windowContext, uiRefs, sessionRegistry, useStore_Hotkeys, updateStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys, Atom_SwitchBlocks } from "@store";
+import { windowContext, uiRefs, sessionRegistry, useStore_Hotkeys, updateStore_Hotkeys, Atom_IsOpenedConfigPage, Atom_IsHotkeysPageOpen, Atom_IsBackendReady, Atom_IsSoftwareUpdating, Atom_Hotkeys, Atom_SwitchBlocks, Atom_SwitchStates } from "@store";
 import { AWAIT_ANSWER, lineOf, requestCommand, sendCommand } from "../../../common/ipcClient.ts";
 import { useNotificationStatus } from "@logics_common";
 import { useMainFunction } from "@logics_main";
@@ -11,7 +11,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import type { Window as AppWindow } from "@tauri-apps/api/window";
 import type { TFunction } from "i18next";
 import { useI18n } from "@useI18n";
-import { voiceControls } from "../../../voice/useVoiceControls.ts";
+import { rvcSwitchAtom, ttsSwitchAtom, voiceControls } from "../../../voice/useVoiceControls.ts";
 import { talkAiActions } from "../../../talk_ai/talkAiActions.ts";
 import { isSavedPhraseId, savedPhraseActions, savedPhraseNumber } from "../../../savedPhrases/savedPhrases.ts";
 import { useExperimentalFeature } from "../../useExperimentalFeature.ts";
@@ -259,7 +259,8 @@ export const useHotkeys = () => {
     const runAction: ActionRunner = async (actionKey, activationToken = null) => {
         const feature = featureOfHotkey(actionKey);
         if (feature?.toggle) {
-            const current = switches[feature.id].current;
+            // The switch as it is now: the hotkeys are not bound again when a switch changes.
+            const current = getDefaultStore().get(Atom_SwitchStates)?.[feature.id];
             if (current?.data !== true && current?.state !== "pending" && heldBySafeMode(feature.id, t(`main_page.${feature.id}`))) return;
             switches[feature.id].toggle();
             return;
@@ -317,11 +318,14 @@ export const useHotkeys = () => {
             }
             // The core holds a voice switch only while it is off (resource_budget.rs).
             case "toggle_tts": {
-                if (!heldBySafeMode("tts", t("main_page.tts"))) voiceControls.toggleTts();
+                const tts = getDefaultStore().get(ttsSwitchAtom);
+                // A start on its way is still taken back by the press.
+                if (tts?.on || tts?.pending || !heldBySafeMode("tts", t("main_page.tts"))) voiceControls.toggleTts();
                 break;
             }
             case "toggle_rvc": {
-                if (!heldBySafeMode("rvc", t("main_page.rvc"))) voiceControls.toggleRvc();
+                const rvc = getDefaultStore().get(rvcSwitchAtom);
+                if (rvc?.on || rvc?.pending || !heldBySafeMode("rvc", t("main_page.rvc"))) voiceControls.toggleRvc();
                 break;
             }
             // Talk AI's (#1501): only an open conversation takes them, and none starts one.

@@ -4,7 +4,7 @@
 //! `/get/data/feature_readiness` ([`super::readiness`]) with the predicted total and the line.
 //!
 //! - **The line** (#1925) is the memory's size less a fixed deduction for VRChat and the rest of
-//!   the PC: `RESOURCE_BUDGET_DEDUCTION_GIB`, 3 GiB by default. It is drawn for the GPU memory
+//!   the PC: `RESOURCE_BUDGET_DEDUCTION_GIB`, 4 GiB by default. It is drawn for the GPU memory
 //!   (VRAM) of the separate GPU with the most memory, the one the bundled servers choose for
 //!   `auto`, and for the main memory (RAM). The sizes are read once per run, on a thread of its
 //!   own, from the OS ([`native_machine`]); no speech.cpp is started for them.
@@ -279,8 +279,14 @@ pub struct Settings<'a> {
     pub realtime: &'a RealtimeAsrSettings,
     pub speech_servers: &'a SpeechServerSettings,
     pub voice: &'a VoiceSettings,
+    /// The roles text to speech reads in (`japanese`, `multilingual`), as its start chooses them
+    /// from the modes and the languages: a server of a role it does not read is not started.
+    pub tts_roles: &'a [&'static str],
+    /// In-app VOICEVOX runs on the GPU (DirectML, Windows) rather than the CPU.
+    pub voicevox_on_gpu: bool,
     pub direct: &'a DirectSettings,
-    /// The local translation's model, when the local translator is selected and runs on the CPU.
+    /// The local translation's model on the CPU: the one loaded while translation is on, else
+    /// the one the selected tab would load.
     pub local_translation_weight: Option<&'a str>,
 }
 
@@ -298,19 +304,24 @@ pub fn loads(settings: &Settings<'_>, gpu_present: bool) -> [Load; 6] {
     };
     let voice = settings.voice;
     let mut tts = Load::default();
-    if voice.japanese_engine == astarot_tts::settings::SPEECHCPP && voice.japanese_server == "bundled" {
-        tts = tts.add(speech(Profile::Japanese, &TTS_LOADS));
-    } else if voice.japanese_engine == astarot_tts::settings::VOICEVOX_CORE {
-        tts = tts.add(placed(VOICEVOX_IN_APP, if gpu_present { Placement::Gpu } else { Placement::Ram }));
+    if settings.tts_roles.contains(&"japanese") {
+        if voice.japanese_engine == astarot_tts::settings::SPEECHCPP && voice.japanese_server == "bundled" {
+            tts = tts.add(speech(Profile::Japanese, &TTS_LOADS));
+        } else if voice.japanese_engine == astarot_tts::settings::VOICEVOX_CORE {
+            let on_gpu = settings.voicevox_on_gpu && gpu_present;
+            tts = tts.add(placed(VOICEVOX_IN_APP, if on_gpu { Placement::Gpu } else { Placement::Ram }));
+        }
     }
-    if voice.multilingual_server == "bundled" {
+    if settings.tts_roles.contains(&"multilingual") && voice.multilingual_server == "bundled" {
         tts = tts.add(speech(Profile::Multilingual, &TTS_LOADS));
     }
     let direct = settings.direct;
     let rvc = if direct.mode == DirectMode::Converted && direct.engine == "rvc" && gpu_present {
         match direct.rvc_device.as_str() {
-            "cuda" => RVC_CUDA,
-            "directml" | "auto" | "" => RVC_DIRECTML,
+            // Automatic takes CUDA where it can (the worker's `auto`): counted as CUDA, the
+            // larger, so that it is never under the use.
+            "cuda" | "auto" | "" => RVC_CUDA,
+            "directml" => RVC_DIRECTML,
             // The CPU is refused as too slow; another value is not known.
             _ => Load::default(),
         }
@@ -330,6 +341,12 @@ pub(crate) struct Capacity {
 }
 
 impl Core {
+    /// Starts reading the memories' sizes at the end of the start-up, whether safe mode is on or
+    /// not, so that they are known before a switch can be pressed or safe mode is turned on.
+    pub(crate) fn start_reading_machine(&self) {
+        let _ = self.machine();
+    }
+
     /// The memories' sizes, read on a thread of its own the first time they are asked for; the
     /// switches' answer is sent again once they are there. `None` until then.
     fn machine(&self) -> Option<Machine> {
@@ -364,22 +381,31 @@ impl Core {
             return None;
         }
         let speech_servers = config.read(keys::SPEECH_SERVER_SETTINGS);
-        let engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
-        let weight = config.read(keys::CTRANSLATE2_WEIGHT_TYPE);
-        let local = engines.engine(&config.read(keys::SELECTED_TAB_NO)) == super::languages::LOCAL_ENGINE
-            && config.read(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE).device == "cpu";
+        let translation_on = config.read(keys::ENABLE_TRANSLATION);
+        let weight = if translation_on {
+            // What is loaded counts, whichever translator the selected tab uses now.
+            self.local_translation_on_cpu()
+        } else {
+            let engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+            let local = engines.engine(&config.read(keys::SELECTED_TAB_NO)) == super::languages::LOCAL_ENGINE
+                && config.read(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE).device == "cpu";
+            local.then(|| config.read(keys::CTRANSLATE2_WEIGHT_TYPE))
+        };
+        let voice = self.voice_budget();
         let settings = Settings {
             transcription_engine: &config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
             realtime: &config.read(keys::REALTIME_ASR_SETTINGS),
             speech_servers: &speech_servers,
             voice: &config.read(keys::VOICE_SETTINGS),
+            tts_roles: &voice.tts_roles,
+            voicevox_on_gpu: voice.voicevox_on_gpu,
             direct: &config.read(keys::DIRECT_VOICE_SETTINGS),
-            local_translation_weight: local.then_some(weight.as_str()),
+            local_translation_weight: weight.as_deref(),
         };
         let loads = loads(&settings, machine.gpu.is_some());
-        let (tts_on, rvc_on) = self.voice_switches_on();
+        let (tts_on, rvc_on) = (voice.tts_on, voice.rvc_on);
         let on = [
-            config.read(keys::ENABLE_TRANSLATION),
+            translation_on,
             config.read(keys::ENABLE_TRANSCRIPTION_SEND),
             config.read(keys::ENABLE_TRANSCRIPTION_RECEIVE),
             config.read(keys::ENABLE_OCR_CAPTURE),
@@ -415,6 +441,9 @@ mod tests {
         assert_eq!(machine(), Machine { gpu: Some(8 * GIB), ram: Some(32 * GIB) }, "the separate GPU, not the integrated one");
         assert_eq!(Budget::limits(machine(), 3), (Some(5 * GIB), Some(29 * GIB)));
         assert_eq!(Budget::limits(machine(), 0), (Some(8 * GIB), Some(32 * GIB)));
+        // The default leaves 4 GiB, as the model warnings keep for VRChat (decided 2026-12-10).
+        assert_eq!(crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB, 4);
+        assert_eq!(Budget::limits(machine(), crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB), (Some(4 * GIB), Some(28 * GIB)));
         assert_eq!(Budget::limits(Machine { gpu: Some(2 * GIB), ram: None }, 3), (Some(0), None), "never below 0");
         assert_eq!(Machine::from_sizes([Some(128 * MIB), None], Some(0)), Machine::default(), "no separate GPU and no RAM size: no line");
         assert_eq!(Machine::from_sizes([Some(6 * GIB), Some(12 * GIB)], None).gpu, Some(12 * GIB), "the GPU with the most memory");
@@ -498,6 +527,8 @@ mod tests {
             realtime: &realtime,
             speech_servers: &servers,
             voice: &voice,
+            tts_roles: &["japanese"],
+            voicevox_on_gpu: true,
             direct: &direct,
             local_translation_weight: Some("nllb-200-distilled-600M-ct2-int8"),
         };
@@ -514,6 +545,16 @@ mod tests {
         assert_eq!(quiet[4], Load::default());
         let voicevox = VoiceSettings::read_fields(&json!({ "japanese_engine": "voicevox_core", "multilingual_server": "external" })).unwrap();
         assert_eq!(loads(&Settings { voice: &voicevox, ..settings }, true)[4], VOICEVOX_IN_APP);
+        // In-app VOICEVOX set to the CPU (or on Linux) is held in the main memory.
+        assert_eq!(loads(&Settings { voice: &voicevox, voicevox_on_gpu: false, ..settings }, true)[4], VOICEVOX_IN_APP.in_ram());
+        // Text to speech that reads no Japanese starts no Japanese server, and counts none.
+        assert_eq!(loads(&Settings { tts_roles: &["multilingual"], ..settings }, true)[4], Load::default());
+        assert_eq!(loads(&Settings { tts_roles: &[], ..settings }, true)[4], Load::default());
+        // The voice changer on Automatic is counted as CUDA, the larger; DirectML as itself.
+        let automatic = DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "auto" }));
+        assert_eq!(loads(&Settings { direct: &automatic, ..settings }, true)[5], RVC_CUDA);
+        let directml = DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "directml" }));
+        assert_eq!(loads(&Settings { direct: &directml, ..settings }, true)[5], RVC_DIRECTML);
     }
 
     #[test]

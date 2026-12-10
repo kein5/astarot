@@ -144,7 +144,7 @@ export const SafeModeContainer = () => {
 };
 
 // What safe mode's limit leaves of each memory for VRChat and the rest of the PC (#1925): whole GB
-// from 0 to 8, 3 by default. Chosen from a list, so only amounts the core accepts are sent.
+// from 0 to 8, 4 by default. Chosen from a list, so only amounts the core accepts are sent.
 export const RESOURCE_BUDGET_DEDUCTIONS = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8] as const);
 export const ResourceBudgetDeductionContainer = () => {
     const { t } = useI18n();

@@ -17,7 +17,7 @@
 //! - The block length is "Automatic" or 20 to 200 ms in steps of 20. Choosing "Automatic" again
 //!   is sent too: the core then has the GPU timed again.
 //! - Safe mode (#1971) is a switch, on by default; what its limit leaves of each memory is 0 to
-//!   8 GB in whole GB, 3 by default. The feature switches follow through the core's answer.
+//!   8 GB in whole GB, 4 by default. The feature switches follow through the core's answer.
 //!
 //! The page changes nothing by being shown: every change is a press or a text that was typed.
 //! The folders are opened by the core in the system's file manager, on a press.
@@ -76,7 +76,7 @@ pub fn rvc_block_choice(saved: i64) -> i64 {
 }
 
 /// What safe mode's limit can leave of each memory, in GiB, as the shipping app offers it
-/// (`RESOURCE_BUDGET_DEDUCTIONS` in AdvancedSettings.tsx): 0 to 8, 3 by default (#1925).
+/// (`RESOURCE_BUDGET_DEDUCTIONS` in AdvancedSettings.tsx): 0 to 8, 4 by default (#1925).
 pub const BUDGET_DEDUCTIONS_GIB: [i64; 9] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
 
 fn budget_deduction_words(gib: i64) -> String {

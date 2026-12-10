@@ -1710,7 +1710,7 @@ config_page:
             desc: "Keeps a feature off on the main screen when turning it on may leave too little memory. Its use is estimated from measurements of each feature and model. Features already on stay on. On by default."
         resource_budget_deduction:
             label: "Memory to leave for VRChat and the rest of the PC"
-            desc: "Safe mode's limit is the size of the GPU memory (VRAM) and of the main memory (RAM), each less this amount. The default is 3 GB."
+            desc: "Safe mode's limit is the size of the GPU memory (VRAM) and of the main memory (RAM), each less this amount. The default is 4 GB."
             option: "{{gib}} GB"
 
     notifications:

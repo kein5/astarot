@@ -1925,10 +1925,22 @@ impl Core {
         self.voice.get()
     }
 
-    /// Whether text to speech and the voice changer are on, for the resource budget (#1971):
-    /// read without touching the states the UI observes. Both off before the voice is made.
-    pub(crate) fn voice_switches_on(&self) -> (bool, bool) {
-        self.voice().map_or((false, false), |voice| (voice.bus.tts_enabled(), voice.direct.converting_requested()))
+    /// What the resource budget (#1971) reads of the voice, without touching the states the UI
+    /// observes: whether text to speech is on or a start of it is under way (its servers may be
+    /// loading their models), the roles it reads in as the start would choose them, whether
+    /// in-app VOICEVOX runs on the GPU, and whether the voice changer is asked to convert.
+    /// Everything off and no role before the voice is made.
+    pub(crate) fn voice_budget(&self) -> VoiceBudget {
+        let Some(voice) = self.voice() else { return VoiceBudget::default() };
+        let settings = voice.bus.settings();
+        let starting = !voice.owner.lock().unwrap().attempts.is_empty();
+        VoiceBudget {
+            tts_on: voice.bus.tts_enabled() || starting,
+            // A start that would be refused reads in no role, and loads nothing.
+            tts_roles: Voice::roles_of(self, &settings, self.config().read(keys::ENABLE_TRANSLATION)).unwrap_or_default(),
+            voicevox_on_gpu: matches!(settings.voicevox_device_on(voice.tts_platform()), astarot_tts::settings::Device::Gpu),
+            rvc_on: voice.direct.converting_requested(),
+        }
     }
 
     /// The speech bus's generation, stamped on a message at its admission.
@@ -2481,4 +2493,13 @@ mod tests {
         assert!(token.wait(Duration::from_secs(2)));
         assert!(new.join(Duration::from_secs(2)));
     }
+}
+
+/// The voice as the resource budget reads it ([`Core::voice_budget`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct VoiceBudget {
+    pub tts_on: bool,
+    pub tts_roles: Vec<&'static str>,
+    pub voicevox_on_gpu: bool,
+    pub rvc_on: bool,
 }

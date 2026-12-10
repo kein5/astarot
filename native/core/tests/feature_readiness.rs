@@ -75,16 +75,16 @@ fn safe_mode_holds_a_switch_over_the_limit_until_it_is_turned_off() {
         "REALTIME_ASR_SETTINGS": { "server": "bundled" },
         "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "asr": {
             "model": model("qwen3-asr-06b-q8", "Qwen3-ASR-0.6B-Q8_0.gguf"), "vad_model": model("silero-vad-v62", "v.gguf") } } },
-        // A 4 GiB GPU less 3 GiB: a 1 GiB limit, which speech recognition's 1,007 MiB fits.
-        "RESOURCE_BUDGET_DEDUCTION_GIB": 3,
     });
+    // A 5 GiB GPU less the default 4 GiB: a 1 GiB limit, which speech recognition's 1,007 MiB fits.
     let services = common::Setup::default().services.with(|s| {
-        s.machine_memory = Arc::new(|| Machine { gpu: Some(4 * GIB), ram: Some(16 * GIB) });
+        s.machine_memory = Arc::new(|| Machine { gpu: Some(5 * GIB), ram: Some(16 * GIB) });
     });
     let ui = Ui::with(common::Setup { saved: Some(saved), services, ..common::Setup::default() });
     ui.ready();
+    assert_eq!(ui.ok("/get/data/resource_budget_deduction_gib", None), 4, "4 GiB by default");
     // The sizes are read off the start: the answer follows once they are there.
-    let mark = ui.send("/set/data/resource_budget_deduction_gib", Some(json!(4)));
+    let mark = ui.send("/set/data/resource_budget_deduction_gib", Some(json!(5)));
     let held = readiness_after(&ui, mark, "speech recognition held by safe mode", |result| result["transcription_send"]["reason"] == "resource_budget");
     let expected = json!({ "ready": false, "reason": "resource_budget", "action": "advanced_settings",
         "budget": { "resource": "vram", "predicted_bytes": 1007u64 << 20, "limit_bytes": 0 } });
@@ -95,12 +95,12 @@ fn safe_mode_holds_a_switch_over_the_limit_until_it_is_turned_off() {
     let free = readiness_after(&ui, mark, "safe mode off", |result| result["transcription_send"]["ready"] == true);
     assert_eq!(free["transcription_receive"], json!({ "ready": true }));
     // On again with the 1 GiB limit: the model fits.
-    ui.ok("/set/data/resource_budget_deduction_gib", Some(json!(3)));
+    ui.ok("/set/data/resource_budget_deduction_gib", Some(json!(4)));
     let mark = ui.send("/set/enable/safe_mode", None);
     ui.wait_from(mark, "safe mode on", |line| line["endpoint"] == "/set/enable/safe_mode");
     assert_eq!(ui.ok(ENDPOINT, None)["transcription_send"], json!({ "ready": true }));
     // A deduction out of range is refused and the saved one stays.
     let refused = ui.request("/set/data/resource_budget_deduction_gib", Some(json!(65)));
     assert_eq!(refused["result"]["error_code"], "VALIDATION_CONFIG_VALUE_INVALID", "{refused}");
-    assert_eq!(ui.ok("/get/data/resource_budget_deduction_gib", None), 3);
+    assert_eq!(ui.ok("/get/data/resource_budget_deduction_gib", None), 4);
 }

@@ -30,7 +30,7 @@ async function launcher(context: TestContext) {
         "@logics_main": { useMainFunction: () => ({ switches: mainSwitchesStandIn() }) },
         "@store": { useStore_SwitchBlocks: () => ({ currentSwitchBlocks: { data: {} } }), useStore_MicCaptureWaiting: () => ({ currentMicCaptureWaiting: { data: false } }),
             useStore_VrVoiceControls: () => ({ currentVrVoiceControls: { data: { tts: { on: false, pending: false }, stop: { offered: false, phase: "idle" } } } }) },
-        "../../logics/common/vrPanelSend": { sendToMain: async () => {} },
+        "../../logics/common/vrPanelSend": { sendToMain: async (channel: string, action: string) => { calls.push(`${channel}:${action}`); } },
         "./VrLauncherIcons": { StopSvg: "stop-svg", WindowsSvg: "windows-svg" },
         "../../logics/main/switchBlocks": switchBlocks,
         "../../logics/transcription/micCaptureWait": { micWaitSystem: () => "windows" },
@@ -141,7 +141,7 @@ async function functionButtons({ blocks = {}, statuses = {}, configOpen = false 
             (id, press) => { if (press === "toggle") calls.push(id); }) }) },
         "@store": { useStore_SwitchBlocks: () => ({ currentSwitchBlocks: { data: blocks } }), useStore_MicCaptureWaiting: () => ({ currentMicCaptureWaiting: { data: false } }),
             useStore_VrVoiceControls: () => ({ currentVrVoiceControls: { data: { tts: { on: false, pending: false }, stop: { offered: false, phase: "idle" } } } }) },
-        "../../logics/common/vrPanelSend": { sendToMain: async () => {} },
+        "../../logics/common/vrPanelSend": { sendToMain: async (channel: string, action: string) => { calls.push(`${channel}:${action}`); } },
         "./VrLauncherIcons": { StopSvg: "stop-svg", WindowsSvg: "windows-svg" },
         "../../logics/main/switchBlocks": switchBlocks,
         "../../logics/transcription/micCaptureWait": { micWaitSystem: () => "windows" },
@@ -186,6 +186,10 @@ test("a VR switch safe mode holds says so in its state and its help", async () =
     assert.equal(tts.props.tipForce, true);
     tts.props.onClick();
     assert.deepEqual(view.calls, []);
+    // Not held, the same button asks the main window to turn text to speech on.
+    const free = await functionButtons();
+    free.buttons[4].props.onClick();
+    assert.deepEqual(free.calls, ["vr-panel-voice:toggle_tts"]);
 });
 
 test("the speech recognition block holds both the microphone and the listening buttons", async () => {

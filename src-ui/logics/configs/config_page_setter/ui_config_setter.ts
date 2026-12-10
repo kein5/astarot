@@ -1626,10 +1626,10 @@ export const SETTINGS_ARRAY = [
     },
     {
         // What safe mode's limit leaves of each memory for VRChat and the rest of the PC, in GiB
-        // (#1925): 3 by default.
+        // (#1925): 4 by default.
         Category: "AdvancedSettings",
         Base_Name: "ResourceBudgetDeductionGib",
-        default_value: 3,
+        default_value: 4,
         ui_template_id: "input",
         logics_template_id: "get_set",
         base_endpoint_name: "resource_budget_deduction_gib",

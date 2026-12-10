@@ -147,7 +147,7 @@ For chat reading, `OCR_CAPTURE_REGION` is the region for the desktop window and 
 | `TELEMETRY_NOTICE` | int (0 to 1000) | `0` | immediately |
 | `AUTO_DOWNLOAD_MODELS` | bool | `false` | batched after 2 seconds |
 | `SAFE_MODE` | bool | `true` | batched after 2 seconds |
-| `RESOURCE_BUDGET_DEDUCTION_GIB` | int (0 to MAX_BUDGET_DEDUCTION_GIB) | `3` | batched after 2 seconds |
+| `RESOURCE_BUDGET_DEDUCTION_GIB` | int (0 to MAX_BUDGET_DEDUCTION_GIB) | `4` | batched after 2 seconds |
 | `LEGACY_MODEL_DOWNLOAD_CONSENTS` | dict, custom validation | `{}` | immediately |
 | `SELECTED_TAB_NO` | str (one of `SELECTABLE_TAB_NO_LIST`) | `"1"` | batched after 2 seconds |
 | `SELECTED_TRANSCRIPTION_ENGINE` | str or null, custom validation | `null` | batched after 2 seconds |
@@ -401,7 +401,7 @@ State that exists only while the app runs, lists of choices and read-only values
 | `TELEMETRY_NOTICE` | int（0〜1000） | `0` | 即時 |
 | `AUTO_DOWNLOAD_MODELS` | bool | `false` | 2秒後にまとめて |
 | `SAFE_MODE` | bool | `true` | 2秒後にまとめて |
-| `RESOURCE_BUDGET_DEDUCTION_GIB` | int（0〜MAX_BUDGET_DEDUCTION_GIB） | `3` | 2秒後にまとめて |
+| `RESOURCE_BUDGET_DEDUCTION_GIB` | int（0〜MAX_BUDGET_DEDUCTION_GIB） | `4` | 2秒後にまとめて |
 | `LEGACY_MODEL_DOWNLOAD_CONSENTS` | dict、独自の検証 | `{}` | 即時 |
 | `SELECTED_TAB_NO` | str（`SELECTABLE_TAB_NO_LIST`のどれか） | `"1"` | 2秒後にまとめて |
 | `SELECTED_TRANSCRIPTION_ENGINE` | str か null、独自の検証 | `null` | 2秒後にまとめて |
