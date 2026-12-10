@@ -8,7 +8,7 @@ system tools, register hooks, download models, or start the application.
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -43,8 +43,10 @@ NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/server-r
 # tests/devtools/test_cargo_workspace.py keeps the root manifest's list equal to this one.
 CARGO_MEMBERS = ("src-tauri", *NATIVE_CRATES, "native/browser-core-bridge", "native/test-fakes")
 # rustdoc's settings for the rustdoc scope: a link in a documentation comment that names nothing,
-# or names two things, fails. RUSTDOCFLAGS in the environment would take their place.
+# or names two things, fails. Rustdoc flags in the environment take the place of these settings, so
+# rustdoc_environment() adds the same flag to them.
 RUSTDOC_DENY = 'build.rustdocflags=["-D", "rustdoc::broken_intra_doc_links"]'
+RUSTDOC_DENY_FLAGS = ("-D", "rustdoc::broken_intra_doc_links")
 # The documentation is built in two runs, as the Tauri app (package astarot) cannot be built in one
 # with the crates on CPUI: CPUI turns on the dlopen feature of yeslogic-fontconfig-sys, and
 # font-kit, which the app uses, does not build with it.
@@ -103,6 +105,8 @@ class Step:
     # Exit codes that only warn: the step is reported with this message, and the plan goes on.
     warn_on: tuple[int, ...] = ()
     warning: str = ""
+    # Variables set for this step's command on top of child_environment().
+    env: dict[str, str] = field(default_factory=dict)
 
 
 def child_environment():
@@ -118,6 +122,18 @@ def child_environment():
                CARGO_NET_OFFLINE="true", RUSTUP_AUTO_INSTALL="0",
                PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", UV_NO_VERIFY_HASHES="0")
     return env
+
+
+def rustdoc_environment(environ):
+    """The rustdoc flags of `environ` with RUSTDOC_DENY_FLAGS added, as the variables Cargo reads.
+    Cargo takes CARGO_ENCODED_RUSTDOCFLAGS if it is set (even empty), else RUSTDOCFLAGS, and only
+    without either the build.rustdocflags of --config; so the flag goes into the one that is set."""
+    if "CARGO_ENCODED_RUSTDOCFLAGS" in environ:
+        flags = [flag for flag in environ["CARGO_ENCODED_RUSTDOCFLAGS"].split("\x1f") if flag]
+        return {"CARGO_ENCODED_RUSTDOCFLAGS": "\x1f".join([*flags, *RUSTDOC_DENY_FLAGS])}
+    if "RUSTDOCFLAGS" in environ:
+        return {"RUSTDOCFLAGS": " ".join([*environ["RUSTDOCFLAGS"].split(), *RUSTDOC_DENY_FLAGS])}
+    return {}
 
 
 def probe(argv, root):
@@ -142,7 +158,7 @@ def execute(steps, root, *, dry_run):
         try:
             # npm.cmd needs cmd.exe on Windows. It only receives our fixed args;
             # user paths/test names are always passed to native python/node/cog.
-            result = subprocess.run(argv, cwd=root, env=child_environment(), check=False)
+            result = subprocess.run(argv, cwd=root, env={**child_environment(), **step.env}, check=False)
         except OSError as exc:
             raise DevError(f"Cannot run {argv[0]}: {exc}") from exc
         if result.returncode in step.warn_on:
@@ -298,7 +314,8 @@ def checks_plan(args, root):
             # lists every crate's broken links in one run.
             for name, selection in RUSTDOC_RUNS:
                 steps.append(Step(f"Rust doc links ({name})", ["cargo", "--config", RUSTDOC_DENY, "doc", "--locked",
-                    "--offline", "--no-deps", "--document-private-items", "--keep-going", *selection]))
+                    "--offline", "--no-deps", "--document-private-items", "--keep-going", *selection],
+                    env=rustdoc_environment(os.environ)))
         elif scope == "workflows":
             # actionlint: syntax, expressions and types, and shellcheck on the scripts in `run:`
             # (pinned in mise.toml). Its pyflakes pass stays off: no step has `shell: python`. zizmor:

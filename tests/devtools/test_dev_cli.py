@@ -389,6 +389,29 @@ class DeveloperCLITests(unittest.TestCase):
         self.assertIn("run: python tools/dev.py check --scope rustdoc", workflow)
         self.assertIn("os: [ubuntu-latest, windows-latest]", workflow)
 
+    def test_rustdoc_flags_in_the_environment_keep_broken_links_an_error(self):
+        # Cargo reads rustdoc flags from the environment in place of --config, so the deny is added there.
+        deny = "-D rustdoc::broken_intra_doc_links"
+        rustdoc_environment = self.dev.rustdoc_environment
+        self.assertEqual(rustdoc_environment({}), {})
+        self.assertEqual(rustdoc_environment({"RUSTDOCFLAGS": " --cfg  probe "}), {"RUSTDOCFLAGS": f"--cfg probe {deny}"})
+        self.assertEqual(rustdoc_environment({"RUSTDOCFLAGS": ""}), {"RUSTDOCFLAGS": deny})
+        encoded = deny.replace(" ", "\x1f")
+        self.assertEqual(rustdoc_environment({"CARGO_ENCODED_RUSTDOCFLAGS": "--cfg\x1fprobe", "RUSTDOCFLAGS": "x"}),
+                         {"CARGO_ENCODED_RUSTDOCFLAGS": f"--cfg\x1fprobe\x1f{encoded}"})
+        self.assertEqual(rustdoc_environment({"CARGO_ENCODED_RUSTDOCFLAGS": ""}), {"CARGO_ENCODED_RUSTDOCFLAGS": encoded})
+        # The step's command gets them on top of the usual environment.
+        with patch.dict(os.environ, {"RUSTDOCFLAGS": "--cfg probe"}), \
+                patch.object(self.dev.shutil, "which", return_value=sys.executable), \
+                patch.object(self.dev, "doctor", return_value=0), \
+                patch.object(self.dev.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertEqual(self.call("check", "--scope", "rustdoc")[0], 0)
+        self.assertEqual(run.call_count, 2)
+        for call in run.call_args_list:
+            self.assertEqual(call.kwargs["env"]["RUSTDOCFLAGS"], f"--cfg probe {deny}")
+            self.assertEqual(call.kwargs["env"]["CARGO_NET_OFFLINE"], "true")
+
     def test_rustdoc_doctor_asks_for_cargo_and_the_tauri_resources_but_not_nextest(self):
         with patch.object(self.dev.sys, "platform", "win32"), \
                 patch.object(self.dev.shutil, "which", return_value=None):
