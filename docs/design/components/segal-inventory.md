@@ -57,7 +57,7 @@ In the tables, "projection" means the widget is drawn only through `to_cpui_them
 | Alert Dialog | Partial | `alert_dialog` | `confirm_dialog` | None | — | No screen calls it |
 | Accordion, Collapsible | Present | `accordion`, `collapsible` | `fold` | About, message format, model downloads, settings frame, telemetry | — | |
 | Dropdown Menu | Present | `dropdown_menu`, `menu_item` | Projection | Panel, advanced page | — | |
-| Tooltip | Present | `Element::tooltip` | `setting_row_with_focus` | Panel, settings rows, settings frame | Yes | CPUI opens its tooltip on keyboard focus too. Segal adds one only for a settings row, whose tooltip belongs to its label and opens while the row's control has the keyboard |
+| Tooltip | Present | `Element::tooltip` | `setting_row_with_focus` | Panel, settings rows, settings frame | Yes | CPUI opens its tooltip on keyboard focus too, also on a label's info mark. Segal adds one only for a settings row's control: the row's tooltip belongs to its label and opens while the control has the keyboard, which CPUI's tooltip does not do |
 | Progress | Present | `progress` | `progress` | Model downloads, panel, runtime setup, updater, virtual mic | Yes | Segal adds the bar for work of unknown length |
 | Toast | Partial | `toast` | `toast`, `place_toasts` | Panel, settings | — | No screen calls `place_toasts`, so toasts show where CPUI puts them by default |
 | List | Present | `list` | Projection | Settings (developer tools' list of settings) | — | |
@@ -169,7 +169,7 @@ Segal は、ネイティブ UI で決めた二分割を保つ。対話する部�
 | Alert Dialog | 部分的 | `alert_dialog` | `confirm_dialog` | なし | — | どの画面も呼んでいない |
 | Accordion、Collapsible | ある | `accordion`、`collapsible` | `fold` | このアプリについて、メッセージの書式、モデルの取得、設定の枠、テレメトリー | — | |
 | Dropdown Menu | ある | `dropdown_menu`、`menu_item` | 投影 | パネル、詳細設定のページ | — | |
-| Tooltip | ある | `Element::tooltip` | `setting_row_with_focus` | パネル、設定の行、設定の枠 | あり | CPUI のツールチップはキーボードのフォーカスでも開く。Segal が足すのは設定の行の分だけで、行のツールチップはラベルに付き、行のコントロールにキーボードがある間に開く |
+| Tooltip | ある | `Element::tooltip` | `setting_row_with_focus` | パネル、設定の行、設定の枠 | あり | CPUI のツールチップはキーボードのフォーカスでも開き、ラベルの i の印でも CPUI のものを使う。Segal が足すのは設定の行のコントロールの分だけ。行のツールチップはラベルに付き、コントロールにキーボードがある間に開く。CPUI のツールチップはそうは開かない |
 | Progress | ある | `progress` | `progress` | モデルの取得、パネル、ランタイムの準備、更新、仮想マイク | あり | 長さのわからない作業のバーを Segal が足す |
 | Toast | 部分的 | `toast` | `toast`、`place_toasts` | パネル、設定 | — | どの画面も `place_toasts` を呼ばないので、トーストは CPUI の既定の位置に出る |
 | List | ある | `list` | 投影 | 設定（開発者ツールの設定の一覧） | — | |

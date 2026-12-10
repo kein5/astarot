@@ -74,6 +74,9 @@ pub enum ReadoutTone {
 
 /// Shows a tooltip bubble anchored to `anchor` when triggered by keyboard focus.
 ///
+/// Only a settings row's control opens it, for the row's label: CPUI's own tooltip opens on the
+/// keyboard focus of the widget it is on only, and below it only.
+///
 /// Mirrors CPUI's built-in hover tooltip styling (`Theme::tooltip` / `tooltip_foreground`) and
 /// exposes `Role::Tooltip` to AccessKit so keyboard users get the same explanation as pointer hover.
 /// Opens above the anchor in stacked narrow layouts (`DESIGN.md`: does not cover the control below).
@@ -156,7 +159,8 @@ struct TooltipLabel<'a> {
     icon_color: Color,
     icon_gap: f32,
     focusable_icon: bool,
-    icon_focused: Option<&'a mut bool>,
+    /// Where the info mark's response is put, to open its tooltip on the mark's keyboard focus.
+    icon: Option<&'a mut Option<Response>>,
 }
 
 impl Widget for TooltipLabel<'_> {
@@ -208,11 +212,20 @@ impl Widget for TooltipLabel<'_> {
                     color,
                 );
             });
-            if let Some(slot) = self.icon_focused.as_deref_mut() {
-                *slot = icon_resp.focused();
+            if let Some(slot) = self.icon.as_deref_mut() {
+                *slot = Some(icon_resp);
             }
         });
         response
+    }
+}
+
+/// Gives a label's info mark CPUI's tooltip, which opens while the mark has the keyboard focus,
+/// unless the pointer rests on the label, whose own tooltip says the same. It is declared also
+/// while the mark has no focus: CPUI then lets the tooltip open again after Escape closed it.
+fn info_mark_tooltip(ui: &mut Ui<'_>, mark: Option<Response>, label: &Response, text: &str) {
+    if let Some(mark) = mark.filter(|_| !label.hovered()) {
+        ui.tooltip(&mark, text);
     }
 }
 
@@ -224,7 +237,7 @@ impl Widget for TooltipLabel<'_> {
 pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle: Option<&str>) {
     ui.row().w_fill().items_center().children(|ui| match subtitle {
         Some(sub) => {
-            let mut info_focused = false;
+            let mut info = None;
             let widget = TooltipLabel {
                 text: title,
                 description: sub,
@@ -237,14 +250,10 @@ pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle
                 icon_color: theme.palette.description_text,
                 icon_gap: theme.spacing.xsmall + 2.0,
                 focusable_icon: true,
-                icon_focused: Some(&mut info_focused),
+                icon: Some(&mut info),
             };
             let label_resp = ui.add(widget).tooltip(sub).response();
-            if info_focused && !label_resp.hovered() {
-                let avail = ui.available_width();
-                let max_w = (avail > 0.0).then_some(avail);
-                show_focus_tooltip(ui, label_resp.rect(), sub, max_w, false);
-            }
+            info_mark_tooltip(ui, info, &label_resp, sub);
         }
         None => {
             ui.text(title)
@@ -327,7 +336,7 @@ fn render_setting_row(
     let (window_width, _) = ui.window_size();
     let label_width = row_label_width(window_width, ui.available_width(), theme);
     let stacked = label_width.is_none();
-    let mut info_focused = false;
+    let mut info = None;
     let mut label_resp: Option<Response> = None;
     let mut control_focused = false;
 
@@ -345,7 +354,7 @@ fn render_setting_row(
                         description,
                         None,
                         focusable_info,
-                        &mut info_focused,
+                        &mut info,
                     );
                     control_focused = control(ui);
                 });
@@ -364,15 +373,18 @@ fn render_setting_row(
                         description,
                         Some(width),
                         focusable_info,
-                        &mut info_focused,
+                        &mut info,
                     );
                     control_focused = control(ui);
                 });
         }
     }
 
+    if let (Some(desc), Some(resp)) = (description, label_resp) {
+        info_mark_tooltip(ui, info, &resp, desc);
+    }
     if let (Some(desc), Some(resp)) = (description, label_resp)
-        && (info_focused || control_focused)
+        && control_focused
         && !resp.hovered()
     {
         // Cap width to the label column in two-column layouts so a long focus tooltip never
@@ -392,7 +404,7 @@ fn row_label(
     description: Option<&str>,
     fixed_width: Option<f32>,
     focusable_icon: bool,
-    info_focused: &mut bool,
+    info: &mut Option<Response>,
 ) -> Option<Response> {
     let icon_size = (theme.typography.description + 2.0).max(12.0);
     let icon_gap = theme.spacing.xsmall + 2.0;
@@ -410,7 +422,7 @@ fn row_label(
                 icon_color: theme.palette.description_text,
                 icon_gap,
                 focusable_icon,
-                icon_focused: Some(info_focused),
+                icon: Some(info),
             };
             Some(ui.add(widget).tooltip(desc).response())
         }
@@ -730,6 +742,22 @@ mod tests {
             Some(HEADER_SUBTITLE),
             "focusing section_header info mark should reveal subtitle tooltip"
         );
+        // It is CPUI's tooltip, on the mark itself: one bubble, whose words are its text.
+        let tips: Vec<_> = ctx.accessibility().nodes.into_iter().filter(|(_, n)| n.role() == Role::Tooltip).collect();
+        assert_eq!(tips.len(), 1);
+        assert_eq!(tips[0].1.value(), None, "Segal's own bubble carries its words as the value");
+        // Escape closes it; once the keyboard has left the mark and come back, it opens again.
+        ctx.input.push_key(Key::Escape);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 25);
+        assert_eq!(tooltip_text(&mut ctx), None, "Escape closes the mark's tooltip");
+        ctx.input.push_key(Key::Tab);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 26);
+        ctx.input.shift = true;
+        ctx.input.push_key(Key::Tab);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 27);
+        ctx.input.shift = false;
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 28);
+        assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(HEADER_SUBTITLE), "back on the mark, it opens again");
 
         // Tab 2 focuses row 1's Select control -> shows row 1 description tooltip constrained
         // to the label column so it never overlaps the adjacent Select dropdown menu.
@@ -786,18 +814,20 @@ mod tests {
         assert_eq!(tooltip_text(&mut ctx), None);
 
         // Hover row 1's label: stays hidden before TOOLTIP_DELAY, then shows exact description.
+        // CPUI shows the next tooltip at once for a while after one was shown, as for the info
+        // mark above: that while is over first.
         ctx.input.pointer = Some((app.row1_rect.x + 24.0, app.row1_rect.y + app.row1_rect.h * 0.5));
-        let _ = frame_at(&mut ctx, &mut target, &mut app, 80);
-        let _ = frame_at(&mut ctx, &mut target, &mut app, 96);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 1080);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 1096);
         assert_eq!(tooltip_text(&mut ctx), None, "tooltip should wait for hover delay");
 
-        let _ = frame_at(&mut ctx, &mut target, &mut app, 300);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 1300);
         assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(ROW1_DESC));
 
         // Moving to row 2 within the warm window switches immediately to row 2's description.
         ctx.input.pointer = Some((app.row2_rect.x + 24.0, app.row2_rect.y + app.row2_rect.h * 0.5));
-        let _ = frame_at(&mut ctx, &mut target, &mut app, 316);
-        let _ = frame_at(&mut ctx, &mut target, &mut app, 332);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 1316);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 1332);
         assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(ROW2_DESC));
 
         // Hovering section_header shows its subtitle in a tooltip.
@@ -805,8 +835,8 @@ mod tests {
             app.header_rect.x + 24.0,
             app.header_rect.y + app.header_rect.h * 0.5,
         ));
-        let _ = frame_at(&mut ctx, &mut target, &mut app, 348);
-        let _ = frame_at(&mut ctx, &mut target, &mut app, 364);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 1348);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 1364);
         assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(HEADER_SUBTITLE));
     }
 
