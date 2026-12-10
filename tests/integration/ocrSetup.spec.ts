@@ -5,6 +5,8 @@ import { expect, test } from "./fixtures";
 // downloads before consent. The core's host runs no OCR (native/browser-core-bridge), so the
 // switch's refusal is the line the app's core sends for it; the models and what is missing are
 // the core's own answers for this settings folder.
+// CT-10 (docs/spec/contracts.md): each model is reviewed with its license and size, and nothing
+// downloads before the consent.
 test("chat reading refused for its models offers them in its dialog, each reviewed before it downloads", async ({ app }) => {
     const page = app.page;
     await page.evaluate(text => window.__coreLine?.(text), JSON.stringify({ status: 400, endpoint: "/set/enable/ocr_capture",

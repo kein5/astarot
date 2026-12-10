@@ -289,6 +289,35 @@ test("the findings and the choices follow the uses chosen", async context => {
     assert.equal(captions.s.part(captions.tree, "Findings").props.missing ?? "speaker", "speaker");
 });
 
+// CT-10 (docs/spec/contracts.md): a model is downloaded only after its license and size are shown
+// and the user consents. Every model the setup's one consent takes in, for each feature it
+// prepares, is listed in its section with its license and size, the total is above the consent,
+// and nothing is sent before the consent is given and the setup started.
+test("every model the setup's consent takes in is shown with its license and size before anything starts", async context => {
+    const w = world({ presets: ["nonverbal", "translation"], words: [],
+        needs: [{ id: "translation", action: "review", weight: { id: "m2m100_418M-ct2-int8" } }] });
+    const s = await setup(context, w), local = hooks();
+    context.onTestFinished(() => local.unmount());
+    const tree = s.render();
+    assert.deepEqual(s.start(tree).props.models.map((entry: { id: string }) => entry.id),
+        ["reazonspeech-v2-q8", "silero-vad-v62", "m2m100-418m-onnx-int8", "irodori-v41-f16"], "recognition, translation and the voice");
+    const sections = [s.part(tree, "RecognitionSetup"), ...nodesIn(tree).filter(node => componentName(node) === "ModelSetup")];
+    const lines = sections.flatMap(section => nodesIn(drawWith(local, section)).filter(node => componentName(node) === "ModelLines" && node.props.onPc !== true))
+        .flatMap(list => nodesIn(draw(list)).filter(node => node.type === "li")
+            .map(item => nodesIn(item).filter(node => node.type === "span" && typeof node.props.children === "string").map(node => node.props.children)));
+    assert.deepEqual(lines, [["ReazonSpeech v2", "Apache-2.0", "0.62 GiB"], ["Silero VAD v6.2", "MIT", "1.2 MiB"],
+        ["M2M100 418M", "MIT", "0.47 GiB"], ["Irodori-TTS v4.1 Small MF", "MIT", "1.77 GiB"]]);
+    drawWith(local, s.start(tree));
+    assert.deepEqual(w.words?.filter(([key]) => key === "first_run_setup.total").at(-1), ["first_run_setup.total", { size: "2.85 GiB" }]);
+    s.startButton(tree)?.props.onClick();
+    s.render();
+    assert.deepEqual<unknown>(w.sent, [], "nothing is sent before the consent");
+    s.consent();
+    s.begin();
+    s.render();
+    assert.deepEqual<unknown>(w.sent[0], ["/run/start_model_download", { id: "reazonspeech-v2-q8", consent: true, catalog_version: "2026-11-16.3" }]);
+});
+
 test("once its state is known it settles, so the virtual microphone guide may open", async context => {
     for (const engine of ["Deepgram", null]) {
         const w = world({ engine, opened: false });
@@ -297,6 +326,7 @@ test("once its state is known it settles, so the virtual microphone guide may op
     }
 });
 
+// CT-10 (docs/spec/contracts.md): nothing is downloaded before the consent.
 test("nothing downloads before the consent; the run downloads, applies and switches in order", async context => {
     const w = world();
     const s = await setup(context, w);
@@ -596,6 +626,8 @@ test("every string it uses is in both languages", () => {
 // name, license, size), consented to with the setup's one consent (the provider and the model's
 // card in the breakdown), downloaded and applied without leaving it, and the setup then says the
 // translation is ready.
+// CT-10 (docs/spec/contracts.md): the translation's model is shown with its license and size before
+// the consent.
 test("the translation's model is reviewed, downloaded and applied in the setup, which then says it is ready", async context => {
     // A cloud recognition: the translation is the only feature to prepare.
     const w = world({ engine: "Deepgram", needs: [{ id: "translation", action: "review", weight: { id: "m2m100_418M-ct2-int8" } }] });
