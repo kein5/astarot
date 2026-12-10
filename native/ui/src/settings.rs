@@ -184,6 +184,9 @@ pub struct SettingsApp {
     /// Whether the main window is minimized, as CPUI tells at each turn of the app. Its pages
     /// are not seen meanwhile.
     main_minimized: bool,
+    /// The main window, drawn with the keyboard while still read as minimized, has woken the
+    /// app once since it was minimized.
+    restore_woken: bool,
     close_config_on_exit: bool,
     place_saver: Mutex<PlaceSaver>,
     bench: BenchHooks,
@@ -485,6 +488,7 @@ impl SettingsApp {
             closed_to_tray: false,
             hidden_in_tray: false,
             main_minimized: false,
+            restore_woken: false,
             close_config_on_exit: true,
             place_saver: Mutex::new(PlaceSaver::default()),
             bench: BenchHooks::from_env(),
@@ -1496,9 +1500,11 @@ impl App for SettingsApp {
             return;
         }
 
-        // A window drawn again after it was minimized: the app's next turn reads that it is back.
-        // CPUI runs `update` on a wake, not when the window comes back.
-        if self.main_minimized {
+        // A window drawn with the keyboard after it was minimized is back: the app's next turn
+        // reads so. CPUI runs `update` on a wake, not when the window comes back. Once for each
+        // time it was minimized: a wake also redraws the window, and a minimized window that
+        // still draws would otherwise wake the app again and again.
+        if self.main_minimized && ui.window_focused() && !std::mem::replace(&mut self.restore_woken, true) {
             ui.waker().wake();
         }
         // The visibility hotkey minimizes here, where there is a window to ask.
@@ -2065,7 +2071,12 @@ impl App for SettingsApp {
     /// window draws: carries out what the OS side left in `Platform::commands`.
     fn update(&mut self, app: &mut AppControl<'_>) {
         // Asked here and not in `ui`: a minimized window draws no frame on Windows.
-        self.main_minimized = app.is_window_minimized(Window::MAIN);
+        let minimized = app.is_window_minimized(Window::MAIN);
+        if minimized && !self.main_minimized {
+            // Minimized again: its next return asks for a turn again.
+            self.restore_woken = false;
+        }
+        self.main_minimized = minimized;
         self.visibility_hotkey.observe(self.main_minimized);
         if !self.commands_waker_set {
             self.commands_waker_set = true;

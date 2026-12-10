@@ -81,6 +81,9 @@ impl VisibilityToggle {
     /// and is no longer this key's to bring back: minimized by hand later, the key leaves it.
     pub fn observe(&mut self, minimized: bool) {
         if minimized {
+            // Minimized before the frame that was to do it: by hand, and nothing is left to do.
+            // The window brought back later must not be minimized by that frame.
+            self.requested = false;
             self.seen_minimized |= self.minimized_by_key;
         } else if std::mem::take(&mut self.seen_minimized) {
             self.minimized_by_key = false;
@@ -195,6 +198,23 @@ mod tests {
         assert!(toggle.frame());
         toggle.observe(true);
         assert_eq!(toggle.press(true), VisibilityPress::Restore);
+    }
+
+    #[test]
+    fn a_window_minimized_by_hand_before_the_frame_is_not_minimized_when_brought_back() {
+        let mut toggle = VisibilityToggle::default();
+        assert_eq!(toggle.press(false), VisibilityPress::Minimize);
+        // Minimized by hand before the frame came: no frame was drawn meanwhile.
+        toggle.observe(true);
+        assert!(!toggle.pending());
+        // Brought back by hand: its first frame minimizes nothing.
+        toggle.observe(false);
+        assert!(!toggle.frame());
+        // Two presses before the frame still take each other back on a shown window.
+        assert_eq!(toggle.press(false), VisibilityPress::Minimize);
+        toggle.observe(false);
+        assert_eq!(toggle.press(false), VisibilityPress::Cancel);
+        assert!(!toggle.frame());
     }
 
     #[test]
