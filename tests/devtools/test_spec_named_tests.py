@@ -44,20 +44,53 @@ SPAN = re.compile(r"`([^`]+)`")
 CELL_SPLIT = re.compile(r"(?<!\\)\|")
 SEPARATOR = re.compile(r"^\|(?:\s*:?-+:?\s*\|)+$")
 RUST_FN = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
-# What is not Rust code: comments (doc comments too; block comments are taken as not nested),
-# strings (raw and byte strings too) and characters, so that the quote of '"' opens no string.
-RUST_NOT_CODE = re.compile(
-    r"//[^\n]*"
-    r"|/\*.*?\*/"
-    r"|(?<![A-Za-z0-9_])b?r(#*)\".*?\"\1"
-    r"|(?<![A-Za-z0-9_])b?\"(?:\\.|[^\"\\])*\""
-    r"|(?<![A-Za-z0-9_])b?'(?:\\(?:u\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'",
-    re.S)
+# Where something that is not Rust code may start: a line comment, a block comment, a raw string
+# (r, br or cr with any number of #), a byte or C string, a string, or a quote (a character, or a
+# lifetime or label, which is code). A prefix that ends a longer name is part of that name.
+RUST_START = re.compile(r"//|/\*|(?<![A-Za-z0-9_])[bc]?r(#*)\"|(?<![A-Za-z0-9_])[bc]\"|\"|'")
+RUST_COMMENT_MARK = re.compile(r"/\*|\*/")
+RUST_STRING_REST = re.compile(r"(?:\\.|[^\"\\])*\"", re.S)
+RUST_CHARACTER = re.compile(r"'(?:\\(?:u\{[0-9A-Fa-f]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'")
+
+
+def rust_code(text):
+    """A Rust file's text with each comment, string and character made one space. Block comments
+    nest, as Rust reads them, and a string ends at its first quote that no backslash escapes."""
+    parts, at = [], 0
+    while start := RUST_START.search(text, at):
+        parts.append(text[at:start.start()])
+        lexeme = start.group()
+        end = len(text)
+        if lexeme == "//":
+            newline = text.find("\n", start.end())
+            end = newline if newline >= 0 else end
+        elif lexeme == "/*":
+            depth, end = 1, start.end()
+            while depth and (mark := RUST_COMMENT_MARK.search(text, end)):
+                depth += 1 if mark.group() == "/*" else -1
+                end = mark.end()
+            end = end if depth == 0 else len(text)
+        elif start.group(1) is not None:
+            close = text.find('"' + start.group(1), start.end())
+            end = close + 1 + len(start.group(1)) if close >= 0 else end
+        elif lexeme.endswith('"'):
+            rest = RUST_STRING_REST.match(text, start.end())
+            end = rest.end() if rest else end
+        elif character := RUST_CHARACTER.match(text, start.start()):
+            end = character.end()
+        else:
+            parts.append(lexeme)
+            at = start.end()
+            continue
+        parts.append(" ")
+        at = end
+    parts.append(text[at:])
+    return "".join(parts)
 
 
 def rust_functions(text):
     """The names of the functions a Rust file defines, outside its comments and strings."""
-    return set(RUST_FN.findall(RUST_NOT_CODE.sub(" ", text)))
+    return set(RUST_FN.findall(rust_code(text)))
 
 
 def python_functions(text):
@@ -181,8 +214,18 @@ class SpecNamedTestsTests(unittest.TestCase):
             'const R: &str = r#"fn a_test_named_in_a_raw_string() {} " fn a_test_after_a_quote() {}"#;',
             "fn takes<'a>(x: &'a str) -> char { '\"' }",
             "fn a_test_after_a_quote_character() {}",
+            # Block comments nest: the inner */ does not end the outer one.
+            '/* /* nested */ fn a_test_in_a_nested_comment() {} " */',
+            'fn a_test_after_a_nested_comment() { let s = "value"; }',
+            # C strings, plain and raw, are strings too.
+            'fn before() { let _ = c"hello!"; let _ = cr#"fn a_test_named_in_a_raw_c_string() {}"#; }',
+            'fn a_test_after_a_c_string() { let s = "y"; }',
         ))
-        self.assertEqual(rust_functions(rust), {"a_test_that_is_written", "takes", "a_test_after_a_quote_character"})
+        self.assertEqual(rust_functions(rust), {"a_test_that_is_written", "takes", "a_test_after_a_quote_character",
+                                                "a_test_after_a_nested_comment", "before", "a_test_after_a_c_string"})
+        # An unclosed comment or string runs to the end of the file, as it would for rustc.
+        self.assertEqual(rust_functions("fn kept() {}\n/* fn not_kept() {}"), {"kept"})
+        self.assertEqual(rust_functions('fn kept() {}\nlet s = "fn not_kept() {}'), {"kept"})
         python = "\n".join((
             "def a_test_that_is_written():",
             "    '''def a_test_named_in_a_docstring(): pass'''",
