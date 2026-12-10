@@ -28,7 +28,7 @@ use std::sync::{Arc, Mutex, OnceLock, TryLockError, Weak};
 use astarot_audio_routing::identity::{Device, capture_key};
 use astarot_transcription::providers::{self, Candidate, Engine, Recognizer};
 use astarot_transcription::diagnostics::{Diagnostics, Event as Diagnosed, Stage};
-use astarot_transcription::recorder::{Event, Failure, Recorder, Settings};
+use astarot_transcription::recorder::{Event, Failure, Hold, Recorder, Settings};
 use crate::config::{Setting, keys};
 
 /// The Whisper APIs whose models come from `/models` (`TRANSCRIPTION_API_ENGINES`).
@@ -147,8 +147,9 @@ pub struct Transcription {
     legacy: [Mutex<Legacy>; 2],
     /// The capture revision of each source's recorder: events of an older one are dropped.
     revisions: [AtomicU64; 2],
-    /// `message_delivery`: a revoked epoch refuses what was admitted before.
-    epochs: [AtomicU64; 2],
+    /// `message_delivery`: a revoked epoch refuses what was admitted before. Each source's
+    /// recorder reads its epoch too, and drops what it heard before a revocation (RR-02).
+    epochs: [Arc<AtomicU64>; 2],
     /// Whether mic mute sync holds the microphone back now.
     mic_paused: Arc<AtomicBool>,
     pub(crate) realtime: super::realtime_asr::Realtime,
@@ -170,7 +171,7 @@ impl Transcription {
                 core: OnceLock::new(),
                 legacy: [Mutex::default(), Mutex::default()],
                 revisions: [AtomicU64::new(0), AtomicU64::new(0)],
-                epochs: [AtomicU64::new(0), AtomicU64::new(0)],
+                epochs: [Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0))],
                 mic_paused: Arc::new(AtomicBool::new(false)),
                 realtime: super::realtime_asr::Realtime::new(config),
                 diagnostics: Diagnostics::new(log),
@@ -186,11 +187,21 @@ impl Transcription {
             if let Some(area) = area.upgrade() {
                 // Decision 55 (`_applyMuteStatusLocked`): when VRChat starts holding the
                 // microphone back, what it had admitted is not delivered, even once the mute is
-                // lifted. Called on each change only, under the mute lock.
+                // lifted. Called on the first report and on each change, under the mute lock. The
+                // recorder is paused before the epoch moves, and when VRChat lets go after a mute
+                // the epoch moves again before the pause is lifted (RR-02, `Hold::epoch`). Audio
+                // whose epoch the recorder read before that second move then carries an epoch
+                // that is no longer current, even with the pause read after VRChat let go. A
+                // microphone message is refused while VRChat holds the microphone back, so the
+                // second move drops nothing admitted in the mute. A first report that VRChat
+                // holds nothing back follows no pause, and nothing moves.
                 if held {
+                    area.mic_paused.store(true, Ordering::SeqCst);
                     area.revoke(Source::Mic);
+                } else if area.mic_paused.load(Ordering::SeqCst) {
+                    area.revoke(Source::Mic);
+                    area.mic_paused.store(false, Ordering::SeqCst);
                 }
-                area.mic_paused.store(held, Ordering::SeqCst);
             }
         });
         let area = Arc::downgrade(self);
@@ -239,7 +250,12 @@ impl Transcription {
     /// `_messagePublicationGuard`: still current while the epoch holds (the mute is checked by
     /// the message pipeline itself).
     pub(crate) fn publication_guard(self: &Arc<Self>, source: Source) -> Guard {
-        let epoch = self.epochs[index(source)].load(Ordering::SeqCst);
+        self.guard_for(source, self.epochs[index(source)].load(Ordering::SeqCst))
+    }
+
+    /// Current while `epoch` is still the source's: the batch guard of a recorder's transcript,
+    /// made from the epoch its audio was heard in (the `_publication_guard` a batch carried).
+    fn guard_for(self: &Arc<Self>, source: Source, epoch: u64) -> Guard {
         let area = Arc::downgrade(self);
         Arc::new(move || area.upgrade().is_some_and(|area| area.epochs[index(source)].load(Ordering::SeqCst) == epoch))
     }
@@ -637,7 +653,10 @@ impl Core {
                 core.on_recorder_event(source, revision, event);
             }
         });
-        let paused = if source == Source::Mic { Some(Arc::clone(&area.mic_paused)) } else { None };
+        let hold = Hold {
+            paused: if source == Source::Mic { Arc::clone(&area.mic_paused) } else { Arc::default() },
+            epoch: Arc::clone(&area.epochs[index(source)]),
+        };
         let started = Recorder::start(
             (self.services().transcription.capture)(self.config().environment()).as_ref(),
             source,
@@ -645,7 +664,7 @@ impl Core {
             self.recorder_settings(source, new_transcript),
             recognize,
             new_energy,
-            paused,
+            Some(hold),
             on_event,
         );
         match started {
@@ -671,11 +690,6 @@ impl Core {
     /// What a recorder's thread reports (`micMessage`, `speakerMessage`, `progressBar*Energy`,
     /// `_audioPipelineFailed`).
     fn on_recorder_event(self: &Arc<Self>, source: Source, revision: u64, event: Event) {
-        // A transcript's guard is made before the recorder is checked (#278, item 65). Made after,
-        // it could read the epoch of a later run when the switch went off and on between the two,
-        // and the old recorder's text would pass as the new run's. Made before, a stop between them
-        // either fails the check below (the recorder's revision moved) or revokes the guard.
-        let guard = matches!(event, Event::Transcript(_)).then(|| self.transcription.publication_guard(source));
         if self.transcription.revisions[index(source)].load(Ordering::SeqCst) != revision || self.shutdown_requested() {
             return;
         }
@@ -684,8 +698,12 @@ impl Core {
                 let name = if source == Source::Mic { "check_mic_volume" } else { "check_speaker_volume" };
                 self.notify(name, json!(value));
             }
-            Event::Transcript(transcript) => {
-                let guard = guard.expect("made above for a transcript");
+            Event::Transcript(transcript, heard_in) => {
+                // The guard keeps the epoch the audio was heard in, for the whole batch (RR-02,
+                // `_publication_guard`): a mute or another revocation while the engine was asked
+                // drops it, even once the mute is lifted. It reads no epoch here, so the epoch of
+                // a later run cannot pass the old recorder's text as the new run's (#278).
+                let guard = self.transcription.guard_for(source, heard_in);
                 let recognized = Recognized {
                     text: transcript.text,
                     language: transcript.language,
@@ -1328,7 +1346,10 @@ mod tests {
     // it moves the revision, as realtime captions' start on the same source does while it looks
     // the device up. Nothing outside can hand a transcript in there at a chosen moment, so the test
     // holds the source's lock as that start does, and hands the transcript in as the recorder's
-    // transcription thread does, with the recorder's revision.
+    // transcription thread does, with the recorder's revision. Since RR-02 a transcript carries the
+    // epoch its audio was heard in, so what was heard before the off is dropped by that epoch as
+    // well; the revision is what still drops audio the recorder heard after the revocation, while
+    // the off waits for the lock, and that is the transcript handed in here.
     #[test]
     fn a_transcript_handed_in_while_turning_off_waits_for_the_source_reaches_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -1352,9 +1373,10 @@ mod tests {
             assert!(Instant::now() < deadline, "turning off never revoked the delivery");
             std::thread::sleep(Duration::from_millis(5));
         }
-        // The recorder hands in what it heard before the switch went off.
+        // The recorder hands in what it heard after the switch went off, in the epoch it found.
         let heard = Transcript { text: "こんにちは".into(), language: None, asr_ms: 300 };
-        core.on_recorder_event(source, revision, Event::Transcript(heard));
+        let heard_in = core.transcription.epochs[i].load(Ordering::SeqCst);
+        core.on_recorder_event(source, revision, Event::Transcript(heard, heard_in));
         drop(held);
         let answer = off.join().unwrap();
         assert_eq!(answer.result, json!(false));
@@ -1408,5 +1430,64 @@ mod tests {
             true
         });
         assert_eq!(revisions.load(Ordering::SeqCst), before + 3);
+    }
+
+    // RR-02 (#1999): the recorder marks each piece of audio with the delivery epoch, then the
+    // pause, when the capture hands it over. When VRChat let go between those two reads, a piece
+    // handed over while VRChat held the microphone back was marked with the mute's epoch and no
+    // pause, so the recorder heard it and its transcript reached the outputs. Nothing outside can
+    // stop the capture between its reads, so the test reads the epoch and the pause as the capture
+    // does, with VRChat letting go between them, and hands the transcript in as the recorder's
+    // transcription thread does.
+    #[test]
+    fn audio_marked_as_vrchat_lets_the_microphone_go_reaches_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let told = Arc::new(Told::default());
+        let core = core(dir.path(), Arc::clone(&told));
+        let source = Source::Mic;
+        let i = index(source);
+        core.config().write(keys::ENABLE_TRANSCRIPTION_SEND, true).unwrap();
+        let revision = core.transcription.revisions[i].load(Ordering::SeqCst);
+        let hooks = core.transcription.mic_mute_hooks();
+
+        (hooks.held_back)(true);
+        // The capture reads the epoch while VRChat holds the microphone back.
+        let heard_in = core.transcription.epochs[i].load(Ordering::SeqCst);
+        (hooks.held_back)(false);
+        // It reads the pause after VRChat let go, and finds none.
+        assert!(!core.transcription.mic_paused.load(Ordering::SeqCst));
+
+        let heard = Transcript { text: "こんにちは".into(), language: None, asr_ms: 300 };
+        core.on_recorder_event(source, revision, Event::Transcript(heard, heard_in));
+
+        let message = super::super::run_endpoint("transcription_mic");
+        let told = told.0.lock().unwrap();
+        assert!(!told.iter().any(|endpoint| endpoint == message), "audio from the mute reached the UI: {told:?}");
+    }
+
+    // RR-02 (#1999): the OSC adapter's first report says whether VRChat holds the microphone back,
+    // also when it does not. That report lets nothing go, so what the recorder has heard and asked
+    // about is still delivered.
+    #[test]
+    fn only_letting_the_microphone_go_after_a_mute_moves_the_epoch() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Arc::new(Told::default()));
+        let epoch = &core.transcription.epochs[index(Source::Mic)];
+        let hooks = core.transcription.mic_mute_hooks();
+        let before = epoch.load(Ordering::SeqCst);
+
+        (hooks.held_back)(false);
+        assert_eq!(
+            epoch.load(Ordering::SeqCst),
+            before,
+            "the first report that VRChat holds nothing back moved the epoch"
+        );
+        assert!(!core.transcription.mic_paused.load(Ordering::SeqCst));
+
+        (hooks.held_back)(true);
+        assert!(core.transcription.mic_paused.load(Ordering::SeqCst));
+        (hooks.held_back)(false);
+        assert_eq!(epoch.load(Ordering::SeqCst), before + 2, "a mute and its end each move the epoch once");
+        assert!(!core.transcription.mic_paused.load(Ordering::SeqCst));
     }
 }
