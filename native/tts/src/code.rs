@@ -15,14 +15,18 @@ astarot_error_codes::code_table! {
     /// One of text to speech's failure codes. Codes never carry server bodies, text, voice
     /// data or OS messages.
     pub enum Code {
-        // A request that is not sent: its text, seed or instructions, or the engine's voice or
-        // language.
+        // A request that is not sent: its text, seed, instructions, voice caption or tag, or the
+        // engine's voice or language.
         InvalidText = "invalid_text";
         InvalidSeed = "invalid_seed";
         InvalidInstructions = "invalid_instructions";
+        InvalidVoiceCaption = "invalid_voice_caption";
+        InvalidStyleTag = "invalid_style_tag";
         TtsSeedUnsupported = "tts_seed_unsupported";
         TtsSeedOutOfRange = "tts_seed_out_of_range";
         TtsInstructionsUnsupported = "tts_instructions_unsupported";
+        TtsVoiceCaptionUnsupported = "tts_voice_caption_unsupported";
+        TtsTagsUnsupported = "tts_tags_unsupported";
         TtsEngineVoiceUnset = "tts_engine_voice_unset";
         TtsEngineVoiceMissing = "tts_engine_voice_missing";
         TtsEngineLanguage = "tts_engine_language";

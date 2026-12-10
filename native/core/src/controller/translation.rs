@@ -452,6 +452,10 @@ pub(crate) struct Translators {
     transport: Transport,
     endpoints: Endpoints,
     clients: Mutex<HashMap<Provider, Session>>,
+    /// How many times each provider's session was put in or dropped ([`Translators::commit`],
+    /// [`Translators::forget`]). A check that read the saved address before it asked keeps what
+    /// it found only when this has not moved meanwhile ([`Core::ensure_local_server`]).
+    changes: Mutex<HashMap<Provider, u64>>,
     recent: Mutex<HashMap<Provider, (Instant, Vec<String>)>>,
     lmstudio_connected: AtomicBool,
     ollama_connected: AtomicBool,
@@ -468,6 +472,7 @@ impl Translators {
             transport: ports.transport.clone(),
             endpoints: ports.endpoints.clone(),
             clients: Mutex::new(HashMap::new()),
+            changes: Mutex::new(HashMap::new()),
             recent: Mutex::new(HashMap::new()),
             lmstudio_connected: AtomicBool::new(false),
             ollama_connected: AtomicBool::new(false),
@@ -563,11 +568,21 @@ impl Translators {
         if !connected.models.is_empty() {
             self.recent.lock().unwrap().insert(provider, (Instant::now(), connected.models.clone()));
         }
+        self.changed(provider);
     }
 
     fn forget(&self, provider: Provider) {
         self.clients.lock().unwrap().remove(&provider);
         self.recent.lock().unwrap().remove(&provider);
+        self.changed(provider);
+    }
+
+    fn changed(&self, provider: Provider) {
+        *self.changes.lock().unwrap().entry(provider).or_default() += 1;
+    }
+
+    fn changes(&self, provider: Provider) -> u64 {
+        self.changes.lock().unwrap().get(&provider).copied().unwrap_or_default()
     }
 
     fn connected(&self, provider: Provider) -> &AtomicBool {
@@ -874,20 +889,32 @@ impl Core {
 
     // ------------------------------------------------------------ LM Studio and Ollama
 
-    /// `setLMStudioClientURL` / `checkOllamaClient`: a session for the server, kept only when it
-    /// answers.
-    fn connect_local_server(&self, provider: Provider, base: &str) -> bool {
-        let answered = self.translation.server_answers(provider, base);
-        if answered {
-            let session = Session { base: base.to_string(), key: None, client_id: None, model: None };
-            self.translation.clients.lock().unwrap().insert(provider, session);
-        } else {
-            self.translation.forget(provider);
+    /// What LM Studio or Ollama answers at an address, asked apart from the live session: `None`
+    /// when no server answers there, else the models it lists (perhaps none).
+    fn ask_local_server(&self, provider: Provider, base: &str) -> Option<Vec<String>> {
+        if !self.translation.server_answers(provider, base) {
+            return None;
         }
-        self.translation.connected(provider).store(answered, Ordering::SeqCst);
-        answered
+        Some(self.translation.models(provider, &Session { base: base.to_string(), key: None, client_id: None, model: None }))
     }
 
+    /// `setLMStudioClientURL` / `checkOllamaClient`: keeps what [`Core::ask_local_server`] found
+    /// at `base`, a session there when a server answered, else none. It runs under the credential
+    /// lock, except at start-up, before any request runs.
+    fn keep_local_server(&self, provider: Provider, base: &str, answer: Option<&[String]>) {
+        match answer {
+            Some(models) => {
+                let session = Session { base: base.to_string(), key: None, client_id: None, model: None };
+                self.translation.commit(provider, &Connected { session, models: models.to_vec() });
+            }
+            None => self.translation.forget(provider),
+        }
+        self.translation.connected(provider).store(answer.is_some(), Ordering::SeqCst);
+    }
+
+    /// The models of the live session, asked again (the model list's read), which the model
+    /// choice then takes as recent. The read takes turns with a save and a check of the address
+    /// under the server's lock key, so the list an old server gave never stands for a new one's.
     fn local_server_models(&self, provider: Provider) -> Vec<String> {
         match self.translation.session(provider) {
             Some(session) => {
@@ -921,13 +948,6 @@ impl Core {
         choice
     }
 
-    /// After a server answered: its models, a selection, the engine list. `false` when it has
-    /// no model.
-    fn local_server_connected(&self, provider: Provider) -> bool {
-        let models = self.local_server_models(provider);
-        self.local_server_ready(provider, &models)
-    }
-
     /// The models a server listed, a selection and the engine list, for the live session.
     /// `false` when it listed no model.
     fn local_server_ready(&self, provider: Provider, models: &[String]) -> bool {
@@ -950,7 +970,13 @@ impl Core {
         let code =
             if provider == Provider::LmStudio { UiErrorCode::ConnectionLmstudioFailed } else { UiErrorCode::ConnectionOllamaFailed };
         let base = self.config().read(url_key(provider).expect("a server the user runs"));
-        if self.connect_local_server(provider, &base) && self.local_server_connected(provider) {
+        let answer = self.ask_local_server(provider, &base);
+        // Kept under the credential lock, as a check at first use keeps its own
+        // ([`Core::ensure_local_server`]). The saved address is still `base`: saving another
+        // takes turns with this check (#2020).
+        let _guard = self.credential_lock.lock().unwrap();
+        self.keep_local_server(provider, &base, answer.as_deref());
+        if answer.is_some_and(|models| self.local_server_ready(provider, &models)) {
             return ok(json!(true));
         }
         self.local_server_failed(provider);
@@ -1543,17 +1569,59 @@ impl Core {
         if self.translation.session(provider).is_some() {
             return true;
         }
-        if !self.engine_status(engine) && !provider.local() {
+        if provider.local() {
+            return self.ensure_local_server(engine, provider);
+        }
+        if !self.engine_status(engine) {
             return false;
         }
         let checked = self.check_engine(engine, &self.config().read(keys::AUTH_KEYS), false);
+        self.keep_checked(engine, provider, &checked)
+    }
+
+    /// Keeps what a check at first use found: the engine's status, the session, the models and
+    /// the selection, which the UI is told. Whether the engine can be used.
+    fn keep_checked(&self, engine: &str, provider: Provider, checked: &Checked) -> bool {
         self.set_engine_status(engine, checked.available);
-        self.apply_checked(engine, Some(&checked));
+        self.apply_checked(engine, Some(checked));
         if let Some((list, selected, _)) = model_keys(provider) {
             self.notify(&list.name().to_lowercase(), self.config().read_json(list));
             self.notify(&selected.name().to_lowercase(), self.config().read_json(selected));
         }
         checked.available
+    }
+
+    /// [`Core::ensure_translator`] for LM Studio or Ollama. It runs on a translation's thread or
+    /// under the tabs' request, not under the server's lock key, so a new address may be saved,
+    /// or the saved one checked, meanwhile (#2020). The saved address is asked apart from the
+    /// live session, and what the server answered is kept under the credential lock only while
+    /// that address is still the saved one and no save or check has put in or dropped a session
+    /// since. Otherwise theirs stands, with what they told the UI.
+    fn ensure_local_server(&self, engine: &str, provider: Provider) -> bool {
+        let key = url_key(provider).expect("a server the user runs");
+        let saved = || (self.config().read(key), self.translation.changes(provider));
+        let before = {
+            let _guard = self.credential_lock.lock().unwrap();
+            // A save may have put a session in since the caller looked.
+            if self.translation.session(provider).is_some() {
+                return true;
+            }
+            saved()
+        };
+        let base = before.0.as_str();
+        let answer = if base.is_empty() { None } else { self.ask_local_server(provider, base) };
+        let _guard = self.credential_lock.lock().unwrap();
+        if saved() != before {
+            return self.translation.session(provider).is_some();
+        }
+        let checked = if base.is_empty() {
+            // No address: nothing was asked, and there is no session to drop.
+            Checked::NONE
+        } else {
+            self.keep_local_server(provider, base, answer.as_deref());
+            answer.map_or(Checked::NONE, |models| self.local_server_checked(provider, models))
+        };
+        self.keep_checked(engine, provider, &checked)
     }
 
     fn check_engine(&self, engine: &str, keys: &AuthKeys, local_available: bool) -> Checked {
@@ -1567,12 +1635,16 @@ impl Core {
         let config = self.config();
         let key = keys.get(engine).filter(|k| !k.is_empty()).map(str::to_string);
         let connected = match provider {
+            // At start-up only: no request runs yet, so what the server answered is kept as it
+            // comes. A check at first use is [`Core::ensure_local_server`].
             Provider::LmStudio | Provider::Ollama => {
                 let url = config.read(url_key(provider).expect("a server the user runs"));
-                if url.is_empty() || !self.connect_local_server(provider, &url) {
+                if url.is_empty() {
                     return none;
                 }
-                return self.local_server_checked(provider);
+                let answer = self.ask_local_server(provider, &url);
+                self.keep_local_server(provider, &url, answer.as_deref());
+                return answer.map_or(none, |models| self.local_server_checked(provider, models));
             }
             Provider::OpenAiCompatible => {
                 let url = config.read(keys::OPENAI_COMPATIBLE_URL);
@@ -1606,9 +1678,9 @@ impl Core {
         }
     }
 
-    /// LM Studio or Ollama answered at start-up: usable only with a model.
-    fn local_server_checked(&self, provider: Provider) -> Checked {
-        let models = self.local_server_models(provider);
+    /// LM Studio or Ollama answered with `models` at start-up or at first use, and its session is
+    /// kept: usable only with a model.
+    fn local_server_checked(&self, provider: Provider, models: Vec<String>) -> Checked {
         if models.is_empty() {
             return Checked::NONE;
         }
