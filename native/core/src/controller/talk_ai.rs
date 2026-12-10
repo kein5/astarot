@@ -407,6 +407,25 @@ fn store<T>(core: &Core, key: Setting<T>, data: &Value) -> Reply {
     }
 }
 
+/// The partner (`TALK_AI_PROVIDER`). A voice is a name of one service's: another partner starts
+/// with its own voice (#1504). The partner is saved and the voice emptied under the session's
+/// lock, which a voice's own save takes too: emptied after the lock, a voice saved right behind
+/// the partner was lost (`docs/spec/atomicity.md`, RV-11).
+fn set_provider(core: &Core, data: &Value) -> Reply {
+    let mut session = core.talk_ai.lock().unwrap();
+    let before = core.config().read_json(keys::TALK_AI_PROVIDER);
+    match core.config().write_json(keys::TALK_AI_PROVIDER, data.clone()) {
+        Ok(value) => {
+            if value != before {
+                let _ = core.config().write_json(keys::TALK_AI_VOICE, json!(""));
+            }
+            session.stop();
+            ok(value)
+        }
+        Err(_) => invalid(UiErrorCode::TalkSettingsInvalid.as_str()),
+    }
+}
+
 fn set_key(core: &Core, slot: &str, data: &Value) -> Reply {
     let mut session = core.talk_ai.lock().unwrap();
     // The proxy's cloud engine uses the OpenAI key too: a new key ends its session.
@@ -445,15 +464,7 @@ pub(super) fn add(b: &mut Builder<'_>) {
     b.get("/get/data/talk_ai_provider", OPEN, keys::TALK_AI_PROVIDER);
     b.get("/get/data/talk_ai_local_url", OPEN, keys::TALK_AI_LOCAL_URL);
     b.get("/get/data/talk_ai_local_vision", OPEN, keys::TALK_AI_LOCAL_VISION);
-    b.with("/set/data/talk_ai_provider", OPEN, |core, data| {
-        // A voice is a name of one service's: another partner starts with its own voice (#1504).
-        let before = core.config().read_json(keys::TALK_AI_PROVIDER);
-        let reply = store(core, keys::TALK_AI_PROVIDER, data);
-        if core.config().read_json(keys::TALK_AI_PROVIDER) != before {
-            let _ = core.config().write_json(keys::TALK_AI_VOICE, json!(""));
-        }
-        reply
-    });
+    b.with("/set/data/talk_ai_provider", OPEN, |core, data| set_provider(core, data));
     b.get("/get/data/talk_ai_gemini_model", OPEN, keys::TALK_AI_GEMINI_MODEL);
     b.get("/get/data/talk_ai_voice", OPEN, keys::TALK_AI_VOICE);
     b.get("/get/data/talk_ai_instructions", OPEN, keys::TALK_AI_INSTRUCTIONS);
@@ -516,4 +527,76 @@ pub(super) fn add(b: &mut Builder<'_>) {
         ok(core.talk_ai_status())
     });
     proxy::add(b);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{set_provider, store};
+    use crate::config::{Config, Environment, Platform, keys};
+    use crate::controller::{Core, Services};
+    use crate::dispatch::Output;
+    use crate::log::Log;
+    use serde_json::{Value, json};
+    use std::sync::Arc;
+
+    struct Silent;
+
+    impl Output for Silent {
+        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
+        fn received(&self, _: &str, _: &Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    fn core(dir: &std::path::Path) -> Arc<Core> {
+        let env = Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.to_path_buf(),
+            app_dir: dir.join("app"),
+            data_dir: dir.join("data"),
+            platform: Platform::current(),
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("test-token".into()),
+        };
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
+    }
+
+    // RV-11 (`docs/spec/atomicity.md`): a new partner emptied the voice after it let the
+    // session's lock go, and the voice's own save takes that lock. A voice chosen once the new
+    // partner showed could be saved in between and then emptied. The voice is chosen here as soon
+    // as the new partner shows, on another thread: it must stay, round after round.
+    #[test]
+    fn a_voice_chosen_once_the_new_partner_shows_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        for round in 0..20 {
+            let (from, to) = if round % 2 == 0 { ("openai", "gemini") } else { ("gemini", "openai") };
+            assert_eq!(set_provider(&core, &json!(from)).status, 200);
+            std::thread::scope(|scope| {
+                scope.spawn(|| set_provider(&core, &json!(to)));
+                scope.spawn(|| {
+                    while core.config().read_json(keys::TALK_AI_PROVIDER) != json!(to) {
+                        std::thread::yield_now();
+                    }
+                    store(&core, keys::TALK_AI_VOICE, &json!("Kore"))
+                });
+            });
+            assert_eq!(core.config().read_json(keys::TALK_AI_VOICE), json!("Kore"), "round {round}: the voice was emptied");
+        }
+    }
+
+    #[test]
+    fn only_another_partner_empties_the_voice() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        assert_eq!(set_provider(&core, &json!("gemini")).status, 200);
+        assert_eq!(store(&core, keys::TALK_AI_VOICE, &json!("Kore")).status, 200);
+        assert_eq!(set_provider(&core, &json!("gemini")).status, 200);
+        assert_eq!(core.config().read_json(keys::TALK_AI_VOICE), json!("Kore"), "the same partner keeps it");
+        assert_eq!(set_provider(&core, &json!("no such partner")).status, 400);
+        assert_eq!(core.config().read_json(keys::TALK_AI_VOICE), json!("Kore"), "a refused partner keeps it");
+        assert_eq!(set_provider(&core, &json!("openai")).status, 200);
+        assert_eq!(core.config().read_json(keys::TALK_AI_VOICE), json!(""));
+    }
 }
