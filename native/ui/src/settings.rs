@@ -49,6 +49,7 @@ use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
 use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
+use crate::avatar_controls::{AvatarControls, SwitchNow, Target};
 use crate::experimental_page::ExperimentalPage;
 use crate::hotkeys_page::HotkeysPage;
 use crate::ocr_page::OcrPage;
@@ -305,6 +306,10 @@ pub struct SettingsApp {
     tts_page: TtsPage,
     /// The Experimental features page, with the avatar link's parts and names.
     experimental: ExperimentalPage,
+    /// What the avatar's toggles asked of the switches and the languages, and the press of the
+    /// single-line captions on its way.
+    avatar_controls: AvatarControls,
+    captions_press: crate::core_link::RequestSlot,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -576,6 +581,8 @@ impl SettingsApp {
             transcription_page: TranscriptionPage::new(),
             tts_page: TtsPage::new(),
             experimental: ExperimentalPage::new(),
+            avatar_controls: AvatarControls::new(),
+            captions_press: crate::core_link::RequestSlot::new(),
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme,
@@ -2257,6 +2264,53 @@ impl SettingsApp {
         self.notices.poll(link);
         if self.notices.heard("/run/enable_ocr_capture") {
             self.switches.dismiss_refusal(Feature::ChatReading);
+        }
+        self.follow_avatar(link);
+    }
+
+    /// Does what the avatar's toggles asked for: sets the translation switch, the text to speech
+    /// switch and the single-line captions to their toggles' values with the same presses as the
+    /// control panel's, once each has settled, and chooses the languages asked for.
+    fn follow_avatar(&mut self, link: &CoreLink) {
+        self.avatar_controls.hear(link, crate::avatar_controls::controls_on(&self.config));
+        if !self.avatar_controls.is_waiting() || !link.is_ready() {
+            return;
+        }
+        let now = Instant::now();
+        let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+        let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+        self.switches.poll(link, now, &inputs);
+        let _ = self.captions_press.poll(link);
+        let captions_on: bool = self.config.read(keys::OVERLAY_SMALL_LOG);
+        let captions_changing = self.captions_press.is_pending();
+        let switches = &self.switches;
+        let presses = self.avatar_controls.presses(|target| match target {
+            Target::Translation | Target::Tts => {
+                let feature = if target == Target::Translation { Feature::Translation } else { Feature::Tts };
+                let view = switches.view(feature, &inputs, now);
+                SwitchNow { on: view.on, changing: view.pending }
+            }
+            Target::Captions => SwitchNow { on: captions_on, changing: captions_changing },
+        });
+        for target in presses {
+            match target {
+                Target::Translation => self.press_switch_with(Feature::Translation, link, &inputs, now),
+                Target::Tts => self.press_switch_with(Feature::Tts, link, &inputs, now),
+                Target::Captions => {
+                    self.captions_press.send(link, &crate::core_link::endpoint::set_enabled("overlay_small_log", !captions_on), None);
+                }
+            }
+        }
+        // The languages are chosen once their choices are read.
+        let _ = self.languages.poll(link, now);
+        if self.languages.view().is_some()
+            && let Some((yours, key)) = self.avatar_controls.take_language()
+        {
+            let asked = if yours { self.languages.set_yours(link, &key) } else { self.languages.set_target(link, 0, &key) };
+            // A change still on its way takes no other: this one is asked again next time.
+            if !asked && self.languages.view().is_some_and(|view| view.languages.iter().any(|(known, _)| *known == key)) {
+                self.avatar_controls.keep_language(yours, key);
+            }
         }
     }
 
