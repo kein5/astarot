@@ -711,6 +711,17 @@ impl FeatureSwitches {
         true
     }
 
+    /// Whether a press of `feature` waits for the core's first answers.
+    pub fn is_queued(&self, feature: Feature) -> bool {
+        self.queued.contains(&feature)
+    }
+
+    /// Takes back the press of `feature` that waits for the core's first answers: it was
+    /// started or stopped another way since, and the press would undo that.
+    pub fn forget_queued(&mut self, feature: Feature) {
+        self.queued.retain(|queued| *queued != feature);
+    }
+
     /// Whether a press still waits for an answer of the core. While one does, the answers are
     /// taken also with no panel open ([`Self::poll`]): the voice changer starts in two steps,
     /// and the second is sent when the first is answered.
