@@ -3,7 +3,9 @@ import contextlib
 import datetime
 import importlib.util
 import io
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -203,6 +205,22 @@ class AdrCatalogFixtureTests(unittest.TestCase):
         self.assertReported("implementation_note names 'native/stt', which is not in the repository")
         self.edit("adr-001-first-choice.md", "src/client.rs と", "src/server.rs と")
         self.assertReported("implementation_note names 'src/server.rs'")
+
+    @unittest.skipUnless(os.name == "posix" and sys.platform != "darwin" and shutil.which("git"),
+                         "a file name that is not UTF-8 needs a Linux file system and git")
+    def test_a_file_name_that_is_not_utf8_does_not_stop_the_check(self):
+        # git lists every file of the checkout, not only the ADRs; a name that is not UTF-8 is
+        # no ADR and no path a note can name, and the check goes on past it.
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        try:
+            (self.root / os.fsdecode(b"\xff.bin")).write_bytes(b"")
+        except OSError:
+            self.skipTest("the file system refuses a name that is not UTF-8")
+        self.assertEqual(self.errors(), [])
+        self.edit("adr-001-first-choice.md", "implementation_note: 実装した。", "implementation_note: native/stt。")
+        (self.root / "native/tts").mkdir(parents=True)
+        (self.root / "native/tts/lib.rs").write_text("", encoding="utf-8")
+        self.assertReported("implementation_note names 'native/stt'")
 
     def test_an_old_implementation_check_is_named_but_is_no_error(self):
         adrs = CATALOG.collect(self.root, [])

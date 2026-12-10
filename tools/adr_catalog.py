@@ -191,10 +191,11 @@ def collect(root: Path, errors: list[str]) -> dict[int, Adr]:
 
 def repository_files(root: Path) -> set[str]:
     """The files of the checkout, as git lists them (tracked and new, not ignored), or by walking
-    the folders outside SKIPPED_DIRS when git cannot."""
+    the folders outside SKIPPED_DIRS when git cannot. A name that is not UTF-8 is kept as the file
+    system gives it (surrogateescape, as os.walk does), so one such file does not stop the check."""
     try:
         run = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-                             capture_output=True, text=True, check=True, encoding="utf-8")
+                             capture_output=True, text=True, check=True, encoding="utf-8", errors="surrogateescape")
         names = {name for name in run.stdout.split("\0") if name and (root / name).is_file()}
         if names:
             return names
