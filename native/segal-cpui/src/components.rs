@@ -190,11 +190,12 @@ impl Widget for TooltipLabel<'_> {
 
             let icon_size = self.icon_size;
             let icon_color = self.icon_color;
-            let aria_label = format!("{}: {}", self.text, self.description);
+            // Named by the label, and the description told as its accessible description.
             let mut icon = ui
                 .canvas(icon_size, icon_size)
                 .rounded(icon_size * 0.5)
-                .aria_label(aria_label);
+                .aria_label(self.text)
+                .aria_description(self.description);
             icon = if self.focusable_icon {
                 icon.focusable().aria_role(Role::Button)
             } else {
@@ -232,8 +233,8 @@ fn info_mark_tooltip(ui: &mut Ui<'_>, mark: Option<Response>, label: &Response, 
 /// Top-level page or section heading with an optional tooltip subtitle.
 ///
 /// The subtitle is exposed via CPUI's `.tooltip(...)` on pointer hover, via a keyboard-focusable
-/// info mark (`DESIGN.md`: "a heading's mark takes focus itself"), and in the info mark's
-/// AccessKit label even before hover or focus.
+/// info mark (`DESIGN.md`: "a heading's mark takes focus itself"), and as the info mark's
+/// accessible description even before hover or focus.
 pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle: Option<&str>) {
     ui.row().w_fill().items_center().children(|ui| match subtitle {
         Some(sub) => {
@@ -725,7 +726,7 @@ mod tests {
         let _ = frame_at(&mut ctx, &mut target, &mut app, 16);
 
         // Before hover/focus: descriptions are NOT rendered inline and no tooltip popup is open,
-        // yet assistive technology can still read every description via accessible labels.
+        // yet assistive technology can still read every description, as an accessible description.
         assert!(!has_inline_text(&mut ctx, HEADER_SUBTITLE));
         assert!(!has_inline_text(&mut ctx, ROW1_DESC));
         assert!(!has_inline_text(&mut ctx, ROW2_DESC));
@@ -733,6 +734,9 @@ mod tests {
         assert!(has_accessible_description(&mut ctx, HEADER_SUBTITLE));
         assert!(has_accessible_description(&mut ctx, ROW1_DESC));
         assert!(has_accessible_description(&mut ctx, ROW2_DESC));
+        // The heading's mark is named by the heading and tells the subtitle as its description.
+        let mark = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("ASTAROT 設定（CPUI 基盤）"));
+        assert_eq!(mark.and_then(|(_, n)| n.description().map(str::to_owned)).as_deref(), Some(HEADER_SUBTITLE));
 
         // Keyboard focus: Tab 1 focuses section_header's info mark -> shows header subtitle tooltip.
         ctx.input.push_key(Key::Tab);
@@ -1053,11 +1057,10 @@ mod tests {
                         .find(|(_, n)| n.role() == Role::Label && n.value() == Some(label))
                         .and_then(|(_, n)| n.bounds())
                         .expect("label text bounds");
-                    let expected_aria = format!("{label}: {desc}");
                     let icon_bounds = tree
                         .nodes
                         .iter()
-                        .find(|(_, n)| n.label() == Some(expected_aria.as_str()))
+                        .find(|(_, n)| n.label() == Some(label) && n.description() == Some(desc))
                         .and_then(|(_, n)| n.bounds())
                         .expect("info icon bounds");
 

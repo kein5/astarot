@@ -169,7 +169,7 @@ impl Stage {
     }
 
     fn says(&self, words: &str) -> bool {
-        self.nodes().iter().any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|text| text.contains(words)))
+        self.nodes().iter().any(|(_, n)| [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains(words)))
     }
 
     /// The words of the tooltip that is open, if one is: CPUI's tooltip holds them as its text.

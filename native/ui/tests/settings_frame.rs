@@ -273,7 +273,7 @@ impl Stage {
 
     /// Every text of the screen.
     fn says(&self, words: &str) -> bool {
-        self.nodes().iter().any(|(_, n)| [n.label(), n.value()].into_iter().flatten().any(|text| text.contains(words)))
+        self.nodes().iter().any(|(_, n)| [n.label(), n.value(), n.description()].into_iter().flatten().any(|text| text.contains(words)))
     }
 
     /// The role and the name of the widget that has the keyboard.

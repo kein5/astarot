@@ -1,9 +1,10 @@
 //! Explicit Japanese-first font configuration for CPUI.
 //!
-//! In `cpui 0.1.3` (`cpui-render 0.1.3`), Windows CJK fallback defaults to Simplified Chinese
-//! (`msyh.ttc` / `simsun.ttc`) and ignores `FontSet::cjk_language`. Always pass a configured
-//! [`cpui::FontSet`] through [`cpui::Options::fonts`] so Japanese glyphs render with Japanese
-//! typefaces.
+//! Since `cpui 0.2.0` (cpui#326), CPUI's own fallback on Windows follows
+//! `FontSet::cjk_language` and draws Japanese text with Japanese typefaces. The app still passes
+//! a configured [`cpui::FontSet`] through [`cpui::Options::fonts`]: the font it draws first is
+//! its own choice (the packaged Noto Sans JP, or the font the user chose), with Japanese OS
+//! fonts after it, and `cjk_language` is `ja` whatever the interface language.
 //!
 //! The adopted font strategy places the unmodified variable font `NotoSansJP[wght].ttf`
 //! (weights 100–900 in a single external file) under `fonts/`, discovered at startup via
@@ -15,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use cpui::{FontSet, FontSpec};
 
-/// Default Japanese UI font stack on Windows (avoids `msyh.ttc` Simplified Chinese fallback).
+/// Default Japanese UI font stack on Windows.
 pub const DEFAULT_WINDOWS_UI_FONTS: &[&str] = &[
     "Yu Gothic UI",
     "BIZ UDGothic",
@@ -200,7 +201,7 @@ pub struct FontConfig {
     /// Optional user-selected font family from `FONT_FAMILY` in `config.json`.
     /// When non-empty, placed ahead of the default OS Japanese fallback stack.
     pub user_family: Option<String>,
-    /// Language tag used on platforms where CPUI supports `FontSet::cjk_language` (Linux).
+    /// The language that picks the glyph forms of Han characters (`FontSet::cjk_language`).
     pub cjk_language: String,
 }
 
@@ -301,8 +302,8 @@ impl FontConfig {
                 mono_specs.push(spec);
             }
         }
-        // Japanese UI fallback after Latin monospace faces so Japanese text in paths/logs avoids
-        // Simplified Chinese fallback while preserving ASCII backslash rendering.
+        // Japanese UI fallback after Latin monospace faces, so Japanese text in paths and logs is
+        // drawn with the same Japanese faces as the interface while ASCII backslashes stay.
         for &name in os_ui {
             let spec = font_spec_for_name(name, is_windows);
             if !mono_specs.contains(&spec) {

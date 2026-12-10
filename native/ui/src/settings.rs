@@ -76,8 +76,6 @@ const EXIT_SAVE_WAIT: Duration = Duration::from_secs(2);
 /// has not answered yet. The core runs a few requests at a time, and drops what still waits when
 /// it stops: a change queued behind checks of servers that take long is waited for this long.
 const EXIT_QUEUED_SAVE_WAIT: Duration = Duration::from_secs(12);
-/// How long a minimize this app asked for may go unseen before it is given up.
-const MINIMIZE_UNSEEN: Duration = Duration::from_secs(2);
 
 /// Additional UI-level sensitive keys redacted alongside `astarot_core::config::secrets::SECRET_SETTINGS`.
 const EXTRA_SENSITIVE_KEYS: &[&str] = &[
@@ -186,10 +184,12 @@ pub struct SettingsApp {
     closed_to_tray: bool,
     /// The window was hidden in the tray by its host, and not shown again yet.
     hidden_in_tray: bool,
-    /// The window was minimized by this app, and when: `true` once it was seen away (minimized,
-    /// or without the keyboard), until it is seen back. Its pages are not seen meanwhile. A
-    /// minimize that was never seen to happen is given up after [`MINIMIZE_UNSEEN`].
-    minimized: Option<(bool, Instant)>,
+    /// Whether the main window is minimized, as CPUI tells at each turn of the app. Its pages
+    /// are not seen meanwhile.
+    main_minimized: bool,
+    /// The main window, drawn with the keyboard while still read as minimized, has woken the
+    /// app once since it was minimized.
+    restore_woken: bool,
     close_config_on_exit: bool,
     place_saver: Mutex<PlaceSaver>,
     bench: BenchHooks,
@@ -502,7 +502,8 @@ impl SettingsApp {
             main_window_options: None,
             closed_to_tray: false,
             hidden_in_tray: false,
-            minimized: None,
+            main_minimized: false,
+            restore_woken: false,
             close_config_on_exit: true,
             place_saver: Mutex::new(PlaceSaver::default()),
             bench: BenchHooks::from_env(),
@@ -691,7 +692,7 @@ impl SettingsApp {
     /// Whether the window is minimized: its pages are not seen. A minimized window may still
     /// draw, and the Hotkeys page then binds the hotkeys again, as when another page is shown.
     fn window_minimized(&self) -> bool {
-        self.minimized.is_some() || self.platform.chrome.is_minimized() == Some(true)
+        self.main_minimized
     }
 
     pub fn closed_to_tray(&self) -> bool {
@@ -1516,19 +1517,16 @@ impl App for SettingsApp {
             return;
         }
 
-        // The visibility hotkey minimizes here, where there is a window to ask.
-        if self.visibility_hotkey.frame(ui.window_focused(), Instant::now()) {
-            ui.minimize_window();
-            self.minimized = Some((false, Instant::now()));
+        // A window drawn with the keyboard after it was minimized is back: the app's next turn
+        // reads so. CPUI runs `update` on a wake, not when the window comes back. Once for each
+        // time it was minimized: a wake also redraws the window, and a minimized window that
+        // still draws would otherwise wake the app again and again.
+        if self.main_minimized && ui.window_focused() && !std::mem::replace(&mut self.restore_woken, true) {
+            ui.waker().wake();
         }
-        // A window this app minimized is back once it is seen shown with the keyboard again.
-        if let Some((seen_away, since)) = self.minimized {
-            let away = self.platform.chrome.is_minimized() == Some(true) || !ui.window_focused();
-            if away {
-                self.minimized = Some((true, since));
-            } else if seen_away || since.elapsed() >= MINIMIZE_UNSEEN {
-                self.minimized = None;
-            }
+        // The visibility hotkey minimizes here, where there is a window to ask.
+        if self.visibility_hotkey.frame() {
+            ui.minimize_window();
         }
 
         let realtime_snap = self.realtime.as_ref().map(|rt| rt.snapshot());
@@ -1971,7 +1969,6 @@ impl App for SettingsApp {
 
         if window_actions.minimize {
             ui.minimize_window();
-            self.minimized = Some((false, Instant::now()));
         }
         if window_actions.toggle_maximize {
             ui.set_window_maximized(!ui.window_maximized());
@@ -2097,6 +2094,14 @@ impl App for SettingsApp {
     /// Runs when the app starts, when it is woken and after a window closes, also while no
     /// window draws: carries out what the OS side left in `Platform::commands`.
     fn update(&mut self, app: &mut AppControl<'_>) {
+        // Asked here and not in `ui`: a minimized window draws no frame on Windows.
+        let minimized = app.is_window_minimized(Window::MAIN);
+        if minimized && !self.main_minimized {
+            // Minimized again: its next return asks for a turn again.
+            self.restore_woken = false;
+        }
+        self.main_minimized = minimized;
+        self.visibility_hotkey.observe(self.main_minimized);
         if !self.commands_waker_set {
             self.commands_waker_set = true;
             let waker = app.waker();
@@ -2208,7 +2213,7 @@ impl SettingsApp {
         match action {
             // Minimizes the window, or brings back the window this key minimized. A second
             // press before the window was minimized takes the first one back.
-            "toggle_vrct_visibility" => match self.visibility_hotkey.press(Instant::now(), self.platform.chrome.is_minimized()) {
+            "toggle_vrct_visibility" => match self.visibility_hotkey.press(self.main_minimized) {
                 VisibilityPress::Restore => self.apply_command(AppCommand::ShowMainWindow),
                 VisibilityPress::Minimize | VisibilityPress::Cancel => CommandEffect::None,
             },
