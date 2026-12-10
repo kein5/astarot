@@ -84,9 +84,11 @@ fn text<'a>(job: &'a Json, key: &str) -> &'a str {
     job.get(key).and_then(Json::as_str).unwrap_or("")
 }
 
-/// How long [`finish`] waits before it calls a job stuck. It is not how long a job may take: a job
-/// writes and flushes real files, and a flush can stall for seconds while the disk is busy (a cold
-/// Windows runner right after the build, #1073), so the limit only catches a job that never ends.
+/// How long a test waits for a job to end ([`finish`]), or to reach a point the test waits for,
+/// before it calls the job stuck. It is not how long a job may take: a job writes and flushes real
+/// files before it reaches the network, and a flush can stall for seconds while the disk is busy (a
+/// cold Windows runner right after the build, #1073), so the limit only catches a job that never
+/// gets there.
 const STUCK: Duration = Duration::from_secs(60);
 
 /// Waits until the job is in a phase it stays in, and answers it.
@@ -381,7 +383,7 @@ fn cancel_keeps_no_partial_path_and_old_job_cannot_cancel_retry() {
     let (e, r) = (entered.clone(), release.clone());
     s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(Gated { data: Cursor::new(CONTENT.to_vec()), entered: e.clone(), release: r.clone() })) }));
     start(&s.manager).unwrap();
-    assert!(entered.wait(Duration::from_secs(1)));
+    assert!(entered.wait(STUCK));
     let old = text(&job(&s.manager), "job_id").to_string();
     s.manager.cancel("test-model", &old).unwrap();
     release.set();
@@ -692,7 +694,7 @@ fn cancel_aborts_a_blocked_body_and_never_publishes() {
     let (e, a) = (entered.clone(), aborted.clone());
     s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(Blocked { entered: e.clone(), aborted: a.clone() })) }));
     start(&s.manager).unwrap();
-    assert!(entered.wait(Duration::from_secs(1)));
+    assert!(entered.wait(STUCK));
     let id = text(&job(&s.manager), "job_id").to_string();
     s.manager.cancel("test-model", &id).unwrap();
     assert!(aborted.wait(Duration::from_millis(200)));
@@ -718,7 +720,7 @@ fn a_second_start_while_one_runs_is_busy() {
     let (e, r) = (entered.clone(), release.clone());
     s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(Gated { data: Cursor::new(CONTENT.to_vec()), entered: e.clone(), release: r.clone() })) }));
     start(&s.manager).unwrap();
-    assert!(entered.wait(Duration::from_secs(1)));
+    assert!(entered.wait(STUCK));
     assert_eq!(code(start(&s.manager).unwrap_err()), "download_busy");
     release.set();
     assert_eq!(phase(&finish(&s.manager)), "ready");
@@ -828,7 +830,7 @@ fn real_stopped_http_body_is_aborted_on_close() {
     let url = server.url("/body");
     s.manager.set_transport(Arc::new(move |_: &str| -> Result<Box<dyn Body>, Error> { Ok(Box::new(open_loopback(&url)?)) }));
     start(&s.manager).unwrap();
-    assert!(entered.wait(Duration::from_secs(2)));
+    assert!(entered.wait(STUCK));
     thread::sleep(Duration::from_millis(100));
     let began = Instant::now();
     assert!(s.manager.close(Duration::from_secs(1)));
