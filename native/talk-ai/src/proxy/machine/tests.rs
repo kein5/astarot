@@ -426,6 +426,77 @@ fn an_answer_the_checks_refuse_is_kept_as_blocked_and_not_spoken() {
     assert_eq!((last.role, last.outcome), (Role::Proxy, Some(Outcome::Blocked)));
 }
 
+/// The earlier lines a turn sends the engine, by role and text.
+fn earlier(context: &TurnContext) -> Vec<(Role, &str)> {
+    context.history.iter().map(|line| (line.role, line.text.as_str())).collect()
+}
+
+// CT-34 (docs/spec/contracts.md): a deferral the word filter refuses is not spoken, is kept as
+// blocked, and stays out of the earlier lines; the question joins them.
+#[test]
+fn a_deferral_the_word_filter_refuses_is_not_spoken_and_stays_out_of_the_earlier_lines() {
+    let mut machine = listening(Settings { blocked_words: vec!["本人".into()], ..settings() });
+    let effects = turn_at(&mut machine, "みお、本名なんていうの？", Some(A), 0);
+    assert!(evaluations(&effects).is_empty(), "no engine sees the question");
+    assert!(spoken(&effects).is_empty(), "{effects:?}");
+    assert_eq!(machine.state(), State::Listening);
+    let last = machine.transcript().entries().last().unwrap();
+    assert_eq!((last.role, last.text.as_str(), last.outcome), (Role::Proxy, safety::deferral(true), Some(Outcome::Blocked)));
+    let effects = turn_at(&mut machine, "みお、元気？", Some(A), 10_000);
+    assert_eq!(earlier(evaluations(&effects)[0]), [(Role::Heard, "みお、本名なんていうの？")]);
+    // A deferral the filter lets through joins them after its question.
+    let mut machine = listening(settings());
+    turn_at(&mut machine, "みお、本名なんていうの？", Some(A), 0);
+    machine.step(Input::PlaybackEnded { turn: 1, completed: true }, 3_000);
+    let effects = turn_at(&mut machine, "みお、元気？", Some(A), 10_000);
+    assert_eq!(earlier(evaluations(&effects)[0]), [(Role::Heard, "みお、本名なんていうの？"), (Role::Proxy, safety::deferral(true))]);
+}
+
+// CT-34 (docs/spec/contracts.md): the number of earlier lines a turn sends is limited: the newest
+// CONTEXT_LINES, in the order they were heard.
+#[test]
+fn a_turn_takes_only_the_newest_earlier_lines_up_to_their_limit() {
+    let mut machine = listening(settings());
+    let lines: Vec<String> = (0..CONTEXT_LINES + 8).map(|n| format!("we are planning event number {n}")).collect();
+    for (n, line) in lines.iter().enumerate() {
+        assert!(evaluations(&turn_at(&mut machine, line, Some(B), n as u64 * 2_000)).is_empty(), "not for the user");
+    }
+    let effects = turn_at(&mut machine, "Mio, are you coming?", Some(A), lines.len() as u64 * 2_000);
+    let newest: Vec<_> = lines[lines.len() - CONTEXT_LINES..].iter().map(|line| (Role::Heard, line.as_str())).collect();
+    assert_eq!(earlier(evaluations(&effects)[0]), newest);
+}
+
+// CT-34 (docs/spec/contracts.md): how long a line stays among the earlier lines depends on its age
+// and on whether a conversation is open. A line nobody engaged leaves after CONTEXT_MS; the lines of
+// a conversation stay while it is open, and leave by their age once it has closed.
+#[test]
+fn an_earlier_line_leaves_after_a_minute_unless_an_open_conversation_keeps_it() {
+    let mut machine = listening(settings());
+    let aside = "B mentions the party tonight";
+    assert!(evaluations(&turn_at(&mut machine, aside, Some(B), 0)).is_empty());
+    let first = "Mio, are you there?";
+    let effects = turn_at(&mut machine, first, Some(A), 10_000);
+    assert_eq!(earlier(evaluations(&effects)[0]), [(Role::Heard, aside)], "a line under a minute old is sent");
+    let answer = "Mio stepped away for a bit.";
+    machine.step(reply(1, answer), 11_500);
+    machine.step(Input::PlaybackEnded { turn: 1, completed: true }, 13_500);
+    // The conversation goes on past a minute after its first line.
+    answered(&mut machine, "when are they back?", Some(A), 50_000);
+    let effects = turn_at(&mut machine, "and after that?", Some(A), 80_000);
+    let lines = earlier(evaluations(&effects)[0]);
+    assert!(lines.contains(&(Role::Heard, first)) && lines.contains(&(Role::Proxy, answer)), "kept while the conversation is open: {lines:?}");
+    assert!(!lines.contains(&(Role::Heard, aside)), "a line nobody engaged left after a minute: {lines:?}");
+    let turn = machine.current_turn().unwrap();
+    machine.step(reply(turn, "Soon."), 81_500);
+    machine.step(Input::PlaybackEnded { turn, completed: true }, 83_500);
+    // Once the conversation has closed, its lines leave by their age.
+    machine.step(Input::Tick, 83_500 + WINDOW_MS);
+    let effects = turn_at(&mut machine, "Mio, are you back?", Some(A), 130_000);
+    let lines = earlier(evaluations(&effects)[0]);
+    assert!(!lines.contains(&(Role::Heard, first)), "{lines:?}");
+    assert!(lines.contains(&(Role::Heard, "and after that?")) && lines.contains(&(Role::Proxy, "Soon.")), "{lines:?}");
+}
+
 #[test]
 fn the_quiet_greeting_is_off_by_default_and_needs_a_quiet_room_with_one_speaker() {
     let mut machine = listening(settings());
