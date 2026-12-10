@@ -121,7 +121,7 @@ The hook rejects a message that is not a Conventional Commit before the commit i
 2. In the repository, run `python tools/dev.py setup --scope hooks` (or `mise run setup:hooks`). It runs `hk install`. With Git 2.54 or later the hooks go into the clone's Git config, and with an older Git into `.git/hooks`; either way every worktree of the clone shares them. Nothing else installs them.
 3. To skip the hooks for one commit, run `HK=0 git commit ...`. To remove them from the clone, run `hk uninstall`.
 
-The same command installs the pre-commit hook, which checks the staged files for keys and tokens, the workflows, the UI's TypeScript and JavaScript, the spec's diagram pages against their sources, and the links in Markdown ([docs/development.md](docs/development.md#git-hooks)).
+The same command installs the pre-commit hook. It checks the staged changes for keys and tokens. In the files the commit changes, it checks the workflows, the UI's TypeScript and JavaScript, the spec's diagram pages against their sources, and the links in Markdown, reading those files as they are in the working tree, not as they are staged ([docs/development.md](docs/development.md#git-hooks)). Stage a rebuilt diagram page together with its sources: a page left unstaged passes the check, and the commit keeps the old page.
 
 Without hk, `cog install-hook commit-msg` installs the same message check from [`cog.toml`](cog.toml) into `.git/hooks/commit-msg` (add `--overwrite` after `cog.toml` changes it). Install one or the other: with Git 2.54 or later both run, and the message is checked twice.
 
@@ -327,7 +327,7 @@ Changelog: user
 2. リポジトリの中で `python tools/dev.py setup --scope hooks`（または `mise run setup:hooks`）を実行します。このコマンドは `hk install` を実行します。Git 2.54 以降ではフックが複製の Git の設定に入り、それより古い Git では `.git/hooks` に入ります。どちらでも、その複製のすべての作業ツリーがフックを共有します。ほかの手順ではフックは入りません。
 3. 1 回のコミットだけフックを飛ばすときは `HK=0 git commit ...` を実行します。複製からフックを外すときは `hk uninstall` を実行します。
 
-同じコマンドで pre-commit フックも入ります。pre-commit フックはステージしたファイルのキーとトークン、ワークフロー、UI の TypeScript と JavaScript、仕様の図のページとその元、Markdown のリンクを検査します（[docs/development.md](docs/development.md#gitのフック)）。
+同じコマンドで pre-commit フックも入ります。pre-commit フックは、ステージした変更のキーとトークンを検査します。コミットが変えるファイルについては、ワークフロー、UI の TypeScript と JavaScript、仕様の図のページとその元、Markdown のリンクを検査します。このときは、ステージした内容ではなく、作業ツリーにあるファイルを読みます（[docs/development.md](docs/development.md#gitのフック)）。作り直した図のページは、元の資料と一緒にステージします。ステージしないままのページは検査を通り、コミットには古いページが残ります。
 
 hk を使わないときは、`cog install-hook commit-msg` が [`cog.toml`](cog.toml) から同じメッセージの検査を `.git/hooks/commit-msg` に入れます（`cog.toml` でこの検査が変わったあとは `--overwrite` を付けます）。両方は入れず、どちらか一方だけを入れてください。Git 2.54 以降では両方が動き、メッセージを 2 回検査します。
 
