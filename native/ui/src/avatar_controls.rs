@@ -109,6 +109,9 @@ pub struct AvatarControls {
     waiting: [Option<bool>; 3],
     /// The languages asked for and not chosen yet: (the user's, the language's key).
     languages: Vec<(bool, String)>,
+    /// How many languages were asked for so far: the choices read for one ask are not used for
+    /// a later one.
+    language_asks: u64,
 }
 
 impl AvatarControls {
@@ -141,7 +144,13 @@ impl AvatarControls {
         if let Some((language, country)) = language_of_tag(tag) {
             self.languages.retain(|(asked, _)| *asked != yours);
             self.languages.push((yours, format!("{language}\u{1f}{country}")));
+            self.language_asks += 1;
         }
+    }
+
+    /// How many languages were asked for so far.
+    pub fn language_asks(&self) -> u64 {
+        self.language_asks
     }
 
     /// Drops every value that waits, and the languages asked for.
@@ -236,5 +245,19 @@ mod tests {
         assert!(controls.has_language());
         controls.forget();
         assert!(!controls.is_waiting() && !controls.has_language());
+    }
+
+    #[test]
+    fn each_language_asked_for_is_counted_also_after_the_avatar_changed() {
+        let mut controls = AvatarControls::new();
+        controls.ask_language(true, "ja-JP");
+        assert_eq!(controls.language_asks(), 1);
+        // Dropped with the avatar, then asked for again: a new ask, whose choices are read anew.
+        controls.forget();
+        controls.ask_language(true, "ja-JP");
+        assert_eq!(controls.language_asks(), 2);
+        // A tag no language has asks for nothing.
+        controls.ask_language(false, "xx-YY");
+        assert_eq!(controls.language_asks(), 2);
     }
 }

@@ -310,9 +310,9 @@ pub struct SettingsApp {
     /// single-line captions on its way.
     avatar_controls: AvatarControls,
     captions_press: crate::core_link::RequestSlot,
-    /// The language choices were asked to be read again for a language an avatar's toggle asked
-    /// for.
-    avatar_language_read: bool,
+    /// The language choices were asked to be read again for the languages an avatar's toggles
+    /// asked for, by how many had been asked for then: a later ask reads them again.
+    avatar_language_read: Option<u64>,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -586,7 +586,7 @@ impl SettingsApp {
             experimental: ExperimentalPage::new(),
             avatar_controls: AvatarControls::new(),
             captions_press: crate::core_link::RequestSlot::new(),
-            avatar_language_read: false,
+            avatar_language_read: None,
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme,
@@ -2277,6 +2277,11 @@ impl SettingsApp {
     /// control panel's, once each has settled, and chooses the languages asked for.
     fn follow_avatar(&mut self, link: &CoreLink) {
         self.avatar_controls.hear(link, crate::avatar_controls::controls_on(&self.config));
+        // Dropped languages (another avatar, the controls turned off) take their read with them,
+        // also when nothing else waits.
+        if !self.avatar_controls.has_language() {
+            self.avatar_language_read = None;
+        }
         if !self.avatar_controls.is_waiting() || !link.is_ready() {
             return;
         }
@@ -2308,17 +2313,16 @@ impl SettingsApp {
             }
         }
         // The languages are chosen once their choices are read again: another screen may have
-        // changed the preset in use since they were read.
-        if !self.avatar_controls.has_language() {
-            self.avatar_language_read = false;
-        }
-        if self.avatar_controls.has_language() && !self.avatar_language_read {
+        // changed the preset in use since they were read. A language asked for later is read
+        // for again, and an earlier read on its way is dropped.
+        let asks = self.avatar_controls.language_asks();
+        if self.avatar_controls.has_language() && self.avatar_language_read != Some(asks) {
             self.languages.refresh();
-            self.avatar_language_read = true;
+            self.avatar_language_read = Some(asks);
         }
         let _ = self.languages.poll(link, now);
         if self.languages.is_fresh()
-            && self.avatar_language_read
+            && self.avatar_language_read == Some(asks)
             && let Some((yours, key)) = self.avatar_controls.take_language()
         {
             let asked = if yours { self.languages.set_yours(link, &key) } else { self.languages.set_target(link, 0, &key) };
@@ -2327,7 +2331,7 @@ impl SettingsApp {
                 self.avatar_controls.keep_language(yours, key);
             }
             // The next language is chosen from choices read again after this one.
-            self.avatar_language_read = false;
+            self.avatar_language_read = None;
         }
     }
 
