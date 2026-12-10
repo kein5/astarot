@@ -188,6 +188,10 @@ class AdrCatalogFixtureTests(unittest.TestCase):
         self.edit("adr-001-first-choice.md", "implementation_note: 実装した。",
                   "implementation_note: native/tts の src/client.rs と client.rs。audio/pcm、0.3.0、DirectML.dll、TERMS.txt。")
         self.assertEqual(self.errors(), [])
+        # A media type stays a word when the repository gets a folder of its name.
+        (self.root / "audio").mkdir()
+        (self.root / "audio/other.txt").write_text("", encoding="utf-8")
+        self.assertEqual(self.errors(), [])
         # A folder written with a slash at its end is the same folder.
         self.edit("adr-001-first-choice.md", "native/tts の", "native/tts/ の")
         self.assertEqual(self.errors(), [])

@@ -68,6 +68,9 @@ STALE_EXIT = 3
 # only names of the repository's own files are checked.
 PATH_SUFFIXES = (".rs", ".md", ".json", ".toml", ".py", ".ts", ".tsx", ".js", ".mjs", ".yml", ".yaml", ".sh")
 NOTE_WORD = re.compile(r"[A-Za-z0-9_@./-]+")
+# A media type (audio/pcm, application/json) is a word, whatever folders the repository has: the
+# top-level types of the IANA registry.
+MEDIA_TYPE = re.compile(r"^(?:application|audio|example|font|haptics|image|message|model|multipart|text|video)/[A-Za-z0-9.+-]+$")
 
 
 class Adr:
@@ -208,14 +211,15 @@ def note_paths(note: str, files: set[str]) -> list[str]:
     """The words of an implementation_note that name a file or folder the checkout does not have.
     A word that starts with a folder at the root is looked up from the root; another (a file name
     alone, or a path inside a crate such as pipewire/managed.rs) may end any path. A folder may be
-    written with a slash at its end. A word without a file suffix whose first folder is not at the
-    root is not read: it cannot be told from a word such as audio/pcm, so a note that names a
+    written with a slash at its end. A media type (MEDIA_TYPE) is never a path, even when the
+    repository has a folder of that name. A word without a file suffix whose first folder is not at
+    the root is not read: it cannot be told from a word that is not a path, so a note that names a
     removed top-level folder (packages/segal after packages/ is gone) is not reported."""
     folders = {name.split("/", 1)[0] for name in files if "/" in name}
     missing = []
     for word in NOTE_WORD.findall(note):
         word = word.rstrip(".-/")
-        if not word or word.startswith((".", "/", "@")):
+        if not word or word.startswith((".", "/", "@")) or MEDIA_TYPE.match(word):
             continue
         rooted = "/" in word and word.split("/", 1)[0] in folders
         if not rooted and not word.endswith(PATH_SUFFIXES):
