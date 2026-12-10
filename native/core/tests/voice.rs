@@ -2181,6 +2181,60 @@ fn speech_goes_through_a_running_conversion_when_chosen() {
     run.ui.stop();
 }
 
+// CT-22 (docs/spec/contracts.md): the TTS and conversion switches are apart. Turning TTS off
+// leaves the conversion running; turning the conversion off leaves TTS on, and the speech it is
+// reading goes on to its end.
+#[test]
+fn turning_the_conversion_off_leaves_tts_on_and_its_speech_playing() {
+    let run = converting_run();
+    let server = FakeTts::speechcpp(3.0);
+    server.set_pace(Duration::from_millis(15));
+    let mic = source("Mic (Realtek)").id.to_json();
+    let (_files, options) = rvc_files("convert");
+    assert_eq!(run.settings(json!({ "mode": "original", "japanese_url": server.url }))["status"], 200);
+    assert_eq!(start_direct(&run, json!({ "source": mic, "mode": "converted", "options": options }))["status"], 200);
+    eventually("the conversion is verified", || run.ui.ok("/get/data/direct_voice_state", None)["conversion_verified"] == true);
+    let converting = || {
+        let state = run.ui.ok("/get/data/direct_voice_state", None);
+        (state["requested"].clone(), state["active"].clone(), state["generation"].clone())
+    };
+    let before = converting();
+    assert_eq!((before.0.clone(), before.1.clone()), (json!(true), json!(true)));
+
+    // TTS on and off leaves the conversion as it was.
+    eventually("TTS turns on", || run.enable()["result"]["tts_enabled"] == true);
+    assert_eq!(run.ui.ok("/run/disable_tts", None)["tts_enabled"], false);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(converting(), before, "turning TTS off touched the conversion");
+
+    // The conversion off while TTS reads: TTS stays on and the speech is not cut. The speech has
+    // an output of its own at the server's 24 kHz, apart from the conversion's 48 kHz on the same
+    // device, and the conversion is turned off once that output has audio and the speech is not
+    // over (`active` is set before the speech is made).
+    eventually("TTS turns on", || run.enable()["result"]["tts_enabled"] == true);
+    let generation = run.generation();
+    let speech_played = || run.voice.played().iter().filter(|p| p.device == OUTPUT && p.rate != 48000).map(|p| p.bytes.len()).sum::<usize>();
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "v-1", "message": "goes on" })));
+    eventually("the speech is audible", || speech_played() > 0);
+    let status = run.status();
+    assert_eq!((status["active"].clone(), status["completed"].clone()), (json!(true), json!(0)), "the speech was over before the conversion was turned off: {status}");
+    run.ui.ok("/run/stop_direct_voice", None);
+    eventually("the conversion stops", || {
+        let state = run.ui.ok("/get/data/direct_voice_state", None);
+        state["requested"] == false && state["pending"] == false && state["stopping"] == false
+    });
+    let status = run.status();
+    assert_eq!((status["tts_enabled"].clone(), status["tts_generation"].clone(), status["cancelled"].clone()), (json!(true), generation, json!(0)), "{status}");
+    server.set_pace(Duration::ZERO);
+    eventually("the speech plays to its end", || run.status()["completed"] == 1);
+    assert_eq!((run.status()["cancelled"].clone(), run.status()["dropped"].clone()), (json!(0), json!(0)));
+    assert_eq!(speech_played(), (24000.0 * 3.0) as usize * 2, "the speech was cut or played twice");
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "v-2", "message": "next" })));
+    eventually("the next message is spoken", || run.status()["completed"] == 2);
+    assert_eq!(spoken_inputs(&server), ["goes on", "next"]);
+    run.ui.stop();
+}
+
 fn sha(data: &[u8]) -> String {
     astarot_voice_conversion::runtime::sha256_hex(data)
 }
