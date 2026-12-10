@@ -101,14 +101,14 @@ class CitedIdTests(unittest.TestCase):
         self.assertEqual(english_version("| RO-01 | one |\n"), "| RO-01 | one |\n")
 
     def test_a_citation_is_checked_by_its_prefix(self):
-        ids, adrs = {"RO-01", "CT-30"}, {12}
-        text = ("// RO-01 and CT-30 (ADR-012)\n// RO-02, CT-31 and ADR-999\n// ARR-01, SEC-02, RO-1, RO-012\n"
-                "// 契約のCT-32、ADR-998参照\n")
+        ids, adrs = {"RO-01", "CT-98"}, {12}
+        text = ("// RO-01 and CT-98 (ADR-012)\n// RO-02, CT-99 and ADR-999\n// ARR-01, SEC-02, RO-1, RO-012\n"
+                "// 契約のCT-97、ADR-998参照\n")
         self.assertEqual(unknown_citations("a.rs", text, ids, adrs), [
             "a.rs:2: RO-02 is not in docs/spec/realtime-path.md",
-            "a.rs:2: CT-31 is not in docs/spec/contracts.md",
+            "a.rs:2: CT-99 is not in docs/spec/contracts.md",
             "a.rs:2: ADR-999 has no file in docs/adr",
-            "a.rs:4: CT-32 is not in docs/spec/contracts.md",
+            "a.rs:4: CT-97 is not in docs/spec/contracts.md",
             "a.rs:4: ADR-998 has no file in docs/adr",
         ])
 

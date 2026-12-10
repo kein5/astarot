@@ -6,6 +6,8 @@ Promises that must not change, and the tests that check them. New features and c
 
 `AGENTS.md` and `PRODUCT.md` in the Basis column are policies agreed with the user. A contract whose Checked by column says "Manual" is kept by review or by a check on real hardware at every change.
 
+A test that checks a contract names it in a comment just above the test, as in `// CT-21 (docs/spec/contracts.md): a stop cuts speech and its queue and keeps TTS on.` When you add a contract or change what checks it, add that comment to the test too. `tests/devtools/test_contract_tests.py` fails when a contract has no such test and its Checked by column does not say "Manual" alone, and `tests/devtools/test_spec_named_tests.py` checks that the files and test names in Checked by exist.
+
 ## Compatibility
 
 | ID | Contract | Basis | Checked by |
@@ -65,6 +67,8 @@ Promises that must not change, and the tests that check them. New features and c
 変えてはいけない約束と、それを確かめているテスト。新しい機能や変更は、ここにある契約を破らないようにする。契約を変えるときは、理由と移行の手順を決めてからこの表を直す。
 
 根拠の欄の`AGENTS.md`と`PRODUCT.md`は、ユーザーと合意した方針である。確かめているものの欄が「手動」の契約は、変更のたびにレビューか実機の確認で守る。
+
+契約を確かめる試験は、その試験のすぐ上のコメントで契約を名指す（例: `// CT-21 (docs/spec/contracts.md): a stop cuts speech and its queue and keeps TTS on.`）。契約を足したときや、確かめる試験を変えたときは、試験にもこのコメントを付ける。`tests/devtools/test_contract_tests.py` は、名指す試験がなく、確かめているものの欄が「手動」だけでもない契約があると失敗する。`tests/devtools/test_spec_named_tests.py` は、確かめているものの欄にあるファイルと試験の名前があることを確かめる。
 
 ## 互換性
 
