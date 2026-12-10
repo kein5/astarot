@@ -638,19 +638,28 @@ impl LocalTranslation for StuckUnload {
 }
 
 // #1341: the end of the run stops the local model, but a translation in flight may keep it for
-// two minutes. The end waits 5 s at most, says so in the log, and goes on.
+// two minutes. The end waits 5 s at most, says so in the log, and goes on. The test gives a short
+// wait of its own: with 5 s of real time, a runner that stopped for a few seconds made the answer
+// miss the test's 10 s limit (#1073).
 #[test]
 fn the_end_of_the_run_waits_five_seconds_at_most_for_the_local_model_to_stop() {
+    assert_eq!(astarot_core::controller::Services::default().translation.local_stop_wait, Duration::from_secs(5), "the app's wait");
+    let wait = Duration::from_millis(300);
     let dir = tempfile::tempdir().unwrap();
     let release = Arc::new((Mutex::new(false), Condvar::new()));
     let local = Arc::new(StuckUnload(Arc::clone(&release)));
-    let services = Setup::default().services.with(|s| s.translation.local = Arc::new(move |_| local.clone() as Arc<dyn LocalTranslation>));
+    let services = Setup::default().services.with(|s| {
+        s.translation.local = Arc::new(move |_| local.clone() as Arc<dyn LocalTranslation>);
+        s.translation.local_stop_wait = wait;
+    });
     let ui = Ui::with(Setup { dir: Some(dir.path().to_path_buf()), services, ..Setup::default() });
     ui.ready();
     let began = Instant::now();
+    // The unload holds the model for a minute, until the test lets it go: an answer within the
+    // test's limit is an end that did not wait for it.
     assert_eq!(ui.ok("/run/shutdown", None), true);
     let took = began.elapsed();
-    assert!((Duration::from_millis(4900)..Duration::from_secs(9)).contains(&took), "the end took {took:?}");
+    assert!(took >= wait, "the end took {took:?}, less than its wait");
     ui.flush_log();
     let log = std::fs::read_to_string(dir.path().join("logs").join("process.log")).unwrap_or_default();
     assert!(log.contains("shutdown: the local translation did not stop in time"), "{log}");
