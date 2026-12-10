@@ -28,7 +28,8 @@ biome = "2.6.6"
 actionlint = "1.7.12"
 shellcheck = "0.11.0"
 zizmor = "1.32.0"
-# The Rust crates: cargo-deny for licenses, advisories and sources; cargo-nextest runs the tests.
+# The Rust crates: cargo-deny for licenses, bans and sources (osv-scanner checks advisories);
+# cargo-nextest runs the tests.
 # mise's registry has no cargo-nextest, so it comes from its GitHub releases (see [tool_alias]).
 cargo-deny = "0.20.2"
 cargo-nextest = { version = "0.9.151", version_prefix = "cargo-nextest-" }

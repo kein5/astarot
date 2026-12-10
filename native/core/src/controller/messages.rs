@@ -2,9 +2,12 @@
 //! typed message (`/run/send_message_box`) and the text the microphone, the speaker and OCR
 //! recognise go through the same steps.
 //!
-//! word filter (recognised text only) → repeat check → translation → readings → chatbox →
-//! overlay → clipboard (microphone only) → the UI → WebSocket → the conversation log →
-//! translation history → speech.
+//! word filter (recognised text only) → repeat check → speech of the original → translation →
+//! readings → chatbox → speech of the translation → VR overlay → clipboard (microphone only) →
+//! the UI → WebSocket → the conversation log → translation history.
+//!
+//! Only a typed message and the microphone's text are spoken. The translation is spoken before
+//! the VR overlay because drawing the overlay's picture takes tens of milliseconds (#556).
 //!
 //! Every output runs on its own: one that fails is reported (`/run/message_output_error`,
 //! `MESSAGE_OUTPUT_FAILED`) and the others still run. Nothing here writes the user's text to the
@@ -321,7 +324,8 @@ pub(crate) struct MicVoice {
 pub enum SpeechStage {
     /// Before translation: the original only ("original" voice mode).
     Original,
-    /// After translation, outputs and history ("translated" voice mode).
+    /// After translation, right after the chatbox and before the other outputs ("translated"
+    /// voice mode).
     Translated,
 }
 

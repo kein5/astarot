@@ -75,22 +75,12 @@ Each window shows the notices of the answers to its own requests: the settings w
 
 Responses and notifications have the same shape. A notification is not a response to a request: the core sends it on its own, like a "Notification" in LSP or JSON-RPC (the UI does not reply).
 
-### stdout delivery and stalls
+### stdout delivery
 
-- One dedicated thread serializes the writes. When the queue is empty, it waits on a condition variable with no deadline and does not poll. Responses and notifications are taken out before diagnostic logs. Up to 200 diagnostic logs are kept, and beyond that the oldest are dropped first.
-- Responses to requests (including periodic state reads), final messages, errors and completion notifications are not coalesced and are kept in the order they were queued. Of the success notifications that come from `mainloop.run`, only the following replace an undelivered entry with the same key by the newest value. The JSON shape and the status code do not change.
-
-| Notification | Coalescing key and condition | Why the newest value is enough |
-|---|---|---|
-| `/run/vr_panel_pointer` | The endpoint. Coordinates or `null` | The current position for the hover display in VR. Contains no click actions |
-| `/run/check_mic_volume`, `/run/check_speaker_volume` | Per endpoint. Numbers only | Replaces the current value of the volume meter |
-| `/run/realtime_caption` | A non-empty `partial` with the same `source`, `generation`, `namespace` and `item_id` | Replaces the full text of the same caption line. A different utterance is a different line, so it is not coalesced. An empty string retires the line, so it is kept |
-
-- A coalesced value goes to the new queue position. The remaining lines keep their order, and a state later than a start response is never sent before that response. A caption's `final`, `translated`, `discarded` and `outcome` remove the waiting partial with the same key. The delivery result `outcome` has no text and is kept as a final notification that is not coalesced ([Data formats](data-and-persistence.md#realtime-captions-and-delivery-outcomes)). Late partials are also ignored for keys whose final line is waiting and for the 256 keys most recently taken out. A partial that is being written is handled by the single writer before the final line.
-- There are at most 64 coalescing keys. An unknown shape, an unknown notification or a new key with no free slot is kept as an ordinary line, and other caption lines and the like are not dropped. So there is no limit on the total number or total bytes of lines that must be kept.
-- A separate watch thread records once in `error.log` when no write has completed for 20 seconds while undelivered lines (including one being written) exist. The record gives the counts of kept lines, coalesced lines, diagnostic logs, lines being written and lines dropped in total. The next completed write records the recovery once. The writer and the watcher wait on separate condition variables. The watcher is woken by a signal only for the first queued line when no deadline is set, for the first success after a stall was reported, and for stopping. Ordinary queuing and completion do not wake it; it reads the latest progress time when the set deadline is reached. If the queue is empty at that point, it goes back to waiting with no deadline, and after reporting a stall it also waits with no deadline until recovery. A stall alone does not cause shutdown, a restart or requests to run again.
-- On a temporary `OSError` (such as Errno 22 on Windows), the same output line is tried up to 3 times. So that a partly written line is not joined to the next JSON, after a failure a newline must be written and flushed successfully before the next attempt. A failed newline also counts as an attempt. A broken pipe, a closed stdout and similar errors end the attempts for that line. A line given up on is recorded in `error.log` with the total count of dropped lines, and later successes do not clear that record or the total. After 50 lines fail in a row, the existing frontend-lost callback is called (the process exits if none is registered). A success resets only the count of failures in a row.
-- `sidecarSession.ts`, which the UI's `StartPythonController.tsx` uses, ignores empty lines, records lines with invalid JSON and goes on reading the following lines. When a flush fails, the whole line may already have arrived. The current format has no acknowledgment, so duplicates from retries cannot be told apart, and exactly-once delivery is not guaranteed. If transport diagnostics fail, they are not written back to stdout.
+- The core hands each answer and notification, as one line of JSON, to the sink the shell gave it (`Sink` in `native/core/src/backend.rs`), on the thread that made the line. The lines pass one at a time through the feed that numbers them (`Feed::send` in `native/core/src/ui_snapshot.rs`), so they reach the sink in the order of their generations.
+- The shell sends each line to the main window on the Tauri channel that `backend_start` was given (`start_run` in `src-tauri/src/backend_host.rs`). It does not hold, coalesce, retry or time the lines, and it passes over a send that fails without recording it. The settings window hears the run through the shell's view of it, as "Message paths" above describes.
+- `sidecarSession.ts`, which the UI's `StartPythonController.tsx` uses, ignores empty lines, records lines with invalid JSON and goes on reading the following lines.
+- Up to 0.4, the Python sidecar wrote stdout through its own writer thread, which coalesced some notifications, kept a limited number of diagnostic logs, retried failed writes and recorded stalls in `error.log`. The core has none of these.
 
 ### Status codes
 
@@ -214,7 +204,7 @@ The Rust core also reports with an exit code when it stops while getting ready (
 
 Both `failed` and `stopped` set `IsBackendReady` to false and disable global hotkeys and sending from Quick Chat. If the core exits after initialization, the main screen stays and does not go back to the inoperable starting display. The main feature switches keep their last confirmed values but are not shown as running: their text and accessible names say that the connection was lost, and they are disabled. While the core is not running, these switches send no requests.
 
-The core is started, given input and stopped with the Tauri commands `backend_start`, `backend_write` and `backend_kill` (`src-tauri/src/backend_host.rs`). All three accept calls only from the `main` window and return `backend_forbidden` to other windows. Input and stop work only when the session ID handed out at start matches the current run. A new start stops the previous run first. The app does not include the shell plugin (up to 0.4 it started the Python sidecar). Links open only through the opener plugin's list. The UI does not read or write files or make HTTP requests itself, so the app does not include the fs and http plugins (security audit SEC-05). `src-ui/logics/common/appPermissions.test.ts` checks the permission list against how the UI makes its calls.
+The core is started, given input and stopped with the Tauri commands `backend_start`, `backend_write` and `backend_kill` (`src-tauri/src/backend_host.rs`). `backend_start` and `backend_kill` accept calls only from the `main` window, and `backend_write` from `main` and the `settings` window (#1236). Each returns `backend_forbidden` to other windows. Input and stop work only when the session ID handed out at start matches the current run. A new start stops the previous run first. The app does not include the shell plugin (up to 0.4 it started the Python sidecar). Links open only through the opener plugin's list. The UI does not read or write files or make HTTP requests itself, so the app does not include the fs and http plugins (security audit SEC-05). `src-ui/logics/common/appPermissions.test.ts` checks the permission list against how the UI makes its calls.
 
 These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/common/sidecarSession.test.ts` and `ipcClient.test.ts`, which simulate spawn and child-process events.
 
@@ -291,7 +281,7 @@ Talk AI was the experimental feature `talk_ai` and graduated by the decision of 
 
 `/get/data/talk_ai_status` returns `phase` (`idle`, `connecting`, `ready`, `failed`), `error` (a fixed code or `null`), `sending_audio` and `sending_screen`. At the stage that handles the connection and the consent, neither audio nor screen is captured, and both sending states are `false`. It also returns whom the conversation is with as `provider_id` and `provider_name` (the catalog's `id` and `name`), as `share_output` whether the answer is being played into a virtual microphone, and as `manual_turns` whether the user ends each turn with `/set/data/talk_ai_end_turn` (vLLM-Omni). Without a conversation, these are `null`, `null`, `false` and `false`. Every window draws the sending state from these fields, whichever window started the conversation (#1498).
 
-`/run/talk_ai_status` notifies when the session has connected and when it ended. It carries the same `session_id` as the responses.
+`/run/talk_ai_status` notifies when the session has connected, when the voice starts to be sent and when it ended. It carries the same `session_id` as the responses. `sending_audio` turns `true` when the first block of the microphone comes that VRChat does not hold back. That is usually after `/set/enable/talk_ai_audio` has answered with `false`, and the notification then says `true`, once (#2090). Nothing orders that notification against the answer, so on rare occasions the answer comes after it and says `false` until the next `/get/data/talk_ai_status`. Once `true`, `sending_audio` stays `true` while VRChat holds the microphone back, and turns `false` when the conversation's audio stops. While VRChat holds the microphone back from the start, it does not turn `true`.
 
 From stage 4, after the `phase: "ready"` response, the screen shows the indicator that the voice is being sent. Then the current `session_id` and `indicator_visible: true` are passed to `/set/enable/talk_ai_audio`. The answer's voice goes to the system's output by default. Another output is named in `output`; to send it to a virtual microphone, `share_output: true` is passed as well. The microphone the conversation records is the Device page's (the chosen one, or the default it follows), else the system's default. On every one of these paths it is checked against the output first (#1402). While the answer goes into a virtual microphone, a microphone that records it is refused with 400 `talk_microphone_feedback` before anything is opened or stopped: the other end of that virtual cable, by the same naming rules as the captions' `realtime_endpoint_feedback` (the Steam Streaming Microphone pair, VB-CABLE, Voicemeeter and the other cables they classify), or on Linux one of the app's own nodes such as its virtual microphone. The system's output is refused as the answer's output when it is a virtual cable or one of the app's own nodes, so an answer played there reaches no microphone. Microphone transcription stops during the conversation. While the voice is being sent, the microphone's `/set/enable/transcription_send` and `/run/start_realtime_asr` answer 409 with `talk_microphone_in_use`. A microphone transcription start still in progress when `/set/enable/talk_ai_audio` arrives gives way to the conversation and answers the same, and the conversation does not wait for it. After the conversation ends, the user can turn transcription back on.
 
@@ -426,22 +416,12 @@ flowchart LR
 
 応答と通知は同じ形である。通知は要求に対する応答ではなく、中核が自分から送るもので、LSPやJSON-RPCの「Notification」にあたる（UIは返事をしない）。
 
-### stdoutの配送と詰まり
+### stdoutの配送
 
-- 専用スレッド1本が書き込みを直列化する。キューが空なら条件変数で期限なしに待ち、ポーリングしない。応答・通知は診断ログより先に取り出す。診断ログは200件まで保持し、超えた分は古いものから捨てる。
-- 要求への応答（定期的な状態取得を含む）、確定メッセージ、エラー、完了通知は集約せず、投入順に保持する。`mainloop.run`から来た成功通知のうち、次のものだけは、未配送の同じキーを最新値に置き換える。JSONの形や状態コードは変えない。
-
-| 通知 | 集約のキー・条件 | 最新値で足りる理由 |
-|---|---|---|
-| `/run/vr_panel_pointer` | エンドポイント。座標または`null` | VRのhover表示用の現在位置。クリック操作は含まない |
-| `/run/check_mic_volume`、`/run/check_speaker_volume` | エンドポイントごと。数値のみ | 音量メーターの現在値を置き換える |
-| `/run/realtime_caption` | `source`・`generation`・`namespace`・`item_id`が同じ、空でない`partial` | 同じ字幕行の全文を置き換える。別の発話は別の行なので集約しない。空文字は行を退役させる操作なので保持する |
-
-- 集約した値は新しい投入位置に置く。残った行同士の順序を保ち、開始応答より後の状態をその応答より先に送らない。字幕の`final`・`translated`・`discarded`・`outcome`は同じキーの待機中のpartialを取り除く。配送結果の`outcome`は本文を持たず、集約しない確定通知として保持する（[データ形式](data-and-persistence.md#リアルタイム字幕と配送結果)）。確定行が待機中のキーと、取り出した直近256キーへの遅いpartialも無視する。書き込み中のpartialは1本のwriterで確定行より先に処理する。
-- 集約用のキーは最大64件。不明な形、未知の通知、枠がない新規キーは通常の行として保持し、別の字幕行などを捨てない。このため、保持が必要な行の総数・総バイト数に上限はない。
-- 別の監視スレッドが、未配送の行（書き込み中を含む）がある状態で20秒書き込みを完了できなかったことを、`error.log`に1回記録する。保持行、集約行、診断ログ、書き込み中、累積欠落の件数を添える。次に書き込みを完了すると復旧を1回記録する。writerと監視は別の条件変数で待つ。監視を通知で起こすのは、期限未設定時の最初の投入、詰まりを報告したあとの最初の成功、停止だけである。通常の投入・完了では起こさず、設定済みの期限に達してから最新の進捗時刻を読む。その時点でキューが空なら期限なしの待機に戻り、詰まりの報告後も復旧まで期限なしで待つ。詰まりだけでは終了・再起動・要求の再実行をしない。
-- 一時的な`OSError`（WindowsのErrno 22など）は同じ出力行を最大3回試す。途中まで出た行と次のJSONが連結しないよう、失敗後は改行の書き込みとflushを成功させてから次の試行へ進む。改行の失敗も試行回数に含める。壊れたパイプ・閉じたstdoutなどはその行の試行を打ち切る。配送を断念した行は累積欠落件数とともに`error.log`に記録し、後続の成功でその記録や累計を消さない。50行の連続失敗で既存のフロントエンド消失コールバックを呼ぶ（未登録時は終了）。成功で連続失敗数だけを戻す。
-- UIの`StartPythonController.tsx`が使う`sidecarSession.ts`は空行を無視し、不正なJSONの行を記録して後続の行を読む。flushの失敗時には、行全体がすでに届いている可能性もある。再試行による重複は受信確認のない現行形式では判別できず、厳密な一度限りの配送は保証しない。輸送の診断が失敗してもstdoutへ書き戻さない。
+- 中核は、答えと通知を1行のJSONにして、殻から渡されたsink（`native/core/src/backend.rs`の`Sink`）に、その行を作ったスレッドで渡す。行は番号を付けるfeed（`native/core/src/ui_snapshot.rs`の`Feed::send`）を1本ずつ通るので、世代の順にsinkへ届く。
+- 殻は、各行を`backend_start`に渡されたTauriのチャネルでmainウィンドウへ送る（`src-tauri/src/backend_host.rs`の`start_run`）。行をためない、集約しない、再送しない、時間を計らない。送信に失敗しても記録せずに次へ進む。設定ウィンドウは、上の「経路」のとおり、殻が持つ実行の写しから実行を知る。
+- UIの`StartPythonController.tsx`が使う`sidecarSession.ts`は空行を無視し、不正なJSONの行を記録して後続の行を読む。
+- 0.4までは、Pythonのサイドカーが専用の書き込みスレッドでstdoutに書き、一部の通知の集約、診断ログの件数の上限、失敗した書き込みの再試行、詰まりの`error.log`への記録をしていた。中核にはどれもない。
 
 ### 状態コード
 
@@ -565,7 +545,7 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 
 `failed`と`stopped`のどちらでも`IsBackendReady`を偽にし、グローバルホットキーとQuick Chatの送信を無効にする。初期化後に終了した場合はメイン画面を残し、起動中の操作できない表示には戻さない。メインの機能スイッチは最後に確認した値を保持するが、動作中とは表示せず、接続が切れたことを文言とアクセシブル名で示して操作を無効にする。中核が動いていない間は、これらのスイッチから要求を送らない。
 
-中核の起動・入力・終了は、Tauriのコマンド`backend_start`、`backend_write`、`backend_kill`で行う（`src-tauri/src/backend_host.rs`）。3つとも`main`ウィンドウからの呼び出しだけを受け付け、ほかのウィンドウには`backend_forbidden`を返す。入力と終了は、起動のときに渡したセッションIDが今の実行と一致するときだけ働く。新しく起動すると、前の実行を止めてから始める。アプリはshellプラグインを入れない（0.4まではPythonのサイドカーの起動に使っていた）。リンクはopenerプラグインの一覧だけで開く。UIはファイルの読み書きとHTTPの要求を自分でしないので、fsとhttpのプラグインはアプリに入れない（セキュリティ監査SEC-05）。`src-ui/logics/common/appPermissions.test.ts`が、権限の一覧とUIの呼び出し方を照合する。
+中核の起動・入力・終了は、Tauriのコマンド`backend_start`、`backend_write`、`backend_kill`で行う（`src-tauri/src/backend_host.rs`）。`backend_start`と`backend_kill`は`main`ウィンドウからの呼び出しだけを、`backend_write`は`main`と`settings`ウィンドウからの呼び出しを受け付ける（#1236）。ほかのウィンドウには`backend_forbidden`を返す。入力と終了は、起動のときに渡したセッションIDが今の実行と一致するときだけ働く。新しく起動すると、前の実行を止めてから始める。アプリはshellプラグインを入れない（0.4まではPythonのサイドカーの起動に使っていた）。リンクはopenerプラグインの一覧だけで開く。UIはファイルの読み書きとHTTPの要求を自分でしないので、fsとhttpのプラグインはアプリに入れない（セキュリティ監査SEC-05）。`src-ui/logics/common/appPermissions.test.ts`が、権限の一覧とUIの呼び出し方を照合する。
 
 これらは`src-ui/logics/useReceiveRoutes.test.ts`、`src-ui/logics/common/sidecarSession.test.ts`、`ipcClient.test.ts`で、spawnと子プロセスのイベントを模擬して検証する。
 
@@ -642,7 +622,7 @@ Gemini Live（`gemini`、#1504、2026-11-29 の PR #1497 の ★4 の決定）�
 
 `/get/data/talk_ai_status` は `phase`（`idle`、`connecting`、`ready`、`failed`）、`error`（固定コードまたは `null`）、`sending_audio`、`sending_screen` を返す。接続と同意を扱う段階では音声と画面を取り込まず、送信状態はどちらも `false`。対話の相手を `provider_id` と `provider_name`（カタログの `id` と `name`）で、応答の声を仮想マイクへ流しているかを `share_output` で、利用者が発話のたびに `/set/data/talk_ai_end_turn` で区切るか（vLLM-Omni）を `manual_turns` で返す。対話がないときは `null`、`null`、`false`、`false`。どのウィンドウが対話を始めたかによらず、各ウィンドウはこの項目から送信の状態を描く（#1498）。
 
-`/run/talk_ai_status` はセッションの接続完了と切断を通知する。応答と同じ `session_id` が入る。
+`/run/talk_ai_status` は、セッションの接続完了、声を送り始めたこと、切断を通知する。応答と同じ `session_id` が入る。`sending_audio` は、VRChat が止めていないマイクの最初のブロックが届いたときに `true` になる。ふつうは `/set/enable/talk_ai_audio` が `false` で答えたあとで、そのときに `true` を1回通知する（#2090）。この通知と答えの間に順序はないので、まれに答えが通知のあとに届いて `false` を示し、次の `/get/data/talk_ai_status` までそのままになる。いったん `true` になると、VRChat がマイクを止めている間も `true` のままで、会話の音声が止まると `false` になる。VRChat が初めからマイクを止めていると、`true` にならない。
 
 段階4では、`phase: "ready"` の応答を受けてから、画面に音声の送信表示を出す。その後、現在の `session_id` と `indicator_visible: true` を `/set/enable/talk_ai_audio` へ渡す。応答音声は既定でシステムの再生先へ出す。別の再生先は `output` に指定し、仮想マイクに送るときは `share_output: true` も渡す。対話が録音するマイクは「デバイス」のページのマイク（選んだもの、または従っている既定）で、なければシステムの既定である。どの経路でも、先に再生先と照らす（#1402）。応答を仮想マイクへ流すときは、それを録音するマイクを、何も開かず何も止めないうちに 400 の `talk_microphone_feedback` で断る。対象は、その仮想ケーブルの録音側（字幕の `realtime_endpoint_feedback` と同じ名前の規則。Steam Streaming Microphone の対、VB-CABLE、Voicemeeter など、規則が仮想ケーブルとみなすもの）と、Linux でアプリ自身のノード（アプリの仮想マイクなど）である。システムの再生先が仮想ケーブルやアプリ自身のノードのときは、応答の再生先として断るので、そこへ流した応答がマイクに届くことはない。対話中はマイクの文字起こしを止める。声を送っている間、マイクの `/set/enable/transcription_send` と `/run/start_realtime_asr` は 409 の `talk_microphone_in_use` を返す。`/set/enable/talk_ai_audio` が届いたときに始める途中だったマイクの文字起こしは対話に譲って同じ答えを返し、対話はその開始を待たない。対話の終了後に、利用者が文字起こしを再開できる。
 

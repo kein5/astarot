@@ -74,7 +74,7 @@ Install mise with [the official instructions](https://mise.jdx.dev/getting-start
 | actionlint | 1.7.12 | Checks how workflows are written |
 | shellcheck | 0.11.0 | Checks the shell scripts in workflow `run:` steps (called from actionlint) |
 | zizmor | 1.32.0 | Checks workflows for security problems |
-| cargo-deny | 0.20.2 | Checks the licenses, known vulnerabilities and sources of Rust crates |
+| cargo-deny | 0.20.2 | Checks the licenses, banned crates and sources of Rust crates (known vulnerabilities are osv-scanner's) |
 | cargo-nextest | 0.9.151 | Runs the Rust tests. The command is `cargo nextest`. It is not in mise's registry, so `[tool_alias]` in `mise.toml` takes it from the GitHub releases |
 | cargo-llvm-cov | 0.9.1 | Measures the coverage of the Rust crates. `mise.toml` names it `cargo:cargo-llvm-cov`, and cargo builds it from source ([Rust coverage and mutation testing](#rust-coverage-and-mutation-testing)). The coverage job in CI runs it; `check` does not |
 | cargo-mutants | 27.1.0 | Runs mutation testing on the Rust crates. `mise.toml` names it `cargo:cargo-mutants`, and cargo builds it from source. Run by hand and not part of `check` |
@@ -591,12 +591,14 @@ The development CLI does not install hooks on its own. To install them, a develo
 | pre-commit | gitleaks | Keys and tokens in the staged changes. Found values are not shown |
 | pre-commit | actionlint (including shellcheck), zizmor | Changed workflows and our own actions. Same settings as `check --scope workflows` |
 | pre-commit | Biome | Lint and formatting of changed TypeScript and JavaScript in the UI. Same settings as `check --scope ui` (`biome.json`); files outside the targets are not read. The rules not yet fixed are warnings, so they do not stop the commit |
+| pre-commit | spec-diagrams | The diagram pages of the spec reference (`crate-dependencies.md`, `state-machines.md`) against their sources, as `check --scope tooling` checks them (`python tools/spec_diagrams.py --check`), when a commit changes a Cargo manifest, `native/`, the diagrams' data files or the pages. A commit that changes the sources without `mise run diagrams` stops here |
 | pre-commit | lychee | Links in changed Markdown (except `site/`). Does not query external sites |
 | commit-msg | cocogitto | Conventional Commits (`cog.toml`). Like the hook in `cog.toml`, lets `fixup!`, `squash!` and `amend!` commits through (CI rejects them) |
 
 - No step rewrites files. To skip the hooks once, use `HK=0 git commit ...`.
 - The commit message hook moved to hk (2026-11-21, decision 2 of #837). Without hk, you can also install it with `cog install-hook commit-msg`. In a clone with both installed, Git 2.54 or later checks the message twice (this does no harm). hk's commit-msg step lets `fixup!` and similar commits through for `git rebase --autosquash`, and that part is written in shell, so it runs with `sh` on Windows too.
 - To run on every file, use `hk run pre-commit --all`. Even then, gitleaks reads only the staged changes. Check a range of commits with `check --scope secrets`.
+- The steps other than gitleaks read the files as they are in the working tree, not as they are staged: `hk.pkl` leaves hk's `stash` at its default, `none`, so unstaged changes stay in place. A diagram page rebuilt with `mise run diagrams` but left unstaged lets spec-diagrams pass while the commit keeps the old page, so stage the pages with their sources.
 - `check --scope hooks` checks `hk.pkl` with `hk validate`. The first time, it downloads the hk settings package at the pinned version from the GitHub releases.
 
 ## Use in CI and reproducibility
@@ -776,7 +778,7 @@ miseを[公式の手順](https://mise.jdx.dev/getting-started.html)で入れ、�
 | actionlint | 1.7.12 | ワークフローの書き方を確かめる |
 | shellcheck | 0.11.0 | ワークフローの `run:` のシェルのスクリプトを確かめる（actionlintから呼ばれる） |
 | zizmor | 1.32.0 | ワークフローの安全の問題を確かめる |
-| cargo-deny | 0.20.2 | Rustのクレートのライセンス、既知の脆弱性、取得元を確かめる |
+| cargo-deny | 0.20.2 | Rustのクレートのライセンス、禁止したクレート、取得元を確かめる（既知の脆弱性はosv-scannerが見る） |
 | cargo-nextest | 0.9.151 | Rustの試験を流す。コマンドは `cargo nextest`。miseのレジストリにないので、`mise.toml` の `[tool_alias]` でGitHubのリリースから取る |
 | cargo-llvm-cov | 0.9.1 | Rustのクレートのカバレッジを測る。`mise.toml` では `cargo:cargo-llvm-cov` と書き、cargo がソースから組む（[Rustのカバレッジとミューテーションテスト](#rustのカバレッジとミューテーションテスト)）。CIのカバレッジのジョブが使い、`check` には入れない |
 | cargo-mutants | 27.1.0 | Rustのクレートのミューテーションテストを回す。`mise.toml` では `cargo:cargo-mutants` と書き、cargo がソースから組む。手で回し、`check` には入れない |
@@ -1294,12 +1296,14 @@ CLIは指定refとHEADの共通祖先を求め、その後のコミットだけ�
 | pre-commit | gitleaks | ステージした変更の鍵やトークン。見つけた値は表示しない |
 | pre-commit | actionlint（shellcheckを含む）、zizmor | 変えたワークフローと自前のアクション。`check --scope workflows` と同じ設定 |
 | pre-commit | Biome | 変えたUIのTypeScriptとJavaScriptのlintと整形。`check --scope ui` と同じ設定（`biome.json`）で、対象外のファイルは読まない。まだ直していない規則は警告なので、コミットは止まらない |
+| pre-commit | spec-diagrams | 仕様の参照の図のページ（`crate-dependencies.md`、`state-machines.md`）と、その元。`check --scope tooling` と同じ検査（`python tools/spec_diagrams.py --check`）で、Cargoのマニフェスト、`native/`、図のデータのファイル、ページを変えたコミットで動く。元を変えて `mise run diagrams` をしていないコミットは、ここで止まる |
 | pre-commit | lychee | 変えたMarkdown（`site/` を除く）のリンク。外部のサイトには問い合わせない |
 | commit-msg | cocogitto | Conventional Commits（`cog.toml`）。`cog.toml` のフックと同じく、`fixup!`、`squash!`、`amend!` のコミットは通す（CIは拒否する） |
 
 - どの手順もファイルを書き換えません。1回だけ飛ばすときは `HK=0 git commit ...` です。
 - コミットメッセージのフックはhkに寄せました（2026-11-21、#837の判断2）。hkを使わないときは `cog install-hook commit-msg` でも入れられます。両方を入れた複製では、Git 2.54以降ではメッセージを2回確かめます（害はありません）。hkのcommit-msgは、`git rebase --autosquash` のために `fixup!` などのコミットを通す手順をシェルで書いているので、Windowsでも `sh` で動かします。
 - すべてのファイルに流すときは `hk run pre-commit --all` です。gitleaksはそのときもステージした変更だけを見ます。コミットの範囲は `check --scope secrets` で確かめます。
+- gitleaks以外の手順は、ステージした内容ではなく、作業ツリーにあるファイルを読みます。`hk.pkl` はhkの `stash` を既定の `none` のままにしているので、ステージしていない変更はそのまま残ります。`mise run diagrams` で作り直した図のページをステージしないままにすると、spec-diagramsは通り、コミットには古いページが残ります。ページは元の資料と一緒にステージします。
 - `check --scope hooks` は `hk.pkl` を `hk validate` で確かめます。初回は、固定した版のhkの設定のパッケージをGitHubのリリースから取得します。
 ## CIでの利用と再現性
 
