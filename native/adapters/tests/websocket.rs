@@ -81,6 +81,7 @@ fn raw_handshake(port: u16, path: &str) -> String {
     String::from_utf8_lossy(&reply).into_owned()
 }
 
+// CT-32 (docs/spec/contracts.md): a connection without the token is refused.
 #[test]
 fn a_missing_or_wrong_token_is_refused_before_the_handshake() {
     let (server, port) = started(TOKEN);
@@ -94,6 +95,7 @@ fn a_missing_or_wrong_token_is_refused_before_the_handshake() {
     server.stop();
 }
 
+// CT-32 (docs/spec/contracts.md): the server does not start without a token.
 #[test]
 fn starting_needs_a_token() {
     for token in [None, Some(String::new()), Some("   ".to_string())] {
@@ -469,6 +471,7 @@ async fn a_client_over_the_limit_is_told_to_try_again_later() {
     server.stop();
 }
 
+// CT-30 (docs/spec/contracts.md): the adapter logs neither the token nor the text.
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_logged_holds_the_token_or_the_text() {
     let lines = Arc::new(Mutex::new(Vec::<&'static str>::new()));

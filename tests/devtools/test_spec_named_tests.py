@@ -31,12 +31,14 @@ ROOT = Path(__file__).resolve().parents[2]
 COLUMNS = {
     "docs/spec/failure-recovery.md": ("Tests that check it", "確かめている試験", "What checks it", "確かめているもの"),
     "docs/spec/realtime-path.md": ("Pinned by", "試験"),
+    "docs/spec/contracts.md": ("Checked by", "確かめているもの"),
 }
 # Document: how many tables it has with such a column, in both versions together. Several tables
 # share a header, so a header renamed in one of them is found by the count, not by the prefix.
 TABLES = {
     "docs/spec/failure-recovery.md": 8,
     "docs/spec/realtime-path.md": 2,
+    "docs/spec/contracts.md": 10,
 }
 TEST_NAME = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+){3,}$")
 PATH_SUFFIXES = (".rs", ".ts", ".tsx", ".js", ".mjs", ".py", ".json", ".toml", ".md", ".yml")

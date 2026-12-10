@@ -182,6 +182,7 @@ fn partials(ui: &Ui) -> Vec<String> {
         .unwrap_or_default()
 }
 
+// CT-11 (docs/spec/contracts.md): each entry gives its revision, size and license.
 #[test]
 fn the_catalog_lists_each_entry_with_its_size_destination_and_sources() {
     // The reviewed catalog itself; reading it reaches nothing.
@@ -291,6 +292,7 @@ fn the_state_is_polled_without_starting_anything() {
     ui.stop();
 }
 
+// CT-10 (docs/spec/contracts.md): nothing is fetched without consent.
 #[test]
 fn a_start_without_consent_or_for_another_catalog_touches_no_file_or_network() {
     let world = World::default();
@@ -607,6 +609,7 @@ fn shutdown_closes_the_downloads_and_the_probe() {
     ui.stop();
 }
 
+// CT-10 (docs/spec/contracts.md): nothing is fetched at start-up.
 #[test]
 fn starting_with_automatic_downloads_on_fetches_nothing() {
     // Neither a saved selection nor the switch is consent (test_model_download_policy.py).

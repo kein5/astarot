@@ -33,6 +33,7 @@ async function dialog(context: TestContext, shown: ProxyReadiness, chatbox = fal
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
+// CT-16 (docs/spec/contracts.md): the first start needs the notice and the consent.
 test("the first start needs the three checks, and records them before it starts", async context => {
     const s = await dialog(context, readiness(false));
     assert.ok(find(s.draw(), node => node.props?.["data-consent"] === "first_run"));
@@ -48,6 +49,7 @@ test("the first start needs the three checks, and records them before it starts"
     assert.deepEqual(s.asked, [["ack", talkAiProxy.NOTICE_VERSION], ["start", "http://127.0.0.1:11434/v1"]]);
 });
 
+// CT-16 (docs/spec/contracts.md): every later start asks for the consent.
 test("a later start asks only for the consent, and says what the destination costs and how people are told", async context => {
     const s = await dialog(context, readiness(true, true), true);
     assert.equal(find(s.draw(), node => node.props?.["data-consent"] === "first_run"), null);

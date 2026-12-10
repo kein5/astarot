@@ -35,6 +35,7 @@ fn owner_only(path: &Path) {
     let _ = path;
 }
 
+// CT-04 (docs/spec/contracts.md): an unknown key is not used and is written back.
 #[test]
 fn a_setting_this_version_does_not_know_is_written_back_as_it_was() {
     let dir = tempfile::tempdir().unwrap();

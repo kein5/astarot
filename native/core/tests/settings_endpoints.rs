@@ -28,6 +28,7 @@ fn with_keys() -> Ui {
     ui
 }
 
+// CT-30 (docs/spec/contracts.md): saved keys stay out of the log.
 #[test]
 fn saved_keys_and_choices_are_answered_and_in_the_start_up_snapshot() {
     let ui = Ui::with(Setup { saved: Some(keys()), ..Setup::default() });
@@ -625,6 +626,7 @@ fn the_remaining_switches_and_choices() {
     ui.stop();
 }
 
+// CT-04 (docs/spec/contracts.md): an invalid value is not saved.
 #[test]
 fn experimental_features_are_all_off_and_a_bad_value_is_refused() {
     // The listed features start off; the check itself is also tested
