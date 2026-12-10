@@ -128,7 +128,7 @@ pub fn slot_of(saved: &Value, id: &str) -> Slot {
 /// Why the core would refuse a phrase, as a key of the page's words; none when it takes it: one
 /// line of at most [`MAX_CHARS`] characters.
 pub fn phrase_problem(text: &str) -> Option<Key> {
-    if text.chars().any(char::is_control) {
+    if text.chars().any(astarot_core::config::schema::breaks_a_line) {
         return Some(text::errors::LINE_BREAK);
     }
     (text.chars().count() > MAX_CHARS).then_some(text::errors::TOO_LONG)
@@ -144,6 +144,19 @@ pub fn label_of(text: &str) -> String {
     }
     let cut: String = characters[..LABEL_MAX_CHARS - 1].iter().collect();
     format!("{}…", cut.trim_end())
+}
+
+/// What the control panel's button shows of a slot: its words, or, for a slot with audio and no
+/// words, the name of its file or the words it was recorded from.
+pub fn button_label(slot: &Slot) -> String {
+    if !slot.text.trim().is_empty() {
+        return label_of(&slot.text);
+    }
+    match &slot.audio {
+        Some(Audio::File { name, .. }) => label_of(name),
+        Some(Audio::Recording { text, .. }) => label_of(text),
+        None => String::new(),
+    }
 }
 
 /// The words of an audio refusal's code.
@@ -219,6 +232,9 @@ pub struct SavedPhrasesPage {
     audio_problem: Option<(&'static str, String)>,
     /// The picker was not there when asked.
     picker_missing: bool,
+    /// A recording pressed for while the slot's phrase was being saved: it starts once the
+    /// core has saved the phrase, so that it reads the words just typed.
+    record_after_save: Option<&'static str>,
 }
 
 impl SavedPhrasesPage {
@@ -234,7 +250,34 @@ impl SavedPhrasesPage {
     /// Once a frame while the page is shown: takes the core's answers and a file chosen in the
     /// picker, and asks how a recording goes while one runs. Returns how long until the next ask.
     pub fn poll(&mut self, link: &CoreLink, dialogs: &dyn DialogService, now: Instant) -> Option<Duration> {
+        // A core that has ended answers nothing more: a recording it ran has ended with it, and
+        // nothing is asked of it again.
+        if link.exit_code().is_some() {
+            self.recording.slot = None;
+            self.recording.stage = None;
+            self.record.cancel();
+            self.status_read.cancel();
+            self.audio_change = None;
+            self.record_after_save = None;
+            return None;
+        }
         self.writes.poll(link);
+        // A recording that waited for its phrase's save starts once the core has saved it, and
+        // not at all when it refused it or the words were not sent.
+        if let Some(slot) = self.record_after_save
+            && !self.writes.is_pending(slot)
+            && !self.texts.is_changed(slot)
+        {
+            self.record_after_save = None;
+            if self.writes.refusal(slot).is_none() && self.texts.problem(slot).is_none() && self.recording.slot.is_none() {
+                self.start_recording(link, slot);
+            }
+        } else if let Some(slot) = self.record_after_save
+            && !self.writes.is_pending(slot)
+            && self.texts.problem(slot).is_some()
+        {
+            self.record_after_save = None;
+        }
         for slot in SLOTS {
             match dialogs.take_outcome(&picker(slot)) {
                 Some(DialogOutcome::Picked(paths)) => {
@@ -309,6 +352,14 @@ impl SavedPhrasesPage {
         if self.writes.send(link, id, &endpoint::set_data("saved_phrases"), Some(&Value::Object(change))) {
             self.texts.sent(id);
         }
+    }
+
+    fn start_recording(&mut self, link: &CoreLink, slot: &'static str) {
+        self.recording.failed = None;
+        self.audio_problem = None;
+        self.recording.slot = Some(slot);
+        self.recording.stage = None;
+        self.record.send(link, &endpoint::run("record_saved_phrases_audio"), Some(&json!({ "slot": slot })));
     }
 
     fn change_audio(&mut self, link: &CoreLink, slot: &'static str, name: &str, data: Value) {
@@ -390,7 +441,7 @@ impl SavedPhrasesPage {
         dialogs: &dyn DialogService,
     ) {
         let label = tr!(text::audio::LABEL, number = number).to_string();
-        let recording_here = self.recording.slot == Some(id);
+        let recording_here = self.recording.slot == Some(id) || self.record_after_save == Some(id);
         let recording_elsewhere = self.recording.slot.is_some() && !recording_here;
         let busy = self.audio_change.is_some() || self.record.is_pending();
         let status = if recording_here {
@@ -451,11 +502,13 @@ impl SavedPhrasesPage {
                             page.tab_stop(&stop);
                         }
                         focused |= stop.focused();
-                        if stop.clicked()
-                            && !stop_off
-                            && let Some(link) = link
-                        {
-                            link.send(&endpoint::run("stop_saved_phrases_recording"), None);
+                        if stop.clicked() && !stop_off {
+                            if self.record_after_save == Some(id) {
+                                // Not started yet: it is only taken back.
+                                self.record_after_save = None;
+                            } else if let Some(link) = link {
+                                link.send(&endpoint::run("stop_saved_phrases_recording"), None);
+                            }
                         }
                     } else {
                         // Recording reads the phrase's words: a slot without them has nothing to
@@ -476,11 +529,14 @@ impl SavedPhrasesPage {
                             && !record_off
                             && let Some(link) = link
                         {
-                            self.recording.failed = None;
-                            self.audio_problem = None;
-                            self.recording.slot = Some(id);
-                            self.recording.stage = None;
-                            self.record.send(link, &endpoint::run("record_saved_phrases_audio"), Some(&json!({ "slot": id })));
+                            // The phrase typed and not saved yet is saved first: the recording
+                            // reads the words the core has.
+                            if self.writes.is_pending(id) || self.texts.is_changed(id) {
+                                self.recording.failed = None;
+                                self.record_after_save = Some(id);
+                            } else {
+                                self.start_recording(link, id);
+                            }
                         }
                     }
                     if slot.audio.is_some() {
@@ -534,6 +590,10 @@ impl PhraseSender {
         let slot_id = SLOTS[number - 1];
         let slot = slot_of(&config.read_json(keys::SAVED_PHRASES), slot_id);
         if !slot.text.trim().is_empty() {
+            // Kept by an older version that allowed it: a phrase that is not one line is not sent.
+            if phrase_problem(&slot.text).is_some() {
+                return false;
+            }
             self.count += 1;
             let since_epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
             let mut request = json!({ "id": format!("cpui-phrase-{}-{}", since_epoch.as_millis(), self.count), "message": slot.text });
@@ -607,6 +667,8 @@ mod tests {
         assert_eq!(phrase_problem(&"あ".repeat(501)), Some(text::errors::TOO_LONG));
         assert_eq!(phrase_problem("a\nb"), Some(text::errors::LINE_BREAK));
         assert_eq!(phrase_problem("a\tb"), Some(text::errors::LINE_BREAK));
+        assert_eq!(phrase_problem("a\u{2028}b"), Some(text::errors::LINE_BREAK), "Unicode's line separator");
+        assert_eq!(phrase_problem("a\u{2029}b"), Some(text::errors::LINE_BREAK), "and its paragraph separator");
     }
 
     #[test]
@@ -616,6 +678,16 @@ mod tests {
         let label = label_of(&long);
         assert_eq!(label.chars().count(), 80);
         assert!(label.ends_with('…'));
+    }
+
+    #[test]
+    fn a_slot_with_audio_and_no_words_is_named_by_its_audio_on_the_panel() {
+        let words = Slot { text: "  やあ ".into(), audio: Some(Audio::File { name: "laughter.wav".into(), ms: 900 }) };
+        assert_eq!(button_label(&words), "やあ", "its words where it has them");
+        let file = Slot { text: String::new(), audio: Some(Audio::File { name: "laughter.wav".into(), ms: 900 }) };
+        assert_eq!(button_label(&file), "laughter.wav");
+        let recorded = Slot { text: " ".into(), audio: Some(Audio::Recording { text: "前の文".into(), converted: false, ms: 900 }) };
+        assert_eq!(button_label(&recorded), "前の文");
     }
 
     #[test]

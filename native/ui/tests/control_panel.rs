@@ -963,3 +963,34 @@ fn the_saved_phrases_are_buttons_named_by_what_a_press_sends() {
         assert!(stage.node(Role::Button, &first).is_disabled());
     }
 }
+#[test]
+fn eight_phrases_scroll_with_the_switches_and_the_foot_stays_in_reach() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 420.0, 100);
+    stage.app.phrases = (1..=8)
+        .map(|number| PhraseButton { slot: ["saved_phrase_1", "saved_phrase_2", "saved_phrase_3", "saved_phrase_4", "saved_phrase_5", "saved_phrase_6", "saved_phrase_7", "saved_phrase_8"][number - 1], label: format!("Phrase {number}"), audio: false })
+        .collect();
+    stage.frames(3);
+    // The foot is inside the window, under the phrases.
+    let quit = stage.rect(Role::Button, &companion::QUIT.to_string());
+    assert!(quit.y + quit.h <= 420.0, "{quit:?}");
+    // And Tab reaches it.
+    stage.tab_to(Role::Button, &companion::QUIT.to_string());
+}
+
+#[test]
+fn the_keyboard_stays_on_its_phrase_when_one_before_it_goes() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
+    let phrase = |slot: &'static str, label: &str| PhraseButton { slot, label: label.into(), audio: false };
+    stage.app.phrases = vec![phrase("saved_phrase_1", "One"), phrase("saved_phrase_2", "Two"), phrase("saved_phrase_3", "Three")];
+    stage.frames(3);
+    let two = astarot_i18n::tr!(companion::SAVED_PHRASE_SEND, number = 2, text = "Two").to_string();
+    stage.tab_to(Role::Button, &two);
+    // Phrase 1 is emptied in the settings: it leaves the panel.
+    stage.app.phrases.remove(0);
+    stage.frames(3);
+    stage.take_asked();
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [PanelAction::SendPhrase("saved_phrase_2")]);
+}

@@ -2026,6 +2026,7 @@ impl App for SettingsApp {
         self.translation_page.left(&self.config, self.core_link.as_deref());
         self.transcription_page.left(&self.config, self.core_link.as_deref());
         self.tts_page.left(&self.config, self.core_link.as_deref());
+        self.saved_phrases.left(&self.config, self.core_link.as_deref());
         // A volume check stops with the window: no device stays open for a meter nobody sees.
         // What is typed on the Device and Appearance pages is sent as on leaving them.
         self.device.left(&self.config, self.core_link.as_deref());
@@ -2070,6 +2071,9 @@ impl App for SettingsApp {
         if self.hidden_in_tray || self.closed_to_tray || self.window_minimized() {
             self.hotkeys_page.left(&self.config, self.core_link.as_deref(), self.platform.hotkeys.as_ref());
             self.device.left(&self.config, self.core_link.as_deref());
+            // A phrase typed on the Saved phrases page is saved as on leaving it: no frame of the
+            // page notices that it went.
+            self.saved_phrases.left(&self.config, self.core_link.as_deref());
         }
         if app.windows().contains(&Window::MAIN) {
             self.main_window_is_open();
@@ -2432,7 +2436,7 @@ impl SettingsApp {
                 .iter()
                 .zip(crate::saved_phrases_page::slots(&self.config))
                 .filter(|(_, slot)| !slot.text.trim().is_empty() || slot.audio.is_some())
-                .map(|(id, slot)| crate::panel::PhraseButton { slot: *id, label: crate::saved_phrases_page::label_of(&slot.text), audio: slot.audio.is_some() })
+                .map(|(id, slot)| crate::panel::PhraseButton { slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
                 .collect()
         } else {
             Vec::new()

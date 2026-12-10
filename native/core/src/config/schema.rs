@@ -542,11 +542,17 @@ fn saved_phrases_default() -> Value {
     Value::Object(SAVED_PHRASE_IDS.iter().map(|id| (id.to_string(), json!({ "text": "" }))).collect())
 }
 
-/// The phrase of one slot: at most [`SAVED_PHRASE_MAX_CHARS`] characters without control
-/// characters (the field is one line). Empty is a slot with no phrase.
+/// The phrase of one slot: at most [`SAVED_PHRASE_MAX_CHARS`] characters on one line: without
+/// control characters and without Unicode's line and paragraph separators. Empty is a slot with
+/// no phrase.
 fn saved_phrase_text(value: &Value) -> Option<&str> {
     let text = value.as_object()?.get("text")?.as_str()?;
-    (text.chars().count() <= SAVED_PHRASE_MAX_CHARS && !text.chars().any(char::is_control)).then_some(text)
+    (text.chars().count() <= SAVED_PHRASE_MAX_CHARS && !text.chars().any(breaks_a_line)).then_some(text)
+}
+
+/// Whether `c` ends a line, or is a control character, which a one-line field does not keep.
+pub fn breaks_a_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}')
 }
 
 /// Whether `file` names a slot's audio in the core's folder (`saved_phrases/` beside

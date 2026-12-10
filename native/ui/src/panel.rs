@@ -185,12 +185,19 @@ impl ControlPanel {
             self.header(ui, cx);
             self.startup(ui, cx);
             self.voice_actions(ui, cx, &mut actions);
+            // The saved phrases scroll with the switches, so that the message box and the foot
+            // stay in reach however many there are.
             if whole {
                 self.switches(ui, cx, &mut actions);
+                self.phrases(ui, cx, &mut actions);
             } else {
-                ui.scroll().fill().children(|ui| self.switches(ui, cx, &mut actions));
+                ui.scroll().fill().children(|ui| {
+                    ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
+                        self.switches(ui, cx, &mut actions);
+                        self.phrases(ui, cx, &mut actions);
+                    });
+                });
             }
-            self.phrases(ui, cx, &mut actions);
             self.message_box(ui, cx, draft, &mut actions);
             self.footer(ui, cx, &mut actions);
         });
@@ -694,20 +701,24 @@ impl ControlPanel {
                             tr!(companion::SAVED_PHRASE_SEND, number = number, text = phrase.label.as_str())
                         }
                         .to_string();
-                        let button = ui
-                            .button(format!("{number}  {}", phrase.label))
-                            .small()
-                            .outline()
-                            .w_fill()
-                            .disabled(!cx.ready)
-                            .aria_label(&name)
-                            .response();
-                        if cx.ready {
-                            self.stops.add(&button);
-                        }
-                        if button.clicked() && cx.ready {
-                            actions.push(PanelAction::SendPhrase(phrase.slot));
-                        }
+                        // Keyed by its slot: a slot that comes or goes before it does not move the
+                        // keyboard to another phrase.
+                        ui.key(phrase.slot, |ui| {
+                            let button = ui
+                                .button(format!("{number}  {}", phrase.label))
+                                .small()
+                                .outline()
+                                .w_fill()
+                                .disabled(!cx.ready)
+                                .aria_label(&name)
+                                .response();
+                            if cx.ready {
+                                self.stops.add(&button);
+                            }
+                            if button.clicked() && cx.ready {
+                                actions.push(PanelAction::SendPhrase(phrase.slot));
+                            }
+                        });
                     }
                 });
             });
