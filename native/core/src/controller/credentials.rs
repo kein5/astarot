@@ -113,12 +113,14 @@ impl Core {
         self.notify(&notification(selected), self.config().read_json(selected));
     }
 
-    /// `_delTranslationEngineAuthKey` (and `delDeeplAuthKey`, which has no models).
+    /// `_delTranslationEngineAuthKey` (and `delDeeplAuthKey`, which has no models). The session
+    /// made with the key goes with it, so no translation or check takes it up again (#2054).
     pub(crate) fn delete_translation_key(&self, engine: &str, models: Option<(Setting<Vec<Value>>, Setting<Option<String>>)>) -> Reply {
         let _guard = self.credential_lock.lock().unwrap();
         if self.config().update_key(keys::AUTH_KEYS, engine, None).is_err() {
             return Reply::status(500, "Internal error");
         }
+        self.forget_translator(engine);
         if let Some((list, selected)) = models {
             self.forget_models(list, selected);
         }

@@ -874,8 +874,8 @@ impl Core {
             }
         }
         if key.is_none() {
-            // `delOpenAICompatibleAuthKey`, which takes the credential lock itself.
-            self.translation.forget(Provider::OpenAiCompatible);
+            // `delOpenAICompatibleAuthKey`, which takes the credential lock itself and drops the
+            // session.
             self.delete_translation_key(
                 engine,
                 Some((keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, keys::SELECTED_OPENAI_COMPATIBLE_MODEL)),
@@ -1589,7 +1589,9 @@ impl Core {
     /// deleted while it connects (RV-03 in `docs/spec/atomicity.md`). It connects with the
     /// settings read under the credential lock, apart from any live session, and keeps what it
     /// found under that lock only while the settings are still those and no save has put in or
-    /// dropped a session since. Otherwise theirs stands: a deleted key does not come back.
+    /// dropped a session since. Otherwise theirs stands: a deleted key does not come back. The
+    /// session there then is one a save made with the saved key, as a delete drops the session
+    /// with the key, even one another check of the engine put in meanwhile.
     fn ensure_keyed_engine(&self, engine: &str, provider: Provider) -> bool {
         let read = || (self.keyed_basis(engine, provider, &self.config().read(keys::AUTH_KEYS)), self.translation.changes(provider));
         let before = {
@@ -1609,6 +1611,13 @@ impl Core {
             return self.translation.session(provider).is_some();
         }
         self.keep_checked(engine, provider, &checked)
+    }
+
+    /// Drops the session of an engine whose key was deleted ([`Core::delete_translation_key`]).
+    pub(super) fn forget_translator(&self, engine: &str) {
+        if let Some(provider) = Provider::from_engine(engine) {
+            self.translation.forget(provider);
+        }
     }
 
     /// The settings a check of `engine` connects with now ([`KeyedBasis`]).
