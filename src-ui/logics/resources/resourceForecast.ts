@@ -57,15 +57,25 @@ export const resourceForecastShape: Check = object({
 
 const forecastCodec = codec<ResourceForecast>(resourceForecastShape);
 
-// Whether the forecast is of the same moment as safe mode's hold of `id` (#1971): the hold's total
-// and limit are this forecast's for that memory. Both are the core's sums of the same predictions
-// (resource_budget.rs), but the hold is sent when it changes and the forecast is read every 2 s, so
-// for a moment after a switch turns on or off the two can say different things.
+// The switches as the window shows them: on or off, null while one is on its way to either. A
+// switch whose state is not known yet (a voice switch before the core says it) is left out.
+export type ShownSwitches = Partial<Record<FeatureSwitchId, boolean | null>>;
+
+// Whether the forecast is of the same moment as safe mode's hold of `id` (#1971) and as the
+// switches the window shows: the hold's total and limit are this forecast's for that memory, and
+// each switch shown on or off is so in the forecast. Both are the core's sums of the same
+// predictions (resource_budget.rs), but the hold is sent when it changes and the forecast is read
+// every 2 s, so for a moment after a switch turns on or off the two can say different things, and
+// the other memory's figures with them (a switch with nothing on the held memory, as translation
+// on the CPU, changes the hold not at all). A switch on its way leaves no such forecast, as the
+// core may count it either way.
 export const forecastAgrees = (forecast: ResourceForecast | null | undefined, id: FeatureSwitchId,
-    hold: { resource: MemoryKind; predicted_bytes: number; limit_bytes: number }): boolean => {
+    hold: { resource: MemoryKind; predicted_bytes: number; limit_bytes: number }, shown: ShownSwitches): boolean => {
     if (forecast?.state !== "ready" || !forecast.in_use || !forecast.features) return false;
-    const memory = forecast[hold.resource], own = forecast.features[id];
-    return !!memory && !!own && memory.line === hold.limit_bytes
+    const { features } = forecast;
+    const memory = forecast[hold.resource], own = features[id];
+    const switches = FEATURE_SWITCH_IDS.every(each => shown[each] === undefined || shown[each] === features[each]?.on);
+    return switches && !!memory && !!own && memory.line === hold.limit_bytes
         && forecast.in_use[hold.resource] + own.adds[hold.resource] === hold.predicted_bytes;
 };
 

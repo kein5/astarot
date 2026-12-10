@@ -35,12 +35,15 @@ interface Setup {
     forecast?: ResourceForecast | null;
     // The switches' states by id, all off by default.
     statuses?: Record<string, { data: unknown; state: string }>;
+    // Text to speech's switch, known and off by default.
+    tts?: { known: boolean; on: boolean; pending: boolean };
     // The caption sessions as /get/data/realtime_asr_state reports them, none by default.
     realtime?: Record<string, unknown>;
 }
 
 // The switches, every one in sight and off; the icon buttons' destinations are kept.
-const load = async ({ t = english, compact = false, ready = true, blocks = {}, forecast = null, statuses = {}, realtime = {} }: Setup = {}) => {
+const load = async ({ t = english, compact = false, ready = true, blocks = {}, forecast = null, statuses = {}, realtime = {},
+    tts = { known: true, on: false, pending: false } }: Setup = {}) => {
     const runtime = hooks(), prepared: unknown[] = [];
     // The latest forecast the poll has read; a test sets a newer one. `asked` counts the reads the
     // switches ask for beside the poll's.
@@ -54,7 +57,7 @@ const load = async ({ t = english, compact = false, ready = true, blocks = {}, f
             // The main switches by the catalog's id (#1580), all off.
             useMainFunction: () => ({ switches: mainSwitchesStandIn(statuses) }),
         },
-        "../../../../../logics/voice/useVoiceControls.ts": { useVoiceControls: () => ({ tts: { known: true, on: false, pending: false, serverStarting: false },
+        "../../../../../logics/voice/useVoiceControls.ts": { useVoiceControls: () => ({ tts: { ...tts, serverStarting: false },
             rvc: { known: true, on: false, pending: false }, toggleTts() {}, toggleRvc() {} }) },
         "../../../../../logics/transcription/useRealtimeASR": { useRealtimeASR: () => ({ state: realtime }) },
         "../../../../../logics/transcription/realtimeCaptionState": captionState,
@@ -143,8 +146,11 @@ const forecast: ResourceForecast = {
 const saidOf = (id: "ocr" | "translation", from = forecast) => resourceForecast.forecastView(from, id, english)?.said;
 // Chat reading would add 4 GiB of VRAM to the 1 GiB the switches on use, past the 4 GiB limit:
 // safe mode holds it off, and the hold's total and limit are this forecast's.
-const held: ResourceForecast = { ...forecast, features: features({ adds: { vram: 4 * GIB, ram: 56 * MIB } }) };
+const heldFeatures = () => features({ adds: { vram: 4 * GIB, ram: 56 * MIB } });
+const held: ResourceForecast = { ...forecast, features: heldFeatures() };
 const hold = { reason: "resource_budget", action: "advanced_settings", budget: { resource: "vram", predicted_bytes: 5 * GIB, limit_bytes: 4 * GIB } } as const;
+// The rows as the forecast counts the switches: translation on, the others off.
+const translationOn = { translation: { state: "ok", data: true } };
 const dialogOf = (s: Awaited<ReturnType<typeof load>>) =>
     findIn({ props: { children: s.runtime.render(s.MainFunctionSwitch).props.children } }, node => node.type === "blocked-switch-dialog", "dialog");
 
@@ -168,7 +174,7 @@ test("a switch that is off shows what turning it on would add under its tooltip'
 });
 
 test("a switch held off by safe mode shows the forecast under why; one held off for something missing does not", async () => {
-    const s = await load({ forecast: held, blocks: { ocr: hold, tts: { reason: "tts_model", action: "tts_models" } } });
+    const s = await load({ forecast: held, statuses: translationOn, blocks: { ocr: hold, tts: { reason: "tts_model", action: "tts_models" } } });
     const switchOf = (id: string) => draw(findIn(draw(s.row(id)), node => node.type === s.SwitchContainer, "switch"));
     const ocr = switchOf("ocr");
     assert.deepEqual(ocr.props.title, { words: s.row("ocr").props.blockedReason, forecast: saidOf("ocr", held) });
@@ -192,7 +198,7 @@ test("a switch held off by safe mode shows the forecast under why; one held off 
 
 test("a forecast a moment behind safe mode's hold is not shown beside it; the dialog reads it again and keeps the first of the hold's moment", async () => {
     // Voice changer has just turned on: the hold counts its 2 GiB, the forecast read before it does not.
-    const s = await load({ forecast: held, blocks: { ocr: { ...hold, budget: { ...hold.budget, predicted_bytes: 7 * GIB } } } });
+    const s = await load({ forecast: held, statuses: translationOn, blocks: { ocr: { ...hold, budget: { ...hold.budget, predicted_bytes: 7 * GIB } } } });
     const ocr = draw(findIn(draw(s.row("ocr")), node => node.type === s.SwitchContainer, "switch"));
     // Why alone, in the tooltip and as the switch's description.
     assert.equal(ocr.props.title, s.row("ocr").props.blockedReason);
@@ -210,6 +216,38 @@ test("a forecast a moment behind safe mode's hold is not shown beside it; the di
     s.read.forecast = held;
     assert.equal(dialogOf(s).props.forecast?.said, saidOf("ocr", now));
     assert.equal(s.read.asked, 1);
+});
+
+test("beside safe mode's hold, a forecast that counts a switch otherwise than its row shows it is not shown; the dialog waits for one that does", async () => {
+    // Translation has just turned on, on the CPU: the hold of the GPU memory is the same, but the
+    // forecast read before counts translation off and leaves out its main memory.
+    const before: ResourceForecast = { ...held, in_use: { vram: GIB, ram: GIB, measured: true }, features: { ...heldFeatures(), translation: feature() } };
+    assert.equal(resourceForecast.forecastAgrees(before, "ocr", hold.budget, {}), true, "the hold's figures alone agree");
+    const s = await load({ forecast: before, statuses: translationOn, blocks: { ocr: hold } });
+    const titleOf = () => draw(findIn(draw(s.row("ocr")), node => node.type === s.SwitchContainer, "switch")).props.title;
+    assert.equal(titleOf(), s.row("ocr").props.blockedReason);
+    s.row("ocr").props.onBlockedPress();
+    assert.equal(dialogOf(s).props.forecast, null);
+    assert.equal(s.read.asked, 1);
+    // The forecast that counts translation comes: the dialog takes it.
+    s.read.forecast = held;
+    dialogOf(s);
+    assert.equal(dialogOf(s).props.forecast?.said, saidOf("ocr", held));
+    assert.deepEqual(titleOf(), { words: s.row("ocr").props.blockedReason, forecast: saidOf("ocr", held) });
+});
+
+test("beside safe mode's hold, no forecast is shown while a switch is on its way; a voice switch not known yet is not compared", async () => {
+    for (const translation of [{ state: "pending", data: false }, { state: "pending", data: true }]) {
+        const s = await load({ forecast: held, statuses: { translation }, blocks: { ocr: hold } });
+        assert.equal(s.row("ocr").props.forecast, null, JSON.stringify(translation));
+    }
+    // Text to speech's state is not known yet, and its switch is greyed: whatever the forecast
+    // counts for it, the others are compared.
+    const ttsOn: ResourceForecast = { ...held, features: { ...heldFeatures(), tts: feature({ on: true }) } };
+    const unknown = await load({ forecast: ttsOn, statuses: translationOn, blocks: { ocr: hold }, tts: { known: false, on: false, pending: false } });
+    assert.ok(unknown.row("ocr").props.forecast);
+    const known = await load({ forecast: ttsOn, statuses: translationOn, blocks: { ocr: hold } });
+    assert.equal(known.row("ocr").props.forecast, null);
 });
 
 test("a switch that says something of itself under its name is described by that alone, without a forecast", async () => {

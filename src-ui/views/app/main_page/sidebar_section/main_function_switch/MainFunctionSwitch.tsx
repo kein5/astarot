@@ -40,7 +40,7 @@ import { Button, Switch, Tooltip, wordsInSight } from "astarot-segal";
 import { BlockedSwitchDialog } from "./BlockedSwitchDialog";
 import type { SwitchBlock } from "../../../../../logics/main/switchBlocks";
 import { useResourceForecast } from "../../../../../logics/resources/useResourceForecast.ts";
-import { forecastAgrees, forecastView, type ForecastView } from "../../../../../logics/resources/resourceForecast.ts";
+import { forecastAgrees, forecastView, type ForecastView, type ShownSwitches } from "../../../../../logics/resources/resourceForecast.ts";
 import { forecastTooltip } from "../../../resource_usage/ForecastBars";
 
 type SvgComponent = ComponentType<SVGProps<SVGSVGElement>>;
@@ -156,15 +156,20 @@ export const MainFunctionSwitch = () => {
     // next forecast, not this one). `forecast` is undefined while the dialog waits for a forecast of
     // the hold's moment (forecastOf): the one it had was a moment behind the hold.
     const [blockedPress, setBlockedPress] = useState<{ id: SwitchBlockId; name: string; block: SwitchBlock; forecast: ForecastView | null | undefined } | null>(null);
+    // The switches as the rows show them (forecastAgrees): a voice switch whose state is not known
+    // yet is left out.
+    const shown: ShownSwitches = Object.fromEntries(switch_items.filter(item => !item.disabled)
+        .map(item => [item.switch_id, item.currentState.state === "pending" ? null : item.currentState.data === true]));
     // The forecast of a switch that is off and waits for nothing, which can be turned on or is held
     // off only by safe mode (#1971): for another hold, what is missing comes first. A switch that says
     // something of itself under its name (its server starting, its captions stopped on an error) is
     // described by that alone, as before (#1366): what it says comes first. Under safe mode's hold,
-    // only a forecast of the hold's moment is shown (forecastAgrees): the hold is sent when it
-    // changes and the forecast read every 2 s, and the two never say different things side by side.
+    // a forecast appears only when it is of the hold's moment and of the switches as the rows show
+    // them (forecastAgrees): the hold is sent when it changes and the forecast read every 2 s, and
+    // the two never say different things side by side.
     const forecastOf = (id: SwitchBlockId, block: SwitchBlock | undefined, state: SwitchState | undefined, said: string | null = null): ForecastView | null => {
         if (state?.data === true || state?.state === "pending" || said || (block && block.reason !== "resource_budget")) return null;
-        if (block?.budget && !forecastAgrees(currentResourceForecast.data, id, block.budget)) return null;
+        if (block?.budget && !forecastAgrees(currentResourceForecast.data, id, block.budget, shown)) return null;
         return forecastView(currentResourceForecast.data, id, t);
     };
     // A switch held off by safe mode whose forecast was a moment behind the hold reads it again at

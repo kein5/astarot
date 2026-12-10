@@ -53,19 +53,31 @@ test("an answer of the core's shape is taken as it is, and one of another shape 
     }
 });
 
-test("a forecast is of safe mode's hold's moment when the hold's total and limit are its own", () => {
+test("a forecast is of safe mode's hold's moment when the hold's total and limit are its own and it counts the switches as they are shown", () => {
     // Text to speech adds 3055 MiB of VRAM to the 2 GiB the switches on use; the limit is 4 GiB.
     const hold = { resource: "vram", predicted_bytes: 2 * GIB + 3055 * MIB, limit_bytes: 4 * GIB } as const;
-    assert.equal(forecastAgrees(ready(), "tts", hold), true);
+    // The switches as the window shows them: translation on, the others off.
+    const shown = { translation: true, transcription_send: false, transcription_receive: false, ocr: false, tts: false, rvc: false };
+    assert.equal(forecastAgrees(ready(), "tts", hold, shown), true);
     // A moment apart: the voice changer turned on since, or the room left for VRChat changed.
-    assert.equal(forecastAgrees(ready(), "tts", { ...hold, predicted_bytes: hold.predicted_bytes + 1341 * MIB }), false);
-    assert.equal(forecastAgrees(ready(), "tts", { ...hold, limit_bytes: 6 * GIB }), false);
+    assert.equal(forecastAgrees(ready(), "tts", { ...hold, predicted_bytes: hold.predicted_bytes + 1341 * MIB }, shown), false);
+    assert.equal(forecastAgrees(ready(), "tts", { ...hold, limit_bytes: 6 * GIB }, shown), false);
     // The main memory's figures are the main memory's.
-    assert.equal(forecastAgrees(ready(), "tts", { resource: "ram", predicted_bytes: 2 * GIB + 190 * MIB, limit_bytes: 12 * GIB }), true);
+    assert.equal(forecastAgrees(ready(), "tts", { resource: "ram", predicted_bytes: 2 * GIB + 190 * MIB, limit_bytes: 12 * GIB }, shown), true);
+    // A switch that changes nothing in the held memory, as translation on the CPU in the GPU
+    // memory's hold: the forecast that counts it otherwise than the window shows it is a moment
+    // apart too, and so is one beside a switch on its way.
+    assert.equal(forecastAgrees(ready(), "tts", hold, { ...shown, translation: false }), false);
+    assert.equal(forecastAgrees(ready(), "tts", hold, { ...shown, ocr: true }), false);
+    assert.equal(forecastAgrees(ready(), "tts", hold, { ...shown, rvc: null }), false);
+    // A switch whose state is not known yet is not compared.
+    const { rvc: _rvc, ...known } = shown;
+    assert.equal(forecastAgrees(withFeature("rvc", { on: true }), "tts", hold, known), true);
+    assert.equal(forecastAgrees(withFeature("rvc", { on: true }), "tts", hold, shown), false);
     // Nothing to be of the hold's moment.
-    assert.equal(forecastAgrees(null, "tts", hold), false);
-    assert.equal(forecastAgrees({ state: "measuring", vram: null, ram: null, in_use: null, features: null }, "tts", hold), false);
-    assert.equal(forecastAgrees({ ...ready(), vram: null }, "tts", hold), false);
+    assert.equal(forecastAgrees(null, "tts", hold, shown), false);
+    assert.equal(forecastAgrees({ state: "measuring", vram: null, ram: null, in_use: null, features: null }, "tts", hold, shown), false);
+    assert.equal(forecastAgrees({ ...ready(), vram: null }, "tts", hold, shown), false);
 });
 
 test("a bar's pieces split what this switch adds at the limit and at the whole memory", () => {
