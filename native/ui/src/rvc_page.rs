@@ -195,6 +195,8 @@ pub enum Blocked {
     Input,
     Setup,
     Rvc,
+    /// A number typed is out of its range: it is to be corrected, not waited for.
+    Invalid,
     Save,
     Route,
     InputsUnavailable,
@@ -209,6 +211,7 @@ impl Blocked {
             Blocked::Input => voice_ui::START_NEEDS_INPUT,
             Blocked::Setup => voice_ui::START_NEEDS_SETUP,
             Blocked::Rvc => voice_ui::START_NEEDS_RVC,
+            Blocked::Invalid => voice_ui::INVALID_RVC_NUMBERS,
             Blocked::Save => voice_ui::START_NEEDS_SAVE,
             Blocked::Route => voice_ui::START_WAITING_ROUTE,
             Blocked::InputsUnavailable => voice_ui::START_INPUT_UNAVAILABLE,
@@ -228,6 +231,8 @@ pub struct StartInputs {
     pub input_chosen: bool,
     pub complete: bool,
     pub needs_selection: bool,
+    /// A number typed is out of its range.
+    pub invalid: bool,
     pub saving: bool,
     pub state_known: bool,
     pub inputs_failed: bool,
@@ -247,6 +252,9 @@ pub fn blocked(inputs: StartInputs) -> Option<Blocked> {
     }
     if inputs.needs_selection {
         return Some(Blocked::Rvc);
+    }
+    if inputs.invalid {
+        return Some(Blocked::Invalid);
     }
     if inputs.saving {
         return Some(Blocked::Save);
@@ -306,6 +314,18 @@ pub struct RvcPage {
     refusal: Option<String>,
     picker_missing: bool,
     shown: bool,
+    /// A path chosen in a picker, or a text typed, that could not be sent yet (the conversation
+    /// was starting, or another change was on its way): sent once it can be.
+    held: Vec<Held>,
+    /// The core's number of the state shown: an older answer does not replace it.
+    observation: Option<u128>,
+}
+
+/// A change kept until it can be sent.
+#[derive(Debug, Clone, PartialEq)]
+enum Held {
+    Picked(&'static str, Value),
+    Typed(&'static str, String),
 }
 
 impl RvcPage {
@@ -331,7 +351,8 @@ impl RvcPage {
             match dialogs.take_outcome(&picker(name)) {
                 Some(DialogOutcome::Picked(paths)) => {
                     if let Some(path) = paths.first() {
-                        self.save(config, link, name, json!(path.to_string_lossy()));
+                        self.held.retain(|held| !matches!(held, Held::Picked(other, _) if *other == name));
+                        self.held.push(Held::Picked(name, json!(path.to_string_lossy())));
                     }
                 }
                 Some(DialogOutcome::Unavailable) => self.picker_missing = true,
@@ -341,7 +362,7 @@ impl RvcPage {
         if let Some(reply) = self.state_read.poll(link)
             && let Ok(state) = reply.outcome
         {
-            self.state = state;
+            self.take_state(state);
         }
         if let Some(reply) = self.sources_read.poll(link) {
             match reply.outcome {
@@ -369,8 +390,19 @@ impl RvcPage {
         }
         if let Some(reply) = self.start.poll(link) {
             match reply.outcome {
-                Ok(state) => self.state = state,
+                Ok(state) => self.take_state(state),
                 Err(error) => self.refusal = Some(crate::setting_rows::refusal_words(&error, &reply.endpoint)),
+            }
+        }
+        // What was kept is sent once nothing holds it back, oldest first.
+        if !self.busy() && !self.writes.is_pending(SETTINGS_ROW) && !self.held.is_empty() {
+            match self.held.remove(0) {
+                Held::Picked(name, value) => {
+                    if !self.save(config, link, name, value.clone()) {
+                        self.held.insert(0, Held::Picked(name, value));
+                    }
+                }
+                Held::Typed(id, typed) => self.save_typed(config, link, id, &typed),
             }
         }
         if !self.shown {
@@ -402,6 +434,25 @@ impl RvcPage {
         self.writes.has_pending()
     }
 
+    /// Takes a state the core said, unless it is older than the one shown.
+    fn take_state(&mut self, state: Value) {
+        let observation = state.get("observation_id").and_then(Value::as_str).and_then(|id| id.parse::<u128>().ok());
+        if let (Some(new), Some(shown)) = (observation, self.observation)
+            && new < shown
+        {
+            return;
+        }
+        self.observation = observation.or(self.observation);
+        self.state = state;
+    }
+
+    /// The input chosen on this page, by its id as the core gives it; none while the page leaves
+    /// it to the one the core prefers. The control panel's switch and the hotkey start with it.
+    pub fn chosen_source(&self) -> Option<Value> {
+        let key = self.chosen.as_ref()?;
+        self.sources.iter().find(|source| source.key() == *key).map(|source| source.id.clone())
+    }
+
     fn busy(&self) -> bool {
         let flag = |name: &str| self.state.get(name).and_then(Value::as_bool) == Some(true);
         flag("requested") || flag("pending") || flag("stopping") || self.start.is_pending()
@@ -413,20 +464,21 @@ impl RvcPage {
         with_defaults(&config.read_json(keys::DIRECT_VOICE_SETTINGS))
     }
 
-    /// Saves the whole settings with `name` set to `value`.
-    fn save(&mut self, config: &Config, link: &CoreLink, name: &str, value: Value) {
+    /// Saves the whole settings with `name` set to `value`. False when it could not be sent now:
+    /// the conversation is starting or running, or another change is on its way.
+    fn save(&mut self, config: &Config, link: &CoreLink, name: &str, value: Value) -> bool {
         if self.busy() {
-            return;
+            return false;
         }
         let mut settings = self.saved(config);
         settings[name] = value;
-        self.writes.send(link, SETTINGS_ROW, &endpoint::set_data("direct_voice_settings"), Some(&settings));
+        self.writes.send(link, SETTINGS_ROW, &endpoint::set_data("direct_voice_settings"), Some(&settings))
     }
 
     /// Saves what was typed into the field `id`, or says why not.
     fn save_typed(&mut self, config: &Config, link: &CoreLink, id: &'static str, typed: &str) {
         let (name, value) = match id {
-            rows::PITCH => ("rvc_pitch", typed.trim().parse::<i64>().ok().filter(|pitch| pitch.abs() <= 24).map(Value::from)),
+            rows::PITCH => ("rvc_pitch", typed.trim().parse::<i64>().ok().filter(|pitch| (-24..=24).contains(pitch)).map(Value::from)),
             rows::INDEX_RATE => ("rvc_index_rate", typed.trim().parse::<f64>().ok().filter(|blend| (0.0..=1.0).contains(blend)).map(Value::from)),
             rows::THREADS => ("rvc_threads", typed.trim().parse::<i64>().ok().filter(|threads| (0..=MAX_THREADS).contains(threads)).map(Value::from)),
             _ => match PATHS.iter().find(|(_, row, ..)| *row == id) {
@@ -438,8 +490,13 @@ impl RvcPage {
             self.texts.set_problem(id, Some(voice_ui::INVALID_RVC_NUMBERS.to_string()));
             return;
         };
-        self.save(config, link, name, value);
-        self.texts.sent(id);
+        if self.save(config, link, name, value) {
+            self.texts.sent(id);
+        } else {
+            // Kept, and sent once nothing holds it back; the field keeps what was typed.
+            self.held.retain(|held| !matches!(held, Held::Typed(other, _) if *other == id));
+            self.held.push(Held::Typed(id, typed.to_owned()));
+        }
     }
 
     /// Draws the page. Returns the page of the settings a pointer was pressed for.
@@ -529,10 +586,10 @@ impl RvcPage {
                             && !locked
                             && let Some(link) = link
                         {
-                            let mut settings = voice_settings.clone();
-                            settings["routing"] = json!("managed");
-                            self.writes.send(link, "rvc.route", &endpoint::set_data("voice_settings"), Some(&settings));
+                            // Only the routing: the core keeps the other saved fields as they are.
+                            self.writes.send(link, "rvc.route", &endpoint::set_data("voice_settings"), Some(&json!({ "routing": "managed" })));
                         }
+                        said_under(ui, theme, None, self.writes.refusal("rvc.route"));
                     }
                 }
                 // One's own model and runtime: the paths, typed or picked.
@@ -617,7 +674,8 @@ impl RvcPage {
                     input_chosen: source.is_some(),
                     complete: complete(&saved),
                     needs_selection: needs_selection(&saved),
-                    saving: saving || self.texts_changed(),
+                    invalid: self.texts_invalid(),
+                    saving: saving || self.texts_changed() || !self.held.is_empty(),
                     state_known: status != Status::Unknown,
                     inputs_failed: self.sources_failed.is_some(),
                     busy,
@@ -636,8 +694,11 @@ impl RvcPage {
                         let request = json!({ "source": source.id, "mode": "converted", "options": start_options(&saved) });
                         self.start.send(link, &endpoint::run("start_direct_voice"), Some(&request));
                     }
-                    let owns = self.state.get("mode").and_then(Value::as_str) == Some("converted");
-                    let stop_off = !ready || !busy && !(owns && self.state.get("active").and_then(Value::as_bool) == Some(true));
+                    // Stop stops the voice changer only: input forwarding, which another page
+                    // starts, is left running.
+                    let converted = self.state.get("mode").and_then(Value::as_str) == Some("converted");
+                    let running = self.state.get("active").and_then(Value::as_bool) == Some(true);
+                    let stop_off = !ready || !(self.start.is_pending() || (converted && (busy || running)));
                     let stop = ui.button(voice::INPUT_STOP.to_string()).small().outline().disabled(stop_off).response();
                     if !stop_off {
                         page.tab_stop(&stop);
@@ -721,8 +782,16 @@ impl RvcPage {
         open
     }
 
+    /// Whether a text typed waits to be saved: one that its check did not refuse.
     fn texts_changed(&self) -> bool {
-        [rows::RUNTIME, rows::MODEL, rows::INDEX, rows::PITCH, rows::INDEX_RATE, rows::THREADS].iter().any(|id| self.texts.is_changed(id))
+        [rows::RUNTIME, rows::MODEL, rows::INDEX, rows::PITCH, rows::INDEX_RATE, rows::THREADS]
+            .iter()
+            .any(|id| self.texts.is_changed(id) && self.texts.problem(id).is_none())
+    }
+
+    /// Whether a number typed is out of its range, and was not sent.
+    fn texts_invalid(&self) -> bool {
+        [rows::PITCH, rows::INDEX_RATE, rows::THREADS].iter().any(|id| self.texts.problem(id).is_some())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -811,6 +880,7 @@ mod tests {
             input_chosen: true,
             complete: true,
             needs_selection: false,
+            invalid: false,
             saving: false,
             state_known: true,
             inputs_failed: false,
@@ -822,10 +892,21 @@ mod tests {
         assert_eq!(blocked(StartInputs { input_chosen: false, complete: false, ..all }), Some(Blocked::Input));
         assert_eq!(blocked(StartInputs { complete: false, needs_selection: true, ..all }), Some(Blocked::Setup));
         assert_eq!(blocked(StartInputs { needs_selection: true, ..all }), Some(Blocked::Rvc));
+        assert_eq!(blocked(StartInputs { invalid: true, saving: true, ..all }), Some(Blocked::Invalid), "a value to correct is not waited for");
         assert_eq!(blocked(StartInputs { saving: true, ..all }), Some(Blocked::Save));
         assert_eq!(blocked(StartInputs { state_known: false, ..all }), Some(Blocked::Route));
         assert_eq!(blocked(StartInputs { inputs_failed: true, ..all }), Some(Blocked::InputsUnavailable));
         assert_eq!(blocked(StartInputs { busy: true, ..all }), Some(Blocked::Running));
+    }
+
+    #[test]
+    fn an_older_state_does_not_replace_a_newer_one() {
+        let mut page = RvcPage::new();
+        page.take_state(json!({ "observation_id": "5", "active": false }));
+        page.take_state(json!({ "observation_id": "4", "active": true }));
+        assert_eq!(page.state["active"], false, "the read sent before the stop answered after it");
+        page.take_state(json!({ "observation_id": "6", "active": true }));
+        assert_eq!(page.state["active"], true);
     }
 
     #[test]

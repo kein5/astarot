@@ -3405,6 +3405,9 @@ impl SettingsApp {
         } else {
             self.rvc.left(&self.config, self.core_link.as_deref());
         }
+        // The control panel's switch and the hotkey start the voice changer with the input the
+        // page chose.
+        self.switches.set_rvc_source(self.rvc.chosen_source());
 
         // A page this screen has nothing for yet says so.
         if !page.has_content() {
