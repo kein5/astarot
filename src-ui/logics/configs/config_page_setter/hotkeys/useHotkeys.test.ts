@@ -6,7 +6,7 @@ import { HOT_DEPENDENCY } from "../../../test/harnessModules.ts";
 import type { HookRuntime } from "../../../test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../test/locales.ts";
 import { savedPhraseActions } from "../../../savedPhrases/savedPhrases.ts";
-import { coreAnswerOf } from "../../../test/coreAnswers.ts";
+import { CORE_HOTKEYS } from "../../../test/coreAnswers.ts";
 import { loadBridgeStore } from "../../../test/bridgeHarness.ts";
 import type { IpcReply } from "../../../common/inFlightRequests.ts";
 
@@ -527,7 +527,7 @@ for (const [action, oldKeys, newKeys] of [
 // with either the controller binds nothing, through the plugin or through the desktop's portal.
 for (const platform of ["native", "wayland"] as const) {
     test(`a fresh configuration assigns no hotkey, and nothing is bound with it (${platform})`, async () => {
-        const fresh = coreAnswerOf("/get/data/hotkeys") as Record<string, string[] | null>;
+        const fresh = CORE_HOTKEYS;
         const { runtime, stores } = await loadBridgeStore();
         const before = runtime.store.get(stores.Atom_Hotkeys).data;
         assert.ok(Object.keys(fresh).includes("open_quick_chat"), "the core's answer lists the actions");
