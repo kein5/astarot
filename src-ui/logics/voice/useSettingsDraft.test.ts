@@ -89,7 +89,7 @@ async function setup(context: TestContext, savedFromResponse?: (result: unknown)
         });
         return { runtime: own, useSettingsDraft: loaded.useSettingsDraft, write };
     };
-    return { state, requests, render, edit, reply, write, fresh };
+    return { state, requests, render, runtime, edit, reply, write, fresh };
 }
 
 test("a successful write adopts canonical vocabulary and clears saving without a timeout", async context => {
@@ -212,6 +212,23 @@ for (const response of [false, { status: 400 }]) test(`a rejected draft remains 
     assert.equal(s.render().saveState, "save_failed");
     s.render().discard();
     assert.equal(s.render().saveState, "saved");
+});
+
+// CT-43 (docs/spec/contracts.md): leaving with a refused or unsaved value drops it without asking.
+// A form drawn again from scratch, as leaving the page and coming back draws it, starts from the
+// saved values with nothing to save, and leaving sent nothing.
+for (const response of [false, { status: 400 }]) test(`a draft whose save failed is gone after leaving the page and coming back: ${JSON.stringify(response)}`, async context => {
+    const s = await setup(context);
+    s.edit();
+    const saving = s.render().submit(s.write);
+    s.render();
+    s.requests[0].resolve(response); await saving;
+    assert.equal(s.render().saveState, "save_failed");
+    assert.notDeepEqual(draftOf(s.render()), s.state.saved);
+    s.runtime.remount();
+    s.render();
+    assert.deepEqual([draftOf(s.render()), s.render().dirty, s.render().saveState], [s.state.saved, false, "saved"]);
+    assert.equal(s.requests.length, 1, "leaving sends nothing");
 });
 
 // CT-43 (docs/spec/contracts.md): leaving is not guarded.

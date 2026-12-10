@@ -21,6 +21,7 @@ async function render(tab: string, waiting: string[] = []) {
 
 // #1111, decided 5: every setting saves by itself, so every settings page says that its changes
 // apply at once where the save bar was, and nothing in the top bar saves or discards.
+// CT-43 (docs/spec/contracts.md): settings save by themselves: nothing in the top bar saves or discards.
 test("every settings page says that its changes apply at once; About says nothing", async () => {
     for (const tab of ["translation", "tts", "advanced_settings", "appearance", "vr", "hotkeys"]) {
         const tree = await render(tab);
