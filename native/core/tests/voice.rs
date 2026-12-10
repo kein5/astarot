@@ -445,6 +445,40 @@ fn a_stop_cuts_the_speech_and_empties_the_queue_and_the_next_message_speaks() {
     run.ui.stop();
 }
 
+// CT-21 (docs/spec/contracts.md): a stop leaves the mute as it was, off or on, and TTS on.
+#[test]
+fn a_stop_of_the_speech_leaves_the_mute_as_it_was() {
+    let run = start(json!({}), Platform::Windows);
+    let server = FakeTts::speechcpp(3.0);
+    server.set_pace(Duration::from_millis(15));
+    speaking(&run, &server);
+    let muted = |run: &Run| {
+        let route = run.ui.ok("/get/data/voice_route", None);
+        (route["requested_muted"].clone(), run.status()["muted"].clone(), run.status()["tts_enabled"].clone())
+    };
+
+    // Not muted: a stop cuts the speech and does not mute.
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "k-1", "message": "cut" })));
+    eventually("speech plays", || run.played_on(OUTPUT) > 0);
+    assert_eq!(muted(&run), (json!(false), json!(false), json!(true)));
+    run.ui.ok("/run/stop_voice", None);
+    eventually("the speech stops", || run.status()["active"] == false);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(muted(&run), (json!(false), json!(false), json!(true)), "a stop muted the voice or turned TTS off");
+
+    // Muted: a stop does not resume, and the saved mute stays on.
+    run.ui.ok("/run/mute_voice", None);
+    eventually("the mute is confirmed", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
+    eventually("the mute is saved", || std::fs::read_to_string(run.ui.dir.join("voice_mute_state.json")).is_ok_and(|t| t.contains("true")));
+    run.ui.ok("/run/stop_voice", None);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(muted(&run), (json!(true), json!(true), json!(true)), "a stop resumed the voice or turned TTS off");
+    assert_eq!(run.ui.ok("/get/data/voice_route", None)["phase"], "muted");
+    let saved = std::fs::read_to_string(run.ui.dir.join("voice_mute_state.json")).unwrap();
+    assert!(saved.contains("true"), "the saved mute changed: {saved}");
+    run.ui.stop();
+}
+
 #[test]
 fn saving_the_voice_settings_cuts_the_speech_but_keeps_the_switch() {
     // The `configure` stop of `test_tts_playback_ownership.py`, through `/set/data/voice_settings`.

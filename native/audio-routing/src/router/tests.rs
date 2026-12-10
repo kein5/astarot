@@ -82,6 +82,7 @@ fn router_preserves_format_and_bounds_writes() {
     }
 }
 
+// CT-21 (docs/spec/contracts.md): a stop discards the rest of the speech on the output.
 #[test]
 fn cancel_discards_rest_and_releases_output() {
     let token = Arc::new(CancelToken::default());
@@ -249,6 +250,7 @@ fn stalled_monitor_adds_no_wait_and_stays_bounded() {
     assert!(monitor.join(Duration::from_secs(2)));
 }
 
+// CT-21 (docs/spec/contracts.md): a stop of the speech plays nothing more on its monitor.
 #[test]
 fn cancelled_speech_stops_the_monitor_without_draining() {
     let gate = Arc::new(Event::new());
@@ -347,6 +349,7 @@ fn monitor_settings_validate() {
     }
 }
 
+// CT-21 (docs/spec/contracts.md): audio queued before a stop does not play once the monitor opens.
 #[test]
 fn a_stop_while_the_monitor_opens_its_device_plays_nothing_there() {
     // `test_tts_playback_ownership.py` (`stop_cancels_all_monitors`, with the real tee): speech is
@@ -380,6 +383,7 @@ fn a_stop_while_the_monitor_opens_its_device_plays_nothing_there() {
     assert!(monitor.error().is_none());
 }
 
+// CT-21 (docs/spec/contracts.md): audio waiting for the monitor at a stop does not play.
 #[test]
 fn a_stop_after_the_monitor_played_a_block_plays_no_more() {
     // `stop_prevents_more_pcm` with the real tee: one block has played, the next waits for the

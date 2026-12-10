@@ -35,7 +35,7 @@ A test that checks a contract names it in a comment just above the test, as in `
 | ID | Contract | Basis | Checked by |
 |---|---|---|---|
 | CT-20 | Stop requests (`stop_voice`, `mute_voice` and others) are handled at once, without waiting for other work | `PRODUCT.md`, `DESIGN.md` | `native/core/tests/dispatch.rs` |
-| CT-21 | "Stop speech" stops only TTS and does not change the TTS on/off state or mute. Audio queued before the stop does not play later | `DESIGN.md` | `native/core/tests/voice.rs`, `voice_route/tests.rs` in `native/audio-routing` |
+| CT-21 | "Stop speech" stops only TTS and does not change the TTS on/off state or mute. Audio queued before the stop does not play later | `DESIGN.md` | `native/core/tests/voice.rs`, `router/tests.rs` in `native/audio-routing` |
 | CT-22 | TTS and RVC have independent switches, and operating one does not stop the other | `AGENTS.md`, "Stop and independent controls" | `native/core/tests/voice.rs` |
 | CT-23 | Mute is not released until the resume has been confirmed. On the managed route and the Windows output device, mute stops TTS, the converted voice and their speaker monitor, and stays on after a restart. Audio waiting for the monitor is dropped, and old audio does not play after mute is released. Mute does not change the TTS and RVC switches or the conversion worker | `docs/adr/adr-005-managed-microphone-lifetime.md`, [Stop and mute](cross-cutting.md#stop-and-mute) | `native/core/tests/voice.rs`, the unit tests in `voice_route/tests.rs` and `mute_state.rs` of `native/audio-routing`, `tests/voice_gate_private.rs`, `tests/direct_suppression_private.rs` (private PipeWire) |
 | CT-24 | Keep the behavior of Quick Chat, VR panels and hotkeys | `AGENTS.md`, `PRODUCT.md` | `tests/platform/test_native_quick_chat.py` (a GUI test run before a release in the `quick_chat` group of `tools/native_acceptance.py`), `src-ui/logics/common/vrPanelWire.test.ts`, manual |
@@ -97,7 +97,7 @@ A test that checks a contract names it in a comment just above the test, as in `
 | ID | 契約 | 根拠 | 確かめているもの |
 |---|---|---|---|
 | CT-20 | 停止の要求（`stop_voice`、`mute_voice`など）は、ほかの処理を待たずにすぐ処理する | `PRODUCT.md`、`DESIGN.md` | `native/core/tests/dispatch.rs` |
-| CT-21 | 「読み上げを停止」は読み上げだけを止め、読み上げのオンオフとミュートは変えない。停止の前に積まれた音声はあとで鳴らない | `DESIGN.md` | `native/core/tests/voice.rs`、`native/audio-routing`の`voice_route/tests.rs` |
+| CT-21 | 「読み上げを停止」は読み上げだけを止め、読み上げのオンオフとミュートは変えない。停止の前に積まれた音声はあとで鳴らない | `DESIGN.md` | `native/core/tests/voice.rs`、`native/audio-routing`の`router/tests.rs` |
 | CT-22 | 読み上げ（TTS）とRVCは独立したスイッチで、片方の操作がもう片方を止めない | `AGENTS.md`「Stop and independent controls」 | `native/core/tests/voice.rs` |
 | CT-23 | ミュートは再開の確認が済むまで解除しない。管理対象の経路とWindowsの出力デバイスでは読み上げと変換音声、そのスピーカーモニターを止め、再起動後もミュートを保つ。モニターの待機音声は捨て、解除後に古い音声を鳴らさない。TTS・RVCのスイッチと変換ワーカーはミュートで変えない | `docs/adr/adr-005-managed-microphone-lifetime.md`、[停止とミュート](cross-cutting.md#停止とミュート) | `native/core/tests/voice.rs`、`native/audio-routing`の`voice_route/tests.rs`と`mute_state.rs`の単体の試験、`tests/voice_gate_private.rs`、`tests/direct_suppression_private.rs`（私用のPipeWire） |
 | CT-24 | Quick Chat、VRパネル、ホットキーの振る舞いを保つ | `AGENTS.md`、`PRODUCT.md` | `tests/platform/test_native_quick_chat.py`（リリース前に`tools/native_acceptance.py`の`quick_chat`のグループで流すGUIの試験）、`src-ui/logics/common/vrPanelWire.test.ts`、手動 |
