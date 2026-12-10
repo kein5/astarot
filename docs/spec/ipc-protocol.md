@@ -231,7 +231,7 @@ These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/c
 - `/run/feed_watchdog` also skips the queue, and a dedicated thread processes it in the order received. Even when all 3 workers are busy with heavy work, the watchdog feed is not delayed, and the watchdog does not stop a core that is running.
 - The receiver thread attaches a generation number to some requests (such as `_voice_generation` on `/run/send_message_box`), so that a request's audio does not play later if a stop happened while the request waited in the queue ([Cross-cutting behavior](cross-cutting.md#stop-and-mute)).
 - `/run/start_realtime_asr` and the main switches that use real-time speech recognition (`/set/enable/transcription_send`, `/set/enable/transcription_receive`) get the `_realtime_generation` at the time of receipt. The generation is kept while the server gets ready, and a request made stale by a stop that arrives later does not start recording. For the main switches, the existing 400 `TRANSCRIPTION_SEND_NOT_READY` / `TRANSCRIPTION_RECEIVE_NOT_READY` (`data: false`, `details.reason: realtime_stale_start`) is returned. A built-in server started by a cancelled request is released unless another start or a running speech recognition uses it.
-- `/set/enable/transcription_send` also gets `_mute_sync_losses`, the number of times VRC mic mute sync has been lost, at the time of receipt. When Mic input runs on classic transcription, a request received before mute sync was lost, or still starting when it is lost, does not start recording and answers 200 `false` ([Realtime path](realtime-path.md#ordering-assumptions), RO-26).
+- `/set/enable/transcription_send` also gets `_mute_sync_losses`, the number of times VRC mic mute sync has been lost, at the time of receipt. When Mic input runs on classic transcription, a request received before mute sync was lost does not start recording and answers 200 `false`. A request still starting when sync is lost stops what it opened and answers 200 `false`, so the microphone can open for a moment ([Realtime path](realtime-path.md#ordering-assumptions), RO-26).
 
 ### Matching language changes
 
@@ -579,7 +579,7 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 - `/run/feed_watchdog`もキューを通らず、専用のスレッドが受信順に処理する。3本のワーカーが重い処理で埋まっても監視への知らせが遅れず、動いている中核を監視が止めないためである。
 - 受信スレッドは一部の要求に世代番号を付ける（`/run/send_message_box`の`_voice_generation`など）。キューで待つ間に停止操作があった要求の音声を、あとから鳴らさないためである（[横断的な振る舞い](cross-cutting.md#停止とミュート)）。
 - `/run/start_realtime_asr`と、リアルタイム音声認識を使うメインスイッチ（`/set/enable/transcription_send`、`/set/enable/transcription_receive`）には、受信時の`_realtime_generation`を付ける。サーバーの準備中もその世代を保ち、後から届いた停止で古くなった要求は録音を開始しない。メインスイッチでは既存の400 `TRANSCRIPTION_SEND_NOT_READY` / `TRANSCRIPTION_RECEIVE_NOT_READY`（`data: false`、`details.reason: realtime_stale_start`）を返す。取り消された要求が起動した内蔵サーバーは、別の開始処理や動作中の音声認識が使っていなければ解放する。
-- `/set/enable/transcription_send`には、受信時までにVRCマイクミュート同期を失った回数`_mute_sync_losses`も付ける。マイク入力を従来の文字起こしで動かすときは、同期を失う前に受け取った要求と、同期を失ったときに開始の途中だった要求は、録音を開始せずに200 `false`を返す（[リアルタイム経路](realtime-path.md#順序の前提)、RO-26）。
+- `/set/enable/transcription_send`には、受信時までにVRCマイクミュート同期を失った回数`_mute_sync_losses`も付ける。マイク入力を従来の文字起こしで動かすときは、同期を失う前に受け取った要求は、録音を開始せずに200 `false`を返す。同期を失ったときに開始の途中だった要求は、開いたものを止めて200 `false`を返す。そのため、マイクが一瞬開くことがある（[リアルタイム経路](realtime-path.md#順序の前提)、RO-26）。
 
 ### 言語の変更の対応づけ
 
