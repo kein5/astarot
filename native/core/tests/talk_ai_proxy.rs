@@ -114,6 +114,51 @@ fn the_proxy_waits_for_its_switch_its_notice_and_the_consent_of_each_start() {
     ui.stop();
 }
 
+// CT-16 (docs/spec/contracts.md): nothing but its start begins a proxy session. A launch with
+// everything a session needs saved starts none, and neither do the requests the hotkeys, the tray
+// menu and the control panel send for an open conversation, nor turning the feature on again.
+#[test]
+fn nothing_starts_a_proxy_session_at_launch_from_a_hotkey_or_with_its_switch() {
+    let saved = json!({
+        "EXPERIMENTAL_FEATURES": on(),
+        "TALK_AI_PROXY_NAMES": ["みお"],
+        "TALK_AI_PROXY_BACKEND": "local",
+        "TALK_AI_PROXY_LOCAL_URL": "http://127.0.0.1:9/v1",
+        "TALK_AI_PROXY_MODEL": "stand-in",
+        "TALK_AI_PROXY_NOTICE_ACK": 1,
+    });
+    let ui = Ui::with(Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() });
+    let snapshot = ui.ready();
+    // Each field is there and null, not left out: a missing field reads as null through an index.
+    let idle = |status: &Value| ["phase", "mode", "proxy_state", "session_id"].map(|key| status.get(key).cloned());
+    let none = [Some(json!("idle")), Some(Value::Null), Some(Value::Null), Some(Value::Null)];
+    if let Some(status) = snapshot.get("/get/data/talk_ai_status") {
+        assert_eq!(idle(status), none, "the start-up snapshot");
+    }
+    assert_eq!(idle(&ui.ok("/get/data/talk_ai_status", None)), none, "a session started at launch");
+    assert_eq!(ui.ok("/get/data/talk_ai_proxy_readiness", None)["notice_acknowledged"], true);
+
+    // What the hotkeys, the tray menu and the control panel send acts only on an open conversation.
+    for (endpoint, data) in [
+        ("/set/disable/talk_ai", None),
+        ("/set/data/talk_ai_interrupt", Some(json!({ "session_id": 0 }))),
+        ("/set/data/talk_ai_end_turn", Some(json!({ "session_id": 0 }))),
+        ("/set/data/talk_ai_proxy_stop_answer", Some(json!({ "session_id": 0 }))),
+        ("/set/data/talk_ai_proxy_resume", Some(json!({ "session_id": 0 }))),
+        ("/set/disable/talk_ai_proxy", None),
+    ] {
+        ui.request(endpoint, data);
+        assert_eq!(idle(&ui.ok("/get/data/talk_ai_status", None)), none, "{endpoint} started a session");
+    }
+
+    // Turning the feature off and on again starts nothing either.
+    ui.ok("/set/data/experimental_features", Some(json!({ "saved_phrases": false, "talk_ai_proxy": false })));
+    ui.ok("/set/data/experimental_features", Some(on()));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(idle(&ui.ok("/get/data/talk_ai_status", None)), none, "turning the feature on started a session");
+    ui.stop();
+}
+
 /// An OpenAI-compatible engine on a loopback port: every request it read, and the answer it
 /// gives to each.
 struct Engine {

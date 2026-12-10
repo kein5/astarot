@@ -915,6 +915,7 @@ test("a hotkey does not turn on a switch safe mode holds, and says why", async (
     assert.equal(state.notices.at(-1)?.[0], "main_page.rvc: main_page.switch_blocked.resource_budget_vram(predicted=6.0 GB, limit=5.0 GB)");
 });
 
+// CT-16 (docs/spec/contracts.md): Talk AI's hotkeys only call the actions on an open conversation.
 // #1501: Talk AI's hotkeys act on the open conversation through the session's handlers; none starts one.
 // #1565 (PR #1644 ★1 (b)): Resume goes to the proxy's own handler, while the proxy conversation's
 // experimental feature is on.
