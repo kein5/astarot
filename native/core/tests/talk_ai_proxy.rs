@@ -442,6 +442,7 @@ fn the_user_steps_in_through_the_voice_conversion_without_a_second_capture() {
     ui.stop();
 }
 
+// CT-25 (docs/spec/contracts.md): a change of its settings, turning its feature off and a failure end it.
 #[test]
 fn turning_the_feature_off_ends_the_open_session() {
     let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
@@ -961,6 +962,7 @@ impl BadgeRun {
 
 /// #1566, decided in PR #1649 (★1 (b), ★2 (a)): the badge is a part of the avatar link (#382), with
 /// its own switch, on by default, and its own name. It goes only while the link is on.
+// CT-25 (docs/spec/contracts.md): the end sets the badge back to false once; nothing goes while the link is off.
 #[test]
 fn the_avatar_link_shows_the_proxy_while_it_answers() {
     let run = BadgeRun::start();
@@ -1030,5 +1032,66 @@ fn the_badge_goes_back_when_it_can_no_longer_show_the_proxy() {
     ui.ok("/run/shutdown", None);
     let quit = sent(&["Badge/AI"], 1);
     assert!(matches!(quit.len(), 1 | 2) && quit.iter().all(|(_, on)| !on), "the app quit: {quit:?}");
+    run.ui.stop();
+}
+
+// CT-25 (docs/spec/contracts.md): a change of any of the proxy's settings, turning its feature off
+// and ending it each end the open session for good: it does not come back by itself, and its
+// Resume is refused. While the avatar link is off, no session sends its badge, at its start or at
+// any of these ends, though the badge's own part is on.
+#[test]
+fn each_setting_and_each_end_ends_the_session_for_good_and_the_link_off_sends_nothing() {
+    let run = BadgeRun::start();
+    let ui = &run.ui;
+    assert_eq!(ui.ok("/get/data/avatar_parameters", None)["proxy"], true, "the badge's part is on");
+    let start = || {
+        let readiness = ui.ok("/get/data/talk_ai_proxy_readiness", None);
+        let consent = json!({
+            "backend": readiness["backend"], "destination": readiness["destination"],
+            "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true,
+        });
+        ui.ok("/set/enable/talk_ai_proxy", Some(consent));
+        eventually("the proxy listens", || run.status()["proxy_state"] == "listening");
+        run.status()["session_id"].clone()
+    };
+    let ended_for_good = |session_id: &Value, how: &str| {
+        eventually(how, || run.status()["phase"] == "idle");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(run.status()["phase"], "idle", "{how}: the session came back");
+        let resumed = ui.request("/set/data/talk_ai_proxy_resume", Some(json!({ "session_id": session_id })));
+        assert_ne!(resumed["status"], 200, "{how}: Resume was taken: {resumed}");
+        // The status still names the session that started last, ended: no other session began.
+        let status = run.status();
+        assert_eq!((status["phase"].clone(), status["proxy_state"].clone(), &status["session_id"]), (json!("idle"), Value::Null, session_id), "{how}");
+    };
+
+    // Each of its settings, saved while a session is open. The local URL and the backend come
+    // last: the destination they choose is the one the next start consents to.
+    for (endpoint, value) in [
+        ("/set/data/talk_ai_proxy_names", json!(["みお", "Mio"])),
+        ("/set/data/talk_ai_proxy_options", json!({ "auto_stop_minutes": 0 })),
+        ("/set/data/talk_ai_proxy_instructions", json!("すぐ戻ります。")),
+        ("/set/data/talk_ai_proxy_model", json!("another")),
+        ("/set/data/talk_ai_proxy_local_url", json!("http://127.0.0.1:11434/v1")),
+    ] {
+        let session_id = start();
+        ui.ok(endpoint, Some(value));
+        ended_for_good(&session_id, endpoint);
+    }
+    let session_id = start();
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    ended_for_good(&session_id, "ending it");
+    let session_id = start();
+    ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai_proxy": false })));
+    eventually("turning the feature off ends the session", || run.status()["phase"] == "idle");
+    assert_eq!(error_code(&ui.request("/set/data/talk_ai_proxy_resume", Some(json!({ "session_id": session_id })))), "talk_proxy_disabled");
+    ui.ok("/set/data/experimental_features", Some(on()));
+    ended_for_good(&session_id, "turning the feature off");
+    let session_id = start();
+    ui.ok("/set/data/talk_ai_proxy_backend", Some(json!("openai")));
+    ended_for_good(&session_id, "/set/data/talk_ai_proxy_backend");
+
+    // Nothing of it reached VRChat while the link was off.
+    assert_eq!(proxy_parameter(&run.vrchat, Duration::from_millis(1000)), None, "the badge was sent while the link was off");
     run.ui.stop();
 }
