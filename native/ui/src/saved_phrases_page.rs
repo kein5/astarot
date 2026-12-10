@@ -345,8 +345,10 @@ impl SavedPhrasesPage {
     }
 
     /// The page is no longer shown: a phrase typed and not saved yet is saved now, as when the
-    /// keyboard leaves its field.
+    /// keyboard leaves its field. A recording that waited for that save does not start: only
+    /// this page shows that the microphone records, and its Stop.
     pub fn left(&mut self, config: &Config, link: Option<&CoreLink>) {
+        self.record_after_save = None;
         for (id, typed) in self.texts.take_left() {
             let _ = config;
             self.save_text(id, &typed, link);

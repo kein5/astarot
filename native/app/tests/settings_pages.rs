@@ -2001,9 +2001,30 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
     // Removed: read aloud again.
     stage.click(Role::Button, "Remove the audio of saved phrase 2");
     stage.frames_until("the core removes the audio", |stage| phrases(stage)["saved_phrase_2"].get("audio").is_none_or(serde_json::Value::is_null));
-    // Recording needs words: an empty slot cannot record.
+    // Recording needs words: an empty slot cannot record. The page takes the removal's answer
+    // in a frame after the core has saved it.
+    stage.frames_until("the slot can record again", |stage| !stage.node(Role::Button, "Record the voice of saved phrase 2").is_disabled());
     assert!(stage.node(Role::Button, "Record the voice of saved phrase 1").is_disabled());
-    assert!(!stage.node(Role::Button, "Record the voice of saved phrase 2").is_disabled());
+
+    // New words, and Record pressed before they are saved: the recording waits for the save.
+    // The page left before then, the recording does not start, there or on coming back.
+    stage.click(Role::TextInput, "Saved phrase 2");
+    stage.key(Key::SelectAll);
+    stage.type_text("See you");
+    let b = stage.node(Role::Button, "Record the voice of saved phrase 2").bounds().expect("bounds");
+    stage.ctx.input.pointer = Some((((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32));
+    stage.frames(1);
+    // Pressed and released in one frame: the words are sent as the field loses the keyboard,
+    // and Record waits for their save, which no frame has taken yet.
+    (stage.ctx.input.pressed, stage.ctx.input.released, stage.ctx.input.down) = (true, true, false);
+    stage.frames(1);
+    stage.ctx.input.pointer = None;
+    stage.app.frame.open_page(PageId::Translation);
+    stage.frames_until("the core saves the new words", |stage| phrases(stage)["saved_phrase_2"]["text"] == "See you");
+    stage.app.frame.open_page(PageId::SavedPhrases);
+    stage.frames(10);
+    let recording = stage.app.saved_phrases.recording();
+    assert_eq!((recording.slot, recording.failed.clone()), (None, None), "no recording was asked for");
 
     // Another page shown: the hotkeys are bound again.
     stage.app.frame.open_page(PageId::Translation);
