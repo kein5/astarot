@@ -90,6 +90,8 @@ fn s(path: PathBuf) -> Value {
     json!(path.to_str().unwrap())
 }
 
+// CT-03 (docs/spec/contracts.md): when the installer moved the install folder, the paths saved
+// under the old folder follow it.
 #[test]
 fn the_paths_saved_under_the_old_folder_follow_it_and_the_file_goes() {
     let install = Install::moved();

@@ -115,6 +115,8 @@ fn record(folder: &Path) -> Value {
     read(&folder.join(RECORD))
 }
 
+// CT-03 (docs/spec/contracts.md): the storage location moved with a migration: the folders of
+// 0.5.0 move, and the paths saved in them follow.
 #[test]
 fn the_0_5_folders_move_and_the_saved_paths_follow() {
     let home = Home::new();
