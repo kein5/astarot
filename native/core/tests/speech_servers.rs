@@ -646,9 +646,18 @@ fn devices_are_enumerated_lazily_cached_and_refreshed_on_request() {
     assert!(snapshot.get("/get/data/speech_server_devices").is_none());
     assert_eq!(device_probe_count(&bundle), 0, "Core::init must not spawn speech devices");
 
-    // Opening the settings window snapshot also skips device enumeration.
-    let ui_snap = ui.backend.ui_snapshot(true);
-    assert!(ui_snap.settings.as_ref().is_some_and(|settings| !settings.contains_key("/get/data/speech_server_devices")));
+    // Opening the settings window snapshot also skips device enumeration. The snapshot holds the
+    // settings' reads once the windows hear that the core is ready, which comes just after the
+    // start-up's line that `ready` waits for, so the test waits for the reads (#1073).
+    let deadline = Instant::now() + common::TIMEOUT;
+    let settings = loop {
+        if let Some(settings) = ui.backend.ui_snapshot(true).settings {
+            break settings;
+        }
+        assert!(Instant::now() < deadline, "the settings snapshot held no reads");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(!settings.contains_key("/get/data/speech_server_devices"));
     assert_eq!(device_probe_count(&bundle), 0, "ui_snapshot must not spawn speech devices");
 
     let expected = json!({ "devices": [{ "name": "Vulkan0", "kind": "gpu", "label": "Fake GPU" }], "cpu_build": "shared", "gpu_build": "ready" });
