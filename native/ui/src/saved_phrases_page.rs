@@ -289,14 +289,7 @@ impl SavedPhrasesPage {
                 Some(DialogOutcome::Cancelled) | None => {}
             }
         }
-        if let Some((slot, change)) = &mut self.audio_change
-            && let Some(reply) = change.poll(link)
-        {
-            if let Err(error) = &reply.outcome {
-                self.audio_problem = Some((slot, audio_error_words(error.error_code().unwrap_or("failed"))));
-            }
-            self.audio_change = None;
-        }
+        self.take_audio_answer(link);
         if let Some(reply) = self.record.poll(link) {
             match &reply.outcome {
                 Ok(status) => self.recording.take(status),
@@ -331,10 +324,24 @@ impl SavedPhrasesPage {
         Some(RECORDING_EVERY)
     }
 
-    /// Whether a change still waits for the core's answer.
+    /// Whether a change still waits for the core's answer: a phrase's words, or its audio taken
+    /// in or removed.
     pub fn waits(&mut self, link: &CoreLink) -> bool {
         self.writes.poll(link);
-        self.writes.has_pending()
+        self.take_audio_answer(link);
+        self.writes.has_pending() || self.audio_change.is_some()
+    }
+
+    /// Takes the answer to the audio taken in or removed, and why it failed.
+    fn take_audio_answer(&mut self, link: &CoreLink) {
+        if let Some((slot, change)) = &mut self.audio_change
+            && let Some(reply) = change.poll(link)
+        {
+            if let Err(error) = &reply.outcome {
+                self.audio_problem = Some((slot, audio_error_words(error.error_code().unwrap_or("failed"))));
+            }
+            self.audio_change = None;
+        }
     }
 
     /// The page is no longer shown: a phrase typed and not saved yet is saved now, as when the

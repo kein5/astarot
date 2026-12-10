@@ -1978,6 +1978,11 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
     stage.click(Role::Button, "Audio for saved phrase 2: Choose file");
     let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
     stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![wav.clone()]));
+    // The frame that takes the pick asks the core to keep it; an exit waits for that answer
+    // as it waits for the words, so the audio is in once nothing waits.
+    stage.frames(1);
+    eventually("the audio's change is answered", || !stage.app.saved_phrases.waits(&run.link));
+    assert_eq!(phrases(&stage)["saved_phrase_2"]["audio"]["name"], "hello.wav", "nothing waited while the audio was taken in");
     stage.frames_until("the core keeps the audio", |stage| phrases(stage)["saved_phrase_2"]["audio"]["name"] == "hello.wav");
     stage.frames_until("the row says it plays", |stage| stage.says("hello.wav (0.5 s) plays instead of reading the phrase aloud."));
     std::fs::remove_file(&wav).expect("the chosen file is only read");
