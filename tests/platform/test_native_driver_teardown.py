@@ -17,10 +17,14 @@ pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Unix native-dri
 @pytest.mark.parametrize("resistant,detached", [(False, False), (True, False), (True, True)])
 def test_teardown_stops_owned_child_even_when_driver_exits_first(tmp_path, resistant, detached):
     ready = tmp_path / "child.pid"
+    # write_text makes the file before it writes the PID, and the test reads the PID as soon as
+    # the file is there: the child writes it under another name and renames it, so the file
+    # appears with the PID in it (#1073).
     child_code = (
         "import os,signal,sys,time; from pathlib import Path; "
         + ("signal.signal(signal.SIGTERM,signal.SIG_IGN); " if resistant else "")
-        + "Path(sys.argv[1]).write_text(str(os.getpid())); time.sleep(60)"
+        + "ready=Path(sys.argv[1]); part=ready.with_name(ready.name+'.part'); "
+        + "part.write_text(str(os.getpid())); os.replace(part,ready); time.sleep(60)"
     )
     parent_code = (
         "import subprocess,sys,time; "
