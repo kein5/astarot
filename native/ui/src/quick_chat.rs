@@ -214,26 +214,48 @@ impl QuickChat {
     }
 }
 
-/// The text as it would be had the Enter not put its line break in: `after` is `before` with
-/// `typed` and a line break put in at one place. None when more than one place gives a different
-/// text (the caret cannot be read), or when `after` is not such a text.
+/// The text as it would be had the Enter not put its line break in. The field took `typed` and
+/// the Enter's line break at its caret, in place of what was selected, if anything: `after` is a
+/// start of `before`, then `typed` and a line break, then an end of `before`. None when more than
+/// one place fits and the places give different texts (the caret cannot be read), or when `after`
+/// is not such a text. Every place is looked at, those that overlap too, in time that grows with
+/// the length of the text.
 pub fn without_enter(before: &str, after: &str, typed: &str) -> Option<String> {
     let put = format!("{typed}\n");
-    let mut found: Option<String> = None;
-    for (at, _) in after.match_indices(put.as_str()) {
-        let removed = format!("{}{}", &after[..at], &after[at + put.len()..]);
-        if removed != before {
+    let rest = after.len().checked_sub(put.len())?;
+    if rest > before.len() {
+        return None;
+    }
+    // How far `after` starts as `before` does, and ends as it does, in bytes.
+    let prefix: usize = before.chars().zip(after.chars()).take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf8()).sum();
+    let suffix: usize = before.chars().rev().zip(after.chars().rev()).take_while(|(a, b)| a == b).map(|(c, _)| c.len_utf8()).sum();
+    // A place `at`: what comes before it is a start of `before` (at <= prefix), and what comes
+    // after the line break an end of it (rest - at <= suffix).
+    let low = rest.saturating_sub(suffix);
+    let high = prefix.min(rest);
+    let mut first: Option<usize> = None;
+    let mut previous = 0;
+    for at in low..=high {
+        if !after.is_char_boundary(at) || !after[at..].starts_with(put.as_str()) {
             continue;
         }
-        let kept = format!("{}{typed}{}", &before[..at], &before[at..]);
-        match &found {
-            Some(other) if *other != kept => return None,
-            _ => found = Some(kept),
+        if first.is_some() {
+            // Two places give the same text when the typed text followed by what comes between
+            // them reads as what comes between them followed by the typed text. Checked between
+            // neighbours, which carries to all.
+            let one = typed.bytes().chain(after.as_bytes()[previous + put.len()..at + put.len()].iter().copied());
+            let other = after.as_bytes()[previous..at].iter().copied().chain(typed.bytes());
+            if !one.eq(other) {
+                return None;
+            }
+        } else {
+            first = Some(at);
         }
+        previous = at;
     }
-    found
+    let at = first?;
+    Some(format!("{}{typed}{}", &after[..at], &after[at + put.len()..]))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -254,5 +276,20 @@ mod tests {
         assert_eq!(without_enter("a\nb", "a\na\nb", "a"), None);
         // Not what the field would make: nothing.
         assert_eq!(without_enter("ab", "ab", ""), None);
+        // Places that overlap are looked at too: "a\na" and Enter at the end of "a\n", or at its
+        // start, give two texts.
+        assert_eq!(without_enter("a\n", "a\na\na\n", "a\na"), None);
+        // What was selected is replaced by what was typed: "old" selected, "new" and Enter.
+        assert_eq!(without_enter("old", "new\n", "new").as_deref(), Some("new"));
+        assert_eq!(without_enter("say old here", "say new\n here", "new").as_deref(), Some("say new here"));
+    }
+
+    #[test]
+    fn a_long_text_with_many_line_breaks_is_looked_at_in_time_that_grows_with_its_length() {
+        let before = format!("{}x", "\n".repeat(200_000));
+        let after = format!("\n{before}");
+        let started = std::time::Instant::now();
+        assert_eq!(without_enter(&before, &after, "").as_deref(), Some(before.as_str()));
+        assert!(started.elapsed() < std::time::Duration::from_secs(1), "{:?}", started.elapsed());
     }
 }
