@@ -206,20 +206,40 @@ class AdrCatalogFixtureTests(unittest.TestCase):
         self.edit("adr-001-first-choice.md", "src/client.rs と", "src/server.rs と")
         self.assertReported("implementation_note names 'src/server.rs'")
 
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_in_a_git_checkout_a_note_names_what_a_commit_holds(self):
+        # A file only in the working tree is not in a clean checkout of the commit (as in CI), so
+        # a note that names it is reported until the file is staged.
+        self.git("init", "-q")
+        (self.root / "native/tts").mkdir(parents=True)
+        (self.root / "native/tts/lib.rs").write_text("", encoding="utf-8")
+        self.edit("adr-001-first-choice.md", "implementation_note: 実装した。", "implementation_note: native/tts/lib.rs。")
+        self.git("add", "-A")
+        self.assertEqual(self.errors(), [])
+        (self.root / "native/tts/new.rs").write_text("", encoding="utf-8")
+        self.edit("adr-001-first-choice.md", "native/tts/lib.rs。", "native/tts/new.rs。")
+        self.assertReported("implementation_note names 'native/tts/new.rs', which is not in the repository")
+        self.git("add", "native/tts/new.rs")
+        self.assertEqual(self.errors(), [])
+
     @unittest.skipUnless(os.name == "posix" and sys.platform != "darwin" and shutil.which("git"),
                          "a file name that is not UTF-8 needs a Linux file system and git")
     def test_a_file_name_that_is_not_utf8_does_not_stop_the_check(self):
         # git lists every file of the checkout, not only the ADRs; a name that is not UTF-8 is
         # no ADR and no path a note can name, and the check goes on past it.
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.git("init", "-q")
         try:
             (self.root / os.fsdecode(b"\xff.bin")).write_bytes(b"")
         except OSError:
             self.skipTest("the file system refuses a name that is not UTF-8")
-        self.assertEqual(self.errors(), [])
-        self.edit("adr-001-first-choice.md", "implementation_note: 実装した。", "implementation_note: native/stt。")
         (self.root / "native/tts").mkdir(parents=True)
         (self.root / "native/tts/lib.rs").write_text("", encoding="utf-8")
+        self.git("add", "-A")
+        self.assertEqual(self.errors(), [])
+        self.edit("adr-001-first-choice.md", "implementation_note: 実装した。", "implementation_note: native/stt。")
         self.assertReported("implementation_note names 'native/stt'")
 
     def test_an_old_implementation_check_is_named_but_is_no_error(self):

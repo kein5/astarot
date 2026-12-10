@@ -190,11 +190,13 @@ def collect(root: Path, errors: list[str]) -> dict[int, Adr]:
 
 
 def repository_files(root: Path) -> set[str]:
-    """The files of the checkout, as git lists them (tracked and new, not ignored), or by walking
-    the folders outside SKIPPED_DIRS when git cannot. A name that is not UTF-8 is kept as the file
-    system gives it (surrogateescape, as os.walk does), so one such file does not stop the check."""
+    """The files a commit would hold, as git lists them (tracked or staged, and still in the working
+    tree), or by walking the folders outside SKIPPED_DIRS when git cannot. A file that is only in
+    the working tree is left out: a clean checkout of the commit, as CI has, would not have it. A
+    name that is not UTF-8 is kept as the file system gives it (surrogateescape, as os.walk does),
+    so one such file does not stop the check."""
     try:
-        run = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        run = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached"],
                              capture_output=True, text=True, check=True, encoding="utf-8", errors="surrogateescape")
         names = {name for name in run.stdout.split("\0") if name and (root / name).is_file()}
         if names:
@@ -294,7 +296,8 @@ def validate(root: Path, adrs: dict[int, Adr], errors: list[str]) -> None:
         if isinstance(note, str) and note:
             files = repository_files(root) if files is None else files
             for word in note_paths(note, files):
-                errors.append(f"{name}: implementation_note names '{word}', which is not in the repository")
+                errors.append(f"{name}: implementation_note names '{word}', which is not in the repository"
+                              " (git does not track it, and it is not staged)")
 
 
 def stale(adrs: dict[int, Adr], today: datetime.date, days: int = STALE_DAYS) -> list[str]:
