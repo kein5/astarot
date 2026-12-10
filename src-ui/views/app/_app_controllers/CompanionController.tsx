@@ -8,7 +8,7 @@ import { useMainFunction } from "@logics_main";
 import { useBackendStartup } from "../../../logics/common/useBackendStartup";
 import { useTranscriptionConsent } from "../../../logics/transcription/useTranscriptionConsent";
 import { useTranslationSetup } from "../../../logics/translation/useTranslationSetup";
-import { activeSwitchBlock } from "../../../logics/main/switchBlocks.ts";
+import { activeSwitchBlock, switchBlockText } from "../../../logics/main/switchBlocks.ts";
 import { companionReport, FEATURES, runAction, SWITCH_IDS, type Feature } from "../../../logics/companion/status.ts";
 import { watchOpenDialogs } from "../../../logics/companion/dialogs.ts";
 import { useVoiceControls, voiceControls } from "../../../logics/voice/useVoiceControls.ts";
@@ -79,7 +79,7 @@ export const CompanionController = () => {
     const refuse = (feature: Feature): boolean => {
         const block = blockOf(feature);
         if (!block) return false;
-        showNotification_Error(`${t(`main_page.${SWITCH_IDS[feature]}`)}: ${t(`main_page.switch_blocked.${block.reason}`)}`,
+        showNotification_Error(`${t(`main_page.${SWITCH_IDS[feature]}`)}: ${switchBlockText(block, t)}`,
             { category_id: `companion_blocked_${feature}` });
         void showMain();
         return true;

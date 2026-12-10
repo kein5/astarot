@@ -1,16 +1,19 @@
 """The IDs that the code cites exist in the documents that define them.
 
 Comments point to a row of the spec by its ID: an ordering assumption or a risky ordering of
-docs/spec/realtime-path.md, a rule or an inventory row of docs/spec/atomicity.md, a contract of
-docs/spec/contracts.md, an open issue of docs/spec/open-issues.md, or an ADR. When a row is
-renumbered or removed, or a comment gets a number wrong, the comment sends the reader to nothing,
-and nothing said so.
+docs/spec/realtime-path.md, a rule of docs/spec/atomicity.md or a row of the inventory it links,
+a contract of docs/spec/contracts.md, an open issue of docs/spec/open-issues.md, or an ADR. When a
+row is renumbered or removed, or a comment gets a number wrong, the comment sends the reader to
+nothing, and nothing said so.
 
 This reads every file git tracks outside Markdown and checks that each ID of these kinds is
 written in the English version of its document (the version the Japanese one follows), and that
 each ADR number has a file in docs/adr. A row moved to another table of its document, such as a
-risky ordering moved to the past incidents, still counts. It checks only that the ID is there,
-not that the comment says what the row says.
+risky ordering moved to the past incidents, still counts. The inventory of read-decide-write flows
+(RW, RV, RX) is a dated record in docs/records that docs/spec/atomicity.md links, and the spec says
+that a comment naming one of its rows with the spec means that record, so those IDs are read from
+the records the spec links. It checks only that the ID is there, not that the comment says what the
+row says.
 """
 import re
 import subprocess
@@ -34,6 +37,10 @@ DEFINED_IN = {
     "CT": "docs/spec/contracts.md",
     "OI": "docs/spec/open-issues.md",
 }
+ATOMICITY = "docs/spec/atomicity.md"
+# The rows of the inventory, which the spec of atomicity links as dated records instead of keeping.
+INVENTORY = ("RW", "RV", "RX")
+INVENTORY_LINK = re.compile(r"\]\(\.\./records/(atomicity-inventory-[0-9-]+\.md)[)#]")
 # Bounded by ASCII letters, digits and `_` rather than \b, which does not part an ID from the
 # Japanese next to it (契約のCT-02); ARR-01 and RO-012 are still other names.
 CITED = re.compile(r"(?<![A-Za-z0-9_])(" + "|".join(DEFINED_IN) + r")-(\d{2})(?![A-Za-z0-9_])")
@@ -52,13 +59,29 @@ def tracked_code():
     return [name for name in output.decode("utf-8").split("\0") if name and not name.endswith(".md")]
 
 
+def defining_documents():
+    """Each document that defines IDs, with the prefixes it defines."""
+    found = {}
+    for prefix, document in DEFINED_IN.items():
+        found.setdefault(document, set()).add(prefix)
+    found[ATOMICITY] -= set(INVENTORY)
+    spec = english_version((ROOT / ATOMICITY).read_text(encoding="utf-8"))
+    for name in INVENTORY_LINK.findall(spec):
+        found.setdefault(f"docs/records/{name}", set()).update(INVENTORY)
+    return found
+
+
 def defined_ids():
     ids = set()
-    for document in set(DEFINED_IN.values()):
+    for document, prefixes in defining_documents().items():
         text = english_version((ROOT / document).read_text(encoding="utf-8"))
         # Only the prefixes this document defines: a citation in another document is no definition.
-        ids.update(f"{prefix}-{number}" for prefix, number in CITED.findall(text) if DEFINED_IN[prefix] == document)
+        ids.update(f"{prefix}-{number}" for prefix, number in CITED.findall(text) if prefix in prefixes)
     return ids
+
+
+def where_defined(prefix):
+    return f"the inventory {ATOMICITY} links" if prefix in INVENTORY else DEFINED_IN[prefix]
 
 
 def adr_numbers():
@@ -71,7 +94,7 @@ def unknown_citations(name, text, ids, adrs):
     for number, line in enumerate(text.splitlines(), start=1):
         for prefix, digits in CITED.findall(line):
             if f"{prefix}-{digits}" not in ids:
-                found.append(f"{name}:{number}: {prefix}-{digits} is not in {DEFINED_IN[prefix]}")
+                found.append(f"{name}:{number}: {prefix}-{digits} is not in {where_defined(prefix)}")
         for digits in ADR.findall(line):
             if int(digits) not in adrs:
                 found.append(f"{name}:{number}: ADR-{digits} has no file in docs/adr")
@@ -111,6 +134,24 @@ class CitedIdTests(unittest.TestCase):
             "a.rs:4: CT-97 is not in docs/spec/contracts.md",
             "a.rs:4: ADR-998 has no file in docs/adr",
         ])
+
+    def test_the_inventory_rows_are_read_from_the_records_the_spec_links(self):
+        documents = defining_documents()
+        records = [name for name, prefixes in documents.items() if name.startswith("docs/records/")]
+        self.assertTrue(records, f"{ATOMICITY} links no inventory record")
+        for name in records:
+            self.assertTrue((ROOT / name).is_file(), name)
+            self.assertEqual(documents[name], set(INVENTORY))
+        # The spec keeps its rules, and a row it names in passing is no definition.
+        self.assertEqual(documents[ATOMICITY], {"AR", "AE"})
+        text = ("the [inventory](../records/atomicity-inventory-2026-12-10.md) and "
+                "([棚卸し](../records/atomicity-inventory-2027-01-02.md#x))")
+        self.assertEqual(INVENTORY_LINK.findall(text),
+                         ["atomicity-inventory-2026-12-10.md", "atomicity-inventory-2027-01-02.md"])
+
+    def test_a_missing_inventory_row_names_the_records(self):
+        self.assertEqual(unknown_citations("a.rs", "// RV-01 and RV-02\n", {"RV-01"}, set()),
+                         ["a.rs:1: RV-02 is not in the inventory docs/spec/atomicity.md links"])
 
 
 if __name__ == "__main__":

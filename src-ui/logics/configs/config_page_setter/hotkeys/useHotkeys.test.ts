@@ -6,6 +6,7 @@ import { HOT_DEPENDENCY } from "../../../test/harnessModules.ts";
 import type { HookRuntime } from "../../../test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../test/locales.ts";
 import { savedPhraseActions } from "../../../savedPhrases/savedPhrases.ts";
+import * as switchBlocks from "../../../main/switchBlocks.ts";
 import type { IpcReply } from "../../../common/inFlightRequests.ts";
 
 // The stand-ins' shared state (made in setup below), as the tests script and read it.
@@ -159,8 +160,11 @@ async function setup() {
     };
     const imports = {
         react,
-        jotai: { getDefaultStore: () => ({ get: (atom: string) => ({ data: Reflect.get(state, atom) }) }) },
+        // The switches' tables and the voice switches are read as they are; the other atoms hold `data`.
+        jotai: { getDefaultStore: () => ({ get: (atom: string) => ["switchStates", "ttsSwitch", "rvcSwitch"].includes(atom)
+            ? Reflect.get(state, atom) : ({ data: Reflect.get(state, atom) }) }) },
         "@store": { ...windowState(store), Atom_IsOpenedConfigPage: "settings", Atom_IsHotkeysPageOpen: "hotkeysPage", Atom_IsBackendReady: "ready", Atom_IsSoftwareUpdating: "updating", Atom_Hotkeys: "hotkeys",
+            Atom_SwitchBlocks: "switchBlocks", Atom_SwitchStates: "switchStates",
             useStore_Hotkeys: () => ({ currentHotkeys: { data: state.hotkeys },
                 updateHotkeys: (value: Record<string, string[] | null>) => { state.hotkeys = value; },
                 pendingHotkeys: () => { state.events.push("pending"); } }) },
@@ -199,7 +203,9 @@ async function setup() {
         "@tauri-apps/api/event": { listen },
         "@useI18n": { useI18n: () => ({ t, i18n: { exists: (key: string) => localeAt(english, key) !== undefined } }) },
         "../../useExperimentalFeature.ts": { useExperimentalFeature: (id: string) => (id === "saved_phrases" && state.savedPhrasesOn) || (id === "talk_ai_proxy" && state.proxyOn) },
-        "../../../voice/useVoiceControls.ts": { voiceControls: Object.fromEntries(["pressStop", "toggleMute", "toggleTts", "toggleRvc"].map(name => [name, () => state.actions.push(name)])) },
+        "../../../voice/useVoiceControls.ts": { ttsSwitchAtom: "ttsSwitch", rvcSwitchAtom: "rvcSwitch",
+            voiceControls: Object.fromEntries(["pressStop", "toggleMute", "toggleTts", "toggleRvc"].map(name => [name, () => state.actions.push(name)])) },
+        "../../../main/switchBlocks.ts": switchBlocks,
         "../../../talk_ai/talkAiActions.ts": { talkAiActions: Object.fromEntries(["stop", "interrupt", "endTurn", "resume"].map(name => [name, () => state.actions.push(`talk_ai:${name}`)])) },
         [HOT_DEPENDENCY]: hot,
     };
@@ -840,6 +846,45 @@ test("the voice hotkeys press the controls the main window published", async () 
         await flush();
     }
     assert.deepEqual(state.actions, ["pressStop", "toggleMute", "toggleTts", "toggleRvc"]);
+});
+
+// #1971: a switch safe mode holds is not turned on by its hotkey; the press says why, as the greyed
+// switch does. Other switches, and the voice controls' other keys, go on as before.
+test("a hotkey does not turn on a switch safe mode holds, and says why", async () => {
+    const subject = await setup();
+    const { state } = subject;
+    state.hotkeys = { toggle_translation: ["Ctrl", "1"], toggle_tts: ["Ctrl", "2"], toggle_rvc: ["Ctrl", "3"], stop_voice: ["Ctrl", "4"] };
+    const held = { reason: "resource_budget", action: "advanced_settings", budget: { resource: "vram", predicted_bytes: 6 * 1024 ** 3, limit_bytes: 5 * 1024 ** 3 } };
+    Reflect.set(state, "switchBlocks", { tts: held, translation: { ...held, budget: { ...held.budget, resource: "ram" } } });
+    const hook = await subject.load();
+    await hook.registerShortcuts();
+    await flush();
+    for (const id of ["toggle_translation", "toggle_tts", "toggle_rvc", "stop_voice"]) {
+        for (const callback of state.handlers) callback({ payload: { id } });
+        await flush();
+    }
+    assert.deepEqual(state.actions, ["toggleRvc", "pressStop"]);
+    assert.deepEqual(state.notices.map(([message]) => message), [
+        "main_page.translation: main_page.switch_blocked.resource_budget_ram(predicted=6.0 GB, limit=5.0 GB)",
+        "main_page.tts: main_page.switch_blocked.resource_budget_vram(predicted=6.0 GB, limit=5.0 GB)",
+    ]);
+    // A block for a missing setup is the core's to refuse: the press goes through.
+    Reflect.set(state, "switchBlocks", { tts: { reason: "tts_model", action: "tts_models" } });
+    for (const callback of state.handlers) callback({ payload: { id: "toggle_tts" } });
+    await flush();
+    assert.deepEqual(state.actions, ["toggleRvc", "pressStop", "toggleTts"]);
+    // The switches as they are at the press: one that is on, or a start on its way, is pressed
+    // through the hold, so that it can be turned off or taken back.
+    Reflect.set(state, "switchBlocks", { tts: held, rvc: held, translation: held });
+    Reflect.set(state, "switchStates", { translation: { state: "ok", data: true } });
+    Reflect.set(state, "ttsSwitch", { on: false, pending: true });
+    Reflect.set(state, "rvcSwitch", { on: false, pending: false });
+    for (const id of ["toggle_translation", "toggle_tts", "toggle_rvc"]) {
+        for (const callback of state.handlers) callback({ payload: { id } });
+        await flush();
+    }
+    assert.deepEqual(state.actions, ["toggleRvc", "pressStop", "toggleTts", "translation", "toggleTts"]);
+    assert.equal(state.notices.at(-1)?.[0], "main_page.rvc: main_page.switch_blocked.resource_budget_vram(predicted=6.0 GB, limit=5.0 GB)");
 });
 
 // CT-16 (docs/spec/contracts.md): Talk AI's hotkeys only call the actions on an open conversation.

@@ -1,3 +1,4 @@
+import { atom } from "jotai";
 import * as jotaiUtils from "jotai/utils";
 import { loadModule } from "./hookHarness.ts";
 import type { HookRuntime } from "./hookHarness.ts";
@@ -21,6 +22,8 @@ export interface VoiceControlsWorld {
     notices?: (message: string) => void;
     // Which of i18next's keys exist (voiceErrorText in errors/errorText.ts reads a code's own sentence only then).
     exists?: (key: string) => boolean;
+    // Why each main switch is held off, as the core answered it (switchBlocks.ts); none by default.
+    switchBlocks?: Record<string, { reason: string; action: string | null }>;
 }
 
 export const loadVoiceControls = async (runtime: HookRuntime, world: VoiceControlsWorld) => {
@@ -57,7 +60,7 @@ export const loadVoiceControls = async (runtime: HookRuntime, world: VoiceContro
     const controls = await loadModule<typeof import("../voice/useVoiceControls.ts")>(new URL("../voice/useVoiceControls.ts", import.meta.url), runtime, {
         "jotai/utils": jotaiUtils,
         i18next,
-        "@store": { sessionRegistry: world.sessionRegistry },
+        "@store": { sessionRegistry: world.sessionRegistry, Atom_SwitchBlocks: atom({ state: "ok", data: world.switchBlocks ?? {} }) },
         "../common/useNotificationStatus.ts": said,
         "./useVoice.ts": voice, "./useVoiceAudition.ts": audition, "./useVirtualMic.ts": mic, "./useStopVoice.ts": stop,
         "./stopVoice.ts": stopShapes, "./routeState.ts": routeState, "./rvcStartOptions.ts": rvcStartOptions,
