@@ -18,7 +18,7 @@
 use astarot_core::config::{Config, keys};
 use serde_json::Value;
 
-use crate::core_link::CoreLink;
+use crate::core_link::{CoreLink, Push};
 
 /// The line the core says a toggle's request on.
 pub const CONTROL_LINE: &str = "/run/avatar_parameter_control";
@@ -122,7 +122,17 @@ impl AvatarControls {
     /// Reads what the core said since the last look. While the controls are off, what was said
     /// and what waits is dropped.
     pub fn hear(&mut self, link: &CoreLink, on: bool) {
-        for push in link.pushes_since(self.seq) {
+        self.take(link.pushes_since(self.seq), on);
+    }
+
+    /// Takes the lines the core said since the last look, oldest first.
+    fn take(&mut self, pushes: Vec<Push>, on: bool) {
+        for push in pushes {
+            // Lines were lost from the kept ones while this did not look: an avatar change may
+            // be among them, so nothing that waits is kept for the avatar worn now.
+            if self.seq > 0 && push.seq > self.seq + 1 {
+                self.forget();
+            }
             self.seq = push.seq;
             if push.endpoint != CONTROL_LINE || push.status != 200 || !on {
                 continue;
@@ -245,6 +255,22 @@ mod tests {
         assert!(controls.has_language());
         controls.forget();
         assert!(!controls.is_waiting() && !controls.has_language());
+    }
+
+    #[test]
+    fn lines_lost_from_the_kept_ones_drop_what_waits() {
+        let line = |seq: u64, result: Value| Push { seq, endpoint: CONTROL_LINE.to_owned(), status: 200, result };
+        let mut controls = AvatarControls::new();
+        controls.take(vec![line(1, json!({ "action": "toggle_translation", "on": true })), line(2, json!({ "action": "your_language", "language": "ja-JP" }))], true);
+        assert!(controls.is_waiting() && controls.has_language());
+        // The next lines follow on: what waits stays.
+        controls.take(vec![line(3, json!({ "action": "other" }))], true);
+        assert!(controls.is_waiting() && controls.has_language());
+        // Lines 4 to 9 were pushed out before this looked (an avatar change may be among them):
+        // what waited is dropped, and what comes after the gap is taken.
+        controls.take(vec![line(10, json!({ "action": "toggle_tts", "on": false }))], true);
+        assert!(!controls.has_language());
+        assert_eq!(controls.waiting, [None, Some(false), None]);
     }
 
     #[test]
