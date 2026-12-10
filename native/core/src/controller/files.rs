@@ -66,10 +66,18 @@ fn redirect_target(from: &str, location: &str) -> Option<String> {
     location.starts_with('/').then(|| format!("{scheme}://{}{location}", base.host_header()))
 }
 
+/// Whether a URL's host is on this PC or the LAN ([`crate::net_policy::is_local_host`]); `None` for
+/// a URL the client cannot read.
+fn local(url: &str) -> Option<bool> {
+    Url::parse(url).ok().map(|url| crate::net_policy::is_local_host(&url.host))
+}
+
 /// The text of the dictionary file at `url` (#2049), or the code the settings page says the
 /// failure by. Each URL, a redirect's too, must pass the rule of the API addresses
 /// ([`crate::net_policy::validate_api_url`]): HTTPS, or HTTP on this PC and the LAN, no user info,
-/// no query parameter that looks like a secret. The text is UTF-8 (a byte order mark is dropped)
+/// no query parameter that looks like a secret. A server on the internet cannot send the core on to
+/// this PC or the LAN: a redirect from a public host to a local one is not followed, as the user
+/// chose only the public address. The text is UTF-8 (a byte order mark is dropped)
 /// of at most [`MAX_VOCABULARY_DOWNLOAD`] bytes, and no more is read; a web page is refused, since
 /// its markup would read as terms.
 pub(crate) fn fetch_vocabulary_text(transport: &Transport, url: &str) -> Result<String, UiErrorCode> {
@@ -107,6 +115,7 @@ fn fetch_vocabulary_within(transport: &Transport, url: &str, time: Duration) -> 
             // A redirect the rule refuses is the server's doing, not the address the user gave.
             let next = response.header("location").and_then(|location| redirect_target(&url, location.trim()));
             url = next
+                .filter(|next| !(local(&url) == Some(false) && local(next) != Some(false)))
                 .filter(|next| next.chars().count() <= MAX_VOCABULARY_URL &&crate::net_policy::validate_api_url(next, false).is_ok())
                 .ok_or(UiErrorCode::RealtimeVocabularyFetchFailed)?;
             continue;
@@ -307,6 +316,24 @@ mod tests {
         assert_eq!(fetched, Err(UiErrorCode::RealtimeVocabularyFetchFailed));
         let took = started.elapsed();
         assert!(took >= Duration::from_millis(140) && took < Duration::from_secs(3), "{took:?}");
+    }
+
+    #[test]
+    fn a_public_server_cannot_redirect_to_this_pc_or_the_lan() {
+        let (transport, asked) = network(vec![
+            ("https://example.com/a", moved("https://192.168.1.20/admin")),
+            ("https://example.com/b", moved("http://127.0.0.1:8080/")),
+            ("https://example.com/c", moved("https://[::1]/")),
+            ("http://192.168.1.20/a", moved("http://192.168.1.21/terms.txt")),
+            ("http://192.168.1.21/terms.txt", text(200, "text/plain", b"Quest")),
+        ]);
+        for url in ["https://example.com/a", "https://example.com/b", "https://example.com/c"] {
+            asked.lock().unwrap().clear();
+            assert_eq!(fetch_vocabulary_text(&transport, url), Err(UiErrorCode::RealtimeVocabularyFetchFailed), "{url}");
+            assert_eq!(*asked.lock().unwrap(), [url], "the local address is not asked");
+        }
+        // An address the user gave on the LAN may lead on within it.
+        assert_eq!(fetch_vocabulary_text(&transport, "http://192.168.1.20/a").unwrap(), "Quest");
     }
 
     #[test]
