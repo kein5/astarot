@@ -249,8 +249,13 @@ fn a_dictionary_is_read_from_a_url_for_the_settings_page() {
     let answer = run.ui.ok("/run/fetch_vocabulary", Some(json!({ "url": format!("  {url} ") })));
     assert_eq!(answer, json!({ "text": "猫丸=ねこまる\n" }));
     let page = answering(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 6\r\nConnection: close\r\n\r\n<html>");
+    // One byte over the 256 KB a picked file may have.
+    let mut large = format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", 256 * 1024 + 1).into_bytes();
+    large.resize(large.len() + 256 * 1024 + 1, b'a');
+    let large = answering(Box::leak(large.into_boxed_slice()));
     for (data, code) in [
         (json!({ "url": format!("{page}/") }), "realtime_vocabulary_unreadable"),
+        (json!({ "url": format!("{large}/") }), "realtime_vocabulary_too_large"),
         (json!({ "url": "http://example.com/terms.txt" }), "realtime_vocabulary_url_invalid"),
         (json!({}), "realtime_vocabulary_url_invalid"),
         // Nothing listens there (the test's network reaches only this PC).

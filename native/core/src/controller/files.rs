@@ -10,8 +10,9 @@ use super::{Core, ok, ok_true};
 use crate::errors::UiErrorCode;
 use crate::protocol::Reply;
 use serde_json::{Value, json};
-use astarot_translation::http::{Deadline, HttpError, Request, Timeouts, Transport, Url};
+use astarot_translation::http::{Cancel, Deadline, HttpError, Request, Timeouts, Transport, Url};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::Duration;
 use crate::config::keys;
 
@@ -65,18 +66,37 @@ fn redirect_target(from: &str, location: &str) -> Option<String> {
 /// failure by. Each URL, a redirect's too, must pass the rule of the API addresses
 /// ([`crate::net_policy::validate_api_url`]): HTTPS, or HTTP on this PC and the LAN, no user info,
 /// no query parameter that looks like a secret. The text is UTF-8 (a byte order mark is dropped)
-/// of at most [`MAX_VOCABULARY_DOWNLOAD`] bytes; a web page is refused, since its markup would read
-/// as terms.
+/// of at most [`MAX_VOCABULARY_DOWNLOAD`] bytes, and no more is read; a web page is refused, since
+/// its markup would read as terms.
 pub(crate) fn fetch_vocabulary_text(transport: &Transport, url: &str) -> Result<String, UiErrorCode> {
+    fetch_vocabulary_within(transport, url, VOCABULARY_FETCH_TIME)
+}
+
+/// [`fetch_vocabulary_text`] that ends within `time`, a body being read included: a timer cancels
+/// the requests when the time is up, and a cancelled request ends within about 20 ms
+/// ([`astarot_translation::http::Cancel`]), so that neither the connection nor the endpoint's lock
+/// outlives it.
+fn fetch_vocabulary_within(transport: &Transport, url: &str, time: Duration) -> Result<String, UiErrorCode> {
     if crate::net_policy::validate_api_url(url, false).is_err() {
         return Err(UiErrorCode::RealtimeVocabularyUrlInvalid);
     }
-    let deadline = Deadline::after(VOCABULARY_FETCH_TIME);
+    let cancel = Cancel::new();
+    // The timer ends early when the fetch is over and `_done` is dropped.
+    let (_done, over) = mpsc::channel::<()>();
+    let timer = cancel.clone();
+    std::thread::spawn(move || {
+        if over.recv_timeout(time) == Err(mpsc::RecvTimeoutError::Timeout) {
+            timer.cancel();
+        }
+    });
+    let deadline = Deadline::after(time);
     let mut url = url.to_string();
     for _ in 0..=MAX_VOCABULARY_REDIRECTS {
         let timeouts = deadline.cut(Timeouts::all(10.0)).map_err(|_| UiErrorCode::RealtimeVocabularyFetchFailed)?;
-        let response = transport(&Request::get(&url), timeouts).map_err(|error| match error {
+        let request = Request::get(&url).cancellable(&cancel).max_body(MAX_VOCABULARY_DOWNLOAD);
+        let response = transport(&request, timeouts).map_err(|error| match error {
             HttpError::Url => UiErrorCode::RealtimeVocabularyUrlInvalid,
+            HttpError::TooLarge => UiErrorCode::RealtimeVocabularyTooLarge,
             _ => UiErrorCode::RealtimeVocabularyFetchFailed,
         })?;
         if matches!(response.status, 301 | 302 | 303 | 307 | 308) {
@@ -245,6 +265,37 @@ mod tests {
         assert_eq!(fetch_vocabulary_text(&transport, "https://example.com/loop"), Err(UiErrorCode::RealtimeVocabularyFetchFailed));
         assert_eq!(asked.lock().unwrap().len(), MAX_VOCABULARY_REDIRECTS + 1);
         assert_eq!(fetch_vocabulary_text(&transport, "https://example.com/relative"), Err(UiErrorCode::RealtimeVocabularyFetchFailed));
+    }
+
+    #[test]
+    fn the_body_is_read_up_to_the_limit_and_over_it_is_too_large() {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&asked);
+        let transport: Transport = Arc::new(move |request: &Request<'_>, _: Timeouts| {
+            seen.lock().unwrap().push(request.max_body);
+            Err(HttpError::TooLarge)
+        });
+        assert_eq!(fetch_vocabulary_text(&transport, "https://example.com/huge.txt"), Err(UiErrorCode::RealtimeVocabularyTooLarge));
+        assert_eq!(*asked.lock().unwrap(), [Some(MAX_VOCABULARY_DOWNLOAD)]);
+    }
+
+    #[test]
+    fn the_whole_fetch_ends_in_its_time_even_while_a_body_trickles_in() {
+        // A server that sends its body a byte at a time never lets one read wait out its timeout;
+        // the fetch's timer cancels the request instead.
+        let transport: Transport = Arc::new(|request: &Request<'_>, _: Timeouts| {
+            let cancel = request.cancel.clone().expect("the fetch's requests can be cancelled");
+            let started = std::time::Instant::now();
+            while !cancel.is_cancelled() && started.elapsed() < Duration::from_secs(10) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(if cancel.is_cancelled() { HttpError::Cancelled } else { HttpError::Timeout })
+        });
+        let started = std::time::Instant::now();
+        let fetched = fetch_vocabulary_within(&transport, "https://example.com/slow.txt", Duration::from_millis(150));
+        assert_eq!(fetched, Err(UiErrorCode::RealtimeVocabularyFetchFailed));
+        let took = started.elapsed();
+        assert!(took >= Duration::from_millis(140) && took < Duration::from_secs(3), "{took:?}");
     }
 
     #[test]

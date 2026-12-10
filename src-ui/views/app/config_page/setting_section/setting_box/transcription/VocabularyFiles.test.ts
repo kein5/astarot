@@ -104,6 +104,20 @@ test("a URL is not fetched before the built-in terms are known, nor while the pa
     assert.equal(d.field().readOnly, true);
 });
 
+test("the text applies to the draft as it is when the fetch ends", async () => {
+    // The built-in terms turned off while the file is fetched stay off.
+    let reply: (value: unknown) => void = () => {};
+    const s = await setup(undefined, BUILTIN, () => new Promise(resolve => { reply = resolve; }));
+    s.type("https://example.com/vocabulary.txt");
+    s.button("realtime.vocabulary_url_import").onClick();
+    await s.settle();
+    s.props.vocabulary = { builtin: false, terms: ["猫丸=ねこまる"] };
+    s.render();
+    reply(fetched("Midnight Rooftop\n"));
+    await s.settle();
+    assert.deepEqual(s.given, [{ builtin: false, terms: ["Midnight Rooftop"], removed: ["VRChat", "Quest"] }]);
+});
+
 test("Enter while a word is being composed does not fetch", async () => {
     const s = await setup(fetched("Quest"));
     s.type("https://example.com/vocabulary.txt");

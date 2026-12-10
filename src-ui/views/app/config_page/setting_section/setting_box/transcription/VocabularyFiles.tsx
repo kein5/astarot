@@ -22,7 +22,7 @@ type Props = {
     builtin: readonly string[] | null;
     vocabulary: Vocabulary;
     disabled: boolean;
-    // The vocabulary after a file was read; the form keeps it until the settings are saved.
+    // The vocabulary after a file was read; the form saves it at once (its `change`).
     onVocabulary: (vocabulary: Vocabulary) => void;
     send: Send;
 };
@@ -85,8 +85,9 @@ const PROBLEMS: ReadonlySet<Outcome["kind"]> = new Set(["unreadable", "too_large
 // The dictionary in and out of a file (#792): the dictionary in use, written out by the core into
 // a folder of its own, and read back from a file the user picks or from a file at a URL the core
 // fetches (#2049; the page itself reaches only the core). Reading makes the dictionary the file's
-// terms (importVocabulary), the same for both, and changes the draft only; saving stays with the
-// save bar. It waits for the built-in terms, which it needs to tell a changed one from a new one.
+// terms (importVocabulary), the same for both, through the form's `change`, which saves at once
+// (useSettingsDraft, #1111). It waits for the built-in terms, which it needs to tell a changed one
+// from a new one.
 export const VocabularyFiles = ({ builtin, vocabulary, disabled, onVocabulary, send }: Props) => {
     const { t } = useI18n() as { t: Translate };
     const input = useRef<HTMLInputElement>(null);
@@ -94,9 +95,14 @@ export const VocabularyFiles = ({ builtin, vocabulary, disabled, onVocabulary, s
     const [exporting, setExporting] = useState(false);
     const [url, setUrl] = useState("");
     const [fetching, setFetching] = useState(false);
+    // The draft as it is now: a file or a URL is read while the user may still change the draft
+    // (turn the built-in terms off, say), and the text applies to the draft it ends on.
+    const latest = useRef({ vocabulary, builtin });
+    latest.current = { vocabulary, builtin };
 
-    const take = (source: Source, text: string, terms: readonly string[]) => {
-        const result = importVocabulary(vocabulary, terms, text);
+    const take = (source: Source, text: string, started: readonly string[]) => {
+        const now = latest.current;
+        const result = importVocabulary(now.vocabulary, now.builtin ?? started, text);
         setOutcome({ kind: "imported", source, result });
         if (!result.empty && !result.unchanged) onVocabulary(result.vocabulary);
     };
