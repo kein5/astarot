@@ -2267,8 +2267,11 @@ impl SettingsApp {
         self.voice.poll(&link, now);
         let mut tray_voice = self.voice.state().tray_voice(link.is_ready());
         // The menu's Mic input says what a press does, once the core is ready to take it.
-        tray_voice.mic_input =
-            self.realtime.as_ref().filter(|_| link.is_ready()).map(|realtime| realtime.snapshot().mic_active);
+        // A start on its way counts as on: a press then takes it back, as the panel's switch does.
+        tray_voice.mic_input = self.realtime.as_ref().filter(|_| link.is_ready()).map(|realtime| {
+            let snap = realtime.snapshot();
+            snap.mic_active || snap.mic_request_pending || snap.phase == RealtimePhase::Starting
+        });
         if self.tray_voice != Some(tray_voice) {
             self.tray_voice = Some(tray_voice);
             self.platform.tray.set_voice(Some(tray_voice));
@@ -2743,7 +2746,21 @@ impl SettingsApp {
             }
             // The tray menu's Mic input: the same press as the control panel's switch and its
             // hotkey, with their rules.
-            AppCommand::ToggleMicInput => self.press_switch(Feature::MicInput),
+            // When the switch cannot turn on, the control panel opens with why and where to set
+            // it up: nothing else shows it when the press came from the tray.
+            AppCommand::ToggleMicInput => {
+                if let Some(link) = self.core_link.clone() {
+                    let now = Instant::now();
+                    let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+                    let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+                    self.switches.poll(&link, now, &inputs);
+                    if self.switches.view(Feature::MicInput, &inputs, now).block.is_some() {
+                        self.switches.explain(Feature::MicInput);
+                        return CommandEffect::OpenControlPanel;
+                    }
+                }
+                self.press_switch(Feature::MicInput)
+            }
             AppCommand::Hotkey(action) => self.press_hotkey(&action.0),
         }
     }

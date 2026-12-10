@@ -775,6 +775,12 @@ impl FeatureSwitches {
         self.explained
     }
 
+    /// Shows why `feature` cannot turn on, as a press of the blocked switch does, without taking
+    /// it away when it is shown already: for a press from the tray, which opens the panel.
+    pub fn explain(&mut self, feature: Feature) {
+        self.explained = Some(feature);
+    }
+
     /// How many of the six are on, for the panel's state line.
     pub fn on_count(&self, inputs: &SwitchInputs<'_>, now: Instant) -> usize {
         self.views(inputs, now).iter().filter(|view| view.on).count()

@@ -963,10 +963,34 @@ fn the_tray_menu_is_told_whether_mic_input_is_on_once_the_core_is_ready() {
     app.sync_voice();
     let told = tray.0.lock().unwrap().expect("the tray was told");
     assert_eq!(told.mic_input, Some(false), "off, and pressable");
-    // Pressed from the tray: the switch's own press, which starts nothing on a PC without a
-    // microphone and asks for no window.
-    assert_eq!(app.apply_command(astarot_platform::AppCommand::ToggleMicInput), astarot_ui::settings::CommandEffect::None);
-    assert!(!realtime.snapshot().mic_active);
+    // What the core says Mic input misses on this PC, read as the panel reads it.
+    let mut switches = astarot_ui::FeatureSwitches::new();
+    let none = astarot_ui::SwitchInputs { realtime: None, muted: false };
+    eventually("the core's answers are read", || {
+        switches.poll(&link, Instant::now(), &none);
+        switches.is_known()
+    }, String::new);
+    let blocked = switches.view(astarot_ui::Feature::MicInput, &none, Instant::now()).block.is_some();
+    let press = || astarot_platform::AppCommand::ToggleMicInput;
+    let mut opened = None;
+    eventually("the screen's switches know it too", || {
+        app.sync_voice();
+        let effect = app.apply_command(press());
+        let done = !blocked || effect == astarot_ui::settings::CommandEffect::OpenControlPanel;
+        if done {
+            opened = Some(effect);
+        }
+        done
+    }, String::new);
+    if blocked {
+        // Nothing starts, and the control panel opens with why, as nothing else would show it.
+        // Pressed again, the reason stays shown: the panel is opened again, not closed.
+        assert_eq!(app.apply_command(press()), astarot_ui::settings::CommandEffect::OpenControlPanel);
+        assert!(!realtime.snapshot().mic_active);
+    } else {
+        // The switch's own press, which asks for no window.
+        assert_eq!(opened, Some(astarot_ui::settings::CommandEffect::None));
+    }
     realtime.shutdown();
 }
 
