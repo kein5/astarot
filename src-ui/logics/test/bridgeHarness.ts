@@ -325,7 +325,7 @@ export const loadBridgeRoutes = async (
     const hotkeys = await loadModule<typeof import("../configs/config_page_setter/hotkeys/useHotkeys.ts")>(
         new URL("../configs/config_page_setter/hotkeys/useHotkeys.ts", import.meta.url), localRuntime, {
         "@store": stores, "@logics_common": common, "@logics_main": main, "@tauri-apps/plugin-global-shortcut": {},
-        "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/useVoiceControls.ts": {}, "../../../talk_ai/talkAiActions.ts": {},
+        "@tauri-apps/api/core": {}, "@tauri-apps/api/event": {}, "../../../voice/useVoiceControls.ts": {}, "../../../talk_ai/talkAiActions.ts": {}, "../../../main/switchBlocks.ts": {},
         "../../useExperimentalFeature.ts": {},
     });
     const routes = await loadModule<typeof import("../useReceiveRoutes.ts")>(new URL("../useReceiveRoutes.ts", import.meta.url), runtime, {
