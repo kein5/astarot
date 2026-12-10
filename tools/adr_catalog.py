@@ -191,16 +191,17 @@ def collect(root: Path, errors: list[str]) -> dict[int, Adr]:
 
 def repository_files(root: Path) -> set[str]:
     """The files a commit would hold, as git lists them (tracked or staged, and still in the working
-    tree), or by walking the folders outside SKIPPED_DIRS when git cannot. A file that is only in
-    the working tree is left out: a clean checkout of the commit, as CI has, would not have it. A
-    name that is not UTF-8 is kept as the file system gives it (surrogateescape, as os.walk does),
-    so one such file does not stop the check."""
+    tree), when root is the top of a git checkout; otherwise (no git, or a folder inside another
+    checkout) the files found by walking the folders outside SKIPPED_DIRS. A file that is only in
+    the working tree is left out, even when nothing is staged yet: a clean checkout of the commit,
+    as CI has, would not have it. A name that is not UTF-8 is kept as the file system gives it
+    (surrogateescape, as os.walk does), so one such file does not stop the check."""
+    def git(*args: str) -> str:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=True,
+                              encoding="utf-8", errors="surrogateescape").stdout
     try:
-        run = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached"],
-                             capture_output=True, text=True, check=True, encoding="utf-8", errors="surrogateescape")
-        names = {name for name in run.stdout.split("\0") if name and (root / name).is_file()}
-        if names:
-            return names
+        if Path(git("rev-parse", "--show-toplevel").strip()).resolve() == root.resolve():
+            return {name for name in git("ls-files", "-z", "--cached").split("\0") if name and (root / name).is_file()}
     except (OSError, subprocess.CalledProcessError):
         pass
     found = set()

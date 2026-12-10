@@ -217,6 +217,8 @@ class AdrCatalogFixtureTests(unittest.TestCase):
         (self.root / "native/tts").mkdir(parents=True)
         (self.root / "native/tts/lib.rs").write_text("", encoding="utf-8")
         self.edit("adr-001-first-choice.md", "implementation_note: 実装した。", "implementation_note: native/tts/lib.rs。")
+        # Nothing staged yet: git lists nothing, and the folder is not walked in its place.
+        self.assertReported("implementation_note names 'native/tts/lib.rs', which is not in the repository")
         self.git("add", "-A")
         self.assertEqual(self.errors(), [])
         (self.root / "native/tts/new.rs").write_text("", encoding="utf-8")
