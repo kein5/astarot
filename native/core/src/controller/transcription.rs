@@ -155,8 +155,9 @@ pub struct Transcription {
     /// How many times mute sync has been lost. Mic input's ON carries the count it arrived with
     /// (`_mute_sync_losses`), so a loss that comes while it waits makes it stale (RR-03).
     mute_sync_losses: AtomicU64,
-    /// How many times mute sync had been lost when Mic input was last turned on: a loss since
-    /// then stopped Mic input, and Settings does not turn it on again as it closes (#1999).
+    /// How many times mute sync had been lost when Mic input last started: a loss since then
+    /// stopped Mic input, and Settings does not turn it on again as it closes (#1999). Only a
+    /// start that turned it on counts, not one that failed.
     mic_on_losses: AtomicU64,
     pub(crate) realtime: super::realtime_asr::Realtime,
     /// `utterance_diagnostics`: the speech timings of both paths, summed up in `process.log`
@@ -188,7 +189,7 @@ impl Transcription {
     }
 
     /// How many times mute sync has been lost ([`Core::lose_mute_sync`]).
-    fn mute_sync_losses(&self) -> u64 {
+    pub(crate) fn mute_sync_losses(&self) -> u64 {
         self.mute_sync_losses.load(Ordering::SeqCst)
     }
 
@@ -199,18 +200,19 @@ impl Transcription {
     }
 
     /// Whether an ON of `source` that arrived when mute sync had been lost `losses` times is
-    /// Settings' resume as it closes, after a loss since Mic input was last turned on: the loss
-    /// stopped Mic input, and only the user turns it on again (#1999). Any other ON of Mic input
-    /// is the one it was last turned on with.
-    fn resume_declined(&self, source: Source, settings_resume: bool, losses: u64) -> bool {
-        if source != Source::Mic {
-            return false;
+    /// Settings' resume as it closes, after a loss since Mic input last started: the loss stopped
+    /// Mic input, and only the user turns it on again (#1999).
+    pub(crate) fn resume_declined(&self, source: Source, settings_resume: bool, losses: u64) -> bool {
+        source == Source::Mic && settings_resume && self.mic_on_losses.load(Ordering::SeqCst) < losses
+    }
+
+    /// Mic input started, from a request that took `losses` when it came: its switch's ON, or on
+    /// the realtime path Settings' start too. A resume that comes after it is not declined until
+    /// mute sync is lost again ([`Self::resume_declined`]).
+    pub(crate) fn mic_started(&self, source: Source, losses: u64) {
+        if source == Source::Mic {
+            self.mic_on_losses.fetch_max(losses, Ordering::SeqCst);
         }
-        if settings_resume && self.mic_on_losses.load(Ordering::SeqCst) != losses {
-            return true;
-        }
-        self.mic_on_losses.store(losses, Ordering::SeqCst);
-        false
     }
 
     /// What mic mute sync tells the microphone's recognition (#1355): the core gives these to the
@@ -853,12 +855,11 @@ impl Core {
         };
         // Mic input's ON counts the losses of mute sync from when it was received; one that did
         // not come through the queue counts from here. A loss since then stops a start on the
-        // recorder (RR-03), and a loss since Mic input was last turned on declines Settings'
-        // resume (#1999). The switches' requests take turns (`/lock/set/transcription_*`).
+        // recorder (RR-03), and a loss since Mic input last started declines Settings' resume
+        // (#1999). The switches' requests take turns (`/lock/set/transcription_*`).
         let losses = on.mute_sync_losses.unwrap_or_else(|| self.transcription.mute_sync_losses());
-        let declined = self.transcription.resume_declined(source, on.settings_resume, losses);
         if self.realtime_toggles() {
-            return self.enable_realtime_toggle(source, on, declined, &microphone);
+            return self.enable_realtime_toggle(source, on, losses, &microphone);
         }
         let key = flags(source).0;
         let guard = self.audio_devices().lock_source(source);
@@ -868,7 +869,7 @@ impl Core {
         if !microphone.current() {
             return Reply::conflict(super::microphone::IN_USE.as_str());
         }
-        if declined {
+        if self.transcription.resume_declined(source, on.settings_resume, losses) {
             return ok(self.config().read_json(key));
         }
         if self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).is_null() {
@@ -901,7 +902,11 @@ impl Core {
                 }
             }
         }
-        ok(self.config().read_json(key))
+        let answer = self.config().read_json(key);
+        if answer == json!(true) {
+            self.transcription.mic_started(source, losses);
+        }
+        ok(answer)
     }
 
     /// `setDisableTranscriptionSend` / `setDisableTranscriptionReceive`.
@@ -1875,6 +1880,16 @@ mod tests {
         assert_eq!(core.set_enable_transcription(Source::Mic, resume()).result, json!(false));
         assert_eq!(capture.opened().len(), opened, "the resume opened the microphone");
         assert!(!core.config().read(keys::ENABLE_TRANSCRIPTION_SEND));
+
+        // The user's ON after the loss failed: Mic input did not start, and the resume is still
+        // declined once the ON could start.
+        let engine = core.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
+        let _ = core.config().write_json(keys::SELECTED_TRANSCRIPTION_ENGINE, Value::Null);
+        assert_eq!(core.set_enable_transcription(Source::Mic, user()).status, 400);
+        let _ = core.config().write_json(keys::SELECTED_TRANSCRIPTION_ENGINE, engine);
+        pause();
+        assert_eq!(core.set_enable_transcription(Source::Mic, resume()).result, json!(false), "a failed ON lifted the decline");
+        assert_eq!(capture.opened().len(), opened, "the resume opened the microphone");
 
         // Turned on by the user after the loss: resumed.
         assert_eq!(core.set_enable_transcription(Source::Mic, user()).result, json!(true));

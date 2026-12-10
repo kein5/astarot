@@ -1083,10 +1083,12 @@ impl Core {
         })
     }
 
-    /// `_enableRealtimeToggle`. `declined`: Settings' resume, which a loss of mute sync since Mic
-    /// input was last turned on declines (#1999), as a stop of the bundled server does.
-    pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, on: TranscriptionOn, declined: bool, microphone: &Ticket<'_>) -> Reply {
+    /// `_enableRealtimeToggle`. `losses`: how many times mute sync had been lost when the ON came.
+    /// Settings' resume is declined after a loss since Mic input last started (#1999), as after a
+    /// stop of the bundled server.
+    pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, on: TranscriptionOn, losses: u64, microphone: &Ticket<'_>) -> Reply {
         let i = index(source);
+        let declined = self.transcription().resume_declined(source, on.settings_resume, losses);
         let refused_resume = {
             let mut state = self.realtime().state();
             let refused = declined || (on.settings_resume && state.refused[i]);
@@ -1141,6 +1143,7 @@ impl Core {
         };
         self.publish_realtime_toggle(source, None);
         if active {
+            self.transcription().mic_started(source, losses);
             ok(json!(true))
         } else if !microphone.current() {
             Reply::conflict(super::microphone::IN_USE.as_str())
@@ -1245,12 +1248,20 @@ impl Core {
         let RealtimeGeneration::At(expected) = generation else {
             return refused(400, UiErrorCode::RealtimeStartInvalid.as_str());
         };
+        // Where the main switch shows this session, it starts Mic input as an ON does (#1999). A
+        // loss of mute sync after this read stops the session, and Settings' resume stays declined.
+        let losses = self.transcription().mute_sync_losses();
         let started = self
             .prepare_realtime(source, expected, Starter::Page)
             .map_err(|refusal| refusal.code)
             .and_then(|options| self.start_realtime_session(source, expected, options, &microphone));
         let result = match started {
-            Ok(()) => ok(self.realtime_state()),
+            Ok(()) => {
+                if self.realtime_toggles() {
+                    self.transcription().mic_started(source, losses);
+                }
+                ok(self.realtime_state())
+            }
             // Talk AI took the microphone during the start: answered as a start that came while
             // it held it, whatever ended the start first.
             Err(_) if !microphone.current() => Reply::conflict(super::microphone::IN_USE.as_str()),

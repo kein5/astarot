@@ -373,6 +373,79 @@ fn closing_settings_after_mute_sync_was_lost_does_not_resume_mic_input() {
     }
 }
 
+/// On Linux, where realtime recognition runs Mic input: Settings opened while Mic input ran,
+/// and mute sync was lost, which stopped it again.
+fn mic_input_paused_and_lost() -> Run {
+    let run = start(Platform::Linux, json!({}));
+    run.ui.ok("/set/data/realtime_asr_settings", Some(realtime(&run.asr)));
+    run.mute_sync();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the microphone records", || run.capture.running(Source::Mic) == 1);
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", Some(json!({ "reason": "settings_pause" }))), false);
+    eventually("the pause closes the microphone", || run.capture.running(Source::Mic) == 0);
+    let generation = || run.ui.ok("/get/data/realtime_asr_state", None)["mic"]["generation"].clone();
+    let paused = generation();
+    let mark = run.ui.lines().len();
+    run.ui.ok("/set/data/osc_ip_address", Some(json!("127.0.0.3")));
+    assert_eq!(run.ui.wait_endpoint(mark, "/run/enable_osc_query")["result"]["microphone_stopped"], true);
+    eventually("the loss's stop", || generation() != paused);
+    run
+}
+
+#[test]
+fn a_start_of_mic_input_that_failed_after_mute_sync_was_lost_does_not_let_settings_resume_it() {
+    let run = mic_input_paused_and_lost();
+    // An ON from elsewhere while Settings is open finds no microphone.
+    run.capture.set_default(Source::Mic, None);
+    let answer = run.ui.request("/set/enable/transcription_send", None);
+    assert_eq!(answer["status"], 400, "{answer}");
+    run.capture.set_default(Source::Mic, Some("alsa.mic"));
+    let answer = run.ui.ok("/set/enable/transcription_send", Some(json!({ "reason": "settings_resume" })));
+    assert_eq!(answer, false, "the failed start let closing Settings turn Mic input on again");
+    assert_eq!(run.capture.running(Source::Mic), 0, "the resume opened the microphone");
+    run.ui.stop();
+}
+
+#[test]
+fn a_start_on_the_settings_page_after_mute_sync_was_lost_turns_mic_input_on() {
+    let pause = json!({ "reason": "settings_pause" });
+    let resume = json!({ "reason": "settings_resume" });
+    let run = mic_input_paused_and_lost();
+    let state = run.ui.ok("/run/start_realtime_asr", Some(json!({ "source": "mic" })));
+    assert_eq!(state["mic"]["requested"], true);
+    eventually("the microphone records", || run.capture.running(Source::Mic) == 1);
+    // The switch shows the page's session, and the start counts as the user's ON: closing Settings
+    // keeps it on, and so does closing Settings the next time.
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", Some(resume.clone())), true, "the page's session ran, and the switch said off");
+    assert_eq!(run.capture.running(Source::Mic), 1);
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", Some(pause)), false);
+    eventually("the pause closes the microphone", || run.capture.running(Source::Mic) == 0);
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", Some(resume)), true, "the resume after the page's start was declined");
+    eventually("the microphone records", || run.capture.running(Source::Mic) == 1);
+    run.ui.stop();
+}
+
+#[test]
+fn a_start_on_the_settings_page_does_not_turn_the_recorder_on_again_after_mute_sync_was_lost() {
+    // On Windows with a cloud engine, Mic input's switch runs the recorder, and the page's
+    // session is not the switch's.
+    let run = start(Platform::Windows, json!({}));
+    run.ui.ok("/set/data/realtime_asr_settings", Some(realtime(&run.asr)));
+    run.mute_sync();
+    assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+    eventually("the microphone records", || run.capture.running(Source::Mic) == 1);
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", Some(json!({ "reason": "settings_pause" }))), false);
+    eventually("the pause closes the microphone", || run.capture.running(Source::Mic) == 0);
+    let mark = run.ui.lines().len();
+    run.ui.ok("/set/data/osc_ip_address", Some(json!("127.0.0.3")));
+    assert_eq!(run.ui.wait_endpoint(mark, "/run/enable_osc_query")["result"]["microphone_stopped"], true);
+    let state = run.ui.ok("/run/start_realtime_asr", Some(json!({ "source": "mic" })));
+    assert_eq!(state["mic"]["requested"], true);
+    let answer = run.ui.ok("/set/enable/transcription_send", Some(json!({ "reason": "settings_resume" })));
+    assert_eq!(answer, false, "the page's start let closing Settings turn the recorder on again");
+    run.ui.stop();
+}
+
 /// A failing engine takes the path of a failing read (`recorder_failed`). It cannot fail while
 /// an utterance is translated: the recognizer delivers on its own thread, one at a time, as
 /// Python's transcriber did.
