@@ -747,6 +747,8 @@ test("a voice pack's card and review name the characters whose terms limit their
     }
 });
 
+// CT-10 (docs/spec/contracts.md): the review shows the model's license and size, and the download
+// starts only after the consent.
 test("the review shows what the download is, where it goes and what it needs, and starts only once everything is ticked", async context => {
     const row = model("m", { name: "Model · Q8_0", target: "asr", restrictions: ["non_commercial", "gemma_terms"], license: "CC-BY-NC-4.0",
         artifacts: [{ filename: "model.gguf", size: GiB }, { filename: "vocab.json", size: 2048 }] });

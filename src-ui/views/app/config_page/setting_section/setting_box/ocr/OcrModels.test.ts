@@ -152,6 +152,8 @@ test("the cancel waits while a request is out or the download is being cancelled
 // The review is the kit's Dialog (D-23): its title and facts in the header, the consent under them,
 // Back and Start in the footer in that order, Back with the first focus and Start the primary
 // Button (#462). It is named by its title alone, as before (D-43).
+// CT-10 (docs/spec/contracts.md): chat reading's review shows the model's license and size above
+// the consent.
 test("the review is the kit's Dialog, with Back and the primary Start in its footer", async () => {
     const files = [{ filename: "det.onnx", size: 9_880_512 }, { filename: "rec.yml", size: 150_579 }];
     const s = await ocrModels("list", {}, null, { ...MODEL, artifacts: files });
