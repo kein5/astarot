@@ -369,6 +369,35 @@ class DeveloperCLITests(unittest.TestCase):
         self.assertEqual(lines, ["[cargo-deny] cargo-deny --frozen --manifest-path Cargo.toml --config deny.toml check "
                                  "licenses bans sources"])
 
+    def test_rustdoc_check_fails_on_broken_doc_links_in_two_runs(self):
+        # The Tauri app cannot be built together with the crates on CPUI, so it is documented apart.
+        code, output = self.call("check", "--scope", "rustdoc", "--dry-run")
+        self.assertEqual(code, 0)
+        lines = [line for line in output.splitlines() if line.startswith("[Rust doc links")]
+        self.assertEqual(len(lines), 2, output)
+        for line in lines:
+            self.assertIn("rustdoc::broken_intra_doc_links", line)
+            self.assertIn(" doc --locked --offline --no-deps --document-private-items --keep-going ", line)
+        self.assertTrue(lines[0].endswith("--workspace --exclude astarot"), lines[0])
+        self.assertTrue(lines[1].endswith("--package astarot"), lines[1])
+        # The value of cargo's --config is TOML: a broken link is an error, not a warning.
+        flags = tomllib.loads(self.dev.RUSTDOC_DENY)["build"]["rustdocflags"]
+        self.assertEqual(flags, ["-D", "rustdoc::broken_intra_doc_links"])
+        self.assertIn("rustdoc", self.dev.GROUPS["all"])
+        # CI runs the same scope on both systems: a module built for one is documented only there.
+        workflow = (ROOT / ".github/workflows/rust-docs.yml").read_text(encoding="utf-8")
+        self.assertIn("run: python tools/dev.py check --scope rustdoc", workflow)
+        self.assertIn("os: [ubuntu-latest, windows-latest]", workflow)
+
+    def test_rustdoc_doctor_asks_for_cargo_and_the_tauri_resources_but_not_nextest(self):
+        with patch.object(self.dev.sys, "platform", "win32"), \
+                patch.object(self.dev.shutil, "which", return_value=None):
+            code, output = self.call("doctor", "--scope", "rustdoc", "--json")
+        self.assertEqual(code, 2, output)
+        rows = {row["name"]: row["status"] for row in json.loads(output)["checks"]}
+        self.assertEqual((rows.get("cargo"), rows.get("Tauri resources")), ("missing", "missing"), rows)
+        self.assertNotIn("cargo-nextest", rows)
+
     def test_hooks_setup_installs_hk_hooks_only_when_asked(self):
         # #837: the hooks go in through their own scope; no other setup scope installs them.
         code, output = self.call("setup", "--scope", "hooks", "--dry-run")

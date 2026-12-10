@@ -21,10 +21,11 @@ import tomllib
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCOPES = ("quick", "tooling", "node", "ui", "voice", "lint", "rust", "integration", "workflows", "crates", "links", "hooks",
-          "vulns", "secrets", "commits", "all")
+SCOPES = ("quick", "tooling", "node", "ui", "voice", "lint", "rust", "rustdoc", "integration", "workflows", "crates",
+          "links", "hooks", "vulns", "secrets", "commits", "all")
 GROUPS = {"quick": ("tooling", "node", "lint"),
-          "all": ("tooling", "node", "ui", "voice", "lint", "rust", "integration", "workflows", "crates", "links", "hooks")}
+          "all": ("tooling", "node", "ui", "voice", "lint", "rust", "rustdoc", "integration", "workflows", "crates",
+                  "links", "hooks")}
 # The native crates with tests of their own, tested one by one (each with its own package selected,
 # so that Cargo turns on only the features it asks for).
 NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/server-runner", "native/speech-server",
@@ -41,6 +42,13 @@ NATIVE_CRATES = ("native/app-identity", "native/net-transport", "native/server-r
 # the crates above build it).
 # tests/devtools/test_cargo_workspace.py keeps the root manifest's list equal to this one.
 CARGO_MEMBERS = ("src-tauri", *NATIVE_CRATES, "native/browser-core-bridge", "native/test-fakes")
+# rustdoc's settings for the rustdoc scope: a link in a documentation comment that names nothing,
+# or names two things, fails. RUSTDOCFLAGS in the environment would take their place.
+RUSTDOC_DENY = 'build.rustdocflags=["-D", "rustdoc::broken_intra_doc_links"]'
+# The documentation is built in two runs, as the Tauri app (package astarot) cannot be built in one
+# with the crates on CPUI: CPUI turns on the dlopen feature of yeslogic-fontconfig-sys, and
+# font-kit, which the app uses, does not build with it.
+RUSTDOC_RUNS = (("workspace", ("--workspace", "--exclude", "astarot")), ("Tauri app", ("--package", "astarot")))
 # The lock files osv-scanner reads, named so that it never wanders into node_modules or target/.
 # tools/translation_onnx/requirements.txt is left out: it pins a local torch build (+cpu) that
 # osv-scanner cannot resolve, and nothing from it ships.
@@ -284,6 +292,13 @@ def checks_plan(args, root):
                 if (root / crate / "src/lib.rs").is_file():
                     steps.append(Step(f"Cargo doctests {crate}", ["cargo", "test", "--doc", "--locked", "--offline",
                         "--manifest-path", f"{crate}/Cargo.toml"]))
+        elif scope == "rustdoc":
+            # The links of the Rust documentation comments ([`name`]), as rustdoc resolves them,
+            # private items included: a link to an item renamed, moved or removed fails. --keep-going
+            # lists every crate's broken links in one run.
+            for name, selection in RUSTDOC_RUNS:
+                steps.append(Step(f"Rust doc links ({name})", ["cargo", "--config", RUSTDOC_DENY, "doc", "--locked",
+                    "--offline", "--no-deps", "--document-private-items", "--keep-going", *selection]))
         elif scope == "workflows":
             # actionlint: syntax, expressions and types, and shellcheck on the scripts in `run:`
             # (pinned in mise.toml). Its pyflakes pass stays off: no step has `shell: python`. zizmor:
@@ -467,7 +482,10 @@ def doctor(args, root, *, preflight=False):
         row("Playwright", "ok" if (root / PLAYWRIGHT_CLI).is_file() else "missing", PLAYWRIGHT_CLI,
             "python tools/dev.py setup --scope ui, then setup --scope integration (downloads the browsers)")
     if "rust" in selected:
-        needed_tools.update(("cargo", "cargo-nextest"))
+        needed_tools.add("cargo-nextest")
+    if "rust" in selected or "rustdoc" in selected:
+        # Both build the Tauri app, whose build reads its resources and the Linux libraries.
+        needed_tools.add("cargo")
         resources = root / "src-tauri/bin/_internal"
         row("Tauri resources", "ok" if resources.is_dir() and not resources.is_symlink() else "missing",
             str(resources), "python tools/dev.py setup --scope resources stages what build/ has.")

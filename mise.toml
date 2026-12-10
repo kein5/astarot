@@ -89,6 +89,10 @@ run = "python tools/dev.py check --scope ui"
 description = "cargo check of the Tauri app, and the native crates' tests (cargo-nextest and doctests)"
 run = "python tools/dev.py check --scope rust"
 
+[tasks."check:rustdoc"]
+description = "Links in the Rust documentation comments of the whole Cargo workspace (cargo doc, broken links fail)"
+run = "python tools/dev.py check --scope rustdoc"
+
 [tasks."check:integration"]
 description = "Integration tests: the screens in Chromium and WebKit through the real core (Playwright)"
 run = "python tools/dev.py check --scope integration"
