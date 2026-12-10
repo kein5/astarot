@@ -3,17 +3,26 @@ name: "CI: Rust documentation links"
 # builds the documentation of the whole Cargo workspace, and a link that names nothing, or names
 # two things, fails. A module built for one system only is documented only there, so it runs on
 # Linux and on Windows. It builds every member, so it runs only when Rust code, a manifest or what
-# the build reads changes, and on the pushes to develop and main.
+# the build reads changes, and on the pushes to develop and main. Every member is under native/ or
+# src-tauri/ (CARGO_MEMBERS in tools/dev.py), whose other files (tauri.conf.json, the capabilities,
+# data a crate includes) the build may read; src-tauri/build.rs runs the distribution check, and
+# the Linux job builds PipeWire with the scripts in tools/ci/.
 on:
   pull_request:
     paths:
       - '**/*.rs'
-      - '**/Cargo.toml'
+      - 'native/**'
+      - 'src-tauri/**'
+      - 'Cargo.toml'
       - 'Cargo.lock'
       - 'mise.toml'
       - 'mise.lock'
       - 'tools/dev.py'
       - 'tools/app_resources.py'
+      - 'tools/check_voice_distribution.py'
+      - 'tools/distribution_policy.py'
+      - 'tools/ci/apt_install.sh'
+      - 'tools/ci/use_private_pipewire.sh'
       - '.github/workflows/rust-docs.yml'
   push:
     branches: [develop, main]
