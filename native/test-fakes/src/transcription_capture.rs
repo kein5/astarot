@@ -37,6 +37,8 @@ struct Inner {
     /// Targets whose open waits until they are let go, as Windows holds a microphone's open until
     /// its permission question is answered.
     held: Mutex<Vec<String>>,
+    /// The held targets an open waits for now, once for each open.
+    waiting: Mutex<Vec<String>>,
     /// What was opened, in order: (source, endpoint id or name).
     opened: Mutex<Vec<(Source, String)>>,
     running: [AtomicUsize; 2],
@@ -98,6 +100,11 @@ impl FakeCapture {
 
     pub fn let_go(&self, target: &str) {
         self.0.held.lock().unwrap().retain(|held| held != target);
+    }
+
+    /// Whether an open of `target` waits for [`let_go`](Self::let_go) now.
+    pub fn waiting(&self, target: &str) -> bool {
+        self.0.waiting.lock().unwrap().iter().any(|waiting| waiting == target)
     }
 
     /// `target` refuses to open with `code`, as a WASAPI open that waited too long for Windows'
@@ -189,8 +196,15 @@ impl CapturePlatform for FakeCapture {
             Target::Device(device) => device.endpoint_id.clone().unwrap_or_else(|| device.name.clone()),
             Target::Endpoint(endpoint) => endpoint.name.clone(),
         };
-        while self.0.held.lock().unwrap().contains(&name) {
-            std::thread::sleep(Duration::from_millis(10));
+        if self.0.held.lock().unwrap().contains(&name) {
+            self.0.waiting.lock().unwrap().push(name.clone());
+            while self.0.held.lock().unwrap().contains(&name) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let mut waiting = self.0.waiting.lock().unwrap();
+            if let Some(at) = waiting.iter().position(|waiting| *waiting == name) {
+                waiting.remove(at);
+            }
         }
         if let Some((_, error)) = self.0.refused.lock().unwrap().iter().find(|(target, _)| *target == name) {
             return Err(error.clone());

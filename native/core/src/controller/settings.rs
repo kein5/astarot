@@ -122,7 +122,10 @@ pub fn threshold(core: &Arc<Core>, key: Setting<f64>, message: &'static str) -> 
     }
 }
 
-/// A transcription API model: offered by the service, else `MODEL_TRANSCRIPTION_INVALID`.
+/// A transcription API model: offered by the service, else `MODEL_TRANSCRIPTION_INVALID`. The
+/// list is read and the choice written under the credential lock, which every writer of the list
+/// takes but the start-up: a list a key's check or a catalog entry put in meanwhile is the one
+/// the choice is checked against (`docs/spec/atomicity.md`, RV-13).
 pub fn transcription_model(
     core: &Arc<Core>,
     list: Setting<Vec<Value>>,
@@ -131,8 +134,11 @@ pub fn transcription_model(
     let core = Arc::clone(core);
     move |data| {
         let name = json!(Text::from_request(data).0);
-        let offered = core.config().read(list).contains(&name);
-        if offered && core.config().write_json(key, name).is_ok() {
+        let stored = {
+            let _guard = core.credential_lock.lock().unwrap();
+            core.config().read(list).contains(&name) && core.config().write_json(key, name).is_ok()
+        };
+        if stored {
             if key == keys::SELECTED_DEEPGRAM_MODEL && core.config().read(keys::SELECTED_TRANSCRIPTION_ENGINE).unwrap_or_default() == "Deepgram" {
                 core.fallback_unsupported_transcription_languages("Deepgram");
                 core.notify("selectable_language_list", json!(core.language_and_country_list()));
@@ -165,5 +171,78 @@ pub fn compute_device(core: &Arc<Core>) -> impl Fn(&Value) -> Reply + Send + Syn
         let _ = core.config().write_json(keys::SELECTED_TRANSLATION_COMPUTE_TYPE, json!("auto"));
         core.notify("selected_translation_compute_type", core.config().read_json(keys::SELECTED_TRANSLATION_COMPUTE_TYPE));
         ok(core.config().read_json(keys::SELECTED_TRANSLATION_COMPUTE_DEVICE))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::transcription_model;
+    use crate::config::{Config, Environment, Platform, keys};
+    use crate::controller::{Core, Services};
+    use crate::dispatch::Output;
+    use crate::log::Log;
+    use serde_json::{Value, json};
+    use std::sync::{Arc, mpsc};
+    use std::time::{Duration, Instant};
+
+    struct Silent;
+
+    impl Output for Silent {
+        fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
+        fn received(&self, _: &str, _: &Value) {}
+        fn note(&self, _: &str) {}
+    }
+
+    /// A core that is made and never started, with its settings in `dir`.
+    fn core(dir: &std::path::Path) -> Arc<Core> {
+        let env = Environment {
+            version: "0.0.0".into(),
+            state_dir: dir.to_path_buf(),
+            app_dir: dir.join("app"),
+            data_dir: dir.join("data"),
+            platform: Platform::current(),
+            compute_devices: vec![Environment::cpu_device()],
+            devices: None,
+            websocket_token: Some("test-token".into()),
+        };
+        let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+        Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
+    }
+
+    /// Waits until `chooser` asks for the credential lock that the test holds. From then on,
+    /// nothing it does under the lock can have happened yet, however slowly it was started.
+    fn wait_until_asked<T>(core: &Core, chooser: &std::thread::JoinHandle<T>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core.credential_lock.waiting() == 0 {
+            assert!(!chooser.is_finished(), "the choice ended without asking for the credential lock");
+            assert!(Instant::now() < deadline, "the choice did not ask for the credential lock within 10 s");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    // RV-13 (`docs/spec/atomicity.md`): a model choice read the list and wrote the choice with
+    // nothing held, while selecting an engine or using a catalog entry writes the list without
+    // the choice's request lock. The choice now waits for the credential lock, under which every
+    // writer but the start-up writes the list, and is checked against the list as it is then.
+    #[test]
+    fn a_model_choice_waits_for_the_credential_lock_and_is_checked_against_the_list_then() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let (list, selected) = (keys::SELECTABLE_GROQ_WHISPER_MODEL_LIST, keys::SELECTED_GROQ_WHISPER_MODEL);
+        core.config().store_json(list, json!(["whisper-large-v3", "distil-whisper"]));
+        core.config().store_json(selected, json!("whisper-large-v3"));
+        let choose = transcription_model(&core, list, selected);
+
+        let guard = core.credential_lock.lock().unwrap();
+        let (told, answered) = mpsc::channel();
+        let chooser = std::thread::spawn(move || told.send(choose(&json!("distil-whisper"))).unwrap());
+        wait_until_asked(&core, &chooser);
+        // Meanwhile a check of another key lists other models.
+        core.config().store_json(list, json!(["whisper-large-v3"]));
+        drop(guard);
+        let reply = answered.recv().unwrap();
+        chooser.join().unwrap();
+        assert_ne!(reply.status, 200, "a model the list no longer has was chosen");
+        assert_eq!(core.config().read_json(selected), json!("whisper-large-v3"));
     }
 }

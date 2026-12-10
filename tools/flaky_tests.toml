@@ -10,7 +10,7 @@
 # "native/adapters/tests/obs.rs::the_page_refuses_invalid_tokens",
 # "tests/integration/startup.spec.ts::<describe> › <test>".
 #
-# - state = "fixed": the fix reached develop on `fixed` (a date), in `pull_request`. The list
+# - state = "fixed": the fix reached main on `fixed` (a date), in `pull_request`. The list
 #   leaves out what failed up to that day; a failure that passes when run again after it lists the
 #   test again. An entry whose fix is more than 28 days old can be removed.
 # - state = "quarantined": the test is skipped, with the reason, and `issue` tracks the work to fix
@@ -19,6 +19,24 @@
 # - state = "open": a test the list should show though the logs did not make it flaky (a test that
 #   failed on more than one branch, say), or a later deadline. `deadline` and `reason` are needed.
 # - `owner` ("rust", "ts" or "python") is needed only when it is not the side the file is on.
+
+[[tests]]
+test = "native/ops/src/lib.rs::downloads::manager::tests::a_damaged_cache_holding_anything_else_is_kept_and_fails"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2048
+
+[[tests]]
+test = "native/ops/src/lib.rs::downloads::manager::tests::a_damaged_cache_marked_by_0_5_is_downloaded_again"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2048
+
+[[tests]]
+test = "native/ops/src/lib.rs::downloads::manager::tests::a_damaged_cache_moved_aside_by_a_run_that_stopped_is_removed_by_the_next"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2048
 
 [[tests]]
 test = "native/adapters/tests/obs.rs::the_page_accepts_the_token_and_protects_the_response"
@@ -45,7 +63,19 @@ fixed = 2026-11-28
 pull_request = 1416
 
 [[tests]]
+test = "native/core/tests/translation_llama.rs::a_translation_llm_runs_on_the_server_it_starts_and_hands_other_models_back"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2047
+
+[[tests]]
 test = "native/core/tests/realtime_servers.rs::talk_ai_takes_the_microphone_from_a_switch_that_waits_for_its_server"
 state = "fixed"
 fixed = 2026-12-09
 pull_request = 1987
+
+[[tests]]
+test = "native/core/tests/lifecycle.rs::a_start_up_past_its_deadline_starts_nothing_once_it_goes_on"
+state = "fixed"
+fixed = 2026-12-10
+pull_request = 2045

@@ -626,6 +626,25 @@ test("a damaged model of one's own is not offered a download: its setting is the
     assert.deepEqual(s.buttons(tree), [["recognition_fix.close", undefined], ["recognition_fix.open_setting", "primary"]]);
 });
 
+// #2006: a model file that a later speech.cpp reads, or of a kind this one does not run, is not
+// damaged. The dialog says so in its own words and opens the setting as its main action. A download
+// is not offered, even for a catalog file an earlier failure marked, and the downloads are not read.
+test("a model file for another speech.cpp is not offered a download: its words and its setting are the fix", async context => {
+    const s = await fixture(context);
+    s.state.catalog = { models: [QWEN, { id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech v2 · Q8_0", total_bytes: 1,
+        destination: "/models", artifacts: [{ filename: "reazonspeech.gguf", size: 1 }] }] };
+    s.state.unreadable = ["reazonspeech-v2-q8"];
+    for (const reason of ["speech_server_model_too_new", "speech_server_model_unsupported"]) {
+        s.events.length = 0;
+        const tree = s.open(SEND, { reason });
+        assert.deepEqual(nodesIn(find(tree, node => node.type === kitStandIns.DialogHeader)).filter(node => node.type === "p").map(node => node.props.children),
+            [`realtime_toggle.${reason}`], reason);
+        assert.equal(find(tree, node => !!node.props?.["data-recognition-fix-damaged"]), null, reason);
+        assert.deepEqual(s.buttons(tree), [["recognition_fix.close", undefined], ["recognition_fix.open_setting", "primary"]], reason);
+        assert.deepEqual(s.events.filter(([endpoint]) => endpoint === "/get/data/model_download_state"), [], reason);
+    }
+});
+
 // The repair's own download (#517, decision 5 of PR #1781, decided (a)): the model the catalog
 // downloaded, whose file the server could not use, and the dialog's card for it.
 const REAZON = { id: "reazonspeech-v2-q8", target: "asr", name: "ReazonSpeech v2 · Q8_0", total_bytes: 1,

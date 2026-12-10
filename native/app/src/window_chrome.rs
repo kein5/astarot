@@ -554,6 +554,16 @@ pub mod win32 {
             // minimized.
             Some(unsafe { IsIconic(hwnd) != 0 })
         }
+
+        fn work_area(&self) -> Option<astarot_platform::WorkArea> {
+            let (_, primary) = crate::window_geometry::win32::monitors();
+            let monitor = primary?;
+            let area = monitor.work_area;
+            Some(astarot_platform::WorkArea {
+                rect: WindowRect { x: area.x, y: area.y, width: area.width, height: area.height },
+                scale: monitor.scale,
+            })
+        }
     }
 
     /// Whether Windows holds `hwnd` snapped to a side or a corner of the screen.

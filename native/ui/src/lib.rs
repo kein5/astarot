@@ -30,6 +30,7 @@ pub mod model_hardware;
 pub mod notices;
 pub mod ocr_page;
 pub mod panel;
+pub mod quick_chat;
 pub mod quick_settings;
 pub mod realtime;
 pub mod runtime_setup;

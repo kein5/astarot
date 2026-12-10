@@ -125,20 +125,6 @@ fn show_focus_tooltip(
     });
 }
 
-/// Shows `text` in a tooltip under a control while the control has the keyboard focus, so the
-/// keyboard gets the explanation the pointer gets from [`cpui::Element::tooltip`]. Declare it
-/// right after the control. The bubble is never wider than the window, less `margin` on each
-/// side, and assistive technology reads it as a tooltip. While the pointer rests on the control
-/// too, CPUI's own tooltip shows and this one stays away, so the words are shown once.
-pub fn focus_tooltip(ui: &mut Ui<'_>, control: &Response, text: &str, margin: f32) {
-    if !control.focused() || control.hovered() || text.is_empty() {
-        return;
-    }
-    let (window_width, _) = ui.window_size();
-    let max_width = (window_width - 2.0 * margin).max(0.0);
-    show_focus_tooltip(ui, control.rect(), text, Some(max_width), false);
-}
-
 /// The width a label's text is given so that it wraps inside its place, or `None` while it fits
 /// on one line and keeps its own width. Its place is the label column (`fixed_width`) or, in the
 /// stacked layout, the width that is left, less `reserved` for what stands beside the text.

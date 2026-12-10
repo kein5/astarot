@@ -2053,6 +2053,9 @@ realtime_toggle:
   speech_server_exited: "The bundled ASR server stopped unexpectedly. Check its model files and inference device in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD, then turn this on again."
   # #517: speech.cpp could not read a model file (not GGUF, or cut short).
   speech_server_model_unreadable: "The bundled ASR server could not read one of its model files. The file may be damaged or incomplete. Download the model again, or choose another file in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD."
+  # #2006: a model file a later speech.cpp reads, or of a kind this one does not run. Not damaged, so no download again.
+  speech_server_model_too_new: "A model file of the bundled ASR server needs a newer version of ASTAROT. Update ASTAROT in Settings → Updater, or choose another file in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD."
+  speech_server_model_unsupported: "A model file of the bundled ASR server is a kind of model this version of ASTAROT cannot use. Choose another file in Settings → Speech recognition (ASR) → Models and servers → ASR + VAD."
   # #1314 (M-3): kept through the switch's start, so the words say what fixes it.
   speech_bundle_missing_or_invalid: "The bundled speech recognition server (speech.cpp) is missing or damaged. Install ASTAROT again, then turn this on again."
   realtime_platform_unsupported: "Realtime captions are not available on this system."
@@ -2173,6 +2176,8 @@ speech_servers:
         speech_server_readiness: "The server started but did not answer its health check. Try again."
         speech_server_model_tasks: "This model does not fit this server's task (speech or recognition). Check the model files."
         speech_server_model_unreadable: "The server could not read one of its model files. The file may be damaged or incomplete. Download the model again from its card, or choose another file."
+        speech_server_model_too_new: "A model file of this server needs a newer version of ASTAROT. Update ASTAROT in Settings → Updater, or choose another file."
+        speech_server_model_unsupported: "A model file of this server is a kind of model this version of ASTAROT cannot use. Choose another file."
         speech_server_protocol: "The server answered in an unexpected way. Try again."
         speech_server_low_latency_requires_gpu_irodori: "Low-latency standby needs an Irodori-TTS model on the GPU. Turn standby off or choose the GPU."
         speech_server_cleanup_unconfirmed: "Stopping the previous server could not be confirmed. Restart ASTAROT."
@@ -2390,6 +2395,9 @@ voice_ui:
         speech_server_model_invalid: "The bundled TTS server for this language has no usable model. In Settings → Text to speech (TTS), enter an existing GGUF model file for Japanese TTS or Multilingual TTS, and turn on Text to speech (TTS) again."
         # #517: speech.cpp could not read a model file (not GGUF, or cut short).
         speech_server_model_unreadable: "The bundled TTS server could not read its model file. The file may be damaged or incomplete. Download the model again from its card in Settings → Text to speech (TTS), or choose another file, then turn on Text to speech (TTS) again."
+      # #2006: a model file a later speech.cpp reads, or of a kind this one does not run. Not damaged, so no download again.
+        speech_server_model_too_new: "The model file of the bundled TTS server needs a newer version of ASTAROT. Update ASTAROT in Settings → Updater, or choose another file in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
+        speech_server_model_unsupported: "The model file of the bundled TTS server is a kind of model this version of ASTAROT cannot use. Choose another file in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
         speech_server_start_failed: "The bundled TTS server could not start. Check its model files and inference device in Settings → Text to speech (TTS), then turn on Text to speech (TTS) again."
         speech_server_vulkan_missing: "The GPU driver's Vulkan library (vulkan-1.dll) was not found. Install or update your GPU driver, then turn on Text to speech (TTS) again."
         speech_server_device_failed: "The selected inference device could not run the TTS model. Update your GPU driver, or choose another inference device or CPU in Settings → Text to speech (TTS), and turn on Text to speech (TTS) again."
@@ -4480,6 +4488,9 @@ cpui:
         prepare_lead: "Models are downloaded on each feature's page, after you check their license and size. Nothing starts until you press a button there."
         language_later: "The screen changes to this language after ASTAROT restarts."
         done_hint: "You can open First-run setup again on the Speech recognition page while speech recognition is not set up."
+    # The Quick Chat window (native/ui/src/quick_chat.rs).
+    quick_chat:
+        not_ready: "You can send once ASTAROT has finished starting. What you type is kept."
     # The state and the failures of the realtime voice route (native/ui/src/realtime.rs).
     realtime:
         phase_initializing: "Initializing"

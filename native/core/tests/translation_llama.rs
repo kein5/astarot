@@ -31,16 +31,38 @@ fn environment(dir: &Path) -> Environment {
     }
 }
 
+/// A folder for one test, beside the stand-in on its file system, so that `place` can link it.
+/// Cargo does not make `CARGO_TARGET_TMPDIR` again once it was removed, so it is made here.
+fn folder() -> tempfile::TempDir {
+    let parent = env!("CARGO_TARGET_TMPDIR");
+    std::fs::create_dir_all(parent).unwrap();
+    tempfile::tempdir_in(parent).unwrap()
+}
+
+/// Puts the stand-in at `to`. On Unix as a hard link, never as a copy (#1073): a copy is open for
+/// writing while it is written, a server another test of this process starts at that moment holds
+/// that descriptor until it runs its own program, and starting the copied server then fails with
+/// "Text file busy" (ETXTBSY), so its load fails. Windows has no such failure, and a file a running
+/// stand-in was started from cannot be removed there under any of its names, so it is a copy there.
+fn place(to: &Path) {
+    #[cfg(unix)]
+    std::fs::hard_link(FAKE, to).unwrap();
+    #[cfg(not(unix))]
+    std::fs::copy(FAKE, to).unwrap();
+}
+
 /// What a finished setup of llama.cpp's server leaves, with the stand-in as the server.
 fn set_up_server(env: &Environment) {
     let target = Target::current().expect("Windows or Linux on x86-64");
     let runtime = llamacpp_runtime(target);
     let folder = env.state_dir.join("vc_runtimes").join(runtime.id);
     std::fs::create_dir_all(folder.join("lib")).unwrap();
-    for (_, name) in runtime.libraries.iter().flat_map(|l| &l.members) {
+    let server = llama_server_name(target);
+    // The server is one of the files: the stand-in is put in its place.
+    for (_, name) in runtime.libraries.iter().flat_map(|l| &l.members).filter(|(_, name)| *name != server) {
         std::fs::write(folder.join("lib").join(name), "library").unwrap();
     }
-    std::fs::copy(FAKE, folder.join("lib").join(llama_server_name(target))).unwrap();
+    place(&folder.join("lib").join(server));
     std::fs::write(folder.join("receipt.json"), json!({ "version": version_of(&runtime), "id": runtime.id }).to_string()).unwrap();
 }
 
@@ -104,7 +126,7 @@ impl LocalTranslation for Inner {
 
 #[test]
 fn a_translation_llm_runs_on_the_server_it_starts_and_hands_other_models_back() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let env = environment(dir.path());
     let weight = add(&env, &gguf(dir.path(), "ok"), "cpu");
     let inner = Arc::new(Inner::default());
@@ -136,7 +158,7 @@ fn a_translation_llm_runs_on_the_server_it_starts_and_hands_other_models_back() 
 
 #[test]
 fn a_server_that_ended_is_started_again_once() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let env = environment(dir.path());
     set_up_server(&env);
     // The stand-in ends after each translation.
@@ -151,7 +173,7 @@ fn a_server_that_ended_is_started_again_once() {
 
 #[test]
 fn a_model_the_server_cannot_load_is_a_load_failure() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let env = environment(dir.path());
     set_up_server(&env);
     let routed = routed(&env, Arc::new(Inner::default()));
@@ -182,7 +204,7 @@ fn runs(model: &Path) -> bool {
 // until the core was dropped.
 #[test]
 fn the_end_of_the_run_stops_the_server_of_a_translation_llm() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = folder();
     let env = environment(dir.path());
     set_up_server(&env);
     let model = gguf(dir.path(), "ok");

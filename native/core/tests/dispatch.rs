@@ -187,6 +187,27 @@ fn a_local_server_s_address_its_check_and_its_model_choice_take_turns() {
     dispatcher.stop(Duration::from_secs(1));
 }
 
+/// Google Cloud's key and Papago's Client ID and secret take turns as the other providers' keys
+/// do (`docs/spec/ipc-protocol.md`, "Concurrency and locks"). A save checks the key with the
+/// service before it takes the shared credential lock, so a delete sent right behind it ran
+/// meanwhile, and the save then put the deleted key back (`docs/spec/atomicity.md`, RV-05). The
+/// delete now waits for the save.
+#[test]
+fn google_cloud_and_papago_keys_take_turns_as_the_other_keys_do() {
+    for (name, endpoints) in [
+        ("google_cloud", &["/set/data/google_cloud_auth_key", "/delete/data/google_cloud_auth_key"][..]),
+        ("papago", &["/set/data/papago_auth_key", "/delete/data/papago_auth_key", "/set/data/papago_client_id"][..]),
+    ] {
+        let lock = format!("/lock/credential/{name}");
+        for endpoint in endpoints {
+            assert_eq!(canonical_lock_key(endpoint), lock, "{endpoint}");
+        }
+    }
+    for read in ["/get/data/google_cloud_auth_key", "/get/data/papago_auth_key", "/get/data/papago_client_id"] {
+        assert_eq!(canonical_lock_key(read), read, "what only reads keeps its own lock");
+    }
+}
+
 #[test]
 fn a_stop_of_typing_never_overtakes_its_start() {
     // [`test_mainloop_typing_order.py`]: the start and the stop of the typing indicator share a

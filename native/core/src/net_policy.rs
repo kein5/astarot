@@ -3,8 +3,9 @@
 //! The check is local: no DNS and no request. Plain HTTP is allowed only to this PC and the LAN
 //! ([`is_local_host`]: `localhost`, loopback, the private IPv4 ranges, link-local, IPv6 unique
 //! local addresses and `.local` names); everything else needs HTTPS. A URL may not carry user
-//! info, a fragment, a backslash, port 0, a host in brackets that is not IPv6 or a query parameter
-//! whose name looks like a secret.
+//! info, a fragment (a `#`, even with nothing after it), whitespace, a control character, a
+//! backslash, port 0, a host in brackets that is not IPv6 or a query parameter whose name looks
+//! like a secret.
 //! When it connects, the HTTP client of `astarot_translation` also refuses plain HTTP to a name
 //! that resolves outside this PC and the LAN.
 //!
@@ -18,12 +19,11 @@ pub fn is_local_host(host: &str) -> bool {
     astarot_translation::http::is_local_host(host)
 }
 
-/// The parts of a URL as `urllib.parse.urlsplit` gives them.
+/// The parts of a URL as `urllib.parse.urlsplit` gives them, without the fragment.
 struct Split<'a> {
     scheme: String,
     netloc: &'a str,
     query: &'a str,
-    fragment: &'a str,
 }
 
 fn urlsplit(url: &str) -> Option<Split<'_>> {
@@ -45,16 +45,19 @@ fn urlsplit(url: &str) -> Option<Split<'_>> {
     if netloc.contains('[') != netloc.contains(']') {
         return None;
     }
-    let (after, fragment) = after.split_once('#').unwrap_or((after, ""));
+    let after = after.split_once('#').map_or(after, |(before, _)| before);
     let (_, query) = after.split_once('?').unwrap_or((after, ""));
-    Some(Split { scheme: scheme.to_ascii_lowercase(), netloc, query, fragment })
+    Some(Split { scheme: scheme.to_ascii_lowercase(), netloc, query })
 }
 
 /// `hostname` and `port` of a netloc without user info; `Err` where Python raises. Brackets hold
 /// an IPv6 address and nothing else, only `:` and the port may follow them, and a host outside
 /// them has no bracket (RFC 3986). The HTTP client reads a URL by the same rule
 /// (`astarot_net_transport::url::Url::parse`), so that a URL saved here is one it can use. Python
-/// also takes an IPvFuture or a zone ID in the brackets, which the client cannot read.
+/// also takes an IPvFuture or a zone ID in the brackets, which the client cannot read. The host is
+/// lowered in ASCII only, as the client compares it. Python lowers in Unicode, which turns the
+/// Kelvin sign (U+212A) into `k`, so that `http://\u{212a}.local/` passed here as a `.local` name
+/// the client refuses.
 fn host_and_port(hostinfo: &str) -> Result<(String, Option<u32>), ()> {
     let (host, port) = if let Some(bracketed) = hostinfo.strip_prefix('[') {
         let (host, after) = bracketed.split_once(']').ok_or(())?;
@@ -82,7 +85,7 @@ fn host_and_port(hostinfo: &str) -> Result<(String, Option<u32>), ()> {
             Some(value)
         }
     };
-    Ok((host.to_lowercase(), port))
+    Ok((host.to_ascii_lowercase(), port))
 }
 
 fn percent_decode(text: &str) -> String {
@@ -111,20 +114,30 @@ const SECRET_WORDS: [&str; 7] = ["key", "token", "secret", "password", "auth", "
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidUrl;
 
+/// Whether a character may stand nowhere in a saved URL: whitespace, a control character (DEL and
+/// U+0080 to U+009F as well as those below U+0020), a backslash, or `#`, which starts a fragment
+/// even when nothing follows it. The HTTP client refuses a URL that holds one when it connects
+/// (`astarot_net_transport::url::is_refused_character`), so that a URL saved here is one it can
+/// use. Python refused only whitespace and characters below U+0020, and a fragment only when it
+/// was not empty.
+fn is_refused_character(c: char) -> bool {
+    c.is_whitespace() || c.is_control() || c == '\\' || c == '#'
+}
+
 /// `validate_api_url`. `allow_empty` accepts `""` (no URL saved).
 pub fn validate_api_url(url: &str, allow_empty: bool) -> Result<(), InvalidUrl> {
     const INVALID: InvalidUrl = InvalidUrl;
     if allow_empty && url.is_empty() {
         return Ok(());
     }
-    if url.is_empty() || url.chars().any(|c| c.is_whitespace() || (c as u32) < 32) {
+    if url.is_empty() || url.chars().any(is_refused_character) {
         return Err(INVALID);
     }
     let parts = urlsplit(url).ok_or(INVALID)?;
     if parts.scheme != "http" && parts.scheme != "https" {
         return Err(INVALID);
     }
-    if parts.netloc.contains('@') || !parts.fragment.is_empty() || url.contains('\\') {
+    if parts.netloc.contains('@') {
         return Err(INVALID);
     }
     let (host, port) = host_and_port(parts.netloc).map_err(|_| INVALID)?;
@@ -208,6 +221,25 @@ mod tests {
         assert!(!is_loopback_url("http://[127.0.0.1]/"));
     }
 
+    /// The HTTP client refuses these when it connects: DEL and the C1 control characters, a `#`
+    /// with nothing after it, and over plain HTTP a name with a Kelvin sign (U+212A), which is a
+    /// `.local` name only when lowered in Unicode. Before, they were saved and then refused only at
+    /// the connection.
+    #[test]
+    fn what_the_client_refuses_is_not_saved() {
+        for bad in [
+            "https://api.example.com/v1\u{7f}", "https://api.example.com/\u{80}v1", "https://api.example.com\u{9f}/v1",
+            "https://api.example.com/v1\u{8d}", "http://localhost:11434/#", "https://api.example.com/v1#", "https://api.example.com#",
+            "http://\u{212a}.local/", "http://ma\u{212a}er.local:1234/v1",
+        ] {
+            assert!(validate_api_url(bad, true).is_err(), "{bad:?}");
+            assert!(!valid_saved_api_url(&serde_json::json!(bad)), "{bad:?}");
+            assert!(astarot_translation::http::Url::parse(bad).is_err(), "{bad:?}");
+        }
+        // Over HTTPS any name goes, and the client reads it.
+        assert!(validate_api_url("https://\u{212a}.local/", false).is_ok());
+    }
+
     #[test]
     fn tells_a_loopback_url() {
         for local in ["http://127.0.0.1:1234/v1", "http://localhost:11434", "http://LOCALHOST./v1", "http://[::1]:8080/v1", "http://127.8.0.1"] {
@@ -215,6 +247,101 @@ mod tests {
         }
         for remote in ["http://192.168.1.20:1234/v1", "https://api.openai.com/v1", "http://studio.local:1234", "", "localhost"] {
             assert!(!is_loopback_url(remote), "{remote}");
+        }
+    }
+
+    // Properties (#550): a URL that may be saved is one the HTTP client reads when it connects, and
+    // without a query the check refuses only what the client refuses. The two read URLs apart, so
+    // that a rule changed on one side alone shows here.
+    mod properties {
+        use super::super::*;
+        use astarot_translation::http::Url;
+        use proptest::collection::vec;
+        use proptest::prelude::*;
+        use proptest::sample::{select, Index};
+
+        /// A path of a few segments, and a query, as a URL may write them.
+        const PATH: &str = "(/[A-Za-z0-9._~!$&'()*+,;=:@%-]{0,6}){0,3}";
+        const QUERY: &str = "(\\?[A-Za-z0-9._~!$&'()*+,;=:@%/?-]{0,8})?";
+
+        /// Characters the client refuses (whitespace, control characters, `\` and `#`), others it
+        /// reads as written, and ones that split a URL into its parts.
+        const ODD: [&str; 20] = [
+            "\u{7f}", "\u{80}", "\u{85}", "\u{9f}", "\u{0}", "\t", " ", "\u{a0}", "\u{3000}", "#", "\\", "\u{200b}", "\u{212a}",
+            "\u{130}", "@", "[", "]", ":", "?", "/",
+        ];
+
+        /// A URL made of parts: a scheme in any case, a host of this PC, the LAN or elsewhere (an
+        /// IPv6 address in brackets) or nearly a host, a port or something like one, a path, a
+        /// query and at times a fragment, empty or not.
+        fn made() -> impl Strategy<Value = String> {
+            let scheme = select(vec!["http", "https", "HTTPS", "Http", "ftp"]);
+            let host = prop_oneof![
+                3 => select(vec![
+                    "localhost", "LOCALHOST.", "127.0.0.1", "10.1.2.3", "192.168.1.20", "172.32.0.1", "[::1]", "[FD00::5]",
+                    "[2001:db8::1]", "studio.local", "Studio.LOCAL.", "\u{212a}.local", "example.com", "api.openai.com",
+                ]),
+                1 => select(vec![
+                    "", "a[b]", "x[::1]", "[::1]x", "[example.com]", "[127.0.0.1]", "[fe80::1%25eth0]", "user@example.com",
+                    "u:p@localhost", "a\\b", "fd00::1", "localhost\u{7f}",
+                ]),
+            ];
+            let port = select(vec!["", ":", ":443", ":0443", ":1234", ":0", ":65536", ":+80", ":x"]);
+            let fragment = select(vec!["", "", "", "#", "#top"]);
+            (scheme, host, port, PATH, QUERY, fragment)
+                .prop_map(|(scheme, host, port, path, query, fragment)| format!("{scheme}://{host}{port}{path}{query}{fragment}"))
+        }
+
+        /// A made URL, one with an odd character put anywhere in it, pieces of URLs in any order
+        /// after a scheme, or any text at all.
+        fn text() -> impl Strategy<Value = String> {
+            let spoiled = (made(), select(ODD.to_vec()), any::<Index>()).prop_map(|(url, odd, at)| {
+                let bounds: Vec<usize> = url.char_indices().map(|(i, _)| i).chain([url.len()]).collect();
+                let at = bounds[at.index(bounds.len())];
+                format!("{}{odd}{}", &url[..at], &url[at..])
+            });
+            let piece = select(
+                ODD.iter()
+                    .copied()
+                    .chain(["::", ".", "-", "+", "%20", "0", "80", "x", "localhost", "local", ".local", "127.0.0.1", "::1", "fd00::1", "example.com"])
+                    .collect::<Vec<_>>(),
+            );
+            let scheme = select(vec!["http://", "https://", "HTTPS://", "http:", "http:/", ""]);
+            let pieces = (scheme, vec(piece, 0..8)).prop_map(|(scheme, pieces)| format!("{scheme}{}", pieces.concat()));
+            prop_oneof![3 => made(), 3 => spoiled, 2 => pieces, 1 => "(?s).{0,40}"]
+        }
+
+        proptest! {
+            // A rule that differs shows only for a few of the hosts and schemes, so many cases run:
+            // 4096, or more when PROPTEST_CASES asks. They take well under a second.
+            #![proptest_config(ProptestConfig { cases: ProptestConfig::default().cases.max(4096), ..ProptestConfig::default() })]
+
+            /// A URL that may be saved is one the client reads when it connects: over TLS exactly
+            /// when the scheme is `https`, to the host and the port the check read, and over plain
+            /// HTTP only to this PC or the LAN.
+            #[test]
+            fn a_url_that_may_be_saved_is_one_the_client_reads(text in text()) {
+                if validate_api_url(&text, false).is_ok() {
+                    let read = Url::parse(&text);
+                    prop_assert!(read.is_ok(), "{:?}", text);
+                    let url = read.unwrap();
+                    let parts = urlsplit(&text).unwrap();
+                    let (host, port) = host_and_port(parts.netloc).unwrap();
+                    prop_assert_eq!(url.tls, parts.scheme == "https", "{:?}", text);
+                    prop_assert_eq!(url.host.to_ascii_lowercase(), host, "{:?}", text);
+                    prop_assert_eq!(Some(u32::from(url.port)), port.or(Some(if url.tls { 443 } else { 80 })), "{:?}", text);
+                    prop_assert!(url.tls || is_local_host(&url.host), "{:?}", text);
+                }
+            }
+
+            /// Without a query, a URL the client reads may be saved: the check's one rule of its
+            /// own is the query name that looks like a secret.
+            #[test]
+            fn without_a_query_the_check_refuses_only_what_the_client_refuses(text in text()) {
+                if !text.contains('?') && Url::parse(&text).is_ok() {
+                    prop_assert!(validate_api_url(&text, false).is_ok(), "{:?}", text);
+                }
+            }
         }
     }
 }

@@ -477,6 +477,45 @@ fn a_message_is_sent_once_by_a_submit_and_blank_text_sends_nothing() {
 
     assert!(link.shutdown(TIMEOUT));
 }
+
+/// Quick Chat sends as the control panel's box does, and keeps the text until the core has taken
+/// the message: the answer says whether it did, in the one poll it comes in.
+#[test]
+fn quick_chat_keeps_its_text_until_the_core_takes_the_message() {
+    let run = Run::start();
+    let link = &run.link;
+    let mut message = MessageBox::new();
+    let keep = SendRules { clear_on_send: false, ..SendRules::default() };
+
+    // Before the core is ready, nothing is sent and the text stays.
+    message.text = "まだ".into();
+    if !link.is_ready() {
+        assert!(!message.submit(link, keep));
+        assert_eq!(message.text, "まだ");
+        assert_eq!(message.poll(link), None);
+    }
+    run.ready();
+
+    message.text = "クイックチャット".into();
+    assert!(message.submit(link, keep));
+    assert_eq!(message.text, "クイックチャット", "kept while the message is on its way");
+    let mut answer = None;
+    eventually("the core answers the message", || {
+        answer = message.poll(link);
+        answer.is_some()
+    });
+    assert_eq!(answer, Some(true), "the core took the message");
+    assert_eq!(message.poll(link), None, "the answer is told once");
+    assert!(!message.is_sending());
+
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    let received = received(&run);
+    assert_eq!(received.iter().filter(|line| line.as_str() == "/run/send_message_box").count(), 1, "{received:?}");
+    // Quick Chat shows no typing indicator, as in the shipping app.
+    assert!(!received.iter().any(|line| line.contains("typing_message_box")), "{received:?}");
+
+    assert!(link.shutdown(TIMEOUT));
+}
 #[test]
 fn a_switch_turned_on_before_the_cores_first_answers_waits_for_them() {
     let run = Run::start();

@@ -79,7 +79,7 @@ pub fn open_at(options: Options, opening: Option<Opening>) -> Options {
 }
 
 #[cfg(windows)]
-mod win32 {
+pub(crate) mod win32 {
     use astarot_core::config::window_placement::{Monitor, Rect};
     use windows_sys::Win32::Foundation::{LPARAM, RECT};
     use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};

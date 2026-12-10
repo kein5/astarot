@@ -19,7 +19,7 @@ use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Rect, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, ToastTone, focus_tooltip, group, progress, status_readout, toast};
+use segal_cpui::{ReadoutTone, SegalTheme, ToastTone, group, progress, status_readout, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
 use crate::language_settings::LanguageView;
@@ -173,6 +173,7 @@ impl ControlPanel {
     pub fn show(&mut self, ui: &mut Ui<'_>, cx: &PanelContext<'_>, draft: &mut String) -> Vec<PanelAction> {
         let theme = cx.theme;
         let mut actions = Vec::new();
+        let box_had_keyboard = self.message_focused;
         self.stops.begin();
         // A panel high enough keeps the stop, the mute and the foot in place while the switches
         // scroll between them. A lower one scrolls as a whole, so that no part of it is left
@@ -204,8 +205,9 @@ impl ControlPanel {
         // Tab goes through every control, also the ones scrolled out of view.
         self.stops.end(ui);
         // Escape closes the panel, as in the shipping app. In the message box it is the
-        // field's own key.
-        if ui.key_pressed(Key::Escape) && !self.message_focused {
+        // field's own key: CPUI takes the keyboard out of the field on it, and the box had it
+        // in the frame before.
+        if ui.key_pressed(Key::Escape) && !self.message_focused && !box_had_keyboard {
             actions.push(PanelAction::Close);
         }
         actions
@@ -275,7 +277,7 @@ impl ControlPanel {
         group(ui, style, &group_name, |ui| {
             // Stop speech keeps its place while there is nothing to stop: it stays in the Tab
             // order, a press then does nothing, and its tooltip says when it can be pressed.
-            // The tooltips open on the pointer and on the keyboard's focus alike.
+            // CPUI's tooltips open on the pointer and on the keyboard's focus alike.
             let can_stop = cx.ready && voice.can_stop();
             let stop_scope = voice.stop_scope().to_string();
             // With nothing to stop, assistive technology reads when it can be pressed after its
@@ -291,7 +293,6 @@ impl ControlPanel {
                 .when(idle, |button| button.aria_value(&stop_scope))
                 .tooltip(&stop_scope)
                 .response();
-            focus_tooltip(ui, &stop, &stop_scope, theme.spacing.medium);
             self.stops.add(&stop);
             if stop.clicked() && can_stop {
                 actions.push(PanelAction::StopSpeech);
@@ -311,7 +312,6 @@ impl ControlPanel {
                 .aria_label(&name)
                 .tooltip(&mute_scope)
                 .response();
-            focus_tooltip(ui, &mute, &mute_scope, theme.spacing.medium);
             if cx.ready && !voice.resume_blocked() {
                 self.stops.add(&mute);
             }
@@ -372,7 +372,6 @@ impl ControlPanel {
             .self_stretch()
             .tooltip(tr!(flow_text::OPEN_HINT))
             .response();
-        focus_tooltip(ui, &opener, &flow_text::OPEN_HINT.to_string(), theme.spacing.medium);
         self.stops.add(&opener);
         if !self.flow_open {
             return;

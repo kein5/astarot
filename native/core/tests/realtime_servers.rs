@@ -412,6 +412,25 @@ fn a_model_file_the_server_cannot_read_is_named_and_its_download_marked() {
     run.ui.stop();
 }
 
+// #2006: a model file that a later speech.cpp reads, or of a kind this one does not run, refuses the
+// switch with a reason of its own. It is not damaged, so its download is not marked: getting it again
+// would not help. (The stand-in reads a file that begins with "GGUF NEWER" or "GGUF FOREIGN" as
+// speech.cpp 0.15.0 reads such files.)
+#[test]
+fn a_model_file_for_another_speech_cpp_is_told_apart_and_its_download_left_unmarked() {
+    let run = Run::start("asr_mic", "");
+    let (_, path) = published_recognizer(&run, b"GGUF NEWER");
+    use_mic_model(&run, &path);
+    let answer = run.turn_on(MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "speech_server_model_too_new", "{answer}");
+    assert_eq!(unreadable(&run), json!([]));
+    std::fs::write(&path, b"GGUF FOREIGN").unwrap();
+    let answer = run.turn_on(MIC);
+    assert_eq!(answer["result"]["details"]["reason"], "speech_server_model_unsupported", "{answer}");
+    assert_eq!(unreadable(&run), json!([]));
+    run.ui.stop();
+}
+
 // #517: a catalog file that does not begin as GGUF (damaged at its start) is refused before any
 // server starts, as before, and its download is marked too.
 #[test]
