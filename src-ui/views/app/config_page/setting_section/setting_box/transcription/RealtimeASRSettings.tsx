@@ -42,6 +42,9 @@ const SOURCES: readonly CaptionSource[] = ["mic", "speaker"];
 // Said in the screen's words, never as the raw code (#1266); a code without words says itself.
 const Failure = ({ code, t }: { code: string; t: TFunction }) => <p role="alert">{t(`realtime_toggle.${code}`, { defaultValue: "" }) || code}</p>;
 
+// The fields of each source that make its input: the device, the system default and the Device page.
+const SOURCE_INPUTS = ["mic", "speaker"].map(source => ["endpoint", "follow_default", "follow_devices"].map(field => `${source}.${field}`));
+
 export const RealtimeASRSettings = () => {
     const { t, i18n } = useI18n();
     const hints = useHintDescriptions();
@@ -63,11 +66,13 @@ export const RealtimeASRSettings = () => {
     // Saves by itself (#1111, decided 3): a choice at once, the address when focus leaves the
     // form or on Enter, and an edit made while a save waits once it ends. A refusal is said under
     // the form. A save sends only what changed, a source's row field by field, and the core keeps
-    // the rest as saved (AR-07 in docs/spec/atomicity.md).
+    // the rest as saved (AR-07 in docs/spec/atomicity.md). A source's input is one choice of three
+    // fields, which go together: a choice is never saved beside a device another window pinned.
     const [problem, setProblem] = useState<string[] | null>(null);
     const form = useSettingsDraft(settings, error, updateError, {
         patch: (value, given: WriteOptions) => saveInline(write => send("/set/data/realtime_asr_settings", value, write), setProblem, given),
         patchDepth: 1,
+        together: SOURCE_INPUTS,
     });
     const { draft, change: setDraft, dirty, saving } = form;
     const refreshDevices = () => {

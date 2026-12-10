@@ -33,12 +33,13 @@ interface DraftOptions<T> {
 
 // The form's own write: `write` of the whole draft, or `patch` of its changed fields only.
 // `patchDepth`: how many levels of objects the patch looks into, as deep as the setter merges
-// them (changedFields); 0, the top-level fields, unless given. `together`: groups of top-level
-// fields saved as one (a model and its index): a patch that gives one field of a group gives the
-// others as the draft holds them, so the setter never keeps another window's value beside it.
+// them (changedFields); 0, the top-level fields, unless given. `together`: groups of fields saved
+// as one (a model and its index, a source's input): a patch that gives one field of a group gives
+// the others as the draft holds them, so the setter never keeps another window's value beside it.
+// A field below the top level is named by its path, its levels joined by dots (`mic.endpoint`).
 export type SettingsDraftOptions<T> = DraftOptions<T> & (
     | { write?: DraftWrite<T>; patch?: never; patchDepth?: never; together?: never }
-    | { patch: DraftPatchWrite; patchDepth?: number; together?: readonly (readonly (keyof T & string)[])[]; write?: never });
+    | { patch: DraftPatchWrite; patchDepth?: number; together?: readonly (readonly string[])[]; write?: never });
 
 // A choice: it saves at once. A slider saves when it is let go.
 const choosesAtOnce = (target: unknown): boolean => isRecord(target) &&
@@ -159,12 +160,34 @@ function resentFields(value: unknown, sent: DraftPatch, depth: number): DraftPat
     return Object.fromEntries(changes);
 }
 
+// The field at `path` of a value, or undefined where it has none.
+const fieldAt = (value: unknown, path: readonly string[]): unknown =>
+    path.reduce<unknown>((field, key) => isFields(field) ? field[key] : undefined, value);
+// Whether a patch gives the field at `path`.
+const gives = (patch: DraftPatch, path: readonly string[]): boolean =>
+    path.every((key, level) => { const object = fieldAt(patch, path.slice(0, level)); return isFields(object) && key in object; });
+// The patch with `field` at `path`, below the objects it gives; a level it gives whole (a value
+// that is not an object) is left as it is.
+function withField(patch: DraftPatch, path: readonly string[], field: unknown): DraftPatch {
+    const [key, ...rest] = path;
+    if (rest.length === 0) return { ...patch, [key]: field };
+    const inner = patch[key];
+    if (inner !== undefined && !isFields(inner)) return patch;
+    return { ...patch, [key]: withField(inner ?? {}, rest, field) };
+}
+
 // A patch with the fields of each group in `together` it gives one of, as the draft holds them.
 function withGroups(given: DraftPatch, value: object, together: readonly (readonly string[])[]): DraftPatch {
-    const fields: Readonly<Record<string, unknown>> = isFields(value) ? value : {};
-    const added = together.filter(group => group.some(key => key in given)).flat()
-        .filter(key => !(key in given) && fields[key] !== undefined);
-    return added.length === 0 ? given : { ...given, ...Object.fromEntries(added.map(key => [key, fields[key]])) };
+    let united = given;
+    for (const group of together) {
+        const paths = group.map(name => name.split("."));
+        if (!paths.some(path => gives(given, path))) continue;
+        for (const path of paths) {
+            const field = fieldAt(value, path);
+            if (field !== undefined && !gives(united, path)) united = withField(united, path, field);
+        }
+    }
+    return united;
 }
 
 // The form's own write of a whole draft. With `patch` it passes the setter only the draft's fields

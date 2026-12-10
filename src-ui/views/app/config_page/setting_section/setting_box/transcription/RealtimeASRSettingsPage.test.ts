@@ -354,6 +354,20 @@ test("each source follows the Device page, or overrides it with the system's dev
         [[null, true, true]]);
 });
 
+// A source's input is one choice of three fields, sent together: the system default chosen over a
+// row read as following it is never saved beside a device another window pinned meanwhile (AR-07
+// in docs/spec/atomicity.md). A change of the language alone sends none of them.
+test("a source's input choice sends its device, the system default and the Device page together", async context => {
+    const f = await captionsForm(context);
+    selectNamed(fieldsetOf(f.open(), "mic"), "realtime.mic_input").props.onChange({ target: { value: "follow-default" } });
+    f.draw();
+    assert.deepEqual(saves(f).map(value => fieldOf(value, "mic")), [{ endpoint: null, follow_default: true, follow_devices: false }]);
+    const language = await captionsForm(context);
+    selectNamed(fieldsetOf(language.open(), "speaker"), "realtime.speaker_language").props.onChange({ target: { value: "ja" } });
+    language.draw();
+    assert.deepEqual(saves(language), [{ speaker: { language: "ja" } }]);
+});
+
 test("each source's language is one the model reads, with automatic detection where the model has it, and a saved other one stays named", async context => {
     const f = await captionsForm(context, { settings: { ...settings, mic: { ...settings.mic, language: "fr" } } });
     let tree = f.open();
