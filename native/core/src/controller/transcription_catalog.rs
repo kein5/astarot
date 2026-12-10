@@ -209,7 +209,7 @@ mod tests {
     use crate::log::Log;
     use serde_json::{Value, json};
     use std::sync::{Arc, mpsc};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     struct Silent;
 
@@ -233,6 +233,17 @@ mod tests {
         };
         let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
         Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
+    }
+
+    /// Waits until `chooser` asks for the credential lock that the test holds. From then on,
+    /// nothing it does under the lock can have happened yet, however slowly it was started.
+    fn wait_until_asked<T>(core: &Core, chooser: &std::thread::JoinHandle<T>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core.credential_lock.waiting() == 0 {
+            assert!(!chooser.is_finished(), "the choice ended without asking for the credential lock");
+            assert!(Instant::now() < deadline, "the choice did not ask for the credential lock within 10 s");
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     // RV-12 (`docs/spec/atomicity.md`): using an entry connects the custom Whisper server with its
@@ -267,7 +278,7 @@ mod tests {
             let used = used.clone();
             std::thread::spawn(move || told.send(core.choose_entry_model("large", &used)).unwrap())
         };
-        assert!(chosen.recv_timeout(Duration::from_millis(300)).is_err(), "the choice did not wait for the credential lock");
+        wait_until_asked(&core, &chooser);
         config.store_json(keys::SELECTABLE_CUSTOM_WHISPER_MODEL_LIST, json!(["small"]));
         drop(guard);
         assert_eq!(chosen.recv().unwrap(), Some(false), "chosen against the list before the lock");

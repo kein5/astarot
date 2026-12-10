@@ -183,7 +183,7 @@ mod tests {
     use crate::log::Log;
     use serde_json::{Value, json};
     use std::sync::{Arc, mpsc};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     struct Silent;
 
@@ -209,6 +209,17 @@ mod tests {
         Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), Services::default())
     }
 
+    /// Waits until `chooser` asks for the credential lock that the test holds. From then on,
+    /// nothing it does under the lock can have happened yet, however slowly it was started.
+    fn wait_until_asked<T>(core: &Core, chooser: &std::thread::JoinHandle<T>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core.credential_lock.waiting() == 0 {
+            assert!(!chooser.is_finished(), "the choice ended without asking for the credential lock");
+            assert!(Instant::now() < deadline, "the choice did not ask for the credential lock within 10 s");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     // RV-13 (`docs/spec/atomicity.md`): a model choice read the list and wrote the choice with
     // nothing held, while selecting an engine or using a catalog entry writes the list without
     // the choice's request lock. The choice now waits for the credential lock, under which every
@@ -225,7 +236,7 @@ mod tests {
         let guard = core.credential_lock.lock().unwrap();
         let (told, answered) = mpsc::channel();
         let chooser = std::thread::spawn(move || told.send(choose(&json!("distil-whisper"))).unwrap());
-        assert!(answered.recv_timeout(Duration::from_millis(300)).is_err(), "the choice did not wait for the credential lock");
+        wait_until_asked(&core, &chooser);
         // Meanwhile a check of another key lists other models.
         core.config().store_json(list, json!(["whisper-large-v3"]));
         drop(guard);

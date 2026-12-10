@@ -17,6 +17,8 @@
 
 use std::ops::{Deref, DerefMut};
 use std::sync::{LockResult, Mutex, MutexGuard, PoisonError};
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The core's own locks, outermost first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -41,6 +43,10 @@ pub(crate) struct OrderedMutex<T> {
     /// Checked in debug builds only.
     #[cfg(debug_assertions)]
     level: Level,
+    /// How many threads have asked for it and not got it yet: a test that holds the lock waits
+    /// until another thread asks for it, and only then checks what that thread has not done.
+    #[cfg(test)]
+    waiting: AtomicUsize,
     inner: Mutex<T>,
 }
 
@@ -58,6 +64,8 @@ impl<T> OrderedMutex<T> {
         Self {
             #[cfg(debug_assertions)]
             level,
+            #[cfg(test)]
+            waiting: AtomicUsize::new(0),
             inner: Mutex::new(value),
         }
     }
@@ -71,10 +79,21 @@ impl<T> OrderedMutex<T> {
             #[cfg(debug_assertions)]
             level: self.level,
         };
-        match self.inner.lock() {
+        #[cfg(test)]
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        let locked = self.inner.lock();
+        #[cfg(test)]
+        self.waiting.fetch_sub(1, Ordering::SeqCst);
+        match locked {
             Ok(guard) => Ok(wrap(guard)),
             Err(poisoned) => Err(PoisonError::new(wrap(poisoned.into_inner()))),
         }
+    }
+
+    /// How many threads wait for it now.
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> usize {
+        self.waiting.load(Ordering::SeqCst)
     }
 }
 
