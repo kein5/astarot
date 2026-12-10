@@ -220,10 +220,11 @@ impl Widget for TooltipLabel<'_> {
     }
 }
 
-/// Opens CPUI's tooltip on a label's info mark while the mark has the keyboard focus, unless the
-/// pointer rests on the label, whose own tooltip says the same.
+/// Gives a label's info mark CPUI's tooltip, which opens while the mark has the keyboard focus,
+/// unless the pointer rests on the label, whose own tooltip says the same. It is declared also
+/// while the mark has no focus: CPUI then lets the tooltip open again after Escape closed it.
 fn info_mark_tooltip(ui: &mut Ui<'_>, mark: Option<Response>, label: &Response, text: &str) {
-    if let Some(mark) = mark.filter(|mark| mark.focused() && !label.hovered()) {
+    if let Some(mark) = mark.filter(|_| !label.hovered()) {
         ui.tooltip(&mark, text);
     }
 }
@@ -745,6 +746,18 @@ mod tests {
         let tips: Vec<_> = ctx.accessibility().nodes.into_iter().filter(|(_, n)| n.role() == Role::Tooltip).collect();
         assert_eq!(tips.len(), 1);
         assert_eq!(tips[0].1.value(), None, "Segal's own bubble carries its words as the value");
+        // Escape closes it; once the keyboard has left the mark and come back, it opens again.
+        ctx.input.push_key(Key::Escape);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 25);
+        assert_eq!(tooltip_text(&mut ctx), None, "Escape closes the mark's tooltip");
+        ctx.input.push_key(Key::Tab);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 26);
+        ctx.input.shift = true;
+        ctx.input.push_key(Key::Tab);
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 27);
+        ctx.input.shift = false;
+        let _ = frame_at(&mut ctx, &mut target, &mut app, 28);
+        assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(HEADER_SUBTITLE), "back on the mark, it opens again");
 
         // Tab 2 focuses row 1's Select control -> shows row 1 description tooltip constrained
         // to the label column so it never overlaps the adjacent Select dropdown menu.
