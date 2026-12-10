@@ -494,6 +494,41 @@ test("a form's patch is given only the changed fields", async context => {
     assert.equal(lateOf(given[0][1]), 5000);
 });
 
+// A save whose answer did not come in time may still be made before the next one, so the next
+// patch also has the fields that differ from what it sent: an edit back to the saved value goes.
+test("a patch after a save not answered in time has an edit back to the saved value", async context => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const runtime = hooks(), given: unknown[] = [];
+    context.onTestFinished(() => runtime.unmount());
+    stubGlobals(context, { window: eventTarget() });
+    const { useSettingsDraft } = await loadModule<typeof import("./useSettingsDraft.tsx")>(new URL("./useSettingsDraft.tsx", import.meta.url), runtime, {
+        "./draftRebase": { rebaseDraft },
+    });
+    const saved: Vocabulary = { vocabulary: { terms: [] }, model: "old" };
+    const answers: ((answer: unknown) => void)[] = [];
+    const patch: DraftPatchWrite = (value, options) => {
+        given.push(value);
+        const clock = requestClock(options);
+        return new Promise<Answer>(resolve => answers.push(answer => { clock.end(); resolve(unchecked<Answer>(answer)); }));
+    };
+    const render = () => { runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); return runtime.render(() => useSettingsDraft(saved, null, () => {}, { patch })); };
+    render().setDraft({ ...saved, model: "new" });
+    render().commit();
+    // Back to the saved model while the first save waits: it is saved once that save ends.
+    render().setDraft(saved);
+    render().commit();
+    assert.deepEqual(given, [{ model: "new" }]);
+    vi.advanceTimersByTime(5000);
+    render(); render();
+    assert.deepEqual(given, [{ model: "new" }, { model: "old" }], "the first save may still be made: the model goes back with the next");
+    // Once a save is answered the earlier one has been made or not, and a patch is the changed fields again.
+    answers[1]({ status: 200, result: saved });
+    await flush();
+    render().setDraft({ ...saved, vocabulary: { terms: ["猫=ねこ"] } });
+    render().commit();
+    assert.deepEqual(given.at(-1), { vocabulary: { terms: ["猫=ねこ"] } });
+});
+
 // Down to the levels a setter merges field by field, a patch has only an object's changed fields
 // (AR-07 in docs/spec/atomicity.md): the setter keeps what another window saved in the others.
 // Below them, and for a list, a changed value is given whole.
