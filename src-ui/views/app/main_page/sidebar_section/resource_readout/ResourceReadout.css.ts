@@ -59,12 +59,15 @@ globalStyle(`${button}[data-usage-level="over_line"] ${level}`, { color: vars.vo
 globalStyle(`${button}[data-usage-level="nearly_full"] ${level}`, { color: vars.vox_state_failed });
 
 // The popover of the breakdown: no taller than the room the window leaves it, the breakdown
-// scrolling inside, as the combobox's list does (a short window, the three figures, Japanese).
+// scrolling inside, as the combobox's list does (a short window, the three figures, Japanese). It
+// holds the focus while open (ResourceReadout.tsx): the keyboard's ring inside its edge, which a
+// scrolling box does not cut.
 export const popover = style({
     boxSizing: "border-box",
     maxHeight: "var(--radix-popover-content-available-height)",
     overflowY: "auto",
     overscrollBehavior: "contain",
+    selectors: { "&:focus-visible": { outline: `.2rem solid ${vars.vox_focus}`, outlineOffset: "-.2rem" } },
 });
 
 // The breakdown beside the rail: as wide as it needs up to a column of text, never wider than the

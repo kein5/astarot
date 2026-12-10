@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "vitest";
-import { find, hooks, kitStandIns, loadModule, nodesIn } from "../../../../../logics/test/hookHarness.ts";
+import { find, findIn, hooks, kitStandIns, loadModule, nodesIn, setRef } from "../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../logics/test/hookHarness.ts";
 import * as resourceUsage from "../../../../../logics/resources/resourceUsage.ts";
 import type { ResourceUsage } from "../../../../../logics/resources/resourceUsage.ts";
@@ -82,6 +82,21 @@ test("pressing it opens the breakdown beside the rail, a group named by the butt
     assert.deepEqual(find(panel, node => node.type === ResourceBreakdown)?.props, { usage });
     const tip = find(tree, node => node.type === "tooltip");
     assert.deepEqual([tip?.props.title, tip?.props.placement], ["resource_usage.open", "right"]);
+});
+
+test("opened, the breakdown takes the focus, so the keyboard reaches it and scrolls it", async () => {
+    const { tree } = await readout({ usage: reading() });
+    const panel = findIn(tree, node => node.type === kitStandIns.PopoverContent, "breakdown");
+    // Radix's own tabIndex (-1) stays: the breakdown can hold the focus, out of the Tab order.
+    assert.ok(!("tabIndex" in panel.props), "the breakdown keeps Radix's tabIndex");
+    const focused: unknown[] = [];
+    setRef(panel, { focus: (options: unknown) => focused.push(options) });
+    let prevented = false;
+    panel.props.onOpenAutoFocus({ preventDefault: () => { prevented = true; } });
+    // Radix's own focus (its first focusable child) is replaced by the breakdown itself, where it
+    // is: the page does not scroll to it.
+    assert.equal(prevented, true);
+    assert.deepEqual(focused, [{ preventScroll: true }]);
 });
 
 test("the rail draws the readout once, above the settings button", () => {
