@@ -739,15 +739,23 @@ impl Core {
     /// `_publishRealtimeToggle`: shows the realtime state on the main switch; `reason` says why
     /// a session stopped that nobody asked to stop.
     pub(crate) fn publish_realtime_toggle(&self, source: Source, reason: Option<String>) {
+        self.publish_realtime_toggle_shown(source, reason);
+    }
+
+    /// [`Self::publish_realtime_toggle`], answering what the switch shows once it is told, read
+    /// under the same lock: a later change tells the switch again.
+    fn publish_realtime_toggle_shown(&self, source: Source, reason: Option<String>) -> bool {
         let toggles = self.realtime_toggles();
-        let told = {
+        let (told, shown) = {
             let mut toggle = self.realtime().toggle();
             // A restart tells the switch itself, once its new session has started or failed.
-            !toggle.restarting[index(source)] && self.tell_realtime_toggle(&mut toggle, toggles, source, reason)
+            let told = !toggle.restarting[index(source)] && self.tell_realtime_toggle(&mut toggle, toggles, source, reason);
+            (told, toggle.shown[index(source)])
         };
         if told {
             self.release_asr_server();
         }
+        shown
     }
 
     /// Shows the switch of `source` on or off as the state now is, if that changed since it was
@@ -1085,9 +1093,11 @@ impl Core {
 
     /// `_enableRealtimeToggle`. `losses`: how many times mute sync had been lost when the ON came.
     /// Settings' resume is declined after a loss since Mic input last started (#1999), as after a
-    /// stop of the bundled server: it starts nothing, and answers whether a session runs. A start
-    /// on Settings' page turns its session on before it counts as Mic input's start, and a resume
-    /// that comes between finds that session running.
+    /// stop of the bundled server: it starts nothing, and answers what the switch shows once it
+    /// is told the state. A start on Settings' page turns its session on before it counts as Mic
+    /// input's start, and a resume that comes between finds that session running. The answer is
+    /// read under the lock that tells the switch: read apart, a page's start could turn its session
+    /// on in between and then fail, and the switch, which still showed off, would hear nothing.
     pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, on: TranscriptionOn, losses: u64, microphone: &Ticket<'_>) -> Reply {
         let i = index(source);
         let declined = self.transcription().resume_declined(source, on.settings_resume, losses);
@@ -1099,8 +1109,7 @@ impl Core {
             refused
         };
         if refused_resume {
-            self.publish_realtime_toggle(source, None);
-            return ok(json!(Self::realtime_active(&self.realtime().state(), source)));
+            return ok(json!(self.publish_realtime_toggle_shown(source, None)));
         }
         let (expected, active) = {
             let state = self.realtime().state();
@@ -1805,8 +1814,12 @@ mod tests {
     // Mic input off while its session ran: the page's start told the switch nothing more, as it
     // had shown on already. Nothing outside stops the page's start there, so the test sets the
     // state it leaves, and sends the resume with the count of a loss since Mic input last started.
+    // The answer is what the switch shows, read under the lock that tells it: read apart, the
+    // page's start could turn its session on in between and fail later, and the switch, which
+    // still showed off, heard nothing of it. A restart on the Device page's choice keeps the
+    // switch on until its new session has started or failed, and tells the outcome itself.
     #[test]
-    fn a_declined_resume_answers_whether_a_session_runs() {
+    fn a_declined_resume_answers_what_the_switch_shows() {
         let dir = tempfile::tempdir().unwrap();
         let core = super::super::test_support::core(dir.path(), super::super::Services::default());
         let _ = super::super::routes(&core);
@@ -1823,6 +1836,14 @@ mod tests {
         core.realtime().state().requested[0] = true;
         assert_eq!(core.set_enable_transcription(Source::Mic, resume).result, json!(true), "the switch said off while the session ran");
         assert_eq!(core.realtime().state().generation[0], generation, "the resume started a session");
+
+        // A restart has stopped the old session and not placed the new one yet: the switch stays
+        // on, and so does the answer.
+        core.realtime().state().requested[0] = false;
+        core.realtime().toggle().restarting[0] = true;
+        assert_eq!(core.set_enable_transcription(Source::Mic, resume).result, json!(true), "the answer said off while the switch showed on");
+        assert!(core.realtime().toggle().shown[0]);
+        core.realtime().toggle().restarting[0] = false;
     }
 
     #[test]
