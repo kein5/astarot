@@ -1,4 +1,5 @@
 import type { VcRuntimeCatalog } from "../voice/useVcRuntimes.ts";
+import type { Hotkeys } from "../store.ts";
 import { readFileSync } from "node:fs";
 import type { ModelKinds } from "../voice/modelCatalog.ts";
 
@@ -69,3 +70,6 @@ export const coreAnswerOf = (endpoint: string): unknown => CORE_ANSWERS[READ_OF[
 export const CORE_MODEL_KINDS = (coreAnswerOf("/get/data/model_download_catalog") as { kinds: ModelKinds }).kinds;
 
 export const CORE_RUNTIME_ROLES = (coreAnswerOf("/get/data/vc_runtime_catalog") as VcRuntimeCatalog).roles;
+
+// The hotkeys of a fresh configuration, as the core answers them.
+export const CORE_HOTKEYS = coreAnswerOf("/get/data/hotkeys") as Hotkeys;
