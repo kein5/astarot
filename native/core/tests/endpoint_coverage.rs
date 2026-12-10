@@ -7,8 +7,13 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use serde_json::{Value, json};
 use astarot_core::controller::{Core, Services};
-use astarot_core::dispatch::{IMMEDIATE_ENDPOINTS, Routes, canonical_lock_key};
+use astarot_core::dispatch::{Dispatcher, IMMEDIATE_ENDPOINTS, Output, Routes, canonical_lock_key};
+use astarot_core::protocol::{Reply, encode_data};
 
 struct Spec {
     endpoint: String,
@@ -133,6 +138,78 @@ fn the_vr_panel_list_is_the_uis_and_every_entry_is_wired() {
     for endpoint in &core {
         assert!(routes.contains(endpoint), "{endpoint} is relayed for the VR panel but not wired");
     }
+}
+
+/// The answers a dispatcher gives, with the endpoint each one names.
+#[derive(Default)]
+struct Answers(Mutex<Vec<(u16, Option<String>, Value)>>);
+
+impl Output for Answers {
+    fn answer(&self, status: u16, endpoint: Option<&str>, result: &Value) {
+        self.0.lock().unwrap().push((status, endpoint.map(str::to_string), result.clone()));
+    }
+    fn received(&self, _: &str, _: &Value) {}
+    fn note(&self, _: &str) {}
+}
+
+// CT-31 (docs/spec/contracts.md): the core, not only the UI's list, refuses the VR panel's
+// requests for API keys, tokens, model downloads, opening files, quitting and updating. Each kind
+// is found among the endpoints the core answers, none of them is on the core's list for the VR
+// panel, and each one sent with the VR panel's origin is refused before its handler runs. The
+// handlers stand in for the real ones, so that a request let through would not quit or update.
+#[test]
+fn the_core_refuses_the_vr_panel_keys_tokens_downloads_files_quitting_and_updating() {
+    let kinds: [(&str, fn(&str) -> bool, usize); 6] = [
+        ("API keys", |e| e.contains("auth_key"), 30),
+        ("tokens", |e| e.contains("token"), 3),
+        ("model downloads", |e| e.contains("download"), 8),
+        ("opening files", |e| e.starts_with("/run/open_") || e.contains("path_") || e.contains("import_"), 4),
+        ("quitting", |e| e == "/run/shutdown", 1),
+        ("updating", |e| e.contains("update_software") || e.contains("software_updates"), 3),
+    ];
+    let wired: Vec<String> = routes().endpoints().map(str::to_string).collect();
+    let relayed = astarot_core::dispatch::vr_panel_endpoints();
+    let mut refused = BTreeSet::new();
+    for (kind, belongs, least) in kinds {
+        let found: Vec<&String> = wired.iter().filter(|endpoint| belongs(endpoint)).collect();
+        assert!(found.len() >= least, "only {} requests for {kind} were found: {found:?}", found.len());
+        for endpoint in found {
+            assert!(!relayed.contains(endpoint), "{endpoint} ({kind}) is on the VR panel's list in native/core/src/dispatch.rs");
+            refused.insert(endpoint.clone());
+        }
+    }
+
+    let ran = Arc::new(AtomicUsize::new(0));
+    let mut stand_ins = Routes::new();
+    for endpoint in &refused {
+        let ran = ran.clone();
+        stand_ins.add(endpoint, false, move |data| {
+            ran.fetch_add(1, Ordering::SeqCst);
+            Reply::ok(data.clone())
+        });
+    }
+    let answers = Arc::new(Answers::default());
+    let dispatcher = Dispatcher::new(stand_ins, answers.clone(), None);
+    dispatcher.start(3);
+    for endpoint in &refused {
+        dispatcher.receive_line(&format!(r#"{{"endpoint": "{endpoint}", "data": "{}", "origin": "vr_panel"}}"#, encode_data(&json!("x"))));
+    }
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let lines = loop {
+        let lines = answers.0.lock().unwrap().clone();
+        if lines.len() >= refused.len() || Instant::now() > deadline {
+            break lines;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    dispatcher.stop(Duration::from_secs(1));
+    let answered: BTreeSet<String> = lines.iter().filter_map(|line| line.1.clone()).collect();
+    assert_eq!(lines.len(), refused.len(), "each request was answered once: {lines:?}");
+    assert_eq!(answered, refused);
+    for (status, endpoint, result) in &lines {
+        assert_eq!((*status, result), (403, &json!({ "error_code": "vr_panel_request_refused" })), "{endpoint:?} was not refused");
+    }
+    assert_eq!(ran.load(Ordering::SeqCst), 0, "a handler ran for the VR panel");
 }
 
 /// The endpoints the UI receives on: those of its route manifest (`src-ui/logics/ipc/route_manifest.json`),
