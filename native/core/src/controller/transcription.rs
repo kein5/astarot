@@ -152,6 +152,9 @@ pub struct Transcription {
     epochs: [Arc<AtomicU64>; 2],
     /// Whether mic mute sync holds the microphone back now.
     mic_paused: Arc<AtomicBool>,
+    /// How many times mute sync has been lost. Mic input's ON carries the count it arrived with
+    /// (`_mute_sync_losses`), so a loss that comes while it waits makes it stale (RR-03).
+    mute_sync_losses: AtomicU64,
     pub(crate) realtime: super::realtime_asr::Realtime,
     /// `utterance_diagnostics`: the speech timings of both paths, summed up in `process.log`
     /// (decision 15).
@@ -173,10 +176,22 @@ impl Transcription {
                 revisions: [AtomicU64::new(0), AtomicU64::new(0)],
                 epochs: [Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0))],
                 mic_paused: Arc::new(AtomicBool::new(false)),
+                mute_sync_losses: AtomicU64::new(0),
                 realtime: super::realtime_asr::Realtime::new(config),
                 diagnostics: Diagnostics::new(log),
             }
         })
+    }
+
+    /// How many times mute sync has been lost ([`Core::lose_mute_sync`]).
+    fn mute_sync_losses(&self) -> u64 {
+        self.mute_sync_losses.load(Ordering::SeqCst)
+    }
+
+    /// Whether mute sync was lost after a start of `source` took `losses`: only Mic input follows
+    /// it (RR-03).
+    fn mute_sync_lost_since(&self, source: Source, losses: u64) -> bool {
+        source == Source::Mic && self.mute_sync_losses() != losses
     }
 
     /// What mic mute sync tells the microphone's recognition (#1355): the core gives these to the
@@ -821,6 +836,10 @@ impl Core {
             return self.enable_realtime_toggle(source, on, &microphone);
         }
         let key = flags(source).0;
+        // A start received before mute sync was lost loses to it (RR-03): the loss stopped Mic
+        // input after the user asked for it. One that did not come through the queue counts from
+        // here.
+        let losses = on.mute_sync_losses.unwrap_or_else(|| self.transcription.mute_sync_losses());
         let guard = self.audio_devices().lock_source(source);
         // Talk AI may have claimed the microphone while this start waited for the source. Its stop
         // of the recorder takes the source's lock after its claim: it comes after this start
@@ -835,18 +854,21 @@ impl Core {
             guard.advance();
             // A recorder that lost mute sync cut off does not pass for running (RR-03).
             self.end_recognition_left_on(source);
-            let _ = self.config().write_json(key, json!(true));
-            let mut started = self.start_feature_locked(&guard, source, true);
-            // Losing mute sync writes the switch off without the source's lock (RR-03). When it
-            // came during this start, it wins: what this start opened stops, and the answer says
-            // off. The key is not written on again, so a loss that comes after this read is kept.
-            if started && !self.config().read(key) {
-                let _ = self.reconfigure(source, Some(false), None, None, None);
-                started = false;
-            }
-            if !started {
-                self.transcription.revoke(source);
-                let _ = self.config().write_json(key, json!(false));
+            if !self.transcription.mute_sync_lost_since(source, losses) {
+                let _ = self.config().write_json(key, json!(true));
+                let mut started = self.start_feature_locked(&guard, source, true);
+                // Losing mute sync writes the switch off without the source's lock. When it came
+                // during this start, it wins as well: what this start opened stops, and the answer
+                // says off. A loss after this check finds the switch on and cuts the recorder off
+                // itself, so the key is not written on again.
+                if started && self.transcription.mute_sync_lost_since(source, losses) {
+                    let _ = self.reconfigure(source, Some(false), None, None, None);
+                    started = false;
+                }
+                if !started {
+                    self.transcription.revoke(source);
+                    let _ = self.config().write_json(key, json!(false));
+                }
             }
         }
         ok(self.config().read_json(key))
@@ -881,12 +903,29 @@ impl Core {
     /// turns off at once, and its recorder stops later under the source's lock
     /// ([`Self::after_mute_sync_lost`]). As the user's off does (RR-01), the revision moves on
     /// before the delivery epoch is revoked while the switch is on, so what the recorder hands in
-    /// from here on is dropped (RR-03). Then the switch is written off.
+    /// from here on is dropped (RR-03). Then the switch is written off. A start received before
+    /// the loss, or still under way, loses to it ([`Self::stamp_mute_sync`]).
     fn lose_mute_sync(&self) {
         let key = flags(Source::Mic).0;
+        self.transcription.mute_sync_losses.fetch_add(1, Ordering::SeqCst);
         self.transcription.cut_off_recognition(Source::Mic, || self.config().read(key));
         self.transcription.revoke(Source::Mic);
         let _ = self.config().write(key, false);
+    }
+
+    /// Stamps Mic input's ON with how many times mute sync has been lost as it arrives
+    /// (`_mute_sync_losses`), over any count the request held: a loss that comes while it waits
+    /// makes it stale (RR-03).
+    pub(crate) fn stamp_mute_sync(&self, endpoint: &str, data: &mut Value) {
+        if endpoint == "/set/enable/transcription_send" {
+            let losses = json!(self.transcription.mute_sync_losses());
+            match data.as_object_mut() {
+                Some(object) => {
+                    object.insert("_mute_sync_losses".into(), losses);
+                }
+                None => *data = json!({ "_mute_sync_losses": losses }),
+            }
+        }
     }
 
     /// The stop that losing mute sync leaves for the source's lock, on a thread of its own
@@ -1328,7 +1367,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
 mod tests {
     use super::*;
     use crate::config::{Config, Environment, Platform};
-    use crate::protocol::input::RealtimeGeneration;
+    use crate::protocol::input::FromRequest;
     use astarot_audio_routing::graph::OutputOption;
     use astarot_audio_routing::manager::{DeviceBackend, NullBackend, Topology, Watch};
     use astarot_audio_routing::platform::AudioPlatform;
@@ -1433,7 +1472,7 @@ mod tests {
 
     /// The switch from the main screen.
     fn turn_on(core: &Arc<Core>, source: Source) -> Value {
-        core.set_enable_transcription(source, TranscriptionOn { settings_resume: false, generation: RealtimeGeneration::Unstamped }).result
+        core.set_enable_transcription(source, TranscriptionOn::from_request(&json!({}))).result
     }
 
     fn core_with(dir: &std::path::Path, told: Arc<Told>, services_with: impl FnOnce(&mut super::super::Services)) -> Arc<Core> {
@@ -1699,6 +1738,39 @@ mod tests {
             &told[mark..]
         );
         drop(told);
+        core.transcription.stop_legacy(Source::Mic);
+    }
+
+    // RR-03 (#1999): a start that waited in the queue, or for the source's lock, while mute sync
+    // was lost took the switch the loss had written off for one it may turn on, and its recorder
+    // stayed: the loss's stop found the switch on. The loss came after the user asked for Mic
+    // input, so it wins, and nothing opens the microphone. A start received after the loss turns
+    // Mic input on and stays. The test stamps the requests as the queue does when they arrive.
+    #[test]
+    fn a_start_received_before_mute_sync_is_lost_answers_off_and_one_received_after_stays_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let told = Arc::new(Told::default());
+        let capture = FakeCapture::new();
+        let core = core_with_microphone(dir.path(), Arc::clone(&told), &capture);
+        let received = || {
+            let mut data = json!({});
+            core.stamp("/set/enable/transcription_send", &mut data);
+            TranscriptionOn::from_request(&data)
+        };
+
+        let before = received();
+        core.lose_mute_sync();
+        let after = received();
+        assert_eq!(core.set_enable_transcription(Source::Mic, before).result, json!(false));
+        assert!(capture.opened().is_empty(), "the start received before the loss opened the microphone");
+        assert!(!core.config().read(keys::ENABLE_TRANSCRIPTION_SEND));
+        let mark = told.0.lock().unwrap().len();
+        core.after_mute_sync_lost();
+        assert!(told.0.lock().unwrap()[mark..].is_empty(), "the stop found something to stop");
+
+        assert_eq!(core.set_enable_transcription(Source::Mic, after).result, json!(true));
+        assert_eq!(capture.running(Source::Mic), 1);
+        assert!(core.transcription.recorder_level(Source::Mic).is_some(), "the recorder does not recognise");
         core.transcription.stop_legacy(Source::Mic);
     }
 

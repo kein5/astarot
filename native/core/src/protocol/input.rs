@@ -616,18 +616,25 @@ fn reason_is(data: &Value, reason: &str) -> bool {
 }
 
 /// A main switch's ON (`/set/enable/transcription_send` and `_receive`): whether Settings resumes
-/// it as it closes (`{"reason": "settings_resume"}`), and its generation, which the switch reads
-/// while realtime recognition runs it. Any other request is a plain ON; its other fields are not
-/// read.
+/// it as it closes (`{"reason": "settings_resume"}`), its generation, which the switch reads
+/// while realtime recognition runs it, and how many times mute sync had been lost when the queue
+/// received it (`_mute_sync_losses`, `Core::stamp_mute_sync`; `None` when it was not stamped or
+/// is not a whole number), which Mic input's recorder reads. Any other request is a plain ON; its
+/// other fields are not read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TranscriptionOn {
     pub settings_resume: bool,
     pub generation: RealtimeGeneration,
+    pub mute_sync_losses: Option<u64>,
 }
 
 impl FromRequest for TranscriptionOn {
     fn from_request(data: &Value) -> Self {
-        TranscriptionOn { settings_resume: reason_is(data, "settings_resume"), generation: RealtimeGeneration::of(data) }
+        TranscriptionOn {
+            settings_resume: reason_is(data, "settings_resume"),
+            generation: RealtimeGeneration::of(data),
+            mute_sync_losses: data.get("_mute_sync_losses").and_then(Value::as_u64),
+        }
     }
 }
 
@@ -1421,12 +1428,22 @@ mod tests {
 
         let on = |data: Value| TranscriptionOn::from_request(&data);
         let off = |data: Value| TranscriptionOff::from_request(&data);
-        assert_eq!(on(json!({ "reason": "settings_resume", "_realtime_generation": 0 })), TranscriptionOn { settings_resume: true, generation: RealtimeGeneration::At(0) });
+        assert_eq!(
+            on(json!({ "reason": "settings_resume", "_realtime_generation": 0, "_mute_sync_losses": 2 })),
+            TranscriptionOn { settings_resume: true, generation: RealtimeGeneration::At(0), mute_sync_losses: Some(2) }
+        );
+        for unreadable in [json!(null), json!(-1), json!(2.0), json!("2"), json!(true)] {
+            assert_eq!(on(json!({ "_mute_sync_losses": unreadable })).mute_sync_losses, None, "{unreadable}");
+        }
         assert!(on(json!({ "reason": "settings_resume", "other": 1 })).settings_resume);
         assert_eq!(off(json!({ "reason": "settings_pause", "other": 1 })), TranscriptionOff { settings_pause: true });
         assert_eq!(on(json!({ "_realtime_generation": "x" })).generation, RealtimeGeneration::Unreadable);
         for plain in [json!(null), json!("settings_resume"), json!([]), json!({}), json!({ "reason": "Settings_resume" }), json!({ "reason": 1 })] {
-            assert_eq!(on(plain.clone()), TranscriptionOn { settings_resume: false, generation: RealtimeGeneration::Unstamped }, "{plain}");
+            assert_eq!(
+                on(plain.clone()),
+                TranscriptionOn { settings_resume: false, generation: RealtimeGeneration::Unstamped, mute_sync_losses: None },
+                "{plain}"
+            );
         }
         for plain in [json!(null), json!("settings_pause"), json!({ "reason": "settings_resume" }), json!({ "reason": "settings_pause " })] {
             assert_eq!(off(plain.clone()), TranscriptionOff::default(), "{plain}");
