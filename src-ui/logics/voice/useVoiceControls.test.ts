@@ -306,6 +306,12 @@ test("a start of text to speech from the VR panel is held while safe mode holds 
     s.voice.set("status", { tts_generation: 2, tts_enabled: true, active: true });
     assert.equal(s.controls.runVrVoiceAction("toggle_tts"), true);
     assert.deepEqual(s.sent.at(-1), ["/run/disable_tts", undefined], "on: the press turns it off");
+    // A start on its way is taken back by the press.
+    const starting = await setup({ tts: { reason: "resource_budget", action: "advanced_settings" } });
+    starting.voice.set("status", { tts_generation: 2, active: true });
+    starting.voice.set("ttsPending", { intent: true });
+    starting.controls.runVrVoiceAction("toggle_tts");
+    assert.deepEqual(starting.sent.at(-1), ["/run/disable_tts", undefined], "starting: the press takes it back");
     // Another reason is the core's to refuse: the press goes through.
     const other = await setup({ tts: { reason: "tts_model", action: "tts_models" } });
     other.voice.set("status", { tts_generation: 2, active: true });

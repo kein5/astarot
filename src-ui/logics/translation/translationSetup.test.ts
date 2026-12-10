@@ -189,6 +189,28 @@ test("the model that arrives does not turn Translation on while safe mode holds 
     assert.match(String(s.notices.at(-1)?.[1]), /main_page\.switch_blocked\.resource_budget_ram/);
 });
 
+// The model may be here before the core's answer has seen it: the switch waits for the answer that
+// has, and then turns on, or says why safe mode holds it.
+test("the model that arrives before the core's answer waits for it before turning Translation on", async context => {
+    for (const then of ["free", "held"] as const) {
+        const s = await fixture(context);
+        await s.accept(s.press());
+        s.jobs["small-onnx-int8"] = { job_id: "j1", phase: "ready" };
+        s.render();
+        await settled();
+        s.switchBlocks.value = { translation: { reason: "translation_model", action: "translation" } };
+        s.weight({ is_downloaded: true });
+        s.render();
+        assert.equal(s.enables(), 1, `${then}: not before the answer has seen the model`);
+        assert.ok(s.waiting(), `${then}: still waiting`);
+        s.switchBlocks.value = then === "free" ? {} : { translation: { reason: "resource_budget", action: "advanced_settings",
+            budget: { resource: "ram", predicted_bytes: 2 * 1024 ** 3, limit_bytes: 1024 ** 3 } } };
+        s.render();
+        assert.equal(s.enables(), then === "free" ? 2 : 1, then);
+        assert.equal(s.notices.at(-1)?.[0], then === "free" ? "success" : "warning", then);
+    }
+});
+
 test("going back, or choosing another translator, downloads nothing and leaves Translation off", async context => {
     const s = await fixture(context);
     s.press().props.onCancel();

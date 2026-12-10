@@ -76,20 +76,25 @@ export const TranslationSetupController = () => {
             if (reply?.ok) setWaiting(now => now && now.job === ready ? { ...now, applied: true } : now);
         });
     }, [ready, setWaiting, held]);
+    // The core's answer for the switch once the model is here: while it still says a setup is
+    // missing it has not seen the model yet, and the switch waits for the answer that has, which
+    // also says whether safe mode holds it (#1971).
+    const block = currentSwitchBlocks.data?.translation;
+    const blockReason = block?.reason ?? null;
     useEffect(() => {
         if (!waiting || held) return;
         if (arrived) {
+            if (block && block.reason !== "resource_budget") return;
             setWaiting(null);
             showNotification_Success(t("studio.setup_translation_ready"), { category_id: "translation_setup_ready" });
             // Not turned on by itself while safe mode holds it: the model stays, and the switch says why.
-            const budget = currentSwitchBlocks.data?.translation;
-            if (budget?.reason === "resource_budget") {
-                showNotification_Warning(`${t("main_page.translation")}: ${switchBlockText(budget, t)}`, { category_id: "translation_setup_budget" });
+            if (block) {
+                showNotification_Warning(`${t("main_page.translation")}: ${switchBlockText(block, t)}`, { category_id: "translation_setup_budget" });
             } else if (currentTranslationStatus.data !== true) setTranslation(true);
         } else if (abandoned) {
             setWaiting(null);  // cancelled or failed; its own notice says why
         }
-    }, [arrived, abandoned, held]);
+    }, [arrived, abandoned, held, blockReason]);
     // A start whose answer never came, wherever it was: nothing is applied or turned on by itself,
     // and the notice says how to go on, whatever became of its wait in the meantime, also one that
     // came while this controller was not drawn (the engine starting again takes it away). As it says
