@@ -130,6 +130,8 @@ test("a phrase the core would refuse is said under the field before it is sent",
 // The hotkeys wait while the page is shown, as on the Hotkeys page: in the settings window the main
 // window pauses them until the page goes; in a page of the main window they wait while the
 // settings are open, and the page asks nothing.
+// CT-13 (docs/spec/contracts.md): the hotkeys are off while the settings window shows the saved
+// phrases, whose keys are recorded there.
 test("in the settings window the page pauses the hotkeys while it is shown", async () => {
     for (const inSettingsWindow of [true, false]) {
         const s = await setup(inSettingsWindow);

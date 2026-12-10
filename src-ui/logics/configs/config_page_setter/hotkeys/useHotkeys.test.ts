@@ -6,6 +6,8 @@ import { HOT_DEPENDENCY } from "../../../test/harnessModules.ts";
 import type { HookRuntime } from "../../../test/hookHarness.ts";
 import { localeAt, readLocale } from "../../../test/locales.ts";
 import { savedPhraseActions } from "../../../savedPhrases/savedPhrases.ts";
+import { coreAnswerOf } from "../../../test/coreAnswers.ts";
+import { loadBridgeStore } from "../../../test/bridgeHarness.ts";
 import type { IpcReply } from "../../../common/inFlightRequests.ts";
 
 // The stand-ins' shared state (made in setup below), as the tests script and read it.
@@ -266,6 +268,7 @@ for (const boundary of ["platform", "queue", "unregister", "register"] as const)
     });
 }
 
+// CT-13 (docs/spec/contracts.md): the hotkeys are off while the settings page is open in the main window.
 test("a registration asked for while the shortcuts are off asks nothing of the app or the plugin", async () => {
     const subject = await setup(), { state } = subject;
     state.settings = true;
@@ -462,6 +465,7 @@ async function owner(platform = "native") {
 
 // Nothing pauses while the settings window is open (#1236, decided on 2026-11-26), but the keys
 // wait while it shows the Hotkeys page: a key pressed there is being recorded, not run.
+// CT-13 (docs/spec/contracts.md): the hotkeys are off while the settings window shows the Hotkeys page.
 test("the keys wait while the settings window shows the Hotkeys page, and come back after it", async () => {
     const subject = await owner();
     subject.state.hotkeys = { toggle_translation: ["Ctrl", "T"] };
@@ -517,6 +521,30 @@ for (const [action, oldKeys, newKeys] of [
     await flush();
     assert.equal(subject.state.registered.size, 0);
 });
+
+// CT-13 (docs/spec/contracts.md): hotkeys are not assigned by default. A fresh configuration (the
+// core's own answer) and the hotkeys the UI holds before the core answers give no action a key, and
+// with either the controller binds nothing, through the plugin or through the desktop's portal.
+for (const platform of ["native", "wayland"] as const) {
+    test(`a fresh configuration assigns no hotkey, and nothing is bound with it (${platform})`, async () => {
+        const fresh = coreAnswerOf("/get/data/hotkeys") as Record<string, string[] | null>;
+        const { runtime, stores } = await loadBridgeStore();
+        const before = runtime.store.get(stores.Atom_Hotkeys).data;
+        assert.ok(Object.keys(fresh).includes("open_quick_chat"), "the core's answer lists the actions");
+        assert.deepEqual(Object.keys(before).sort(), Object.keys(fresh).sort(), "the UI starts with the core's actions");
+        for (const [action, keys] of [...Object.entries(fresh), ...Object.entries(before)]) assert.equal(keys, null, `${action} has a key`);
+        for (const hotkeys of [before, fresh]) {
+            const subject = await owner(platform);
+            Object.assign(subject.state, { hotkeys, savedPhrasesOn: true, proxyOn: true });
+            await subject.render();
+            assert.deepEqual(subject.state.plugin.filter(call => call.startsWith("register ")), [], "the plugin registers no key");
+            assert.deepEqual(binds(subject.state), [], "the desktop is asked to bind no key");
+            assert.equal(subject.state.handlers.size, 0);
+            subject.runtime.unmount();
+            await flush();
+        }
+    });
+}
 
 test("a Space stored by older recordings as \" \" registers as Control+Space", async () => {
     const subject = await owner();

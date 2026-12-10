@@ -272,6 +272,8 @@ test("an opening the shell refuses is logged, and nothing else happens", async (
 // Nothing pauses while the settings window is open (decided on 2026-11-26): the main window only
 // notes that it is open, for the VR panel's settings, and pauses the hotkeys while it shows the
 // Hotkeys page. What the settings started ends with them: the volume checks, the shared window.
+// CT-13 (docs/spec/contracts.md): the main window pauses the hotkeys while the settings window
+// shows a page that records keys, and only then.
 test("the main window follows the settings window without pausing, and opens Quick Chat it hands over", async context => {
     const listeners = new Map<string, (event: { payload: unknown }) => void>(), stopped: string[] = [], calls: unknown[] = [];
     let open = true;
