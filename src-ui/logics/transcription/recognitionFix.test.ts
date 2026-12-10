@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { damagedBody, damagedModels, detectingAsr, firstLanguage, languageSettingId, loadsDownload, recognitionFixOf, retriesServer, stillLoads, withLanguage } from "./recognitionFix.ts";
+import { damagedBody, damagedModels, detectingAsr, firstLanguage, languageSettingId, loadsDownload, recognitionFixOf, retriesServer, stillLoads, languageChange } from "./recognitionFix.ts";
 import type { ModelCatalogRow } from "../voice/useModelDownloads";
 import type { SetupCatalog } from "../setup/firstRunSetup.ts";
 import { unchecked } from "../test/hookHarness.ts";
@@ -56,10 +56,9 @@ test("the language first offered is the UI's when the model takes it", () => {
     assert.equal(firstLanguage(["ja"], undefined), "ja");
 });
 
-test("choosing a language changes only that source's", () => {
-    const settings = { server: "bundled", mic: { language: "ja", endpoint: null }, speaker: { language: "auto", endpoint: null } };
-    assert.deepEqual(withLanguage(settings, "speaker", "ja"), { server: "bundled", mic: { language: "ja", endpoint: null }, speaker: { language: "ja", endpoint: null } });
-    assert.equal(settings.speaker.language, "auto", "the saved settings are not changed in place");
+test("choosing a language sends only that source's", () => {
+    assert.deepEqual(languageChange("speaker", "ja"), { speaker: { language: "ja" } });
+    assert.deepEqual(languageChange("mic", "en"), { mic: { language: "en" } });
     assert.deepEqual([languageSettingId("mic"), languageSettingId("speaker")], ["realtime_mic_language", "realtime_speaker_language"]);
 });
 

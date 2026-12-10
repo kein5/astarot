@@ -383,7 +383,8 @@ test("nothing downloads before the consent; the run downloads, applies and switc
     assert.deepEqual(last[0], "/run/apply_model_download");
     w.paths = { model: "/m/reazon.gguf", vad_model: "/m/vad.gguf" };
     s.render();
-    assert.deepEqual(w.sent.at(-1), ["/set/data/realtime_asr_settings", { version: 1, server: "bundled", base_url: "http://127.0.0.1:8080" }]);
+    // Only the server: the core keeps the rest as saved (AR-07).
+    assert.deepEqual(w.sent.at(-1), ["/set/data/realtime_asr_settings", { server: "bundled" }]);
     w.server = "bundled";
     s.render();
     assert.deepEqual(w.sent.at(-1), ["/set/data/selected_transcription_engine", "SpeechCpp"]);

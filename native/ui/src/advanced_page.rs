@@ -1,5 +1,6 @@
 //! The advanced page of the settings: the message logs and where they go, where the settings
-//! are kept, the GPU report, where OSC is sent, and the block length of the voice changer. The
+//! are kept, the GPU report, where OSC is sent, the block length of the voice changer, and safe
+//! mode with what its limit leaves of each memory (#1971). The
 //! WebSocket server and the OBS Browser Source stand between the last two
 //! ([`stream_servers`](crate::stream_servers)).
 //!
@@ -15,6 +16,8 @@
 //! - The port is sent as a number, never as a text.
 //! - The block length is "Automatic" or 20 to 200 ms in steps of 20. Choosing "Automatic" again
 //!   is sent too: the core then has the GPU timed again.
+//! - Safe mode (#1971) is a switch, on by default; what its limit leaves of each memory is 0 to
+//!   8 GB in whole GB, 4 by default. The feature switches follow through the core's answer.
 //!
 //! The page changes nothing by being shown: every change is a press or a text that was typed.
 //! The folders are opened by the core in the system's file manager, on a press.
@@ -50,6 +53,8 @@ pub mod rows {
     pub const OSC_PORT: &str = "advanced.osc_port";
     pub const OSC_QUERY: &str = "advanced.osc_query";
     pub const RVC_BLOCK: &str = "advanced.rvc_block_ms";
+    pub const SAFE_MODE: &str = "advanced.safe_mode";
+    pub const BUDGET_DEDUCTION: &str = "advanced.resource_budget_deduction";
 }
 
 /// The press that opens the folder of the message logs: a request of its own beside the
@@ -68,6 +73,14 @@ pub fn rvc_block_lengths() -> Vec<i64> {
 /// The saved length as one of the choices: what the core would not keep shows as "Automatic".
 pub fn rvc_block_choice(saved: i64) -> i64 {
     if rvc_block_lengths().contains(&saved) { saved } else { RVC_BLOCK_AUTO }
+}
+
+/// What safe mode's limit can leave of each memory, in GiB, as the shipping app offers it
+/// (`RESOURCE_BUDGET_DEDUCTIONS` in AdvancedSettings.tsx): 0 to 8, 4 by default (#1925).
+pub const BUDGET_DEDUCTIONS_GIB: [i64; 9] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+
+fn budget_deduction_words(gib: i64) -> String {
+    tr!(text::resource_budget_deduction::OPTION, gib = gib).to_string()
 }
 
 fn rvc_block_words(ms: i64) -> String {
@@ -579,8 +592,59 @@ impl AdvancedPage {
             });
         });
 
+        let saved_deduction: i64 = config.read(keys::RESOURCE_BUDGET_DEDUCTION_GIB);
+        let mut deduction_chosen = None;
+        page.section(ui, sections::ADVANCED_SAFE_MODE, |ui, page| {
+            setting_group(ui, theme, &tr!(text::SECTION_LABEL_SAFE_MODE).to_string(), |ui| {
+                switch_row(
+                    ui,
+                    theme,
+                    page,
+                    &mut self.writes,
+                    link,
+                    SwitchRow {
+                        id: rows::SAFE_MODE,
+                        label: text::safe_mode::LABEL,
+                        description: Some(text::safe_mode::DESC),
+                        on: config.read(keys::SAFE_MODE),
+                        name: "safe_mode",
+                        blocked: None,
+                    },
+                );
+                let label = text::resource_budget_deduction::LABEL.to_string();
+                let description = text::resource_budget_deduction::DESC.to_string();
+                setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
+                    let mut focused = false;
+                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                        let disabled = !ready || self.writes.is_pending(rows::BUDGET_DEDUCTION);
+                        let shown = budget_deduction_words(saved_deduction);
+                        let said = [label.as_str(), shown.as_str()].join(": ");
+                        let field = ui.button(&shown).small().outline().disabled(disabled).aria_label(&said).response();
+                        land(ui, page, rows::BUDGET_DEDUCTION, &field, disabled);
+                        focused = field.focused();
+                        ui.dropdown_menu(&field).children(|ui| {
+                            for gib in BUDGET_DEDUCTIONS_GIB {
+                                let item = ui.menu_item(&budget_deduction_words(gib)).checked(gib == saved_deduction).response();
+                                if item.clicked() && !disabled {
+                                    deduction_chosen = Some(gib);
+                                }
+                            }
+                        });
+                        said_under(ui, theme, None, self.writes.refusal(rows::BUDGET_DEDUCTION));
+                    });
+                    focused
+                });
+            });
+        });
+
         for (id, text) in typed {
             self.commit(id, text, link);
+            ui.request_repaint();
+        }
+        if let (Some(gib), Some(link)) = (deduction_chosen, link)
+            && gib != saved_deduction
+        {
+            self.writes.send(link, rows::BUDGET_DEDUCTION, &endpoint::set_data("resource_budget_deduction_gib"), Some(&json!(gib)));
             ui.request_repaint();
         }
         if let (Some(length), Some(link)) = (block_chosen, link)

@@ -77,6 +77,8 @@ pub mod sections {
     pub const ADVANCED_OBS: &str = "advanced_obs";
     /// The block length of the voice changer.
     pub const ADVANCED_RVC: &str = "advanced_rvc";
+    /// Safe mode, and what its limit leaves of each memory (#1971).
+    pub const ADVANCED_SAFE_MODE: &str = "advanced_safe_mode";
     /// The models offered for download, each with its review and consent.
     pub const MODEL_DOWNLOADS: &str = "model_downloads";
     /// The models of one's own: registered under a name, and the form that registers one.
@@ -1387,6 +1389,22 @@ pub const SETTINGS: &[SettingEntry] = &[
         config_page::advanced_settings::rvc_block_ms::LABEL,
         Some(config_page::advanced_settings::rvc_block_ms::DESC),
         &[config_page::advanced_settings::SECTION_LABEL_RVC, config_page::advanced_settings::rvc_block_ms::AUTOMATIC],
+    ),
+    entry(
+        "advanced.safe_mode",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_SAFE_MODE,
+        config_page::advanced_settings::safe_mode::LABEL,
+        Some(config_page::advanced_settings::safe_mode::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_SAFE_MODE],
+    ),
+    entry(
+        "advanced.resource_budget_deduction",
+        PageId::AdvancedSettings,
+        sections::ADVANCED_SAFE_MODE,
+        config_page::advanced_settings::resource_budget_deduction::LABEL,
+        Some(config_page::advanced_settings::resource_budget_deduction::DESC),
+        &[config_page::advanced_settings::SECTION_LABEL_SAFE_MODE],
     ),
     entry(
         "models.catalog",
