@@ -19,7 +19,7 @@ interface Options {
 
 async function setup({ seed = "invalid", instructions = "\u0001", modelOptions = {}, servers = {}, t }: Options = {}) {
     const runtime = hooks();
-    const draft = { japanese_seed: seed, japanese_instructions: instructions, japanese_server: "external", japanese_url: "" };
+    const draft: Record<string, string> = { japanese_seed: seed, japanese_instructions: instructions, japanese_server: "external", japanese_url: "" };
     // What the page asks the core for.
     const sent: unknown[][] = [];
     const send = (...request: unknown[]) => { sent.push(request); };
@@ -102,6 +102,108 @@ test("TTS model-specific seed range error is associated without changing the sav
     assert.equal(input.props.invalid, true);
     assert.equal(input.props["aria-describedby"], alert.props.id);
     assert.equal(s.validGenerationOptions(s.draft), true); // Model support is advisory, as before.
+    s.runtime.unmount();
+});
+
+// Irodori-TTS v5's voice description and tag (#1998), with the model options of the saved server.
+const answering = (options: Record<string, unknown>) => ({ japanese: { server: "external", configured_url: "http://local", options } });
+const rowLabels = (tree: TreeNode) => {
+    const labels: unknown[] = [];
+    find(tree, node => { if (node.type === "row") labels.push(node.props.label); return false; });
+    return labels;
+};
+const unusedNote = (node: TreeNode) => node.type === "p" && node.props.children === "voice_ui.voice_caption_unused";
+
+test("the voice description and the tag are offered where the model takes them, or where one is saved", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const cases: [Record<string, unknown> | null, Record<string, string>, string[]][] = [
+        // Not known yet, or a model without them (Irodori-TTS v4, Qwen3-TTS): the instruction alone.
+        [null, {}, ["voice_ui.instruction"]],
+        [{ instructions: true }, {}, ["voice_ui.instruction"]],
+        [{ instructions: true, voice_caption: true, tags: true }, {}, ["voice_ui.instruction", "voice_ui.voice_caption", "voice_ui.style_tag"]],
+        // Saved under another model: shown, to be read and cleared.
+        [{ instructions: true }, { japanese_style_tag: "calm" }, ["voice_ui.instruction", "voice_ui.style_tag"]],
+        [null, { japanese_voice_caption: "低い声" }, ["voice_ui.instruction", "voice_ui.voice_caption"]],
+    ];
+    for (const [options, saved, labels] of cases) {
+        const s = await setup({ seed: "", instructions: "", modelOptions: options ? answering(options) : {} });
+        Object.assign(s.draft, { japanese_url: "http://local" }, saved);
+        assert.deepEqual(rowLabels(s.render()), labels, JSON.stringify([options, saved]));
+        s.runtime.unmount();
+    }
+});
+
+test("the voice description and the tag write their own draft fields, and the readout says whether the model takes them", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const modelOptions = answering({ instructions: true, voice_caption: true, tags: true });
+    const s = await setup({ seed: "", instructions: "", modelOptions, t: (key, values) => values ? `${key} ${JSON.stringify(values)}` : key });
+    s.draft.japanese_url = "http://local";
+    const written: string[][] = [];
+    const render = () => s.runtime.render(s.GenerationOptions, { role: "japanese", draft: s.draft, errorId: "options-error",
+        field: (key: string, value: string) => { written.push([key, value]); } });
+    const readout = (tree: TreeNode) => JSON.stringify(findIn(tree, node => node.type === "readout").props.children);
+    let tree = render();
+    const caption = findIn(tree, node => node.type === kitStandIns.Textarea && node.props["aria-label"] === "voice_ui.voice_caption").props;
+    assert.deepEqual([caption.maxLength, caption.rows, caption.invalid], [1000, 2, false]);
+    caption.onChange({ target: { value: "落ち着いた低い声" } });
+    const tag = findIn(tree, node => node.type === kitStandIns.TextField && node.props["aria-label"] === "voice_ui.style_tag").props;
+    assert.deepEqual([tag.mono, tag.invalid, tag["aria-describedby"]], [true, false, undefined]);
+    tag.onChange({ target: { value: "calm" } });
+    assert.deepEqual(written, [["japanese_voice_caption", "落ち着いた低い声"], ["japanese_style_tag", "calm"]]);
+    assert.match(readout(tree), /voice_ui\.option_support_v5 .*caption.*voice_ui\.supported.*tags.*voice_ui\.supported/);
+    // A model with a voice caption and without tags: the tag is not offered, and the readout says so.
+    modelOptions.japanese.options.tags = false;
+    tree = render();
+    assert.equal(find(tree, node => node.props?.["aria-label"] === "voice_ui.style_tag"), null);
+    assert.match(readout(tree), /tags.*voice_ui\.not_supported/);
+    s.runtime.unmount();
+});
+
+test("a tag set for a model that does not read tags keeps the warning in sight", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const warning = (node: TreeNode) => node.type === "p" && node.props.children === "voice_ui.options_warning";
+    const s = await setup({ seed: "", instructions: "", modelOptions: answering({ instructions: true, voice_caption: true, tags: true }) });
+    Object.assign(s.draft, { japanese_url: "http://local", japanese_style_tag: "calm" });
+    assert.equal(find(s.render(), warning), null);
+    const v4 = await setup({ seed: "", instructions: "", modelOptions: answering({ instructions: true }) });
+    Object.assign(v4.draft, { japanese_url: "http://local", japanese_style_tag: "calm" });
+    assert.ok(find(v4.render(), warning));
+    s.runtime.unmount(); v4.runtime.unmount();
+});
+
+test("a voice description with a voice chosen says it is not used, and its field points at that", async () => {
+    const s = await setup({ seed: "", instructions: "" });
+    Object.assign(s.draft, { japanese_voice_caption: "低い声", japanese_voice: "me" });
+    let tree = s.render();
+    const note = findIn(tree, unusedNote);
+    const field = findIn(tree, node => node.type === kitStandIns.Textarea && node.props["aria-label"] === "voice_ui.voice_caption");
+    assert.ok(String(field.props["aria-describedby"]).split(" ").includes(note.props.id));
+    s.draft.japanese_voice = "none";
+    tree = s.render();
+    assert.equal(find(tree, unusedNote), null);
+    s.runtime.unmount();
+});
+
+test("a voice description or a tag out of its bounds makes the options invalid and points at the form's error", async () => {
+    const s = await setup({ seed: "", instructions: "" });
+    assert.equal(s.validGenerationOptions(s.draft), true);
+    for (const [key, value, valid] of [
+        ["japanese_voice_caption", "声".repeat(500), true], ["japanese_voice_caption", "低い声\n\tゆっくり", true],
+        ["japanese_voice_caption", "声".repeat(501), false], ["japanese_voice_caption", "a\u001bb", false],
+        ["japanese_style_tag", "a".repeat(100), true], ["japanese_style_tag", "calm, measured narration", true],
+        ["japanese_style_tag", "a".repeat(101), false], ["japanese_style_tag", "calm]今日は[whisper", false],
+        ["japanese_style_tag", "<whisper>", false], ["japanese_style_tag", "calm\tslow", false],
+        ["multilingual_style_tag", "[calm]", false], ["multilingual_voice_caption", "\u007f", false],
+    ] as const) {
+        const draft = { ...s.draft, [key]: value };
+        assert.equal(s.validGenerationOptions(draft), valid, `${key}: ${JSON.stringify(value)}`);
+    }
+    Object.assign(s.draft, { japanese_voice_caption: "声".repeat(501), japanese_style_tag: "<whisper>" });
+    const tree = s.render();
+    const caption = findIn(tree, node => node.type === kitStandIns.Textarea && node.props["aria-label"] === "voice_ui.voice_caption");
+    const tag = findIn(tree, node => node.type === kitStandIns.TextField && node.props["aria-label"] === "voice_ui.style_tag");
+    assert.deepEqual([caption.props.invalid, tag.props.invalid, tag.props["aria-describedby"]], [true, true, "options-error"]);
+    assert.ok(String(caption.props["aria-describedby"]).split(" ").includes("options-error"));
     s.runtime.unmount();
 });
 
