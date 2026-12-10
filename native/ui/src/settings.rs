@@ -50,6 +50,7 @@ use crate::about_page::AboutPage;
 use crate::advanced_page::AdvancedPage;
 use crate::appearance_page::AppearancePage;
 use crate::device_page::DevicePage;
+use crate::avatar_controls::{AvatarControls, SwitchNow, Target};
 use crate::experimental_page::ExperimentalPage;
 use crate::hotkeys_page::HotkeysPage;
 use crate::rvc_page::RvcPage;
@@ -315,6 +316,11 @@ pub struct SettingsApp {
     served_bound: Vec<&'static str>,
     /// The Experimental features page, with the avatar link's parts and names.
     experimental: ExperimentalPage,
+    /// What the avatar's toggles asked of the switches and the languages.
+    avatar_controls: AvatarControls,
+    /// The language choices were asked to be read again for the languages an avatar's toggles
+    /// asked for, by how many had been asked for then: a later ask reads them again.
+    avatar_language_read: Option<u64>,
     /// The page of the settings a row of the page shown asked to open: opened once the frame
     /// has drawn the page.
     page_to_open: Option<PageId>,
@@ -596,6 +602,8 @@ impl SettingsApp {
             phrase_sender: PhraseSender::new(),
             served_bound: Vec::new(),
             experimental: ExperimentalPage::new(),
+            avatar_controls: AvatarControls::new(),
+            avatar_language_read: None,
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme,
@@ -2056,6 +2064,7 @@ impl App for SettingsApp {
         self.tts_page.left(&self.config, self.core_link.as_deref());
         self.rvc.left(&self.config, self.core_link.as_deref());
         self.saved_phrases.left(&self.config, self.core_link.as_deref());
+        self.experimental.left(&self.config, self.core_link.as_deref());
         // A volume check stops with the window: no device stays open for a meter nobody sees.
         // What is typed on the Device and Appearance pages is sent as on leaving them.
         self.device.left(&self.config, self.core_link.as_deref());
@@ -2103,6 +2112,9 @@ impl App for SettingsApp {
             // A phrase typed on the Saved phrases page is saved as on leaving it: no frame of the
             // page notices that it went.
             self.saved_phrases.left(&self.config, self.core_link.as_deref());
+            // A name typed on the Experimental features page is saved as on leaving it: no frame
+            // of the page notices that it went.
+            self.experimental.left(&self.config, self.core_link.as_deref());
         }
         if app.windows().contains(&Window::MAIN) {
             self.main_window_is_open();
@@ -2322,6 +2334,75 @@ impl SettingsApp {
         }
         if self.notices.heard("/run/enable_ocr_capture") {
             self.switches.dismiss_refusal(Feature::ChatReading);
+        }
+        self.follow_avatar(link);
+    }
+
+    /// Does what the avatar's toggles asked for: sets the translation switch, the text to speech
+    /// switch and the single-line captions to their toggles' values with the same presses as the
+    /// control panel's, once each has settled, and chooses the languages asked for.
+    fn follow_avatar(&mut self, link: &CoreLink) {
+        self.avatar_controls.hear(link, crate::avatar_controls::controls_on(&self.config));
+        // Dropped languages (another avatar, the controls turned off) take their read with them,
+        // also when nothing else waits.
+        if !self.avatar_controls.has_language() {
+            self.avatar_language_read = None;
+        }
+        if !self.avatar_controls.is_waiting() || !link.is_ready() {
+            return;
+        }
+        let now = Instant::now();
+        let realtime_snap = self.realtime.as_ref().map(|realtime| realtime.snapshot());
+        let inputs = SwitchInputs { realtime: realtime_snap.as_ref(), muted: self.voice.state().muted() };
+        self.switches.poll(link, now, &inputs);
+        // The single-line captions are set as by the captions page's own switch, through its row:
+        // one change on its way at a time, whoever asked for it, and a refusal shows under the row
+        // as for a press of it.
+        let captions_writes = self.captions.writes_mut();
+        captions_writes.poll(link);
+        let captions_changing = captions_writes.is_pending(crate::captions_page::SMALL_LOG_ROW);
+        let captions_on: bool = self.config.read(keys::OVERLAY_SMALL_LOG);
+        let switches = &self.switches;
+        let presses = self.avatar_controls.presses(|target| match target {
+            Target::Translation | Target::Tts => {
+                let feature = if target == Target::Translation { Feature::Translation } else { Feature::Tts };
+                // Before the core's first answers the switches cannot be pressed for good: the
+                // value waits here, where a change of avatar drops it.
+                let view = switches.view(feature, &inputs, now);
+                SwitchNow { on: view.on, changing: view.pending || !switches.is_known() }
+            }
+            Target::Captions => SwitchNow { on: captions_on, changing: captions_changing },
+        });
+        for target in presses {
+            match target {
+                Target::Translation => self.press_switch_with(Feature::Translation, link, &inputs, now),
+                Target::Tts => self.press_switch_with(Feature::Tts, link, &inputs, now),
+                Target::Captions => {
+                    let change = crate::core_link::endpoint::set_enabled("overlay_small_log", !captions_on);
+                    self.captions.writes_mut().send(link, crate::captions_page::SMALL_LOG_ROW, &change, None);
+                }
+            }
+        }
+        // The languages are chosen once their choices are read again: another screen may have
+        // changed the preset in use since they were read. A language asked for later is read
+        // for again, and an earlier read on its way is dropped.
+        let asks = self.avatar_controls.language_asks();
+        if self.avatar_controls.has_language() && self.avatar_language_read != Some(asks) {
+            self.languages.refresh();
+            self.avatar_language_read = Some(asks);
+        }
+        let _ = self.languages.poll(link, now);
+        if self.languages.is_fresh()
+            && self.avatar_language_read == Some(asks)
+            && let Some((yours, key)) = self.avatar_controls.take_language()
+        {
+            let asked = if yours { self.languages.set_yours(link, &key) } else { self.languages.set_target(link, 0, &key) };
+            // A change still on its way takes no other: this one is asked again next time.
+            if !asked && self.languages.view().is_some_and(|view| view.languages.iter().any(|(known, _)| *known == key)) {
+                self.avatar_controls.keep_language(yours, key);
+            }
+            // The next language is chosen from choices read again after this one.
+            self.avatar_language_read = None;
         }
     }
 
