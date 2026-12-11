@@ -179,7 +179,8 @@ both FUSE and extraction. The
 normal-launch test additionally needs ImageMagick and xdotool. It starts the app
 without WebDriver, idles for five seconds, then captures the actual X11 window
 before and after pointer movement. It checks painted interior coverage and puts
-the pointer back on completion, unless someone moved it meanwhile; no inference
+the pointer back if its last position check still finds it where the test left it. A movement
+between that check and the restore can be overwritten; no inference
 control is clicked. It records
 no physical microphone and uses no inference models. The CI uses Xvfb and tests
 extraction; it does not claim FUSE or physical audio acceptance on Ubuntu 24.04.
@@ -312,7 +313,7 @@ build/dev/headless-venv/bin/python -m pytest \
 
 CPUIのアプリのイメージでは、`ASTAROT_TEST_NATIVE_GUI=1`の代わりに`ASTAROT_TEST_CPUI_GUI=1`を設定します。tauri-driverは要りません。その試験はイメージを通してアプリを起動し、起動の記録がメインウィンドウの準備ができたと書くのを待って、X11のウィンドウが描かれていることを確かめます（xdotoolとImageMagick。WaylandのデスクトップではXWaylandを通します）。この段落の残りは、Tauriのアプリのイメージのことです。
 
-tauri-driver 2.1.0が別の場所にあるときは、`ASTAROT_TEST_DRIVER`で指定します。`tools/display_power_guard.py`を動かすシステムのPythonにはGioが要ります。試験は実際のイメージを空白を含むパスにコピーし、FUSEと展開の両方の方式でネイティブの描画と終了、設定画面の操作を確かめます。通常起動の試験にはほかにImageMagickとxdotoolも要ります。この試験はWebDriverを使わずにアプリを起動し、5秒待ってから、ポインターを動かす前とあとに実際のX11のウィンドウを撮影します。ウィンドウの内側がどれだけ描画で埋まっているかを確かめ、終わるとポインターを元に戻します。ただし、途中でポインターが動かされていたら、そのままにします。推論に関わる部品は押しません。実際のマイクは録音せず、推論のモデルも使いません。CIはXvfbを使って展開の方式を試験します。Ubuntu 24.04でのFUSEと実際の音声の受け入れは、CIで確かめたことにしていません。
+tauri-driver 2.1.0が別の場所にあるときは、`ASTAROT_TEST_DRIVER`で指定します。`tools/display_power_guard.py`を動かすシステムのPythonにはGioが要ります。試験は実際のイメージを空白を含むパスにコピーし、FUSEと展開の両方の方式でネイティブの描画と終了、設定画面の操作を確かめます。通常起動の試験にはほかにImageMagickとxdotoolも要ります。この試験はWebDriverを使わずにアプリを起動し、5秒待ってから、ポインターを動かす前とあとに実際のX11のウィンドウを撮影します。ウィンドウの内側がどれだけ描画で埋まっているかを確かめ、終了時にポインターが試験で置いた位置にあれば、元に戻します。位置の確認から復元までの間に動かした場合は、その動きが上書きされることがあります。推論に関わる部品は押しません。実際のマイクは録音せず、推論のモデルも使いません。CIはXvfbを使って展開の方式を試験します。Ubuntu 24.04でのFUSEと実際の音声の受け入れは、CIで確かめたことにしていません。
 
 六芒星の試験にはImageMagick、xdotool、システムのPython（`/usr/bin/python3`）で使えるGTK 3のGDKバインディングが要ります。X11で主モニターの作業領域をGDKから取得します。この試験は六芒星を右の辺の中央に置いて有効にし、`WEBKIT_DISABLE_DMABUF_RENDERER=1`でアプリを起動して、ポインターをその辺に置きます。六芒星が出てカードを開いたら、六芒星のX11のウィンドウを4秒の間に16回撮影します。どの撮影でも、ウィンドウの画面に出ている部分の15%以上が描かれている必要があります。全体が描かれていれば28〜31%です。この試験が上の不具合を見つけるのは、WebKitGTK 2.54以降を含むイメージだけです。現在のAppImageのCIはCPUIを選ぶため、Tauri用の六芒星試験をスキップします。回避策の動作は、WebKitGTK 2.54以降を含むTauriのイメージで別途確かめます。2026-12-11にXvfbで試すと、回避策を入れた手元のビルドはどの撮影でも31.0%を保ち、回避策のない手元のビルドは26.6%から2.4%に落ち、0.8.0のリリースのイメージは28.1%を保ちました。通常起動の試験と六芒星の試験は、実際のポインターを動かします。1つの画面では1つずつ流し、流している間はポインターを動かさないでください。
 
