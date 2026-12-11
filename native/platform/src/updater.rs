@@ -15,7 +15,9 @@ pub enum UpdateChannel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateCheckResult {
     UpToDate,
-    Available { version: String, notes_url: Option<String> },
+    /// `version` is out. `installable` is whether this copy can fetch and install it itself:
+    /// when it cannot, the user gets it from its release notes' page.
+    Available { version: String, notes_url: Option<String>, installable: bool },
     Unavailable { reason: String },
 }
 
@@ -50,12 +52,23 @@ pub enum UpdateFetchResult {
     /// There is nothing newer to fetch.
     UpToDate,
     /// What is out now is `version`, not the version that was asked for. Nothing was fetched:
-    /// the user is offered `version` and chooses again.
-    Changed { version: String },
+    /// the user is offered `version` and chooses again. `installable` as in
+    /// [`UpdateCheckResult::Available`].
+    Changed { version: String, installable: bool },
     /// The fetch was stopped before it ended. Nothing is kept.
     Cancelled,
     /// It could not be fetched, or its signature does not hold. Nothing is kept. `reason` is a
     /// fixed name: never a URL or what a server said.
+    Failed { reason: String },
+}
+
+/// Outcome of installing an update that a fetch verified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateInstallResult {
+    /// The new version is in place, or ready to take the app's place once the app has ended.
+    /// The app restarts now: the restart finishes the install and starts the new version.
+    Ready { version: String },
+    /// It was not installed, and the running version stays as it is. `reason` is a fixed name.
     Failed { reason: String },
 }
 
@@ -84,5 +97,12 @@ pub trait UpdateService: Send + Sync {
     /// fetch. It blocks until it has ended: call it off the thread that draws.
     fn fetch_update(&self, _channel: UpdateChannel, _version: &str, _progress: &(dyn Fn(UpdateFetchProgress) + Sync), _cancel: &AtomicBool) -> UpdateFetchResult {
         UpdateFetchResult::Failed { reason: "update_unsupported".to_owned() }
+    }
+
+    /// Installs `version`, the update the last fetch verified, after checking its signature
+    /// again. When it answers [`UpdateInstallResult::Ready`], the app restarts at once. It blocks
+    /// until it has ended: call it off the thread that draws.
+    fn install_update(&self, _version: &str) -> UpdateInstallResult {
+        UpdateInstallResult::Failed { reason: "update_unsupported".to_owned() }
     }
 }

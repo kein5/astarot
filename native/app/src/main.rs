@@ -5,7 +5,7 @@
 // `eprintln!` and a panic's message can be read.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use astarot_app::cli::{Launch, steamvr_unregister};
@@ -17,7 +17,7 @@ use astarot_app::single_instance::{
     single_instance_enabled,
 };
 use astarot_app::tray::{TrayError, command_for, default_labels, install_tray};
-use astarot_app::update::AppUpdater;
+use astarot_app::update::{AppUpdater, Finish, StartedFrom};
 use astarot_core::controller::Services;
 use astarot_core::controller::updates::SoftwareUpdates;
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
@@ -37,16 +37,27 @@ fn main() -> Result<(), cpui::Error> {
     // SAFETY: invoked at process start before any threads or ONNX Runtime initialization,
     // matching `src-tauri/src/lib.rs` so ONNX Runtime never sends usage telemetry.
     unsafe { astarot_core::shipped_libraries::disable_onnx_runtime_telemetry() };
+    // Whether the run before could not put an update in place: this run says so. The mark goes
+    // out of the environment, so that nothing this run starts carries it.
+    // SAFETY: as above, before any other thread starts.
+    let update_not_installed = unsafe { restart::take_update_not_installed() };
+    // What an update of this run replaces, read before anything else: another run started
+    // from the same place, with settings of its own, may put a version there meanwhile.
+    let started_from = StartedFrom::now();
     // The uninstaller's run (#1384): nothing of the app starts, and the settings stay unread.
     if Launch::from_env() == Launch::SteamVrUnregister {
         std::process::exit(steamvr_unregister());
     }
 
-    let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
+    let executable = started_from.executable().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    // What a restart starts, and the folder it starts in, as read at the start: an update of the
+    // tar.gz moves this run's folder aside before the restart, and both would then be read where
+    // the old one went. They are the paths an update of this run looks at, too.
+    let relaunch = Relaunch::for_this_process(started_from.executable(), started_from.started_in().map(Path::to_path_buf));
     // The folders, before anything reads them (the log below is in one of them): the Linux
     // packages' folders of 0.5.x move to their new names here, and the paths saved under a
     // folder the Windows installer moved are rewritten.
-    let (folders, storage) = settle_folders(&executable);
+    let (folders, storage) = settle_folders(&executable, started_from.started_in());
     // The app's own log, from before the core starts until after it ends.
     startup_log::init(&folders.state_dir);
     startup_log::line("ASTAROT startup began");
@@ -120,7 +131,18 @@ fn main() -> Result<(), cpui::Error> {
     // One updater for the screen and for the core: the core's check at start, which it runs
     // only while "Check for updates at start" is on, asks it, and the Updater page shows what
     // it found. A fetched update is kept in a folder of the updater's own, beside the settings.
-    let updater = Arc::new(AppUpdater::for_this_process(version).with_folder(folders.state_dir.join("updates")));
+    // An install never replaces a folder that holds the settings or the data.
+    let updater = Arc::new(
+        AppUpdater::for_this_process(version, started_from)
+            .with_folder(folders.state_dir.join("updates"))
+            .with_kept_folders(vec![folders.state_dir.clone(), folders.data_dir.clone()]),
+    );
+    // What updates of an earlier run left goes, on a thread of its own: an old folder a tar.gz
+    // install moved aside is as large as the app.
+    let tidied = Arc::clone(&updater);
+    let _ = std::thread::Builder::new().name("astarot-update-clean-up".to_owned()).spawn(move || tidied.clean_up());
+    // The install an update leaves for the app's end is finished after the core has stopped.
+    let installer = Arc::clone(&updater);
     let services = Services { software_updates: Arc::clone(&updater) as Arc<dyn SoftwareUpdates>, ..Services::default() };
     let realtime = start_realtime_controller(
         build_environment(&folders, version),
@@ -203,6 +225,9 @@ fn main() -> Result<(), cpui::Error> {
     if CUSTOM_TITLE_BAR {
         app = app.with_custom_title_bar(MAIN_WINDOW_TITLE);
     }
+    if update_not_installed {
+        app = app.with_update_not_installed();
+    }
     startup_log::line("Main window is ready");
     let run_result = cpui::run(options, app);
     realtime.shutdown();
@@ -213,25 +238,58 @@ fn main() -> Result<(), cpui::Error> {
     // The causes still waiting to be written, before the process ends.
     startup_log::flush(std::time::Duration::from_secs(1));
     startup_log::line("ASTAROT event loop ended");
-    // A restart is a quit followed by a new process. The single-instance lock goes first, so
-    // that the new process is not taken for a second copy.
+    let restarting = run_result.is_ok() && commands.restart_marked();
+    let core_stopped = realtime.shutdown_completed();
+    // An update that waited for the app's end is put in place first, now that the core has
+    // stopped, and while this run still holds the single-instance lock: a copy started meanwhile
+    // would take what the update put aside for an earlier run's leftovers. The Windows installer
+    // starts, or the tar.gz's new folder takes the old one's place. The installer starts the app
+    // again itself when it is done, as the shipping updater's does.
+    let finished = if restarting && core_stopped {
+        let arguments = relaunch.as_ref().map(|relaunch| relaunch.arguments.clone()).unwrap_or_default();
+        Some(installer.finish_install(&arguments))
+    } else {
+        None
+    };
+    // What an update put aside goes when the app ends without the restart it waited for, also
+    // while the lock is held.
+    let dropped = finished.is_none() && installer.discard_pending();
+    // A restart is a quit followed by a new process. The single-instance lock goes before the new
+    // process starts, so that it is not taken for a second copy.
     drop(instance_guard);
-    if run_result.is_ok() && commands.restart_marked() && !realtime.shutdown_completed() {
+    if restarting && !core_stopped {
         // The core is still stopping, so the settings may not be written yet: a new run now
-        // could read the old ones. The app ends without starting again.
+        // could read the old ones. The app ends without starting again, and an update that
+        // waited for the restart is dropped with it: the app stays the version that ran.
         startup_log::report("restart_skipped", &DiagnosticCause::new("app.restart", "core_still_stopping"));
-        startup_log::flush(std::time::Duration::from_secs(1));
-    } else if run_result.is_ok() && commands.restart_marked() {
-        startup_log::line("ASTAROT restarts: a setting applies from the next start");
-        if let Err(error) = Relaunch::for_this_process().and_then(|relaunch| relaunch.start()) {
-            let cause = DiagnosticCause::new("app.restart", "start");
-            let cause = match error.raw_os_error() {
-                Some(code) => cause.with(Detail::OsError(code)),
-                None => cause,
-            };
-            startup_log::report("restart_failed", &cause);
-            startup_log::flush(std::time::Duration::from_secs(1));
+        if dropped {
+            startup_log::report("update_install_skipped", &DiagnosticCause::new("app.update", "core_still_stopping"));
         }
+        startup_log::flush(std::time::Duration::from_secs(1));
+    } else if let Some(finished) = finished {
+        if finished == Finish::InstallerStarted {
+            startup_log::line("ASTAROT ends: the update's installer runs and starts it again");
+        } else {
+            let failed = matches!(finished, Finish::Failed { .. });
+            startup_log::line(match finished {
+                Finish::Restart => "ASTAROT restarts: the update is in place",
+                Finish::Failed { .. } => "ASTAROT restarts as the version that ran: the update was not put in place",
+                _ => "ASTAROT restarts: a setting applies from the next start",
+            });
+            let started = relaunch.and_then(|relaunch| if failed { relaunch.start_after_failed_update() } else { relaunch.start() });
+            if let Err(error) = started {
+                let cause = DiagnosticCause::new("app.restart", "start");
+                let cause = match error.raw_os_error() {
+                    Some(code) => cause.with(Detail::OsError(code)),
+                    None => cause,
+                };
+                startup_log::report("restart_failed", &cause);
+            }
+        }
+        startup_log::flush(std::time::Duration::from_secs(1));
+    } else if dropped {
+        // The app ended without the restart an update waited for: what was put aside for it went.
+        startup_log::line("An update that waited for the restart was dropped: the app ended without one");
     }
     run_result
 }

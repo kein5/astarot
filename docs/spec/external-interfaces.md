@@ -159,7 +159,7 @@ Delivery yields control back to the loop every 32 connections and after each mes
 - No connection check is sent at startup (up to 0.4, a HEAD request went to `https://huggingface.co/` only when an automatic download at startup was planned; automatic downloading was retired in 0.5.0). The core sends `null` (not checked) on `/run/connected_network`. A boolean value is the result of a check against the download host. The UI shows a connection error only for `false`. This value alone does not make cloud engines and the like unavailable; that is decided by whether each request succeeds.
 - The endpoints of official APIs are fixed in code. Changing the OpenAI or Gemini URL through environment variables, the LangSmith gateway and Ollama API keys are not used. Cloud HTTPS can use the system proxy. HTTP requests attach only the configured authentication headers and never read netrc credentials (`native/net-transport`; up to 0.4 in Python, `Requests` kept the registered headers without netrc replacement). API connections to localhost and local IP addresses do not use a proxy. API redirects are not followed; only model and runtime downloads follow the fixed allowlist of HTTPS hosts.
 - For the allowed range of custom URLs and how they are handled when saved, see [network settings](data-and-persistence.md#network-settings).
-- Update checks and downloads are done on the Rust side, by the Tauri updater ([App updates](#app-updates)).
+- The Tauri app uses the Tauri updater to check for and download updates. CPUI uses its Rust updater in `native/app/src/update.rs` ([App updates](#app-updates)).
 
 ### Usage data
 
@@ -236,6 +236,8 @@ These are the results of running the 0.5.0 Windows build (WebView2 Runtime 158.0
 
 ### App updates
 
+#### Tauri
+
 Updates use the Tauri updater (`tauri-plugin-updater`) (`src-tauri/src/app_update.rs`, #330). The UI uses only the `app_update_*` commands ([Tauri commands](#tauri-commands)), and no window is given permission for the updater plugin's own commands.
 
 | How it was installed | How it is detected | What updating can do (`mode`) |
@@ -259,6 +261,10 @@ Updates use the Tauri updater (`tauri-plugin-updater`) (`src-tauri/src/app_updat
   - `/get/data/available_releases` returns, from the list of GitHub releases above (the newest 30), the releases the update channel takes, newest first, as `[{tag, version, is_prerelease, published_at}]`. Stable takes stable releases only; Beta takes both. Drafts, tags that are not versions, releases without `latest.json` and releases whose downloads are not this repository's are left out. Copies that do not check (deb, rpm, development builds) return an empty list without network access.
   - `/run/software_update_info` at startup (`{is_update_available, new_version}`) checks with the updater only when `CHECK_SOFTWARE_UPDATES` is on. When it is off, "no update" is sent without network access. This check runs at the same time as the Updater page's check, so a check in progress, and a successful result from within 30 seconds after a check finished, are shared. When the channel is changed to a different value (`/set/data/release_channel`), the core checks the new channel the same way and sends the result. When the setting is off, "no update" is sent again without network access. If a check of the previous channel finishes after the change, its result is not sent. This way, the last `/run/software_update_info` sent always belongs to the current channel (#1017).
   - `/run/update_software` and `/run/update_cuda_software` download the latest version of the update channel, or the version in `data` (one from the list), verify the signature and install it. There is only one distributable, so the two endpoints behave the same (`/run/update_cuda_software` remains as part of the IPC contract; the UI uses only `/run/update_software`). A copy whose `mode` is not `install` does not install. A signature failure gives `UPDATE_SOFTWARE_VERIFY` and any other failure `UPDATE_SOFTWARE_DOWNLOAD`, and the current version keeps running.
+
+#### CPUI
+
+On CPUI, `/run/software_update_info` reports `is_update_available` and `new_version`. The response also includes `channel` and `installable` when an update is available. A newer release can be available even when this copy cannot install it. The Updater page takes its download from the matching CPUI entry in `latest.json`: `windows-x86_64-cpui` for the Windows installer, `linux-x86_64-cpui` for AppImage and `linux-x86_64-cpui-archive` for Linux tar.gz. If only a Tauri entry exists, the page directs the user to the release page. Downloading and checking the signature is a separate action from installing and restarting.
 
 ### Translation with LLMs
 
@@ -666,7 +672,7 @@ ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[I
 - 起動時に接続の確認を送らない（0.4までは、起動時の自動取得を予定しているときだけ`https://huggingface.co/`へHEADを送っていた。自動取得は0.5.0で引退した）。中核は`/run/connected_network`に`null`（未確認）を送る。真偽値なら取得ホストへの確認結果を表す。UIは`false`のときだけ接続エラーを表示する。この値だけでクラウドのエンジンなどを使えない状態にはせず、各要求の成否で判定する。
 - 公式APIの接続先はコードで固定する。環境変数によるOpenAI・GeminiのURL変更、LangSmith gateway、OllamaのAPIキーは使わない。クラウドHTTPSではシステムのプロキシを使える。HTTP要求は設定された認証ヘッダーだけを付け、netrcの認証情報は読まない（`native/net-transport`。0.4までのPythonでは`Requests`が登録済みヘッダーを保ちnetrcへ置き換えなかった）。localhostとローカルIPアドレスへのAPI接続ではプロキシを使わない。APIのリダイレクトは追わず、モデルと実行環境の取得だけは固定のHTTPSホスト許可リストに従う。
 - カスタムURLの許可範囲と保存時の扱いは[ネットワーク設定](data-and-persistence.md#ネットワーク設定)を参照する。
-- 更新の確認と取得はRust側（Tauriのupdater）が行う（[アプリの更新](#アプリの更新)）。
+- 更新の確認と取得には、Tauri 版は Tauri の updater を使い、CPUI 版は `native/app/src/update.rs` の更新処理を使う（[アプリの更新](#アプリの更新)）。
 
 ### 利用状況の通知
 
@@ -743,6 +749,8 @@ Microsoftの文書（[Data and privacy in WebView2](https://learn.microsoft.com/
 
 ### アプリの更新
 
+#### Tauri
+
 Tauriのupdater（`tauri-plugin-updater`）で行う（`src-tauri/src/app_update.rs`、#330）。UIは`app_update_*`のコマンド（[Tauriのコマンド](#tauriのコマンド)）だけを使い、updaterのプラグインのコマンドの権限はどのウィンドウにも与えない。
 
 | 入れ方 | 判定 | 更新でできること（`mode`） |
@@ -766,6 +774,10 @@ Tauriのupdater（`tauri-plugin-updater`）で行う（`src-tauri/src/app_update
   - `/get/data/available_releases`は、上のGitHubのリリースの一覧（新しい30件）から、更新のチャンネルが取るものを新しい順に`[{tag, version, is_prerelease, published_at}]`で返す。Stableは安定版だけ、Betaは両方。下書き、版でないタグ、`latest.json`がないもの、このリポジトリのダウンロードでないものは除く。確認しないコピー（deb、rpm、開発用のビルド）は通信せずに空を返す。
   - 起動時の`/run/software_update_info`（`{is_update_available, new_version}`）は、`CHECK_SOFTWARE_UPDATES`がオンのときだけupdaterで確かめる。オフなら通信せずに「更新なし」を送る。更新の画面の確認と同時に走るので、走っている確認の結果と、終わってから30秒以内の成功した結果は共有する。チャンネルを前と違う値に変えると（`/set/data/release_channel`）、中核は新しいチャンネルで同じように確かめ直して送る。オフなら通信せずに「更新なし」をもう一度送る。前のチャンネルの確認が、変えた後に終わったときは、その結果を送らない。こうして、最後に送った`/run/software_update_info`は、いつも今のチャンネルのものになる（#1017）。
   - `/run/update_software`と`/run/update_cuda_software`は、更新のチャンネルの最新版か、`data`の版（一覧にある版）を取得し、署名を確かめて入れる。配布物は1つなので、2つのエンドポイントは同じ動きである（`/run/update_cuda_software`はIPCの契約として残す。UIは`/run/update_software`だけを使う）。`mode`が`install`でないコピーでは入れない。署名の失敗は`UPDATE_SOFTWARE_VERIFY`、ほかの失敗は`UPDATE_SOFTWARE_DOWNLOAD`で、今の版のまま動き続ける。
+
+#### CPUI
+
+CPUI の `/run/software_update_info` は `is_update_available` と `new_version` を返す。新版がある場合は `channel` と `installable` も返す。新版があっても、その配布形式ではアプリ内から入れられない場合がある。更新画面は `latest.json` の CPUI 専用キーからファイルを取得する。Windows インストーラー版は `windows-x86_64-cpui`、AppImage は `linux-x86_64-cpui`、Linux tar.gz は `linux-x86_64-cpui-archive` を使う。Tauri の項目しかない場合はリリースページを案内する。ダウンロードと署名の確認を終えた利用者は、別のボタンでインストールと再起動を選べる。
 
 ### LLMでの翻訳
 

@@ -4389,14 +4389,26 @@ cpui:
         # A choice that is saved but is not among the ones offered.
         current_value: "{{value}} (current setting)"
         # The Updater page (native/ui/src/updater_page.rs). It downloads an update and checks its
-        # signature; installing it is not part of this screen yet.
+        # signature, and then installs it with a button of its own (app_update.install).
         updater:
-            policy_fetch: "New versions come from GitHub Releases. This screen downloads one and checks its signature. Installing it from here is not available yet."
             fetch: "Download {{version}} and check its signature"
             stop: "Stop the download"
             stopped: "The download was stopped. Nothing was kept."
-            verified: "Version {{version}} was downloaded and its signature was verified. Installing it from this screen is not available yet."
+            verified: "Version {{version}} was downloaded and its signature was verified."
+            # A version that is out, whose release has no file this copy can install itself.
+            by_hand: "This version cannot be installed from this screen. Get it from its release page."
             saved_at: "Downloaded file:"
+            # The file a download kept was removed before it was installed.
+            fetched_file_gone: "The downloaded file is no longer there. Download it again."
+            # Why an install was refused, where the folder of the app is the cause.
+            install_not_writable: "Could not install the update, because the folder ASTAROT is in cannot be written to. The current version keeps working. Get the new version from the releases page."
+            install_holds_user_data: "Could not install the update, because ASTAROT's folder also holds your settings or data, which replacing the folder would remove. The current version keeps working. Get the new version from the releases page."
+            install_holds_other_files: "Could not install the update, because ASTAROT's folder holds files or folders that are not part of the new version, which replacing the folder would remove. The current version keeps working. Move them out of the folder and try again, or get the new version from the releases page."
+            install_not_replaceable: "Could not install the update, because the drive ASTAROT's folder is on cannot replace a folder in one step, and a replacement stopped halfway could leave no ASTAROT. The current version keeps working. Get the new version from the releases page."
+            install_started_inside: "Could not install the update, because ASTAROT was started from a folder inside its own folder that the new version does not have, and the restart would start it there again. The current version keeps working. Start ASTAROT from another folder and try again, or get the new version from the releases page."
+            install_replaced_meanwhile: "Could not install the update, because another ASTAROT started from the same place installed a version while this one was running. The current version keeps working. Restart ASTAROT to use the version installed now, then check for updates again."
+            # A notice at the start after an install that failed once the app had ended.
+            not_installed: "Could not install the update. ASTAROT started again without it."
             changed: "Version {{version}} is out now, not the version on the button. Nothing was downloaded. Download it again to get {{version}}."
             # A notice, when the check at start finds a newer version.
             update_ready: "Version {{version}} is available. See Settings > Updater."

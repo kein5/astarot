@@ -29,13 +29,18 @@ astarot-platform = { path = "../platform" }
 astarot-ui = { path = "../ui" }
 base64 = { workspace = true }
 cpui = { workspace = true }
+# The tar.gz an update of the tar.gz copy unpacks (src/update.rs).
+flate2 = { workspace = true }
 # The same verifier, at the same version, as the shipping updater uses.
 minisign-verify = "=0.3.0"
 segal-cpui = { path = "../segal-cpui" }
 semver = { workspace = true }
 serde_json = { workspace = true }
+tar = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# The system call that trades two folders in one step, for the tar.gz's update (src/update.rs).
+libc = { workspace = true }
 zbus = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]

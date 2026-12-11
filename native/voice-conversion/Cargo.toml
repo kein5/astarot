@@ -16,13 +16,13 @@ name = "astarot_voice_conversion"
 # The host's environment for the programs it starts under the AppImage (#924, item 22).
 astarot-app-identity = { path = "../app-identity" }
 # Raw deflate for the runtime's zip archives and gzip for its .tgz.
-flate2 = "=1.1.11"
+flate2 = { workspace = true }
 crc32fast = "=1.5.5"
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 # Gzip tar archives (ONNX Runtime for Linux came as one until 2026-11-18; every pinned source
 # is a zip now). Without xattr: only file data is read.
-tar = { version = "=0.4.46", default-features = false }
+tar = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 # Routes, capture and outputs; the PipeWire client is chosen by the application.
 astarot-audio-routing = { path = "../audio-routing", default-features = false }
