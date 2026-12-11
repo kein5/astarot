@@ -334,6 +334,9 @@ def main(argv=None):
     if args.render_only:
         print(f'Installer script: {script}')
         return
+    # build() runs it from the work folder: a --tools-dir given as a relative path must not be
+    # read from there. absolute() keeps toolset()'s refusal of a linked folder as it is.
+    makensis = makensis.absolute()
     output = build(script, args.output, ['wine', makensis] if args.wine else [makensis])
     print(f'Installer: {output.resolve()} ({output.stat().st_size} bytes, sha256 {_digest(output)})')
 

@@ -136,6 +136,20 @@ class ScriptTest(unittest.TestCase):
             ni.main(['--binary', str(binary), '--resources', tmp, '--render-only'])
         self.assertEqual(write.call_args.args[0], ROOT / 'target/release/nsis/x64')
 
+    def test_makensis_from_a_relative_tools_folder_is_found_from_the_work_folder(self):
+        # build() runs makensis with the work folder as its current directory.
+        relative = Path('build/nsis-tools/makensis.exe')
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(ni, 'toolset', return_value=(relative, Path(tmp))), \
+                patch.object(ni, 'write_script', return_value=Path(tmp, 'installer.nsi')), \
+                patch.object(ni, 'build', return_value=Path(tmp, 'setup.exe')) as build:
+            Path(tmp, 'setup.exe').write_bytes(b'x')
+            binary = Path(tmp, 'astarot.exe')
+            binary.write_bytes(b'x')
+            ni.main(['--binary', str(binary), '--resources', tmp, '--output', str(Path(tmp, 'setup.exe')),
+                     '--tools-dir', 'build/nsis-tools', '--wine'])
+        self.assertEqual(build.call_args.args[2], ['wine', relative.absolute()])
+
 
 class MessagesTest(unittest.TestCase):
     def test_every_message_the_template_shows_is_defined_in_both_languages(self):

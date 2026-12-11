@@ -9,7 +9,8 @@ if ($version -isnot [string] -or $version -notmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:
   throw 'package.json must contain a single version string such as 1.2.3 or 1.2.3-beta.1'
 }
 $tauriVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-if ($tauriVersion -ne $version) {
+# -cne: versions differ in case too (PowerShell compares without case by default).
+if ($tauriVersion -cne $version) {
   Write-Host "::error::src-tauri/tauri.conf.json version ($tauriVersion) does not match candidate version ($version)"
   Write-Host "::error::Version mismatch detected. Set every version field to $version before building."
   exit 1
@@ -17,7 +18,7 @@ if ($tauriVersion -ne $version) {
 # The CPUI app's executable carries its own version (native/app/build.rs), which the packages
 # install from 0.9.0.
 $appVersion = (Select-String -Path native/app/Cargo.toml -Pattern '^version = "([^"]+)"$' | Select-Object -First 1).Matches[0].Groups[1].Value
-if ($appVersion -ne $version) {
+if ($appVersion -cne $version) {
   Write-Host "::error::native/app/Cargo.toml version ($appVersion) does not match candidate version ($version)"
   Write-Host "::error::Version mismatch detected. Set every version field to $version before building."
   exit 1

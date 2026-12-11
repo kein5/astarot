@@ -113,7 +113,8 @@ def test_the_candidate_version_goes_to_the_next_steps(tmp_path, version):
 
 
 @pytest.mark.skipif(not PWSH, reason="PowerShell runs the version check of the Windows jobs")
-@pytest.mark.parametrize("package, tauri", [("0.8.0", "0.7.0"), ("0.8", "0.8"), ("0.8.0\nX=1", "0.8.0\nX=1"), (["0.8.0"], "0.8.0")])
+@pytest.mark.parametrize("package, tauri", [("0.8.0", "0.7.0"), ("0.8", "0.8"), ("0.8.0\nX=1", "0.8.0\nX=1"), (["0.8.0"], "0.8.0"),
+                                            ("0.9.0-beta.1", "0.9.0-Beta.1")])
 def test_a_wrong_or_different_version_stops_the_job_and_writes_nothing(tmp_path, package, tauri):
     result, written = candidate_version(tmp_path, package, tauri)
     assert result.returncode != 0
@@ -121,8 +122,9 @@ def test_a_wrong_or_different_version_stops_the_job_and_writes_nothing(tmp_path,
 
 
 @pytest.mark.skipif(not PWSH, reason="PowerShell runs the version check of the Windows jobs")
-def test_a_cpui_app_of_another_version_stops_the_job_and_writes_nothing(tmp_path):
-    result, written = candidate_version(tmp_path, "0.9.0-beta.1", "0.9.0-beta.1", app="0.8.0")
+@pytest.mark.parametrize("app", ["0.8.0", "0.9.0-Beta.1"])
+def test_a_cpui_app_of_another_version_stops_the_job_and_writes_nothing(tmp_path, app):
+    result, written = candidate_version(tmp_path, "0.9.0-beta.1", "0.9.0-beta.1", app=app)
     assert result.returncode != 0
-    assert "native/app/Cargo.toml version (0.8.0)" in result.stdout
+    assert f"native/app/Cargo.toml version ({app})" in result.stdout
     assert written == ""
