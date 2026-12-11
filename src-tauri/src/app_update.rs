@@ -2,10 +2,9 @@
 //!
 //! Only copies the user installed themselves from the official downloads replace themselves:
 //! the Windows installer (NSIS) and an AppImage in a writable folder. Other AppImages, the
-//! Windows ZIP and the Linux tar.gz check for updates and link to the release page. A deb or
-//! rpm install, marked by
-//! the `package-manager` file `tools/linux_packages.py` puts beside the binary, never checks:
-//! its package manager owns the files.
+//! Windows ZIP and the Linux tar.gz check for updates and link to the release page. A deb or rpm
+//! install, marked by the `package-manager` file `tools/linux_packages.py` puts beside the binary,
+//! never checks: its package manager owns the files.
 //!
 //! The update metadata (`latest.json`) and the signed files are assets of the GitHub release.
 //! Both channels read manifests from the project's Cloudflare Worker. The stable channel reads
