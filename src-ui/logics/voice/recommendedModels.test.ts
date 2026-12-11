@@ -5,6 +5,7 @@ import { RECOMMENDED_ENGINE, RECOMMENDED_SERVER, RECOMMENDED_TRANSLATION, catalo
 import { CORE_SETUP_CATALOG } from "../test/coreAnswers.ts";
 import { planModels, recommendedRecognizer, setupPlan, setupSources } from "../setup/firstRunSetup.ts";
 import { recommendedSpeech } from "../setup/setupChoices.ts";
+import { requiredMemory } from "./modelHardwareWarning.ts";
 import { DEFAULT_TRANSLATION_WEIGHT, translationEntry } from "../setup/translationSetup.ts";
 import { USAGE_PRESET_IDS } from "../configs/usagePresets.ts";
 import { restrictionsOf } from "./modelRestrictions.ts";
@@ -117,6 +118,43 @@ test("a model recommended in place of speech.cpp's says it was measured more acc
     assert.equal(marked.has("parakeet-tdt-ctc-06b-ja-q8"), false);
     assert.equal(marked.get("qwen3-asr-17b-q8")?.reason.kind, "accuracy");
     assert.equal(marked.has("reazonspeech-v2-q8"), false);
+});
+
+// Decided on 2026-12-11 in PR #2135: in a Japanese screen, Irodori-TTS v5 Small MF is recommended in
+// place of v4.1 Small MF, which speech.cpp's own measurements heard with more mistakes, where the
+// voice's GPU has room for it beside the recognition models recommended for the uses: each with the
+// 25% allowance, and VRChat's 4 GiB kept back once, as safe mode adds them up.
+test("a voice heard with fewer mistakes is recommended where the GPU has room for it beside the recognition models", () => {
+    const core = CORE_SETUP_CATALOG;
+    const GiB = 1024 ** 3;
+    const memory = (id: string) => requiredMemory(core?.models?.find(entry => entry.id === id) ?? {}) ?? NaN;
+    const gpu = (total: number, kind: "gpu" | "igpu" = "gpu", deviceMode = "auto") => ({ hardware: { phase: "ready" as const, measured_at_ms: 1,
+        devices: [{ name: "Vulkan0", description: "GPU", kind, memory_total: total, memory_free: total }] }, deviceMode });
+    // Both inputs: Parakeet TDT-CTC 0.6B ja dialogue for Mic input and Qwen3-ASR 1.7B for Listening,
+    // which fit first, then the voice; about 12.4 GB with the GPU measurements of v5 Small MF.
+    const both = Math.ceil((memory("parakeet-tdt-ctc-06b-ja-dialogue-q8") + memory("qwen3-asr-17b-q8") + memory("irodori-v5-mf-q8")) * 1.25 + 4 * GiB);
+    const voice = (presets: unknown, pc: object) => recommendedSpeech(core, "ja", presets, pc)?.id;
+    assert.equal(voice(null, gpu(both)), "irodori-v5-mf-q8", "exactly enough");
+    assert.equal(voice(null, gpu(16 * GiB)), "irodori-v5-mf-q8");
+    assert.equal(voice(null, gpu(both - 1)), "irodori-v41-f16");
+    // Listening alone: Qwen3-ASR 1.7B, one model, beside it.
+    const one = Math.ceil((memory("qwen3-asr-17b-q8") + memory("irodori-v5-mf-q8")) * 1.25 + 4 * GiB);
+    assert.equal(voice(["nonverbal"], gpu(one)), "irodori-v5-mf-q8");
+    assert.equal(voice(["nonverbal"], gpu(one - 1)), "irodori-v41-f16");
+    // Not known to have room: the PC not read yet, no separate GPU, or the voice set to the CPU.
+    for (const pc of [{}, gpu(24 * GiB, "igpu"), gpu(24 * GiB, "gpu", "cpu")]) assert.equal(voice(null, pc), "irodori-v41-f16");
+    // The reason names the voice it stands in for; the catalog marks the same one.
+    assert.deepEqual(speechRecommendation(core, "ja", null, gpu(16 * GiB)),
+        { id: "irodori-v5-mf-q8", reason: { kind: "voice_accuracy", model: "Irodori-TTS v4.1 Small MF", gpu: true } });
+    assert.deepEqual(speechRecommendation(core, "ja", null), { id: "irodori-v41-f16", reason: { kind: "language", language: "ja", screen: true } });
+    const marked = catalogRecommendations(core, "ja", null, gpu(16 * GiB));
+    assert.equal(marked.get("irodori-v5-mf-q8")?.reason.kind, "voice_accuracy");
+    assert.equal(marked.has("irodori-v41-f16"), false);
+    // The other languages' voice has none measured more accurate.
+    assert.equal(recommendedSpeech(core, "en", null, gpu(96 * GiB))?.id, recommendedSpeech(core, "en")?.id);
+    // An older core's answer names no voice in its profiles: the voice suggested stays.
+    const older = { ...core, models: (core?.models ?? []).map(entry => entry.profile ? { ...entry, profile: { ...entry.profile, name: undefined } } : entry) };
+    assert.equal(recommendedSpeech(older, "ja", null, gpu(96 * GiB))?.id, "irodori-v41-f16");
 });
 
 // CT-11 (docs/spec/contracts.md): no model under a restricted license is made the default. Every

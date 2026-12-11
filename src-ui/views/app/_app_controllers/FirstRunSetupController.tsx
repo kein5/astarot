@@ -24,7 +24,7 @@ import type { SetupSources } from "../../../logics/setup/firstRunSetup.ts";
 import type { RecognitionState, RunView, SetupEntry, SetupStep } from "../../../logics/setup/firstRunSetup.ts";
 import { DEFAULT_TRANSLATION_WEIGHT, translationEntry, translationOffer } from "../../../logics/setup/translationSetup.ts";
 import type { TranslationOffer } from "../../../logics/setup/translationSetup.ts";
-import { SKIP, chosenEntry, featureOutcome, modelChoices, recognitionSwitches, recommendedSpeech, settled as isSettled, speechTargets, switchesToLead } from "../../../logics/setup/setupChoices.ts";
+import { SKIP, chosenEntry, featureOutcome, modelChoices, recognitionSwitches, recommendedSpeech, settled as isSettled, speechTargets, switchesToLead, voiceProfileFor } from "../../../logics/setup/setupChoices.ts";
 import { useSetupLeads } from "../../../logics/setup/useSetupLeads";
 import type { FeatureView, SetupFeature } from "../../../logics/setup/setupChoices.ts";
 import { canStart, restrictionsOf } from "../../../logics/voice/modelRestrictions";
@@ -199,7 +199,11 @@ export const FirstRunSetupController = () => {
         const model = profile && speechServers?.profiles?.[profile]?.model;
         return typeof model === "string" && model.trim() !== "";
     });
-    const recommendedVoice = recommendedSpeech(downloads.catalog, language);
+    // The voice recommended is the strongest this PC runs too (decided on 2026-12-11 in PR #2135):
+    // the probe, and the device the voice's speech server is set to, which takes the recognition
+    // models recommended for the uses beside it.
+    const voicePc = { hardware: downloads.hardware, deviceMode: speechServers?.profiles?.[voiceProfileFor(language)]?.device };
+    const recommendedVoice = recommendedSpeech(downloads.catalog, language, currentUsagePresets.data, voicePc);
     const speechChoices = modelChoices(downloads.catalog, voices, recommendedVoice?.id);
     const [speechPicked, setSpeechChoice] = useState<string | null>(null);
     // "Do not install" unless the silent use is chosen (#1572): it speaks by text to speech, so the
@@ -352,7 +356,7 @@ export const FirstRunSetupController = () => {
                 ? <p className={ui.text}>{t("first_run_setup.speech.needs_gpu")}</p>
                 : <ModelSetup words="speech" offer={speechOffered} run={speechRun} alreadyReady={speechReadyBefore} busy={anyRunning}
                     choice={speechChoices.length > 0 && <ModelChoice label={choiceLabel} choices={speechChoices} recommended={recommendedVoice?.id}
-                        reason={speechRecommendation(downloads.catalog, language)?.reason} value={speechChoice} onChange={setSpeechChoice} groupOf={entry => t(`first_run_setup.speech.group_${entry.target}`)} warned={speechWarned} onPc={onPc} />}
+                        reason={speechRecommendation(downloads.catalog, language, currentUsagePresets.data, voicePc)?.reason} value={speechChoice} onChange={setSpeechChoice} groupOf={entry => t(`first_run_setup.speech.group_${entry.target}`)} warned={speechWarned} onPc={onPc} />}
                     modelReady={speechDone} onLeave={() => finish(false)}
                     settingsTab="tts" settingsLabel={pageLinkLabel(t, "tts", t("first_run_setup.choose_other"))} jobs={downloads.state.jobs} />}
             {startable && <StartPreparation models={startModels} restrictions={startRestrictions} />}

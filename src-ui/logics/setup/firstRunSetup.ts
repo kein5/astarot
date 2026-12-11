@@ -86,18 +86,24 @@ export interface RecognizerFit {
     readonly deviceMode?: string;
 }
 
-// The recognizer recommended in place of `base`, the one speech.cpp suggests (#517, "the most
-// capable model the PC can use"): of the recognizers measured more accurate than it (the catalog's
+// speech.cpp's name of a row: a recognizer's says it in `speech`, a voice's in its profile.
+const speechName = (entry: SetupEntry): string | undefined => entry.speech?.name ?? entry.profile?.name;
+
+// The model recommended in place of `base`, the one suggested first (#517, "the most capable model
+// the PC can use"): of the models of its use measured more accurate than it (the catalog's
 // `stronger`, the most accurate first), the first the PC runs. That is one that takes no more
 // memory than `base`, or one the speech engine's GPU has room for beside the models in `beside`
-// (gpuHasRoom). `base` when none is. Each is the file its name fetches first.
-export const strongestRecognizer = (catalog: SetupCatalog, base: SetupEntry | null | undefined, pc: RecognizerFit = {},
+// (gpuHasRoom). `base` when none is. Each is the file its name fetches first: speech.cpp's own for
+// a recognizer, the first row of its name for a voice (the catalog's order). A recognizer stands in
+// for speech.cpp's recognizer, and a voice (decided on 2026-12-11 in PR #2135) for the voice the
+// setup suggests for the language.
+export const strongestModel = (catalog: SetupCatalog, base: SetupEntry | null | undefined, pc: RecognizerFit = {},
     beside: readonly SetupEntry[] = []): SetupEntry | null => {
     if (!base) return null;
-    const rows = (catalog?.models ?? []).filter(entry => entry.target === "asr" && entry.speech?.default !== false);
+    const rows = (catalog?.models ?? []).filter(entry => entry.target === base.target && entry.speech?.default !== false);
     const own = requiredMemory(base);
     for (const name of base.profile?.stronger ?? []) {
-        const entry = rows.find(row => row.speech?.name === name);
+        const entry = rows.find(row => speechName(row) === name);
         if (!entry) continue;
         const memory = requiredMemory(entry);
         const light = own !== null && memory !== null && memory <= own;
@@ -111,7 +117,7 @@ export const strongestRecognizer = (catalog: SetupCatalog, base: SetupEntry | nu
 // "auto". A model that tells the language serves both: none then. The one recommended is the
 // strongest of those that tell the language that runs beside `asr` (#517).
 export const recommendedListening = (catalog: SetupCatalog, asr: SetupEntry | null | undefined, pc: RecognizerFit = {}): SetupEntry | null =>
-    !asr || detectsLanguage(asr) ? null : strongestRecognizer(catalog, detectingRecognizer(catalog), pc, [asr]);
+    !asr || detectsLanguage(asr) ? null : strongestModel(catalog, detectingRecognizer(catalog), pc, [asr]);
 
 // The inputs whose speech the setup prepares recognition for (#1308 ★2, decided on 2026-11-28): Mic
 // input's and Listening's, as the main screen shows their switches for the chosen uses
@@ -136,7 +142,7 @@ export const suggestedRecognizer = (catalog: SetupCatalog, language: unknown, so
 // The recognition model the setup recommends for the inputs in use: the strongest the PC runs in
 // place of the one speech.cpp suggests (#517).
 export const recommendedRecognizer = (catalog: SetupCatalog, language: unknown, sources: SetupSources = BOTH_SOURCES,
-    pc: RecognizerFit = {}): SetupEntry | null => strongestRecognizer(catalog, suggestedRecognizer(catalog, language, sources), pc);
+    pc: RecognizerFit = {}): SetupEntry | null => strongestModel(catalog, suggestedRecognizer(catalog, language, sources), pc);
 
 // One step of the recognition setup.
 // "listening": Listening's own recognition model (#1242). onPc: the model's files are on the PC

@@ -33,12 +33,16 @@ export const isSpeechKind = (kinds: ModelKinds, target: string): boolean => !!mo
 export const userModelFiles = (kinds: ModelKinds, target: string): readonly ModelKindFile[] => modelKind(kinds, target)?.user_files ?? [];
 
 export type CatalogProfile = {
+    // speech.cpp's name of the model, which `stronger` names: a voice's row has no `speech` to say
+    // it. Missing from an older core's answer.
+    name?: string;
     summary: string;
     languages: string[];
     recommended_for: string[];
-    // The recognizers measured more accurate than this one on the same test set in their pinned
-    // model cards, the most accurate first (#517, `stronger` in native/ops/data/speechcpp_asr.json),
-    // on the file the name fetches first. Missing from an older core's answer.
+    // The models measured more accurate than this one, the most accurate first (#517, `stronger` in
+    // native/ops/data/speechcpp_asr.json), on the file the name fetches first: for a recognizer, on
+    // the same test set in their pinned model cards; for a voice, in speech.cpp's own measurements
+    // (decided on 2026-12-11 in PR #2135). Missing from an older core's answer.
     stronger?: readonly string[];
     // The languages for which this recognizer is recommended for the talk AI's proxy conversation,
     // which hears the people around the user through Listening's recognition (`talk_ai` in

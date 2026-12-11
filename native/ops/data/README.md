@@ -22,9 +22,9 @@ speech.cpp のカタログにないことだけを書きます。手で書くデ
 - `offers`: ASTAROT が音声認識のモデルとして出す名前と、そのライセンスの審査です（`docs/internals/licensing.md`、`licenses/speechcpp-models/NOTICE.md`）。`licenses` の各項目は、固定した版のリポジトリの中のパスか、決まった URL です。
 - `id_prefixes`: この表より前からある項目の id の頭です（`haas-ja-v1.0` は `haas-ja-q8` など）。前に取得したファイルを `<root>/<id>/<revision>/` で見つけ直すためのものです。ほかの名前は名前から作ります（`qwen3-asr-06b`）。
 - `tiers`: `profile` の `tier` を、計ったメモリーの最大値（バイト）から決める境目です。1.5 GiB までが `light`、4 GiB までが `medium`、それより上が `heavy` です。
-- `stronger`: speech.cpp が勧める認識モデルの名前ごとに、固定した版のモデルカードが同じ試験セットでそれより正確と測った名前を、正確なものから並べます（#517）。どれも `offers` にあり、元のモデルの言語をすべて扱う名前です。カタログは、名前が最初に取得するファイルの行の `profile.stronger` に載せ、画面はそのうちお使いのPCで使えるものを勧めます。根拠の値は `docs/internals/model-downloads.md` にあります。
+- `stronger`: 勧めるモデルの名前ごとに、それより正確と測った名前を、正確なものから並べます（#517）。認識モデルは、speech.cpp が勧める名前に、固定した版のモデルカードが同じ試験セットでそれより正確と測った名前を挙げます。どれも `offers` にあります。声は、初期設定が言語に勧める名前に、同梱する版の speech.cpp 自身の測定で読み誤りが少なかった名前を挙げます（2026-12-11 の決定、PR #2135）。どれも `profiles` にあり、同じ読み上げのプロファイルのカタログに載る名前です。どちらも、元のモデルの言語をすべて扱う名前です。カタログは、名前が最初に取得するファイルの行の `profile.stronger` に載せ、画面はそのうちお使いのPCで使えるものを勧めます。画面は名前を `profile.name` で探します。根拠の値は `docs/internals/model-downloads.md` にあります。
 - `talk_ai`: 言語ごとに、おしゃべりAIの代理会話に勧める認識モデルの名前です（2026-12-04 の決定、PR #1800）。代理会話は聞き取りの音声認識で周りの人の声を聞くので、画面は代理会話の節で、聞き取りのモデルがこれかどうかを示します。`offers` にあり、その言語を扱う名前です。カタログは、名前が最初に取得するファイルの行の `profile.talk_ai` に言語を載せます。初期設定や入力ごとの勧めは変えません。根拠の値は `docs/internals/model-downloads.md` にあります。
-- `profiles`: 利用者が選ぶ前に比べる情報で、キーは speech.cpp の名前です。
+- `profiles`: 利用者が選ぶ前に比べる情報で、キーは speech.cpp の名前です。カタログは、この名前を `profile.name` に載せます。
   - `summary`: 短い説明の文言のキーです（`locales/` の `model_downloads.summary.<key>`）。
   - `memory`: ファイルの種類ごとのメモリーの最大値です。固定した版のモデルカード（README.md の「Memory」）が `memory_measured_on` の機器で計った値です。モデルカードの GB は 10 進、GiB は 2 進です。
   - `cpu`: `slow` は ASTAROT が CPU で計り、動くが数秒遅れるもの（`docs/internals/model-downloads.md`、2026-11-16）。`practical` は speech.cpp 自体が CPU で動かすもの。`impractical` は CPU で計り、声が途切れるか数秒遅れて始まるもの（読み上げのモデル、i7-1255U、2026-11-16）。`unverified` はそれ以外です。

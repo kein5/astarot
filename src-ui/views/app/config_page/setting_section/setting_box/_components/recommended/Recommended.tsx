@@ -25,6 +25,8 @@ export const useRecommendationReason = () => {
                 { language: names.fromCode(reason.language, reason.language) ?? reason.language })
             : reason.kind === "detects" ? t("recommended.reason.detects", { count: reason.count })
             : reason.kind === "accuracy" ? t(reason.gpu ? "recommended.reason.accuracy_gpu" : "recommended.reason.accuracy", { model: reason.model })
+            : reason.kind === "voice_accuracy"
+                ? t(reason.gpu ? "recommended.reason.voice_accuracy_gpu" : "recommended.reason.voice_accuracy", { model: reason.model })
             : t(`recommended.reason.${reason.kind}`);
         return `${why}\n${t("recommended.advice")}`;
     };

@@ -41,6 +41,7 @@
           },
           "speech": null,
           "profile": {
+            "name": "irodori-tts-mf",
             "summary": "irodori_mf",
             "languages": [
               "ja"
@@ -48,7 +49,9 @@
             "recommended_for": [
               "ja"
             ],
-            "stronger": [],
+            "stronger": [
+              "irodori-tts-v5-mf"
+            ],
             "talk_ai": [],
             "memory_bytes": 2040000000,
             "memory_measured_on": "Apple M5 (Metal)",
@@ -98,6 +101,7 @@
           },
           "speech": null,
           "profile": {
+            "name": "qwen3-tts-0.6b",
             "summary": "qwen3_tts_06b",
             "languages": [
               "de",
@@ -289,6 +293,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "qwen3-asr-0.6b",
             "summary": "qwen3_asr_06b",
             "languages": [
               "ar",
@@ -474,6 +479,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "qwen3-asr-0.6b",
             "summary": "qwen3_asr_06b",
             "languages": [
               "ar",
@@ -627,6 +633,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "qwen3-asr-0.6b",
             "summary": "qwen3_asr_06b",
             "languages": [
               "ar",
@@ -780,6 +787,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "qwen3-asr-0.6b",
             "summary": "qwen3_asr_06b",
             "languages": [
               "ar",
@@ -903,6 +911,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "qwen3-asr-1.7b",
             "summary": "qwen3_asr_17b",
             "languages": [
               "ar",
@@ -1026,6 +1035,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "qwen3-asr-1.7b",
             "summary": "qwen3_asr_17b",
             "languages": [
               "ar",
@@ -1149,6 +1159,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "qwen3-asr-1.7b",
             "summary": "qwen3_asr_17b",
             "languages": [
               "ar",
@@ -1272,6 +1283,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "qwen3-asr-1.7b",
             "summary": "qwen3_asr_17b",
             "languages": [
               "ar",
@@ -1368,6 +1380,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "reazonspeech-v2",
             "summary": "reazonspeech",
             "languages": [
               "ja"
@@ -1440,6 +1453,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "reazonspeech-v2",
             "summary": "reazonspeech",
             "languages": [
               "ja"
@@ -1507,6 +1521,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "reazonspeech-v2",
             "summary": "reazonspeech",
             "languages": [
               "ja"
@@ -1574,6 +1589,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "reazonspeech-v2",
             "summary": "reazonspeech",
             "languages": [
               "ja"
@@ -1641,6 +1657,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "reazonspeech-v2",
             "summary": "reazonspeech",
             "languages": [
               "ja"
@@ -1706,6 +1723,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt_ctc-0.6b-ja",
             "summary": "parakeet_ja",
             "languages": [
               "ja"
@@ -1771,6 +1789,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt_ctc-0.6b-ja",
             "summary": "parakeet_ja",
             "languages": [
               "ja"
@@ -1836,6 +1855,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt_ctc-0.6b-ja",
             "summary": "parakeet_ja",
             "languages": [
               "ja"
@@ -1901,6 +1921,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt_ctc-0.6b-ja",
             "summary": "parakeet_ja",
             "languages": [
               "ja"
@@ -1966,6 +1987,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt_ctc-0.6b-ja",
             "summary": "parakeet_ja",
             "languages": [
               "ja"
@@ -2031,6 +2053,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt_ctc-0.6b-ja-dialogue",
             "summary": "parakeet_ja_dialogue",
             "languages": [
               "ja"
@@ -2098,6 +2121,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt_ctc-0.6b-ja-dialogue",
             "summary": "parakeet_ja_dialogue",
             "languages": [
               "ja"
@@ -2163,6 +2187,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt_ctc-0.6b-ja-dialogue",
             "summary": "parakeet_ja_dialogue",
             "languages": [
               "ja"
@@ -2228,6 +2253,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt_ctc-0.6b-ja-dialogue",
             "summary": "parakeet_ja_dialogue",
             "languages": [
               "ja"
@@ -2293,6 +2319,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt_ctc-0.6b-ja-dialogue",
             "summary": "parakeet_ja_dialogue",
             "languages": [
               "ja"
@@ -2392,6 +2419,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt-0.6b-v3",
             "summary": "parakeet_v3",
             "languages": [
               "bg",
@@ -2525,6 +2553,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt-0.6b-v3",
             "summary": "parakeet_v3",
             "languages": [
               "bg",
@@ -2648,6 +2677,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt-0.6b-v3",
             "summary": "parakeet_v3",
             "languages": [
               "bg",
@@ -2771,6 +2801,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt-0.6b-v3",
             "summary": "parakeet_v3",
             "languages": [
               "bg",
@@ -2894,6 +2925,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "parakeet-tdt-0.6b-v3",
             "summary": "parakeet_v3",
             "languages": [
               "bg",
@@ -2983,6 +3015,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "haas-ja-v1.0",
             "summary": "haas",
             "languages": [
               "ja"
@@ -3048,6 +3081,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "haas-ja-v1.0",
             "summary": "haas",
             "languages": [
               "ja"
@@ -3113,6 +3147,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "haas-ja-v1.0",
             "summary": "haas",
             "languages": [
               "ja"
@@ -3178,6 +3213,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "haas-ja-v1.0",
             "summary": "haas",
             "languages": [
               "ja"
@@ -3243,6 +3279,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "haas-ja-v1.0",
             "summary": "haas",
             "languages": [
               "ja"
@@ -3347,6 +3384,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "nemotron-3.5-transcribe",
             "summary": "nemotron_asr",
             "languages": [
               "ar",
@@ -3490,6 +3528,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "nemotron-3.5-transcribe",
             "summary": "nemotron_asr",
             "languages": [
               "ar",
@@ -3633,6 +3672,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "nemotron-3.5-transcribe",
             "summary": "nemotron_asr",
             "languages": [
               "ar",
@@ -3750,6 +3790,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "cohere-transcribe-2.0",
             "summary": "cohere_asr_2",
             "languages": [
               "ar",
@@ -3841,6 +3882,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "cohere-transcribe-2.0",
             "summary": "cohere_asr_2",
             "languages": [
               "ar",
@@ -3932,6 +3974,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "cohere-transcribe-2.0",
             "summary": "cohere_asr_2",
             "languages": [
               "ar",
@@ -4023,6 +4066,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "cohere-transcribe-2.0",
             "summary": "cohere_asr_2",
             "languages": [
               "ar",
@@ -4114,6 +4158,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "cohere-transcribe-2.0",
             "summary": "cohere_asr_2",
             "languages": [
               "ar",
@@ -4205,6 +4250,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "cohere-transcribe-2.0-nano",
             "summary": "cohere_asr_2_nano",
             "languages": [
               "ar",
@@ -4296,6 +4342,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "cohere-transcribe-2.0-nano",
             "summary": "cohere_asr_2_nano",
             "languages": [
               "ar",
@@ -4387,6 +4434,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "cohere-transcribe-2.0-nano",
             "summary": "cohere_asr_2_nano",
             "languages": [
               "ar",
@@ -4478,6 +4526,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "cohere-transcribe-2.0-nano",
             "summary": "cohere_asr_2_nano",
             "languages": [
               "ar",
@@ -4569,6 +4618,7 @@
             "version": "0.16.0"
           },
           "profile": {
+            "name": "cohere-transcribe-2.0-nano",
             "summary": "cohere_asr_2_nano",
             "languages": [
               "ar",
@@ -4636,6 +4686,7 @@
           },
           "speech": null,
           "profile": {
+            "name": "silero-vad",
             "summary": "silero_vad",
             "languages": [],
             "recommended_for": [],
@@ -4688,6 +4739,7 @@
           },
           "speech": null,
           "profile": {
+            "name": "nemotron-3-diarization",
             "summary": "nemotron_diarization",
             "languages": [],
             "recommended_for": [],
@@ -4742,6 +4794,7 @@
           },
           "speech": null,
           "profile": {
+            "name": "irodori-tts-mf",
             "summary": "irodori_mf",
             "languages": [
               "ja"
@@ -4797,6 +4850,7 @@
           },
           "speech": null,
           "profile": {
+            "name": "qwen3-tts-0.6b",
             "summary": "qwen3_tts_06b",
             "languages": [
               "de",
@@ -4861,6 +4915,7 @@
           },
           "speech": null,
           "profile": {
+            "name": "irodori-tts",
             "summary": "irodori_small",
             "languages": [
               "ja"
@@ -4918,6 +4973,7 @@
           },
           "speech": null,
           "profile": {
+            "name": "irodori-tts-large",
             "summary": "irodori_large",
             "languages": [
               "ja"
@@ -4974,6 +5030,7 @@
           },
           "speech": null,
           "profile": {
+            "name": "irodori-tts-v5",
             "summary": "irodori_v5",
             "languages": [
               "ja"
@@ -5030,6 +5087,7 @@
           },
           "speech": null,
           "profile": {
+            "name": "irodori-tts-v5-mf",
             "summary": "irodori_v5_mf",
             "languages": [
               "ja"
@@ -5084,6 +5142,7 @@
           },
           "speech": null,
           "profile": {
+            "name": "qwen3-tts-1.7b",
             "summary": "qwen3_tts_17b",
             "languages": [
               "de",

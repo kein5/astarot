@@ -2921,6 +2921,10 @@ recommended:
         # #517: measured more accurate than the model speech.cpp suggests, on its model card.
         accuracy: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なかったモデルです。"
         accuracy_gpu: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なく、お使いのGPUのメモリに収まるモデルです。"
+        # A voice in place of the one suggested for the language (decided on 2026-12-11, PR #2135):
+        # speech.cpp measured how many characters speech recognition heard wrong in each voice's speech.
+        voice_accuracy: "speech.cppの測定で、{{model}}より読み誤りが少なかった声です。"
+        voice_accuracy_gpu: "speech.cppの測定で{{model}}より読み誤りが少なく、勧める音声認識のモデルと一緒でもお使いのGPUのメモリに収まる声です。"
         # The recognizer recommended for the talk AI's proxy conversation (decided on 2026-12-04, PR #1800).
         talk_ai: "公開の音声と合成の音声での試験で、人の声に似た雑音には文を書かず、相づちは元のParakeet jaと同じくらい聞き取ったモデルです。"
         built_in: "組み込みのモデルです。ライセンス（MIT）はどの用途にも使え、CPUで動きます。"
