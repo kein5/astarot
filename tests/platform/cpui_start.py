@@ -28,7 +28,10 @@ def isolated_environment(home, **extra):
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(('ASTAROT_', 'VRCT_')) or key in ('ASTAROT_TEST_XVFB',)}
     env.update({key: str(value) for key, value in folders.items()})
-    env.update(ASTAROT_TELEMETRY='off', **extra)
+    # The settings folder named, as docs/spec/ipc-protocol.md asks of a release build tested with
+    # its own XDG folders: the app then keeps out of the single-instance check, and an ASTAROT
+    # running on the same D-Bus session does not take the start as its own second launch.
+    env.update(ASTAROT_CONFIG_DIR=str(folders['XDG_CONFIG_HOME'] / 'astarot'), ASTAROT_TELEMETRY='off', **extra)
     # X11 only: the CI display is Xvfb, and a Wayland socket left in the environment would be
     # preferred to it.
     env.pop('WAYLAND_DISPLAY', None)
@@ -40,10 +43,24 @@ def startup_log(home):
     return Path(home) / '.config/astarot/logs/startup.log'
 
 
-def _window():
+def _session_of(window):
+    """The session of the process that owns `window` (_NET_WM_PID, which winit sets), or None."""
+    owner = subprocess.run(['xdotool', 'getwindowpid', window], capture_output=True, text=True, timeout=5)
+    try:
+        stat = Path('/proc', owner.stdout.strip(), 'stat').read_text(encoding='utf-8')
+        # The fields after the command's name: state, parent, process group, session.
+        return int(stat.rsplit(')', 1)[1].split()[3])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _window(session):
+    """The main window of a process in `session`. The app starts a session of its own, and an
+    AppImage's runtime starts the app as its child in it: another ASTAROT on the same display is
+    never the one looked at."""
     found = subprocess.run(['xdotool', 'search', '--onlyvisible', '--name', TITLE],
                            capture_output=True, text=True, timeout=5)
-    ids = found.stdout.split()
+    ids = [window for window in found.stdout.split() if _session_of(window) == session]
     if len(ids) != 1:
         return None
     geometry = subprocess.check_output(['xdotool', 'getwindowgeometry', '--shell', ids[0]], text=True, timeout=5)
@@ -82,9 +99,13 @@ def assert_cpui_starts(command, output, *, env_extra=None, timeout=60):
             deadline = time.monotonic() + timeout
             window = None
             while time.monotonic() < deadline:
-                assert process.poll() is None, f'the app exited with {process.returncode} before its window was ready'
+                if process.poll() is not None:
+                    console.flush()
+                    said = (output / 'cpui-start.log').read_text(encoding='utf-8', errors='replace').splitlines()
+                    raise AssertionError(f'the app exited with {process.returncode} before its window was ready; '
+                                         f'its last output: {said[-20:]}')
                 if log.is_file() and READY in log.read_text(encoding='utf-8', errors='replace'):
-                    window = _window()
+                    window = _window(process.pid)
                     if window:
                         break
                 time.sleep(.2)
