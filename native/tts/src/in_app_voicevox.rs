@@ -242,15 +242,18 @@ impl InAppVoicevox {
 
     /// Where the worker that reads aloud computes, and the device its start asked for, for the
     /// resource budget (#1971). Both are read from one state, so that they are of the same worker.
-    /// None while none starts or runs. The saved device may have changed since: a worker is
-    /// replaced only at the next message.
+    /// None while none starts or runs, also once the worker's process has ended by itself (its
+    /// output closed) before a message or a stop has seen it. The saved device may have changed
+    /// since: a worker is replaced only at the next message.
     pub fn placement(&self) -> Option<Placement> {
+        let worker = locked(&self.shared.worker);
+        let runs = worker.as_ref().is_some_and(|worker| worker.alive.load(Ordering::SeqCst));
         match &*locked(&self.shared.state) {
             State::Starting { device, model } => Some(Placement { runs: *device, asked: *device, model: model.clone() }),
-            State::Ready { asked, gpu, model, .. } => {
+            State::Ready { asked, gpu, model, .. } if runs => {
                 Some(Placement { runs: if *gpu { Device::Gpu } else { Device::Cpu }, asked: *asked, model: model.clone() })
             }
-            State::Stopped | State::Failed(_) => None,
+            State::Ready { .. } | State::Stopped | State::Failed(_) => None,
         }
     }
 
@@ -820,6 +823,26 @@ mod tests {
         waits_without_the_state(&voicevox, current);
         starting.join().unwrap().unwrap();
         assert_eq!(voicevox.status()["state"], "ready");
+    }
+
+    /// A worker whose process ends by itself, with no message or stop to see it, is not counted
+    /// where it ran (#1971); the next start's worker is.
+    #[test]
+    fn a_worker_that_ended_by_itself_has_no_placement() {
+        let launcher = FakeLauncher::new(2.0);
+        let voicevox = engine(launcher.clone());
+        voicevox.prepare(Device::Gpu, 3, &|| false).unwrap();
+        let worker = locked(&voicevox.shared.worker).clone().unwrap();
+        // The stand-in ends and closes its output, as a worker's process that exits.
+        let _ = worker.send(&Request::Quit);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while worker.alive.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "the worker's output stays open");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(voicevox.placement(), None);
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        assert_eq!(voicevox.placement(), Some(Placement { runs: Device::Cpu, asked: Device::Cpu, model: files().model }));
     }
 
     #[test]
