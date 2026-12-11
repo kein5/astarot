@@ -65,14 +65,20 @@ class CollectTest(unittest.TestCase):
     def test_merges_the_executables_and_keeps_own_code_without_texts(self):
         app, worker = package(self.folder, "app", source=None), package(self.folder, "worker", source=None)
         voicevox = package(self.folder, "voicevox", source=None)
+        cpui, only_cpui = package(self.folder, "cpui-app", source=None), package(self.folder, "drawing")
         shared = package(self.folder, "shared", files=("LICENSE-MIT", "LICENSE-APACHE", "README.md"))
-        graphs = {"src-tauri/Cargo.toml": meta(app["id"], [app, shared], {app["id"]: [(shared["id"], NORMAL)]}),
+        graphs = {"native/app/Cargo.toml": meta(cpui["id"], [cpui, shared, only_cpui],
+                                                {cpui["id"]: [(shared["id"], NORMAL), (only_cpui["id"], NORMAL)]}),
+                  "src-tauri/Cargo.toml": meta(app["id"], [app, shared], {app["id"]: [(shared["id"], NORMAL)]}),
                   "native/rvc-runtime/Cargo.toml": meta(worker["id"], [worker, shared],
                                                         {worker["id"]: [(shared["id"], NORMAL)]}),
                   "native/voicevox/Cargo.toml": meta(voicevox["id"], [voicevox, shared],
                                                      {voicevox["id"]: [(shared["id"], NORMAL)]})}
         crates = rl.collect("x86_64-pc-windows-msvc", load=self.load_for(graphs))
-        self.assertEqual(crates[("shared", "1.0.0")]["binaries"], ["astarot", "astarot-rvc-worker", "astarot-voicevox-worker"])
+        self.assertEqual(crates[("shared", "1.0.0")]["binaries"],
+                         ["astarot-app", "astarot", "astarot-rvc-worker", "astarot-voicevox-worker"])
+        # What only the CPUI app uses is in the list too: the packages install it as astarot.
+        self.assertEqual(crates[("drawing", "1.0.0")]["binaries"], ["astarot-app"])
         self.assertEqual(set(crates[("shared", "1.0.0")]["files"]), {"LICENSE-MIT", "LICENSE-APACHE"})
         self.assertTrue(crates[("app", "1.0.0")]["local"])
         self.assertEqual(crates[("app", "1.0.0")]["files"], {})
@@ -83,7 +89,8 @@ class CollectTest(unittest.TestCase):
         graph = meta(app["id"], [app, bare], {app["id"]: [(bare["id"], NORMAL)]})
         crates = rl.collect("x86_64-pc-windows-msvc", load=self.load_for(
             {"src-tauri/Cargo.toml": graph, "native/rvc-runtime/Cargo.toml": meta(app["id"], [app], {}),
-             "native/voicevox/Cargo.toml": meta(app["id"], [app], {})}))
+             "native/voicevox/Cargo.toml": meta(app["id"], [app], {}),
+             "native/app/Cargo.toml": meta(app["id"], [app], {})}))
         files = crates[("dwrote", "0.11.5")]["files"]
         self.assertEqual(files, {"LICENSE": rl.SUPPLEMENTS / "dwrote-0.11.5/LICENSE"})
 
@@ -94,7 +101,8 @@ class CollectTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             rl.collect("x86_64-pc-windows-msvc", load=self.load_for(
                 {"src-tauri/Cargo.toml": graph, "native/rvc-runtime/Cargo.toml": meta(app["id"], [app], {}),
-             "native/voicevox/Cargo.toml": meta(app["id"], [app], {})}))
+                 "native/voicevox/Cargo.toml": meta(app["id"], [app], {}),
+                 "native/app/Cargo.toml": meta(app["id"], [app], {})}))
         self.assertIn("unreviewed 9.9.9", str(raised.exception))
 
 
@@ -149,7 +157,10 @@ class SupplementsTest(unittest.TestCase):
             self.assertEqual(on_disk, set(entry["files"]), key)
             for name, url in entry["files"].items():
                 self.assertTrue(url.startswith("https://"), (key, name))
-                self.assertGreater((rl.SUPPLEMENTS / key / name).stat().st_size, 500, (key, name))
+                # A license text is longer than an error page's first line; a list of the authors
+                # for copyright purposes (AccessKit's AUTHORS) may be shorter.
+                minimum = 200 if name == "AUTHORS" else 500
+                self.assertGreater((rl.SUPPLEMENTS / key / name).stat().st_size, minimum, (key, name))
 
 
 class NoticeTest(unittest.TestCase):

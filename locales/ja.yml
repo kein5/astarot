@@ -103,7 +103,7 @@ voice:
         vc_engine_format_invalid: "このモデルの形式には対応していません。RVCで使えるのは、v1かv2で、標本化周波数が32k・40k・48kのモデルです。"
         vc_router_timeout: "変換の処理が応答しません。もう一度開始してください。繰り返すときはASTAROTを再起動してください。"
         vc_router_failed: "変換の処理を始められませんでした。もう一度開始してください。繰り返すときはASTAROTを再起動してください。"
-        vc_cleanup_failed: "変換を止めるときの後片付けが終わりませんでした。ASTAROTを再起動してください。"
+        vc_cleanup_failed: "変換を止めるときの後片付けが終わりませんでした。もう一度開始するには、ASTAROTを再起動してください。"
         vc_ready_invalid: "変換の準備ができませんでした。選んだモデルと実行環境を確かめてから、もう一度開始してください。"
         direct_voice_stop_required: "音声経路を変える前に入力の転送を停止してください。"
     routing: "音声経路"
@@ -3087,6 +3087,7 @@ voice_audition:
         vc_runtime_missing: "変換の実行環境がありません。「モデルと実行環境」で実行環境を取得してから試聴してください。"
         vc_worker_stalled: "変換の処理が応答しなくなったので止めました。もう一度押してください。"
         vc_worker_eof: "変換の処理が途中で止まりました。もう一度押してください。"
+        vc_cleanup_failed: "試聴で使った変換の後片付けが終わりませんでした。もう一度押せば試聴できます。ASTAROTの再起動は要りません。"
     blocked:
         not_in_use: "試聴できるのは使用中のモデルだけです。"
         monitor_off: "試聴はモニター出力先で再生します。「自分のスピーカーでも聞く」をオンにすると試聴できます。"
@@ -4342,10 +4343,11 @@ resource_usage:
         failed: "使用量を測れませんでした。"
 
 # #1925: オフのメインスイッチのツールチップに出す、オンにしたときに増える量の見込み。メモリごとに1本の
-# 棒で、オンの機能が使う量の上に、この機能で増える分を積む。
+# 棒で、いま使っている量の上に、この機能で増える分を積む。いま使っている量は、オンの機能が使う量と、
+# 止めても終わりを確かめられなかったプロセスの分（#2136）。
 resource_forecast:
     title: "オンにしたときの見込み"
-    in_use: "いまオンの機能 {{amount}}"
+    in_use: "いま使っている量 {{amount}}"
     adds: "この機能 +{{amount}}"
     adds_none: "この機能で増える分はありません"
     adds_unmeasured: "この機能で増える分は、まだ測っていません"
@@ -4355,7 +4357,7 @@ resource_forecast:
         over_line: "上限を超え、VRChatの分まで使います。"
         past: "メモリ全体を超えます。アプリが重くなったり止まったりすることがあります。"
     partial_adds: "この機能が読み込むモデルの一部は、まだ測っていません。実際はもっと増えることがあります。"
-    partial_in_use: "いまオンの機能のモデルの一部は、まだ測っていません。実際はもっと使っていることがあります。"
+    partial_in_use: "いま使っているモデルの一部は、まだ測っていません。実際はもっと使っていることがあります。"
     # CPUは数字でなく段階で示す。機能を同時に使うと、それぞれの分を足した量より増えることがあるため。
     cpu: "CPUの負荷：{{level}}"
     cpu_level:
@@ -4373,14 +4375,26 @@ cpui:
         # 保存してあるが、選択肢にはない値。
         current_value: "{{value}}（現在の設定）"
         # The Updater page (native/ui/src/updater_page.rs). It downloads an update and checks its
-        # signature; installing it is not part of this screen yet.
+        # signature, and then installs it with a button of its own (app_update.install).
         updater:
-            policy_fetch: "新しいバージョンはGitHub Releasesから取得します。この画面では、ダウンロードと署名の確認までを行います。この画面からのインストールには、まだ対応していません。"
             fetch: "{{version}}をダウンロードして署名を確認する"
             stop: "ダウンロードを中止"
             stopped: "ダウンロードを中止しました。ファイルは残っていません。"
-            verified: "バージョン{{version}}をダウンロードし、署名を確認しました。この画面からのインストールには、まだ対応していません。"
+            verified: "バージョン{{version}}をダウンロードし、署名を確認しました。"
+            # A version that is out, whose release has no file this copy can install itself.
+            by_hand: "この版は、この画面からは入れられません。リリースのページから入手してください。"
             saved_at: "ダウンロードしたファイル:"
+            # The file a download kept was removed before it was installed.
+            fetched_file_gone: "ダウンロードしたファイルが見つかりません。もう一度ダウンロードしてください。"
+            # Why an install was refused, where the folder of the app is the cause.
+            install_not_writable: "ASTAROTのあるフォルダーに書き込めないため、更新を入れられませんでした。今の版はそのまま使えます。新しい版はリリースのページから入手してください。"
+            install_holds_user_data: "ASTAROTのフォルダーには設定やデータも入っていて、フォルダーを置き換えるとそれも消えるため、更新を入れませんでした。今の版はそのまま使えます。新しい版はリリースのページから入手してください。"
+            install_holds_other_files: "ASTAROTのフォルダーに新しい版にないファイルやフォルダーがあり、フォルダーを置き換えるとそれも消えるため、更新を入れませんでした。今の版はそのまま使えます。それらをフォルダーの外に移してからもう一度試すか、新しい版をリリースのページから入手してください。"
+            install_not_replaceable: "ASTAROTのフォルダーがあるドライブでは、フォルダーを一度に置き換えられず、途中で止まるとASTAROTがなくなるおそれがあるため、更新を入れませんでした。今の版はそのまま使えます。新しい版はリリースのページから入手してください。"
+            install_started_inside: "ASTAROTを自分のフォルダーの中の、新しい版にないフォルダーから起動していて、再起動でもそこから起動するため、更新を入れませんでした。今の版はそのまま使えます。別のフォルダーから起動してもう一度試すか、新しい版をリリースのページから入手してください。"
+            install_replaced_meanwhile: "同じ場所から起動した別のASTAROTが、この間に別の版を入れたため、更新を入れませんでした。今の版はそのまま使えます。ASTAROTを起動し直すと、入った版になります。そのあとで、もう一度更新を確かめてください。"
+            # A notice at the start after an install that failed once the app had ended.
+            not_installed: "更新を入れられませんでした。更新を入れずにASTAROTを起動し直しました。"
             changed: "いま公開されているのは、ボタンの版ではなくバージョン{{version}}です。何もダウンロードしていません。{{version}}を入手するには、もう一度ダウンロードしてください。"
             # A notice, when the check at start finds a newer version.
             update_ready: "バージョン{{version}}が公開されています。設定の「アップデート」で確認できます。"

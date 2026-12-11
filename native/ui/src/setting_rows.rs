@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use astarot_i18n::{Key, errors, tr};
 use cpui::{Response, Ui};
-use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, SwitchOptions, scaled_switch, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, SwitchOptions, lead_description, scaled_switch, setting_row_with_focus, setting_row_with_lead, status_readout};
 use serde_json::Value;
 
 use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
@@ -127,6 +127,28 @@ impl Writes {
     pub fn refuse_for_test(&mut self, id: &'static str, words: &str) {
         self.refusals.insert(id, words.to_owned());
     }
+
+    /// Takes a change of the row as sent and not yet answered, for a screen drawn without a core.
+    /// As [`Self::send`] does, it takes away the row's last refusal.
+    #[doc(hidden)]
+    pub fn hold_for_test(&mut self, id: &'static str) {
+        self.refusals.remove(id);
+        self.codes.remove(id);
+        self.pending.push((id, RequestSlot::new()));
+    }
+
+    /// Takes the core's answer to a change held by [`Self::hold_for_test`] as given: saved, or
+    /// refused with `refused`.
+    #[doc(hidden)]
+    pub fn answer_for_test(&mut self, id: &'static str, refused: Option<&str>) {
+        self.pending.retain(|(row, _)| *row != id);
+        if let Some(words) = refused {
+            self.refusals.insert(id, words.to_owned());
+        }
+        if !self.ended.contains(&id) {
+            self.ended.push(id);
+        }
+    }
 }
 
 /// A row with one switch: a setting that is on or off.
@@ -144,25 +166,77 @@ pub struct SwitchRow<'a> {
     pub blocked: Option<&'a str>,
 }
 
+/// A row with one switch whose name is followed by a sentence that stays on screen: what the
+/// setting sends out of the PC, or what turning it on changes beyond the switch (`DESIGN.md`).
+/// The details are the hint after that sentence, not after the name.
+pub struct LeadSwitchRow<'a> {
+    /// The row's id among the settings the search finds ([`SETTINGS`](crate::settings_frame::SETTINGS)).
+    pub id: &'static str,
+    pub label: Key,
+    /// The sentence under the name, read before the switch is pressed.
+    pub lead: Key,
+    /// The hint after the sentence.
+    pub details: Key,
+    /// The saved value.
+    pub on: bool,
+    /// The setting's name in its endpoints (`/set/enable/<name>`, `/set/disable/<name>`).
+    pub name: &'static str,
+    /// Why the setting cannot be changed now, in words: said under the switch, which takes no
+    /// press meanwhile.
+    pub blocked: Option<&'a str>,
+}
+
+/// What a row with a switch says beside the switch.
+enum SwitchWords {
+    /// The row's description, as the hint of its name.
+    Hint(Option<String>),
+    /// A sentence that stays on screen under the name, with the details as its hint.
+    Lead { lead: String, details: String },
+}
+
 /// Draws a row with a switch. A press asks the core for the other value.
 pub fn switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &mut Writes, link: Option<&CoreLink>, row: SwitchRow<'_>) {
+    let words = SwitchWords::Hint(row.description.map(|key| key.to_string()));
+    draw_switch_row(ui, theme, page, writes, link, row, words);
+}
+
+/// Draws a row with a switch and a sentence under its name ([`setting_row_with_lead`]). The
+/// switch is described by the sentence, then the details. A press asks the core for the other
+/// value.
+pub fn switch_row_with_lead(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &mut Writes, link: Option<&CoreLink>, row: LeadSwitchRow<'_>) {
+    let words = SwitchWords::Lead { lead: row.lead.to_string(), details: row.details.to_string() };
+    let row = SwitchRow { id: row.id, label: row.label, description: None, on: row.on, name: row.name, blocked: row.blocked };
+    draw_switch_row(ui, theme, page, writes, link, row, words);
+}
+
+/// Draws a row with a switch that says `words` beside it; the row's own description is not read.
+fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, writes: &mut Writes, link: Option<&CoreLink>, row: SwitchRow<'_>, words: SwitchWords) {
     let label = row.label.to_string();
-    let description = row.description.map(|key| key.to_string());
+    // What the switch tells assistive technology: the hint's words, or the sentence, then the
+    // details.
+    let described = match &words {
+        SwitchWords::Hint(description) => description.clone(),
+        SwitchWords::Lead { lead, details } => Some(lead_description(lead, details)),
+    };
     let ready = link.is_some_and(CoreLink::is_ready);
     let disabled = !ready || writes.is_pending(row.id) || row.blocked.is_some();
     let mut pressed = false;
-    setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
+    let control = |ui: &mut Ui<'_>| {
         let mut focused = false;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let mut shown = row.on;
-            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: description.as_deref(), ..SwitchOptions::default() });
+            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), ..SwitchOptions::default() });
             land(ui, page, row.id, &response, disabled);
             pressed = response.changed();
             focused = response.focused();
             said_under(ui, theme, row.blocked, writes.refusal(row.id));
         });
         focused
-    });
+    };
+    match &words {
+        SwitchWords::Hint(description) => setting_row_with_focus(ui, theme, &label, description.as_deref(), control),
+        SwitchWords::Lead { lead, details } => setting_row_with_lead(ui, theme, &label, lead, details, control),
+    }
     if pressed
         && !disabled
         && let Some(link) = link

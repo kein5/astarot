@@ -644,6 +644,8 @@ fn what_the_check_at_start_found_reaches_the_updater_page_and_is_said_once() {
     let offered = page.offered().expect("an offer");
     assert_eq!(offered.version, "9.9.9");
     assert_eq!(offered.notes_url, "https://github.com/kein5/astarot/releases/tag/v9.9.9");
+    // A line that does not say whether it can be installed from here is taken to be.
+    assert!(offered.installable);
 
     // The same line is a notice for whichever window is open, told once.
     let mut notices = Notices::new();
@@ -652,6 +654,45 @@ fn what_the_check_at_start_found_reaches_the_updater_page_and_is_said_once() {
     assert!(told.iter().any(|notice| notice.text == "Version 9.9.9 is available. See Settings > Updater."), "{told:?}");
     notices.poll(link);
     assert!(notices.take().is_empty());
+    assert!(link.shutdown(TIMEOUT));
+}
+
+/// The app's updater as the core asks it: version 9.9.9 is out, and its release has no file this
+/// copy installs.
+struct NewerIsOutByHand;
+
+impl astarot_core::controller::updates::SoftwareUpdates for NewerIsOutByHand {
+    fn check(&self, _channel: &str) -> serde_json::Value {
+        serde_json::json!({ "is_update_available": true, "new_version": "9.9.9", "channel": "stable", "installable": false })
+    }
+    fn releases(&self, _channel: &str) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+    fn install(&self, _target_version: Option<&str>, _channel: &str) -> astarot_core::controller::updates::UpdateOutcome {
+        astarot_core::controller::updates::UpdateOutcome::DownloadFailed
+    }
+}
+
+#[test]
+fn a_version_the_check_at_start_found_without_a_file_of_this_copy_is_offered_to_get_by_hand() {
+    use astarot_ui::updater_page::UPDATE_INFO_LINE;
+
+    let run = Run::start_with(|settings, services| {
+        settings["CHECK_SOFTWARE_UPDATES"] = serde_json::json!(true);
+        services.software_updates = Arc::new(NewerIsOutByHand);
+    });
+    run.ready();
+    let link = &run.link;
+    let config = link.backend().core().config();
+    eventually("the core says what its check found", || link.latest_push(UPDATE_INFO_LINE).is_some());
+
+    // As a check of the page's own says it: no download is offered.
+    let mut page = UpdaterPage::new();
+    page.poll(Some(link), config);
+    assert_eq!(*page.status(), UpdateStatus::Available);
+    let offered = page.offered().expect("an offer");
+    assert_eq!(offered.version, "9.9.9");
+    assert!(!offered.installable);
     assert!(link.shutdown(TIMEOUT));
 }
 
@@ -768,7 +809,7 @@ impl UpdateService for FetchesWhenLetGo {
         false
     }
     fn check_for_update(&self, _: UpdateChannel) -> UpdateCheckResult {
-        UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: None }
+        UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: None, installable: true }
     }
     fn mode(&self) -> UpdateMode {
         UpdateMode::Install

@@ -5,6 +5,12 @@ GUI/native library license audit. Original VRCT, speech.cpp and Python notices
 remain in the frozen payload. Added GTK/WebKit/GLib and their dependencies need
 the project's final native-library inventory and redistribution audit before publication.
 
+From 0.9.0-beta.1 the release AppImage holds the CPUI app, and its build runs
+linuxdeploy without the GTK plugin. That AppImage carries no GTK, WebKitGTK or
+GLib library: besides the app's own `_internal`, the only library it bundles is
+the libpipewire fallback below. The GTK plugin's license stays here for
+AppImages of the Tauri app (`tools/build_linux.py --app tauri`).
+
 - Type2 runtime: AppImage/type2-runtime, commit
   `fedfad51acc2860b2916a1eef32ba4a500ff31ef`, MIT source license reproduced here.
   https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef

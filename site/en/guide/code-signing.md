@@ -15,7 +15,7 @@ Only binaries built by this project's GitHub Actions release pipeline from the p
 
 ## Privacy policy
 
-ASTAROT runs on your PC. It does not transfer your information to other networked systems unless you specifically request it: for example, when you use an online translation, AI or speech recognition service with your own API key, when you agree to download a model, or when you choose to send usage data. There are two exceptions: the update check at start, which you can turn off, and on Windows the connections of WebView2, a component from Microsoft. Both are described below. [What is sent outside](./privacy#what-is-sent-outside) lists what each feature sends and where.
+ASTAROT runs on your PC. It does not transfer your information to other networked systems unless you specifically request it: for example, when you use an online translation, AI or speech recognition service with your own API key, when you agree to download a model, or when you choose to send usage data. There are two exceptions: the update check at start, which you can turn off, and on Windows with 0.8.x the connections of WebView2, a component from Microsoft. Both are described below. [What is sent outside](./privacy#what-is-sent-outside) lists what each feature sends and where.
 
 ### Usage data
 
@@ -31,4 +31,4 @@ At start, the app asks GitHub, through the developers' server on Cloudflare, whe
 
 ### Components from other projects
 
-On Windows, the component that draws the window (WebView2) connects to Microsoft's servers for its own safety checks and updates. The app's settings cannot stop it. If you download "ONNX Runtime · DirectML", its license says DirectML may collect information about you and your use of it and send it to Microsoft. [What is sent outside](./privacy#what-is-sent-outside) has the details.
+On Windows, 0.8.x draws its window with a component from Microsoft (WebView2), which connects to Microsoft's servers for its own safety checks and updates. The app's settings cannot stop it. The new interface that ASTAROT draws by itself, from 0.9.0-beta.1, does not use WebView2. If you download "ONNX Runtime · DirectML", its license says DirectML may collect information about you and your use of it and send it to Microsoft. [What is sent outside](./privacy#what-is-sent-outside) has the details.

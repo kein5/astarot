@@ -117,13 +117,20 @@ impl Core {
     }
 
     /// `_delTranslationEngineAuthKey` (and `delDeeplAuthKey`, which has no models). The session
-    /// made with the key goes with it, so no translation or check takes it up again (#2054).
+    /// made with the key goes with it, so no translation or check takes it up again (#2054). It
+    /// goes before the key: deleting the key starts a new translation history, and a message
+    /// admitted from then on is not to send its text with the key (`Core::drop_then_save`, #2126).
     pub(crate) fn delete_translation_key(&self, engine: &str, models: Option<(Setting<Vec<Value>>, Setting<Option<String>>)>) -> Reply {
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_key(keys::AUTH_KEYS, engine, None).is_err() {
+        if !self.drop_then_save(engine, || self.config().update_key(keys::AUTH_KEYS, engine, None).is_ok()) {
             return Reply::status(500, "Internal error");
         }
-        self.forget_translator(engine);
+        self.key_deleted(engine, models)
+    }
+
+    /// The rest of a translation key's delete once its session is gone and the key deleted, under
+    /// the credential lock: its models, its status and the engine list, told to the UI.
+    pub(crate) fn key_deleted(&self, engine: &str, models: Option<(Setting<Vec<Value>>, Setting<Option<String>>)>) -> Reply {
         if let Some((list, selected)) = models {
             self.forget_models(list, selected);
         }

@@ -103,7 +103,7 @@ voice:
         vc_engine_format_invalid: "This model's format is not supported. RVC can use v1 or v2 models with a sample rate of 32k, 40k or 48k."
         vc_router_timeout: "The conversion is not responding. Start again. If it keeps happening, restart ASTAROT."
         vc_router_failed: "The conversion could not start. Start again. If it keeps happening, restart ASTAROT."
-        vc_cleanup_failed: "Cleaning up after stopping the conversion did not finish. Restart ASTAROT."
+        vc_cleanup_failed: "Cleaning up after stopping the conversion did not finish. To start again, restart ASTAROT."
         vc_ready_invalid: "The conversion could not get ready. Check the model and the runtime you chose, then start again."
         direct_voice_stop_required: "Stop input forwarding before changing the audio route."
     routing: "Audio route"
@@ -3099,6 +3099,7 @@ voice_audition:
         vc_runtime_missing: "The conversion runtime is missing. Get it under \"Models and runtime\" before playing a sample."
         vc_worker_stalled: "The conversion stopped answering and was stopped. Press again."
         vc_worker_eof: "The conversion stopped partway. Press again."
+        vc_cleanup_failed: "Cleaning up after the sample's conversion did not finish. Press again to play a sample. ASTAROT does not need a restart."
     blocked:
         not_in_use: "Only the model in use can play a sample."
         monitor_off: "Samples play on the monitor output. Turn on \"Hear it on my speakers\" to play one."
@@ -4356,10 +4357,11 @@ resource_usage:
         failed: "Usage could not be measured."
 
 # #1925: what turning a main switch on is predicted to add, shown in the tooltip of a switch that
-# is off. One bar per memory: what the switches on use, with what this one adds stacked on it.
+# is off. One bar per memory: what is in use now, with what this one adds stacked on it. What is in
+# use now is what the switches on use, with what a process a stop left running holds (#2136).
 resource_forecast:
     title: "If you turn it on"
-    in_use: "Features on now {{amount}}"
+    in_use: "In use now {{amount}}"
     adds: "This feature +{{amount}}"
     adds_none: "This feature adds nothing more"
     adds_unmeasured: "What this feature adds is not measured yet"
@@ -4369,7 +4371,7 @@ resource_forecast:
         over_line: "Goes past the limit and uses VRChat's share."
         past: "More than the whole memory. Apps may slow down or stop."
     partial_adds: "Some models this feature loads are not measured yet. It may add more."
-    partial_in_use: "Some models of the features on now are not measured yet. They may use more."
+    partial_in_use: "Some models in use now are not measured yet. They may use more."
     # The CPU is a level, not a figure: features together can use more than each alone.
     cpu: "CPU load: {{level}}"
     cpu_level:
@@ -4387,14 +4389,26 @@ cpui:
         # A choice that is saved but is not among the ones offered.
         current_value: "{{value}} (current setting)"
         # The Updater page (native/ui/src/updater_page.rs). It downloads an update and checks its
-        # signature; installing it is not part of this screen yet.
+        # signature, and then installs it with a button of its own (app_update.install).
         updater:
-            policy_fetch: "New versions come from GitHub Releases. This screen downloads one and checks its signature. Installing it from here is not available yet."
             fetch: "Download {{version}} and check its signature"
             stop: "Stop the download"
             stopped: "The download was stopped. Nothing was kept."
-            verified: "Version {{version}} was downloaded and its signature was verified. Installing it from this screen is not available yet."
+            verified: "Version {{version}} was downloaded and its signature was verified."
+            # A version that is out, whose release has no file this copy can install itself.
+            by_hand: "This version cannot be installed from this screen. Get it from its release page."
             saved_at: "Downloaded file:"
+            # The file a download kept was removed before it was installed.
+            fetched_file_gone: "The downloaded file is no longer there. Download it again."
+            # Why an install was refused, where the folder of the app is the cause.
+            install_not_writable: "Could not install the update, because the folder ASTAROT is in cannot be written to. The current version keeps working. Get the new version from the releases page."
+            install_holds_user_data: "Could not install the update, because ASTAROT's folder also holds your settings or data, which replacing the folder would remove. The current version keeps working. Get the new version from the releases page."
+            install_holds_other_files: "Could not install the update, because ASTAROT's folder holds files or folders that are not part of the new version, which replacing the folder would remove. The current version keeps working. Move them out of the folder and try again, or get the new version from the releases page."
+            install_not_replaceable: "Could not install the update, because the drive ASTAROT's folder is on cannot replace a folder in one step, and a replacement stopped halfway could leave no ASTAROT. The current version keeps working. Get the new version from the releases page."
+            install_started_inside: "Could not install the update, because ASTAROT was started from a folder inside its own folder that the new version does not have, and the restart would start it there again. The current version keeps working. Start ASTAROT from another folder and try again, or get the new version from the releases page."
+            install_replaced_meanwhile: "Could not install the update, because another ASTAROT started from the same place installed a version while this one was running. The current version keeps working. Restart ASTAROT to use the version installed now, then check for updates again."
+            # A notice at the start after an install that failed once the app had ended.
+            not_installed: "Could not install the update. ASTAROT started again without it."
             changed: "Version {{version}} is out now, not the version on the button. Nothing was downloaded. Download it again to get {{version}}."
             # A notice, when the check at start finds a newer version.
             update_ready: "Version {{version}} is available. See Settings > Updater."

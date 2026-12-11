@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test, vi } from "vitest";
 import type { TestContext } from "vitest";
-import { hooks, loadModule, find, unchecked, findIn, setRef, nodesIn } from "../../logics/test/hookHarness.ts";
+import { hooks, loadModule, find, unchecked, findIn, setRef, nodesIn, stubGlobals } from "../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../logics/test/hookHarness.ts";
 import { deferred, flush } from "../../logics/test/bridgeHarness.ts";
 import * as status from "../../logics/companion/status.ts";
@@ -10,6 +10,7 @@ import * as hexagram from "../../logics/companion/hexagram.ts";
 import * as motion from "../../../packages/segal/src/motion.ts";
 import type { CompanionStatus } from "../../logics/companion/status.ts";
 import type { CompanionBridge, CompanionResources, HandleLayout } from "../../logics/companion/bridge.ts";
+import * as wholeRepaint from "../../logics/common/wholeRepaint.ts";
 
 const off = { on: false, pending: false };
 // Turned three points (TRAY_COMPANION_ROTATION, #1502): at the right edge the voice changer,
@@ -80,6 +81,7 @@ async function setup(context: TestContext, { layout = { out: true, edge: "right"
         "../../logics/companion/status.ts": status,
         "../../logics/companion/hexagram.ts": hexagram,
         "astarot-segal": motion,
+        "../../logics/common/wholeRepaint.ts": wholeRepaint,
     });
     const { CompanionHandle } = page;
     const render = () => runtime.render(CompanionHandle, { bridge });
@@ -115,6 +117,52 @@ test("hidden at its edge it draws nothing; out, it draws the hexagram with the s
     assert.equal(s.point("main_page.rvc").props["data-pending"], true);
     // At the right edge the three points facing left show: the voice changer, listening and chat reading.
     assert.deepEqual(s.shown(), ["main_page.rvc", "main_page.transcription_receive", "main_page.ocr"]);
+});
+
+// WebKitGTK 2.54 without the GPU keeps only the last change of a transparent window
+// (src-tauri/src/whole_repaint.rs): when the shell says so, the hexagram changes a layer as large as
+// its window on every frame while it is out, so that every frame draws all of it, and stops once it
+// is in.
+test("when the shell says so, the hexagram draws itself whole on every frame while it is out", async context => {
+    const layers: { removed: boolean; style: Record<string, string> }[] = [];
+    const frames = new Map<number, () => void>();
+    let next = 0;
+    stubGlobals(context, {
+        [wholeRepaint.WHOLE_REPAINT_GLOBAL]: true,
+        document: {
+            createElement: () => {
+                const layer = { removed: false, style: {}, setAttribute: () => {}, remove: () => { layer.removed = true; } };
+                return layer;
+            },
+            body: { prepend: (layer: (typeof layers)[number]) => { layers.push(layer); } },
+        },
+        requestAnimationFrame: (step: () => void) => { next += 1; frames.set(next, step); return next; },
+        cancelAnimationFrame: (handle: number) => { frames.delete(handle); },
+    });
+    const away = { out: false, edge: "right", x: 0, y: 0, width: 0, height: 0, leaving: false };
+    const s = await setup(context, { layout: away });
+    assert.equal(layers.length, 0, "hidden at its edge, there is nothing to draw");
+    s.state.layout = { out: true, edge: "right", x: 330, y: 120, width: 360, height: 240, leaving: false };
+    await s.callbacks.layout();
+    await s.settle();
+    assert.equal(layers.length, 1);
+    assert.equal(frames.size, 1, "the next frame changes it again");
+    const before = layers[0].style.backgroundColor;
+    const due = [...frames.values()];
+    frames.clear();
+    for (const step of due) step();
+    assert.notEqual(layers[0].style.backgroundColor, before);
+    // Sliding back in still draws whole; gone in, it stops.
+    s.state.layout = { ...s.state.layout, leaving: true };
+    await s.callbacks.layout();
+    await s.settle();
+    assert.equal(layers.length, 1);
+    assert.equal(layers[0].removed, false);
+    s.state.layout = away;
+    await s.callbacks.layout();
+    await s.settle();
+    assert.equal(layers[0].removed, true);
+    assert.equal(frames.size, 0);
 });
 
 // #536: each triangle carries its feature's icon, Lilac while the switch is on, Off-White while it

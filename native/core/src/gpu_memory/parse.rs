@@ -50,6 +50,47 @@ pub fn pci_address(text: &str) -> Option<String> {
     valid.then(|| format!("{domain:04x}:{rest}"))
 }
 
+/// A number sysfs writes in hex, as a PCI device's `vendor`, `device` and `revision` (`0x1002`).
+pub fn sysfs_hex(text: &str) -> Option<u32> {
+    hex(text.trim())
+}
+
+/// A GPU's name as it may be shown: without control characters, at most 128 characters, and
+/// `None` when nothing is left.
+pub fn device_name(text: &str) -> Option<String> {
+    let name: String = text.chars().filter(|c| !c.is_control()).take(128).collect();
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The name libdrm's table of AMD GPUs (`amdgpu.ids`) gives a PCI device and revision, as Mesa
+/// names the GPU: lines of `<device>,\t<revision>,\t<name>` in hex, `1681,\tC8,\tAMD Radeon
+/// 680M`.
+pub fn amdgpu_ids_name(text: &str, device: u32, revision: u32) -> Option<String> {
+    text.lines().find_map(|line| {
+        let mut fields = line.splitn(3, ',');
+        let (row_device, row_revision, name) = (fields.next()?, fields.next()?, fields.next()?);
+        let matches = u32::from_str_radix(row_device.trim(), 16).ok()? == device && u32::from_str_radix(row_revision.trim(), 16).ok()? == revision;
+        matches.then(|| device_name(name)).flatten()
+    })
+}
+
+/// The name the PCI ID list (`pci.ids`, of pciutils and hwdata) gives a device of a vendor:
+/// within the vendor's line (`1002  Advanced Micro Devices, Inc. [AMD/ATI]`), the device's line
+/// indented by one tab (`\t13c0  Granite Ridge [Radeon 610M]`).
+pub fn pci_ids_name(text: &str, vendor: u32, device: u32) -> Option<String> {
+    let (vendor, device) = (format!("{vendor:04x}"), format!("{device:04x}"));
+    let mut lines = text.lines().skip_while(|line| line.split_once("  ").is_none_or(|(id, _)| id != vendor)).skip(1);
+    lines.find_map(|line| {
+        // The next vendor, or the list of device classes at the end, ends the vendor's devices.
+        if !line.starts_with('\t') && !line.starts_with('#') && !line.trim().is_empty() {
+            return Some(None);
+        }
+        let (id, name) = line.strip_prefix('\t').filter(|row| !row.starts_with('\t'))?.split_once("  ")?;
+        (id.eq_ignore_ascii_case(&device)).then(|| device_name(name))
+    })?
+}
+
 /// One DRM client of a process (`/proc/<pid>/fdinfo/<fd>`): which GPU, which client (one
 /// client may be open under several file descriptors) and the VRAM it holds, in bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,6 +201,47 @@ mod tests {
         assert_eq!(fdinfo("pos:\t0\nflags:\t02\n"), None);
         assert_eq!(fdinfo("drm-pdev:\t0000:03:00.0\ndrm-client-id:\t1\ndrm-memory-gtt:\t1 KiB\n"), None);
         assert_eq!(fdinfo("drm-pdev:\t0000:03:00.0\ndrm-client-id:\t1\ndrm-memory-vram:\t1 TiB\n"), None);
+    }
+
+    #[test]
+    fn sysfs_writes_its_ids_in_hex() {
+        assert_eq!(sysfs_hex("0x1002\n"), Some(0x1002));
+        assert_eq!(sysfs_hex("0xc9\n"), Some(0xc9));
+        assert_eq!(sysfs_hex("1002"), None);
+        assert_eq!(sysfs_hex(""), None);
+    }
+
+    #[test]
+    fn names_lose_control_characters_and_blanks() {
+        assert_eq!(device_name(" AMD Radeon 610M\n").as_deref(), Some("AMD Radeon 610M"));
+        assert_eq!(device_name("a\u{1b}[31mb").as_deref(), Some("a[31mb"));
+        assert_eq!(device_name(" \n"), None);
+        assert_eq!(device_name(&"x".repeat(300)).map(|name| name.len()), Some(128));
+    }
+
+    #[test]
+    fn libdrm_names_an_amd_gpu_by_its_device_and_revision() {
+        let ids = "# List of AMDGPU IDs\n#\n# Syntax:\n# device_id,\trevision_id,\tproduct_name\n\n1.0.0\n13C0,\tC1,\tAMD Radeon Graphics\n164E,\tC1,\tAMD Radeon 610M\n1681,\tC8,\tAMD Radeon 680M\n";
+        assert_eq!(amdgpu_ids_name(ids, 0x164e, 0xc1).as_deref(), Some("AMD Radeon 610M"));
+        assert_eq!(amdgpu_ids_name(ids, 0x1681, 0xc8).as_deref(), Some("AMD Radeon 680M"));
+        // Another revision of a device in the table is another GPU: not named.
+        assert_eq!(amdgpu_ids_name(ids, 0x13c0, 0xc9), None);
+        assert_eq!(amdgpu_ids_name(ids, 0x1234, 0xc1), None);
+        // A name may hold commas.
+        assert_eq!(amdgpu_ids_name("7340,\tC1,\tAMD Radeon Pro, mobile\n", 0x7340, 0xc1).as_deref(), Some("AMD Radeon Pro, mobile"));
+    }
+
+    #[test]
+    fn the_pci_id_list_names_a_device_within_its_vendor() {
+        let ids = "# pci.ids\n10de  NVIDIA Corporation\n\t13c0  GM204 [GeForce GTX 980]\n1002  Advanced Micro Devices, Inc. [AMD/ATI]\n\t13c0  Granite Ridge [Radeon 610M]\n\t\t1043 8877  A board of it\n# A comment inside\n\t164e  Raphael\n1022  Advanced Micro Devices, Inc. [AMD]\n\t1681  Not the GPU\nC 03  Display controller\n\t00  VGA compatible controller\n";
+        assert_eq!(pci_ids_name(ids, 0x1002, 0x13c0).as_deref(), Some("Granite Ridge [Radeon 610M]"));
+        assert_eq!(pci_ids_name(ids, 0x10de, 0x13c0).as_deref(), Some("GM204 [GeForce GTX 980]"), "the same device id under another vendor");
+        assert_eq!(pci_ids_name(ids, 0x1002, 0x164e).as_deref(), Some("Raphael"), "past a board's line and a comment");
+        // A device of the next vendor, a board's line and the classes at the end are not the vendor's devices.
+        assert_eq!(pci_ids_name(ids, 0x1002, 0x1681), None);
+        assert_eq!(pci_ids_name(ids, 0x1002, 0x8877), None);
+        assert_eq!(pci_ids_name(ids, 0x1022, 0x0000), None);
+        assert_eq!(pci_ids_name(ids, 0x8086, 0x13c0), None, "a vendor not in the list");
     }
 
     #[test]

@@ -77,6 +77,8 @@ The translation LLM (`llamacpp` entries, ADR-015) runs on the llama.cpp server. 
 
 ## App updates
 
+### Tauri
+
 Which copies update themselves inside the app depends on how they were installed (the table in [App updates](external-interfaces.md#app-updates)). A copy installed with a package manager (deb, rpm) does not even check for updates, so an in-app update never collides with the package manager. An AppImage in a location that cannot be written to, the Windows ZIP and the Linux tar.gz only notify and do not replace files.
 
 | Installed as | Responsible for the update | What is kept on failure | What checks it |
@@ -89,6 +91,10 @@ Which copies update themselves inside the app depends on how they were installed
 When `tauri-plugin-updater` itself comes to replace AppImages atomically (writing in the same folder and then renaming), the app's own replacement (`replace_appimage`) is dropped and the app goes back to the plugin's `Update::install`, as for the Windows installer (decided in #881). When upgrading the plugin, check its `install_appimage`.
 
 For every way of installing, when the download or the signature check fails, no file is touched, the app stays at the current version, and a reason code is returned (`update_download_failed`, `update_signature_invalid` and others). On Windows, if the installer could not be started after the backend was stopped, the app starts again to get back to a state with a backend.
+
+### CPUI
+
+CPUI unpacks a verified Linux tar.gz beside the running copy. After the core stops, it exchanges the two directories atomically. If the exchange fails, the old copy stays at its original path. After a successful exchange, startup cleanup removes the old directory once the process that staged it has exited. CPUI refuses the exchange if a name at the top of the old directory is missing from the new one. User files inside a subdirectory shared by both versions can be lost.
 
 ## Remaining issues
 
@@ -174,6 +180,8 @@ RVC の worker が読む ONNX Runtime と 2 つのネットワーク、アプリ
 
 ## アプリの更新
 
+### Tauri
+
 どのコピーがアプリの中で更新するかは、入れ方で決まる（[アプリの更新](external-interfaces.md#アプリの更新)の表）。パッケージマネージャーで入れたコピー（deb、rpm）は確認もしないので、アプリの中の更新とパッケージマネージャーがぶつかることはない。書き込めない場所の AppImage、Windows の ZIP、Linux の tar.gz は知らせるだけで、ファイルを置き換えない。
 
 | 入れ方 | 更新の責任 | 失敗したときに保つもの | 確かめているもの |
@@ -186,6 +194,10 @@ RVC の worker が読む ONNX Runtime と 2 つのネットワーク、アプリ
 `tauri-plugin-updater` 自身が AppImage を原子的に置き換える（同じフォルダーに書いてから名前を変える）ようになったら、アプリの置き換え（`replace_appimage`）をやめ、Windows のインストーラーと同じくプラグインの `Update::install` に戻す（#881 で決定）。プラグインを上げるときは、その `install_appimage` を確かめる。
 
 どの入れ方でも、ダウンロードか署名の確認に失敗したときはファイルに触れず、今の版のまま理由のコード（`update_download_failed`、`update_signature_invalid` など）を返す。Windows でバックエンドを止めたあとにインストーラーを起動できなかったときは、アプリを起動し直してバックエンドのある状態に戻す。
+
+### CPUI
+
+CPUI は署名を確認した Linux tar.gz をアプリのフォルダーの隣に展開する。中核が停止したら、新旧のフォルダーを一度に入れ替える。入れ替えに失敗した場合は元の場所に旧版が残る。成功した場合は更新を準備したプロセスが終了した後の起動時に旧版を削除する。旧版の最上位に新版にない名前があれば、入れ替えを中止する。両方の版にあるサブフォルダーに利用者が保存したファイルは失われることがある。
 
 ## 残課題
 

@@ -505,6 +505,13 @@ impl VcProcess {
         state.cleanup_ok
     }
 
+    /// True once the session has ended without confirming its worker's end
+    /// (`vc_cleanup_failed`): [`Self::close`] says false from then on.
+    pub fn cleanup_failed(&self) -> bool {
+        let state = lock(&self.shared.state);
+        state.finished && !state.cleanup_ok
+    }
+
     pub fn health(&self) -> Health {
         let state = lock(&self.shared.state);
         Health {
@@ -1393,6 +1400,24 @@ mod tests {
         stopped.stop();
         assert!(began.elapsed() < std::time::Duration::from_millis(100), "stop waits for nothing");
         assert_eq!(stopped.start(astarot_audio_routing::graph::Endpoint { cookie: 1, serial: 2, name: "mic".into(), media_class: "Audio/Source".into() }).unwrap_err(), Own::VcSingleUse);
+    }
+
+    #[test]
+    fn a_session_whose_worker_end_was_not_confirmed_never_says_it_closed() {
+        // How `run` leaves a session whose worker's end could not be confirmed
+        // (`vc_cleanup_failed`): it has ended, so it is not stopping, and no close says otherwise.
+        let process = process(40);
+        assert!(!process.cleanup_failed(), "nothing has run");
+        {
+            let mut state = process.shared.state.lock().unwrap();
+            state.finished = true;
+            state.cleanup_ok = false;
+        }
+        assert!(process.cleanup_failed());
+        for _ in 0..2 {
+            assert!(!process.close(Duration::ZERO));
+        }
+        assert!(!process.health().stopping);
     }
 
     #[test]

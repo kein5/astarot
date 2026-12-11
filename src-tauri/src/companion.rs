@@ -587,9 +587,14 @@ pub(crate) fn open_settings(app: &AppHandle) {
 
 pub(crate) fn show_main<R: Runtime>(app: &AppHandle<R>) -> Result<(), Code> {
     let main = app.get_webview_window("main").ok_or(Code::CompanionNoMain)?;
-    main.show().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "show_main"))?;
-    main.unminimize().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "unminimize_main"))?;
-    main.set_focus().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "focus_main"))
+    let shown = (|| {
+        main.show().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "show_main"))?;
+        main.unminimize().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "unminimize_main"))?;
+        main.set_focus().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "focus_main"))
+    })();
+    // Whatever step failed, the page is told how the steps before it left the window.
+    crate::main_window_sight::follow(app);
+    shown
 }
 
 /// Where a popover goes: right-aligned to `right`, above `top` if it fits in the
@@ -880,7 +885,7 @@ fn panel_beside(edge: Edge, centre: (i32, i32), plate: f64, size: (u32, u32), wo
 }
 
 fn build_handle<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Result<WebviewWindow<R>> {
-    crate::webview_environment::window(manager, HANDLE, WebviewUrl::App("companion-handle.html".into()))
+    let builder = crate::webview_environment::window(manager, HANDLE, WebviewUrl::App("companion-handle.html".into()))
         .title(HANDLE_TITLE)
         .decorations(false)
         .transparent(true)
@@ -891,8 +896,18 @@ fn build_handle<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Result<Webview
         .focused(false)
         // Clicked, never focused: the game keeps the keyboard.
         .focusable(false)
-        .visible(false)
-        .build()
+        .visible(false);
+    // WebKitGTK 2.54 without the GPU keeps only the last change of a transparent page; the page
+    // then draws itself whole on every frame (whole_repaint.rs).
+    #[cfg(target_os = "linux")]
+    let builder = match crate::whole_repaint::script() {
+        Some(script) => {
+            crate::startup_log("Tray companion hexagram repaints whole: WebKitGTK draws without the GPU");
+            builder.initialization_script(script)
+        }
+        None => builder,
+    };
+    builder.build()
 }
 
 /// The monitors connected now, numbered left to right, then top to bottom.
@@ -1289,7 +1304,8 @@ fn hexagram_supported() -> bool {
     }
 }
 
-/// The settings page asks whether the hexagram can come out here (#1503).
+/// The settings page asks whether the hexagram can come out here (#1503), and so does the main
+/// window, which reads and sends what the app uses for the hexagram only where it can (#1924).
 #[tauri::command]
 pub fn companion_hexagram_supported(window: WebviewWindow) -> Result<bool, Code> {
     if !crate::settings_window::main_or_settings(window.label()) {
@@ -1815,6 +1831,7 @@ pub async fn companion_hide_main(window: WebviewWindow, state: State<'_, Compani
         return Ok(false);
     }
     window.hide().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "hide_main"))?;
+    crate::main_window_sight::follow(window.app_handle());
     Ok(true)
 }
 
