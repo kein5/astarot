@@ -1,7 +1,8 @@
 // What turning each main switch on is predicted to add, from /get/data/resource_forecast (#1925),
 // worded for the bars a switch that is off shows before it is turned on: one bar for the GPU
-// memory (VRAM) and one for the main memory (RAM), what the switches on use with what this one adds
-// stacked on it, the limit that leaves room for VRChat (safe mode's, #1971) and the memory's size.
+// memory (VRAM) and one for the main memory (RAM), what is in use now (the switches on, and a process
+// a stop left running, #2136) with what this one adds stacked on it, the limit that leaves room for
+// VRChat (safe mode's, #1971) and the memory's size.
 // The part past the limit takes the warning color, the part past the whole memory the failure
 // color. The CPU is a level and, beside chat reading, a warning: it does not add up as the
 // memories do. The predictions are the core's (native/core/src/controller/resource_budget.rs):
