@@ -291,16 +291,16 @@ test("the GPU memory says why there is no readout: not reported, not read, or no
     assert.deepEqual(await status({ state: "unsupported", gpus: [], age_ms: 0 }), ["no_trace", "status", "io_flow.gpu.state.unsupported"]);
     assert.deepEqual(await status({ state: "failed", gpus: [], age_ms: 0 }), ["no_trace", "status", "io_flow.gpu.state.failed"]);
     // An integrated GPU the app does not work on is not worth a row.
-    const idle = { name: "Integrated GPU", total: 512 * 1024 ** 2, used: 0, app: { speech: 0, conversion: 0, other: 0 }, app_shared: 0 };
+    const idle = { name: "Integrated GPU", total: 512 * 1024 ** 2, used: 0, app: { speech: 0, conversion: 0, other: 0 }, app_shared: 0, integrated: true };
     assert.deepEqual(await status({ state: "ready", gpus: [idle], age_ms: 0 }), ["no_trace", "status", "io_flow.gpu.none"]);
 });
 
 test("each GPU shows its name, its whole use, a bar of what the app holds, and each part in words", async () => {
     const GB = 1024 ** 3, MB = 1024 ** 2;
     const section = await gpuSection({ state: "ready", age_ms: 300, gpus: [
-        { name: "Test GPU", total: 8 * GB, used: 3 * GB, app: { speech: GB, conversion: 512 * MB, other: 256 * MB }, app_shared: 0 },
+        { name: "Test GPU", total: 8 * GB, used: 3 * GB, app: { speech: GB, conversion: 512 * MB, other: 256 * MB }, app_shared: 0, integrated: false },
         // Integrated: what the app holds is in system memory, and the GPU's own use is not drawn.
-        { name: "Integrated GPU", total: 512 * MB, used: 100 * MB, app: { speech: 0, conversion: 0, other: 0 }, app_shared: 300 * MB },
+        { name: "Integrated GPU", total: 512 * MB, used: 100 * MB, app: { speech: 0, conversion: 0, other: 0 }, app_shared: 300 * MB, integrated: true },
     ] });
     assert.deepEqual(nodesIn(section).filter(node => node.type === "p" && node.props.role === "status"), []);
     const list = classed(section, "gpu_list");

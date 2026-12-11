@@ -12,6 +12,7 @@ mod avatar_overlay;
 mod caption_overlay;
 mod code;
 mod companion;
+mod key_menu;
 mod main_window_sight;
 mod path_picker;
 mod settings_window;
@@ -328,6 +329,8 @@ pub fn run() {
         // went with the Python sidecar.
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
+        // Windows: a bare Alt or F10 does not freeze a window in an unseen menu (Issue #2144).
+        .plugin(key_menu::plugin())
         // In-app updates (app_update.rs). The window gets no updater permission: the UI goes
         // through the app_update_* commands, which only the main window may call.
         .plugin(tauri_plugin_updater::Builder::new().build())

@@ -243,8 +243,10 @@ def prepare(port):
     # The hash of the package served for the installer's own version, as release.yml builds in.
     released = sha256(payloads()[OWN]).hexdigest()
     (ROOT / "src-tauri/nsis/package-hashes.nsh").write_text(f'!define PACKAGE_SHA256 "{released}"\n', encoding="ascii")
+    # The installer carries no app (it downloads the package): tools/nsis_installer.py reads the
+    # executable's size for the Apps list and the folder's files for the uninstaller.
     for name, data in {
-        "dist/index.html": b"<!doctype html><title>Installer test stub</title>",
+        "build/installer-test/astarot.exe": b"installer build stub",
         "src-tauri/bin/_internal/stub.txt": b"resource build stub",
     }.items():
         path = ROOT / name

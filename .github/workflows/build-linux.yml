@@ -73,21 +73,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Node, Rust, Python (for the build and test tools) and uv at the versions in mise.toml and mise.lock.
+      # Rust, Python (for the build and test tools) and uv at the versions in mise.toml and
+      # mise.lock. The CPUI app the packages carry from 0.9.0 has no web frontend: no Node.
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: 2026.11.8
-          install_args: node rust python uv
+          install_args: rust python uv
           # A manual run builds the release candidate, without caches.
           cache: ${{ github.event_name == 'pull_request' }}
           cache_save: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - name: System build and runtime dependencies
         run: |
           # libclang-dev: the app's backend core binds libpipewire-0.3 (native/audio-routing).
+          # WebKitGTK and GTK: the Tauri app's unit tests below; the CPUI app needs neither.
+          # The display libraries the CPUI app loads at run time, as the deb requires them
+          # (tools/linux_packages.py, DISPLAY): winit stops without libxkbcommon-x11 on X11.
           packages=(build-essential pkg-config binutils libwebkit2gtk-4.1-dev libssl-dev
             libxdo-dev libayatana-appindicator3-dev librsvg2-dev libpipewire-0.3-dev libclang-dev
             pipewire-bin libvulkan1 libglfw3 libportaudio2 libasound2-dev
-            webkit2gtk-driver xvfb xauth x11-utils dbus-x11 fonts-noto-cjk
+            libwayland-client0 libxkbcommon0 libx11-6 libx11-xcb1 libxcb1 libxkbcommon-x11-0
+            libxcursor1 libxi6 libfontconfig1
+            xvfb xauth x11-utils dbus-x11 fonts-noto-cjk
             desktop-file-utils libgtk-3-dev libgdk-pixbuf-2.0-dev glib-networking
             imagemagick xdotool meson ninja-build libsndfile1-dev libglib2.0-dev liblua5.4-dev rpm)
           # Runners hosted on AWS fetch from archive.ubuntu.com instead of their slow EC2 mirror.
@@ -109,10 +115,12 @@ jobs:
           cat "$RUNNER_TEMP/free-disk.log"
           test "$(cat "$RUNNER_TEMP/free-disk.status")" = 0
           df -h /
+      # The CPUI app (native/app) from 0.9.0, with its bundled font (Noto Sans JP).
       - name: Build isolated candidate with both pinned speech.cpp builds
         id: build
         run: |
           python tools/build_linux.py \
+            --app cpui --include-cpui-fonts \
             --download-speech \
             --appimage --download-appimage-tools \
             > linux-build.log 2>&1
@@ -128,24 +136,22 @@ jobs:
           cd build/linux/artifacts
           sha256sum -c ./*.tar.gz.sha256
           sha256sum -c ./*.AppImage.sha256
-      # The app's own unit tests (src-tauri) on Linux, which no other job runs: this job has the
-      # WebKitGTK and the other system libraries the app builds against (#881). Windows runs them
-      # in app-tests-windows.yml. The build above works in a
-      # workspace of its own, so the checkout's development _internal is staged from build/ first.
+      # The Tauri app's own unit tests (src-tauri) on Linux, which no other job runs: this job has
+      # the WebKitGTK and the other system libraries the app builds against (#881). Windows runs
+      # them in app-tests-windows.yml. The build above stages its _internal in build/linux, so the
+      # checkout's development _internal is staged from build/ first.
       - name: App unit tests (src-tauri)
         run: |
           python tools/dev.py setup --scope resources
           cargo test --locked --manifest-path src-tauri/Cargo.toml
-      - name: Install pinned GUI test driver
-        run: cargo install tauri-driver --version 2.1.0 --locked
+      # The CPUI app starts from the relocated, read-only package and from the AppImage, and draws
+      # its main window on Xvfb (tests/platform/cpui_start.py). It draws itself: no WebDriver.
       - name: Relocated read-only package acceptance
         id: acceptance
         env:
-          ASTAROT_TEST_NATIVE_GUI: '1'
+          ASTAROT_TEST_CPUI_GUI: '1'
           ASTAROT_TEST_XVFB: '1'
-          GDK_BACKEND: x11
         run: |
-          export ASTAROT_TEST_DRIVER="$HOME/.cargo/bin/tauri-driver"
           # Assigned apart from export, so that a missing archive stops the step.
           ASTAROT_TEST_LINUX_ARCHIVE="$(realpath build/linux/artifacts/*.tar.gz)"
           export ASTAROT_TEST_LINUX_ARCHIVE
@@ -156,11 +162,9 @@ jobs:
       - name: AppImage extract-and-run acceptance
         id: appimage
         env:
-          ASTAROT_TEST_NATIVE_GUI: '1'
+          ASTAROT_TEST_CPUI_GUI: '1'
           ASTAROT_TEST_XVFB: '1'
-          GDK_BACKEND: x11
         run: |
-          export ASTAROT_TEST_DRIVER="$HOME/.cargo/bin/tauri-driver"
           # Assigned apart from export, so that a missing AppImage stops the step.
           ASTAROT_TEST_APPIMAGE="$(realpath build/linux/artifacts/*.AppImage)"
           export ASTAROT_TEST_APPIMAGE
@@ -249,5 +253,7 @@ jobs:
             appimage-acceptance.log
             build/linux/acceptance/**/*.log
             build/linux/appimage-acceptance/**/*.log
+            build/linux/acceptance/**/cpui-main-window.*
+            build/linux/appimage-acceptance/**/cpui-main-window.*
             build/linux/appimage-acceptance/**/normal-window-*.png
             build/linux/appimage-acceptance/**/normal-window-metrics.json

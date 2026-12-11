@@ -88,8 +88,10 @@ ${StrLoc}
 ; excluding each other when the registry names change.
 !define INSTALLERMUTEX "Local\ASTAROT-setup"
 
-; Tauri writes this script to target\<profile>\nsis\x64\ in the Cargo workspace's target folder at
-; the repository's root (#1353), so the files beside it are four folders up, under src-tauri\.
+; tools/nsis_installer.py fills in this template with the values the Tauri bundler gives it (the
+; packages carry the CPUI app from 0.9.0, which is not a Tauri app) and writes the script where
+; Tauri wrote it: target\<profile>\nsis\x64\ in the Cargo workspace's target folder at the
+; repository's root (#1353). The files beside it are four folders up, under src-tauri\.
 ;
 ; The SHA-256 of the package this installer was released with, written into
 ; nsis\package-hashes.nsh by tools/installer_package_hashes.py once the ZIP exists
@@ -490,7 +492,7 @@ Function PageReinstall
     StrCpy $R1 "$(olderOrUnknownVersionInstalled)"
     StrCpy $R2 "$(uninstallBeforeInstalling)"
     StrCpy $R3 "$(dontUninstall)"
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(choowHowToInstall)"
+    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(chooseHowToInstall)"
     StrCpy $R5 "1"
   ; Downgrading
   ${ElseIf} $R0 == -1
@@ -501,7 +503,7 @@ Function PageReinstall
     !else
       StrCpy $R3 "$(dontUninstallDowngrade)"
     !endif
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(choowHowToInstall)"
+    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(chooseHowToInstall)"
     StrCpy $R5 "1"
   ${Else}
     Abort
@@ -691,6 +693,14 @@ FunctionEnd
 !ifdef LANG_JAPANESE
   LangString anotherRunIsActive ${LANG_JAPANESE} "${PRODUCTNAME}のインストールか更新がすでに動いています。それが終わってから、もう一度このインストーラーを実行してください。"
 !endif
+!if "${INSTALLWEBVIEW2MODE}" == "skip"
+  !ifdef LANG_ENGLISH
+    LangString targetNeedsWebview2 ${LANG_ENGLISH} "${PRODUCTNAME} $TargetVersion needs the Microsoft Edge WebView2 Runtime, which this installer cannot install. Nothing was changed.$\n$\nInstall the WebView2 Runtime from https://developer.microsoft.com/microsoft-edge/webview2/ and run this installer again."
+  !endif
+  !ifdef LANG_JAPANESE
+    LangString targetNeedsWebview2 ${LANG_JAPANESE} "${PRODUCTNAME} $TargetVersionにはMicrosoft Edge WebView2ランタイムが要りますが、このインストーラーでは入れられません。何も変えていません。$\n$\nhttps://developer.microsoft.com/microsoft-edge/webview2/ からWebView2ランタイムを入れてから、このインストーラーをもう一度実行してください。"
+  !endif
+!endif
 
 !macro SetContext
   !if "${INSTALLMODE}" == "currentUser"
@@ -760,6 +770,10 @@ Function .onInit
   ${GetOptions} $CMDLINE "/VERSION=" $0
   IfErrors +2 0
     StrCpy $TargetVersion $0
+  !if "${INSTALLWEBVIEW2MODE}" == "skip"
+    ; Before the pages, the registry and an uninstall of the same version can change anything.
+    ${IfThen} $TargetVersion != "" ${|} Call StopIfTargetNeedsWebView2 ${|}
+  !endif
 
   ; Default the release channel page to whatever channel this very
   ; installer was itself built/published for (a setup.exe downloaded from
@@ -866,6 +880,50 @@ Function AnotherRunIsActive
   Quit
 FunctionEnd
 
+; The WebView2 Runtime's version: $4 from HKLM, $5 from HKCU. Microsoft's detection reads a "pv"
+; that is empty or "0.0.0.0" as no Runtime, so both come back empty then.
+; Edge Update keeps the machine-wide one in the 32-bit view of HKLM (under WOW6432Node on 64-bit
+; Windows). Read it through that view, not the WOW6432Node path, whatever view the caller has:
+; .onInit reads it before SetContext picks the 64-bit view, the WebView2 section after.
+Function ReadWebView2Versions
+  SetRegView 32
+  ReadRegStr $4 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  SetRegView lastused
+  ReadRegStr $5 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${IfThen} $4 == "0.0.0.0" ${|} StrCpy $4 "" ${|}
+  ${IfThen} $5 == "0.0.0.0" ${|} StrCpy $5 "" ${|}
+FunctionEnd
+
+!if "${INSTALLWEBVIEW2MODE}" == "skip"
+; The CPUI app (0.9.0 on) does not use WebView2, so this installer has no way to install it. A
+; version before it that /VERSION names is the Tauri app, which does not start without the Runtime.
+; Without one, say so and end with exit code 2, as AnotherRunIsActive does.
+Function StopIfTargetNeedsWebView2
+  nsis_tauri_utils::SemverCompare $TargetVersion "0.9.0-beta.1"
+  Pop $0
+  ${If} $0 <> -1
+    Return
+  ${EndIf}
+  Call ReadWebView2Versions
+  ${If} $4 != ""
+  ${OrIf} $5 != ""
+    Return
+  ${EndIf}
+  IfSilent 0 target_needs_webview2_message
+    System::Call 'kernel32::AttachConsole(i -1)i.r0'
+    ${If} $0 != 0
+      System::Call 'kernel32::GetStdHandle(i -11)i.r0'
+      FileWrite $0 "$(targetNeedsWebview2)$\n"
+    ${EndIf}
+    Goto target_needs_webview2_quit
+  target_needs_webview2_message:
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(targetNeedsWebview2)" /SD IDOK
+  target_needs_webview2_quit:
+  SetErrorLevel 2
+  Quit
+FunctionEnd
+!endif
+
 
 Section EarlyChecks
   ; Abort silent installer if downgrades is disabled
@@ -888,13 +946,7 @@ SectionEnd
 
 Section WebView2
   ; Check if Webview2 is already installed and skip this section
-  ${If} ${RunningX64}
-    ReadRegStr $4 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-  ${Else}
-    ReadRegStr $4 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-  ${EndIf}
-  ReadRegStr $5 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-
+  Call ReadWebView2Versions
   StrCmp $4 "" 0 webview2_done
   StrCmp $5 "" 0 webview2_done
 

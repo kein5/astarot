@@ -24,6 +24,7 @@
 
 use super::Core;
 use crate::config::keys;
+use crate::gpu_memory::{Gpu, largest_separate};
 use crate::voice_settings::{DirectMode, DirectSettings, RealtimeAsrSettings};
 use astarot_speech_server::Profile;
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
@@ -40,10 +41,6 @@ use super::readiness::Feature;
 
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
-
-/// A GPU with less memory of its own than this is integrated: it works in the main memory, and
-/// the bundled servers never choose it for `auto` (as the flow panel tells them apart, #448).
-const INTEGRATED_BELOW: u64 = GIB;
 
 /// Memory a feature is predicted to use, in bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -78,7 +75,16 @@ const ASR_LOADS: [(&str, Load); 2] = [("qwen3-asr-06b-q8", Load::mib(1007, 168))
 /// Text to speech on the bundled speech.cpp server, by the catalog id of its model: Irodori-TTS
 /// v4.1 F16 at the end of its low-latency standby (3,055 MiB; 2,211 MiB without the standby
 /// before the first speech).
-const TTS_LOADS: [(&str, Load); 1] = [("irodori-v41-f16", Load::mib(3055, 190))];
+///
+/// Irodori-TTS v5 Small and v5 Small MF (Q8_0) were measured on 2026-12-11 on the same PC with
+/// speech.cpp 0.16.0, the bundled server started as the app starts it, by the same counters, at
+/// the highest steady value seen with and without the standby and after sentences of up to 290
+/// characters. Their VRAM depends on what was read before: v5 2,005 MiB with the standby after
+/// short sentences, 2,888 MiB after long ones without it; MF 1,984 MiB, and 3,019 MiB after long
+/// sentences once the standby had failed. The RAM is the speech process's alone, without the
+/// rest of the app (about 8 MiB less than the whole app's increase on 2026-12-06).
+const TTS_LOADS: [(&str, Load); 3] =
+    [("irodori-v41-f16", Load::mib(3055, 190)), ("irodori-v5-q8", Load::mib(2888, 219)), ("irodori-v5-mf-q8", Load::mib(3019, 204))];
 /// The in-app VOICEVOX after its first speech (DirectML).
 const VOICEVOX_IN_APP: Load = Load::mib(162, 142);
 /// The RVC worker, by its execution provider. Automatic is counted as DirectML, the smaller.
@@ -170,18 +176,19 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// From the GPUs' own memory sizes and the main memory's: an integrated GPU is not the line's.
-    pub fn from_sizes(gpus: impl IntoIterator<Item = Option<u64>>, ram: Option<u64>) -> Self {
-        let gpu = gpus.into_iter().flatten().filter(|total| *total >= INTEGRATED_BELOW).max();
-        Self { gpu, ram: ram.filter(|size| *size > 0) }
+    /// From the GPUs and the main memory's size: the line's GPU is the separate one with the most
+    /// memory ([`largest_separate`]). An integrated GPU works in the main memory, and the bundled
+    /// servers never choose it for `auto`, whatever memory the firmware gives it.
+    pub fn from_gpus(gpus: &[Gpu], ram: Option<u64>) -> Self {
+        Self { gpu: largest_separate(gpus).and_then(|gpu| gpu.total), ram: ram.filter(|size| *size > 0) }
     }
 }
 
-/// This PC's sizes: the GPUs' from the reading the flow panel makes (DXGI on Windows; the
-/// drivers on Linux), the main memory's from the OS. What cannot be read is `None`.
+/// This PC's sizes: the GPUs' from the reading the flow panel makes (DXGI and DXCore on Windows;
+/// the drivers on Linux), the main memory's from the OS. What cannot be read is `None`.
 pub fn native_machine() -> Machine {
     let gpus = (crate::gpu_memory::native_reader())().unwrap_or_default();
-    Machine::from_sizes(gpus.iter().map(|gpu| gpu.total), total_ram())
+    Machine::from_gpus(&gpus, total_ram())
 }
 
 #[cfg(windows)]
@@ -872,9 +879,13 @@ mod tests {
     use crate::config::SettingValue;
     use serde_json::json;
 
+    fn gpu(total: Option<u64>, integrated: bool) -> Gpu {
+        Gpu { name: "GPU".into(), total, used: None, app: crate::gpu_memory::AppUsage::default(), app_shared: None, integrated }
+    }
+
     /// An 8 GiB separate GPU beside an integrated one with 128 MiB of its own, and 32 GiB of RAM.
     fn machine() -> Machine {
-        Machine::from_sizes([Some(128 * MIB), Some(8 * GIB), None], Some(32 * GIB))
+        Machine::from_gpus(&[gpu(Some(128 * MIB), true), gpu(Some(8 * GIB), false), gpu(None, false)], Some(32 * GIB))
     }
 
     fn budget(on: [bool; 6], loads: [Load; 6]) -> Budget {
@@ -894,8 +905,26 @@ mod tests {
         assert_eq!(crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB, 4);
         assert_eq!(Budget::limits(machine(), crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB), (Some(4 * GIB), Some(28 * GIB)));
         assert_eq!(Budget::limits(Machine { gpu: Some(2 * GIB), ram: None }, 3), (Some(0), None), "never below 0");
-        assert_eq!(Machine::from_sizes([Some(128 * MIB), None], Some(0)), Machine::default(), "no separate GPU and no RAM size: no line");
-        assert_eq!(Machine::from_sizes([Some(6 * GIB), Some(12 * GIB)], None).gpu, Some(12 * GIB), "the GPU with the most memory");
+        assert_eq!(Machine::from_gpus(&[gpu(Some(128 * MIB), true), gpu(None, false)], Some(0)), Machine::default(), "no separate GPU and no RAM size: no line");
+        assert_eq!(Machine::from_gpus(&[gpu(Some(6 * GIB), false), gpu(Some(12 * GIB), false)], None).gpu, Some(12 * GIB), "the GPU with the most memory");
+    }
+
+    #[test]
+    fn an_integrated_gpu_has_no_line_whatever_memory_the_firmware_gives_it() {
+        // An APU given 2 GiB of the main memory as its own: no line of 0 for it, and the models
+        // count in the main memory.
+        let apu = Machine::from_gpus(&[gpu(Some(2 * GIB), true)], Some(32 * GIB));
+        assert_eq!(apu.gpu, None);
+        assert_eq!(Budget::limits(apu, crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB), (None, Some(28 * GIB)));
+        // Beside a separate GPU, the line is the separate GPU's even when the APU holds more.
+        assert_eq!(Machine::from_gpus(&[gpu(Some(16 * GIB), true), gpu(Some(8 * GIB), false)], None).gpu, Some(8 * GIB));
+        // A small separate GPU keeps its line, at 0 below the deduction.
+        let small = Machine::from_gpus(&[gpu(Some(2 * GIB), false)], None);
+        assert_eq!(Budget::limits(small, crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB), (Some(0), None));
+        // A separate GPU under 1 GiB has no line either, so the models count in the main memory
+        // rather than being held by a line of 0, as when the size alone told GPUs apart.
+        let tiny = Machine::from_gpus(&[gpu(Some(512 << 20), false)], Some(32 * GIB));
+        assert_eq!(Budget::limits(tiny, crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB), (None, Some(28 * GIB)));
     }
 
     #[test]
@@ -1008,6 +1037,14 @@ mod tests {
             local_translation_off_cpu: false,
         };
         assert_eq!(loads(&settings, true), [Load::mib(0, 853), ASR, ASR, CHAT_READING, TTS, RVC_CUDA]);
+        // Irodori-TTS v5 Small and v5 Small MF are measured too (2026-12-11).
+        for (id, file, load) in [
+            ("irodori-v5-q8", "Irodori-TTS-1.3B-v5-Q8_0.gguf", Load::mib(2888, 219)),
+            ("irodori-v5-mf-q8", "Irodori-TTS-1.3B-MF-v5-Q8_0.gguf", Load::mib(3019, 204)),
+        ] {
+            let v5 = speech_servers(json!({ "japanese": { "model": model(id, file), "device": "Vulkan1" } }));
+            assert_eq!(loads(&Settings { speech_servers: &v5, ..settings }, true)[4], load, "{id}");
+        }
         // Without a separate GPU the speech models are held in the main memory, and the voice
         // changer, refused on the CPU, is not known.
         let cpu_only = loads(&settings, false);
