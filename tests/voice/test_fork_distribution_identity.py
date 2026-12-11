@@ -102,7 +102,7 @@ KEPT_IDENTIFIERS = (
     # The entropy that encrypts secrets.json: a saved file could no longer be decrypted.
     ("native/core/src/config/secrets.rs", 'ENTROPY: &[u8] = b"VRCT-VOX secrets v1"'),
     # The platform keys of latest.json, which shipped versions look up.
-    ("tools/updater_manifest.py", 'return {"windows-x86_64": windows, "linux-x86_64": appimage}'),
+    # test_updater_manifest.py checks the generated platform entries and their release URLs.
     ("native/app/src/update.rs", 'Self::WindowsInstaller | Self::WindowsPortable => Some("windows-x86_64")'),
     ("native/app/src/update.rs",
      'Self::AppImage | Self::AppImageReadOnly | Self::LinuxArchive => Some("linux-x86_64")'),

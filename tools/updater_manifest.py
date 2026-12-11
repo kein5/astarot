@@ -1,9 +1,9 @@
-"""Write latest.json for the Tauri updater from a signed release draft payload (issue #330).
+"""Write latest.json for Tauri and CPUI updates from a signed release draft payload (issue #330).
 
     python -m tools.updater_manifest --payload build/release-draft/payload --version 0.4.0
 
-The release draft job signs ASTAROT_setup.exe and the AppImage (ASTAROT-<version>-linux-x64-release
-.AppImage) with `tauri signer sign --app-version <version>` first; each gets a `.sig` beside it.
+The release draft job signs ASTAROT_setup.exe, the AppImage and the Linux tar.gz with
+`tauri signer sign --app-version <version>`. Each gets a `.sig` beside it.
 latest.json names these files only, never their copies under the names up to 0.6.x
 (tools/release_candidate.py, ADR-014 2.10). This writes latest.json into the
 payload, pointing at the files where the published release will serve them, and removes the
@@ -104,7 +104,8 @@ def check_signature(path, sig_text, version, key, require_verification=False):
         print(f"{path.name}: key ID and version checked; Ed25519 not verified (no cryptography package)")
         return False
     public = verifier.from_public_bytes(key_bytes)
-    digest = hashlib.blake2b(path.read_bytes(), digest_size=64).digest()
+    with path.open("rb") as artifact:
+        digest = hashlib.file_digest(artifact, "blake2b").digest()
     try:
         public.verify(parts["signature"], digest)
         public.verify(parts["global_signature"], parts["signature"] + parts["trusted_comment"].encode("utf-8"))
@@ -126,14 +127,18 @@ def updater_files(payload, version):
         raise ManifestError(f"The payload has no {WINDOWS_ASSET}")
     if not appimage.is_file():
         raise ManifestError(f"The payload has no {appimage.name}")
-    return {"windows-x86_64": windows, "linux-x86_64": appimage}
+    archive = payload / (linux_stem(version) + ".tar.gz")
+    if not archive.is_file():
+        raise ManifestError(f"The payload has no {archive.name}")
+    return {"windows-x86_64": windows, "linux-x86_64": appimage, "linux-x86_64-cpui-archive": archive}
 
 
 def write(payload, version, now=None, key=None, require_verification=False):
     payload = Path(payload)
     key = key or public_key()
     platforms = {}
-    for platform, path in updater_files(payload, version).items():
+    files = updater_files(payload, version)
+    for platform, path in files.items():
         sig = path.with_name(path.name + ".sig")
         if not sig.is_file():
             raise ManifestError(f"{path.name} has no .sig: sign it with tauri signer sign --app-version")
@@ -143,6 +148,8 @@ def write(payload, version, now=None, key=None, require_verification=False):
             signature=sig_text,
             url=f"https://github.com/{REPOSITORY}/releases/download/v{version}/{path.name}",
         )
+    platforms["windows-x86_64-cpui"] = platforms["windows-x86_64"]
+    platforms["linux-x86_64-cpui"] = platforms["linux-x86_64"]
     now = now or datetime.datetime.now(datetime.timezone.utc)
     manifest = dict(
         version=version,
@@ -151,7 +158,7 @@ def write(payload, version, now=None, key=None, require_verification=False):
         platforms=platforms,
     )
     (payload / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    for path in updater_files(payload, version).values():
+    for path in files.values():
         path.with_name(path.name + ".sig").unlink()
     return manifest
 
