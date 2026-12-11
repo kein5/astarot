@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "astarot"
-version = "0.8.0"
+version = "0.9.0-beta.1"
 dependencies = [
  "astarot-app-identity",
  "astarot-core",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "astarot-app"
-version = "0.8.0"
+version = "0.9.0-beta.1"
 dependencies = [
  "astarot-adapters",
  "astarot-app-identity",
