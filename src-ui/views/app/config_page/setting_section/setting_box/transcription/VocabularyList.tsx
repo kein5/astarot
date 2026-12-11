@@ -7,7 +7,7 @@ import { Hint, useHintDescriptions } from "../_components/hint/Hint";
 import { Fold } from "../_components/fold/Fold";
 import { Button, Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle, TextField } from "astarot-segal";
 import type { ItemProps } from "astarot-segal";
-import { addTerm, changeOwnReadings, changeReadings, deleteOwn, dictionaryRows, readingsText, restoreAllBuiltin, restoreBuiltin, takeOut }
+import { addTerm, changeOwnReadings, changeReadings, deleteOwn, dictionaryRows, readingsText, restoreAllBuiltin, restoreBuiltin, takeOut, writtenKey }
     from "../../../../../../logics/transcription/vocabularyTerms.ts";
 import type { AddResult, DictionaryRow, ReadingsChange, Vocabulary } from "../../../../../../logics/transcription/vocabularyTerms.ts";
 
@@ -22,6 +22,9 @@ type Props = {
     // The vocabulary after a change; the form keeps it until the settings are saved.
     onVocabulary: (vocabulary: Vocabulary) => void;
 };
+
+// The rows a page of the list shows (#2049).
+export const PAGE_SIZE = 100;
 
 // A row's state, read from its place and its look (#792): a term whose readings the user changed
 // stands on a tinted ground; one taken out keeps its place, quiet and struck through.
@@ -50,8 +53,15 @@ export const VocabularyList = ({ builtin, vocabulary, disabled, onVocabulary }: 
     const [written, setWritten] = useState("");
     const [readings, setReadings] = useState("");
     const [added, setAdded] = useState<Added | null>(null);
+    // The page of the list shown (#2049): 2,000 terms drawn at once made each change slow.
+    const [page, setPage] = useState(0);
 
     const rows = dictionaryRows(builtin, vocabulary);
+    const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+    // A page past the end (terms deleted, a smaller file read) shows the last one.
+    const shown = Math.min(page, pages - 1);
+    const visible = rows.slice(shown * PAGE_SIZE, (shown + 1) * PAGE_SIZE);
+    const turn = (to: number) => { setEditing(null); setPage(to); };
     const count = (state: DictionaryRow["state"]) => rows.filter(row => row.state === state).length;
     const changed = count("changed"), removed = count("removed");
     const editedRow = rows.find(row => row.term === editing);
@@ -74,6 +84,10 @@ export const VocabularyList = ({ builtin, vocabulary, disabled, onVocabulary }: 
         setAdded({ result, term: written.trim() });
         if (!result.ok) return;
         onVocabulary(result.vocabulary);
+        // The page that shows the term added, or the built-in term whose readings it changed.
+        const key = writtenKey(written);
+        const at = dictionaryRows(builtin, result.vocabulary).findIndex(row => writtenKey(row.written) === key);
+        if (at >= 0) setPage(Math.floor(at / PAGE_SIZE));
         setWritten("");
         setReadings("");
     };
@@ -109,7 +123,7 @@ export const VocabularyList = ({ builtin, vocabulary, disabled, onVocabulary }: 
             {/* The kit's compact Item rows: the written form, its readings beside it (under it in a
                 narrow list), and what can be done at the row's end (H-08). */}
             <ItemGroup size="compact" aria-label={t("realtime.vocabulary_list", { count: rows.length - removed })}>
-                {rows.map(row => {
+                {visible.map(row => {
                     const term = row.written;
                     const isEditing = editing === row.term;
                     return <Item key={`${row.state === "own" ? "own" : "builtin"}:${row.term}`} size="compact" variant={ROW_LOOK[row.state]}
@@ -154,6 +168,16 @@ export const VocabularyList = ({ builtin, vocabulary, disabled, onVocabulary }: 
                     </Item>;
                 })}
             </ItemGroup>
+            {/* Under the list, only while it has more than one page: which terms are shown, and the
+                way to the pages before and after. */}
+            {pages > 1 && <nav className={styles.pages} aria-label={t("realtime.vocabulary_pages")}>
+                <Button size="compact" disabled={shown === 0} onClick={() => turn(shown - 1)}>
+                    {t("realtime.vocabulary_page_previous", { size: PAGE_SIZE })}</Button>
+                <span aria-live="polite">{t("realtime.vocabulary_page", {
+                    from: shown * PAGE_SIZE + 1, to: shown * PAGE_SIZE + visible.length, total: rows.length })}</span>
+                <Button size="compact" disabled={shown >= pages - 1} onClick={() => turn(shown + 1)}>
+                    {t("realtime.vocabulary_page_next", { size: PAGE_SIZE })}</Button>
+            </nav>}
             {builtin && vocabulary.builtin !== false && <div><Button disabled={disabled || (!changed && !removed)}
                 onClick={() => { setEditing(null); onVocabulary(restoreAllBuiltin(vocabulary, builtin)); }}>{t("realtime.vocabulary_restore_all")}</Button></div>}
         </Fold>

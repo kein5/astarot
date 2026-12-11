@@ -13,15 +13,42 @@ use super::Core;
 use astarot_transcription::terms::Dictionary;
 use astarot_tts::SpeechMessageEvent;
 use crate::config::keys;
+use crate::voice_settings::Vocabulary;
+use std::sync::{Arc, Mutex};
 
 /// The most terms one translation's prompt lists.
 const MAX_GLOSSARY: usize = 20;
 const JAPANESE: &str = "Japanese";
 
+/// The dictionaries made from the saved vocabulary, kept until it changes (#2049): with 2,000
+/// terms one takes some milliseconds to make, and each message and caption used to make its own.
+/// Each is keyed by what it was made from, so a change of the settings by any way makes it anew.
+#[derive(Default)]
+pub(crate) struct TermCache {
+    /// Every term in use (the user's and the built-in ones), from the vocabulary as saved.
+    all: Mutex<Option<(Vocabulary, Arc<Dictionary>)>>,
+    /// The user's own terms only, for the translators' glossary.
+    own: Mutex<Option<(Vec<String>, Arc<Dictionary>)>>,
+}
+
+/// The dictionary kept in `slot` for `key`, made with `make` when the key is not the one it was
+/// made for.
+fn kept<K: PartialEq>(slot: &Mutex<Option<(K, Arc<Dictionary>)>>, key: K, make: impl FnOnce(&K) -> Dictionary) -> Arc<Dictionary> {
+    let mut slot = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, dictionary)) = slot.as_ref().filter(|(made_for, _)| *made_for == key) {
+        return Arc::clone(dictionary);
+    }
+    let dictionary = Arc::new(make(&key));
+    *slot = Some((key, Arc::clone(&dictionary)));
+    dictionary
+}
+
 impl Core {
-    /// The saved vocabulary, the user's terms first, then the built-in ones.
-    pub(crate) fn term_dictionary(&self) -> Dictionary {
-        Dictionary::new(&self.config().read(keys::REALTIME_ASR_SETTINGS).vocabulary.merged_terms())
+    /// The saved vocabulary, the user's terms first, then the built-in ones: made again only when
+    /// the vocabulary changed ([`TermCache`]).
+    pub(crate) fn term_dictionary(&self) -> Arc<Dictionary> {
+        let vocabulary = self.config().read(keys::REALTIME_ASR_SETTINGS).vocabulary;
+        kept(&self.terms.all, vocabulary, |vocabulary| Dictionary::new(&vocabulary.merged_terms()))
     }
 
     /// Recognised text with the dictionary's written forms (what a realtime session does to
@@ -37,7 +64,30 @@ impl Core {
         if own.is_empty() {
             return Vec::new();
         }
-        Dictionary::new(&own).occurring(text, MAX_GLOSSARY)
+        kept(&self.terms.own, own, |own| Dictionary::new(own)).occurring(text, MAX_GLOSSARY)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dictionary_is_made_once_for_each_vocabulary() {
+        let slot = Mutex::new(None);
+        let made = std::cell::Cell::new(0);
+        let make = |terms: &Vec<String>| {
+            made.set(made.get() + 1);
+            Dictionary::new(terms)
+        };
+        let first = kept(&slot, vec!["猫丸=ねこまる".to_string()], make);
+        let again = kept(&slot, vec!["猫丸=ねこまる".to_string()], make);
+        assert!(Arc::ptr_eq(&first, &again), "the same vocabulary keeps its dictionary");
+        assert_eq!(made.get(), 1);
+        let changed = kept(&slot, vec!["猫丸=ねこまる,ねこ".to_string()], make);
+        assert_eq!(made.get(), 2, "a changed vocabulary makes a new one");
+        assert_eq!(changed.corrected("ねこが来た"), "猫丸が来た");
+        assert_eq!(first.corrected("ねこが来た"), "ねこが来た", "one already handed out stays as it was");
     }
 }
 

@@ -102,11 +102,11 @@ While a session runs, each source of `/get/data/realtime_asr_state` also carries
 
 ### Term dictionary
 
-The term dictionary is `{"builtin": boolean, "terms": [string], "removed": [string]}` in `REALTIME_ASR_SETTINGS.vocabulary`. `removed` holds the written forms of built-in terms that the user took out, and is not saved when there are none (see "Dictionary list and editing built-in terms" below). Each entry has speech.cpp's keyword form, written `written=reading,reading` (the readings can be left out). The user's entries are limited to 100, a written form to 48 characters, and the readings to 8 per entry of up to 32 characters each. Duplicate written forms are removed without regard to case. When `builtin` is `true`, the built-in VRChat terms are added after the user's entries, for a total of up to 150 entries. For the same written form, the user's entry wins.
+The term dictionary is `{"builtin": boolean, "terms": [string], "removed": [string]}` in `REALTIME_ASR_SETTINGS.vocabulary`. `removed` holds the written forms of built-in terms that the user took out, and is not saved when there are none (see "Dictionary list and editing built-in terms" below). Each entry has speech.cpp's keyword form, written `written=reading,reading` (the readings can be left out). The user's entries are limited to 2,000, a written form to 48 characters, and the readings to 8 per entry of up to 32 characters each. Duplicate written forms are removed without regard to case. When `builtin` is `true`, the built-in VRChat terms are added after the user's entries, for a total of up to 2,050 entries. For the same written form, the user's entry wins.
 
 The built-in VRChat terms are in `native/transcription/data/vrchat_terms.txt` and are embedded when the app is built (`astarot_transcription::speechcpp::vrchat_terms`, #792). Each line holds one entry in the form `written=reading,reading`; lines starting with `#` and empty lines are not read. To add terms or correct readings, edit only this file. Each line follows the same rules as the user's entries, and written forms do not overlap without regard to case (the core's tests check this).
 
-The saved shape is still part of the realtime caption settings, but other features also use the dictionary (#446). Matching treats hiragana and katakana as the same, and upper- and lower-case Latin letters as the same. A word of Latin letters and digits does not match where a Latin letter or digit continues before or after it. A word that starts or ends with katakana does not match where katakana continues before or after it either ("クエスト" inside "リクエスト" is not corrected). Longer words are applied first (`astarot_transcription::terms`).
+The saved shape is still part of the realtime caption settings, but other features also use the dictionary (#446). Matching treats hiragana and katakana as the same, and upper- and lower-case Latin letters as the same. A word of Latin letters and digits does not match where a Latin letter or digit continues before or after it. A word that starts or ends with katakana does not match where katakana continues before or after it either ("クエスト" inside "リクエスト" is not corrected). Longer words are applied first (`astarot_transcription::terms`). The core makes the dictionary once and keeps it until the saved vocabulary changes (`TermCache` in `controller/terms.rs`, #2049); a realtime session makes its own when it starts.
 
 | Where it is used | What it does |
 |---|---|
@@ -117,13 +117,15 @@ The saved shape is still part of the realtime caption settings, but other featur
 
 #### Dictionary list and editing built-in terms
 
-The term dictionary in the "Speech recognition" settings shows the dictionary in use as one list ("Terms in the dictionary") (#792). The user's entries come first, followed by the built-in terms (the same order the core uses). Terms are added in the fields at the top of the list (written form and readings), and each built-in term can have its readings changed or be taken out. The list of built-in terms itself is not rewritten; the user's changes are saved as a layer over it. When an app update adds terms or corrects readings, terms the user has not changed follow the new list.
+The term dictionary in the "Speech recognition" settings shows the dictionary in use as one list ("Terms in the dictionary") (#792). The user's entries come first, followed by the built-in terms (the same order the core uses). Terms are added in the fields at the top of the list (written form and readings), and each built-in term can have its readings changed or be taken out. The list of built-in terms itself is not rewritten; the user's changes are saved as a layer over it. When an app update adds terms or corrects readings, terms the user has not changed follow the new list. A list of more than 100 rows is shown 100 rows at a time, with "Previous 100" and "Next 100" under it and which terms are shown between them; adding a term turns to the page that shows it (#2049).
+
+A dictionary of more than 100 user entries saved by this version is refused by a version that caps them at 100 (0.8 and earlier). That version then reads the realtime caption settings as their default, and the dictionary is lost. Nothing guards against this (decided in decision set 249): the release notes say it.
 
 | Operation | What is saved |
 |---|---|
-| Add a term | Appended to the end of the user's entries (`terms`). Readings are separated by "、" or "," and can be left out. If the written form matches a built-in term, that term's readings change (as in the row below). When the written form is already among the user's entries, when the readings are the same as the built-in term's, when the entry breaks the rules, or at the limit (100), nothing is added and the reason appears at the top of the list. When built-in terms are not used, a written form that matches a built-in term is still added as a user entry |
+| Add a term | Appended to the end of the user's entries (`terms`). Readings are separated by "、" or "," and can be left out. If the written form matches a built-in term, that term's readings change (as in the row below). When the written form is already among the user's entries, when the readings are the same as the built-in term's, when the entry breaks the rules, or at the limit (2,000), nothing is added and the reason appears at the top of the list. When built-in terms are not used, a written form that matches a built-in term is still added as a user entry |
 | Change the readings of a user entry, delete it | That entry is replaced in place, or deleted |
-| Change readings | A user entry (`terms`) with the same written form. User entries win over built-in terms with the same written form, so it takes the built-in term's place. Changing back to the built-in readings deletes the user entry. It counts toward the limit of 100 user entries |
+| Change readings | A user entry (`terms`) with the same written form. User entries win over built-in terms with the same written form, so it takes the built-in term's place. Changing back to the built-in readings deletes the user entry. It counts toward the limit of 2,000 user entries |
 | Take out | The written form is added to `removed`. The core drops the built-in term with that written form from the dictionary. If its readings were changed, that user entry is deleted too |
 | Put back, Restore | The user entry and the `removed` entry for that written form are deleted. "Restore all built-in terms" deletes every user entry with the same written form as a built-in term, and all of `removed`. Entries the user added themselves stay |
 
@@ -138,14 +140,14 @@ The term dictionary in the "Speech recognition" settings shows the dictionary in
 Below the dictionary list, the dictionary can be exported to a file and imported from a file (#792). This replaced the field for adding several terms at once and "Copy terms".
 
 - The file is a copy of the dictionary in use. Its format is the same as the data file of built-in terms: one entry per line as `written=reading,reading`, and lines starting with `#` are comments. Built-in terms that were taken out are not written.
-- Export (`/run/export_vocabulary`): the UI sends the dictionary shown on the screen (the draft before saving) to the core. The core checks it with the same rules as a saved dictionary (a 400 `realtime_vocabulary_invalid` if it does not pass), writes it to `exports` in the settings folder as `vocabulary-YYYYMMDD-HHMMSS.txt`, and returns the file name. It writes the terms exactly as recognition uses them (`speechcpp::merged_terms`), in the same order. The user's entries (including changed readings of built-in terms) come first, followed by the built-in terms that are not taken out, with their shipped readings. The limit of 150 terms is the same. When built-in terms are not used, only the user's entries are written. Whether built-in terms are used is not written. After the export, "Open the export folder" on the screen (`/run/open_filepath_vocabulary_exports`) opens the folder. Both endpoints have `vocabulary` in their names, so their values are masked in `process.log`.
+- Export (`/run/export_vocabulary`): the UI sends the dictionary shown on the screen (the draft before saving) to the core. The core checks it with the same rules as a saved dictionary (a 400 `realtime_vocabulary_invalid` if it does not pass), writes it to `exports` in the settings folder as `vocabulary-YYYYMMDD-HHMMSS.txt`, and returns the file name. It writes the terms exactly as recognition uses them (`speechcpp::merged_terms`), in the same order. The user's entries (including changed readings of built-in terms) come first, followed by the built-in terms that are not taken out, with their shipped readings. The limit of 2,050 terms is the same. When built-in terms are not used, only the user's entries are written. Whether built-in terms are used is not written. After the export, "Open the export folder" on the screen (`/run/open_filepath_vocabulary_exports`) opens the folder. Both endpoints have `vocabulary` in their names, so their values are masked in `process.log`.
 - Import: the screen reads the file the user chose (up to 256 KB) and replaces the dictionary with the file's content (`importVocabulary` in `src-ui/logics/transcription/vocabularyTerms.ts`). Import is not possible until the list of built-in terms has arrived. Each line is handled as follows.
   - A line identical to a built-in term (same written form and readings): that built-in term is used as shipped. It does not become a user entry, so it follows corrected readings after an app update.
   - A line with a built-in term's written form but different readings: becomes a change to that built-in term's readings (a user entry).
   - Any other line: becomes a user entry.
   - A built-in term with no line in the file: becomes taken out.
   - A user entry that is not in the file: disappears.
-- When lines with the same written form (case-insensitive) repeat, the first one is used. Lines that break the rules, repeated lines and lines beyond the limit of 100 user entries are not read, and their count is shown. If a line not read because of the limit has a built-in term's written form, that built-in term is not taken out and is used as shipped.
+- When lines with the same written form (case-insensitive) repeat, the first one is used. Lines that break the rules, repeated lines and lines beyond the limit of 2,000 user entries are not read, and their count is shown. If a line not read because of the limit has a built-in term's written form, that built-in term is not taken out and is used as shipped.
 - A file with no term lines does not empty the dictionary; nothing changes.
 - Import does not change the switch for using built-in terms. When they are not used, lines in the file that are identical to built-in terms are not used. Turning the switch on makes the dictionary match the file's content.
 - After an import, the screen shows, for the replaced dictionary, the number of terms the user added, of built-in terms with changed readings and of built-in terms taken out, and the number of lines not read. If the dictionary already matches the file, the screen says so and leaves the draft unchanged. An import saves the dictionary at once (the form's `change` saves a choice at once, #1111). The text read applies to the draft as it is when the reading ends, so a change made meanwhile (such as turning the built-in terms off) is kept.
@@ -700,11 +702,11 @@ VAD は、リアルタイム字幕と同じ speech.cpp のサーバーの Silero
 
 ### 用語辞書
 
-用語辞書は`REALTIME_ASR_SETTINGS.vocabulary`の`{"builtin": 真偽値, "terms": [文字列], "removed": [文字列]}`である。`removed`は利用者が外した内蔵の用語の表記で、ないときは保存しない（下の「辞書の一覧と内蔵の用語の編集」）。1項目は speech.cpp のキーワードの形で、`表記=読み,読み`と書く（読みは省ける）。利用者の項目は100個まで、表記は48字まで、読みは1項目に8個まで、それぞれ32字までである。表記は大文字と小文字を区別せずに重複を除く。`builtin`が`true`なら内蔵のVRChat用語を利用者の項目の後ろに足し、全体を150項目までにする。同じ表記なら利用者の項目が勝つ。
+用語辞書は`REALTIME_ASR_SETTINGS.vocabulary`の`{"builtin": 真偽値, "terms": [文字列], "removed": [文字列]}`である。`removed`は利用者が外した内蔵の用語の表記で、ないときは保存しない（下の「辞書の一覧と内蔵の用語の編集」）。1項目は speech.cpp のキーワードの形で、`表記=読み,読み`と書く（読みは省ける）。利用者の項目は2,000個まで、表記は48字まで、読みは1項目に8個まで、それぞれ32字までである。表記は大文字と小文字を区別せずに重複を除く。`builtin`が`true`なら内蔵のVRChat用語を利用者の項目の後ろに足し、全体を2,050項目までにする。同じ表記なら利用者の項目が勝つ。
 
 内蔵のVRChat用語は`native/transcription/data/vrchat_terms.txt`にあり、アプリをビルドするときに埋め込む（`astarot_transcription::speechcpp::vrchat_terms`、#792）。1行に1項目を`表記=読み,読み`の形で書き、`#`で始まる行と空の行は読まない。用語を足したり読みを直したりするときは、このファイルだけを直す。各行は利用者の項目と同じ規則に従い、表記は大文字と小文字を区別せずに重ならない（中核の試験が確かめる）。
 
-保存の形はリアルタイム字幕の設定のままだが、辞書はほかの機能でも使う（#446）。照合ではひらがなとカタカナ、英字の大文字と小文字を同じに扱う。英字と数字の語は前後に英字か数字が続く位置では一致させない。カタカナで始まる語やカタカナで終わる語も、前後にカタカナが続く位置では一致させない（「リクエスト」の中の「クエスト」は直さない）。長い語から先に当てる（`astarot_transcription::terms`）。
+保存の形はリアルタイム字幕の設定のままだが、辞書はほかの機能でも使う（#446）。照合ではひらがなとカタカナ、英字の大文字と小文字を同じに扱う。英字と数字の語は前後に英字か数字が続く位置では一致させない。カタカナで始まる語やカタカナで終わる語も、前後にカタカナが続く位置では一致させない（「リクエスト」の中の「クエスト」は直さない）。長い語から先に当てる（`astarot_transcription::terms`）。中核は辞書を一度作り、保存した辞書が変わるまで使い回す（`controller/terms.rs`の`TermCache`、#2049）。リアルタイムのセッションは、始めるときに自分の辞書を作る。
 
 | 使う場所 | すること |
 |---|---|
@@ -715,13 +717,15 @@ VAD は、リアルタイム字幕と同じ speech.cpp のサーバーの Silero
 
 #### 辞書の一覧と内蔵の用語の編集
 
-設定画面の「音声認識」の用語辞書は、使っている辞書を1つの一覧（「辞書の用語」）で出す（#792）。利用者の項目を先に、続けて内蔵の用語を出す（中核が使う順と同じ）。用語は一覧の頭の欄（表記と読み）で足し、内蔵の用語は1語ずつ読みを変えたり外したりできる。内蔵の用語の一覧そのものは書き換えず、利用者の変更を一覧の上に重ねて保存する。変えていない用語は、アプリの版上げで用語が増えたり読みが直ったりすると、新しい一覧に従う。
+設定画面の「音声認識」の用語辞書は、使っている辞書を1つの一覧（「辞書の用語」）で出す（#792）。利用者の項目を先に、続けて内蔵の用語を出す（中核が使う順と同じ）。用語は一覧の頭の欄（表記と読み）で足し、内蔵の用語は1語ずつ読みを変えたり外したりできる。内蔵の用語の一覧そのものは書き換えず、利用者の変更を一覧の上に重ねて保存する。変えていない用語は、アプリの版上げで用語が増えたり読みが直ったりすると、新しい一覧に従う。100行を超える一覧は100行ずつ出す。一覧の下に「前の100語」「次の100語」を置き、その間に何語目から何語目かを出す。用語を足すと、その用語が載るページに移る（#2049）。
+
+この版で保存した、利用者の項目が100を超える辞書は、上限が100の版（0.8以前）では受け付けられない。その版はリアルタイム字幕の設定を既定値として読むので、辞書は失われる。これを防ぐ手立ては入れない（判断セット249で決定）。リリースノートでそのことを伝える。
 
 | 操作 | 保存する形 |
 |---|---|
-| 用語を足す | 利用者の項目（`terms`）の末尾に足す。読みは「、」か「,」で区切り、省ける。表記が内蔵の用語と同じなら、その用語の読みを変える（下の行と同じ）。表記が利用者の項目にあるとき、内蔵の用語と同じ読みのとき、規則に合わないとき、上限（100個）のときは足さず、理由を一覧の頭に出す。内蔵の用語を使わない設定では、内蔵と同じ表記も利用者の項目として足す |
+| 用語を足す | 利用者の項目（`terms`）の末尾に足す。読みは「、」か「,」で区切り、省ける。表記が内蔵の用語と同じなら、その用語の読みを変える（下の行と同じ）。表記が利用者の項目にあるとき、内蔵の用語と同じ読みのとき、規則に合わないとき、上限（2,000個）のときは足さず、理由を一覧の頭に出す。内蔵の用語を使わない設定では、内蔵と同じ表記も利用者の項目として足す |
 | 利用者の項目の読みを変える、削除する | その項目をその場で置き換える、または消す |
-| 読みを変える | 同じ表記の利用者の項目（`terms`）。利用者の項目は同じ表記の内蔵の用語に勝つので、そのまま置き換わる。内蔵と同じ読みに戻すと、利用者の項目を消す。利用者の項目の上限（100個）に数える |
+| 読みを変える | 同じ表記の利用者の項目（`terms`）。利用者の項目は同じ表記の内蔵の用語に勝つので、そのまま置き換わる。内蔵と同じ読みに戻すと、利用者の項目を消す。利用者の項目の上限（2,000個）に数える |
 | 外す | 表記を`removed`に足す。中核は、その表記の内蔵の用語を辞書から除く。読みを変えていたら、その利用者の項目も消す |
 | 戻す、元に戻す | その表記の利用者の項目と`removed`の項目を消す。「内蔵の用語をすべて元に戻す」は、内蔵の用語と同じ表記の利用者の項目と`removed`をすべて消す。利用者が自分で足した項目は残す |
 
@@ -736,14 +740,14 @@ VAD は、リアルタイム字幕と同じ speech.cpp のサーバーの Silero
 辞書の一覧の下で、辞書をファイルに書き出し、ファイルから読み込める（#792）。まとめて追加する欄と「用語をコピー」は、これに置き換えた。
 
 - ファイルは使っている辞書の写しである。形は内蔵の用語のデータファイルと同じく1行に1項目の`表記=読み,読み`で、`#`で始まる行は注記である。外した内蔵の用語は書かない。
-- 書き出し（`/run/export_vocabulary`）: 画面に出ている辞書（保存の前の下書き）を中核に送る。中核は保存する辞書と同じ規則で確かめ（合わなければ400の`realtime_vocabulary_invalid`）、設定のフォルダーの`exports`に`vocabulary-年月日-時分秒.txt`として書き、ファイルの名前を返す。書くのは、認識が使う辞書（`speechcpp::merged_terms`）のとおりの用語で、順番も同じである。利用者の項目（内蔵の用語の読みの変更を含む）が先で、続けて外していない内蔵の用語を出荷のときの読みで書く。上限の150語も同じである。内蔵の用語を使わない設定では、利用者の項目だけを書く。内蔵の用語を使うかどうかは書かない。書いたあと、画面の「書き出したフォルダーを開く」（`/run/open_filepath_vocabulary_exports`）でフォルダーを開ける。どちらのエンドポイントも、名前に`vocabulary`を含むので`process.log`では値を伏せる。
+- 書き出し（`/run/export_vocabulary`）: 画面に出ている辞書（保存の前の下書き）を中核に送る。中核は保存する辞書と同じ規則で確かめ（合わなければ400の`realtime_vocabulary_invalid`）、設定のフォルダーの`exports`に`vocabulary-年月日-時分秒.txt`として書き、ファイルの名前を返す。書くのは、認識が使う辞書（`speechcpp::merged_terms`）のとおりの用語で、順番も同じである。利用者の項目（内蔵の用語の読みの変更を含む）が先で、続けて外していない内蔵の用語を出荷のときの読みで書く。上限の2,050語も同じである。内蔵の用語を使わない設定では、利用者の項目だけを書く。内蔵の用語を使うかどうかは書かない。書いたあと、画面の「書き出したフォルダーを開く」（`/run/open_filepath_vocabulary_exports`）でフォルダーを開ける。どちらのエンドポイントも、名前に`vocabulary`を含むので`process.log`では値を伏せる。
 - 読み込み: 利用者が選んだファイル（256 KBまで）を画面が読み、辞書をファイルの内容に置き換える（`src-ui/logics/transcription/vocabularyTerms.ts`の`importVocabulary`）。内蔵の用語の一覧を受け取るまでは読み込めない。各行は次のように扱う。
   - 内蔵の用語と同じ行（表記も読みも同じ）: その内蔵の用語を出荷のときのまま使う。利用者の項目にはしないので、版上げで読みが直ればそれに従う。
   - 内蔵の用語と同じ表記で読みが違う行: その内蔵の用語の読みの変更（利用者の項目）にする。
   - それ以外の行: 利用者の項目にする。
   - ファイルに行がない内蔵の用語: 外した用語にする。
   - ファイルにない利用者の項目: 消える。
-- 同じ表記（大文字と小文字は区別しない）の行が重なったら、最初の行を使う。規則に合わない行、重なった行、利用者の項目の上限（100語）を超えた行は読まずに、数を出す。上限を超えて読まなかった行が内蔵の用語の表記なら、その内蔵の用語は外さずに出荷のときのまま使う。
+- 同じ表記（大文字と小文字は区別しない）の行が重なったら、最初の行を使う。規則に合わない行、重なった行、利用者の項目の上限（2,000語）を超えた行は読まずに、数を出す。上限を超えて読まなかった行が内蔵の用語の表記なら、その内蔵の用語は外さずに出荷のときのまま使う。
 - 用語の行が1つもないファイルは、辞書を空にせず、何も変えない。
 - 内蔵の用語を使うかどうかの切り替えは、読み込みで変わらない。使わない設定では、ファイルにある内蔵の用語と同じ行は使われない。切り替えを入れると、辞書はファイルの内容と同じになる。
 - 読み込みのあと、置き換えたあとの辞書の自分で追加した用語、読みを変えた内蔵の用語、外した内蔵の用語の数と、読まなかった行の数を出す。辞書がファイルの内容とすでに同じなら、そう出して下書きは変えない。読み込んだ辞書はすぐに保存する（フォームの`change`は選んだものをすぐに保存する。#1111）。読んだ内容は読み終えたときの下書きに当てるので、その間の変更（内蔵の用語を切るなど）は残る。

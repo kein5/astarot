@@ -3,7 +3,7 @@
 // entry again when the settings are saved; these rules only let the form say at once which lines
 // it can take.
 
-export const MAX_USER_TERMS = 100;
+export const MAX_USER_TERMS = 2000;
 const MAX_WRITTEN = 48;
 const MAX_READING = 32;
 const MAX_READINGS = 8;
@@ -218,7 +218,7 @@ export const addTerm = (vocabulary: Vocabulary, builtin: readonly string[] | nul
 // Whether the built-in terms are used at all stays as it is: with them off, the file's built-in
 // terms as they ship are not used either, and the rest still is.
 
-// The largest file read: far more than 100 terms and their notes.
+// The largest file read: 2,000 terms of usual length and their notes, with room to spare.
 export const MAX_IMPORT_BYTES = 256 * 1024;
 
 export type ImportResult = {
