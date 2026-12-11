@@ -106,6 +106,8 @@ pub fn failure_key(reason: &str) -> Key {
         "update_install_holds_user_data" => text::INSTALL_HOLDS_USER_DATA,
         "update_install_holds_other_files" => text::INSTALL_HOLDS_OTHER_FILES,
         "update_install_not_replaceable" => text::INSTALL_NOT_REPLACEABLE,
+        "update_install_started_inside" => text::INSTALL_STARTED_INSIDE,
+        "update_install_replaced_meanwhile" => text::INSTALL_REPLACED_MEANWHILE,
         "update_not_checked" => app_update::errors::UPDATE_NOT_CHECKED,
         "update_fetched_file_gone" => text::FETCHED_FILE_GONE,
         "update_unsupported" | "package_manager" | "development_build" | "unsupported_install" | "unreadable_version" | "no_updater" => {
@@ -842,6 +844,8 @@ mod tests {
         assert_eq!(failure_key("update_not_checked"), app_update::errors::UPDATE_NOT_CHECKED);
         assert_eq!(failure_key("update_fetched_file_gone"), text::FETCHED_FILE_GONE);
         assert_eq!(failure_key("update_install_not_replaceable"), text::INSTALL_NOT_REPLACEABLE);
+        assert_eq!(failure_key("update_install_started_inside"), text::INSTALL_STARTED_INSIDE);
+        assert_eq!(failure_key("update_install_replaced_meanwhile"), text::INSTALL_REPLACED_MEANWHILE);
         assert_eq!(failure_key("package_manager"), app_update::errors::UPDATE_UNSUPPORTED);
         assert_eq!(failure_key("a_later_one"), app_update::errors::UPDATE_CHECK_FAILED, "one this screen has no name for");
     }

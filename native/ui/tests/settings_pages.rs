@@ -927,6 +927,8 @@ fn an_install_that_fails_says_why_and_the_running_version_stays() {
         ("update_install_failed", "Could not install the update. The current version keeps working.", "Update to 9.9.9 and restart"),
         ("update_install_not_replaceable", "cannot replace a folder in one step", "Update to 9.9.9 and restart"),
         ("update_install_holds_other_files", "holds files or folders that are not part of the new version", "Update to 9.9.9 and restart"),
+        ("update_install_started_inside", "was started from a folder inside its own folder that the new version does not have", "Update to 9.9.9 and restart"),
+        ("update_install_replaced_meanwhile", "another ASTAROT started from the same place installed a version", "Update to 9.9.9 and restart"),
         // The file is gone from where the page showed it: it is fetched again.
         ("update_fetched_file_gone", "The downloaded file is no longer there. Download it again.", "Download 9.9.9 and check its signature"),
         // A file changed after its fetch is fetched again.
