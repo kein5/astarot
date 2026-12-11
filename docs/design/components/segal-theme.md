@@ -87,6 +87,7 @@ The themes scoped to one widget:
 |---|---|
 | `separator` | `border` to `border`: the quiet hairline between regions, where CPUI's separator would take the field's edge |
 | `danger_theme`, `danger_button` | `foreground` to `state_failed`, `muted` to `canvas`: the outline button with red words. Under the pointer its fill sinks to the canvas, as the destructive confirmation's does, so that the red words still reach 4.5:1 when CPUI lightens the fill 6% toward them while it is pressed. From the raised surface, where the Tauri app's danger button goes under the pointer, they would fall below 4.5:1 in some themes. The panel's stop speech, stop all in the VR UI's routes window and the removal of a model of the user's own use it |
+| `idle_danger_theme`, `DangerButton::idle` | `danger_theme` with the words, the edge and the fill at half strength (`disabled_opacity`), and the same fill under the pointer: the danger button while a press would do nothing. The panel's stop speech uses it while there is nothing to stop or a stop is being answered, and stop all in the VR UI's routes window while no route runs, as the Tauri app draws them. The button stays enabled, so it keeps its place in the Tab order and its tooltip |
 | `confirm_dialog` (destructive) | `danger` to `dialog`, `danger_hover` to `surface`, `danger_active` to `canvas`, `danger_foreground` to `state_failed`: the confirming button is red words on the dialog's ground |
 | `dialog` | `surface` to `dialog`, `border` to `dialog_border`, no shadow |
 | `sidebar_item`, `sidebar_entry`, `sidebar_action` | `muted` to `selected`, `muted_foreground` to `secondary_text` |
@@ -147,6 +148,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | CPUI mixes some fills itself: the default button 5% and 10% toward its text under the pointer and pressed, the outline and ghost buttons 6% toward their text when pressed, and the sidebar's selection at half strength under the pointer | These fills are not steps of a scale | Each lies between two roles; left as CPUI draws it |
 | The outline button rests on `surface`, not on no fill | The Tauri app's quiet and danger buttons have no fill | Left as CPUI draws it |
 | CPUI's filled danger button has no edge, and its three states take three colors of the theme | The destructive confirmation's button has no edge | `confirm_dialog` scopes the three colors to three grounds |
+| A disabled widget takes neither the pointer nor a Tab stop (`ui.rs`) | A button disabled while it has nothing to do loses its tooltip, which `DESIGN.md` asks the stop to keep | `idle_danger_theme` draws the half strength on a button that stays enabled; the caller ignores the press |
 
 ---
 
@@ -237,6 +239,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 |---|---|
 | `separator` | `border` を `border` に。領域の間の控えめな線にします。CPUI の区切り線のままだと入力欄の縁の色になります |
 | `danger_theme`、`danger_button` | `foreground` を `state_failed` に、`muted` を `canvas` に。赤い文字の輪郭のボタンです。ポインターの下では、取り消せない操作の確認のボタンと同じく、塗りが地の色に沈みます。押している間、CPUI は塗りを文字の色へ 6% 寄せますが、そのときも赤い文字は 4.5:1 に届きます。Tauri 版の danger ボタンのようにポインターの下で一段上げた面にすると、テーマによっては 4.5:1 を下回ります。パネルの「読み上げを停止」、VR UI の経路のウィンドウの「すべて停止」、自分のモデルの削除が使います |
+| `idle_danger_theme`、`DangerButton::idle` | `danger_theme` の文字、縁、塗りを半分の強さ（`disabled_opacity`）にし、ポインターの下でも塗りを変えません。押しても何も起きない間の danger ボタンです。パネルの「読み上げを停止」は止めるものがない間と止める要求に答えを待つ間に、VR UI の経路のウィンドウの「すべて停止」はどの経路も動いていない間に使います。Tauri 版の描き方と同じです。ボタンは使える状態のままなので、Tab の順番の中の位置とツールチップを保ちます |
 | `confirm_dialog`（取り消せない操作） | `danger` を `dialog` に、`danger_hover` を `surface` に、`danger_active` を `canvas` に、`danger_foreground` を `state_failed` に。確定のボタンは、ダイアログの地の上の赤い文字になります |
 | `dialog` | `surface` を `dialog` に、`border` を `dialog_border` に。影はなし |
 | `sidebar_item`、`sidebar_entry`、`sidebar_action` | `muted` を `selected` に、`muted_foreground` を `secondary_text` に |
@@ -297,3 +300,4 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | CPUI がいくつかの塗りを自分で混ぜる。既定のボタンはポインターの下で文字の色へ 5%、押すと 10%、輪郭のボタンと枠のないボタンは押すと文字の色へ 6%、サイドバーはポインターの下で選択の色を半分の濃さで描く | これらの塗りは階調の段ではありません | どれも2つの役割の間の色です。CPUI の描くままにしています |
 | 輪郭のボタンは塗りなしではなく `surface` の上に描く | Tauri 版の quiet と danger のボタンには塗りがありません | CPUI の描くままにしています |
 | CPUI の塗りつぶしの danger ボタンには縁がなく、3つの状態はテーマの3つの色を取る | 取り消せない操作の確認のボタンには縁がありません | `confirm_dialog` が3つの色を3つの地に絞っています |
+| 使えなくした部品は、ポインターも Tab の止まる場所も受けない（`ui.rs`） | することがない間に使えなくしたボタンは、ツールチップも失います。`DESIGN.md` は停止のボタンにツールチップを残すよう求めています | `idle_danger_theme` は、使える状態のままのボタンを半分の強さで描きます。押されても、呼ぶ側が何もしません |

@@ -572,6 +572,11 @@ pub struct DangerButton<'a> {
     pub small: bool,
     /// Drawn at half strength and does nothing when pressed.
     pub disabled: bool,
+    /// Nothing to stop or remove now: drawn at half strength, as a disabled button is, but it
+    /// keeps its place in the Tab order and its tooltip, and its press still comes back
+    /// (`DESIGN.md` "Components": with nothing to stop, the stop is drawn at half strength and
+    /// keeps its tooltip). The caller decides what a press does then.
+    pub idle: bool,
     /// The name for assistive technology, when it says more than the words on the button.
     pub name: Option<&'a str>,
 }
@@ -588,14 +593,34 @@ pub fn danger_theme(base: &Theme, theme: &SegalTheme) -> Theme {
     Theme { foreground: p.state_failed, muted: p.canvas, ..*base }
 }
 
+/// The theme of a [`danger_theme`] button with nothing to stop or remove now, inside `base`: the
+/// button's words, edge and fill at half strength (`Theme::disabled_opacity`), which is how CPUI
+/// draws a disabled button, and no other fill under the pointer. Unlike a disabled button it
+/// keeps the keyboard and its tooltip, and the focus ring stays at full strength, so where the
+/// keyboard is stays plain to see. CPUI still lightens the fill a little toward the words while
+/// it is pressed.
+pub fn idle_danger_theme(base: &Theme, theme: &SegalTheme) -> Theme {
+    let danger = danger_theme(base, theme);
+    let half = |color: Color| color.alpha(color.a * base.disabled_opacity);
+    let rest = half(danger.surface);
+    Theme {
+        foreground: half(danger.foreground),
+        border_strong: half(danger.border_strong),
+        surface: rest,
+        muted: rest,
+        ..danger
+    }
+}
+
 /// A button that removes or stops something: red words on no fill, inside the edge of every
 /// outlined control (`DESIGN.md` "Components": the `danger` button). Under the pointer and
 /// pressed it takes the fills of [`danger_theme`]; red is never a fill, so the primary action
-/// stays the one color that is clicked.
+/// stays the one color that is clicked. While [idle](DangerButton::idle) it takes
+/// [`idle_danger_theme`].
 ///
 /// Returns the button's response; `clicked()` says whether it was pressed this frame.
 pub fn danger_button(ui: &mut Ui<'_>, theme: &SegalTheme, text: impl Display, button: DangerButton<'_>) -> Response {
-    let scoped = danger_theme(&ui.theme(), theme);
+    let scoped = if button.idle { idle_danger_theme(&ui.theme(), theme) } else { danger_theme(&ui.theme(), theme) };
     ui.with_theme(scoped, |ui| {
         let mut element = ui.button(text).outline().disabled(button.disabled);
         if button.small {
@@ -1835,5 +1860,63 @@ mod tests {
         bench.app.open = false;
         bench.frames(1);
         assert!(bench.app.fold_returned.is_none(), "closed fold must return None even while shrinking");
+    }
+
+    const STOP: &str = "停止";
+
+    /// A stop that has nothing to stop, then a button after it.
+    struct IdleStop {
+        theme: SegalTheme,
+        idle: bool,
+        pressed: u32,
+    }
+
+    impl App for IdleStop {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let theme = self.theme;
+            ui.column().fill().p(16.0).gap(12.0).bg(theme.palette.surface).children(|ui| {
+                let stop = DangerButton { idle: self.idle, ..DangerButton::default() };
+                if danger_button(ui, &theme, STOP, stop).clicked() {
+                    self.pressed += 1;
+                }
+                ui.button(CLOSE);
+            });
+        }
+    }
+
+    #[test]
+    fn an_idle_danger_button_is_its_look_at_half_strength() {
+        for preset in PRESETS.iter().filter(|preset| preset.id != CUSTOM_PRESET) {
+            let segal = SegalTheme::from_colors(preset.colors);
+            let base = segal.to_cpui_theme();
+            let (danger, idle) = (danger_theme(&base, &segal), idle_danger_theme(&base, &segal));
+            let half = base.disabled_opacity;
+            // The words, the edge and the fill are the danger button's at half strength, as
+            // CPUI draws a disabled button.
+            for (what, full, at_half) in [
+                ("words", danger.foreground, idle.foreground),
+                ("edge", danger.border_strong, idle.border_strong),
+                ("fill", danger.surface, idle.surface),
+            ] {
+                assert_eq!(at_half, full.alpha(full.a * half), "{}: {what}", preset.id);
+            }
+            // Under the pointer nothing changes, and the focus ring keeps its strength.
+            assert_eq!(idle.muted, idle.surface, "{}", preset.id);
+            assert_eq!(idle.ring, base.ring, "{}", preset.id);
+        }
+    }
+
+    #[test]
+    fn an_idle_danger_button_keeps_the_keyboard_and_its_press() {
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut bench = Bench::new(theme, IdleStop { theme, idle: true, pressed: 0 });
+        // Unlike a disabled button it stays in the Tab order and is not read as disabled: what
+        // a press does is the caller's.
+        assert!(!bench.node(Role::Button, STOP).is_disabled());
+        bench.tab_to(Role::Button, STOP);
+        bench.key(Key::Enter);
+        bench.click(Role::Button, STOP);
+        assert_eq!(bench.app.pressed, 2);
+        bench.tab_to(Role::Button, CLOSE);
     }
 }
