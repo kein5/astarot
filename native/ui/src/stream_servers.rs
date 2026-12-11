@@ -501,7 +501,7 @@ impl StreamServers {
                             submitted |= entered;
                             let disabled = !ready || pending || !dialogs.is_available();
                             let words = tr!(path_picker::CHOOSE_FILE_FOR, field = &label).to_string();
-                            let button = ui.button(tr!(path_picker::CHOOSE_FILE)).small().outline().disabled(disabled).aria_label(&words).response();
+                            let button = ui.button(tr!(path_picker::CHOOSE_FILE)).small().outline().disabled(disabled).aria_label(&words).aria_description(&description).response();
                             if !disabled {
                                 page.tab_stop(&button);
                             }

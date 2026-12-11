@@ -494,14 +494,7 @@ impl SavedPhrasesPage {
                     let locked = !ready || busy || recording_here;
                     let choose_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(id));
                     let choose_words = path_picker::CHOOSE_FILE.to_string();
-                    let choose = ui
-                        .button(&choose_words)
-                        .small()
-                        .outline()
-                        .disabled(choose_off)
-                        .aria_label([label.as_str(), choose_words.as_str()].join(": "))
-                        .aria_description(&status)
-                        .response();
+                    let choose = ui.button(&choose_words).small().outline().disabled(choose_off).aria_label([label.as_str(), choose_words.as_str()].join(": ")).aria_description(&status).response();
                     if !choose_off {
                         page.tab_stop(&choose);
                     }
@@ -520,6 +513,7 @@ impl SavedPhrasesPage {
                             .outline()
                             .disabled(stop_off)
                             .aria_label(tr!(text::audio::STOP_FOR, number = number).to_string())
+                            .aria_description(&status)
                             .response();
                         if !stop_off {
                             page.tab_stop(&stop);
@@ -543,6 +537,7 @@ impl SavedPhrasesPage {
                             .outline()
                             .disabled(record_off)
                             .aria_label(tr!(text::audio::RECORD_FOR, number = number).to_string())
+                            .aria_description(&status)
                             .response();
                         if !record_off {
                             page.tab_stop(&record);
@@ -569,6 +564,7 @@ impl SavedPhrasesPage {
                             .outline()
                             .disabled(locked)
                             .aria_label(tr!(text::audio::REMOVE_FOR, number = number).to_string())
+                            .aria_description(&status)
                             .response();
                         if !locked {
                             page.tab_stop(&remove);

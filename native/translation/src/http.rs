@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn a_request_s_own_limit_stops_the_body_one_byte_over_it() {
-        // #2049: a dictionary read from a URL takes at most 256 KB, not the client's 16 MB.
+        // #2049: a dictionary read from a URL takes at most 3 MB, not the client's 16 MB.
         let raw = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789";
         assert_eq!(read_response_up_to(&raw[..], Some(10)).unwrap().body, b"0123456789");
         assert_eq!(read_response_up_to(&raw[..], Some(9)).unwrap_err(), HttpError::TooLarge);

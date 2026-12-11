@@ -1009,6 +1009,29 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
         }),
         "read-aloud volume must not appear on the speech recognition page"
     );
+    // Each control of the voice route's rows carries its row's description, the words its row's
+    // tooltip shows while the control has the keyboard (DESIGN.md).
+    {
+        use astarot_i18n::Key;
+        use astarot_i18n::keys::cpui::settings::voice_route as route_text;
+        use cpui::accesskit::Role;
+        let nodes = ctx.accessibility().nodes;
+        let described = |role: Role, name: Key, row: Key| {
+            let (name, words) = (name.to_string(), row.to_string());
+            assert!(
+                nodes.iter().any(|(_, n)| n.role() == role && n.label() == Some(name.as_str()) && n.description() == Some(words.as_str())),
+                "{role:?} {name} is described by {words:?}"
+            );
+        };
+        for button in [route_text::START, route_text::STOP, route_text::REFRESH_DEVICES] {
+            described(Role::Button, button, route_text::START_STOP_DESCRIPTION);
+        }
+        described(Role::Switch, route_text::AUTO_MIC_SELECT, route_text::AUTO_MIC_SELECT_DESCRIPTION);
+        described(Role::ComboBox, route_text::MICROPHONE, route_text::MICROPHONE_DESCRIPTION);
+        for output in [route_text::TRANSLATION, route_text::CHATBOX, route_text::CAPTION_OVERLAY, astarot_i18n::keys::main_page::TTS] {
+            described(Role::Switch, output, route_text::OUTPUTS_DESCRIPTION);
+        }
+    }
 
     // While the microphone can be stopped, the speech recognition page stays in the menu even if
     // the user switches uses to voice_changer and moves to another page.

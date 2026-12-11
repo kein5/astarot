@@ -19,7 +19,7 @@ use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Rect, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastTone, danger_theme, group, progress, scaled_switch, status_readout, toast};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastTone, danger_theme, group, idle_danger_theme, progress, scaled_switch, status_readout, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
 use crate::language_settings::LanguageView;
@@ -283,9 +283,11 @@ impl ControlPanel {
             // With nothing to stop, assistive technology reads when it can be pressed after its
             // name: CPUI has no way to say "unavailable" of a control that keeps the focus.
             let idle = !voice.stop_offered();
-            // With something to stop it is the danger button: red words on no fill (`DESIGN.md`
-            // "Components").
-            let scoped = if can_stop { danger_theme(&ui.theme(), theme) } else { ui.theme() };
+            // It is the danger button: red words on no fill (`DESIGN.md` "Components"). While a
+            // press would do nothing, with nothing to stop or while a stop is answered, it is
+            // drawn at half strength and still takes the keyboard, as the shipping app's panel
+            // draws it.
+            let scoped = if can_stop { danger_theme(&ui.theme(), theme) } else { idle_danger_theme(&ui.theme(), theme) };
             let stop = ui.with_theme(scoped, |ui| {
                 ui.button(voice.stop_words())
                     .small()

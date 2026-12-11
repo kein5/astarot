@@ -125,7 +125,8 @@ impl Matcher {
     }
 }
 
-/// The terms ready to apply. Cheap to build for each use (at most 150 terms).
+/// The terms ready to apply. Building one costs about as much as the terms it holds (some 5 ms for
+/// 2,000 on a laptop), so the core keeps one until the settings change (#2049).
 pub struct Dictionary {
     corrections: Matcher,
     readings: Matcher,
@@ -154,18 +155,11 @@ impl Dictionary {
             }
             written.push((term.written.clone(), term.written.clone()));
         }
-        // A pattern seen before keeps its first replacement: the user's term wins.
+        // A pattern seen before keeps its first replacement: the user's term wins. A set, so that
+        // a dictionary of 2,000 terms is not compared with itself term by term (#2049).
         let first_only = |pairs: Vec<(String, String)>| {
-            let mut seen: Vec<Vec<char>> = Vec::new();
-            pairs
-                .into_iter()
-                .filter(|(from, _)| {
-                    let key: Vec<char> = from.chars().map(fold).collect();
-                    let new = !seen.contains(&key);
-                    seen.push(key);
-                    new
-                })
-                .collect::<Vec<_>>()
+            let mut seen: std::collections::HashSet<Vec<char>> = std::collections::HashSet::new();
+            pairs.into_iter().filter(|(from, _)| seen.insert(from.chars().map(fold).collect())).collect::<Vec<_>>()
         };
         Dictionary {
             corrections: Matcher::new(first_only(corrections)),

@@ -1658,14 +1658,8 @@ fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
     stage.key(Key::Left);
     stage.frames_until("the core saves the confidence", |stage| (stage.app.config().read(keys::OCR_MIN_CONFIDENCE) - 0.84).abs() < 1e-9);
 
-    // A search result for the area puts the keyboard on its first slider, which tells what the
-    // area is for, also while the area is whole and cannot be put back.
-    let left = "Desktop window reading area: Left (%)";
-    assert!(stage.app.frame.open_setting("ocr.region"));
-    stage.frames_until("the keyboard is on the left edge", |stage| stage.focused() == Some((Role::Slider, left.to_owned())));
-    assert!(stage.node(Role::Slider, left).description().is_some_and(|told| told.starts_with("Part of the VRChat window to read")));
-    assert!(stage.node(Role::Button, "Use the whole window").description().is_none());
     // Moving the left edge narrows the area, which stays inside the window.
+    stage.tab_to(Role::Slider, "Desktop window reading area: Left (%)");
     stage.key(Key::Right);
     stage.frames_until("the core saves the area", |stage| stage.app.config().read(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.01));
     assert_eq!(stage.app.config().read(keys::OCR_CAPTURE_REGION)["width"].as_f64(), Some(0.99));
@@ -2184,4 +2178,60 @@ fn rvc_a_change_on_its_way_when_the_core_ends_is_not_waited_for() {
     // At exit the page waits no longer than for the core to say how the change ended.
     let config = run.link.backend().core().config();
     eventually("the change is answered", || !stage.app.rvc.waits(config, &run.link));
+}
+// ------------------------------------------------------------------------- the rows' descriptions
+
+/// With the core running the rows take the keyboard. On every page and in its "More settings",
+/// each control whose keyboard focus opens its row's tooltip is described by the tooltip's words
+/// (DESIGN.md: the words stay the control's accessible description): a screen reader says what
+/// the tooltip shows.
+#[test]
+fn a_control_that_opens_its_rows_tooltip_is_described_by_its_words() {
+    use astarot_ui::settings_frame::{PAGES, SETTINGS};
+    let run = Run::start_with(|settings, _| {
+        settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "saved_phrases": true, "talk_ai_proxy": true, "avatar_parameters": true });
+    });
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Translation);
+    let mut described = 0;
+    for spec in PAGES {
+        // The page with its "More settings" open, as a search result inside the fold opens it.
+        match SETTINGS.iter().find(|entry| entry.page == spec.id && entry.advanced) {
+            Some(entry) => assert!(stage.app.frame.open_setting(entry.id), "{}", entry.id),
+            None => stage.app.frame.open_page(spec.id),
+        }
+        // What the page asks the core is answered before Tab goes round: its rows take the
+        // keyboard once they have read what they show.
+        stage.frames(6);
+        assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+        stage.frames(6);
+        let mut first = None;
+        for _ in 0..300 {
+            stage.ctx.input.keys.push(Key::Tab);
+            stage.frames(1);
+            let tree = stage.ctx.accessibility();
+            if first == Some(tree.focus) {
+                break;
+            }
+            first.get_or_insert(tree.focus);
+            // The row's own bubble carries its words as its value; CPUI's tooltips have none.
+            let Some(shown) = tree.nodes.iter().filter(|(_, n)| n.role() == Role::Tooltip).find_map(|(_, n)| n.value()) else {
+                continue;
+            };
+            let (_, focused) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).expect("the focused node");
+            assert!(
+                focused.description().is_some_and(|said| said.contains(shown)),
+                "{:?}: {:?} {:?} opens the tooltip {shown:?} but is described as {:?}",
+                spec.id,
+                focused.role(),
+                focused.label(),
+                focused.description()
+            );
+            described += 1;
+        }
+    }
+    // Most rows with a description take the keyboard once the core is ready: far fewer would
+    // mean that Tab no longer reaches them.
+    assert!(described >= 80, "only {described} focused controls opened their row's tooltip");
+    assert!(run.link.shutdown(TIMEOUT));
 }

@@ -26,6 +26,15 @@ globalStyle(`${add} ${addField}`, {
     gap: ".4rem",
 });
 
+// The pages of a long list (#2049): the two buttons and which terms are shown between them, on one
+// line that wraps in a narrow window.
+export const pages = style({
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: ".8rem 1.2rem",
+});
+
 // The rows are the kit's compact Item list (packages/segal/src/Item.tsx), which draws them: the written
 // form, its readings and the row's buttons, and the state of each by its look.
 

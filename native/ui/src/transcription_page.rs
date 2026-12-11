@@ -690,7 +690,7 @@ impl TranscriptionPage {
                 for word in &listed {
                     // The button says which word it removes; a long word wraps.
                     let words = tr!(text::mic_word_filter::REMOVE_WORD, word = word).to_string();
-                    let button = ui.button(&words).small().outline().disabled(off).response();
+                    let button = ui.button(&words).small().outline().disabled(off).aria_description(&description).response();
                     if !off {
                         page.tab_stop(&button);
                     }
@@ -706,7 +706,7 @@ impl TranscriptionPage {
                     submitted = field_submitted;
                     let words = text::mic_word_filter::ADD_BUTTON_LABEL.to_string();
                     let said = [label.as_str(), words.as_str()].join(": ");
-                    let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
+                    let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).aria_description(&description).response();
                     if !off {
                         page.tab_stop(&button);
                     }

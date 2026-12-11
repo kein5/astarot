@@ -41,7 +41,7 @@ fn open_folder(path: &Path) -> std::io::Result<()> {
 
 /// The most a dictionary read from a URL may have: as much as a file the settings page reads
 /// (`MAX_IMPORT_BYTES` in `src-ui/logics/transcription/vocabularyTerms.ts`).
-const MAX_VOCABULARY_DOWNLOAD: usize = 256 * 1024;
+const MAX_VOCABULARY_DOWNLOAD: usize = 3 * 1024 * 1024;
 /// How many redirects a dictionary's URL may take (a shared file's link often redirects once).
 const MAX_VOCABULARY_REDIRECTS: usize = 3;
 /// The longest URL taken, a redirect's too, in UTF-16 units as the settings page's field counts its

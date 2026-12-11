@@ -341,14 +341,19 @@ impl ExperimentalPage {
     ) -> Option<bool> {
         let label = label.to_string();
         let description = description.to_string();
+        // The switch is described by the sentence under it, then by the details in the
+        // tooltip (DESIGN.md), as the shipping app's row reads its lead and its hint.
+        let described = match lead {
+            Some(lead) => [lead.to_string(), description.clone()].join(" "),
+            None => description.clone(),
+        };
         let disabled = !ready || self.writes.is_pending(id);
         let mut pressed = false;
         setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
             let mut focused = false;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 let mut shown = on;
-                let options = SwitchOptions { disabled, name: Some(&label), description: Some(&description), ..SwitchOptions::default() };
-                let response = scaled_switch(ui, theme, &mut shown, "", options);
+                let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: Some(&described), ..SwitchOptions::default() });
                 land(ui, page, id, &response, disabled);
                 pressed = response.changed() && !disabled;
                 focused = response.focused();

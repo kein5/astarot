@@ -1438,7 +1438,9 @@ fn tab_goes_through_every_control_of_a_page_that_scrolls() {
         at += found.unwrap();
     }
     }
-}#[test]
+}
+
+#[test]
 fn a_rows_description_is_told_by_its_control_and_not_by_its_mark() {
     use astarot_ui::settings_frame::SETTINGS;
     // The rows that say another description than the one the search knows: the chosen mode's,
@@ -1483,7 +1485,8 @@ fn a_rows_description_is_told_by_its_control_and_not_by_its_mark() {
             if tree.nodes.iter().any(|(_, node)| node.role() == Role::Label && node.value().is_some_and(|value| value.starts_with(words))) {
                 continue;
             }
-            let holders: Vec<Role> = tree.nodes.iter().filter(|(_, node)| node.description().is_some_and(|told| told.starts_with(words))).map(|(_, node)| node.role()).collect();
+            // A switch with a sentence under it says the sentence first.
+            let holders: Vec<Role> = tree.nodes.iter().filter(|(_, node)| node.description().is_some_and(|told| told.contains(words))).map(|(_, node)| node.role()).collect();
             let control = |role: &Role| matches!(role, Role::Button | Role::Switch | Role::ComboBox | Role::TextInput | Role::PasswordInput | Role::Slider);
             assert!(!holders.is_empty() && holders.iter().all(control), "{language}: {} is told by {holders:?}", entry.id);
             told += 1;
@@ -1491,7 +1494,7 @@ fn a_rows_description_is_told_by_its_control_and_not_by_its_mark() {
             // change in this window puts the keyboard on the section's landing place instead.
             let (_, focused) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).expect("something has the keyboard");
             if control(&focused.role()) {
-                assert!(focused.description().is_some_and(|told| told.starts_with(words)), "{language}: {} lands on {:?} {:?}", entry.id, focused.role(), focused.label());
+                assert!(focused.description().is_some_and(|told| told.contains(words)), "{language}: {} lands on {:?} {:?}", entry.id, focused.role(), focused.label());
                 landed += 1;
             }
         }

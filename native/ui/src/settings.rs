@@ -24,7 +24,7 @@ use astarot_i18n::{Key, tr};
 use astarot_platform::{
     AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayVoice, WindowRect,
 };
-use cpui::{Align, App, AppControl, Appearance, Element, Rect, Response, Ui, Waker, Window};
+use cpui::{Align, App, AppControl, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme, SwitchOptions,
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
@@ -3123,33 +3123,29 @@ impl SettingsApp {
                                         snap.phase,
                                         RealtimePhase::Starting | RealtimePhase::Stopping
                                     );
-                                // Nothing to stop while idle: as the Tauri app's stop button.
-                                // A request still on its way counts as something to stop,
-                                // whatever the phase says: only "stop" takes a start back.
-                                let can_stop = stop_is_offered(snap);
-                                // The first of the three that can be pressed tells what the row
-                                // is for: the keyboard reaches it first, and a search result
-                                // lands on it.
-                                let tells = [can_start, !can_start && can_stop, !can_start && !can_stop].map(|first| first.then_some(desc));
                                 let start_resp = ui
                                     .button(tr!(text::voice_route::START))
                                     .disabled(!can_start)
-                                    .when_some(tells[0], Element::aria_description)
+                                    .aria_description(desc)
                                     .response();
                                 if start_resp.clicked() {
                                     realtime_actions.start_mic = true;
                                 }
+                                // Nothing to stop while idle: as the Tauri app's stop button.
+                                // A request still on its way counts as something to stop,
+                                // whatever the phase says: only "stop" takes a start back.
+                                let can_stop = stop_is_offered(snap);
                                 let stop_resp = ui
                                     .button(tr!(text::voice_route::STOP))
                                     .disabled(!can_stop)
-                                    .when_some(tells[1], Element::aria_description)
+                                    .aria_description(desc)
                                     .response();
                                 if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
                                 }
                                 let refresh_resp = ui
                                     .button(tr!(text::voice_route::REFRESH_DEVICES))
-                                    .when_some(tells[2], Element::aria_description)
+                                    .aria_description(desc)
                                     .response();
                                 if refresh_resp.clicked() {
                                     realtime_actions.refresh_mics = true;
@@ -3180,8 +3176,7 @@ impl SettingsApp {
                     let desc: &str = &tr!(text::voice_route::AUTO_MIC_SELECT_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::AUTO_MIC_SELECT).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                        let options = SwitchOptions { name: Some(label), description: Some(desc), ..SwitchOptions::default() };
-                        let response = scaled_switch(ui, theme, &mut self.auto_mic_select, "", options);
+                        let response = scaled_switch(ui, theme, &mut self.auto_mic_select, "", SwitchOptions { name: Some(label), description: Some(desc), ..SwitchOptions::default() });
                         page.reveal_target(ui, "voice_route.auto_mic_select", &response);
                         response.focused()
                     });
@@ -3228,7 +3223,7 @@ impl SettingsApp {
                                     theme,
                                     &mut self.realtime_chatbox,
                                     tr!(text::voice_route::CHATBOX),
-                                    SwitchOptions::default(),
+                                    SwitchOptions { description: Some(desc), ..SwitchOptions::default() },
                                 );
                                 if r2.changed() {
                                     realtime_actions.chatbox_toggled = true;
@@ -3238,12 +3233,12 @@ impl SettingsApp {
                                     theme,
                                     &mut self.realtime_caption_overlay,
                                     tr!(text::voice_route::CAPTION_OVERLAY),
-                                    SwitchOptions::default(),
+                                    SwitchOptions { description: Some(desc), ..SwitchOptions::default() },
                                 );
                                 if r3.changed() {
                                     realtime_actions.caption_overlay_toggled = true;
                                 }
-                                let r4 = scaled_switch(ui, theme, &mut self.realtime_tts, tr!(main_page::TTS), SwitchOptions::default());
+                                let r4 = scaled_switch(ui, theme, &mut self.realtime_tts, tr!(main_page::TTS), SwitchOptions { description: Some(desc), ..SwitchOptions::default() });
                                 if r4.changed() {
                                     realtime_actions.tts_toggled = true;
                                 }
@@ -3363,7 +3358,7 @@ impl SettingsApp {
                     page.reveal_target(ui, "translation.compute_device", &response);
                     focused = response.focused();
                     if waits {
-                        focused |= restart_offer_row(ui, theme, &mut restart_clicked);
+                        focused |= restart_offer_row(ui, theme, desc, &mut restart_clicked);
                     }
                 });
                 focused
@@ -3418,7 +3413,7 @@ impl SettingsApp {
                     page.reveal_target(ui, "display.font", &response);
                     focused = response.focused();
                     if waits {
-                        focused |= restart_offer_row(ui, theme, &mut restart_clicked);
+                        focused |= restart_offer_row(ui, theme, desc, &mut restart_clicked);
                     }
                 });
                 focused
@@ -3445,10 +3440,10 @@ impl SettingsApp {
                             // 10% at a time, as the Tauri app's slider and the log's A− and A＋.
                             .step(UI_SCALING_STEP)
                             .aria_label(label)
-                            .aria_description(desc)
                             // What a screen reader says for the value: the percentage, as the
                             // Tauri app's slider says it.
                             .aria_value(&said)
+                            .aria_description(desc)
                             .response();
                         page.reveal_target(ui, "display.scaling", &slider_resp);
                         if slider_resp.changed() {
@@ -3468,6 +3463,7 @@ impl SettingsApp {
                             .button(tr!(text::display::SCALING_RESET))
                             .small()
                             .disabled(self.ui_scaling == UI_SCALING_DEFAULT)
+                            .aria_description(desc)
                             .response();
                         if reset_resp.clicked() {
                             self.ui_scaling = UI_SCALING_DEFAULT;
@@ -3487,8 +3483,7 @@ impl SettingsApp {
                 let label = label.to_string();
                 let desc = desc.map(|desc| desc.to_string());
                 setting_row_with_focus(ui, theme, &label, desc.as_deref(), |ui| {
-                    let options = SwitchOptions { name: Some(&label), description: desc.as_deref(), ..SwitchOptions::default() };
-                    let response = scaled_switch(ui, theme, value, "", options);
+                    let response = scaled_switch(ui, theme, value, "", SwitchOptions { name: Some(&label), description: desc.as_deref(), ..SwitchOptions::default() });
                     page.reveal_target(ui, id, &response);
                     if response.changed() {
                         *changed = true;
@@ -3736,7 +3731,7 @@ impl SettingsApp {
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                         // The switch is a stop of Tab also where it has scrolled out of view,
                         // and what a search result leads to.
-                        self.telemetry.show_setting(ui, theme, link.as_deref(), &mut |ui, switch| page.reveal_target(ui, "usage_data.send", switch))
+                        self.telemetry.show_setting(ui, theme, link.as_deref(), desc, &mut |ui, switch| page.reveal_target(ui, "usage_data.send", switch))
                     });
                 });
             });
@@ -3892,10 +3887,10 @@ impl SettingsApp {
 /// Under a row's control while its change waits for the app to start again: the badge and the
 /// button that restarts now, in the shipping UI's words. Says whether the button has the
 /// keyboard focus, and sets `clicked` when it is pressed.
-fn restart_offer_row(ui: &mut Ui<'_>, theme: &SegalTheme, clicked: &mut bool) -> bool {
+fn restart_offer_row(ui: &mut Ui<'_>, theme: &SegalTheme, description: &str, clicked: &mut bool) -> bool {
     let badge = tr!(restart_text::BADGE).to_string();
     let restart_now = tr!(restart_text::RESTART_NOW).to_string();
-    let response = restart_offer(ui, theme, &badge, &restart_now);
+    let response = restart_offer(ui, theme, &badge, &restart_now, Some(description));
     if response.clicked() {
         *clicked = true;
     }

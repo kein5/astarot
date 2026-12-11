@@ -431,7 +431,7 @@ impl TtsPage {
                 focused |= response.focused();
                 let words = voice::REFRESH.to_string();
                 let busy = link.is_none_or(|link| !link.is_ready()) || self.devices.is_pending();
-                let button = ui.button(&words).small().outline().disabled(busy).aria_label(&[label.as_str(), words.as_str()].join(": ")).response();
+                let button = ui.button(&words).small().outline().disabled(busy).aria_label(&[label.as_str(), words.as_str()].join(": ")).aria_description(&description).response();
                 if !busy {
                     page.tab_stop(&button);
                 }

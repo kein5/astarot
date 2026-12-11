@@ -11,8 +11,12 @@ use crate::config::SettingValue;
 use astarot_audio_routing::graph::Endpoint;
 use serde_json::{Map, Number, Value, json};
 
-pub const MAX_USER_TERMS: usize = 100;
-pub const MAX_TERMS: usize = 150;
+/// The user's own terms (#2049, decided in decision set 249; 100 before). An older version that
+/// still caps at 100 reads a saved dictionary of more as invalid and starts from the default
+/// one: the dictionary is lost on a downgrade (decided to be so, and said in the release notes).
+pub const MAX_USER_TERMS: usize = 2000;
+/// The user's terms and the built-in ones together (`speechcpp::MAX_TERMS`).
+pub const MAX_TERMS: usize = astarot_transcription::speechcpp::MAX_TERMS;
 /// The most built-in terms the user can take out (#792): more than the built-in list holds.
 pub const MAX_REMOVED: usize = 150;
 const MAX_WRITTEN: usize = 48;

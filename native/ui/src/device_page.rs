@@ -29,7 +29,7 @@ use astarot_i18n::keys::{voice, voice_ui, vr_panel};
 use astarot_i18n::{Key, tr};
 use cpui::accesskit::Role;
 use cpui::{Rect, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -864,9 +864,7 @@ impl DevicePage {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 let disabled = !ready || auto_pending;
                 let mut shown = auto;
-                let name = named(text::LABEL_AUTO_SELECT);
-                let options = SwitchOptions { disabled, name: Some(&name), description: description.as_deref(), ..SwitchOptions::default() };
-                let response = scaled_switch(ui, theme, &mut shown, tr!(text::LABEL_AUTO_SELECT), options);
+                let response = scaled_switch(ui, theme, &mut shown, tr!(text::LABEL_AUTO_SELECT), SwitchOptions { disabled, name: Some(&named(text::LABEL_AUTO_SELECT)), description: description.as_deref(), ..SwitchOptions::default() });
                 land(ui, page, source.device_row(), &response, disabled);
                 auto_pressed = response.changed() && !disabled;
                 focused |= response.focused();
@@ -874,7 +872,7 @@ impl DevicePage {
                 if source == Source::Mic {
                     let disabled = !ready || chosen_by_core || self.writes.is_pending("device.mic_host") || self.mic_hosts.is_empty();
                     let mut chosen = host.clone();
-                    let response = ui.select(&mut chosen, hosts.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_HOST)).response();
+                    let response = ui.select(&mut chosen, hosts.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_HOST)).row_description(description.as_deref()).response();
                     if !disabled {
                         page.tab_stop(&response);
                     }
@@ -889,7 +887,7 @@ impl DevicePage {
                 let host_changes = source == Source::Mic && (self.writes.is_pending("device.mic_host") || self.devices_read[Source::Mic.at()].is_pending());
                 let disabled = !ready || chosen_by_core || host_changes || self.writes.is_pending(source.device_id()) || self.devices[source.at()].is_empty();
                 let mut chosen = device_id.clone();
-                let response = ui.select(&mut chosen, devices.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_DEVICE)).response();
+                let response = ui.select(&mut chosen, devices.as_slice()).w_fill().disabled(disabled).aria_label(&named(text::LABEL_DEVICE)).row_description(description.as_deref()).response();
                 if !disabled {
                     page.tab_stop(&response);
                 }
@@ -1162,7 +1160,7 @@ impl DevicePage {
                     mute = response.clicked() && !disabled;
                     focused |= response.focused();
                     let disabled = !ready || !can_resume || self.writes.is_pending("device.voice_resume");
-                    let response = ui.button(tr!(voice::RESUME)).small().outline().disabled(disabled).response();
+                    let response = ui.button(tr!(voice::RESUME)).small().outline().disabled(disabled).aria_description(&description).response();
                     if !disabled {
                         page.tab_stop(&response);
                     }
