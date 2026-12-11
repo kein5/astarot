@@ -667,6 +667,13 @@ impl VoiceSettings {
         if platform == Platform::Windows && self.voicevox_core_device == "gpu" { Device::Gpu } else { Device::Cpu }
     }
 
+    /// The device in-app VOICEVOX is asked for to read `event` by these settings, when they read
+    /// it with in-app VOICEVOX ([`VoiceSettings::request_for`]).
+    pub fn voicevox_device_for(&self, event: &SpeechMessageEvent) -> Option<Device> {
+        // In-app VOICEVOX needs no server: the request is known without the bundled ones.
+        self.request_for(event, None).ok().and_then(|request| request.voicevox_device)
+    }
+
     /// The saved URL of an installed engine (`voicevox`, `coeiroink`, `aivis`, `sharevox`).
     pub fn engine_url(&self, engine: &str) -> &str {
         match engine {

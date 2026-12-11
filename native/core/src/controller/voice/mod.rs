@@ -1972,6 +1972,9 @@ impl Core {
                 on_gpu: placement.runs == astarot_voicevox::protocol::Device::Gpu,
                 asked_gpu: placement.asked == astarot_voicevox::protocol::Device::Gpu,
             }),
+            // Chat queued in Japanese stays when the tab changes, with the device it was accepted
+            // with: the settings' change that would change it empties the queue.
+            voicevox_asked: voice.bus.voicevox_devices().into_iter().map(|device| device == astarot_tts::settings::Device::Gpu).collect(),
             rvc_on: conversion.is_some(),
             conversion,
         }
@@ -2616,6 +2619,9 @@ pub(crate) struct VoiceBudget {
     pub voicevox_on_gpu: bool,
     /// In-app VOICEVOX's worker, starting or ready.
     pub voicevox_running: Option<resource_budget::VoicevoxWorker>,
+    /// The devices in-app VOICEVOX is asked for (true: the GPU) by speech accepted and not ended
+    /// ([`astarot_tts::VoiceEventBus::voicevox_devices`]).
+    pub voicevox_asked: Vec<bool>,
     pub rvc_on: bool,
     /// The conversion asked for, by the options its start took.
     pub conversion: Option<resource_budget::Conversion>,

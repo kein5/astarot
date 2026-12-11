@@ -46,7 +46,7 @@ use crate::error::{SpeechError, TtsError};
 use crate::events::{Source, SpeechMessageEvent};
 use crate::model_options::SynthesisOptions;
 use crate::playback::{Frames, Monitor, SpeechRouter};
-use crate::settings::{is_blank, SpeechRequest, VoiceSettings, SPEECHCPP, VOICEVOX_CORE};
+use crate::settings::{is_blank, Device, SpeechRequest, VoiceSettings, SPEECHCPP, VOICEVOX_CORE};
 use crate::sync::{lock, Event};
 use crate::trace::write_voice_trace;
 
@@ -206,6 +206,8 @@ struct Job {
     busy_at_queue: i64,
     /// A saved phrase's audio, played in place of the message's speech (#1746).
     clip: Option<Arc<Clip>>,
+    /// The device in-app VOICEVOX is asked for to read it, by the settings it was accepted with.
+    voicevox: Option<Device>,
 }
 
 /// How long the worker has spent on utterances, so that typed chat can leave out the time it
@@ -246,6 +248,11 @@ struct State {
     active_source: Option<Source>,
     /// The event of the utterance speaking now ([`VoiceEventBus::cancel_event`]).
     active_event: Option<String>,
+    /// The device in-app VOICEVOX is asked for by the utterance speaking now.
+    active_voicevox: Option<Device>,
+    /// The devices in-app VOICEVOX is asked for by speech made apart from the queue
+    /// ([`VoiceEventBus::synthesize`]), one for each under way.
+    apart_voicevox: Vec<Device>,
     monitors: Vec<(Arc<dyn Monitor>, Source)>,
     closed: bool,
     muted: bool,
@@ -333,6 +340,8 @@ impl VoiceEventBus {
                     active: None,
                     active_source: None,
                     active_event: None,
+                    active_voicevox: None,
+                    apart_voicevox: Vec::new(),
                     monitors: Vec::new(),
                     closed: false,
                     muted: false,
@@ -605,7 +614,8 @@ impl VoiceEventBus {
             state.seen.remove(&key);
         }
         let busy_at_queue = state.busy.total(monotonic_ns());
-        let job = Job { event: Arc::new(event), settings: state.settings.clone(), epoch: state.epoch, busy_at_queue, clip };
+        let voicevox = if clip.is_none() { state.settings.voicevox_device_for(&event) } else { None };
+        let job = Job { event: Arc::new(event), settings: state.settings.clone(), epoch: state.epoch, busy_at_queue, clip, voicevox };
         state.queue.push_back(job);
         state.stats.accepted += 1;
         if state.worker.is_none() {
@@ -624,6 +634,7 @@ impl VoiceEventBus {
                         state.active = None;
                         state.active_source = None;
                         state.active_event = None;
+                        state.active_voicevox = None;
                         inner.changed.notify_all();
                     }
                     finished.set();
@@ -642,6 +653,8 @@ impl VoiceEventBus {
     /// runs.
     pub fn synthesize(&self, text: &str, language: Option<&str>, token: &CancelToken) -> Result<(Frames, bool), TtsError> {
         let (settings, event) = self.as_written(text, language);
+        // In-app VOICEVOX's worker is started (or replaced) before the call returns.
+        let _asked = AskedApart::new(&self.inner, settings.voicevox_device_for(&event));
         let (frames, convertible) = synthesize(&self.inner, &settings, &event, token)?;
         Ok((frames, convertible && settings.conversion == "on"))
     }
@@ -695,6 +708,22 @@ impl VoiceEventBus {
     /// (the resource budget reads it on every change, #1971).
     pub fn tts_enabled(&self) -> bool {
         self.inner.state().tts_enabled
+    }
+
+    /// The devices in-app VOICEVOX is asked for by the messages queued, the one speaking now and
+    /// speech made apart from the queue, each by the settings it was taken with, each device
+    /// once: one other than the device its worker's start asked for replaces the worker, whatever
+    /// the settings say now (the resource budget, #1971).
+    pub fn voicevox_devices(&self) -> Vec<Device> {
+        let state = self.inner.state();
+        let asked = state.queue.iter().filter_map(|job| job.voicevox).chain(state.active_voicevox).chain(state.apart_voicevox.iter().copied());
+        let mut devices = Vec::new();
+        for device in asked {
+            if !devices.contains(&device) {
+                devices.push(device);
+            }
+        }
+        devices
     }
 
     /// Whether the worker thread has been started (it starts on the first accepted message).
@@ -869,6 +898,7 @@ fn next_job(inner: &Arc<Inner>) -> Option<(Job, CancelToken, Option<i64>)> {
         state.active = Some(token.clone());
         state.active_source = Some(job.event.source.clone());
         state.active_event = Some(job.event.event_id.clone());
+        state.active_voicevox = job.voicevox;
         return Some((job, token, deadline));
     }
 }
@@ -932,8 +962,35 @@ fn work(inner: &Arc<Inner>) {
         state.active = None;
         state.active_source = None;
         state.active_event = None;
+        state.active_voicevox = None;
         state.ready_at = Some(Instant::now());
         inner.changed.notify_all();
+    }
+}
+
+/// The device in-app VOICEVOX is asked for by speech made apart from the queue, counted in
+/// [`VoiceEventBus::voicevox_devices`] until it is dropped.
+struct AskedApart<'a> {
+    inner: &'a Inner,
+    device: Option<Device>,
+}
+
+impl<'a> AskedApart<'a> {
+    fn new(inner: &'a Inner, device: Option<Device>) -> Self {
+        if let Some(device) = device {
+            inner.state().apart_voicevox.push(device);
+        }
+        Self { inner, device }
+    }
+}
+
+impl Drop for AskedApart<'_> {
+    fn drop(&mut self) {
+        let Some(device) = self.device else { return };
+        let mut state = self.inner.state();
+        if let Some(index) = state.apart_voicevox.iter().position(|each| *each == device) {
+            state.apart_voicevox.remove(index);
+        }
     }
 }
 
