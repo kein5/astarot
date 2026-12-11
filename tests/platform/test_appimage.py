@@ -182,17 +182,26 @@ def hexagram_work_area():
     """Where the hexagram is by default (no TRAY_COMPANION_MONITOR), as (left, top, width, height) in
     X11 pixels: the work area of the primary monitor, as GDK gives it to the app. That is RandR's
     primary monitor, or its first one when none is primary (GDK's choice), less the desktop's panels
-    (_NET_WORKAREA) where the desktop names them. Without xrandr it is the whole screen, which is
-    right for one screen with no panels, such as CI's Xvfb."""
+    (_NET_WORKAREA) where the desktop names them. Without xrandr's list the monitor is the whole
+    screen, which holds only when the screen has one monitor, as CI's Xvfb has: xdpyinfo (x11-utils)
+    counts the monitors as Xinerama heads, and with more than one the test needs xrandr."""
     width, height = map(int, subprocess.check_output(['xdotool', 'getdisplaygeometry'], text=True, timeout=3).split())
     area = (0, 0, width, height)
+    monitors = []
     if shutil.which('xrandr'):
         listed = subprocess.run(['xrandr', '--listactivemonitors'], capture_output=True, text=True, timeout=3).stdout
         monitors = re.findall(r'^\s*\d+: \+?(\*?)\S+ (\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)', listed, re.M)
-        if monitors:
-            primary = next((monitor for monitor in monitors if monitor[0]), monitors[0])
-            width, height, left, top = map(int, primary[1:])
-            area = (left, top, width, height)
+    if monitors:
+        primary = next((monitor for monitor in monitors if monitor[0]), monitors[0])
+        width, height, left, top = map(int, primary[1:])
+        area = (left, top, width, height)
+    else:
+        xdpyinfo = shutil.which('xdpyinfo')
+        listed = (subprocess.run([xdpyinfo, '-ext', 'XINERAMA'], capture_output=True, text=True, timeout=3).stdout
+                  if xdpyinfo else '')
+        heads = len(re.findall(r'^\s*head #\d+: ', listed, re.M))
+        assert heads == 1, ('install xrandr to find the primary monitor, which the hexagram is on: '
+                            + (f'xdpyinfo shows {heads} monitors' if xdpyinfo else 'xdpyinfo is missing too'))
     if shutil.which('xprop'):
         # _NET_WORKAREA has an area for each virtual desktop; GDK takes the current desktop's.
         listed = subprocess.run(['xprop', '-root', '_NET_WORKAREA', '_NET_CURRENT_DESKTOP'],
