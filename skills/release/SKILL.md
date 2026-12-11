@@ -99,6 +99,7 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
    ```
 
 2. PATCH the draft with `tag_name` and `target_commitish` stated explicitly, then read it back to check. The commands and the values to check are in "Rewrite the tag name just before publishing" in `release-candidates.md`. If a tag with the same name already exists, stop and tell the maintainer.
+   For a beta of the CPUI app, while it must not reach the users of the Tauri app (decision set 319, 2026-12-11), then delete `latest.json` from the draft and read the draft back, as "Publish without latest.json" in `release-candidates.md` says. Never add `latest.json` back to a published release.
 3. Finish the checks on real PCs. For Windows, follow "Start the Windows package before publishing" in `release-candidates.md`, and for Linux, "Check on a Linux desktop before publishing". Each section also gives the scope to check (the OS for Windows, the package formats and desktops for Linux, and VR). Write what you could not check under `## 🐞 Known issues` in the release notes. Note what you checked and what you did not, together with the version, the OS and its version, and the package format (they are used in 7).
 4. For a stable release, compare the errors during the beta period (`X.Y.Z-beta.N`) with the previous stable release, using the `app_started` and `error` events of ASTAROT's own telemetry system (`vrct-vox-telemetry`). Check that there is no notable rise in the rate of `error` against `app_started`, in the breakdown by `error_code` or in the skew by `os` and `os_version` (the detailed steps are in "Check the beta period's telemetry before publishing" in `release-candidates.md`). If there is a notable rise or a new error with no explanation, hold the release, and check again with the next beta, which fixes the cause. A hotfix has no beta period before it, so check the trend after publishing instead.
 5. Report that the release is ready to publish, and wait for the maintainer's review.
@@ -113,8 +114,8 @@ Check the four points in "Check after publishing" in `release-candidates.md`.
 
 1. The tag's commit is the same as the commit the candidates were built from
 2. `releases/latest` is `vX.Y.Z` for a stable release, and stays at the previous stable release for a beta (the result of `make_latest`)
-3. For a stable release, the update-check Worker's `latest.json` returns `X.Y.Z`
-4. The number and names of the assets match the list of the candidates (the expected count is "(the sum of the `assets` counts of the two candidates) + (the number of Windows ZIP assets) + 5")
+3. For a stable release, the update-check Worker's `latest.json` returns `X.Y.Z`. For a release published without `latest.json`, the stable and the beta `latest.json` both still return the version they returned before, and the newest run of `update-channels.yml` logs "The beta channel points at v<previous>; it already did."
+4. The number and names of the assets match the list of the candidates (the expected count is "(the sum of the `assets` counts of the two candidates) + (the number of Windows ZIP assets) + 5", or "+ 4" for a release without `latest.json`)
 
 If anything differs, fix it or tell the maintainer.
 

@@ -95,11 +95,11 @@ A successful candidate build does not mean that everything about the release fil
 
 | Target | What the build checks | What it does not check |
 |---|---|---|
-| Linux tar.gz and AppImage | Starting from the extracted form, drawing, shutdown and using the settings screen (Xvfb) | Starting through FUSE, real audio, the managed audio route. Speech recognition, features that use models, VRChat ([Check on a Linux desktop before publishing](#check-on-a-linux-desktop-before-publishing)) |
+| Linux tar.gz and AppImage | Starting from the extracted form and drawing the window (Xvfb). For the Tauri app up to 0.8.x, also shutdown and using the settings screen | Starting through FUSE, real audio, the managed audio route. Speech recognition, features that use models, VRChat ([Check on a Linux desktop before publishing](#check-on-a-linux-desktop-before-publishing)) |
 | Linux deb and rpm | In Ubuntu 24.04, Debian 13 and Fedora 44 containers: the libraries resolve, the bundled speech engine starts and removal leaves nothing behind | The window display |
 | Windows ZIP and installer | Files that must not be distributed, size, SHA-256, the files in `_internal` | The window, features that use models, TTS and RVC on a real PC ([Start the Windows package before publishing](#start-the-windows-package-before-publishing)) |
 | Windows update and installation | Not checked by the candidate build. A separate workflow, `installer-update-tests.yml` (manual runs and PRs that change NSIS), checks replacement, restoring after a failure and recovery from an interruption with a light dummy payload | The real release payload, real audio processing ([WebView2 on Windows and network access during installation](#webview2-on-windows-and-network-access-during-installation)) |
-| Downloading the WebView2 Runtime | None | The bootstrapper's version and SHA-256 are not pinned. Any extra endpoints, what it sends and running it on Windows are not verified |
+| Downloading the WebView2 Runtime | None. From 0.9.0-beta.1 the installer does not download it | Up to 0.8.x: the bootstrapper's version and SHA-256 are not pinned. Any extra endpoints, what it sends and running it on Windows are not verified |
 | VR | None | The fake SteamVR (`FakeVr`) is used only by the core tests (`core-integration` in `voice-tests.yml`) and is not connected to the VR in the release files |
 
 ### Environments it runs on
@@ -112,7 +112,7 @@ A successful candidate build does not mean that everything about the release fil
 ### Features
 
 - The 0.5.0 app cannot use Seed-VC. The core refuses it with `vc_engine_unavailable` ([Core integration](core-integration.md)).
-- Only the installer and AppImage versions can update from inside the app. The ZIP and tar.gz versions only announce a new version. The deb and rpm are updated through the package manager ([README](../readmes/README.ja.md)).
+- Only the installer and AppImage versions can update from inside the app. The ZIP and tar.gz versions only announce a new version. The deb and rpm are updated through the package manager ([README](../readmes/README.ja.md)). From 0.9.0-beta.1 the CPUI app downloads a new version and checks its signature, but does not install it: the user installs it from the saved file or from the release page.
 - The app does not read the draft's `latest.json` until the draft is published ([Updater signatures and latest.json](#updater-signatures-and-latestjson)).
 
 ## Make the draft
@@ -187,7 +187,8 @@ gh release download v<version> -R kein5/astarot -p "ASTAROT.zip" -p "ASTAROT.zip
 New-Item -ItemType Directory -Force "$d\app", "$d\state", "$d\webview" | Out-Null
 tar -xf "$d\dl\ASTAROT.zip" -C "$d\app"
 
-# Start with the settings and the WebView2 data in separate working folders (both absolute paths)
+# Start with the settings and the WebView2 data in separate working folders (both absolute paths;
+# the CPUI app from 0.9.0-beta.1 has no WebView2 data)
 $env:ASTAROT_CONFIG_DIR = (Resolve-Path "$d\state").Path
 $env:WEBVIEW2_USER_DATA_FOLDER = (Resolve-Path "$d\webview").Path
 # vrct-vox.exe for versions up to 0.6.x
@@ -203,7 +204,7 @@ $env:WEBVIEW2_USER_DATA_FOLDER = (Resolve-Path "$d\webview").Path
 
 ## Check on a Linux desktop before publishing
 
-The candidate build checks automatically that the AppImage starts, draws and lets you use the settings screen. Tests that use VRChat need VRChat and the OCR models, so CI does not run them. Tests outside CI go stale unnoticed after the screens change. For 0.1.0-beta.6, it turned out just before publishing that the helper code no longer matched the current screens, and the version was published with part of it unchecked. Running the tests again afterwards found a bug: the speech recognition server, stopped in the settings screen, started again when the screen closed. Before publishing, run the draft's AppImage on a Linux desktop.
+The candidate build checks automatically that the AppImage starts and draws its window, and up to 0.8.x that the Tauri app's settings screen can be used. Tests that use VRChat need VRChat and the OCR models, so CI does not run them. Tests outside CI go stale unnoticed after the screens change. For 0.1.0-beta.6, it turned out just before publishing that the helper code no longer matched the current screens, and the version was published with part of it unchecked. Running the tests again afterwards found a bug: the speech recognition server, stopped in the settings screen, started again when the screen closed. Before publishing, run the draft's AppImage on a Linux desktop.
 
 ```bash
 # Download the draft's AppImage and check its SHA-256
@@ -218,6 +219,16 @@ python tools/native_acceptance.py --appimage <absolute path of the AppImage>
 # Also include the round trip through VRChat
 python tools/native_acceptance.py --appimage <absolute path of the AppImage> --vrchat
 ```
+
+From 0.9.0-beta.1 the AppImage holds the CPUI app. `tools/native_acceptance.py` drives the Tauri app's web view through `tauri-driver`, so its groups do not apply to it. Until they do, check that the draft's CPUI AppImage starts and draws its window, from an X11 session or from XWayland (the test unsets `WAYLAND_DISPLAY` and reads the window with `xdotool` and ImageMagick's `import`):
+
+```bash
+python tools/dev.py setup --scope headless
+ASTAROT_TEST_APPIMAGE=<absolute path of the AppImage> ASTAROT_TEST_APPIMAGE_FUSE=1 ASTAROT_TEST_CPUI_GUI=1 \
+  build/dev/headless-venv/bin/python -m pytest -c tests/voice/pytest.ini tests/platform/test_appimage.py -k cpui -v
+```
+
+The text and the table below describe `tools/native_acceptance.py` with the Tauri app up to 0.8.x.
 
 `tools/native_acceptance.py` starts pytest for each test group and shows how many tests passed, failed and were skipped. The results are in `build/native-acceptance/summary.json`, and each group's log is `<group>/pytest.log` in the same folder. The tests open the real app on screen. Give the location of `tauri-driver` 2.1.0 with `--driver` or `ASTAROT_TEST_DRIVER`.
 
@@ -278,9 +289,41 @@ In what you read back, check that `tag_name` is `v<version>`, that `target_commi
 
 The maintainer publishes. When publishing through the API, state whether the release becomes the latest with the string `make_latest`. Pass `-F draft=false -f make_latest=true` for a stable release, or `-F draft=false -f make_latest=false` for a beta, in the same PATCH.
 
+## Publish without latest.json
+
+While the CPUI app must not reach the users of the Tauri app (decision 4 (a) of decision set 319, 2026-12-11), publish each CPUI beta without `latest.json`. `tools/update_channels.py` picks the newest published release that has `latest.json`, so publishing a release without it leaves the beta channel on the release it already pointed at. The 0.8.x updater then offers the beta on neither channel, and users download it from the release page.
+
+1. Make the draft as usual. `prepare-release.yml` still signs the installer and the AppImage and adds `latest.json`.
+2. After [Rewrite the tag name just before publishing](#rewrite-the-tag-name-just-before-publishing), delete `latest.json` from the draft.
+
+   ```bash
+   gh release delete-asset v<version> latest.json --repo kein5/astarot --yes
+   ```
+
+3. Read the draft back. `isPrerelease` must be `true`, and `names` must not hold `latest.json`.
+
+   ```bash
+   gh release view v<version> --repo kein5/astarot --json isDraft,isPrerelease,assets \
+     --jq '{isDraft, isPrerelease, names: [.assets[].name]}'
+   ```
+
+4. The maintainer publishes, as the previous section says.
+5. Check that the beta channel did not move. The newest run of "Release: beta update channel" succeeds and its log ends with "The beta channel points at v<previous>; it already did.", where `v<previous>` is the newest published release that has `latest.json` (`v0.8.0` for 0.9.0-beta.1). The Worker still returns that version.
+
+   ```bash
+   gh run list --repo kein5/astarot --workflow update-channels.yml --limit 1
+   curl -sL https://vrct-vox-updates.kei9d09.workers.dev/beta/latest.json | jq -r .version
+   ```
+
+6. Go on with [Check after publishing](#check-after-publishing), which says what differs for a release without `latest.json`.
+
+- Publish later CPUI betas (beta.2 and on) the same way while the decision holds.
+- Do not add `latest.json` to a published release afterwards. The next publish would point the beta channel at it.
+- The CPUI betas are not told about later betas in the app either. They learn about a new version only when a release with `latest.json` is published.
+
 ## Check after publishing
 
-After publishing, check these four points.
+After publishing, check these four points. For a release published without `latest.json` ([Publish without latest.json](#publish-without-latestjson)), points 3 and 4 differ as they say.
 
 1. The tag's commit is the commit the candidates were built from.
 
@@ -291,7 +334,7 @@ After publishing, check these four points.
    ```
 
 2. The latest-release setting (`make_latest`) took effect. `gh api repos/{owner}/{repo}/releases/latest --jq .tag_name` gives `v<version>` for a stable release, and stays at the previous stable release for a beta. If it does not, PATCH `make_latest` again.
-3. The update-check Worker returns the new `latest.json`. Stable apps read the Worker listed in `plugins.updater.endpoints` in `src-tauri/tauri.conf.json`, and the Worker redirects with a 302 to `latest.json` in `releases/latest` ([App updates](../spec/external-interfaces.md#app-updates)). It shows `<version>` for a stable release, and the previous stable release's version for a beta.
+3. The update-check Worker returns the new `latest.json`. Stable apps read the Worker listed in `plugins.updater.endpoints` in `src-tauri/tauri.conf.json`, and the Worker redirects with a 302 to `latest.json` in `releases/latest` ([App updates](../spec/external-interfaces.md#app-updates)). It shows `<version>` for a stable release, and the previous stable release's version for a beta. A release without `latest.json` changes neither the stable nor the beta `latest.json`, so this point only checks that both still show the version they showed before publishing.
 
    ```bash
    url=$(jq -r '.plugins.updater.endpoints[0]' src-tauri/tauri.conf.json)
@@ -299,7 +342,7 @@ After publishing, check these four points.
    curl -sL "$url" | jq -r .version
    ```
 
-4. The number and names of the assets match the candidates. The release assets are the assets listed in each candidate's `candidate-<platform>.json`, the `.sha256` sidecars for the Windows ZIP packages, the `candidate-<platform>.json` and `SHA256SUMS-<platform>` of each platform, and `latest.json` (`tools/prepare_release.py` and `prepare-release.yml`). The expected count is "(the sum of the `assets` counts of the two candidates) + (the number of Windows ZIP assets) + 5".
+4. The number and names of the assets match the candidates. The release assets are the assets listed in each candidate's `candidate-<platform>.json`, the `.sha256` sidecars for the Windows ZIP packages, the `candidate-<platform>.json` and `SHA256SUMS-<platform>` of each platform, and `latest.json` (`tools/prepare_release.py` and `prepare-release.yml`). The expected count is "(the sum of the `assets` counts of the two candidates) + (the number of Windows ZIP assets) + 5". For a release without `latest.json` it is one fewer, "+ 4": in the expression, write `+ []` in place of `+ ["latest.json"]`.
 
    ```bash
    d=$(mktemp -d)
@@ -376,7 +419,9 @@ Stop delivery in this order.
 
 ## WebView2 on Windows and network access during installation
 
-The current build leaves out `bundle.windows.webviewInstallMode` in `src-tauri/tauri.conf.json`, so it uses Tauri's default `downloadBootstrapper` (`silent: true`). This behavior was confirmed with the local `@tauri-apps/cli/config.schema.json` and the build settings. This time, the mode was not changed.
+From 0.9.0-beta.1 `tools/nsis_installer.py` builds the installer for the CPUI app, which does not use WebView2. It renders the template with the WebView2 mode `skip`, so the installer neither looks for the WebView2 Runtime nor downloads the bootstrapper. The next two paragraphs describe the installers that the Tauri CLI built up to 0.8.x.
+
+The Tauri build leaves out `bundle.windows.webviewInstallMode` in `src-tauri/tauri.conf.json`, so it uses Tauri's default `downloadBootstrapper` (`silent: true`). This behavior was confirmed with the local `@tauri-apps/cli/config.schema.json` and the build settings. This time, the mode was not changed.
 
 If the NSIS installer finds no WebView2 Runtime version in the HKLM or HKCU registry, it downloads the bootstrapper from Microsoft at `https://go.microsoft.com/fwlink/p/?LinkId=2124703` and runs it. The bootstrapper also connects to Microsoft and downloads the WebView2 Runtime. Microsoft and the redirect targets receive the IP address and the details of the requests. A build that chooses `embedBootstrapper` still bundles a program that downloads online, so the network access at run time remains. If an existing Runtime is detected, this download and run are skipped.
 
@@ -511,11 +556,11 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 
 | 対象 | ビルドで確かめること | 確かめないこと |
 |---|---|---|
-| Linuxのtar.gzとAppImage | 展開した形での起動、描画、終了、設定画面の操作（Xvfb） | FUSEでの起動、実際の音声、管理対象の音声経路。音声認識、モデルを使う機能、VRChat（[公開前にLinuxのデスクトップで確かめる](#公開前にlinuxのデスクトップで確かめる)） |
+| Linuxのtar.gzとAppImage | 展開した形での起動と、ウィンドウの描画（Xvfb）。0.8.xまでのTauriのアプリでは、終了と設定画面の操作も | FUSEでの起動、実際の音声、管理対象の音声経路。音声認識、モデルを使う機能、VRChat（[公開前にLinuxのデスクトップで確かめる](#公開前にlinuxのデスクトップで確かめる)） |
 | Linuxのdebとrpm | Ubuntu 24.04、Debian 13、Fedora 44のコンテナで、ライブラリがそろうこと、同梱の音声エンジンが起動すること、削除で何も残らないこと | 画面の表示 |
 | WindowsのZIPとインストーラー | 配布してはいけないファイル、容量、SHA-256、`_internal`のファイル | 画面、モデルを使う機能、TTSとRVCの実機での動作（[公開前にWindowsのパッケージを起動して確かめる](#公開前にwindowsのパッケージを起動して確かめる)） |
 | Windowsの更新とインストール | 候補のビルドでは確かめません。別のワークフロー`installer-update-tests.yml`（手動実行と、NSISを変えるPR）が、軽いダミーのペイロードで置き換え、失敗時の復元、中断からの復旧を確かめます | 実際の配布用ペイロード、実際の音声処理（[WindowsのWebView2とインストール時の通信](#windowsのwebview2とインストール時の通信)） |
-| WebView2 Runtimeの取得 | なし | ブートストラッパーの版とSHA-256は固定していません。追加の接続先、送る内容、Windowsでの実行は未検証です |
+| WebView2 Runtimeの取得 | なし。0.9.0-beta.1からのインストーラーは取得しません | 0.8.xまで: ブートストラッパーの版とSHA-256は固定していません。追加の接続先、送る内容、Windowsでの実行は未検証です |
 | VR | なし | 偽のSteamVR（`FakeVr`）は中核の試験（`voice-tests.yml`の`core-integration`）だけが使い、配布物のVRにはつながりません |
 
 ### 動く環境
@@ -528,7 +573,7 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 ### 機能
 
 - 0.5.0のアプリはSeed-VCを使えません。中核が`vc_engine_unavailable`で断ります（[中核の統合](core-integration.md)）。
-- アプリの中で更新できるのは、インストーラー版とAppImage版です。ZIP版とtar.gz版は新しい版を知らせるだけです。debとrpmはパッケージマネージャーで更新します（[README](../readmes/README.ja.md)）。
+- アプリの中で更新できるのは、インストーラー版とAppImage版です。ZIP版とtar.gz版は新しい版を知らせるだけです。debとrpmはパッケージマネージャーで更新します（[README](../readmes/README.ja.md)）。0.9.0-beta.1からのCPUIのアプリは、新しい版を取得して署名を確かめますが、入れはしません。利用者が、保存したファイルかリリースのページから入れます。
 - 下書きの`latest.json`は公開するまでアプリから読まれません（[updaterの署名とlatest.json](#updaterの署名とlatestjson)）。
 
 ## 下書きを作る
@@ -603,7 +648,8 @@ gh release download v<version> -R kein5/astarot -p "ASTAROT.zip" -p "ASTAROT.zip
 New-Item -ItemType Directory -Force "$d\app", "$d\state", "$d\webview" | Out-Null
 tar -xf "$d\dl\ASTAROT.zip" -C "$d\app"
 
-# 設定とWebView2のデータを作業用のフォルダーへ分けて起動する（どちらも絶対パス）
+# 設定とWebView2のデータを作業用のフォルダーへ分けて起動する（どちらも絶対パス。
+# 0.9.0-beta.1からのCPUIのアプリにはWebView2のデータはない）
 $env:ASTAROT_CONFIG_DIR = (Resolve-Path "$d\state").Path
 $env:WEBVIEW2_USER_DATA_FOLDER = (Resolve-Path "$d\webview").Path
 # 0.6.xまでの版はvrct-vox.exe
@@ -619,7 +665,7 @@ $env:WEBVIEW2_USER_DATA_FOLDER = (Resolve-Path "$d\webview").Path
 
 ## 公開前にLinuxのデスクトップで確かめる
 
-候補のビルドは、AppImageの起動、描画、設定画面の操作までを自動で確かめます。VRChatを使う試験はVRChatとOCRのモデルが要るので、CIでは実行しません。CIに含まれない試験は、画面を変えたあとに気づかないまま古くなります。0.1.0-beta.6では、公開の直前に補助コードが今の画面と合っていないことが分かり、一部を確かめないまま公開しました。その後に流し直すと、設定画面で音声認識サーバーを止めても、閉じると再開する不具合が見つかっています。公開の前に、下書きのAppImageをLinuxのデスクトップで実行してください。
+候補のビルドは、AppImageの起動とウィンドウの描画を自動で確かめます。0.8.xまでは、Tauriのアプリの設定画面の操作も確かめていました。VRChatを使う試験はVRChatとOCRのモデルが要るので、CIでは実行しません。CIに含まれない試験は、画面を変えたあとに気づかないまま古くなります。0.1.0-beta.6では、公開の直前に補助コードが今の画面と合っていないことが分かり、一部を確かめないまま公開しました。その後に流し直すと、設定画面で音声認識サーバーを止めても、閉じると再開する不具合が見つかっています。公開の前に、下書きのAppImageをLinuxのデスクトップで実行してください。
 
 ```bash
 # 下書きのAppImageを取得し、SHA-256を確かめる
@@ -634,6 +680,16 @@ python tools/native_acceptance.py --appimage <AppImageの絶対パス>
 # VRChatの往復も含める
 python tools/native_acceptance.py --appimage <AppImageの絶対パス> --vrchat
 ```
+
+0.9.0-beta.1からは、AppImageにCPUIのアプリが入ります。`tools/native_acceptance.py`は`tauri-driver`を通してTauriのアプリのWebビューを操作するので、そのグループはCPUIのアプリには当てはまりません。当てはまるようになるまでは、下書きのCPUIのAppImageが起動してウィンドウを描くことを、X11のセッションかXWaylandから確かめます（試験は`WAYLAND_DISPLAY`を外し、`xdotool`とImageMagickの`import`でウィンドウを読みます）。
+
+```bash
+python tools/dev.py setup --scope headless
+ASTAROT_TEST_APPIMAGE=<AppImageの絶対パス> ASTAROT_TEST_APPIMAGE_FUSE=1 ASTAROT_TEST_CPUI_GUI=1 \
+  build/dev/headless-venv/bin/python -m pytest -c tests/voice/pytest.ini tests/platform/test_appimage.py -k cpui -v
+```
+
+下の説明と表は、0.8.xまでのTauriのアプリでの`tools/native_acceptance.py`のことです。
 
 `tools/native_acceptance.py`は、試験のグループごとにpytestを起動し、成功、失敗、スキップの件数を表示します。結果は`build/native-acceptance/summary.json`、各グループのログは同じフォルダーの`<グループ>/pytest.log`です。試験は実際のアプリを画面に開きます。`tauri-driver` 2.1.0の場所は`--driver`か`ASTAROT_TEST_DRIVER`で指定します。
 
@@ -694,9 +750,41 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 公開は保守担当者が行います。APIで公開するときは、最新版にするかを`make_latest`の文字列で明示します。正式版は`-F draft=false -f make_latest=true`、ベータ版は`-F draft=false -f make_latest=false`を同じPATCHに渡します。
 
+## latest.jsonを外して公開する
+
+CPUIのアプリをTauriのアプリの利用者に届けないあいだは（判断セット319の判断4 (a)、2026-12-11）、CPUIのベータ版を`latest.json`なしで公開します。`tools/update_channels.py`は、公開済みのリリースのうち`latest.json`を持つ最も新しいものを選びます。そのため、`latest.json`のないリリースを公開しても、ベータ版のチャンネルはそれまでのリリースを指したままです。0.8.xのアップデーターは、どちらのチャンネルでもこのベータ版を出さず、利用者はリリースのページから取得します。
+
+1. いつもどおり下書きを作ります。`prepare-release.yml`はインストーラーとAppImageに署名し、`latest.json`も加えます。
+2. [公開の直前にタグ名を書き直す](#公開の直前にタグ名を書き直す)のあとで、下書きから`latest.json`を消します。
+
+   ```bash
+   gh release delete-asset v<version> latest.json --repo kein5/astarot --yes
+   ```
+
+3. 下書きを読み直します。`isPrerelease`が`true`で、`names`に`latest.json`がないこと。
+
+   ```bash
+   gh release view v<version> --repo kein5/astarot --json isDraft,isPrerelease,assets \
+     --jq '{isDraft, isPrerelease, names: [.assets[].name]}'
+   ```
+
+4. 前の節のとおり、保守担当者が公開します。
+5. ベータ版のチャンネルが動いていないことを確かめます。「Release: beta update channel」の最新の実行が成功し、ログの最後が「The beta channel points at v<前版>; it already did.」であること。`v<前版>`は、公開済みのリリースのうち`latest.json`を持つ最も新しいものです（0.9.0-beta.1では`v0.8.0`）。Workerもその版を返します。
+
+   ```bash
+   gh run list --repo kein5/astarot --workflow update-channels.yml --limit 1
+   curl -sL https://vrct-vox-updates.kei9d09.workers.dev/beta/latest.json | jq -r .version
+   ```
+
+6. [公開してから確かめる](#公開してから確かめる)に進みます。`latest.json`のないリリースで違うところは、そこに書いてあります。
+
+- この判断が続くあいだは、あとのCPUIのベータ版（beta.2から）も同じ手順で公開します。
+- 公開済みのリリースに、あとから`latest.json`を足さないでください。次の公開で、ベータ版のチャンネルがそれを指します。
+- CPUIのベータ版にも、あとのベータ版はアプリの中で知らされません。`latest.json`を持つリリースが公開されたときに、初めて新しい版が知らされます。
+
 ## 公開してから確かめる
 
-公開したら、次の4つを確かめます。
+公開したら、次の4つを確かめます。`latest.json`なしで公開したリリース（[latest.jsonを外して公開する](#latestjsonを外して公開する)）では、3と4がそれぞれに書いたとおりに変わります。
 
 1. タグのコミットが候補を作ったコミットと同じこと。
 
@@ -707,7 +795,7 @@ gh api repos/{owner}/{repo}/releases/<id> \
    ```
 
 2. 最新版の指定（`make_latest`）が効いていること。`gh api repos/{owner}/{repo}/releases/latest --jq .tag_name`が、正式版なら`v<version>`、ベータ版なら前の正式版のままです。違うときは`make_latest`をPATCHし直します。
-3. 更新確認のWorkerが新しい`latest.json`を返すこと。安定版のアプリは`src-tauri/tauri.conf.json`の`plugins.updater.endpoints`にあるWorkerを読み、Workerは`releases/latest`の`latest.json`へ302で転送します（[アプリの更新](../spec/external-interfaces.md#アプリの更新)）。正式版なら`<version>`、ベータ版なら前の正式版の版が出ます。
+3. 更新確認のWorkerが新しい`latest.json`を返すこと。安定版のアプリは`src-tauri/tauri.conf.json`の`plugins.updater.endpoints`にあるWorkerを読み、Workerは`releases/latest`の`latest.json`へ302で転送します（[アプリの更新](../spec/external-interfaces.md#アプリの更新)）。正式版なら`<version>`、ベータ版なら前の正式版の版が出ます。`latest.json`のないリリースは、安定版とベータ版のどちらの`latest.json`も変えません。そのため、どちらも公開の前と同じ版を返すことだけを確かめます。
 
    ```bash
    url=$(jq -r '.plugins.updater.endpoints[0]' src-tauri/tauri.conf.json)
@@ -715,7 +803,7 @@ gh api repos/{owner}/{repo}/releases/<id> \
    curl -sL "$url" | jq -r .version
    ```
 
-4. 資産の件数と名前が候補と合うこと。リリースの資産は、各候補の`candidate-<platform>.json`にある資産、WindowsのZIPの`.sha256`、プラットフォームごとの`candidate-<platform>.json`と`SHA256SUMS-<platform>`、`latest.json`です（`tools/prepare_release.py`と`prepare-release.yml`）。期待する件数は「（2つの候補の`assets`の数の合計）+（WindowsのZIPの件数）+ 5」です。
+4. 資産の件数と名前が候補と合うこと。リリースの資産は、各候補の`candidate-<platform>.json`にある資産、WindowsのZIPの`.sha256`、プラットフォームごとの`candidate-<platform>.json`と`SHA256SUMS-<platform>`、`latest.json`です（`tools/prepare_release.py`と`prepare-release.yml`）。期待する件数は「（2つの候補の`assets`の数の合計）+（WindowsのZIPの件数）+ 5」です。`latest.json`のないリリースでは1つ少ない「+ 4」です。式の`+ ["latest.json"]`を`+ []`に書き換えて比べます。
 
    ```bash
    d=$(mktemp -d)
@@ -792,7 +880,9 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 ## WindowsのWebView2とインストール時の通信
 
-現在のビルドでは、`src-tauri/tauri.conf.json`の`bundle.windows.webviewInstallMode`を省略しているため、Tauriの既定の`downloadBootstrapper`（`silent: true`）を使います。ローカルの`@tauri-apps/cli/config.schema.json`とビルド設定で確認した動作です。今回、このモードは変更していません。
+0.9.0-beta.1からは、`tools/nsis_installer.py`がCPUIのアプリのインストーラーを組みます。CPUIのアプリはWebView2を使いません。テンプレートをWebView2の方式`skip`で書き出すので、インストーラーはWebView2 Runtimeを探さず、ブートストラッパーも取得しません。次の2つの段落は、0.8.xまでTauri CLIが組んだインストーラーのことです。
+
+Tauriのビルドでは、`src-tauri/tauri.conf.json`の`bundle.windows.webviewInstallMode`を省略しているため、Tauriの既定の`downloadBootstrapper`（`silent: true`）を使います。ローカルの`@tauri-apps/cli/config.schema.json`とビルド設定で確認した動作です。今回、このモードは変更していません。
 
 NSISインストーラーは、HKLMとHKCUのレジストリにWebView2 Runtimeのバージョンが見つからない場合、Microsoftの`https://go.microsoft.com/fwlink/p/?LinkId=2124703`からブートストラッパーを取得して実行します。ブートストラッパーもMicrosoftへ接続し、WebView2 Runtimeを取得します。Microsoftとリダイレクト先にはIPアドレスや要求の情報が伝わります。`embedBootstrapper`を選ぶビルドでも、同梱するのはオンライン取得用のプログラムなので、実行時の通信は残ります。既存Runtimeを検出した場合、この取得・実行は省きます。
 
