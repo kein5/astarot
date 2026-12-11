@@ -308,6 +308,8 @@ impl Core {
             // The memories' sizes: one reading on a thread of its own, which ends by itself
             // within the device list's timeout.
             capacity: _,
+            // Dictionaries in memory, made from the settings; nothing runs.
+            terms: _,
         } = self;
         [readiness, gpu_check, talk_ai, transcription, voice, speech, translation, ops, audio, ocr, avatar, adapters, messages, vr, steamvr, config]
     }
