@@ -11,6 +11,9 @@
 //! theme, so they are drawn with [`SegalTheme::to_cpui_theme`] as it is; [`toast`] sets their
 //! tone and [`place_toasts`] where they show.
 //!
+//! The switch keeps CPUI's look, and [`scaled_switch`] gives it a target that grows with the UI
+//! scaling, which CPUI's fixed track does not.
+//!
 //! Every label is the caller's: nothing here shows text of its own.
 
 use std::fmt::Display;
@@ -608,6 +611,62 @@ pub fn danger_button(ui: &mut Ui<'_>, theme: &SegalTheme, text: impl Display, bu
     })
 }
 
+/// The size of CPUI's switch track in logical px, which no UI scaling changes (`switch.rs` of
+/// CPUI 0.2.0).
+const SWITCH_TRACK: (f32, f32) = (36.0, 20.0);
+
+/// How a [`scaled_switch`] is named and whether it takes a press.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SwitchOptions<'a> {
+    /// Drawn at half strength; neither the switch nor its target takes a press or the keyboard.
+    pub disabled: bool,
+    /// The name for assistive technology, where the switch has no words of its own or they say
+    /// less than the row's label.
+    pub name: Option<&'a str>,
+    /// The switch ends its row, as on the control panel: it stands at the end of its target,
+    /// which grows toward the row's start. Otherwise it stands at the start, where it heads its
+    /// column, as in a settings row, and the target grows toward the end.
+    pub at_row_end: bool,
+}
+
+/// CPUI's switch on a target that grows with the UI scaling (impeccable critique P2 #13).
+///
+/// CPUI draws the track 36 × 20 px at any scaling, and only the track and its words take the
+/// pointer, so at 200% the switch is a quarter of the target it would be if it scaled with the
+/// rest of the screen. The switch here stands in a box at least as large as the track would be
+/// at the theme's scaling, at its start or, [at a row's end](SwitchOptions::at_row_end), at its
+/// end, and a press anywhere in the box toggles `on` as one on the switch does; the keyboard
+/// focus moves to the switch without a ring, as a press on it gives. The track keeps CPUI's look,
+/// size and place, and at 100% or less the box is no larger than the switch.
+///
+/// Returns the switch's response; `changed()` says whether `on` was toggled this frame, by the
+/// switch or by its target.
+pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: impl Display, options: SwitchOptions<'_>) -> Response {
+    let factor = theme.ui_scaling_percent as f32 / 100.0;
+    let (width, height) = (SWITCH_TRACK.0 * factor, SWITCH_TRACK.1 * factor);
+    let row = if options.at_row_end { ui.row().justify_end() } else { ui.row() };
+    let (mut response, target) = row
+        .min_w(width)
+        .min_h(height)
+        .items_center()
+        .disabled(options.disabled)
+        .children_with_response(|ui| {
+            let mut element = ui.switch(on, text);
+            if let Some(name) = options.name {
+                element = element.aria_label(name);
+            }
+            element.response()
+        });
+    // A press on the switch itself is the switch's; one beside it in the box is the box's.
+    if target.clicked() && !options.disabled {
+        *on = !*on;
+        response.mark_changed();
+        ui.focus(&response);
+        ui.request_repaint();
+    }
+    response
+}
+
 /// The theme CPUI's progress bar is drawn with: the bars' groove, and the value in the tone's
 /// color.
 fn progress_theme(base: &Theme, theme: &SegalTheme, tone: ReadoutTone) -> Theme {
@@ -1173,6 +1232,25 @@ mod tests {
         }
     }
 
+    /// The plan of Segal's stage 2 lists the combobox with the switch as a target that UI scaling
+    /// does not reach (impeccable critique P2 #13). Its field is CPUI's own and as tall as the
+    /// scaled controls, so a press anywhere on it opens the list at any scaling.
+    #[test]
+    fn the_combobox_takes_a_press_anywhere_on_its_field_at_any_ui_scaling() {
+        for percent in [100, 150, 200] {
+            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let mut stage = Stage::with(theme, 900.0, 600.0, false);
+            let field = stage.app.field;
+            assert_eq!(field.h, theme.to_cpui_theme().control_height, "{percent}%: the field's height");
+            let expanded = |stage: &Stage| stage.first(Role::ComboBox).and_then(|n| n.is_expanded());
+            assert_eq!(expanded(&stage), Some(false), "{percent}%");
+            // Just inside the field's top left corner, past its edge and rounding.
+            let inset = theme.radii.control.max(2.0);
+            stage.click_at(field.x + inset, field.y + 2.0);
+            assert_eq!(expanded(&stage), Some(true), "{percent}%: a press at the field's top left opens the list");
+        }
+    }
+
     #[test]
     fn the_keyboard_opens_filters_chooses_and_closes_the_combobox() {
         let mut stage = Stage::new();
@@ -1721,6 +1799,17 @@ mod tests {
             self.frames(2);
         }
 
+        fn click_at(&mut self, x: f32, y: f32) {
+            self.ctx.input.pointer = Some((x, y));
+            self.frames(1);
+            (self.ctx.input.pressed, self.ctx.input.down) = (true, true);
+            self.frames(1);
+            (self.ctx.input.released, self.ctx.input.down) = (true, false);
+            self.frames(1);
+            self.ctx.input.pointer = None;
+            self.frames(2);
+        }
+
         fn tab_to(&mut self, role: Role, label: &str) {
             for _ in 0..24 {
                 let tree = self.ctx.accessibility();
@@ -1835,5 +1924,155 @@ mod tests {
         bench.app.open = false;
         bench.frames(1);
         assert!(bench.app.fold_returned.is_none(), "closed fold must return None even while shrinking");
+    }
+
+    const AUTO: &str = "自動";
+    const BARE: &str = "CPUI";
+    const AFTER_BARE: &str = "CPUI の次";
+
+    /// Segal's switch, named by its row as a settings row names it, and a button after it.
+    struct ScaledSwitch {
+        theme: SegalTheme,
+        on: bool,
+        changed: u32,
+        disabled: bool,
+    }
+
+    impl App for ScaledSwitch {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let theme = self.theme;
+            ui.column().fill().p(16.0).gap(12.0).children(|ui| {
+                let options = SwitchOptions { disabled: self.disabled, name: Some(AUTO), ..SwitchOptions::default() };
+                if scaled_switch(ui, &theme, &mut self.on, "", options).changed() {
+                    self.changed += 1;
+                }
+                ui.button(CLOSE);
+            });
+        }
+    }
+
+    /// CPUI's switch beside Segal's, each in a column with a button after it.
+    struct BesideBare {
+        theme: SegalTheme,
+        values: [bool; 2],
+    }
+
+    impl App for BesideBare {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let theme = self.theme;
+            let [bare, segal] = &mut self.values;
+            ui.row().fill().p(16.0).gap(24.0).children(|ui| {
+                ui.column().w(200.0).gap(12.0).children(|ui| {
+                    ui.switch(bare, "").aria_label(BARE);
+                    ui.button(AFTER_BARE);
+                });
+                ui.column().w(200.0).gap(12.0).children(|ui| {
+                    scaled_switch(ui, &theme, segal, "", SwitchOptions { name: Some(AUTO), ..SwitchOptions::default() });
+                    ui.button(CLOSE);
+                });
+            });
+        }
+    }
+
+    fn switch_bench(percent: i64, disabled: bool) -> Bench<ScaledSwitch> {
+        let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+        Bench::new(theme, ScaledSwitch { theme, on: false, changed: 0, disabled })
+    }
+
+    #[test]
+    fn a_switch_takes_a_press_anywhere_on_the_track_it_would_have_at_the_ui_scaling() {
+        for percent in [100, 150, 200] {
+            let mut bench = switch_bench(percent, false);
+            let own = rect_of(&bench.node(Role::Switch, AUTO));
+            let factor = percent as f32 / 100.0;
+            let (width, height) = (36.0 * factor, 20.0 * factor);
+            // The box the track would fill at this scaling, from the switch's start and around
+            // its middle. Above 100% its far corner is outside what CPUI's switch takes.
+            let top = own.y + own.h / 2.0 - height / 2.0;
+            let corner = (own.x + width - 1.0, top + height - 1.0);
+            if percent > 100 {
+                assert!(corner.0 > own.x + own.w || corner.1 > own.y + own.h, "{percent}%: {own:?}");
+            }
+            bench.click_at(corner.0, corner.1);
+            assert!(bench.app.on, "{percent}%: a press in the box turns the switch on");
+            assert_eq!(bench.app.changed, 1, "{percent}%: and says it changed once");
+            // The keyboard is on the switch, as after a press on it.
+            let tree = bench.ctx.accessibility();
+            let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, n)| (n.role(), n.label()));
+            assert_eq!(focused, Some((Role::Switch, Some(AUTO))), "{percent}%");
+            // Past the box and the switch, nothing.
+            bench.click_at(own.x + own.w.max(width) + 2.0, own.y + own.h / 2.0);
+            assert_eq!((bench.app.on, bench.app.changed), (true, 1), "{percent}%: a press past the box");
+            // The switch itself still takes its press, once.
+            bench.click(Role::Switch, AUTO);
+            assert_eq!((bench.app.on, bench.app.changed), (false, 2), "{percent}%: a press on the switch");
+            bench.tab_to(Role::Button, CLOSE);
+        }
+    }
+
+    #[test]
+    fn a_disabled_switch_takes_no_press_on_its_box() {
+        let mut bench = switch_bench(200, true);
+        let own = rect_of(&bench.node(Role::Switch, AUTO));
+        assert!(bench.node(Role::Switch, AUTO).is_disabled());
+        bench.click_at(own.x + 70.0, own.y + own.h / 2.0);
+        bench.click(Role::Switch, AUTO);
+        assert_eq!((bench.app.on, bench.app.changed), (false, 0));
+    }
+
+    #[test]
+    fn up_to_100_percent_the_switch_stands_where_cpuis_own_does() {
+        for percent in [40, 75, 100] {
+            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let bench = Bench::new(theme, BesideBare { theme, values: [false; 2] });
+            let (bare, segal) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
+            let (after_bare, after) = (rect_of(&bench.node(Role::Button, AFTER_BARE)), rect_of(&bench.node(Role::Button, CLOSE)));
+            assert_eq!((segal.y, segal.w, segal.h), (bare.y, bare.w, bare.h), "{percent}%: the switch");
+            assert_eq!(after.y, after_bare.y, "{percent}%: what follows it");
+        }
+    }
+
+    /// CPUI's switch and Segal's, each at the end of a row after its name, as on the control
+    /// panel.
+    struct AtRowEnd {
+        theme: SegalTheme,
+        values: [bool; 2],
+        changed: u32,
+    }
+
+    impl App for AtRowEnd {
+        fn ui(&mut self, ui: &mut Ui<'_>) {
+            let theme = self.theme;
+            let [bare, segal] = &mut self.values;
+            let mut changed = false;
+            ui.column().w(320.0).p(16.0).gap(12.0).children(|ui| {
+                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                    ui.text(AFTER_BARE).w_fill();
+                    ui.switch(bare, "").aria_label(BARE);
+                });
+                ui.row().w_fill().gap(8.0).items_center().children(|ui| {
+                    ui.text(CLOSE).w_fill();
+                    let options = SwitchOptions { name: Some(AUTO), at_row_end: true, ..SwitchOptions::default() };
+                    changed = scaled_switch(ui, &theme, segal, "", options).changed();
+                });
+            });
+            self.changed += u32::from(changed);
+        }
+    }
+
+    #[test]
+    fn at_a_rows_end_the_switch_keeps_its_place_and_its_target_grows_toward_the_name() {
+        for percent in [100, 200] {
+            let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
+            let mut bench = Bench::new(theme, AtRowEnd { theme, values: [false; 2], changed: 0 });
+            let (bare, own) = (rect_of(&bench.node(Role::Switch, BARE)), rect_of(&bench.node(Role::Switch, AUTO)));
+            assert_eq!((own.x, own.w, own.h), (bare.x, bare.w, bare.h), "{percent}%: the switch stands where CPUI's does");
+            let width = 36.0 * percent as f32 / 100.0;
+            let start = own.x + own.w - width.max(own.w);
+            bench.click_at(start + 1.0, own.y + own.h / 2.0);
+            assert_eq!((bench.app.values[1], bench.app.changed), (true, 1), "{percent}%: a press at the target's start");
+            bench.click_at(start - 2.0, own.y + own.h / 2.0);
+            assert_eq!((bench.app.values[1], bench.app.changed), (true, 1), "{percent}%: a press before it");
+        }
     }
 }

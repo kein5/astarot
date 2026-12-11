@@ -137,7 +137,12 @@ impl Stage {
 
     fn click(&mut self, role: Role, label: &str) {
         let r = self.rect(role, label);
-        self.ctx.input.pointer = Some((r.x + r.w / 2.0, r.y + r.h / 2.0));
+        self.press_at(r.x + r.w / 2.0, r.y + r.h / 2.0);
+    }
+
+    /// A press and release of the pointer at `x`, `y`.
+    fn press_at(&mut self, x: f32, y: f32) {
+        self.ctx.input.pointer = Some((x, y));
         self.frames(1);
         (self.ctx.input.pressed, self.ctx.input.down) = (true, true);
         self.frames(1);
@@ -499,6 +504,25 @@ fn a_switch_shows_the_reported_state_and_asks_for_its_toggle() {
     stage.tab_to(Role::Switch, &name(Feature::Translation));
     stage.key(Key::Space);
     assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::Translation)]);
+}
+
+#[test]
+fn at_200_percent_a_switch_takes_a_press_where_its_track_would_reach() {
+    // The impeccable critique's P2 #13: CPUI draws the switch 36 × 20 px at any UI scaling.
+    // The panel's switch keeps its place at the row's end, and its target reaches toward the
+    // name as far as the track would at 200%.
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::sized(VoiceState::default(), 340.0, 420.0, 200);
+    stage.app.switches = six();
+    stage.frames(3);
+    let listening = name(Feature::Listening);
+    let own = stage.rect(Role::Switch, &listening);
+    let at = (own.x + own.w - 36.0 * 2.0 + 2.0, own.y + own.h / 2.0);
+    assert!(at.0 < own.x, "outside what CPUI's switch takes: {own:?}");
+    stage.press_at(at.0, at.1);
+    assert_eq!(stage.take_asked(), [PanelAction::Toggle(Feature::Listening)]);
+    // The keyboard is on it, as after a press on the switch.
+    assert_eq!(stage.focused(), Some((Role::Switch, listening)));
 }
 
 #[test]

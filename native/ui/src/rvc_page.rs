@@ -30,7 +30,7 @@ use astarot_i18n::keys::{path_picker, speech_servers, voice, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest};
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -807,7 +807,7 @@ impl RvcPage {
                     let mut pressed = false;
                     setting_row_with_focus(ui, theme, &label, None, |ui| {
                         let mut shown = on;
-                        let response = ui.switch(&mut shown, "").disabled(locked).aria_label(&label).response();
+                        let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled: locked, name: Some(&label), ..SwitchOptions::default() });
                         land(ui, page, rows::HIGHPASS, &response, locked);
                         pressed = response.changed() && !locked;
                         response.focused()

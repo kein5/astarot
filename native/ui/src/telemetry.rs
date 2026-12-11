@@ -20,7 +20,7 @@ use astarot_i18n::keys::config_page::advanced_settings as setting_text;
 use astarot_i18n::keys::{telemetry_contents as contents_text, telemetry_notice as text};
 use astarot_i18n::{Key, tr};
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, focus_when_shown, fold, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, dialog, focus_when_shown, fold, scaled_switch, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -443,7 +443,7 @@ impl Telemetry {
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let mut shown = state.shown();
             let disabled = self.state.is_none() || self.is_answering() || link.is_none();
-            let switch = ui.switch(&mut shown, "").disabled(disabled).aria_label(&label).response();
+            let switch = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), ..SwitchOptions::default() });
             if !disabled {
                 placed(ui, &switch);
             }

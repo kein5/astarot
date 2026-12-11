@@ -26,9 +26,9 @@ use astarot_platform::{
 };
 use cpui::{Align, App, AppControl, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
-    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme,
+    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme, SwitchOptions,
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
-    TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, packaged_font, section_header,
+    TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, packaged_font, scaled_switch, section_header,
     setting_group, setting_row_with_focus,
     ToastTone, dialog, focus_when_shown, restart_offer, status_readout, toast, window_border_color, window_frame,
 };
@@ -3173,7 +3173,7 @@ impl SettingsApp {
                     let desc: &str = &tr!(text::voice_route::AUTO_MIC_SELECT_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::AUTO_MIC_SELECT).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                        let response = ui.switch(&mut self.auto_mic_select, "").aria_label(label).response();
+                        let response = scaled_switch(ui, theme, &mut self.auto_mic_select, "", SwitchOptions { name: Some(label), ..SwitchOptions::default() });
                         page.reveal_target(ui, "voice_route.auto_mic_select", &response);
                         response.focused()
                     });
@@ -3203,34 +3203,38 @@ impl SettingsApp {
                         |ui| {
                             let mut focused = false;
                             ui.column().w_fill().gap(4.0).children(|ui| {
-                                let r1 = ui
-                                    .switch(
-                                        &mut self.realtime_translation,
-                                        tr!(text::voice_route::TRANSLATION),
-                                    )
-                                    .response();
+                                let r1 = scaled_switch(
+                                    ui,
+                                    theme,
+                                    &mut self.realtime_translation,
+                                    tr!(text::voice_route::TRANSLATION),
+                                    SwitchOptions::default(),
+                                );
                                 page.reveal_target(ui, "voice_route.outputs", &r1);
                                 if r1.changed() {
                                     realtime_actions.translation_toggled = true;
                                 }
-                                let r2 = ui
-                                    .switch(&mut self.realtime_chatbox, tr!(text::voice_route::CHATBOX))
-                                    .response();
+                                let r2 = scaled_switch(
+                                    ui,
+                                    theme,
+                                    &mut self.realtime_chatbox,
+                                    tr!(text::voice_route::CHATBOX),
+                                    SwitchOptions::default(),
+                                );
                                 if r2.changed() {
                                     realtime_actions.chatbox_toggled = true;
                                 }
-                                let r3 = ui
-                                    .switch(
-                                        &mut self.realtime_caption_overlay,
-                                        tr!(text::voice_route::CAPTION_OVERLAY),
-                                    )
-                                    .response();
+                                let r3 = scaled_switch(
+                                    ui,
+                                    theme,
+                                    &mut self.realtime_caption_overlay,
+                                    tr!(text::voice_route::CAPTION_OVERLAY),
+                                    SwitchOptions::default(),
+                                );
                                 if r3.changed() {
                                     realtime_actions.caption_overlay_toggled = true;
                                 }
-                                let r4 = ui
-                                    .switch(&mut self.realtime_tts, tr!(main_page::TTS))
-                                    .response();
+                                let r4 = scaled_switch(ui, theme, &mut self.realtime_tts, tr!(main_page::TTS), SwitchOptions::default());
                                 if r4.changed() {
                                     realtime_actions.tts_toggled = true;
                                 }
@@ -3471,7 +3475,7 @@ impl SettingsApp {
                 let label = label.to_string();
                 let desc = desc.map(|desc| desc.to_string());
                 setting_row_with_focus(ui, theme, &label, desc.as_deref(), |ui| {
-                    let response = ui.switch(value, "").aria_label(&label).response();
+                    let response = scaled_switch(ui, theme, value, "", SwitchOptions { name: Some(&label), ..SwitchOptions::default() });
                     page.reveal_target(ui, id, &response);
                     if response.changed() {
                         *changed = true;

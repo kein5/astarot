@@ -4,7 +4,7 @@
 
 This document keeps the state of each component of Segal for CPUI (`native/segal-cpui`), compared with the usual components of shadcn/ui. It is stage 1 of the plan to grow Segal into a shadcn/ui for CPUI. Segal is grown for the components ASTAROT's screens need; covering every shadcn/ui component is not a goal.
 
-- Checked against: `main` at `afbad585c` (2026-12-10), with `cpui` pinned to `=0.1.4`. The tooltip row and the gaps in CPUI were brought up to `cpui` `=0.2.0` on `main` at `2299144f4` (2026-12-10). The gaps in CPUI were checked again against `cpui` 0.2.0 on `main` at `ddf553fa4` (2026-12-10). The rows of the tokens, the theme projection, Button, Switch, Alert Dialog, Progress and Separator were brought up to stage 2 ([theme document](segal-theme.md)) on `main` at `f3522f1c8` (2026-12-11)
+- Checked against: `main` at `afbad585c` (2026-12-10), with `cpui` pinned to `=0.1.4`. The tooltip row and the gaps in CPUI were brought up to `cpui` `=0.2.0` on `main` at `2299144f4` (2026-12-10). The gaps in CPUI were checked again against `cpui` 0.2.0 on `main` at `ddf553fa4` (2026-12-10). The rows of the tokens, the theme projection, Button, Switch, Alert Dialog, Progress and Separator were brought up to stage 2 ([theme document](segal-theme.md)) on `main` at `f3522f1c8` (2026-12-11). The rows of the theme projection, Switch, Slider and Combobox were brought up to the switch's target that grows with UI scaling on `main` at `f51ff2ec1` (2026-12-11)
 - What was checked: the code of `native/segal-cpui`, and the calls in the CPUI screens (`native/ui`, `native/app`, `native/ui-vr`)
 - Related documents: [ADR-021](../../adr/adr-021-native-ui-on-cpui.md) (the native UI on CPUI), [comparison of the Tauri app's components with shadcn/ui](shadcn-alignment.md) (Segal in `packages/segal/`, 2026-11-19), `DESIGN.md`
 
@@ -31,7 +31,7 @@ In the tables, "projection" means the widget is drawn only through `to_cpui_them
 |---|---|---|---|---|
 | Tokens (colors, spacing, radii, type) | Present | `tokens.rs` | Every screen | The colors are two scales of ten steps and the roles that take them ([theme document](segal-theme.md)) |
 | Theme derivation (presets, the user's theme) | Present | `themes.rs` | Appearance page | Tested against the TypeScript derivation (`tests/data/theme_tokens.txt`) |
-| Theme projection | Partial | `SegalTheme::to_cpui_theme` | Every screen | Every color of CPUI's theme is a role, and the tests of the ten rules of color check it in every preset and in the sweep of the user's own colors ([theme document](segal-theme.md)). What CPUI fixes is left: the white knob of a switch that is off, a field's edge that does not change under the pointer, and the sizes inside a widget. UI scaling reaches the control heights, but the switch stays 36 × 20 px at any scaling |
+| Theme projection | Partial | `SegalTheme::to_cpui_theme` | Every screen | Every color of CPUI's theme is a role, and the tests of the ten rules of color check it in every preset and in the sweep of the user's own colors ([theme document](segal-theme.md)). What CPUI fixes is left: the white knob of a switch that is off, a field's edge that does not change under the pointer, and the sizes inside a widget. UI scaling reaches the control heights, but the switch's track stays 36 × 20 px and a slider 16 px tall at any scaling |
 | Fonts | Present | `fonts.rs` | Every window | Japanese-first stacks, with the font source swappable. See "Gaps in CPUI" below |
 | Motion | Partial | `SegalMotion` (`fast` 0.12 s, `normal` 0.22 s, reduced motion) | Every screen | The spring defaults of the plan (critically damped, parameters from the settle time) are not tokens yet |
 | Window frame and title bar | Present | `title_bar.rs` | Settings window (`native/ui/src/settings.rs`, `native/app/src/window_chrome.rs`) | Drawn without the system's decorations |
@@ -45,10 +45,10 @@ In the tables, "projection" means the widget is drawn only through `to_cpui_them
 | Textarea | Partial | `textarea` | Projection | None | Yes | No screen uses a multi-line field yet |
 | Checkbox | Present | `checkbox` | Projection | Model downloads, runtime setup, settings frame, translation | — | |
 | Radio Group | Present | `radio` | Projection | Settings frame | — | The screen lays out the choices itself |
-| Switch | Partial | `switch` | Projection | Panel, settings pages | Yes | Its size is fixed in CPUI, so UI scaling does not change it or its hit area. While it is off its knob is white in CPUI, where the Tauri app's is a light grey; on, both are the text color of the primary fill |
-| Slider | Present | `slider` | Projection | Settings rows, UI size | — | |
+| Switch | Partial | `switch` | Projection, `scaled_switch` | Panel, settings pages | Yes | Its track is fixed at 36 × 20 px in CPUI, so UI scaling does not change it. `scaled_switch` stands it in a box as large as the track would be at the scaling, and a press anywhere in the box toggles it (impeccable critique P2 #13); every switch of the panel and the settings pages is one, which a test of `native/ui` checks. While it is off its knob is white in CPUI, where the Tauri app's is a light grey; on, both are the text color of the primary fill |
+| Slider | Present | `slider` | Projection | Settings rows, UI size | — | Its height and its thumb are fixed at 16 px in CPUI, so UI scaling does not make its target taller. Segal does not change it: a press beside the slider cannot give it a value |
 | Select | Present | `select` | Projection | Panel, device, TTS, user models, settings rows | Yes | |
-| Combobox | Partial | `combobox` | `combobox` | None | Yes | The Segal function and its tests exist, but no screen calls it. The plan says scaling does not reach its hit area; this inventory did not check that |
+| Combobox | Partial | `combobox` | `combobox` | None | Yes | The Segal function and its tests exist, but no screen calls it. Its field is as tall as the scaled controls and takes a press anywhere on it, at any scaling, which a test checks; the plan says scaling does not reach its target |
 | Toggle | Present | `toggle` | Projection | Panel | Yes | |
 | Toggle Group | Partial | `toggle_group` | Projection | None | Yes | Look unchecked |
 | Tabs | Partial | `tabs` | `tabs`, `tab_panel` | None | — | The Segal functions and their tests exist, but no screen calls them |
@@ -116,7 +116,7 @@ All three closed on 2026-12-08, and CPUI 0.2.0 was published after that. ASTAROT
 
 この文書は、CPUI 版 Segal（`native/segal-cpui`）の部品の状態を、shadcn/ui の定番の部品と並べて記録する。Segal を CPUI 版の shadcn/ui として育てる計画の、段1にあたる。Segal は ASTAROT の画面が必要とする部品に限って育てる。shadcn/ui の部品を網羅することは目指さない。
 
-- 確かめた版: `main` の `afbad585c`（2026-12-10）。`cpui` は `=0.1.4` に固定。ツールチップの行と CPUI 側の不足の節は、`main` の `2299144f4`（2026-12-10）で `cpui` を `=0.2.0` に上げたときに直した。CPUI 側の不足の節は、`main` の `ddf553fa4`（2026-12-10）で `cpui` 0.2.0 と照らして見直した。トークン、テーマ投影、Button、Switch、Alert Dialog、Progress、Separator の行は、`main` の `f3522f1c8`（2026-12-11）で段2（[テーマの文書](segal-theme.md#cpui-版-segal-のテーマ日本語版)）に合わせて直した
+- 確かめた版: `main` の `afbad585c`（2026-12-10）。`cpui` は `=0.1.4` に固定。ツールチップの行と CPUI 側の不足の節は、`main` の `2299144f4`（2026-12-10）で `cpui` を `=0.2.0` に上げたときに直した。CPUI 側の不足の節は、`main` の `ddf553fa4`（2026-12-10）で `cpui` 0.2.0 と照らして見直した。トークン、テーマ投影、Button、Switch、Alert Dialog、Progress、Separator の行は、`main` の `f3522f1c8`（2026-12-11）で段2（[テーマの文書](segal-theme.md#cpui-版-segal-のテーマ日本語版)）に合わせて直した。テーマ投影、Switch、Slider、Combobox の行は、`main` の `f51ff2ec1`（2026-12-11）で、UI の拡大率に合わせて広がるスイッチの押せる範囲に合わせて直した
 - 確かめたもの: `native/segal-cpui` のコードと、CPUI の画面（`native/ui`、`native/app`、`native/ui-vr`）からの呼び出し
 - 関連する文書: [ADR-021](../../adr/adr-021-native-ui-on-cpui.md)（CPUI によるネイティブ UI）、[Tauri のアプリの部品と shadcn/ui の照合](shadcn-alignment.md#部品の棚卸し-shadcnui-との照合日本語版)（`packages/segal/` の Segal、2026-11-19）、`DESIGN.md`
 
@@ -143,7 +143,7 @@ Segal は、ネイティブ UI で決めた二分割を保つ。対話する部�
 |---|---|---|---|---|
 | トークン（色、間隔、角丸、文字） | ある | `tokens.rs` | すべての画面 | 色は、10段の階調2つと、その段を取る役割からなる（[テーマの文書](segal-theme.md#cpui-版-segal-のテーマ日本語版)） |
 | テーマの導出（プリセット、利用者のテーマ） | ある | `themes.rs` | 外観のページ | TypeScript 版の導出結果（`tests/data/theme_tokens.txt`）との突き合わせ試験がある |
-| テーマ投影 | 部分的 | `SegalTheme::to_cpui_theme` | すべての画面 | CPUI のテーマの色はどれも役割で、10の色の決まりの試験が、すべてのプリセットと利用者の色の掃引で確かめる（[テーマの文書](segal-theme.md#cpui-版-segal-のテーマ日本語版)）。CPUI が固定している部分は残る。オフのスイッチの白いつまみ、ポインターの下で変わらない入力欄の縁、部品の中の寸法がそれにあたる。UI の拡大縮小はコントロールの高さには届くが、スイッチはどの倍率でも 36 × 20 px のまま |
+| テーマ投影 | 部分的 | `SegalTheme::to_cpui_theme` | すべての画面 | CPUI のテーマの色はどれも役割で、10の色の決まりの試験が、すべてのプリセットと利用者の色の掃引で確かめる（[テーマの文書](segal-theme.md#cpui-版-segal-のテーマ日本語版)）。CPUI が固定している部分は残る。オフのスイッチの白いつまみ、ポインターの下で変わらない入力欄の縁、部品の中の寸法がそれにあたる。UI の拡大縮小はコントロールの高さには届くが、スイッチのトラックはどの倍率でも 36 × 20 px、スライダーの高さは 16 px のまま |
 | フォント | ある | `fonts.rs` | すべてのウィンドウ | 日本語を優先するフォントの並びを持ち、フォントの供給元を差し替えられる。下の「CPUI 側の不足」も参照 |
 | 動き | 部分的 | `SegalMotion`（`fast` 0.12 秒、`normal` 0.22 秒、動きを減らす設定） | すべての画面 | 計画にあるばねの既定値（臨界減衰、収束までの時間から求めるパラメータ）は、まだトークンになっていない |
 | 窓の枠とタイトルバー | ある | `title_bar.rs` | 設定のウィンドウ（`native/ui/src/settings.rs`、`native/app/src/window_chrome.rs`） | OS の装飾を使わずに描く |
@@ -157,10 +157,10 @@ Segal は、ネイティブ UI で決めた二分割を保つ。対話する部�
 | Textarea | 部分的 | `textarea` | 投影 | なし | あり | 複数行の入力欄を使う画面はまだ無い |
 | Checkbox | ある | `checkbox` | 投影 | モデルの取得、ランタイムの準備、設定の枠、翻訳 | — | |
 | Radio Group | ある | `radio` | 投影 | 設定の枠 | — | 選択肢の並べ方は画面の側で組む |
-| Switch | 部分的 | `switch` | 投影 | パネル、設定の各ページ | あり | 寸法が CPUI の中で固定されていて、UI の拡大縮小で大きさも当たり判定も変わらない。オフのつまみは CPUI の中で白に固定されていて、Tauri 版の薄い灰色と違う。オンのつまみは、どちらも主な塗りの上の文字の色 |
-| Slider | ある | `slider` | 投影 | 設定の行、UI の大きさ | — | |
+| Switch | 部分的 | `switch` | 投影、`scaled_switch` | パネル、設定の各ページ | あり | トラックが CPUI の中で 36 × 20 px に固定されていて、UI の拡大縮小で大きさが変わらない。`scaled_switch` は、その倍率でトラックが取るはずの大きさの箱にスイッチを置き、箱のどこを押しても切り替える（impeccable の批評の P2 #13）。パネルと設定の各ページのスイッチはすべてこれで、`native/ui` の試験が確かめる。オフのつまみは CPUI の中で白に固定されていて、Tauri 版の薄い灰色と違う。オンのつまみは、どちらも主な塗りの上の文字の色 |
+| Slider | ある | `slider` | 投影 | 設定の行、UI の大きさ | — | 高さとつまみが CPUI の中で 16 px に固定されていて、UI の拡大縮小で押せる範囲の高さが変わらない。スライダーの横を押しても値を決められないので、Segal は変えていない |
 | Select | ある | `select` | 投影 | パネル、デバイス、TTS、ユーザーモデル、設定の行 | あり | |
-| Combobox | 部分的 | `combobox` | `combobox` | なし | あり | Segal の関数と試験はあるが、どの画面も呼んでいない。計画書は、当たり判定に拡大縮小が効かないとしている。この棚卸しでは確かめていない |
+| Combobox | 部分的 | `combobox` | `combobox` | なし | あり | Segal の関数と試験はあるが、どの画面も呼んでいない。入力欄は拡大縮小したコントロールの高さで、どの倍率でも欄のどこを押しても開く。試験が確かめる。計画書は、押せる範囲に拡大縮小が効かないとしている |
 | Toggle | ある | `toggle` | 投影 | パネル | あり | |
 | Toggle Group | 部分的 | `toggle_group` | 投影 | なし | あり | 見た目は未確認 |
 | Tabs | 部分的 | `tabs` | `tabs`、`tab_panel` | なし | — | Segal の関数と試験はあるが、どの画面も呼んでいない |

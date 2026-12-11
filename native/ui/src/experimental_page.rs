@@ -21,7 +21,7 @@ use astarot_i18n::keys::config_page::experimental_features as text;
 use astarot_i18n::keys::config_page::experimental_features::items::avatar_parameters as avatar_text;
 use astarot_i18n::Key;
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, endpoint};
@@ -347,7 +347,7 @@ impl ExperimentalPage {
             let mut focused = false;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 let mut shown = on;
-                let response = ui.switch(&mut shown, "").disabled(disabled).aria_label(&label).response();
+                let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), ..SwitchOptions::default() });
                 land(ui, page, id, &response, disabled);
                 pressed = response.changed() && !disabled;
                 focused = response.focused();

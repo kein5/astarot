@@ -23,7 +23,7 @@ use astarot_i18n::keys::config_page::vr as text;
 use astarot_i18n::keys::cpui::settings::desktop_captions as own_text;
 use astarot_i18n::tr;
 use cpui::Ui;
-use segal_cpui::{SegalTheme, setting_group, setting_row_with_focus};
+use segal_cpui::{SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus};
 use serde_json::{Value, json};
 
 use crate::caption_look::with_part;
@@ -80,7 +80,7 @@ impl DesktopCaptions {
                 let mut pressed = false;
                 setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
                     let mut shown = on;
-                    let response = ui.switch(&mut shown, "").disabled(disabled).aria_label(&label).response();
+                    let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), ..SwitchOptions::default() });
                     land(ui, page, "vr.desktop_overlay", &response, disabled);
                     pressed = response.changed() && !disabled;
                     response.focused()
