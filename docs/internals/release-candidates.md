@@ -416,8 +416,10 @@ Stop delivery in this order.
 
 3. At the top of the faulty version's release notes, add what the problem is, that delivery has been pointed back at the previous version, and guidance for users who already updated (workarounds and plans for the fix). Published releases are not deleted, so the faulty version stays in the GitHub Releases list and in the app's list of versions (`/get/data/available_releases`). The deb and rpm are managed by the package manager and do not use in-app updates. Tell their users through the release notes.
 
+   The CPUI app (0.9.0-beta.1 on) does not install updates either: it tells of a newer version and can fetch and verify its file, but the user installs it. A CPUI beta published without `latest.json` is not announced in the app at all. When users of the CPUI app already have the faulty version, say in its notes where the fix is (the fix's release page) and how to install it by hand: run the fix's installer, which keeps the install folder, settings and models; replace the AppImage file with the new one; or install the ZIP or tar.gz again as for any update ("Updates" in the user guide's installation page). Say the same at the top of the fix's notes.
+
 4. After the fix (or a revert of the change that caused the problem) is in `main`, release the fix according to whether a newer minor beta (`X'.Y'.0-beta.N`) is already published:
-   - **When no newer minor beta is published:** cherry-pick the fix onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`) with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version). Publishing `X.Y.(Z+1)` moves both `releases/latest` and `beta/latest.json` on `updater-channels` on to the fix, so users who had already updated to the faulty version also get the fix through in-app updates.
+   - **When no newer minor beta is published:** cherry-pick the fix onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`) with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version). Publishing `X.Y.(Z+1)` moves both `releases/latest` and `beta/latest.json` on `updater-channels` on to the fix, so users of the Tauri app who had already updated to the faulty version also get the fix through in-app updates. Users of the CPUI app install it by hand (step 3).
    - **When a newer minor beta (`X'.Y'.0-beta.N`) is already published:** if that beta is also affected, cherry-pick the fix onto `release/X'.Y'` and publish the next beta (`X'.Y'.0-beta.(N+1)`) **first**, then cherry-pick onto `release/X.Y` and publish `X.Y.(Z+1)`. Publishing the fixed beta before the patch ensures `update-channels.yml` does not repoint `beta/latest.json` back to an unfixed beta while `releases/latest` moves to `X.Y.(Z+1)` for stable users.
 
 ## WebView2 on Windows and network access during installation
@@ -880,8 +882,10 @@ CPUIのアプリをTauriのアプリの利用者に届けないあいだは（�
 
 3. 問題のある版のリリースノートの先頭に、見つかった問題の内容、配信を前版へ戻していること、すでに更新した利用者向けの案内（回避策や修正版の予定）を書き足します。公開済みのリリースは消さないため、GitHub Releasesの一覧とアプリ内のバージョン一覧（`/get/data/available_releases`）には問題のある版が残ります。debとrpmはパッケージマネージャー管理のためアプリ内更新を使いません。案内はリリースノートで知らせます。
 
+   CPUIのアプリ（0.9.0-beta.1から）も、更新を自分では入れません。新しい版を知らせ、そのファイルを取得して確かめることはできますが、入れるのは利用者です。`latest.json`なしで公開したCPUIのベータ版は、アプリの中では知らされもしません。CPUIのアプリの利用者がすでに問題の版を使っているときは、問題の版のノートに、修正版の場所（修正版のリリースのページ）と、手で入れる方法を書きます。修正版のインストーラーを実行する（インストール先のフォルダー、設定、モデルはそのまま）、AppImageのファイルを新しいものに置き換える、ZIPとtar.gzはふだんの更新と同じく入れ直す（利用者ガイドのインストールのページの「更新」）、のどれかです。修正版のノートの先頭にも同じことを書きます。
+
 4. 修正（または問題となった変更の取り消し）を`main`へ入れたあと、新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）がすでに公開されているかに応じて修正版を出します。
-   - **新しいマイナー系統のベータ版が公開されていない場合:** `release/X.Y`へcherry-pickして[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で新しいパッチ版（`X.Y.(Z+1)`）を公開します。公開すると`releases/latest`と`updater-channels`の`beta/latest.json`の両方が修正版へ進み、すでに問題のある版へ更新していた利用者もアプリ内更新で修正版を受け取れます。
+   - **新しいマイナー系統のベータ版が公開されていない場合:** `release/X.Y`へcherry-pickして[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で新しいパッチ版（`X.Y.(Z+1)`）を公開します。公開すると`releases/latest`と`updater-channels`の`beta/latest.json`の両方が修正版へ進み、すでに問題のある版へ更新していたTauriのアプリの利用者も、アプリ内更新で修正版を受け取れます。CPUIのアプリの利用者は、手で入れます（3）。
    - **新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）がすでに公開されている場合:** そのベータ版にも同じ問題が含まれるときは、先に`release/X'.Y'`へ修正をcherry-pickして次のベータ版（`X'.Y'.0-beta.(N+1)`）を公開し、そのあとに`release/X.Y`からパッチ版（`X.Y.(Z+1)`）を公開します。修正済みベータを先に公開することで、パッチ公開時に`update-channels.yml`が未修正ベータを`beta/latest.json`へ再配信するのを防ぎつつ、安定版向けの`releases/latest`を`X.Y.(Z+1)`へ進められます。
 
 ## WindowsのWebView2とインストール時の通信
