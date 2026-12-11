@@ -696,22 +696,18 @@ pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: i
     let across = let_go && !response.clicked() && (target.hovered() || response.hovered());
     // CPUI takes the keyboard from every widget at the end of a pass with a press that no widget
     // claims, and the box claims none: after a press and its release in one frame, as a tap
-    // gives, the switch would be left without the keyboard. It asks again in a later pass with
-    // no press, once it takes presses again: its caller may turn it off while it saves the
-    // change. A new press, key or typed text decides where the keyboard goes instead: CPUI
-    // counts only the editing keys in `keys`, every key press in `shortcuts`, and the typed text
-    // in `text`.
+    // gives, the switch would be left without the keyboard. It asks again in the next pass,
+    // which has no press, unless a new press, key or typed text decides where the keyboard goes
+    // (CPUI counts only the editing keys in `keys`, every key press in `shortcuts`, and the typed
+    // text in `text`). It asks even when its caller has turned it off to save the change: CPUI
+    // leaves the keyboard on a widget that is turned off, as after a press on the switch itself,
+    // so the switch has it again once it is on, unless Tab, a press or assistive technology has
+    // moved it in the meantime. In an open modal dialog CPUI drops a request for a widget that
+    // is off, and the switch is left without the keyboard there.
     let again = ("segal.scaled_switch.focus_again", response.id());
     let input = ui.input();
     let interrupted = input.pressed || !input.keys.is_empty() || !input.shortcuts.is_empty() || !input.text.is_empty();
-    let asked = ui.local_mut(again, || false, |pending| {
-        let asked = *pending;
-        if interrupted || !options.disabled {
-            *pending = false;
-        }
-        asked
-    });
-    let focus_again = asked && !interrupted && !options.disabled;
+    let focus_again = ui.local_mut(again, || false, std::mem::take) && !interrupted;
     let toggled = (target.clicked() || across) && !options.disabled;
     if toggled {
         *on = !*on;
@@ -796,7 +792,7 @@ fn indeterminate_progress(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone
 mod tests {
     use std::time::{Duration, Instant};
 
-    use cpui::accesskit::{AriaCurrent, Live, Node, NodeId};
+    use cpui::accesskit::{Action, ActionRequest, AriaCurrent, Live, Node, NodeId, TreeId};
     use cpui::{App, Context, Key, Offscreen};
 
     use super::*;
@@ -2134,48 +2130,61 @@ mod tests {
     }
 
     #[test]
-    fn a_tapped_switch_turned_off_while_it_saves_gets_the_keyboard_back_once_it_is_on_again() {
-        let focused = |bench: &Bench<ScaledSwitch>| {
+    fn a_tapped_switch_turned_off_while_it_saves_keeps_the_keyboard_as_a_tap_on_its_track_does() {
+        type Focused = Option<(Role, Option<String>)>;
+        type Meanwhile = dyn Fn(&mut Bench<ScaledSwitch>);
+        let focused = |bench: &Bench<ScaledSwitch>| -> Focused {
             let tree = bench.ctx.accessibility();
             tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, n)| (n.role(), n.label().map(str::to_owned)))
         };
-        let mut bench = switch_bench(200, false);
-        bench.app.off_while_saving = true;
-        let own = rect_of(&bench.node(Role::Switch, AUTO));
-        let beside = (own.x + 72.0 - 1.0, own.y + own.h / 2.0);
-        // A tap beside the track; the switch is off while its change is saved.
-        bench.tap_at(beside.0, beside.1);
-        assert_eq!((bench.app.on, bench.app.changed), (true, 1));
-        assert!(bench.node(Role::Switch, AUTO).is_disabled());
-        bench.frames(3);
-        // Saved: the keyboard comes back to the switch.
-        bench.app.disabled = false;
-        bench.frames(2);
-        assert_eq!(focused(&bench), Some((Role::Switch, Some(AUTO.to_owned()))), "once the switch is on again");
-        // A press elsewhere while the switch is off decides where the keyboard goes.
-        bench.tap_at(beside.0, beside.1);
-        assert_eq!((bench.app.on, bench.app.changed), (false, 2));
-        bench.click(Role::Button, CLOSE);
-        bench.app.disabled = false;
-        bench.frames(2);
-        assert_eq!(focused(&bench), Some((Role::Button, Some(CLOSE.to_owned()))), "after a press elsewhere");
-        // So does a key.
-        bench.tap_at(beside.0, beside.1);
-        assert_eq!((bench.app.on, bench.app.changed), (true, 3));
-        bench.key(Key::Tab);
-        let after_tab = focused(&bench);
-        assert_ne!(after_tab, Some((Role::Switch, Some(AUTO.to_owned()))), "Tab passes the switch while it is off");
-        bench.app.disabled = false;
-        bench.frames(2);
-        assert_eq!(focused(&bench), after_tab, "after a key");
-        // And so does typed text, which CPUI does not count among the editing keys.
-        bench.tap_at(beside.0, beside.1);
-        assert_eq!((bench.app.on, bench.app.changed), (false, 4));
-        bench.ctx.input.text.push('a');
-        bench.frames(2);
-        bench.app.disabled = false;
-        bench.frames(2);
-        assert_ne!(focused(&bench), Some((Role::Switch, Some(AUTO.to_owned()))), "after typed text");
+        // Where the keyboard is once the switch is on again, after a tap on its track or beside
+        // it, a change saved with the switch off, and `meanwhile` while it is off.
+        let after_saving = |on_track: bool, meanwhile: &Meanwhile| -> Focused {
+            let mut bench = switch_bench(200, false);
+            bench.app.off_while_saving = true;
+            let own = rect_of(&bench.node(Role::Switch, AUTO));
+            let x = if on_track { own.x + own.w / 2.0 } else { own.x + 72.0 - 1.0 };
+            bench.tap_at(x, own.y + own.h / 2.0);
+            assert_eq!((bench.app.on, bench.app.changed), (true, 1), "on its track: {on_track}");
+            assert!(bench.node(Role::Switch, AUTO).is_disabled());
+            meanwhile(&mut bench);
+            bench.frames(3);
+            bench.app.disabled = false;
+            bench.frames(2);
+            focused(&bench)
+        };
+        let switch = Some((Role::Switch, Some(AUTO.to_owned())));
+        let close = Some((Role::Button, Some(CLOSE.to_owned())));
+        let cases: [(&str, &Meanwhile, Option<&Focused>); 5] = [
+            ("nothing", &|_| {}, Some(&switch)),
+            ("a press elsewhere", &|bench| bench.click(Role::Button, CLOSE), Some(&close)),
+            ("Tab", &|bench| bench.key(Key::Tab), None),
+            ("typed text", &|bench| {
+                bench.ctx.input.text.push('a');
+                bench.frames(2);
+            }, Some(&switch)),
+            ("assistive technology", &|bench| {
+                let tree = bench.ctx.accessibility();
+                let found = tree.nodes.iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some(CLOSE));
+                let request = ActionRequest {
+                    action: Action::Focus,
+                    target_tree: TreeId::ROOT,
+                    target_node: found.expect("close button").0,
+                    data: None,
+                };
+                assert!(bench.ctx.accessibility_action(request));
+                bench.frames(2);
+            }, Some(&close)),
+        ];
+        for (what, meanwhile, expected) in cases {
+            let beside = after_saving(false, meanwhile);
+            assert_eq!(beside, after_saving(true, meanwhile), "a tap beside the track and on it, then {what}");
+            if let Some(expected) = expected {
+                assert_eq!(&beside, expected, "after {what}");
+            }
+        }
+        // Tab moves the keyboard on from the switch while it is off, and it stays there.
+        assert_ne!(after_saving(false, &|bench| bench.key(Key::Tab)), switch, "after Tab");
     }
 
     #[test]
