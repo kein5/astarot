@@ -1963,8 +1963,9 @@ impl Core {
             // Text to speech that is on starts no server when the tab changes: only a start reads
             // the roles in.
             tts_roles: if enabled && !starting { Vec::new() } else { roles.clone() },
-            // While it is on, a message read now starts in-app VOICEVOX's worker.
-            spoken_roles: if enabled { roles } else { Vec::new() },
+            // While it is on, a message read now starts in-app VOICEVOX's worker: one in the roles
+            // it reads, and a proxy answer, in Japanese or English whatever they are.
+            spoken_roles: if enabled { spoken_roles(roles, self.talk_proxy_open()) } else { Vec::new() },
             voicevox_on_gpu: matches!(settings.voicevox_device_on(voice.tts_platform()), astarot_tts::settings::Device::Gpu),
             // Where it runs and what it was asked for, read together: of the same worker.
             voicevox_running: voice.voicevox.placement().map(|placement| resource_budget::VoicevoxWorker {
@@ -2540,6 +2541,35 @@ mod tests {
         assert_eq!(core.voice_budget().tts_on, false);
     }
 
+    // #1971: a proxy answer is spoken in Japanese or English whatever languages text to speech
+    // reads in (`speak_proxy_answer`): while a proxy session is open, a message read now may be in
+    // Japanese, which starts in-app VOICEVOX's worker. The test reads your language in English.
+    #[test]
+    fn a_proxy_session_may_speak_japanese_whatever_the_roles() {
+        assert_eq!(spoken_roles(vec!["multilingual"], false), ["multilingual"]);
+        assert_eq!(spoken_roles(vec!["multilingual"], true), ["multilingual", "japanese"]);
+        assert_eq!(spoken_roles(vec!["japanese", "multilingual"], true), ["japanese", "multilingual"]);
+        assert_eq!(spoken_roles(Vec::new(), true), ["japanese"]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        let voice = Arc::clone(core.voice().expect("the voice is made"));
+        let config = core.config();
+        let tab = config.read(keys::SELECTED_TAB_NO);
+        let mut your = config.read(keys::SELECTED_YOUR_LANGUAGES);
+        *your.tab_mut(&tab).and_then(crate::config::TabSlots::first_mut).expect("your language") = crate::config::LanguageChoice::new("English", "United States", true);
+        config.write(keys::SELECTED_YOUR_LANGUAGES, your).unwrap();
+        let settings = VoiceSettings::read_fields(&json!({ "mode": "original", "mic_mode": "off", "output_device": "Speakers" })).unwrap();
+        voice.bus.configure(settings);
+        assert!(voice.bus.set_enabled(true, None));
+        assert_eq!(core.voice_budget().spoken_roles, ["multilingual"]);
+        core.set_talk_proxy_open_for_test(true);
+        assert_eq!(core.voice_budget().spoken_roles, ["multilingual", "japanese"], "a proxy answer may be in Japanese");
+        core.set_talk_proxy_open_for_test(false);
+        assert_eq!(core.voice_budget().spoken_roles, ["multilingual"]);
+    }
+
     #[test]
     fn a_new_run_on_the_same_port_belongs_to_its_own_process() {
         // `test_owned_exit_before_first_pcm_and_port_reuse_keep_process_identity`: a request
@@ -2562,6 +2592,17 @@ mod tests {
     }
 }
 
+/// The roles a message read now is read in while text to speech is on: the roles it reads, and
+/// Japanese while a proxy session is open, whose answers are spoken in Japanese or English
+/// whatever those roles are (`speak_proxy_answer`). Only Japanese starts something for a message:
+/// in-app VOICEVOX's worker.
+fn spoken_roles(mut roles: Vec<&'static str>, proxy_open: bool) -> Vec<&'static str> {
+    if proxy_open && !roles.contains(&"japanese") {
+        roles.push("japanese");
+    }
+    roles
+}
+
 /// The voice as the resource budget reads it ([`Core::voice_budget`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct VoiceBudget {
@@ -2569,7 +2610,7 @@ pub(crate) struct VoiceBudget {
     pub tts_on: bool,
     /// The roles a start reads in, while text to speech is off or starting; none while it is on.
     pub tts_roles: Vec<&'static str>,
-    /// The roles a message read now is read in, while text to speech is on.
+    /// The roles a message read now is read in, while text to speech is on ([`spoken_roles`]).
     pub spoken_roles: Vec<&'static str>,
     /// In-app VOICEVOX is saved to run on the GPU.
     pub voicevox_on_gpu: bool,

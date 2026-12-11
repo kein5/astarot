@@ -374,8 +374,10 @@ impl Core {
         self.config().experimental().is_on(FEATURE)
     }
 
-    /// Whether a proxy session is open: a conversation with the talk AI cannot start meanwhile.
-    pub(super) fn talk_proxy_open(&self) -> bool {
+    /// Whether a proxy session is open, connecting or answering: a conversation with the talk AI
+    /// cannot start meanwhile, and its answers are spoken in Japanese or English whatever
+    /// languages text to speech reads in (`speak_proxy_answer`).
+    pub(crate) fn talk_proxy_open(&self) -> bool {
         self.talk_proxy.open().is_some()
     }
 
@@ -383,6 +385,23 @@ impl Core {
     /// link shows it on the avatar then (#1566).
     pub(crate) fn talk_proxy_active(&self) -> bool {
         self.talk_proxy.open().is_some_and(|runtime| runtime.active())
+    }
+
+    /// Opens a proxy session with nothing behind it, as it connects, or lets it go: for tests of
+    /// what reads whether one is open.
+    #[cfg(test)]
+    pub(crate) fn set_talk_proxy_open_for_test(&self, open: bool) {
+        let runtime = open.then(|| {
+            let (sender, _) = mpsc::channel();
+            Arc::new(Runtime {
+                id: NEXT_SESSION.fetch_add(1, Ordering::Relaxed),
+                backend: Backend::Local,
+                sender,
+                shared: Mutex::new(Shared { state: State::Connecting, error: None, transcript: Transcript::default() }),
+                started_wall_ms: 0,
+            })
+        });
+        *self.talk_proxy.0.lock().unwrap() = runtime;
     }
 
     /// The status of the last proxy session, if any.

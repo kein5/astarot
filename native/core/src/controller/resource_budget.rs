@@ -422,9 +422,10 @@ pub struct Settings<'a> {
     /// them from the modes and the languages: a server of a role it does not read is not started.
     /// None while it is on and no start is under way: a change of tab starts no server.
     pub tts_roles: &'a [&'static str],
-    /// The roles a message read now is read in, while text to speech is on: in-app VOICEVOX
-    /// starts its worker for the next message (`InAppVoicevox::synthesize`), where a speech.cpp
-    /// server is started only by a start of text to speech.
+    /// The roles a message read now is read in, while text to speech is on, Japanese also while a
+    /// proxy session may answer in it: in-app VOICEVOX starts its worker for the next message
+    /// (`InAppVoicevox::synthesize`), where a speech.cpp server is started only by a start of
+    /// text to speech.
     pub spoken_roles: &'a [&'static str],
     /// Text to speech is on, or a start of it is under way: the servers and the worker that run
     /// count until they are released, whatever engine or server the settings name now.
