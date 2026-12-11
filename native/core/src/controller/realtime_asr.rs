@@ -1223,6 +1223,9 @@ impl Core {
     /// says why, as a session that ended by itself does. A start that went stale says no reason.
     fn restart_realtime(self: &Arc<Self>, source: Source, microphone: &Ticket<'_>) {
         let i = index(source);
+        // Safe mode counts the switch as on while the session starts again (#1971): the old session
+        // is let go before the new one is prepared and placed.
+        let _start = self.budget_start(super::readiness::Feature::transcription(source));
         {
             let mut toggle = self.realtime().toggle();
             toggle.starting += 1;
@@ -1276,6 +1279,10 @@ impl Core {
         let RealtimeGeneration::At(expected) = generation else {
             return refused(400, UiErrorCode::RealtimeStartInvalid.as_str());
         };
+        // Safe mode counts the session as its switch on from here, as the switch's own start does
+        // (#1971): the start asks the server for its models, and lets an ended session go, before
+        // it places its own.
+        let _start = self.budget_start(super::readiness::Feature::transcription(source));
         // Where the main switch shows this session, it starts Mic input as an ON does (#1999). A
         // loss of mute sync after this read stops the session, and Settings' resume stays declined.
         let losses = self.transcription().mute_sync_losses();
@@ -1304,10 +1311,6 @@ impl Core {
     /// the microphone: read again where the session is placed ([`super::microphone`]).
     fn start_realtime_session(self: &Arc<Self>, source: Source, expected: u64, prepared: Options, microphone: &Ticket<'_>) -> Result<(), String> {
         let i = index(source);
-        // Safe mode counts the session as its switch on from here (#1971): a start from Settings
-        // asks for the session before it drains the previous owner, which may have ended, and
-        // places its own owner only after that.
-        let _start = self.budget_start(super::readiness::Feature::transcription(source));
         // The bundled server the start was prepared on (#1242), read before any lock is taken.
         let profile = self.recognition_profile(source);
         let lifecycle = self.audio_devices().lock_source(source);
@@ -1888,12 +1891,66 @@ mod tests {
         assert!(session.close(std::time::Duration::from_secs(3)));
         assert!(core.realtime().state().requested[0]);
         assert_eq!(on()[1], false, "a session that has ended");
-        // A start of a new session that drains the ended one counts from its beginning
-        // (`start_realtime_session`), as the switch's own start does.
-        let start = core.budget_start(super::super::readiness::Feature::transcription(Source::Mic));
-        assert_eq!(on()[1], true, "a new start while the ended owner is drained");
-        drop(start);
-        assert_eq!(on()[1], false);
+        core.stop_realtime(Some(RealtimeSource(Source::Mic)));
+    }
+
+    // #1971: Settings' start and the restart on a device change ask for the devices and the
+    // server's models, and let the previous session go, before they place their own session: the
+    // memories count the session as its switch on meanwhile, as the switch's own start does. The
+    // test holds each start where it asks for the devices.
+    #[test]
+    fn a_session_counts_as_its_switch_on_while_it_is_started() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let machine = super::super::resource_budget::Machine { gpu: Some(8 << 30), ram: Some(32 << 30) };
+        let held = Arc::new(AtomicBool::new(false));
+        let (asked, asked_rx) = std::sync::mpsc::channel();
+        let (let_go, let_go_rx) = std::sync::mpsc::channel::<()>();
+        let let_go_rx = Mutex::new(let_go_rx);
+        let mut services = super::super::Services { machine_memory: Arc::new(move || machine), ..super::super::Services::default() };
+        let hold = Arc::clone(&held);
+        services.transcription.capture = Arc::new(move |_| {
+            if hold.swap(false, Ordering::SeqCst) {
+                asked.send(()).unwrap();
+                let _ = let_go_rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            }
+            Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new()) as Arc<dyn CapturePlatform>
+        });
+        let core = super::super::test_support::core(dir.path(), services);
+        let on = || super::super::test_support::resource_outlook(&core).on[1];
+        assert!(!on());
+
+        // Settings' start, refused once it goes on: no server is there to ask.
+        let generation = core.realtime().state().generation[0];
+        held.store(true, Ordering::SeqCst);
+        let start = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || core.start_realtime(Some(RealtimeStart { source: Source::Mic, generation: RealtimeGeneration::At(generation) })).status
+        });
+        asked_rx.recv_timeout(Duration::from_secs(10)).expect("the start asked for the devices");
+        assert!(on(), "Settings' start while it is prepared");
+        let_go.send(()).unwrap();
+        assert_ne!(start.join().unwrap(), 200, "a start with no server");
+        assert!(!on(), "a start that was refused");
+
+        // The restart lets the running session go first, and fails too.
+        let _session = place_session(&core, Source::Mic);
+        assert!(on());
+        held.store(true, Ordering::SeqCst);
+        let restart = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || {
+                let microphone = core.microphone.recognition(Source::Mic).unwrap();
+                core.restart_realtime(Source::Mic, &microphone);
+            }
+        });
+        asked_rx.recv_timeout(Duration::from_secs(10)).expect("the restart asked for the devices");
+        assert!(!core.realtime().state().requested[0], "the restart let the old session go");
+        assert!(on(), "a restart while it is prepared");
+        let_go.send(()).unwrap();
+        restart.join().unwrap();
+        assert!(!on(), "a restart that failed");
         core.stop_realtime(Some(RealtimeSource(Source::Mic)));
     }
 
