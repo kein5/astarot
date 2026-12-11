@@ -875,6 +875,7 @@ fn a_release_without_a_file_this_copy_installs_is_offered_to_get_from_its_page()
 
 #[test]
 fn an_install_that_ends_while_no_frame_is_drawn_wakes_the_app_and_restarts_it() {
+    let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Updater);
     stage.app.updater = Arc::new(FakeUpdater::installer());
     stage.fetch_the_offer();
