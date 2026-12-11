@@ -1225,7 +1225,7 @@ impl Core {
         let i = index(source);
         // Safe mode counts the switch as on while the session starts again (#1971): the old session
         // is let go before the new one is prepared and placed.
-        let _start = self.budget_start(super::readiness::Feature::transcription(source));
+        let _start = self.budget_realtime_start(source);
         {
             let mut toggle = self.realtime().toggle();
             toggle.starting += 1;
@@ -1282,7 +1282,7 @@ impl Core {
         // Safe mode counts the session as its switch on from here, as the switch's own start does
         // (#1971): the start asks the server for its models, and lets an ended session go, before
         // it places its own.
-        let _start = self.budget_start(super::readiness::Feature::transcription(source));
+        let _start = self.budget_realtime_start(source);
         // Where the main switch shows this session, it starts Mic input as an ON does (#1999). A
         // loss of mute sync after this read stops the session, and Settings' resume stays declined.
         let losses = self.transcription().mute_sync_losses();
@@ -1918,7 +1918,12 @@ mod tests {
             Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new()) as Arc<dyn CapturePlatform>
         });
         let core = super::super::test_support::core(dir.path(), services);
-        let on = || super::super::test_support::resource_outlook(&core).on[1];
+        // On, and listening through the bundled server whatever the engine.
+        let on = || {
+            let on = super::super::test_support::resource_outlook(&core).on[1];
+            assert_eq!(core.realtime_session_counted(Source::Mic), on, "a session's switch on listens through the server");
+            on
+        };
         assert!(!on());
 
         // Settings' start, refused once it goes on: no server is there to ask.
@@ -1952,6 +1957,20 @@ mod tests {
         restart.join().unwrap();
         assert!(!on(), "a restart that failed");
         core.stop_realtime(Some(RealtimeSource(Source::Mic)));
+
+        // The main switch, where it starts a session instead of the recorder.
+        core.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some(crate::languages::LOCAL_SPEECH_ENGINE.to_string())).unwrap();
+        assert!(core.realtime_toggles());
+        held.store(true, Ordering::SeqCst);
+        let switch = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || core.set_enable_transcription(Source::Mic, TranscriptionOn { settings_resume: false, generation: RealtimeGeneration::Unstamped, mute_sync_losses: None }).status
+        });
+        asked_rx.recv_timeout(Duration::from_secs(10)).expect("the switch's start asked for the devices");
+        assert!(on(), "the switch's start of a session while it is prepared");
+        let_go.send(()).unwrap();
+        switch.join().unwrap();
+        assert!(!on(), "a switch's start that failed");
     }
 
     // #1999: a switch ON that found Mic input's session running started nothing. Coming between a

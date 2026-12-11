@@ -858,9 +858,11 @@ impl Core {
         // recorder (RR-03), and a loss since Mic input last started declines Settings' resume
         // (#1999). The switches' requests take turns (`/lock/set/transcription_*`).
         let losses = on.mute_sync_losses.unwrap_or_else(|| self.transcription.mute_sync_losses());
-        // Safe mode counts it as on while its start waits for the server and the device (#1971).
-        let _start = self.budget_start(super::readiness::Feature::transcription(source));
-        if self.realtime_toggles() {
+        // Safe mode counts it as on while its start waits for the server and the device (#1971),
+        // and a realtime session it starts as listening through the bundled server.
+        let realtime = self.realtime_toggles();
+        let _start = if realtime { self.budget_realtime_start(source) } else { self.budget_start(super::readiness::Feature::transcription(source)) };
+        if realtime {
             return self.enable_realtime_toggle(source, on, losses, &microphone);
         }
         let key = flags(source).0;

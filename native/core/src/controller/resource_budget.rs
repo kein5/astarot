@@ -316,6 +316,13 @@ pub fn over_budget(budget: &Budget) -> BTreeMap<Feature, OverBudget> {
     held
 }
 
+fn realtime_index(source: Source) -> usize {
+    match source {
+        Source::Mic => 0,
+        Source::Speaker => 1,
+    }
+}
+
 /// The folder the downloads put each model in, beside the settings (`downloads.rs`).
 const DOWNLOADED_MODELS: &str = "downloaded_models";
 
@@ -414,6 +421,10 @@ pub struct Settings<'a> {
     /// Whether the VAD of Mic input's and of Listening's recorder is on (`MIC_ENABLE_VAD`,
     /// `SPEAKER_ENABLE_VAD`): under a cloud engine it runs on the bundled recognition server.
     pub vad: (bool, bool),
+    /// Whether a realtime session of Mic input, and of Listening, is on, or a start of one is
+    /// under way: it listens through the realtime settings' server, whatever the transcription
+    /// engine (a session started from Settings, #1971).
+    pub realtime_sessions: (bool, bool),
     pub realtime: &'a RealtimeAsrSettings,
     pub speech_servers: &'a SpeechServerSettings,
     pub running: &'a Running,
@@ -471,14 +482,15 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
         Prediction::of(load_of(model, settings.models_root, table).map(|load| placed(load, placement)), steady(placement))
     };
     // A source uses the bundled recognition server when the local engine listens through it, and
-    // also under a cloud engine while its recorder's VAD (Silero on that server) is on.
+    // also under a cloud engine while its recorder's VAD (Silero on that server) is on, or its
+    // realtime session (started from Settings) listens through it.
     let local_engine = settings.transcription_engine.as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
-    let uses_server = |vad: bool| settings.realtime.bundled() && (local_engine || vad);
+    let uses_server = |vad: bool, session: bool| settings.realtime.bundled() && (local_engine || vad || session);
     let asr = settings.speech_servers.profile(Profile::Asr);
-    let recognition = if uses_server(settings.vad.0) { speech(Profile::Asr, &asr.model, &asr.device, &ASR_LOADS) } else { Prediction::default() };
+    let recognition = if uses_server(settings.vad.0, settings.realtime_sessions.0) { speech(Profile::Asr, &asr.model, &asr.device, &ASR_LOADS) } else { Prediction::default() };
     // Listening with a model of its own runs it on a server of its own, on the `asr` profile's
     // device (#1242).
-    let listening = if !uses_server(settings.vad.1) {
+    let listening = if !uses_server(settings.vad.1, settings.realtime_sessions.1) {
         Prediction::default()
     } else if asr.listening_apart() {
         speech(Profile::AsrListening, &asr.listening_model, &asr.device, &ASR_LOADS)
@@ -510,8 +522,9 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
     // The devices the next reads ask for: the saved one for a start or a message read now in
     // Japanese, and while text to speech is on, the one each message queued or speaking, or
     // speech made apart from the queue, was accepted with, which a change of tab leaves. Turned
-    // off, it empties the queue and ends the worker before it answers (`disable_tts`): what it
-    // holds meanwhile counts as nothing, as a switch that is off does.
+    // off, it empties the queue and ends the worker that runs (`disable_tts`; a worker a saved
+    // phrase being recorded is starting can be left after it): what it still holds counts as
+    // nothing, as a switch that is off does.
     let messages = if settings.tts_on { settings.voicevox_asked } else { &[] };
     let asked: Vec<bool> = in_app.then_some(settings.voicevox_on_gpu).into_iter().chain(messages.iter().copied()).collect();
     match running.voicevox {
@@ -577,19 +590,29 @@ pub(crate) struct Capacity {
 /// The starts of the main switches under way, one count per switch of [`Feature::ALL`]: a switch
 /// counts as on from the moment its enable request is taken, not only once its model has loaded,
 /// so that the switches' answer sent meanwhile counts it. Text to speech counts its own
-/// ([`Core::voice_budget`]).
+/// ([`Core::voice_budget`]). Apart, the starts of a realtime session of Mic input and of
+/// Listening, which listen through the bundled server whatever the transcription engine.
 #[derive(Default)]
-pub(crate) struct Starts([AtomicUsize; 6]);
+pub(crate) struct Starts {
+    features: [AtomicUsize; 6],
+    realtime: [AtomicUsize; 2],
+}
 
-/// A start of a main switch under way ([`Core::budget_start`]); dropped, it ends.
+/// A start of a main switch under way ([`Core::budget_start`]), or of a realtime session
+/// ([`Core::budget_realtime_start`]); dropped, it ends.
 pub(crate) struct StartUnderWay<'a> {
     core: &'a Core,
     index: usize,
+    realtime: Option<usize>,
 }
 
 impl Drop for StartUnderWay<'_> {
     fn drop(&mut self) {
-        self.core.budget_starts.0[self.index].fetch_sub(1, Ordering::SeqCst);
+        let starts = &self.core.budget_starts;
+        starts.features[self.index].fetch_sub(1, Ordering::SeqCst);
+        if let Some(realtime) = self.realtime {
+            starts.realtime[realtime].fetch_sub(1, Ordering::SeqCst);
+        }
         // Started or not, the switches' answer follows now.
         self.core.readiness_watch().poke();
     }
@@ -600,15 +623,34 @@ impl Core {
     /// start, and has the switches' answer worked out again now, not only at the next line the
     /// core sends.
     pub(crate) fn budget_start(&self, feature: Feature) -> StartUnderWay<'_> {
+        self.start_under_way(feature, None)
+    }
+
+    /// [`Core::budget_start`] of `source`'s switch for a start of its realtime session, which
+    /// also counts the bundled server it listens through whatever the transcription engine.
+    pub(crate) fn budget_realtime_start(&self, source: Source) -> StartUnderWay<'_> {
+        self.start_under_way(Feature::transcription(source), Some(realtime_index(source)))
+    }
+
+    fn start_under_way(&self, feature: Feature, realtime: Option<usize>) -> StartUnderWay<'_> {
         let index = Budget::index(feature);
-        self.budget_starts.0[index].fetch_add(1, Ordering::SeqCst);
+        self.budget_starts.features[index].fetch_add(1, Ordering::SeqCst);
+        if let Some(realtime) = realtime {
+            self.budget_starts.realtime[realtime].fetch_add(1, Ordering::SeqCst);
+        }
         self.readiness_watch().poke();
-        StartUnderWay { core: self, index }
+        StartUnderWay { core: self, index, realtime }
     }
 
     /// Whether a start of `feature` is under way ([`Core::budget_start`]).
     fn starting(&self, feature: Feature) -> bool {
-        self.budget_starts.0[Budget::index(feature)].load(Ordering::SeqCst) > 0
+        self.budget_starts.features[Budget::index(feature)].load(Ordering::SeqCst) > 0
+    }
+
+    /// Whether `source`'s realtime session is on or a start of it is under way
+    /// ([`Core::budget_realtime_start`]): it listens through the realtime settings' server.
+    pub(crate) fn realtime_session_counted(&self, source: Source) -> bool {
+        self.realtime_session_on(source) || self.budget_starts.realtime[realtime_index(source)].load(Ordering::SeqCst) > 0
     }
 
     /// Starts reading the memories' sizes at the end of the start-up, whether safe mode is on or
@@ -683,10 +725,14 @@ impl Core {
             voicevox: voice.voicevox_running,
         };
         let models_root = config.environment().state_dir.join(DOWNLOADED_MODELS);
+        // A realtime session listens through the bundled server whatever the engine: also one
+        // started from Settings while the main switch shows off.
+        let sessions = (self.realtime_session_counted(Source::Mic), self.realtime_session_counted(Source::Speaker));
         let settings = Settings {
             models_root: &models_root,
             transcription_engine: &config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
             vad: (config.read(keys::MIC_ENABLE_VAD), config.read(keys::SPEAKER_ENABLE_VAD)),
+            realtime_sessions: sessions,
             realtime: &config.read(keys::REALTIME_ASR_SETTINGS),
             speech_servers: &speech_servers,
             running: &running,
@@ -713,9 +759,11 @@ impl Core {
             voice.rvc_on || self.starting(Feature::Rvc),
         ];
         // Both sources use the one bundled server only with the local engine, or under a cloud
-        // engine with the VAD of both recorders on, and Listening without a model of its own.
+        // engine with the VAD of each recorder on or its realtime session, and Listening without a
+        // model of its own.
         let local_engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
-        let both_use_server = local_engine || (config.read(keys::MIC_ENABLE_VAD) && config.read(keys::SPEAKER_ENABLE_VAD));
+        let uses = |vad: bool, session: bool| local_engine || vad || session;
+        let both_use_server = uses(config.read(keys::MIC_ENABLE_VAD), sessions.0) && uses(config.read(keys::SPEAKER_ENABLE_VAD), sessions.1);
         let recognition_apart = speech_servers.profile(Profile::Asr).listening_apart() || !both_use_server;
         Some(Outlook { machine, vram_limit, ram_limit, predictions, on, recognition_apart })
     }
@@ -865,6 +913,7 @@ mod tests {
             models_root: Path::new(root),
             transcription_engine: &engine,
             vad: (false, false),
+            realtime_sessions: (false, false),
             realtime: &realtime,
             speech_servers: &servers,
             running: &none,
@@ -892,6 +941,12 @@ mod tests {
         // Under a cloud engine, a recorder whose VAD is on uses the bundled server and its model.
         let vad = loads(&Settings { transcription_engine: &cloud, vad: (true, false), ..settings }, true);
         assert_eq!(vad[1..3], [ASR, Load::default()]);
+        // So does a source whose realtime session, started from Settings, listens through it.
+        let session = loads(&Settings { transcription_engine: &cloud, realtime_sessions: (false, true), ..settings }, true);
+        assert_eq!(session[1..3], [Load::default(), ASR]);
+        let external = RealtimeAsrSettings::from_stored(&json!({ "server": "external" }));
+        let session_elsewhere = loads(&Settings { transcription_engine: &cloud, realtime_sessions: (true, true), realtime: &external, ..settings }, true);
+        assert_eq!(session_elsewhere[1..3], [Load::default(), Load::default()], "a session on an external server");
         assert_eq!(quiet[4], Load::default());
         let voicevox = VoiceSettings::read_fields(&json!({ "japanese_engine": "voicevox_core", "multilingual_server": "external" })).unwrap();
         assert_eq!(loads(&Settings { voice: &voicevox, ..settings }, true)[4], VOICEVOX_IN_APP);
@@ -935,6 +990,7 @@ mod tests {
             models_root: Path::new(root),
             transcription_engine: &engine,
             vad: (false, false),
+            realtime_sessions: (false, false),
             realtime: &realtime,
             speech_servers: &servers,
             running: &none,
@@ -1045,6 +1101,7 @@ mod tests {
                 models_root: Path::new(DOWNLOADED_MODELS),
                 transcription_engine: &self.engine,
                 vad: (false, false),
+                realtime_sessions: (false, false),
                 realtime: &self.realtime,
                 speech_servers: &self.servers,
                 running,
@@ -1178,8 +1235,8 @@ mod tests {
         assert_eq!(queued(&none, &[true], true), VOICEVOX_IN_APP, "no worker: the queued message starts one");
         assert_eq!(queued(&none, &[true, false], true), VOICEVOX_IN_APP.add(VOICEVOX_IN_APP.in_ram()), "each memory once");
         assert_eq!(queued(&on_cpu, &[true], false), VOICEVOX_IN_APP.in_ram(), "without a separate GPU: once");
-        // Off: turning it off empties the queue and ends the worker before it answers; what a
-        // message still reads meanwhile counts as nothing, as a switch that is off does.
+        // Off: turning it off empties the queue and ends the worker that runs; what a message
+        // still reads meanwhile counts as nothing, as a switch that is off does.
         let off = Settings { voice: &voicevox, tts_roles: &[], voicevox_asked: &[true], ..saved.settings(&on_cpu) };
         assert_eq!(loads(&off, true)[4], Load::default());
         assert_eq!(loads(&Settings { running: &none, ..off }, true)[4], Load::default(), "no worker: nothing to start");
@@ -1224,5 +1281,15 @@ mod tests {
             let _start = core.budget_start(feature);
             assert_eq!(on().map(|on| on as u8), std::array::from_fn(|each| u8::from(each == index)), "{feature:?}");
         }
+        // A start of a realtime session counts its switch on, and the session as listening
+        // through the bundled server whatever the engine, until it ends.
+        assert!(!core.realtime_session_counted(Source::Speaker));
+        let realtime = core.budget_realtime_start(Source::Speaker);
+        assert_eq!(on(), [false, false, true, false, false, false]);
+        assert!(core.realtime_session_counted(Source::Speaker) && !core.realtime_session_counted(Source::Mic));
+        let _switch = core.budget_start(Feature::TranscriptionReceive);
+        drop(realtime);
+        assert!(!core.realtime_session_counted(Source::Speaker), "a start of the switch alone is not a session");
+        assert_eq!(on()[2], true);
     }
 }
