@@ -1,6 +1,6 @@
 [package]
 name = "astarot-app"
-version = "0.8.0"
+version = "0.9.0-beta.1"
 description = "CPUI desktop application executable for ASTAROT"
 edition = "2024"
 license.workspace = true
