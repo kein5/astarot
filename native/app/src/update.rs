@@ -1915,7 +1915,8 @@ fn unpack_archive(source: &Path, folder: &Path, executable: &OsStr, check: &Chec
                     return Err(Fault::new(InstallError::Failed, "archive_path"));
                 }
             }
-            inventory.check_links()
+            let base = staging.canonicalize().map_err(Fault::io("archive_folder"))?;
+            inventory.check_links_on_disk(&base)
         })();
         // The rest of the file goes through the verifier too, also after a step that broke: the
         // signature covers all of it, and says first whether the file is the one fetched.
@@ -2035,6 +2036,18 @@ impl Inventory {
         self.size = self.size.saturating_add(size);
         if self.size > LARGEST_UNPACKED {
             return Err(refused("archive_too_large"));
+        }
+        Ok(())
+    }
+
+    fn check_links_on_disk(&self, staging: &Path) -> Result<(), Fault> {
+        self.check_links()?;
+        for link in self.links.keys() {
+            let resolved = staging.join(link).canonicalize().map_err(Fault::io("archive_link"))?;
+            let target = resolved.strip_prefix(staging).ok();
+            if target.and_then(|path| self.kinds.get(path)) != Some(&EntryKind::File) {
+                return Err(Fault::new(InstallError::Failed, "archive_link"));
+            }
         }
         Ok(())
     }
@@ -3664,6 +3677,21 @@ mod tests {
         kept.sort();
         assert_eq!(files_in(folder.path()), kept);
         assert_eq!(std::fs::read(folder.path().join(&users_folder).join("notes.txt")).unwrap(), b"mine");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn archive_link_requires_every_directory_in_its_target_to_exist() {
+        let staging = tempfile::tempdir().unwrap();
+        let base = staging.path().canonicalize().unwrap();
+        std::fs::write(base.join("file"), b"payload").unwrap();
+        std::os::unix::fs::symlink("lib/../file", base.join("link")).unwrap();
+        let mut inventory = Inventory::default();
+        inventory.kinds.insert("file".into(), EntryKind::File);
+        inventory.links.insert("link".into(), "file".into());
+        assert!(inventory.check_links_on_disk(&base).is_err());
+        std::fs::create_dir(base.join("lib")).unwrap();
+        assert!(inventory.check_links_on_disk(&base).is_ok());
     }
 
     #[test]

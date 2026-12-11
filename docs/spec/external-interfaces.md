@@ -159,7 +159,7 @@ Delivery yields control back to the loop every 32 connections and after each mes
 - No connection check is sent at startup (up to 0.4, a HEAD request went to `https://huggingface.co/` only when an automatic download at startup was planned; automatic downloading was retired in 0.5.0). The core sends `null` (not checked) on `/run/connected_network`. A boolean value is the result of a check against the download host. The UI shows a connection error only for `false`. This value alone does not make cloud engines and the like unavailable; that is decided by whether each request succeeds.
 - The endpoints of official APIs are fixed in code. Changing the OpenAI or Gemini URL through environment variables, the LangSmith gateway and Ollama API keys are not used. Cloud HTTPS can use the system proxy. HTTP requests attach only the configured authentication headers and never read netrc credentials (`native/net-transport`; up to 0.4 in Python, `Requests` kept the registered headers without netrc replacement). API connections to localhost and local IP addresses do not use a proxy. API redirects are not followed; only model and runtime downloads follow the fixed allowlist of HTTPS hosts.
 - For the allowed range of custom URLs and how they are handled when saved, see [network settings](data-and-persistence.md#network-settings).
-- Update checks and downloads are done on the Rust side, by the Tauri updater ([App updates](#app-updates)).
+- The Tauri app uses the Tauri updater to check for and download updates. CPUI uses its Rust updater in `native/app/src/update.rs` ([App updates](#app-updates)).
 
 ### Usage data
 
@@ -672,7 +672,7 @@ ASTAROTが他のプログラムとやり取りする口。UIと中核の間は[I
 - 起動時に接続の確認を送らない（0.4までは、起動時の自動取得を予定しているときだけ`https://huggingface.co/`へHEADを送っていた。自動取得は0.5.0で引退した）。中核は`/run/connected_network`に`null`（未確認）を送る。真偽値なら取得ホストへの確認結果を表す。UIは`false`のときだけ接続エラーを表示する。この値だけでクラウドのエンジンなどを使えない状態にはせず、各要求の成否で判定する。
 - 公式APIの接続先はコードで固定する。環境変数によるOpenAI・GeminiのURL変更、LangSmith gateway、OllamaのAPIキーは使わない。クラウドHTTPSではシステムのプロキシを使える。HTTP要求は設定された認証ヘッダーだけを付け、netrcの認証情報は読まない（`native/net-transport`。0.4までのPythonでは`Requests`が登録済みヘッダーを保ちnetrcへ置き換えなかった）。localhostとローカルIPアドレスへのAPI接続ではプロキシを使わない。APIのリダイレクトは追わず、モデルと実行環境の取得だけは固定のHTTPSホスト許可リストに従う。
 - カスタムURLの許可範囲と保存時の扱いは[ネットワーク設定](data-and-persistence.md#ネットワーク設定)を参照する。
-- 更新の確認と取得はRust側（Tauriのupdater）が行う（[アプリの更新](#アプリの更新)）。
+- 更新の確認と取得には、Tauri 版は Tauri の updater を使い、CPUI 版は `native/app/src/update.rs` の更新処理を使う（[アプリの更新](#アプリの更新)）。
 
 ### 利用状況の通知
 
