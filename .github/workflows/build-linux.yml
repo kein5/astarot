@@ -86,9 +86,13 @@ jobs:
         run: |
           # libclang-dev: the app's backend core binds libpipewire-0.3 (native/audio-routing).
           # WebKitGTK and GTK: the Tauri app's unit tests below; the CPUI app needs neither.
+          # The display libraries the CPUI app loads at run time, as the deb requires them
+          # (tools/linux_packages.py, DISPLAY): winit stops without libxkbcommon-x11 on X11.
           packages=(build-essential pkg-config binutils libwebkit2gtk-4.1-dev libssl-dev
             libxdo-dev libayatana-appindicator3-dev librsvg2-dev libpipewire-0.3-dev libclang-dev
             pipewire-bin libvulkan1 libglfw3 libportaudio2 libasound2-dev
+            libwayland-client0 libxkbcommon0 libx11-6 libx11-xcb1 libxcb1 libxkbcommon-x11-0
+            libxcursor1 libxi6 libfontconfig1
             xvfb xauth x11-utils dbus-x11 fonts-noto-cjk
             desktop-file-utils libgtk-3-dev libgdk-pixbuf-2.0-dev glib-networking
             imagemagick xdotool meson ninja-build libsndfile1-dev libglib2.0-dev liblua5.4-dev rpm)
