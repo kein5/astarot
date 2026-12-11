@@ -308,8 +308,9 @@ impl InAppVoicevox {
     }
 
     /// The worker for `style` on `device`, started (after its measurement) unless one with that
-    /// device and voice model already runs. `cancelled` stops the wait, and a stop that comes
-    /// after the call cancels it, also when such a worker runs by then.
+    /// device and voice model already runs. `cancelled` stops the wait. A start cancelled, or
+    /// stopped (by a stop that comes after the call), before it comes to the worker is cancelled
+    /// and leaves the worker that runs, also one with that device and voice model.
     pub fn prepare(&self, device: Device, style: u32, cancelled: &dyn Fn() -> bool) -> Result<(), SpeechError> {
         self.worker(device, style, cancelled).map(|_| ())
     }
@@ -320,6 +321,14 @@ impl InAppVoicevox {
         let overtaken = || shared.stops.load(Ordering::SeqCst) != stops;
         let files = (shared.locate)(style).map_err(SpeechError::from_code)?;
         let _one = locked(&shared.starting);
+        // A start cancelled by now (an ON that an OFF cancelled before it got here) has nothing
+        // to start, and leaves the worker that another start has kept. No other start keeps one
+        // while this one holds `starting`, so the worker is the one it would end; and
+        // `cancelled` is asked without the worker's and the state's locks, as during the start.
+        // A cancel that comes later stops the start at its next wait.
+        if cancelled() {
+            return Err(SpeechError::new(Code::Cancelled));
+        }
         let old = {
             // Asked under the locks a stop takes, before the worker is looked at: a stop that came
             // since `stops` was read (as the voice was looked up, or another start ran) has left
@@ -759,7 +768,9 @@ mod tests {
             })
             .unwrap();
         let seen = seen.into_inner().unwrap();
-        assert!(!seen.is_empty() && seen.iter().all(|seen| *seen == at(Device::Gpu, Device::Gpu)), "while it starts: {seen:?}");
+        // Asked once before the start shows itself (nothing runs yet), then while it starts.
+        assert_eq!(seen.first(), Some(&None), "before it starts: {seen:?}");
+        assert!(seen.len() > 1 && seen[1..].iter().all(|seen| *seen == at(Device::Gpu, Device::Gpu)), "while it starts: {seen:?}");
         assert_eq!(voicevox.placement(), at(Device::Gpu, Device::Gpu));
         voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
         assert_eq!(voicevox.placement(), at(Device::Cpu, Device::Cpu));
@@ -881,6 +892,23 @@ mod tests {
         assert_eq!(voicevox.status()["state"], "ready");
         assert_eq!(voicevox.placement().map(|placement| placement.runs), Some(Device::Cpu), "the next start's worker runs");
         assert_eq!(launcher.stops.load(Ordering::SeqCst), stops, "and nothing ended it");
+    }
+
+    /// A start already cancelled when it comes to the worker (an ON that an OFF cancelled, then
+    /// another ON kept a worker) neither ends nor reuses the worker that runs: it is cancelled
+    /// before it begins anything.
+    #[test]
+    fn a_cancelled_start_leaves_the_worker_that_runs() {
+        let launcher = FakeLauncher::new(2.0);
+        let voicevox = engine(launcher.clone());
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        let (launches, stops) = (launcher.launches().len(), launcher.stops.load(Ordering::SeqCst));
+        for device in [Device::Gpu, Device::Cpu] {
+            assert_eq!(voicevox.prepare(device, 3, &|| true).unwrap_err().code(), "cancelled", "{device:?}");
+        }
+        assert_eq!(voicevox.status()["state"], "ready");
+        assert_eq!(voicevox.placement().map(|placement| placement.runs), Some(Device::Cpu), "the worker that runs stays");
+        assert_eq!((launcher.launches().len(), launcher.stops.load(Ordering::SeqCst)), (launches, stops), "no process begins or ends");
     }
 
     /// Checks that what waits for the worker's lock, held here as `current`, does not hold the

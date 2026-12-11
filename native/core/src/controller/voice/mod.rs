@@ -1072,7 +1072,17 @@ impl Voice {
     }
 
     fn disable_tts(&self, core: &Core) -> Reply {
-        self.bus.set_enabled(false, None);
+        {
+            // OFF cancels the ONs under way as it turns speech off, under the lock an ON
+            // registers under (#1971): an ON that comes after reads the generation this moves on,
+            // so it keeps no worker of in-app VOICEVOX before the ONs under way are cancelled,
+            // and their starts of the worker leave its worker alone (`InAppVoicevox::prepare`).
+            let owner = self.owner.lock().unwrap();
+            for attempt in &owner.attempts {
+                attempt.store(true, Ordering::SeqCst);
+            }
+            self.bus.set_enabled(false, None);
+        }
         // OFF also cancels an ON that is still waiting for its server.
         self.release_tts_servers(core, None, true);
         let released = {
@@ -2652,6 +2662,37 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert_eq!(voice.recorder.status()["outcome"], "stopped");
+    }
+
+    // #1971: the switch's OFF cancels the ONs under way as it turns speech off, under the lock an
+    // ON registers under: speech does not go off, which lets another ON start, before the ONs
+    // under way are cancelled (CodeRabbit's 10th review).
+    #[test]
+    fn an_off_cancels_the_ons_under_way_as_speech_goes_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        let voice = Arc::clone(core.voice().expect("the voice is made"));
+        let settings = json!({ "mode": "original", "output_device": "Speakers", "japanese_server": "external", "japanese_url": "http://127.0.0.1:9" });
+        voice.bus.configure(VoiceSettings::read_fields(&settings).unwrap());
+        assert!(voice.bus.set_enabled(true, None));
+        let under_way = Arc::new(AtomicBool::new(false));
+        // The ON under way holds the lock, as it registers or checks under it.
+        let mut owner = voice.owner.lock().unwrap();
+        owner.attempts.push(Arc::clone(&under_way));
+        let generation = voice.bus.generation();
+        let off = std::thread::spawn({
+            let (core, voice) = (Arc::clone(&core), Arc::clone(&voice));
+            move || voice.disable_tts(&core)
+        });
+        // Time for the OFF to reach the lock.
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!((voice.bus.status().tts_enabled, voice.bus.generation()), (true, generation), "speech goes off under the lock");
+        drop(owner);
+        assert_eq!(off.join().unwrap().status, 200);
+        assert!(under_way.load(Ordering::SeqCst), "the ON under way is cancelled");
+        assert!(!voice.bus.status().tts_enabled);
+        voice.owner.lock().unwrap().attempts.clear();
     }
 
     // #1971: where in-app VOICEVOX's worker runs and what the speech asks it for are read as one
