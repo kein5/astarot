@@ -1,4 +1,7 @@
-"""Actual Type2 runtime -> AppRun -> Tauri with the backend core acceptance."""
+"""Actual Type2 runtime -> AppRun -> the app with the backend core acceptance.
+
+The CPUI app's image (from 0.9.0) is checked with ASTAROT_TEST_CPUI_GUI=1; the Tauri app's, through
+tauri-driver, with ASTAROT_TEST_NATIVE_GUI=1."""
 import os
 import json
 from pathlib import Path
@@ -12,10 +15,13 @@ import time
 import pytest
 
 pytestmark = pytest.mark.skipif(
-    sys.platform != 'linux' or not os.environ.get('ASTAROT_TEST_APPIMAGE')
-    or os.environ.get('ASTAROT_TEST_NATIVE_GUI') != '1',
-    reason='opt-in built AppImage and GUI driver/display',
+    sys.platform != 'linux' or not os.environ.get('ASTAROT_TEST_APPIMAGE'),
+    reason='opt-in built AppImage',
 )
+cpui = pytest.mark.skipif(os.environ.get('ASTAROT_TEST_CPUI_GUI') != '1',
+                          reason='opt-in CPUI app image and an X display')
+tauri = pytest.mark.skipif(os.environ.get('ASTAROT_TEST_NATIVE_GUI') != '1',
+                           reason='opt-in Tauri app image and GUI driver/display')
 
 
 @pytest.fixture(params=[
@@ -37,11 +43,22 @@ def appimage(request, tmp_path, monkeypatch):
     return image
 
 
+@cpui
+def test_appimage_cpui_app_starts_and_draws_its_window(appimage, tmp_path):
+    from cpui_start import assert_cpui_starts
+    extract = {'APPIMAGE_EXTRACT_AND_RUN': '1'} if os.environ.get('APPIMAGE_EXTRACT_AND_RUN') == '1' else {}
+    report = assert_cpui_starts(appimage, tmp_path, env_extra=extract)
+    # AppRun gave the app its folders from the image (tools/appimage/AppRun).
+    assert any('Storage folders' in line for line in report['startup_log']), report
+
+
+@tauri
 def test_appimage_gui_renders_and_exits(appimage, tmp_path):
     from test_native_ui import test_model_free_native_app_renders_text_input_without_fatal_warning
     test_model_free_native_app_renders_text_input_without_fatal_warning(tmp_path)
 
 
+@tauri
 @pytest.mark.parametrize('scaling', [100, 150])
 def test_appimage_settings_open_save_and_fit_a_small_window(appimage, tmp_path, scaling):
     """Opens settings, changes tabs, unfolds a setup section, saves and returns.
@@ -54,6 +71,7 @@ def test_appimage_settings_open_save_and_fit_a_small_window(appimage, tmp_path, 
     test_split_settings_small_window_keyboard_and_long_paths(tmp_path, scaling)
 
 
+@tauri
 def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_path):
     """WebDriver screenshots missed ordinary-launch corruption; inspect X11 pixels."""
     import psutil

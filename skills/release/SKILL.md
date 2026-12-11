@@ -99,6 +99,7 @@ gh api 'repos/{owner}/{repo}/releases?per_page=10' \
    ```
 
 2. PATCH the draft with `tag_name` and `target_commitish` stated explicitly, then read it back to check. The commands and the values to check are in "Rewrite the tag name just before publishing" in `release-candidates.md`. If a tag with the same name already exists, stop and tell the maintainer.
+   For a beta of the CPUI app, while it must not reach the users of the Tauri app (decision set 319, 2026-12-11), then delete `latest.json` from the draft and read the draft back, as "Publish without latest.json" in `release-candidates.md` says. Never add `latest.json` back to a published release.
 3. Finish the checks on real PCs. For Windows, follow "Start the Windows package before publishing" in `release-candidates.md`, and for Linux, "Check on a Linux desktop before publishing". Each section also gives the scope to check (the OS for Windows, the package formats and desktops for Linux, and VR). Write what you could not check under `## 🐞 Known issues` in the release notes. Note what you checked and what you did not, together with the version, the OS and its version, and the package format (they are used in 7).
 4. For a stable release, compare the errors during the beta period (`X.Y.Z-beta.N`) with the previous stable release, using the `app_started` and `error` events of ASTAROT's own telemetry system (`vrct-vox-telemetry`). Check that there is no notable rise in the rate of `error` against `app_started`, in the breakdown by `error_code` or in the skew by `os` and `os_version` (the detailed steps are in "Check the beta period's telemetry before publishing" in `release-candidates.md`). If there is a notable rise or a new error with no explanation, hold the release, and check again with the next beta, which fixes the cause. A hotfix has no beta period before it, so check the trend after publishing instead.
 5. Report that the release is ready to publish, and wait for the maintainer's review.
@@ -113,8 +114,8 @@ Check the four points in "Check after publishing" in `release-candidates.md`.
 
 1. The tag's commit is the same as the commit the candidates were built from
 2. `releases/latest` is `vX.Y.Z` for a stable release, and stays at the previous stable release for a beta (the result of `make_latest`)
-3. For a stable release, the update-check Worker's `latest.json` returns `X.Y.Z`
-4. The number and names of the assets match the list of the candidates (the expected count is "(the sum of the `assets` counts of the two candidates) + (the number of Windows ZIP assets) + 5")
+3. For a stable release, the update-check Worker's `latest.json` returns `X.Y.Z`. For a release published without `latest.json`, the stable and the beta `latest.json` both still return the version they returned before, and the newest run of `update-channels.yml` logs "The beta channel points at v<previous>; it already did."
+4. The number and names of the assets match the list of the candidates (the expected count is "(the sum of the `assets` counts of the two candidates) + (the number of Windows ZIP assets) + 5", or "+ 4" for a release without `latest.json`)
 
 If anything differs, fix it or tell the maintainer.
 
@@ -151,5 +152,6 @@ When a serious bug is found in a published version, do not delete the published 
 
 1. PATCH `make_latest=true` onto the release of the last safe stable version (`v<previous>`), and point `releases/latest`, the stable Worker's `/latest.json` and the official site's download back at the previous version.
 2. To stop delivery on the beta channel as well, replace `beta/latest.json` on the `updater-channels` branch with the previous version's `latest.json` and push (`update-channels.yml` does not point it back automatically).
-3. At the top of the faulty version's release notes, add what the problem is, that delivery is stopped, and guidance for users who already updated.
+3. At the top of the faulty version's release notes, add what the problem is, that delivery is stopped, and guidance for users who already updated. The CPUI app (0.9.0-beta.1 on) does not install updates, so for its users say where the fix is, how to install it by hand and how to check its build provenance first (`gh attestation verify` with the fix's workflow and the commit its files were built from, which its tag points at), there and at the top of the fix's notes.
 4. After the fix is in `main`, if a newer minor beta (`X'.Y'.0-beta.N`) is already published and affected, cherry-pick the fix onto `release/X'.Y'` and publish the fixed beta (`X'.Y'.0-beta.(N+1)`) first so `update-channels.yml` does not point `beta/latest.json` back at an unfixed beta; then cherry-pick onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`).
+   A CPUI beta published without `latest.json` goes after the fix that has `latest.json`, never before it: while the faulty version is the newest published release with `latest.json`, publishing a release without it points `beta/latest.json` back at the faulty version ("Publish without latest.json" in `release-candidates.md`).

@@ -27,9 +27,12 @@ jobs:
           persist-credentials: false
       - run: python tools/changelog.py check
 
-  # The build job makes the one Windows package, ASTAROT.zip, and the NSIS installer, which has
-  # the package's SHA-256 built in (tools/installer_package_hashes.py): the installer refuses a
-  # package that was replaced on the release page, even with its .sha256.
+  # The build job makes the one Windows package, ASTAROT.zip, with the CPUI app (native/app) in it
+  # from 0.9.0, and the NSIS installer, which has the package's SHA-256 built in
+  # (tools/installer_package_hashes.py): the installer refuses a package that was replaced on the
+  # release page, even with its .sha256. The CPUI app is not a Tauri app, so NSIS builds the
+  # installer from src-tauri/nsis/template.nsi directly (tools/nsis_installer.py), with the NSIS
+  # release and plugin the Tauri CLI used, pinned in tools/nsis/nsis-tools.json.
   # The candidate job below inspects everything together and records the candidate.
   # Up to 0.5 a CUDA package (VRCT-VOX_cuda.zip) was built too; from 0.5.0 it held the same
   # files, and #288 dropped it. The installer reads its GPU choice (/EDITION=gpu) as this package.
@@ -46,7 +49,6 @@ jobs:
       - name: Build and inspect ASTAROT.zip
         uses: ./.github/actions/windows-package
         with:
-          script: release
           package: ASTAROT.zip
 
       - name: Inspect source archive without OCR weights
@@ -57,8 +59,8 @@ jobs:
           python tools/check_voice_distribution.py --source-archive ASTAROT-source.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # The installer from `npm run release` above has no hash built in. Bundle it again now
-      # that the package exists; ASTAROT_REQUIRE_PACKAGE_HASHES stops the build without it.
+      # The installer is built once the package exists, with its hash; ASTAROT_REQUIRE_PACKAGE_HASHES
+      # stops the build without it. It names the files the package installs, for the uninstaller.
       - name: Build the installer with the package hash
         shell: pwsh
         env:
@@ -66,17 +68,14 @@ jobs:
         run: |
           python tools/installer_package_hashes.py write --package ASTAROT.zip
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The Tauri CLI directly: through npm, pwsh runs npm.ps1 and drops the "--", so npm
-          # takes --bundles as its own option and Tauri gets "bundle nsis".
-          node node_modules/@tauri-apps/cli/tauri.js bundle --bundles nsis
+          New-Item -ItemType Directory -Force build/windows-output | Out-Null
+          python tools/nsis_installer.py --download-tools --binary build/windows/package/astarot.exe --resources src-tauri/bin/_internal --output "build/windows-output/ASTAROT_$($env:VERSION)_x64-setup.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Collect build outputs
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force build/windows-output | Out-Null
           Move-Item ASTAROT.zip build/windows-output/
-          Move-Item "target/release/bundle/nsis/ASTAROT_$($env:VERSION)_x64-setup.exe" build/windows-output/
           Copy-Item src-tauri/nsis/package-hashes.nsh build/windows-output/
 
       - name: Hand over build outputs
