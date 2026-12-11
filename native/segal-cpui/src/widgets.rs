@@ -696,17 +696,26 @@ pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: i
     let across = let_go && !response.clicked() && (target.hovered() || response.hovered());
     // CPUI takes the keyboard from every widget at the end of a pass with a press that no widget
     // claims, and the box claims none: after a press and its release in one frame, as a tap
-    // gives, the switch would be left without the keyboard. It asks again in the next pass,
-    // which has no press, unless a new press decides where the keyboard goes.
+    // gives, the switch would be left without the keyboard. It asks again in a later pass with
+    // no press, once it takes presses again: its caller may turn it off while it saves the
+    // change. A new press or key decides where the keyboard goes instead.
     let again = ("segal.scaled_switch.focus_again", response.id());
-    let focus_again = ui.local_mut(again, || false, std::mem::take) && !ui.input().pressed;
+    let interrupted = ui.input().pressed || !ui.input().keys.is_empty();
+    let asked = ui.local_mut(again, || false, |pending| {
+        let asked = *pending;
+        if interrupted || !options.disabled {
+            *pending = false;
+        }
+        asked
+    });
+    let focus_again = asked && !interrupted && !options.disabled;
     let toggled = (target.clicked() || across) && !options.disabled;
     if toggled {
         *on = !*on;
         response.mark_changed();
         ui.request_repaint();
     }
-    if toggled || (focus_again && !options.disabled) {
+    if toggled || focus_again {
         ui.focus(&response);
     }
     if toggled && ui.input().pressed {
@@ -2001,6 +2010,8 @@ mod tests {
         on: bool,
         changed: u32,
         disabled: bool,
+        /// Turns the switch off when it changes, as a caller does while it saves the change.
+        off_while_saving: bool,
     }
 
     impl App for ScaledSwitch {
@@ -2010,6 +2021,7 @@ mod tests {
                 let options = SwitchOptions { disabled: self.disabled, name: Some(AUTO), ..SwitchOptions::default() };
                 if scaled_switch(ui, &theme, &mut self.on, "", options).changed() {
                     self.changed += 1;
+                    self.disabled |= self.off_while_saving;
                 }
                 ui.button(CLOSE);
             });
@@ -2041,7 +2053,7 @@ mod tests {
 
     fn switch_bench(percent: i64, disabled: bool) -> Bench<ScaledSwitch> {
         let theme = SegalTheme::dark_studio().with_ui_scaling(percent).with_reduced_motion(true);
-        Bench::new(theme, ScaledSwitch { theme, on: false, changed: 0, disabled })
+        Bench::new(theme, ScaledSwitch { theme, on: false, changed: 0, disabled, off_while_saving: false })
     }
 
     #[test]
@@ -2116,6 +2128,43 @@ mod tests {
         let tree = bench.ctx.accessibility();
         let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, n)| (n.role(), n.label()));
         assert_eq!(focused, Some((Role::Button, Some(CLOSE))));
+    }
+
+    #[test]
+    fn a_tapped_switch_turned_off_while_it_saves_gets_the_keyboard_back_once_it_is_on_again() {
+        let focused = |bench: &Bench<ScaledSwitch>| {
+            let tree = bench.ctx.accessibility();
+            tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, n)| (n.role(), n.label().map(str::to_owned)))
+        };
+        let mut bench = switch_bench(200, false);
+        bench.app.off_while_saving = true;
+        let own = rect_of(&bench.node(Role::Switch, AUTO));
+        let beside = (own.x + 72.0 - 1.0, own.y + own.h / 2.0);
+        // A tap beside the track; the switch is off while its change is saved.
+        bench.tap_at(beside.0, beside.1);
+        assert_eq!((bench.app.on, bench.app.changed), (true, 1));
+        assert!(bench.node(Role::Switch, AUTO).is_disabled());
+        bench.frames(3);
+        // Saved: the keyboard comes back to the switch.
+        bench.app.disabled = false;
+        bench.frames(2);
+        assert_eq!(focused(&bench), Some((Role::Switch, Some(AUTO.to_owned()))), "once the switch is on again");
+        // A press elsewhere while the switch is off decides where the keyboard goes.
+        bench.tap_at(beside.0, beside.1);
+        assert_eq!((bench.app.on, bench.app.changed), (false, 2));
+        bench.click(Role::Button, CLOSE);
+        bench.app.disabled = false;
+        bench.frames(2);
+        assert_eq!(focused(&bench), Some((Role::Button, Some(CLOSE.to_owned()))), "after a press elsewhere");
+        // So does a key.
+        bench.tap_at(beside.0, beside.1);
+        assert_eq!((bench.app.on, bench.app.changed), (true, 3));
+        bench.key(Key::Tab);
+        let after_tab = focused(&bench);
+        assert_ne!(after_tab, Some((Role::Switch, Some(AUTO.to_owned()))), "Tab passes the switch while it is off");
+        bench.app.disabled = false;
+        bench.frames(2);
+        assert_eq!(focused(&bench), after_tab, "after a key");
     }
 
     #[test]
