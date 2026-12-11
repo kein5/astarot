@@ -1,5 +1,6 @@
 //! What the controller's unit tests share.
 
+use crate::config::secrets::SecretStore;
 use crate::config::{Config, Environment, Platform};
 use crate::controller::{Core, Services};
 use crate::dispatch::Output;
@@ -18,6 +19,11 @@ impl Output for Silent {
 
 /// A core that is made and never started, with its settings in `dir`.
 pub(crate) fn core(dir: &std::path::Path, services: Services) -> Arc<Core> {
+    core_with_store(dir, services, crate::config::secrets::MemoryStore::new())
+}
+
+/// [`core`] with the keys in `store`.
+pub(crate) fn core_with_store(dir: &std::path::Path, services: Services, store: Arc<dyn SecretStore>) -> Arc<Core> {
     let env = Environment {
         version: "0.0.0".into(),
         state_dir: dir.to_path_buf(),
@@ -28,6 +34,6 @@ pub(crate) fn core(dir: &std::path::Path, services: Services) -> Arc<Core> {
         devices: None,
         websocket_token: Some("test-token".into()),
     };
-    let config = Config::open_with(env, crate::config::secrets::MemoryStore::new());
+    let config = Config::open_with(env, store);
     Core::new(config, Arc::new(Log::disabled()), Arc::new(Silent), services)
 }
