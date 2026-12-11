@@ -426,7 +426,7 @@ impl TtsPage {
         setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
             let mut focused = false;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let response = ui.select(&mut chosen, &options).w_fill().disabled(disabled).aria_label(&label).response();
+                let response = ui.select(&mut chosen, &options).w_fill().disabled(disabled).aria_label(&label).aria_description(&description).response();
                 land(ui, page, rows::OUTPUT_DEVICE, &response, disabled);
                 focused |= response.focused();
                 let words = voice::REFRESH.to_string();
@@ -468,7 +468,7 @@ impl TtsPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: role.voice_row(), name: &label, saved: &shown, width: None, disabled: off, pending: self.voice_write.is_pending() };
+                let spec = TextSpec { id: role.voice_row(), name: &label, description: Some(&description), saved: &shown, width: None, disabled: off, pending: self.voice_write.is_pending() };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(role.voice_row()));
             });
@@ -700,7 +700,7 @@ impl TtsPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, Some(&description), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: row, name: &name, saved: &saved, width: None, disabled: off, pending: self.voice_write.is_pending() };
+                let spec = TextSpec { id: row, name: &name, description: Some(&description), saved: &saved, width: None, disabled: off, pending: self.voice_write.is_pending() };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(row));
             });

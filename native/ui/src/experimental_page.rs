@@ -347,7 +347,8 @@ impl ExperimentalPage {
             let mut focused = false;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 let mut shown = on;
-                let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), ..SwitchOptions::default() });
+                let options = SwitchOptions { disabled, name: Some(&label), description: Some(&description), ..SwitchOptions::default() };
+                let response = scaled_switch(ui, theme, &mut shown, "", options);
                 land(ui, page, id, &response, disabled);
                 pressed = response.changed() && !disabled;
                 focused = response.focused();

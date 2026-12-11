@@ -496,7 +496,7 @@ impl StreamServers {
                     setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
                         let mut focused = false;
                         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                            let spec = TextSpec { id, name: &label, saved, width: None, disabled: !ready, pending };
+                            let spec = TextSpec { id, name: &label, description: Some(&description), saved, width: None, disabled: !ready, pending };
                             let (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
                             submitted |= entered;
                             let disabled = !ready || pending || !dialogs.is_available();
@@ -540,7 +540,7 @@ impl StreamServers {
                     let mut focused = false;
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                         let disabled = !ready || self.writes.is_pending(rows::TOKEN);
-                        let response = ui.button(tr!(text::websocket_token::CONFIRM_OK)).small().outline().disabled(disabled).aria_label(&label).response();
+                        let response = ui.button(tr!(text::websocket_token::CONFIRM_OK)).small().outline().disabled(disabled).aria_label(&label).aria_description(&description).response();
                         land(ui, page, rows::TOKEN, &response, disabled);
                         ask_token = response.clicked() && !disabled;
                         focused = response.focused();

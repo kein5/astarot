@@ -652,6 +652,9 @@ impl OcrPage {
                         let spec = SliderSpec {
                             id: slider_id,
                             name: &said_name,
+                            // The first slider tells what the row is for; the others say only
+                            // their edge.
+                            description: (edge == Edge::ALL[0]).then_some(description.as_str()),
                             value: percent_of(saved, edge),
                             min: edge.min(),
                             max: 100,

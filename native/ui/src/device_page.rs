@@ -864,7 +864,9 @@ impl DevicePage {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 let disabled = !ready || auto_pending;
                 let mut shown = auto;
-                let response = scaled_switch(ui, theme, &mut shown, tr!(text::LABEL_AUTO_SELECT), SwitchOptions { disabled, name: Some(&named(text::LABEL_AUTO_SELECT)), ..SwitchOptions::default() });
+                let name = named(text::LABEL_AUTO_SELECT);
+                let options = SwitchOptions { disabled, name: Some(&name), description: description.as_deref(), ..SwitchOptions::default() };
+                let response = scaled_switch(ui, theme, &mut shown, tr!(text::LABEL_AUTO_SELECT), options);
                 land(ui, page, source.device_row(), &response, disabled);
                 auto_pressed = response.changed() && !disabled;
                 focused |= response.focused();
@@ -1055,11 +1057,11 @@ impl DevicePage {
 
                 let mut entered = false;
                 ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let spec = SliderSpec { id: row, name: &label, value: saved, min: 0, max, step: 1, said: &|value| value.to_string(), disabled: !ready || pending };
+                    let spec = SliderSpec { id: row, name: &label, description: None, value: saved, min: 0, max, step: 1, said: &|value| value.to_string(), disabled: !ready || pending };
                     let slider = slider_field(ui, page, &mut self.sliders, spec);
                     focused |= slider.focused;
                     slid = slider.save;
-                    let spec = TextSpec { id: entry, name: &label, saved: &saved_text, width: Some(THRESHOLD_WIDTH), disabled: !ready, pending };
+                    let spec = TextSpec { id: entry, name: &label, description: None, saved: &saved_text, width: Some(THRESHOLD_WIDTH), disabled: !ready, pending };
                     (field_focused, entered) = text_field(ui, page, &mut self.texts, spec);
                 });
                 focused |= field_focused;
@@ -1155,7 +1157,7 @@ impl DevicePage {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                     let disabled = !ready || self.writes.is_pending(rows::MUTE);
-                    let response = ui.button(tr!(voice::MUTE)).small().outline().disabled(disabled).response();
+                    let response = ui.button(tr!(voice::MUTE)).small().outline().disabled(disabled).aria_description(&description).response();
                     land(ui, page, rows::MUTE, &response, disabled);
                     mute = response.clicked() && !disabled;
                     focused |= response.focused();

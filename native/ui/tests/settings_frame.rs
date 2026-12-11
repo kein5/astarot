@@ -1438,4 +1438,56 @@ fn tab_goes_through_every_control_of_a_page_that_scrolls() {
         at += found.unwrap();
     }
     }
+}#[test]
+fn a_rows_description_is_told_by_its_control_and_not_by_its_mark() {
+    use astarot_ui::settings_frame::SETTINGS;
+    // The rows that say another description than the one the search knows: the chosen mode's,
+    // or the route's own for an output device.
+    let says_its_own = ["device.mic_sensitivity_mode", "device.speaker_sensitivity_mode", "device.voice_route"];
+    // The list of models says its help in the page once the core has listed them: this window
+    // has no core.
+    let said_once_listed = ["models.catalog"];
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        show_every_page(&config);
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        let mut target = Offscreen::new(870.0, 420.0, 1.0).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut told = 0;
+        for entry in SETTINGS.iter().filter(|entry| !says_its_own.contains(&entry.id) && !said_once_listed.contains(&entry.id)) {
+            let Some(description) = entry.description else { continue };
+            // A page that needs the core is not drawn in this window, which has none.
+            if !app.settings_frame_mut().open_setting(entry.id) {
+                continue;
+            }
+            for _ in 0..4 {
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let tree = ctx.accessibility();
+            let label = entry.label.to_string();
+            let said = |node: &Node, words: &str| node.role() == Role::Label && node.value() == Some(words);
+            // A row drawn only in some states, such as a custom theme's colors.
+            if !tree.nodes.iter().any(|(_, node)| said(node, &label)) {
+                continue;
+            }
+            // Its row fills a placeholder: the words before it.
+            let whole = description.to_string();
+            let words = whole.split('{').next().unwrap_or_default().trim_end();
+            // Said in the page, under a section's heading: read as the page is.
+            if tree.nodes.iter().any(|(_, node)| node.role() == Role::Label && node.value().is_some_and(|value| value.starts_with(words))) {
+                continue;
+            }
+            let holders: Vec<Role> = tree.nodes.iter().filter(|(_, node)| node.description().is_some_and(|told| told.starts_with(words))).map(|(_, node)| node.role()).collect();
+            let control = |role: &Role| matches!(role, Role::Button | Role::Switch | Role::ComboBox | Role::TextInput | Role::PasswordInput | Role::Slider);
+            assert!(!holders.is_empty() && holders.iter().all(control), "{language}: {} is told by {holders:?}", entry.id);
+            told += 1;
+        }
+        // Most rows: a row that stops telling its description is not left out unseen.
+        assert!(told >= 70, "{language}: {told} rows");
+    }
 }

@@ -22,7 +22,7 @@ use astarot_i18n::keys::config_page::saved_phrases as phrase_text;
 use astarot_i18n::keys::{main_page, quick_chat};
 use astarot_i18n::tr;
 use astarot_platform::{Chord, HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
-use cpui::{Key, KeyCode, Shortcut, Ui};
+use cpui::{Element, Key, KeyCode, Shortcut, Ui};
 use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
@@ -457,7 +457,7 @@ impl HotkeysPage {
                         keys.as_deref().map(shown_keys).unwrap_or_else(|| text::UNASSIGNED_PLACEHOLDER.to_string())
                     };
                     let said = [label.as_str(), words.as_str()].join(": ");
-                    let field = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).response();
+                    let field = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).when_some(description.as_deref(), Element::aria_description).response();
                     land(ui, page, id, &field, disabled);
                     focused |= field.focused();
                     if recording {

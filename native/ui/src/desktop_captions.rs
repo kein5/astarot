@@ -80,7 +80,8 @@ impl DesktopCaptions {
                 let mut pressed = false;
                 setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
                     let mut shown = on;
-                    let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), ..SwitchOptions::default() });
+                    let options = SwitchOptions { disabled, name: Some(&label), description: Some(&description), ..SwitchOptions::default() };
+                    let response = scaled_switch(ui, theme, &mut shown, "", options);
                     land(ui, page, "vr.desktop_overlay", &response, disabled);
                     pressed = response.changed() && !disabled;
                     response.focused()

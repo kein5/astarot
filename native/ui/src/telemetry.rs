@@ -438,12 +438,14 @@ impl Telemetry {
         placed: &mut dyn FnMut(&mut Ui<'_>, &cpui::Response),
     ) -> bool {
         let label = tr!(setting_text::telemetry::LABEL).to_string();
+        let description = tr!(setting_text::telemetry::LEAD).to_string();
         let state = self.state.unwrap_or_default();
         let mut focused = false;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let mut shown = state.shown();
             let disabled = self.state.is_none() || self.is_answering() || link.is_none();
-            let switch = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), ..SwitchOptions::default() });
+            let options = SwitchOptions { disabled, name: Some(&label), description: Some(&description), ..SwitchOptions::default() };
+            let switch = scaled_switch(ui, theme, &mut shown, "", options);
             if !disabled {
                 placed(ui, &switch);
             }

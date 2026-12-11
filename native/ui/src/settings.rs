@@ -24,7 +24,7 @@ use astarot_i18n::{Key, tr};
 use astarot_platform::{
     AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayVoice, WindowRect,
 };
-use cpui::{Align, App, AppControl, Appearance, Rect, Response, Ui, Waker, Window};
+use cpui::{Align, App, AppControl, Appearance, Element, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme, SwitchOptions,
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
@@ -3123,26 +3123,33 @@ impl SettingsApp {
                                         snap.phase,
                                         RealtimePhase::Starting | RealtimePhase::Stopping
                                     );
-                                let start_resp = ui
-                                    .button(tr!(text::voice_route::START))
-                                    .disabled(!can_start)
-                                    .response();
-                                if start_resp.clicked() {
-                                    realtime_actions.start_mic = true;
-                                }
                                 // Nothing to stop while idle: as the Tauri app's stop button.
                                 // A request still on its way counts as something to stop,
                                 // whatever the phase says: only "stop" takes a start back.
                                 let can_stop = stop_is_offered(snap);
+                                // The first of the three that can be pressed tells what the row
+                                // is for: the keyboard reaches it first, and a search result
+                                // lands on it.
+                                let tells = [can_start, !can_start && can_stop, !can_start && !can_stop].map(|first| first.then_some(desc));
+                                let start_resp = ui
+                                    .button(tr!(text::voice_route::START))
+                                    .disabled(!can_start)
+                                    .when_some(tells[0], Element::aria_description)
+                                    .response();
+                                if start_resp.clicked() {
+                                    realtime_actions.start_mic = true;
+                                }
                                 let stop_resp = ui
                                     .button(tr!(text::voice_route::STOP))
                                     .disabled(!can_stop)
+                                    .when_some(tells[1], Element::aria_description)
                                     .response();
                                 if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
                                 }
                                 let refresh_resp = ui
                                     .button(tr!(text::voice_route::REFRESH_DEVICES))
+                                    .when_some(tells[2], Element::aria_description)
                                     .response();
                                 if refresh_resp.clicked() {
                                     realtime_actions.refresh_mics = true;
@@ -3173,7 +3180,8 @@ impl SettingsApp {
                     let desc: &str = &tr!(text::voice_route::AUTO_MIC_SELECT_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::AUTO_MIC_SELECT).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                        let response = scaled_switch(ui, theme, &mut self.auto_mic_select, "", SwitchOptions { name: Some(label), ..SwitchOptions::default() });
+                        let options = SwitchOptions { name: Some(label), description: Some(desc), ..SwitchOptions::default() };
+                        let response = scaled_switch(ui, theme, &mut self.auto_mic_select, "", options);
                         page.reveal_target(ui, "voice_route.auto_mic_select", &response);
                         response.focused()
                     });
@@ -3185,6 +3193,7 @@ impl SettingsApp {
                             .w_fill()
                             .disabled(self.auto_mic_select)
                             .aria_label(label)
+                            .aria_description(desc)
                             .response();
                         // While the automatic choice is on the select takes no keyboard: the
                         // result then lands on the section's head, as before.
@@ -3208,7 +3217,7 @@ impl SettingsApp {
                                     theme,
                                     &mut self.realtime_translation,
                                     tr!(text::voice_route::TRANSLATION),
-                                    SwitchOptions::default(),
+                                    SwitchOptions { description: Some(desc), ..SwitchOptions::default() },
                                 );
                                 page.reveal_target(ui, "voice_route.outputs", &r1);
                                 if r1.changed() {
@@ -3303,6 +3312,7 @@ impl SettingsApp {
                         .placeholder(tr!(text::translation::INSTRUCTIONS_PLACEHOLDER))
                         .w_fill()
                         .aria_label(label)
+                        .aria_description(desc)
                         .response();
                     page.reveal_target(ui, "translation.instructions", &response);
                     focused = response.focused();
@@ -3348,6 +3358,7 @@ impl SettingsApp {
                         .select(&mut self.selected_compute_device_key, &self.compute_device_options)
                         .w_fill()
                         .aria_label(label)
+                        .aria_description(desc)
                         .response();
                     page.reveal_target(ui, "translation.compute_device", &response);
                     focused = response.focused();
@@ -3361,7 +3372,7 @@ impl SettingsApp {
             let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
             let label: &str = &tr!(compute_text::LABEL_TYPE).to_string();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).response();
+                let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).aria_description(desc).response();
                 page.reveal_target(ui, "translation.compute_type", &response);
                 response.focused()
             });
@@ -3403,7 +3414,7 @@ impl SettingsApp {
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 let mut focused = false;
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    let response = ui.select(&mut self.font_family, &self.font_options).w_fill().aria_label(label).response();
+                    let response = ui.select(&mut self.font_family, &self.font_options).w_fill().aria_label(label).aria_description(desc).response();
                     page.reveal_target(ui, "display.font", &response);
                     focused = response.focused();
                     if waits {
@@ -3434,6 +3445,7 @@ impl SettingsApp {
                             // 10% at a time, as the Tauri app's slider and the log's A− and A＋.
                             .step(UI_SCALING_STEP)
                             .aria_label(label)
+                            .aria_description(desc)
                             // What a screen reader says for the value: the percentage, as the
                             // Tauri app's slider says it.
                             .aria_value(&said)
@@ -3475,7 +3487,8 @@ impl SettingsApp {
                 let label = label.to_string();
                 let desc = desc.map(|desc| desc.to_string());
                 setting_row_with_focus(ui, theme, &label, desc.as_deref(), |ui| {
-                    let response = scaled_switch(ui, theme, value, "", SwitchOptions { name: Some(&label), ..SwitchOptions::default() });
+                    let options = SwitchOptions { name: Some(&label), description: desc.as_deref(), ..SwitchOptions::default() };
+                    let response = scaled_switch(ui, theme, value, "", options);
                     page.reveal_target(ui, id, &response);
                     if response.changed() {
                         *changed = true;

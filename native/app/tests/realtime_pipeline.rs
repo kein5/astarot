@@ -1126,8 +1126,8 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
     );
 
     // SettingsApp must render both the danger error banner and warning overlay note cleanly,
-    // in the language of the UI. A control is named by its item alone: the row's description
-    // stays with the row's info mark.
+    // in the language of the UI. A control is named by its item alone: the row's description is
+    // told as the control's description, not as part of its name.
     let japanese = [
         "リアルタイム音声",
         "状態: エラー | 発話: 0件 | 字幕: 非対応 | Chatbox: ",

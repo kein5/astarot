@@ -190,16 +190,15 @@ impl Widget for TooltipLabel<'_> {
 
             let icon_size = self.icon_size;
             let icon_color = self.icon_color;
-            // Named by the label, and the description told as its accessible description.
-            let mut icon = ui
-                .canvas(icon_size, icon_size)
-                .rounded(icon_size * 0.5)
-                .aria_label(self.text)
-                .aria_description(self.description);
-            icon = if self.focusable_icon {
-                icon.focusable().aria_role(Role::Button)
+            let icon = ui.canvas(icon_size, icon_size).rounded(icon_size * 0.5);
+            // A mark that takes the keyboard itself, as a heading's does, is named by the label
+            // and tells the description as its accessible description. A row's mark is left out
+            // of what assistive technology reads, as the Tauri app's mark is: the row's control
+            // tells the description (cpui#336).
+            let icon = if self.focusable_icon {
+                icon.focusable().aria_role(Role::Button).aria_label(self.text).aria_description(self.description)
             } else {
-                icon.aria_role(Role::Note)
+                icon
             };
             let icon_resp = icon.paint(|p| {
                 let color = if p.response().focused() || p.response().hovered() {
@@ -314,8 +313,11 @@ pub fn setting_row(
 /// while any control rendered by `control` reports keyboard focus (`Response::focused()`).
 ///
 /// Keeps Tab order strictly on the setting controls (matching `DESIGN.md`: the tooltip opens while
-/// the pointer is on the label and while the row has keyboard focus) while keeping the description
-/// in the AccessKit tree before hover.
+/// the pointer is on the label and while the row has keyboard focus). The row's info mark is left
+/// out of the AccessKit tree, so `control` gives the description to the row's own control, the one
+/// a search result puts the keyboard on, as its accessible description
+/// ([`cpui::Element::aria_description`]), as a CPUI field gives its own to its first control
+/// (`DESIGN.md`: the words stay the control's accessible description).
 pub fn setting_row_with_focus(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -634,7 +636,8 @@ mod tests {
                                 |ui| {
                                     ui.select(&mut self.dev, &self.dev_opts)
                                         .w_fill()
-                                        .aria_label(format!("翻訳演算デバイス — {ROW1_DESC}"))
+                                        .aria_label("翻訳演算デバイス")
+                                        .aria_description(ROW1_DESC)
                                         .response()
                                         .focused()
                                 },
@@ -650,7 +653,8 @@ mod tests {
                                 |ui| {
                                     ui.select(&mut self.compute, &self.compute_opts)
                                         .w_fill()
-                                        .aria_label(format!("計算精度 — {ROW2_DESC}"))
+                                        .aria_label("計算精度")
+                                        .aria_description(ROW2_DESC)
                                         .response()
                                         .focused()
                                 },
@@ -721,6 +725,13 @@ mod tests {
         assert!(has_accessible_description(&mut ctx, HEADER_SUBTITLE));
         assert!(has_accessible_description(&mut ctx, ROW1_DESC));
         assert!(has_accessible_description(&mut ctx, ROW2_DESC));
+        // A row's description is told by its control alone (cpui#336): the row's mark is not
+        // read, as the Tauri app's is not.
+        for (name, desc) in [("翻訳演算デバイス", ROW1_DESC), ("計算精度", ROW2_DESC)] {
+            let nodes = ctx.accessibility().nodes;
+            let told: Vec<(Role, Option<&str>)> = nodes.iter().filter(|(_, n)| n.description() == Some(desc)).map(|(_, n)| (n.role(), n.label())).collect();
+            assert_eq!(told, [(Role::ComboBox, Some(name))], "{name}");
+        }
         // The heading's mark is named by the heading and tells the subtitle as its description.
         let mark = ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == Role::Button && n.label() == Some("ASTAROT 設定（CPUI 基盤）"));
         assert_eq!(mark.and_then(|(_, n)| n.description().map(str::to_owned)).as_deref(), Some(HEADER_SUBTITLE));

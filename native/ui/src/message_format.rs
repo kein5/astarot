@@ -305,7 +305,7 @@ impl FormatEditor {
                     let (first, second) = if fields.translation_first { (&translated, &original) } else { (&original, &translated) };
                     let order = [first.as_str(), second.as_str()].join(" → ");
                     let said = tr!(format_text::settings::SWAP_ORDER, first = first).to_string();
-                    let button = ui.button(&order).small().outline().disabled(disabled).aria_label(&said).response();
+                    let button = ui.button(&order).small().outline().disabled(disabled).aria_label(&said).aria_description(&description).response();
                     land(ui, page, id, &button, disabled);
                     swap = button.clicked();
                     any_focused |= button.focused();

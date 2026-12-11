@@ -623,6 +623,8 @@ pub struct SwitchOptions<'a> {
     /// The name for assistive technology, where the switch has no words of its own or they say
     /// less than the row's label.
     pub name: Option<&'a str>,
+    /// The switch's description for assistive technology: its settings row's description.
+    pub description: Option<&'a str>,
     /// The switch ends its row, as on the control panel: it stands at the end of its target,
     /// which grows toward the row's start. Otherwise it stands at the start, where it heads its
     /// column, as in a settings row, and the target grows toward the end.
@@ -654,6 +656,9 @@ pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: i
             let mut element = ui.switch(on, text);
             if let Some(name) = options.name {
                 element = element.aria_label(name);
+            }
+            if let Some(description) = options.description {
+                element = element.aria_description(description);
             }
             element.response()
         });

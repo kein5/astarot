@@ -540,7 +540,7 @@ impl ControlPanel {
             ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
                 ui.text(&name).w_fill().text_size(theme.typography.body).truncate();
                 let mut shown = on;
-                let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&name), at_row_end: true });
+                let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&name), at_row_end: true, ..SwitchOptions::default() });
                 if !disabled {
                     stops.add(&response);
                 }
@@ -588,7 +588,7 @@ impl ControlPanel {
             // why it cannot turn on.
             let mut shown = switch.on;
             let disabled = !cx.ready || !switch.pressable();
-            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&said), at_row_end: true });
+            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&said), at_row_end: true, ..SwitchOptions::default() });
             // A switch that takes no press takes no keyboard either: Tab's next stop is the
             // control after it.
             if cx.ready && switch.pressable() {
