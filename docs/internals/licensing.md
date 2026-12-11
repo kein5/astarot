@@ -349,6 +349,8 @@ From 0.5.0, there is one Linux release package (tar.gz, AppImage, deb, rpm) per 
 
 ## Download conditions for the built-in CTranslate2 models
 
+> The first three paragraphs of this section are a record from before 0.5.0. The 0.5.0 core retired the download of the built-in CTranslate2 models and the download at startup, so the consent, the pinned list and the tokenizer files they describe are not conditions of the current app. The last paragraph says what changed in 0.5.0, and the dated subsections below are about the core's local translation (its engine and models). Local translation models are now downloaded from the model catalog, with the same confirmation and consent as other models ([model downloads](model-downloads.md)).
+
 Local Whisper (faster-whisper) was removed in #288, and downloading the Whisper weights (the CTranslate2 conversions by Systran, Zoont and deepdml based on OpenAI's MIT models) stopped with it. Weights downloaded by earlier versions are not read, and users can delete them under Settings → Speech recognition (ASR). The providers stay listed in [NOTICE](../../NOTICE.md#whisper-weights-from-earlier-versions). faster-whisper was removed from the dependencies (`pyproject.toml`, `uv.lock`; PyAV went with it), and `onnxruntime`, which voice activity detection (the bundled Silero VAD) and OCR use, became a direct dependency. No dependency needs PyAV any more, but the stand-in module in `packaging/pyinstaller-stubs/av` and the rejection of PyAV and x264/x265 by the distribution policy stay as a defense (the stand-in module was removed together with the PyInstaller steps in 0.5.0). CTranslate2 and its extra CUDA dependencies stay, because local translation uses them.
 
 For CTranslate2 translation, M2M100 and its tokenizer files are MIT, and NLLB and its tokenizer files are CC-BY-NC-4.0 (non-commercial). The [list in NOTICE](../../NOTICE.md#downloadable-ctranslate2-translation-weights) is the reference. Non-commercial models are not made the default.
@@ -1244,6 +1246,8 @@ miniaudioの二重ライセンス、静的GCCランタイムのGPLv3＋Runtime L
 0.5.0から、Linuxの配布物（tar.gz、AppImage、deb、rpm）はアーキテクチャごとに1つになり、speech.cppのCPU版とVulkan版の両方を入れる。Vulkan版は`_internal/build/speechcpp/`、CPU版は`_internal/build/speechcpp-cpu/`にあり、それぞれが固定台帳のZIPから作った自分の`bundle.json`と通知一式を持つ。どちらを使うかは設定の推論デバイスで決まる（[中核の統合](core-integration.md)の「判断が要ること」の5）。2つの実行ファイルは同じリリース（0.11.0、commit 8d18924cd238b87c0297df112f7ff40783a6414f）の公式ZIPで、通知の文面は同じ。新規に同梱する第三者コードはない。CPU版が動的に読むのはlibcとlibmだけで、Vulkanローダーは読まない。Vulkan版はlibvulkanを読むが、ローダーとドライバーは今までどおり配布物に含めない。debとrpmではVulkanローダーを必須から推奨に移した（「判断が要ること」の48）。Windowsは公式のWindows版がVulkan版だけなので、今までどおりVulkan版だけを入れる。
 
 ## 内蔵CTranslate2の取得条件
+
+> この節の最初の3つの段落は、0.5.0より前の記録である。0.5.0の中核は、内蔵CTranslate2のモデルの取得と、起動時の取得を引退させた。そのため、段落が書く同意、固定した一覧、文章分割ファイルは、いまのアプリの条件ではない。最後の段落は0.5.0で変わったことを書き、下の日付付きの小節は中核のローカル翻訳（エンジンとモデル）を扱う。ローカル翻訳のモデルは、いまはモデルのカタログから、ほかのモデルと同じ確認と同意を経て取得する（[モデル取得](model-downloads.md)）。
 
 ローカルの Whisper（faster-whisper）は #288 で削除し、Whisper の重み（OpenAIのMITモデルを元にしたSystran・Zoont・deepdmlのCTranslate2変換版）の取得もやめた。以前の版が取得した重みは読まず、設定の「音声認識（ASR）」から利用者が削除できる。提供元は[NOTICE](../../NOTICE.md#whisper-weights-from-earlier-versions)に残す。faster-whisperは依存から外し（`pyproject.toml`、`uv.lock`。PyAVも一緒に外れた）、発話区間の検出（同梱のSilero VAD）とOCRが使う`onnxruntime`を直接の依存にした。PyAVを必要とする依存はなくなったが、`packaging/pyinstaller-stubs/av`の代用モジュールと配布ポリシーによるPyAV・x264/x265の拒否は、防御として残す（代用モジュールは0.5.0でPyInstallerの工程と一緒に削除した）。CTranslate2と、そのCUDA用の追加依存は、ローカルの翻訳が使うので残す。
 
