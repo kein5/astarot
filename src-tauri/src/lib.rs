@@ -37,6 +37,8 @@ mod portal_shortcut_worker;
 mod portal_screencast;
 #[cfg(target_os = "linux")]
 mod vr_panel_surface;
+#[cfg(target_os = "linux")]
+mod whole_repaint;
 #[cfg(not(target_os = "linux"))]
 mod portal_screencast {
     //! Sharing a window through the XDG ScreenCast portal exists only on Linux desktops.

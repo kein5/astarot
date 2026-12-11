@@ -154,7 +154,8 @@ def run_guarded(args):
                 if process.poll() is None:
                     process.terminate()
                     try:
-                        process.wait(timeout=5)
+                        # Allow the GUI test to stop its app and restore the pointer.
+                        process.wait(timeout=20)
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
