@@ -12,7 +12,8 @@ import { RESOURCE_POLL_HEXAGRAM_MS, RESOURCE_POLL_MS, type ResourceUsage } from 
 // and level each time they change, and none once it is off. #1925: what turning each switch on
 // would add is read every 2 s, only while the main window is in sight. The main window is in sight
 // while the shell says its window is shown and not minimized and its page is not hidden (decision
-// set 311): WebView2 never hides the page.
+// set 311): WebView2 never hides the page. The hexagram counts only where it can come out (decision
+// set 328): its switch can be on under native Wayland, where it never does.
 
 const ROUTE = "/get/data/resource_usage";
 const FORECAST = "/get/data/resource_forecast";
@@ -24,12 +25,15 @@ async function controller(context: TestContext) {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
     const runtime = hooks(), sent: string[] = [], invoked: [string, unknown][] = [];
     const state: { ready: boolean; stopped: boolean; hidden: boolean; vr: boolean; hexagram: boolean | undefined;
-        usage: ResourceUsage | null; refuse: boolean; slow: boolean; window: boolean | "later"; shell: boolean } = { ready: true,
-        stopped: false, hidden: false, vr: false, hexagram: false, usage: null, refuse: false, slow: false, window: true, shell: true };
+        usage: ResourceUsage | null; refuse: boolean; slow: boolean; window: boolean | "later"; shell: boolean;
+        canComeOut: boolean | "later" } = { ready: true, stopped: false, hidden: false, vr: false, hexagram: false, usage: null,
+        refuse: false, slow: false, window: true, shell: true, canComeOut: true };
     // The sends the shell has not answered yet, while it is slow, oldest first.
     const unanswered: { take: () => void; refuse: () => void }[] = [];
     // The shell's answers to whether the main window is in sight, while it answers later.
     const sightAnswers: ((inSight: boolean) => void)[] = [];
+    // The shell's answers to whether the hexagram can come out, while it answers later.
+    const canComeOutAnswers: ((supported: boolean) => void)[] = [];
     // The page's visibility, which the controller follows (document.visibilityState).
     const listeners = new Map<string, () => void>();
     const document = {
@@ -55,6 +59,11 @@ async function controller(context: TestContext) {
                 if (!state.shell) throw new Error("no shell");
                 if (state.window === "later") return new Promise<boolean>(answer => { sightAnswers.push(answer); });
                 return state.window;
+            }
+            if (command === "companion_hexagram_supported") {
+                if (!state.shell) throw new Error("no shell");
+                if (state.canComeOut === "later") return new Promise<boolean>(answer => { canComeOutAnswers.push(answer); });
+                return state.canComeOut;
             }
             if (state.slow) return new Promise<void>((take, refuse) => { unanswered.push({ take, refuse: () => refuse(new Error("no shell")) }); });
             if (state.refuse) throw new Error("no shell");
@@ -86,7 +95,8 @@ async function controller(context: TestContext) {
         assert.ok(handler, "the controller listens to the shell");
         handler({ payload: inSight });
     };
-    return { state, after, asked, render, turn, sight, sightAnswers, invoked, sent, unanswered, unmount: () => runtime.unmount() };
+    return { state, after, asked, render, turn, sight, sightAnswers, canComeOutAnswers, invoked, sent, unanswered,
+        unmount: () => runtime.unmount() };
 }
 
 test("in sight, the main window reads what the app uses every two seconds, and nothing once it is out of sight", async context => {
@@ -161,6 +171,60 @@ test("out of sight, the VR panel keeps the two seconds and the hexagram alone fi
     s.sent.length = 0;
     vi.advanceTimersByTime(RESOURCE_POLL_HEXAGRAM_MS * 2);
     assert.deepEqual(s.sent, [], "put away, it reads nothing");
+});
+
+test("where the hexagram cannot come out, its switch on reads nothing out of sight and sends it nothing", async context => {
+    const s = await controller(context);
+    const sentToHexagram = () => s.invoked.filter(([command]) => command === "companion_publish_resources");
+    // Native Wayland: the shell answers when the page starts, then the switch is on, yet the
+    // hexagram never comes out.
+    s.state.canComeOut = false;
+    await s.render();
+    s.state.hexagram = true;
+    s.state.usage = reading;
+    await s.render();
+    s.turn(false);
+    assert.equal(s.after(RESOURCE_POLL_HEXAGRAM_MS * 4), 0, "the main window out of sight");
+    assert.deepEqual(sentToHexagram(), []);
+    // What does show it goes on as before.
+    s.state.vr = true;
+    assert.equal(s.after(RESOURCE_POLL_MS * 2), 3, "the VR panel on");
+    s.state.vr = false;
+    assert.equal(s.after(RESOURCE_POLL_HEXAGRAM_MS * 2), 0, "the VR panel off again");
+    s.turn(true);
+    assert.equal(s.after(RESOURCE_POLL_MS * 2), 3, "the main window in sight");
+    await s.render();
+    assert.deepEqual(sentToHexagram(), []);
+    // Asked once, however often the controller is drawn.
+    assert.equal(s.invoked.filter(([command]) => command === "companion_hexagram_supported").length, 1);
+});
+
+test("the hexagram counts until the shell says it cannot come out", async context => {
+    const s = await controller(context);
+    const sentToHexagram = () => s.invoked.filter(([command]) => command === "companion_publish_resources").map(([, args]) => args);
+    s.state.canComeOut = "later";
+    s.state.hexagram = true;
+    s.state.hidden = true;
+    s.state.usage = reading;
+    await s.render();
+    assert.equal(s.after(RESOURCE_POLL_HEXAGRAM_MS * 2), 2, "before the shell answers, as before");
+    const figure = { value: "resource_usage.short.ram 1.0 GB", level: "within" };
+    assert.deepEqual(sentToHexagram(), [{ resources: figure }]);
+    // The shell says it cannot: nothing more is read, and the shell is told to drop the figure.
+    s.canComeOutAnswers.shift()?.(false);
+    await s.render();
+    await s.render();
+    assert.equal(s.after(RESOURCE_POLL_HEXAGRAM_MS * 2), 0);
+    assert.deepEqual(sentToHexagram(), [{ resources: figure }, { resources: null }]);
+});
+
+test("without a shell to ask, the hexagram's switch counts as before", async context => {
+    const s = await controller(context);
+    s.state.shell = false;
+    s.state.hexagram = true;
+    s.state.hidden = true;
+    await s.render();
+    assert.equal(s.after(RESOURCE_POLL_HEXAGRAM_MS * 2), 2);
 });
 
 test("what each switch would add is read every two seconds while the main window is in sight, and only then", async context => {

@@ -1294,7 +1294,8 @@ fn hexagram_supported() -> bool {
     }
 }
 
-/// The settings page asks whether the hexagram can come out here (#1503).
+/// The settings page asks whether the hexagram can come out here (#1503), and so does the main
+/// window, which reads and sends what the app uses for the hexagram only where it can (#1924).
 #[tauri::command]
 pub fn companion_hexagram_supported(window: WebviewWindow) -> Result<bool, Code> {
     if !crate::settings_window::main_or_settings(window.label()) {
