@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 /// How long `nvidia-smi` may take. A hung driver must not keep the reading forever.
@@ -89,6 +90,48 @@ fn drm_usage(app: &HashMap<u32, Part>) -> HashMap<String, AppUsage> {
     usage
 }
 
+/// A PCI device's ids, as sysfs gives them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct PciIds {
+    vendor: u32,
+    device: u32,
+    revision: u32,
+}
+
+const AMD: u32 = 0x1002;
+
+fn pci_ids(device: &Path) -> Option<PciIds> {
+    let read = |file: &str| parse::sysfs_hex(&fs::read_to_string(device.join(file)).ok()?);
+    Some(PciIds { vendor: read("vendor")?, device: read("device")?, revision: read("revision")? })
+}
+
+/// libdrm's table of AMD GPUs, which Mesa names them from.
+const AMDGPU_IDS: &[&str] = &["/usr/share/libdrm/amdgpu.ids"];
+/// The PCI ID list, where the distributions keep it: hwdata's (Arch, Fedora; Debian and Ubuntu
+/// link it to pciutils'), pciutils', and an older place.
+const PCI_IDS: &[&str] = &["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids", "/usr/share/pci.ids"];
+
+/// A PCI device's name: libdrm's for an AMD GPU (by device and revision, as Mesa names it), else
+/// the PCI ID list's, from the first of the files that names it. `None` when none does.
+fn pci_name(ids: PciIds, amdgpu_ids: &[&str], pci_ids: &[&str]) -> Option<String> {
+    let read = |file: &&str| fs::read(file).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+    let from_libdrm = || amdgpu_ids.iter().find_map(|file| parse::amdgpu_ids_name(&read(file)?, ids.device, ids.revision));
+    (ids.vendor == AMD).then(from_libdrm).flatten().or_else(|| pci_ids.iter().find_map(|file| parse::pci_ids_name(&read(file)?, ids.vendor, ids.device)))
+}
+
+/// [`pci_name`] from the system's lists, looked up once per device while the app runs: the PCI
+/// ID list is over a megabyte, and the flow panel reads the GPUs every 2 s.
+fn system_name(ids: PciIds) -> Option<String> {
+    static NAMES: OnceLock<Mutex<HashMap<PciIds, Option<String>>>> = OnceLock::new();
+    let names = NAMES.get_or_init(Mutex::default);
+    if let Some(name) = names.lock().unwrap().get(&ids) {
+        return name.clone();
+    }
+    let name = pci_name(ids, AMDGPU_IDS, PCI_IDS);
+    names.lock().unwrap().insert(ids, name.clone());
+    name
+}
+
 /// Whether an amdgpu card is integrated in the processor (an APU): amdgpu gives an APU, and only
 /// an APU, a sensor for the voltage of the processor's northbridge (`in1_label` is `vddnb` in its
 /// hwmon). The label is read without waking the GPU. `None` when no such sensor is there, as on
@@ -100,8 +143,9 @@ fn amdgpu_apu(device: &Path) -> Option<bool> {
 
 /// GPUs whose driver reports VRAM in sysfs (`mem_info_vram_total`, which only amdgpu writes) under
 /// `root` (`/sys/class/drm`). NVIDIA's are read through `nvidia-smi` instead, so they are left out
-/// here.
-fn drm_cards(root: &Path, app: &HashMap<u32, Part>, nvidia_found: bool) -> Vec<Gpu> {
+/// here. `name_of` names a card without a product name (an APU has none) by its PCI ids, else it
+/// is named after the card.
+fn drm_cards(root: &Path, app: &HashMap<u32, Part>, nvidia_found: bool, name_of: &dyn Fn(PciIds) -> Option<String>) -> Vec<Gpu> {
     let Ok(cards) = fs::read_dir(root) else { return Vec::new() };
     let mut names: Vec<String> = cards.flatten().filter_map(|c| c.file_name().into_string().ok()).filter(|n| n.strip_prefix("card").is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()))).collect();
     names.sort();
@@ -120,7 +164,7 @@ fn drm_cards(root: &Path, app: &HashMap<u32, Part>, nvidia_found: bool) -> Vec<G
             Some(address) => usage.get_or_insert_with(|| drm_usage(app)).remove(address).unwrap_or_default(),
             None => AppUsage::default(),
         };
-        let name = fs::read_to_string(device.join("product_name")).ok().map(|n| n.trim().chars().filter(|c| !c.is_control()).take(128).collect::<String>()).filter(|n| !n.is_empty());
+        let name = fs::read_to_string(device.join("product_name")).ok().and_then(|name| parse::device_name(&name)).or_else(|| pci_ids(&device).and_then(name_of));
         found.push(Gpu {
             name: name.unwrap_or(card),
             total,
@@ -134,7 +178,7 @@ fn drm_cards(root: &Path, app: &HashMap<u32, Part>, nvidia_found: bool) -> Vec<G
 }
 
 fn drm(app: &HashMap<u32, Part>, nvidia_found: bool) -> Vec<Gpu> {
-    drm_cards(Path::new("/sys/class/drm"), app, nvidia_found)
+    drm_cards(Path::new("/sys/class/drm"), app, nvidia_found, &system_name)
 }
 
 pub(super) fn read(root: u32) -> Result<Vec<Gpu>, Unread> {
@@ -155,9 +199,9 @@ mod tests {
     use std::path::PathBuf;
 
     const GIB: u64 = 1 << 30;
-    const AMD: u32 = 0x1002;
 
-    /// A stand-in for `/sys/class/drm`, as the drivers write it.
+    /// A stand-in for `/sys/class/drm` and the lists of names, as the drivers and the
+    /// distributions write them.
     struct Sysfs {
         dir: tempfile::TempDir,
     }
@@ -194,14 +238,22 @@ mod tests {
         }
 
         fn read(&self) -> Vec<Gpu> {
-            drm_cards(&self.drm(), &HashMap::new(), false)
+            let amdgpu_ids = self.dir.path().join("libdrm/amdgpu.ids");
+            let pci_ids = self.dir.path().join("hwdata/pci.ids");
+            let (amdgpu_ids, pci_ids) = (amdgpu_ids.to_str().unwrap(), pci_ids.to_str().unwrap());
+            drm_cards(&self.drm(), &HashMap::new(), false, &|ids| pci_name(ids, &[amdgpu_ids], &["/nonexistent/pci.ids", pci_ids]))
         }
     }
+
+    const AMDGPU_IDS: &str = "# List of AMDGPU IDs\n\n1.0.0\n1681,\tC8,\tAMD Radeon 680M\n13C0,\tC1,\tAMD Radeon Graphics\n";
+    const PCI_IDS: &str = "1002  Advanced Micro Devices, Inc. [AMD/ATI]\n\t13c0  Granite Ridge [Radeon 610M]\n\t1681  Rembrandt [Radeon 680M]\n\t744c  Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M]\n";
 
     /// An APU whose firmware gives its GPU 2 GiB of the main memory (a Ryzen 9000's Radeon 610M),
     /// beside a separate 24 GiB GPU, as amdgpu shows them in sysfs.
     fn apu_and_separate() -> Sysfs {
         let machine = Sysfs::new();
+        machine.write("libdrm/amdgpu.ids", AMDGPU_IDS);
+        machine.write("hwdata/pci.ids", PCI_IDS);
         machine.card("card0", (AMD, 0x13c0, 0xc9), 2 * GIB, &["vddgfx", "vddnb"]);
         machine.card("card1", (AMD, 0x744c, 0xc8), 24 * GIB, &["vddgfx"]);
         machine.write("class/drm/card1/device/product_name", "AMD Radeon RX 7900 XTX\n");
@@ -214,7 +266,7 @@ mod tests {
     fn an_apu_is_integrated_whatever_memory_the_firmware_gives_it() {
         let gpus = apu_and_separate().read();
         let seen: Vec<_> = gpus.iter().map(|gpu| (gpu.name.as_str(), gpu.total, gpu.integrated)).collect();
-        assert_eq!(seen, [("card0", Some(2 * GIB), true), ("AMD Radeon RX 7900 XTX", Some(24 * GIB), false)]);
+        assert_eq!(seen, [("Granite Ridge [Radeon 610M]", Some(2 * GIB), true), ("AMD Radeon RX 7900 XTX", Some(24 * GIB), false)]);
         assert_eq!(super::super::largest_separate(&gpus).map(|gpu| gpu.name.as_str()), Some("AMD Radeon RX 7900 XTX"));
     }
 
@@ -230,11 +282,27 @@ mod tests {
     #[test]
     fn without_the_apu_sensor_the_size_tells() {
         let machine = Sysfs::new();
+        machine.write("libdrm/amdgpu.ids", AMDGPU_IDS);
         // An APU whose driver has power management off (no hwmon), with 512 MiB of its own.
         machine.card("card0", (AMD, 0x1681, 0xc8), 512 << 20, &[]);
-        // A separate GPU with no sensor.
+        // A separate GPU with no sensor, and no name in any list.
         machine.card("card1", (AMD, 0x7480, 0xc0), 8 * GIB, &[]);
         let seen: Vec<_> = machine.read().into_iter().map(|gpu| (gpu.name, gpu.integrated)).collect();
-        assert_eq!(seen, [("card0".to_owned(), true), ("card1".to_owned(), false)]);
+        assert_eq!(seen, [("AMD Radeon 680M".to_owned(), true), ("card1".to_owned(), false)]);
+    }
+
+    #[test]
+    fn libdrm_names_an_amd_gpu_before_the_pci_id_list() {
+        let machine = Sysfs::new();
+        machine.write("libdrm/amdgpu.ids", AMDGPU_IDS);
+        machine.write("hwdata/pci.ids", PCI_IDS);
+        machine.card("card0", (AMD, 0x1681, 0xc8), 512 << 20, &["vddgfx", "vddnb"]);
+        assert_eq!(machine.read()[0].name, "AMD Radeon 680M");
+        // Another revision of the same device is named from the PCI ID list.
+        let other = Sysfs::new();
+        other.write("libdrm/amdgpu.ids", AMDGPU_IDS);
+        other.write("hwdata/pci.ids", PCI_IDS);
+        other.card("card0", (AMD, 0x1681, 0xc9), 512 << 20, &["vddgfx", "vddnb"]);
+        assert_eq!(other.read()[0].name, "Rembrandt [Radeon 680M]");
     }
 }
