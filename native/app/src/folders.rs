@@ -4,7 +4,8 @@
 //! `settle_folders`), so that either shell finds what the other saved:
 //!
 //! - A folder named by `ASTAROT_CONFIG_DIR` or `ASTAROT_DATA_DIR` (or the `VRCT_` names 0.5.x
-//!   documented) is used as it is.
+//!   documented) is used as it is. A relative one is taken from the folder the app was started
+//!   in, once, at the start.
 //! - A Linux package keeps the settings in `$XDG_CONFIG_HOME/astarot` and the data in
 //!   `$XDG_DATA_HOME/astarot`. The folders of 0.5.x, named `vrct-vox`, move to the new name
 //!   here (ADR-014, 2.4; `astarot_core::storage::linux`).
@@ -79,6 +80,10 @@ pub(crate) fn settle_with(
     #[cfg(target_os = "linux")] other_instance: impl FnOnce() -> astarot_core::storage::linux::Others,
     check_installer_move: bool,
 ) -> (AppFolders, Option<String>) {
+    // A folder a variable names relative to the folder the app was started in stays that folder
+    // for the whole run. Another run's update of the tar.gz may trade away the folder this run
+    // was started in, and a relative path read later would lead into the one moved aside.
+    let (config_dir, data_dir) = (config_dir.map(fixed_at_start), data_dir.map(fixed_at_start));
     let app_dir = executable.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     // An executable named without a folder runs from the current one.
     let app_dir = if app_dir.as_os_str().is_empty() { PathBuf::from(".") } else { app_dir };
@@ -115,6 +120,12 @@ pub(crate) fn settle_with(
     // Outside a Linux package the data stays beside the executable unless a variable names its
     // folder, as this app has done from its first version.
     (AppFolders { state_dir, data_dir: data_dir.unwrap_or_else(|| app_dir.clone()), app_dir }, line)
+}
+
+/// `dir` from the folder the process is in now, when it is relative: the path is not resolved
+/// further, nor looked up. Left as it is when the current folder cannot be read.
+fn fixed_at_start(dir: PathBuf) -> PathBuf {
+    std::path::absolute(&dir).unwrap_or(dir)
 }
 
 #[cfg(test)]
@@ -162,6 +173,12 @@ mod tests {
         let data = dir.path().join("custom-data");
         let (folders, _) = portable_with_data(&exe, None, Some(data.clone()), false);
         assert_eq!(folders, AppFolders { state_dir: dir.path().into(), app_dir: dir.path().into(), data_dir: data });
+
+        // A relative folder is taken from the folder the app was started in, once.
+        let start = std::env::current_dir().unwrap();
+        let (folders, _) = portable_with_data(&exe, Some(PathBuf::from("profile-b")), Some(PathBuf::from("profile-b-data")), false);
+        assert_eq!(folders.state_dir, start.join("profile-b"));
+        assert_eq!(folders.data_dir, start.join("profile-b-data"));
 
         // An executable path without a folder falls back to `.`.
         let (folders, _) = portable(Path::new(""), None, false);
