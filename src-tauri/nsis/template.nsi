@@ -693,6 +693,14 @@ FunctionEnd
 !ifdef LANG_JAPANESE
   LangString anotherRunIsActive ${LANG_JAPANESE} "${PRODUCTNAME}のインストールか更新がすでに動いています。それが終わってから、もう一度このインストーラーを実行してください。"
 !endif
+!if "${INSTALLWEBVIEW2MODE}" == "skip"
+  !ifdef LANG_ENGLISH
+    LangString targetNeedsWebview2 ${LANG_ENGLISH} "${PRODUCTNAME} $TargetVersion needs the Microsoft Edge WebView2 Runtime, which this installer cannot install. Nothing was changed. Download the installer of $TargetVersion from its release page and run it instead."
+  !endif
+  !ifdef LANG_JAPANESE
+    LangString targetNeedsWebview2 ${LANG_JAPANESE} "${PRODUCTNAME} $TargetVersionにはMicrosoft Edge WebView2ランタイムが要りますが、このインストーラーでは入れられません。何も変えていません。$TargetVersionのリリースのページからインストーラーを取得して、そちらを実行してください。"
+  !endif
+!endif
 
 !macro SetContext
   !if "${INSTALLMODE}" == "currentUser"
@@ -899,6 +907,17 @@ Section WebView2
 
   StrCmp $4 "" 0 webview2_done
   StrCmp $5 "" 0 webview2_done
+
+  !if "${INSTALLWEBVIEW2MODE}" == "skip"
+    ; The CPUI app (0.9.0 on) does not use WebView2, so this installer has no way to install it.
+    ; A version before it that /VERSION names is the Tauri app, which does not start without the
+    ; Runtime: stop before anything is replaced, and send the user to that version's installer.
+    ${If} $TargetVersion != ""
+      nsis_tauri_utils::SemverCompare $TargetVersion "0.9.0-beta.1"
+      Pop $0
+      ${IfThen} $0 = -1 ${|} Abort "$(targetNeedsWebview2)" ${|}
+    ${EndIf}
+  !endif
 
   ; Webview2 install modes. The bootstrapper or installer goes into this run's own folder.
   CreateDirectory "$download_dir"
