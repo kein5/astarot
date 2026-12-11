@@ -2446,7 +2446,7 @@ voice_ui:
         tts_engine_synthesis_failed: "The engine could not make the voice. Restart the engine and send again."
         tts_engine_url_invalid: "Enter the engine URL in the form http://127.0.0.1:PORT."
         # #1998: a voice description or a tag set for Irodori-TTS v5, with a model that does not take it.
-        tts_voice_caption_unsupported: "The TTS model does not take a voice description. Clear \"Voice description\" under Settings → \"Text to speech (TTS)\" → More settings, or use Irodori-TTS v5."
+        tts_voice_caption_unsupported: "The TTS model does not take a voice description. Clear \"Voice description\" under Settings → \"Text to speech (TTS)\" → More settings, or use Irodori-TTS v5 Small, not v5 Small MF."
         tts_tags_unsupported: "The TTS model does not read tags, and would read the tag aloud. Clear \"Tag before each text\" under Settings → \"Text to speech (TTS)\" → More settings, or use Irodori-TTS v5."
         # A seed or instructions set for speech.cpp, with a model that does not take it or this seed.
         tts_seed_unsupported: "The TTS model does not take a seed. Set \"Seed mode\" to \"Random / server default\" under Settings → \"Text to speech (TTS)\" → More settings."
