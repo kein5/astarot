@@ -458,6 +458,13 @@ struct History {
     items: Vec<Said>,
 }
 
+/// What a provider had before [`Translators::swap`] put a session in, for
+/// [`Translators::restore`].
+struct Previous {
+    session: Option<Session>,
+    recent: Option<(Instant, Vec<String>)>,
+}
+
 /// What the translation keeps between requests.
 pub(crate) struct Translators {
     transport: Transport,
@@ -592,6 +599,31 @@ impl Translators {
         self.changed(provider);
     }
 
+    /// [`Translators::commit`], giving back what the provider had before.
+    fn swap(&self, provider: Provider, connected: &Connected) -> Previous {
+        let previous = Previous { session: self.session(provider), recent: self.recent.lock().unwrap().get(&provider).cloned() };
+        self.commit(provider, connected);
+        previous
+    }
+
+    /// Puts back what [`Translators::swap`] replaced. It counts as a change too: a check that read
+    /// the provider before the swap keeps nothing ([`Translators::changes`]).
+    fn restore(&self, provider: Provider, previous: Previous) {
+        let mut clients = self.clients.lock().unwrap();
+        match previous.session {
+            Some(session) => clients.insert(provider, session),
+            None => clients.remove(&provider),
+        };
+        drop(clients);
+        let mut recent = self.recent.lock().unwrap();
+        match previous.recent {
+            Some(models) => recent.insert(provider, models),
+            None => recent.remove(&provider),
+        };
+        drop(recent);
+        self.changed(provider);
+    }
+
     fn changed(&self, provider: Provider) {
         *self.changes.lock().unwrap().entry(provider).or_default() += 1;
     }
@@ -648,6 +680,26 @@ impl Core {
 
     // ------------------------------------------------------------ keys and models
 
+    /// Puts in the session a checked key made, then runs `save`, which saves the key (and what
+    /// goes with it), under the credential lock. Saving a key starts a new translation history
+    /// (`TRANSLATION_HISTORY_SETTINGS`), so the session comes in first: a message admitted from
+    /// then on reads it and does not send its text with the previous key (AR-05 in
+    /// `docs/spec/atomicity.md`, #2125). When `save` fails (`false`), the previous session comes
+    /// back, and `false` says so; `save` puts back what it wrote before it failed.
+    fn swap_then_save(&self, provider: Provider, connected: &Connected, save: impl FnOnce() -> bool) -> bool {
+        let previous = self.translation.swap(provider, connected);
+        if save() {
+            return true;
+        }
+        self.translation.restore(provider, previous);
+        false
+    }
+
+    /// [`Core::swap_then_save`] of a key alone.
+    fn save_checked_key(&self, provider: Provider, key: &str, connected: &Connected) -> bool {
+        self.swap_then_save(provider, connected, || self.config().update_key(keys::AUTH_KEYS, provider.engine(), Some(key)).is_ok())
+    }
+
     /// `setDeeplAuthKey`.
     fn set_deepl_key(&self, Text(key): Text) -> Reply {
         let engine = "DeepL_API";
@@ -661,10 +713,9 @@ impl Core {
             return error(UiErrorCode::AuthDeeplFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_key(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
+        if !self.save_checked_key(Provider::DeepL, &key, &connected) {
             return Reply::status(500, "Internal error");
         }
-        self.translation.commit(Provider::DeepL, &connected);
         self.set_engine_status(engine, true);
         self.update_translation_engine_and_list();
         ok(json!(key))
@@ -684,10 +735,9 @@ impl Core {
             return error(UiErrorCode::AuthGoogleCloudFailed, current());
         };
         let _guard = self.credential_lock.lock().unwrap();
-        if self.config().update_key(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
+        if !self.save_checked_key(Provider::GoogleCloud, &key, &connected) {
             return Reply::status(500, "Internal error");
         }
-        self.translation.commit(Provider::GoogleCloud, &connected);
         self.set_engine_status(engine, true);
         self.update_translation_engine_and_list();
         ok(json!(key))
@@ -734,10 +784,9 @@ impl Core {
         if self.config().read(keys::PAPAGO_CLIENT_ID) != client_id {
             return error(UiErrorCode::AuthPapagoFailed, current());
         }
-        if self.config().update_key(keys::AUTH_KEYS, engine, Some(&secret)).is_err() {
+        if !self.save_checked_key(Provider::Papago, &secret, &connected) {
             return Reply::status(500, "Internal error");
         }
-        self.translation.commit(Provider::Papago, &connected);
         self.set_engine_status(engine, true);
         self.update_translation_engine_and_list();
         ok(json!(secret))
@@ -764,10 +813,9 @@ impl Core {
         if self.config().read_json(spec.selected) != previous {
             return error(spec.failed, current());
         }
-        if self.config().update_key(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
+        if !self.save_checked_key(spec.provider, &key, &connected) {
             return Reply::status(500, "Internal error");
         }
-        self.translation.commit(spec.provider, &connected);
         self.set_engine_status(engine, true);
         self.publish_models(spec.list, spec.selected, &connected.models, connected.session.model.as_deref());
         self.update_translation_engine_and_list();
@@ -819,16 +867,17 @@ impl Core {
         {
             return error(UiErrorCode::AuthOpenaiCompatibleFailed, current());
         }
-        if self.config().update_key(keys::AUTH_KEYS, engine, Some(&key)).is_err() {
+        if !self.save_checked_key(Provider::OpenAiCompatible, &key, &connected) {
             return Reply::status(500, "Internal error");
         }
-        self.commit_compatible(&connected);
+        self.publish_compatible(&connected);
         ok(json!(key))
     }
 
-    /// `_commitOpenAICompatibleCandidate`, under the credential lock.
-    fn commit_compatible(&self, connected: &Connected) {
-        self.translation.commit(Provider::OpenAiCompatible, connected);
+    /// The rest of `_commitOpenAICompatibleCandidate` once the key's session is in and the key
+    /// saved ([`Core::swap_then_save`]), under the credential lock: the engine, its models and
+    /// the selection, told to the UI.
+    fn publish_compatible(&self, connected: &Connected) {
         self.set_engine_status("OpenAI_Compatible", true);
         self.publish_models(
             keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST,
@@ -889,14 +938,26 @@ impl Core {
             if snapshot() != previous {
                 return failed();
             }
-            if self.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(url)).is_err() {
-                return Reply::status(500, "Internal error");
-            }
+            let save_url = || self.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(url)).is_ok();
             if let (Some(key), Some(connected)) = (&key, &connected) {
-                if self.config().update_key(keys::AUTH_KEYS, engine, Some(key)).is_err() {
+                // The URL starts a new translation history as the key does, so both are saved
+                // after the session comes in, and a failed save of the key puts the URL back.
+                let saved = self.swap_then_save(Provider::OpenAiCompatible, connected, || {
+                    if !save_url() {
+                        return false;
+                    }
+                    if self.config().update_key(keys::AUTH_KEYS, engine, Some(key)).is_ok() {
+                        return true;
+                    }
+                    let _ = self.config().write_json(keys::OPENAI_COMPATIBLE_URL, previous.0.clone());
+                    false
+                });
+                if !saved {
                     return Reply::status(500, "Internal error");
                 }
-                self.commit_compatible(connected);
+                self.publish_compatible(connected);
+            } else if !save_url() {
+                return Reply::status(500, "Internal error");
             }
         }
         if key.is_none() {
@@ -1893,6 +1954,157 @@ mod tests {
         assert_ne!(reply.status, 200, "the model was chosen for the deleted key's session");
         assert!(core.translation.session(provider).is_none(), "the deleted key's session came back");
         assert_eq!(core.config().read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL), Value::Null);
+    }
+
+    /// A secret store that notes, as a translation key reaches it, the key of that provider's
+    /// session at that moment. The settings write a key here after they stored it, which started
+    /// a new translation history (`TRANSLATION_HISTORY_SETTINGS`).
+    #[derive(Default)]
+    struct SessionAtSave {
+        entries: Mutex<HashMap<String, String>>,
+        core: Mutex<std::sync::Weak<Core>>,
+        /// The key written, and the key of the provider's session then.
+        seen: Mutex<Vec<(String, Option<String>)>>,
+    }
+
+    impl crate::config::secrets::SecretStore for SessionAtSave {
+        fn kind(&self) -> &'static str {
+            "memory"
+        }
+        fn read(&self, entry: &str) -> Result<Option<String>, crate::config::secrets::StoreError> {
+            Ok(self.entries.lock().unwrap().get(entry).cloned())
+        }
+        fn write(&self, entry: &str, value: &str) -> Result<(), crate::config::secrets::StoreError> {
+            let core = self.core.lock().unwrap().upgrade();
+            let provider = entry.strip_prefix("AUTH_KEYS/").and_then(Provider::from_engine);
+            if let (Some(core), Some(provider)) = (core, provider) {
+                let session = core.translation.session(provider).and_then(|s| s.key);
+                self.seen.lock().unwrap().push((value.to_string(), session));
+            }
+            self.entries.lock().unwrap().insert(entry.to_string(), value.to_string());
+            Ok(())
+        }
+        fn delete(&self, entry: &str) -> Result<(), crate::config::secrets::StoreError> {
+            self.entries.lock().unwrap().remove(entry);
+            Ok(())
+        }
+    }
+
+    /// The services of a core whose providers are stand-ins on `fake`.
+    fn faked(fake: &astarot_translation::fake::FakeProviders) -> super::super::Services {
+        super::super::Services::default().with(|s| {
+            s.translation.transport = astarot_translation::http::loopback_only();
+            s.translation.endpoints = astarot_translation::providers::Endpoints::all_at(&fake.url());
+        })
+    }
+
+    /// A session of `provider` made with an older key, as a save before would have left it.
+    fn older_session(core: &Core, provider: Provider, base: String) {
+        let session = Session { base, key: Some("older".into()), client_id: None, model: Some("older".into()) };
+        core.translation.commit(provider, &Connected { session, models: vec!["older".into()] });
+    }
+
+    // #2125, AR-05 in `docs/spec/atomicity.md`: a key's save stored the key first, which started
+    // a new translation history, and put in the new key's session after it. A message admitted
+    // between them read the older key's session and sent its text with that key, and its answer
+    // stayed in the new history. Each save now puts in the session before it stores the key, so
+    // when the key reaches the secret store (after the settings stored it) the session is the new
+    // key's.
+    #[test]
+    fn a_key_s_session_is_in_before_the_key_is_saved() {
+        use astarot_translation::fake::FakeProviders;
+        let fake = FakeProviders::start();
+        let deepl = format!("{}:fx", "d".repeat(36));
+        let groq = format!("gsk{}", "q".repeat(40));
+        fake.key("/deepl-free", &deepl).key("/google-cloud", "google-key").key("/papago", "client-1:papago-secret");
+        fake.key("/groq/v1", &groq).models("/groq/v1", &["llama"]);
+        fake.key("/compatible/v1", "compatible-key").models("/compatible/v1", &["mistral"]);
+        let moved = FakeProviders::start();
+        moved.key("/compatible/v1", "moved-key").models("/compatible/v1", &["mistral"]);
+        let store = Arc::new(SessionAtSave::default());
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core_with_store(dir.path(), faked(&fake), store.clone());
+        *store.core.lock().unwrap() = Arc::downgrade(&core);
+        core.config().write_json(keys::PAPAGO_CLIENT_ID, json!("client-1")).unwrap();
+        core.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(fake.url_of("/compatible/v1"))).unwrap();
+        for provider in [Provider::DeepL, Provider::GoogleCloud, Provider::Papago, Provider::Groq, Provider::OpenAiCompatible] {
+            older_session(&core, provider, fake.url());
+        }
+        let groq_spec = KEY_PROVIDERS.iter().find(|s| s.provider == Provider::Groq).unwrap();
+        let saves: [(&str, Box<dyn Fn() -> Reply>); 6] = [
+            ("DeepL", Box::new(|| core.set_deepl_key(Text(deepl.clone())))),
+            ("Google Cloud", Box::new(|| core.set_google_cloud_key(Trimmed("google-key".into())))),
+            ("Papago", Box::new(|| core.set_papago_key(Trimmed("papago-secret".into())))),
+            ("Groq", Box::new(|| core.set_registry_key(groq_spec, Text(groq.clone())))),
+            ("OpenAI-compatible", Box::new(|| core.set_compatible_key(Trimmed("compatible-key".into())))),
+            (
+                "OpenAI-compatible with its URL",
+                Box::new(|| {
+                    let pair = json!({ "url": moved.url_of("/compatible/v1"), "auth_key": "moved-key" });
+                    core.set_compatible_key_and_url(&pair)
+                }),
+            ),
+        ];
+        for (name, save) in saves {
+            let before = store.seen.lock().unwrap().len();
+            assert_eq!(save().status, 200, "{name}");
+            let seen = store.seen.lock().unwrap()[before..].to_vec();
+            assert!(!seen.is_empty(), "{name}: the key did not reach the store");
+            for (key, session) in seen {
+                assert_eq!(session.as_deref(), Some(key.as_str()), "{name}: the key was saved before its session came in");
+            }
+        }
+    }
+
+    // #2125: when the key's save itself fails, the session it put in goes and the one before
+    // comes back with its models, and nothing else changes: the engine, its models and the
+    // selection stay, and the URL saved with the key is put back. The save fails only when the
+    // setting's check refuses it, which no request brings about: here the saved keys are not a
+    // table.
+    #[test]
+    fn a_key_whose_save_fails_brings_back_the_session_before() {
+        use astarot_translation::fake::FakeProviders;
+        let fake = FakeProviders::start();
+        let groq = format!("gsk{}", "q".repeat(40));
+        fake.key("/groq/v1", &groq).models("/groq/v1", &["llama"]);
+        let moved = FakeProviders::start();
+        moved.key("/compatible/v1", "moved-key").models("/compatible/v1", &["mistral"]);
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), faked(&fake));
+        let saved_url = json!(fake.url_of("/compatible/v1"));
+        core.config().write_json(keys::OPENAI_COMPATIBLE_URL, saved_url.clone()).unwrap();
+        for provider in [Provider::Groq, Provider::OpenAiCompatible] {
+            older_session(&core, provider, fake.url());
+        }
+        core.config().put(keys::AUTH_KEYS.name(), Value::Null);
+        let settings = |core: &Core| {
+            let config = core.config();
+            (
+                config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS),
+                config.read_json(keys::SELECTABLE_GROQ_MODEL_LIST),
+                config.read_json(keys::SELECTED_GROQ_MODEL),
+                config.read_json(keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST),
+                config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL),
+                config.read_json(keys::OPENAI_COMPATIBLE_URL),
+                config.get(keys::AUTH_KEYS.name()),
+            )
+        };
+        let before = settings(&core);
+        let groq_spec = KEY_PROVIDERS.iter().find(|s| s.provider == Provider::Groq).unwrap();
+        let pair = json!({ "url": moved.url_of("/compatible/v1"), "auth_key": "moved-key" });
+        let saves: [(Provider, Box<dyn Fn() -> Reply>); 2] = [
+            (Provider::Groq, Box::new(|| core.set_registry_key(groq_spec, Text(groq.clone())))),
+            (Provider::OpenAiCompatible, Box::new(|| core.set_compatible_key_and_url(&pair))),
+        ];
+        for (provider, save) in saves {
+            assert_eq!(save().status, 500, "{provider:?}");
+            let session = core.translation.session(provider).expect("the session before came back");
+            assert_eq!((session.base, session.key.as_deref()), (fake.url(), Some("older")), "{provider:?}");
+            let recent = core.translation.recent.lock().unwrap().get(&provider).map(|(_, models)| models.clone());
+            assert_eq!(recent, Some(vec!["older".to_string()]), "{provider:?}: the models before came back");
+            assert_eq!(settings(&core), before, "{provider:?}: a setting changed");
+        }
+        assert!(!moved.seen_under("/compatible/v1").is_empty(), "the pair was checked before its save failed");
     }
 
     #[test]
