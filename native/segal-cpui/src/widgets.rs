@@ -443,8 +443,8 @@ pub struct ConfirmDialog<'a> {
     pub description: Option<&'a str>,
     pub cancel: &'a str,
     pub confirm: &'a str,
-    /// The action cannot be undone: the confirming button takes the danger color, and the
-    /// cancelling one the focus.
+    /// The action cannot be undone: the confirming button's words take the failed color, and
+    /// the cancelling one the focus.
     pub destructive: bool,
 }
 
@@ -454,7 +454,10 @@ pub struct ConfirmDialog<'a> {
 /// The confirming button has the focus when it opens, or the cancelling one when the action is
 /// [destructive](ConfirmDialog::destructive). Escape cancels; a press outside does nothing.
 pub fn confirm_dialog(ui: &mut Ui<'_>, theme: &SegalTheme, key: impl Hash, dialog: ConfirmDialog<'_>) -> bool {
-    let scoped = dialog_theme(&ui.theme(), theme);
+    let mut scoped = dialog_theme(&ui.theme(), theme);
+    if dialog.destructive {
+        scoped = destructive_confirm_theme(&scoped, theme);
+    }
     ui.with_theme(scoped, |ui| {
         let mut alert = ui.alert_dialog(key, dialog.title).cancel(dialog.cancel).confirm(dialog.confirm);
         if let Some(description) = dialog.description {
@@ -465,6 +468,22 @@ pub fn confirm_dialog(ui: &mut Ui<'_>, theme: &SegalTheme, key: impl Hash, dialo
         }
         alert.confirmed()
     })
+}
+
+/// The theme of a destructive [`confirm_dialog`]: CPUI fills its confirming button with the
+/// danger colors, and ASTAROT's destructive action is red words on no fill (`DESIGN.md`
+/// "Components"). The button rests on the dialog's own ground, takes the surface under the
+/// pointer and the canvas when pressed, as the kit's quiet buttons do, and its words reach 4.5:1
+/// on all three. CPUI gives that button no edge.
+fn destructive_confirm_theme(base: &Theme, theme: &SegalTheme) -> Theme {
+    let p = theme.palette;
+    Theme {
+        danger: p.dialog,
+        danger_hover: p.surface,
+        danger_active: p.canvas,
+        danger_foreground: p.state_failed,
+        ..*base
+    }
 }
 
 /// Gives the widget of `response` the keyboard in the frame it first appears, as the first
@@ -544,6 +563,47 @@ pub fn place_toasts(
 pub fn separator(ui: &mut Ui<'_>, theme: &SegalTheme) {
     let scoped = Theme { border: theme.palette.border, ..ui.theme() };
     ui.with_theme(scoped, |ui| ui.separator());
+}
+
+/// How a [`danger_button`] is drawn and named.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DangerButton<'a> {
+    /// The compact height, for a button beside a field or in a dense row.
+    pub small: bool,
+    /// Drawn at half strength and does nothing when pressed.
+    pub disabled: bool,
+    /// The name for assistive technology, when it says more than the words on the button.
+    pub name: Option<&'a str>,
+}
+
+/// The theme a button that removes or stops something is drawn with, inside `base`: CPUI's
+/// outline button, whose words take the failed color, on the raised surface under the pointer
+/// (`packages/segal/src/Button.css.ts`, `danger`). The red words reach 4.5:1 on that fill, as
+/// they do not on the lists' lighter hover ground. [`danger_button`] draws one; a caller that
+/// sets more of the button (its width, its tooltip) declares `ui.button(..).outline()` in it.
+pub fn danger_theme(base: &Theme, theme: &SegalTheme) -> Theme {
+    let p = theme.palette;
+    Theme { foreground: p.state_failed, muted: p.surface_elevated, ..*base }
+}
+
+/// A button that removes or stops something: red words on no fill, inside the edge of every
+/// outlined control (`DESIGN.md` "Components": the `danger` button). Under the pointer and
+/// pressed it takes the fills of the outline buttons; red is never a fill, so the primary
+/// action stays the one color that is clicked.
+///
+/// Returns the button's response; `clicked()` says whether it was pressed this frame.
+pub fn danger_button(ui: &mut Ui<'_>, theme: &SegalTheme, text: impl Display, button: DangerButton<'_>) -> Response {
+    let scoped = danger_theme(&ui.theme(), theme);
+    ui.with_theme(scoped, |ui| {
+        let mut element = ui.button(text).outline().disabled(button.disabled);
+        if button.small {
+            element = element.small();
+        }
+        if let Some(name) = button.name {
+            element = element.aria_label(name);
+        }
+        element.response()
+    })
 }
 
 /// The theme CPUI's progress bar is drawn with: the bars' groove, and the value in the tone's
@@ -1242,6 +1302,14 @@ mod tests {
         assert_pixel(&stage, left_of(panel, 6.0), p.dialog, "the question's ground");
         assert_pixel(&stage, left_of(panel, 0.0), p.dialog_border, "the question's edge");
 
+        // What cannot be undone is red words on no fill (`DESIGN.md` "Components"): the
+        // confirming button rests on the question's ground and takes the surface under the
+        // pointer, as CPUI's filled danger button would not.
+        let confirm = stage.rect(Role::Button, CONFIRM);
+        assert_pixel(&stage, left_of(confirm, 3.0), p.dialog, "the confirming button at rest");
+        stage.ctx.input.pointer = Some(left_of(confirm, 3.0));
+        stage.frames(3);
+        assert_pixel(&stage, left_of(confirm, 3.0), p.surface, "the confirming button under the pointer");
     }
 
     #[test]

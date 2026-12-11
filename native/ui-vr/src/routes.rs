@@ -9,7 +9,7 @@
 use astarot_i18n::keys::cpui::vr_routes as text;
 use astarot_i18n::{Key, tr};
 use cpui::{App, Appearance, FontWeight, Rect, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
+use segal_cpui::{DangerButton, ReadoutTone, SegalTheme, danger_button, status_readout};
 
 /// Route presets matching `src-ui/views/vr/VrRoutesWindow.tsx`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,7 +225,7 @@ impl App for VrRoutesPanel {
                 // Top bar: Stop all (never locked) + Presets
                 ui.row().w_fill().flex_wrap().gap(10.0).items_center().children(|ui| {
                     let (_, stop_wrap) = ui.row().children_with_response(|ui| {
-                        if ui.button(tr!(text::STOP_ALL)).danger().clicked() {
+                        if danger_button(ui, &theme, tr!(text::STOP_ALL), DangerButton::default()).clicked() {
                             clicked_stop_all = true;
                         }
                     });
