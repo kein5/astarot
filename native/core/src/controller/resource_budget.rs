@@ -28,7 +28,7 @@ use astarot_tts::settings::VoiceSettings;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
@@ -327,17 +327,24 @@ fn realtime_index(source: Source) -> usize {
 const DOWNLOADED_MODELS: &str = "downloaded_models";
 
 /// The catalog id of a downloaded model's file: the folder it is in under the app's own
-/// download folder `root` (`<root>/<id>/<revision>/<file>`), when it is one of `known`. A file
-/// anywhere else is not one the table measured, whatever its folders are named.
-fn catalog_id<'a>(path: &str, root: &Path, known: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
-    let rest = Path::new(path).strip_prefix(root).ok()?;
+/// download folder, written as any of `roots` (`<root>/<id>/<revision>/<file>`), when it is one of
+/// `known`. A file anywhere else is not one the table measured, whatever its folders are named.
+fn catalog_id<'a>(path: &str, roots: &[&Path], known: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let rest = roots.iter().find_map(|root| Path::new(path).strip_prefix(root).ok())?;
     let components: Vec<String> = rest.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
     let [id, _revision, _file] = components.as_slice() else { return None };
     known.into_iter().find(|known| known == id)
 }
 
-fn load_of(path: &str, root: &Path, table: &[(&'static str, Load)]) -> Option<Load> {
-    let id = catalog_id(path, root, table.iter().map(|(id, _)| *id))?;
+/// `folder` as the OS resolves it (`fs::canonicalize`), when that is written otherwise: on Windows
+/// with the `\\?\` prefix, and elsewhere through the links in its path. A speech.cpp start keeps
+/// its model's resolved path (#1971), and the saved settings keep the path the download wrote.
+fn resolved(folder: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(folder).ok().filter(|resolved| resolved != folder)
+}
+
+fn load_of(path: &str, roots: &[&Path], table: &[(&'static str, Load)]) -> Option<Load> {
+    let id = catalog_id(path, roots, table.iter().map(|(id, _)| *id))?;
     table.iter().find(|(each, _)| *each == id).map(|(_, load)| *load)
 }
 
@@ -428,6 +435,9 @@ pub struct Conversion {
 pub struct Settings<'a> {
     /// The app's own download folder: a model is known only there.
     pub models_root: &'a Path,
+    /// The same folder as the OS resolves it, where that is written otherwise (`resolved`): a
+    /// start loads its model by the resolved path.
+    pub models_root_resolved: Option<&'a Path>,
     pub transcription_engine: &'a Value,
     /// Whether the VAD of Mic input's and of Listening's recorder is on (`MIC_ENABLE_VAD`,
     /// `SPEAKER_ENABLE_VAD`): under a cloud engine it runs on the bundled recognition server.
@@ -495,6 +505,7 @@ pub fn loads(settings: &Settings<'_>, gpu_present: bool) -> [Load; 6] {
 /// separate GPU: [`loads`] with whether each was measured and its CPU level.
 pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6] {
     let running = settings.running;
+    let roots = [settings.models_root, settings.models_root_resolved.unwrap_or(settings.models_root)];
     // A server that runs counts as its start placed it, with the model it loaded; one that does
     // not, as a start would place it with the saved settings.
     let speech = |profile: Profile, model: &str, device: &str, table: &[(&'static str, Load)]| {
@@ -502,7 +513,7 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
             Some(server) => (server.model.as_str(), run_placement(server, gpu_present)),
             None => (model, start_placement(device, gpu_present, running.auto_on_cpu)),
         };
-        Prediction::of(load_of(model, settings.models_root, table).map(|load| placed(load, placement)), steady(placement))
+        Prediction::of(load_of(model, &roots, table).map(|load| placed(load, placement)), steady(placement))
     };
     // A source uses the bundled recognition server when the local engine listens through it, and
     // also under a cloud engine while its recorder's VAD (Silero on that server) is on, or its
@@ -751,11 +762,13 @@ impl Core {
             voicevox: voice.voicevox_running,
         };
         let models_root = config.environment().state_dir.join(DOWNLOADED_MODELS);
+        let models_root_resolved = resolved(&models_root);
         // A realtime session listens through the bundled server whatever the engine: also one
         // started from Settings while the main switch shows off.
         let sessions = (self.realtime_session_counted(Source::Mic), self.realtime_session_counted(Source::Speaker));
         let settings = Settings {
             models_root: &models_root,
+            models_root_resolved: models_root_resolved.as_deref(),
             transcription_engine: &config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
             vad: (config.read(keys::MIC_ENABLE_VAD), config.read(keys::SPEAKER_ENABLE_VAD)),
             realtime_sessions: sessions,
@@ -939,6 +952,7 @@ mod tests {
         let none = Running::default();
         let settings = Settings {
             models_root: Path::new(root),
+            models_root_resolved: None,
             transcription_engine: &engine,
             vad: (false, false),
             realtime_sessions: (false, false),
@@ -1027,6 +1041,7 @@ mod tests {
         let none = Running::default();
         let settings = Settings {
             models_root: Path::new(root),
+            models_root_resolved: None,
             transcription_engine: &engine,
             vad: (false, false),
             realtime_sessions: (false, false),
@@ -1090,9 +1105,10 @@ mod tests {
         let path = |parts: &[&str]| parts.iter().collect::<std::path::PathBuf>().to_string_lossy().into_owned();
         let root = Path::new("state").join("downloaded_models");
         let downloaded = path(&["state", "downloaded_models", "qwen3-asr-06b-q8", "rev", "Qwen3-ASR-0.6B-Q8_0.gguf"]);
-        assert_eq!(load_of(&downloaded, &root, &ASR_LOADS), Some(ASR));
-        assert_eq!(load_of("qwen3-asr-06b-q8.gguf", &root, &ASR_LOADS), None, "a file name alone is not the folder");
-        assert_eq!(load_of("", &root, &ASR_LOADS), None);
+        let roots = [root.as_path()];
+        assert_eq!(load_of(&downloaded, &roots, &ASR_LOADS), Some(ASR));
+        assert_eq!(load_of("qwen3-asr-06b-q8.gguf", &roots, &ASR_LOADS), None, "a file name alone is not the folder");
+        assert_eq!(load_of("", &roots, &ASR_LOADS), None);
         // A model of the user's own in a folder named as a measured one is not that model: it is
         // measured only in the folder its download made, the app's own.
         for elsewhere in [
@@ -1104,8 +1120,45 @@ mod tests {
             path(&["state", "downloaded_models", "qwen3-asr-06b-q8", "rev", "sub", "custom.gguf"]),
             path(&["state", "downloaded_models", "other", "qwen3-asr-06b-q8", "custom.gguf"]),
         ] {
-            assert_eq!(load_of(&elsewhere, &root, &ASR_LOADS), None, "{elsewhere}");
+            assert_eq!(load_of(&elsewhere, &roots, &ASR_LOADS), None, "{elsewhere}");
         }
+    }
+
+    /// A model that a start loaded by its resolved path is the model it was before the start
+    /// (#1971): on Windows the resolved path has the `\\?\` prefix, and elsewhere it goes
+    /// through no link, so the download folder is also matched as the OS resolves it.
+    #[test]
+    fn a_model_is_found_by_its_resolved_path_too() {
+        let state = tempfile::tempdir().unwrap();
+        let place = |state: &Path| {
+            let folder = state.join(DOWNLOADED_MODELS).join("qwen3-asr-06b-q8").join("rev");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("Qwen3-ASR-0.6B-Q8_0.gguf"), b"GGUF").unwrap();
+            folder.join("Qwen3-ASR-0.6B-Q8_0.gguf")
+        };
+        let found = |state: &Path, file: &Path| {
+            let root = state.join(DOWNLOADED_MODELS);
+            let resolved = resolved(&root);
+            let roots = [root.as_path(), resolved.as_deref().unwrap_or(&root)];
+            let written = load_of(&file.to_string_lossy(), &roots, &ASR_LOADS);
+            let loaded = load_of(&std::fs::canonicalize(file).unwrap().to_string_lossy(), &roots, &ASR_LOADS);
+            (written, loaded)
+        };
+        let file = place(state.path());
+        assert_eq!(found(state.path(), &file), (Some(ASR), Some(ASR)));
+        // A state folder reached through a link, as a home folder that is one.
+        #[cfg(unix)]
+        {
+            let link = state.path().join("link");
+            std::os::unix::fs::symlink(state.path(), &link).unwrap();
+            let file = link.join(DOWNLOADED_MODELS).join("qwen3-asr-06b-q8").join("rev").join("Qwen3-ASR-0.6B-Q8_0.gguf");
+            assert_ne!(std::fs::canonicalize(&file).unwrap(), file);
+            assert_eq!(found(&link, &file), (Some(ASR), Some(ASR)));
+            let root = link.join(DOWNLOADED_MODELS);
+            let loaded = std::fs::canonicalize(&file).unwrap().to_string_lossy().into_owned();
+            assert_eq!(load_of(&loaded, &[root.as_path()], &ASR_LOADS), None, "the written folder alone misses it");
+        }
+        assert_eq!(resolved(&state.path().join("missing")), None, "a folder not made yet is written as it is");
     }
 
     /// The settings of the tests below: Irodori-TTS read by the bundled server, speech
@@ -1140,6 +1193,7 @@ mod tests {
         fn settings<'a>(&'a self, running: &'a Running) -> Settings<'a> {
             Settings {
                 models_root: Path::new(DOWNLOADED_MODELS),
+                models_root_resolved: None,
                 transcription_engine: &self.engine,
                 vad: (false, false),
                 realtime_sessions: (false, false),
@@ -1187,6 +1241,18 @@ mod tests {
         assert_eq!(loads(&saved.settings(&known), true)[4], TTS.in_ram());
         let named = speech_servers(json!({ "japanese": { "model": downloaded("irodori-v41-f16"), "device": "Vulkan0" } }));
         assert_eq!(loads(&Settings { speech_servers: &named, ..saved.settings(&known) }, true)[4], TTS, "a GPU by name is not `auto`");
+    }
+
+    /// A server that runs counts with the model its start loaded by the resolved path, under the
+    /// download folder as the OS resolves it (#1971).
+    #[test]
+    fn a_server_that_runs_counts_its_model_by_the_resolved_folder() {
+        let saved = Saved::new();
+        let resolved = Path::new("resolved").join(DOWNLOADED_MODELS);
+        let model = resolved.join("irodori-v41-f16").join("rev").join("m.gguf").to_string_lossy().into_owned();
+        let running = Running { servers: vec![(Profile::Japanese, RunningServer { model, on_cpu: false })], ..Running::default() };
+        assert_eq!(loads(&Settings { models_root_resolved: Some(&resolved), ..saved.settings(&running) }, true)[4], TTS);
+        assert_eq!(loads(&saved.settings(&running), true)[4], Load::default(), "outside the folder as written");
     }
 
     /// A server that runs counts with the model its start loaded, not the one saved since.

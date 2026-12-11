@@ -107,6 +107,39 @@ fn safe_mode_holds_a_switch_over_the_limit_until_it_is_turned_off() {
     assert_eq!(ui.ok("/get/data/resource_budget_deduction_gib", None), 4);
 }
 
+/// Safe mode knows a model also under the download folder as the OS resolves it (#1971): a
+/// speech.cpp start keeps its model's resolved path (on Windows with the `\\?\` prefix). Here the
+/// settings' folder is reached through a link, and the model is named as resolved.
+#[cfg(unix)]
+#[test]
+fn safe_mode_knows_a_model_under_the_resolved_download_folder() {
+    use astarot_core::controller::resource_budget::Machine;
+    use std::sync::Arc;
+    const GIB: u64 = 1 << 30;
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(state.join("downloaded_models")).unwrap();
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&state, &link).unwrap();
+    let models = std::fs::canonicalize(link.join("downloaded_models")).unwrap();
+    assert_ne!(models, link.join("downloaded_models"));
+    let model = |id: &str, file: &str| models.join(id).join("rev").join(file).to_string_lossy().into_owned();
+    let saved = json!({
+        "SELECTED_TRANSCRIPTION_ENGINE": "SpeechCpp",
+        "REALTIME_ASR_SETTINGS": { "server": "bundled" },
+        "SPEECH_SERVER_SETTINGS": { "version": 1, "profiles": { "asr": {
+            "model": model("qwen3-asr-06b-q8", "Qwen3-ASR-0.6B-Q8_0.gguf"), "vad_model": model("silero-vad-v62", "v.gguf") } } },
+    });
+    let services = common::Setup::default().services.with(|s| {
+        s.machine_memory = Arc::new(|| Machine { gpu: Some(5 * GIB), ram: Some(16 * GIB) });
+    });
+    let ui = Ui::with(common::Setup { saved: Some(saved), services, dir: Some(link.clone()), ..common::Setup::default() });
+    ui.ready();
+    let mark = ui.send("/set/data/resource_budget_deduction_gib", Some(json!(5)));
+    let held = readiness_after(&ui, mark, "speech recognition held by safe mode", |result| result["transcription_send"]["reason"] == "resource_budget");
+    assert_eq!(held["transcription_send"]["budget"]["predicted_bytes"], 1007u64 << 20);
+}
+
 /// The forecast shown before a switch is turned on (#1925): what each switch would add beside what
 /// is on, the memories' sizes and the lines, whether safe mode is on or not.
 #[test]
