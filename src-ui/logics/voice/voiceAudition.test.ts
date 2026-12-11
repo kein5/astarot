@@ -306,9 +306,12 @@ const CODES = ["voice_audition_failed", "voice_audition_unconfirmed", "voice_aud
     "monitor_output_error", "backend_unavailable"];
 
 // The RVC audition's own codes and the worker's codes it may end with (the rest are the live
-// conversion's, in voice.input_errors).
+// conversion's, in voice.input_errors). An audition whose cleanup did not finish has its own
+// words: unlike the live conversion's, it needs no restart, as the next press starts a worker of
+// its own (vc_cleanup_failed, decided on 2026-12-11).
 const RVC_CODES = ["voice_audition_failed", "voice_audition_model_missing", "voice_audition_conversion_running", "voice_audition_recording_silent",
-    "voice_audition_input_unavailable", "asr_capture_failed", "voice_audition_timeout", "vc_runtime_missing", "vc_worker_stalled", "vc_worker_eof"];
+    "voice_audition_input_unavailable", "asr_capture_failed", "voice_audition_timeout", "vc_runtime_missing", "vc_worker_stalled", "vc_worker_eof",
+    "vc_cleanup_failed"];
 
 for (const language of ["en", "ja"]) test(`${language}: every reason and code of the audition has its text`, () => {
     const locale = readLocale(language);

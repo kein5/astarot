@@ -24,6 +24,11 @@ pub trait DirectBackend: Send + Sync {
     fn start(&self, source: Endpoint) -> error::Result<()>;
     fn stop(&self);
     fn close(&self, timeout: Duration) -> bool;
+    /// True once the backend has ended without confirming its cleanup. `close` then never
+    /// confirms its end, so no start after it can begin until ASTAROT restarts.
+    fn cleanup_failed(&self) -> bool {
+        false
+    }
     fn health(&self) -> Health;
     fn set_monitor_muted(&self, muted: bool);
     fn set_direct_suppressed(&self, _suppressed: bool) {}
@@ -49,6 +54,9 @@ impl DirectBackend for VcProcess {
     }
     fn close(&self, timeout: Duration) -> bool {
         VcProcess::close(self, timeout)
+    }
+    fn cleanup_failed(&self) -> bool {
+        VcProcess::cleanup_failed(self)
     }
     fn health(&self) -> Health {
         VcProcess::health(self)
@@ -287,8 +295,12 @@ impl DirectVoice {
         if let Some(backend) = state.backend.take()
             && !backend.close(Duration::ZERO)
         {
+            // A backend still stopping ends in a moment (`source_bridge_stopping`). One whose
+            // cleanup failed stays until ASTAROT restarts, so the start says that instead
+            // (`vc_cleanup_failed`, decided on 2026-12-11).
+            let refused: Error = if backend.cleanup_failed() { Code::VcCleanupFailed.into() } else { astarot_audio_routing::Code::SourceBridgeStopping.into() };
             state.backend = Some(backend);
-            return Err(astarot_audio_routing::Code::SourceBridgeStopping.into());
+            return Err(refused);
         }
         state.generation += 1;
         state.source = Some(source.clone());
@@ -447,6 +459,8 @@ mod tests {
         spoken: usize,
         /// Whether a backend ends when asked to close.
         stays: bool,
+        /// Whether a backend that stays has failed its cleanup, rather than still stopping.
+        cleanup_failed: bool,
         /// Whether a converting backend takes speech.
         speaks: bool,
         health: Health,
@@ -469,6 +483,9 @@ mod tests {
         }
         fn close(&self, _: Duration) -> bool {
             !self.0.lock().unwrap().stays
+        }
+        fn cleanup_failed(&self) -> bool {
+            self.0.lock().unwrap().cleanup_failed
         }
         fn health(&self) -> Health {
             self.0.lock().unwrap().health.clone()
@@ -614,6 +631,27 @@ mod tests {
         told.lock().unwrap().stays = false;
         voice.start(microphone(), 2, "converted", Value::Null, None, None).unwrap();
         assert_eq!(voice.health().mode, "converted");
+    }
+
+    #[test]
+    fn a_start_after_a_failed_cleanup_asks_for_a_restart() {
+        // `vc_cleanup_failed`: a backend whose cleanup failed never ends, so every start, either
+        // mode, says ASTAROT needs restarting rather than to wait (decided on 2026-12-11). The
+        // backend stays and the start changes nothing.
+        let told = told();
+        let voice = recorded_voice(&told);
+        voice.start(microphone(), 0, "converted", Value::Null, None, None).unwrap();
+        voice.stop();
+        {
+            let mut told = told.lock().unwrap();
+            told.stays = true;
+            told.cleanup_failed = true;
+        }
+        for mode in ["converted", "passthrough", "converted"] {
+            assert_eq!(voice.start(microphone(), 2, mode, Value::Null, None, None).unwrap_err().code(), "vc_cleanup_failed", "{mode}");
+        }
+        let health = voice.health();
+        assert_eq!((health.requested, health.mode.as_str(), health.generation), (false, "off", 2));
     }
 
     #[test]
