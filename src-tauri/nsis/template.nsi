@@ -88,8 +88,10 @@ ${StrLoc}
 ; excluding each other when the registry names change.
 !define INSTALLERMUTEX "Local\ASTAROT-setup"
 
-; Tauri writes this script to target\<profile>\nsis\x64\ in the Cargo workspace's target folder at
-; the repository's root (#1353), so the files beside it are four folders up, under src-tauri\.
+; tools/nsis_installer.py fills in this template with the values the Tauri bundler gives it (the
+; packages carry the CPUI app from 0.9.0, which is not a Tauri app) and writes the script where
+; Tauri wrote it: target\<profile>\nsis\x64\ in the Cargo workspace's target folder at the
+; repository's root (#1353). The files beside it are four folders up, under src-tauri\.
 ;
 ; The SHA-256 of the package this installer was released with, written into
 ; nsis\package-hashes.nsh by tools/installer_package_hashes.py once the ZIP exists
@@ -490,7 +492,7 @@ Function PageReinstall
     StrCpy $R1 "$(olderOrUnknownVersionInstalled)"
     StrCpy $R2 "$(uninstallBeforeInstalling)"
     StrCpy $R3 "$(dontUninstall)"
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(choowHowToInstall)"
+    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(chooseHowToInstall)"
     StrCpy $R5 "1"
   ; Downgrading
   ${ElseIf} $R0 == -1
@@ -501,7 +503,7 @@ Function PageReinstall
     !else
       StrCpy $R3 "$(dontUninstallDowngrade)"
     !endif
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(choowHowToInstall)"
+    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(chooseHowToInstall)"
     StrCpy $R5 "1"
   ${Else}
     Abort

@@ -42,14 +42,25 @@ This one deletes the existing build output, syncs the version information, prepa
 
 ## Building release candidates
 
-```sh
-npm run release
+From 0.9.0 the packages carry the CPUI app (`native/app`) as `astarot.exe`. On Windows, build them as the candidate workflow (`release.yml`) does:
+
+```powershell
+# ASTAROT.zip: _internal (tools\build.bat with the bundled font) and the CPUI app
+python tools/build_windows.py
+# The installer, with the ZIP's SHA-256 built in
+python tools/installer_package_hashes.py write --package ASTAROT.zip
+python tools/nsis_installer.py --download-tools --binary build/windows/package/astarot.exe `
+  --resources src-tauri/bin/_internal --output build/windows-output/ASTAROT_<version>_x64-setup.exe
 ```
+
+`tools/nsis_installer.py` writes the installer script from `src-tauri/nsis/template.nsi` the way the Tauri CLI does, and runs NSIS 3.13, which `--download-tools` fetches into `build/nsis-tools` after checking its SHA-256 (`tools/nsis/nsis-tools.json`). On Linux, `tools/build_linux.py` builds the CPUI app by default ([Linux build pipeline](internals/linux-build-pipeline.md)).
+
+`npm run release` still builds the Tauri app's `ASTAROT.zip` and its installer in `target/release/bundle/nsis/`, as the packages up to 0.8.x were built.
 
 | Target | Output |
 |---|---|
 | Windows | `ASTAROT.zip` (`VRCT-VOX.zip` up to 0.6.x) |
-| Windows installer | `target/release/bundle/nsis/ASTAROT_<version>_x64-setup.exe` |
+| Windows installer | `ASTAROT_<version>_x64-setup.exe` where `--output` puts it (`target/release/bundle/nsis/` with `npm run release`) |
 | Linux | `ASTAROT-<version>-linux-x64-release.tar.gz` and the `.AppImage`, `.deb` and `.rpm` of the same name (`VRCT-VOX-<version>-…` up to 0.6.x). Each holds both the CPU and the Vulkan build of speech.cpp (up to 0.4, each build had its own package) |
 
 The Windows ZIP holds `astarot.exe` and `_internal/` (up to 0.6.x the executable was `vrct-vox.exe`). When the app contains a crate that links ONNX Runtime dynamically, the ZIP also holds the ONNX Runtime and DirectML DLLs that the build put next to `astarot.exe`. On Linux the executable name has no `.exe`. When the packages are built, they are checked for forbidden resources such as OCR weights. Do not turn the whole source tree into a release ZIP as it is.
@@ -213,14 +224,25 @@ npm run dev
 
 ## 配布候補の作成
 
-```sh
-npm run release
+0.9.0からは、配布物にCPUIのアプリ（`native/app`）が`astarot.exe`として入ります。Windowsでは、候補のワークフロー（`release.yml`）と同じように組みます。
+
+```powershell
+# ASTAROT.zip: _internal（同梱フォント付きのtools\build.bat）とCPUIのアプリ
+python tools/build_windows.py
+# ZIPのSHA-256を埋め込んだインストーラー
+python tools/installer_package_hashes.py write --package ASTAROT.zip
+python tools/nsis_installer.py --download-tools --binary build/windows/package/astarot.exe `
+  --resources src-tauri/bin/_internal --output build/windows-output/ASTAROT_<version>_x64-setup.exe
 ```
+
+`tools/nsis_installer.py`は、Tauri CLIと同じやり方で`src-tauri/nsis/template.nsi`からインストーラーのスクリプトを書き、NSIS 3.13を動かします。NSISは、`--download-tools`がSHA-256を確かめてから`build/nsis-tools`に取得します（`tools/nsis/nsis-tools.json`）。Linuxでは、`tools/build_linux.py`が既定でCPUIのアプリを組みます（[Linuxのビルドの手順](internals/linux-build-pipeline.md)）。
+
+`npm run release`は、0.8.xまでの配布物と同じく、Tauriのアプリの`ASTAROT.zip`と、`target/release/bundle/nsis/`のインストーラーを組みます。
 
 | 対象 | 出力 |
 |---|---|
 | Windows | `ASTAROT.zip`（0.6.xまでは`VRCT-VOX.zip`） |
-| Windowsインストーラー | `target/release/bundle/nsis/ASTAROT_<version>_x64-setup.exe` |
+| Windowsインストーラー | `--output`で指定した場所の`ASTAROT_<version>_x64-setup.exe`（`npm run release`では`target/release/bundle/nsis/`） |
 | Linux | `ASTAROT-<version>-linux-x64-release.tar.gz`と同名の`.AppImage`、`.deb`、`.rpm`（0.6.xまでは`VRCT-VOX-<version>-…`）。speech.cppのCPU版とVulkan版を両方入れる（0.4まではビルドごとに別の配布物） |
 
 WindowsのZIPには`astarot.exe`と`_internal/`を収めます（0.6.xまでの実行ファイルは`vrct-vox.exe`）。ONNX Runtimeを動的にリンクするクレートがアプリに入った場合は、ビルドが`astarot.exe`の隣に置いたONNX RuntimeとDirectMLのDLLも収めます。Linuxの実行名には`.exe`を付けません。配布物の作成時にはOCR重みなどの禁止資源を検査します。ソースツリー全体をそのまま配布ZIPにしないでください。
