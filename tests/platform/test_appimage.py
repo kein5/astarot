@@ -122,6 +122,19 @@ def pointer_location():
 
 
 @contextlib.contextmanager
+def unwind_on_termination():
+    """Let the AppImage and pointer contexts finish when the display guard terminates pytest."""
+    def stop(signum, frame):
+        raise SystemExit(128 + signum)
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+@contextlib.contextmanager
 def borrowed_pointer():
     """Lend the test the real X11 pointer: move(*arguments) runs `xdotool mousemove` with them. On
     leaving, the pointer goes back to where it was, but only from where the test last put it: when
@@ -175,7 +188,7 @@ def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_p
     state = initial_state(tmp_path)
     env = isolated_environment(state, tmp_path)
     check_displays_on()
-    with borrowed_pointer() as move:
+    with unwind_on_termination(), borrowed_pointer() as move:
         with launched(appimage, env, tmp_path/'normal-launch.log') as process:
             deadline = time.monotonic() + 30
             window = None
@@ -228,45 +241,21 @@ def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_p
 
 
 def hexagram_work_area():
-    """Where the hexagram is by default (no TRAY_COMPANION_MONITOR), as (left, top, width, height) in
-    X11 pixels: the work area of the primary monitor, as GDK gives it to the app. That is RandR's
-    primary monitor, or its first one when none is primary (GDK's choice), less the desktop's panels
-    (_NET_WORKAREA) where the desktop names them. Without xrandr's list the monitor is the whole
-    screen, which holds only when the screen has one monitor, as CI's Xvfb has: xdpyinfo (x11-utils)
-    counts the monitors as Xinerama heads, and with more than one the test needs xrandr."""
-    width, height = map(int, subprocess.check_output(['xdotool', 'getdisplaygeometry'], text=True, timeout=3).split())
-    area = (0, 0, width, height)
-    monitors = []
-    if shutil.which('xrandr'):
-        listed = subprocess.run(['xrandr', '--listactivemonitors'], capture_output=True, text=True, timeout=3).stdout
-        monitors = re.findall(r'^\s*\d+: \+?(\*?)\S+ (\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)', listed, re.M)
-    if monitors:
-        primary = next((monitor for monitor in monitors if monitor[0]), monitors[0])
-        width, height, left, top = map(int, primary[1:])
-        area = (left, top, width, height)
-    else:
-        xdpyinfo = shutil.which('xdpyinfo')
-        listed = (subprocess.run([xdpyinfo, '-ext', 'XINERAMA'], capture_output=True, text=True, timeout=3).stdout
-                  if xdpyinfo else '')
-        heads = len(re.findall(r'^\s*head #\d+: ', listed, re.M))
-        assert heads == 1, ('install xrandr to find the primary monitor, which the hexagram is on: '
-                            + (f'xdpyinfo shows {heads} monitors' if xdpyinfo else 'xdpyinfo is missing too'))
-    assert shutil.which('xprop'), 'install xprop to read the desktop work area'
-    # _NET_WORKAREA has an area for each virtual desktop; GDK takes the current desktop's.
-    listed = subprocess.run(['xprop', '-root', '_NET_WORKAREA', '_NET_CURRENT_DESKTOP'],
-                            capture_output=True, text=True, timeout=3, check=True).stdout
-    areas = re.search(r'^_NET_WORKAREA\(CARDINAL\) = ([\d, ]+)$', listed, re.M)
-    current = re.search(r'^_NET_CURRENT_DESKTOP\(CARDINAL\) = (\d+)$', listed, re.M)
-    numbers = [int(number) for number in areas.group(1).split(',')] if areas else []
-    desktop = int(current.group(1)) if current else 0
-    if len(numbers) >= 4 * (desktop + 1):
-        work_left, work_top, work_width, work_height = numbers[4 * desktop:4 * desktop + 4]
-        left, top = max(area[0], work_left), max(area[1], work_top)
-        right = min(area[0] + area[2], work_left + work_width)
-        bottom = min(area[1] + area[3], work_top + work_height)
-        if right > left and bottom > top:
-            area = (left, top, right - left, bottom - top)
-    return area
+    """Read the primary monitor's work area from GTK 3 in physical X11 pixels."""
+    # The headless test venv does not include the system's GObject bindings.
+    query = """
+import gi
+gi.require_version('Gdk', '3.0')
+from gi.repository import Gdk
+display = Gdk.Display.get_default()
+monitor = display.get_primary_monitor() or display.get_monitor(0)
+area = monitor.get_workarea()
+scale = monitor.get_scale_factor()
+print(*(n * scale for n in (area.x, area.y, area.width, area.height)))
+"""
+    result = subprocess.check_output(['/usr/bin/python3', '-c', query], text=True, timeout=5,
+                                     env=dict(os.environ, GDK_BACKEND='x11'))
+    return tuple(map(int, result.split()))
 
 
 # The least part of the hexagram's window that is drawn while it is out with its card open, of its
@@ -312,7 +301,7 @@ def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp
             found += result.stdout.split()
         return list(dict.fromkeys(found))
 
-    with borrowed_pointer() as move:
+    with unwind_on_termination(), borrowed_pointer() as move:
         # Away from the edge until the app has started, so that it comes out to the pointer. The
         # pointer goes back however the test ends, even if the app never starts, unless someone
         # has moved it meanwhile.
