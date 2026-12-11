@@ -137,10 +137,30 @@ const PROMPT_PREFIX: &str = "VRChat用語: ";
 /// is built. Editing that file adds a term or puts its readings right (#792).
 const VRCHAT_TERMS_TEXT: &str = include_str!("../data/vrchat_terms.txt");
 
+/// Whether a term, or a line, starts with `#` after any `\`: the line a vocabulary file writes for
+/// such a term takes one `\` more (#2134).
+fn hash_after_backslashes(text: &str) -> bool {
+    text.trim_start_matches('\\').starts_with('#')
+}
+
+/// A term as a line of a vocabulary file (#2134). A line that starts with `#` is a comment, so a
+/// term whose written form starts with `#`, after any `\`, is written with one `\` before it
+/// (`#tag` as `\#tag`, `\#tag` as `\\#tag`). [`terms_in`] takes that `\` off again. Every other
+/// term is its own line.
+pub fn term_line(term: &str) -> std::borrow::Cow<'_, str> {
+    if hash_after_backslashes(term) { format!("\\{term}").into() } else { term.into() }
+}
+
 /// The terms of a vocabulary file: one `written=reading,reading` a line, without the blank lines
-/// and the comments (`#`), each line trimmed.
+/// and the comments (`#`), each line trimmed. A line of `\` before a `#` loses its first `\`
+/// ([`term_line`]). A file written before #2134 reads as it did, except for such a line.
 pub fn terms_in(text: &str) -> Vec<String> {
-    text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).map(str::to_string).collect()
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| if hash_after_backslashes(line) { &line[1..] } else { line })
+        .map(str::to_string)
+        .collect()
 }
 
 /// `vrchat_terms`: the built-in VRChat vocabulary, reviewed by hand (`data/vrchat_terms.txt`).
@@ -281,6 +301,25 @@ mod tests {
         let text = "# The heading\n\nVRChat=ブイアールチャット,ブイチャ\n  ワールド  \n# Friends+=フレンズプラス\nお砂糖=おさとう\n";
         assert_eq!(terms_in(text), ["VRChat=ブイアールチャット,ブイチャ", "ワールド", "お砂糖=おさとう"]);
         assert!(terms_in("# only a comment\n\n").is_empty());
+    }
+
+    // #2134: a term that starts with `#`, after any `\`, takes one `\` more as a line, and reading
+    // the line takes it off: every term comes back as it was. Any other line reads as before.
+    #[test]
+    fn a_term_that_starts_with_a_hash_takes_a_backslash_as_a_line() {
+        assert_eq!(term_line("#tag=たぐ"), "\\#tag=たぐ");
+        assert_eq!(term_line("#"), "\\#");
+        assert_eq!(term_line("\\#odd"), "\\\\#odd");
+        assert_eq!(term_line("\\back"), "\\back");
+        assert_eq!(term_line("a#b"), "a#b");
+        assert_eq!(term_line("a\\#b"), "a\\#b");
+        let terms = ["#tag=たぐ", "#", "\\#odd", "\\\\#", "\\back", "\\", "a#b", "a\\#b", "猫丸=ねこまる"];
+        let text: String = terms.iter().map(|term| format!("{}\n", term_line(term))).collect();
+        assert_eq!(terms_in(&format!("# a comment\n{text}")), terms);
+        // A line trimmed first, as every line is.
+        assert_eq!(terms_in("  \\#tag \r\n"), ["#tag"]);
+        // A file of the form before: `#` is still a comment, and `\` before anything but `#` stays.
+        assert_eq!(terms_in("#tag=たぐ\n\\back\n\\=x\n"), ["\\back", "\\=x"]);
     }
 
     // #792: the built-in terms come from data/vrchat_terms.txt, and "Friends+" is read as players

@@ -273,6 +273,10 @@ fn the_dictionary_is_written_out_to_a_file_the_settings_read_back() {
         "terms": ["猫丸=ねこまる", "Quest=くえすと"], "removed": ["Vket"] })));
     assert_eq!(lines[..2], ["猫丸=ねこまる", "Quest=くえすと"]);
     assert!(lines.iter().any(|line| line.starts_with("VRChat=")) && !lines.iter().any(|line| line.starts_with("Vket")));
+    // #2134: a term that starts with `#` is written so that it reads back as a term, not a note.
+    let hashed = run.ui.ok("/run/export_vocabulary", Some(json!({ "builtin": false, "terms": ["#tag=はっしゅたぐ", "猫丸"] })));
+    let text = std::fs::read_to_string(run.ui.dir.join("exports").join(hashed["file"].as_str().unwrap())).unwrap();
+    assert_eq!(astarot_transcription::speechcpp::terms_in(&text), ["#tag=はっしゅたぐ", "猫丸"]);
     let refused = run.ui.request("/run/export_vocabulary", Some(json!({ "terms": ["a,b"] })));
     assert_eq!((refused["status"].as_u64(), &refused["result"]["error_code"]), (Some(400), &json!("realtime_vocabulary_invalid")));
     let log = run.process_log();
