@@ -927,8 +927,6 @@ fn an_install_that_fails_says_why_and_the_running_version_stays() {
         ("update_install_failed", "Could not install the update. The current version keeps working.", "Update to 9.9.9 and restart"),
         ("update_install_not_replaceable", "cannot replace a folder in one step", "Update to 9.9.9 and restart"),
         ("update_install_holds_other_files", "holds files or folders that are not part of the new version", "Update to 9.9.9 and restart"),
-        ("update_install_started_inside", "was started from a folder inside its own folder that the new version does not have", "Update to 9.9.9 and restart"),
-        ("update_install_replaced_meanwhile", "another ASTAROT started from the same place installed a version", "Update to 9.9.9 and restart"),
         // The file is gone from where the page showed it: it is fetched again.
         ("update_fetched_file_gone", "The downloaded file is no longer there. Download it again.", "Download 9.9.9 and check its signature"),
         // A file changed after its fetch is fetched again.
@@ -943,6 +941,30 @@ fn an_install_that_fails_says_why_and_the_running_version_stays() {
         assert!(!stage.says("ASTAROT restarts when it is done"), "{reason}");
         assert!(stage.find(Role::Button, again).is_some(), "{reason}: it can be tried again");
         assert!(!stage.node(Role::Button, "Check for updates").is_disabled(), "{reason}");
+    }
+}
+
+/// What only a new start of the app gets past is said for the rest of the run, and the same
+/// install, which would fail the same way, is not offered again.
+#[test]
+fn an_install_that_needs_a_new_start_is_not_offered_again() {
+    let _language = astarot_i18n::testing::use_language("en");
+    for (reason, words) in [
+        ("update_install_started_inside", "was started from a folder inside its own folder that the new version does not have"),
+        ("update_install_replaced_meanwhile", "another ASTAROT started from the same place installed a version"),
+    ] {
+        let mut stage = Stage::on(PageId::Updater);
+        stage.app.updater = Arc::new(FakeUpdater { install: UpdateInstallResult::Failed { reason: reason.into() }, ..FakeUpdater::installer() });
+        stage.fetch_the_offer();
+        stage.click(Role::Button, "Update to 9.9.9 and restart");
+        assert!(!stage.until_installed(), "{reason}: the app does not restart");
+        assert!(stage.says(words), "{reason}");
+        assert!(stage.find(Role::Button, "Update to 9.9.9 and restart").is_none(), "{reason}: the same install is not offered again");
+        assert!(!stage.node(Role::Button, "Check for updates").is_disabled(), "{reason}");
+        // A check the user asks for meanwhile does not take the reason away.
+        stage.click(Role::Button, "Check for updates");
+        stage.until_idle();
+        assert!(stage.says(words), "{reason}: still said after a check");
     }
 }
 

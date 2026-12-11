@@ -118,6 +118,13 @@ pub fn failure_key(reason: &str) -> Key {
     }
 }
 
+/// Whether an install that failed with `reason` cannot succeed until the app is started again:
+/// what it found stays so for the whole run (the folder the app was started from, or the
+/// version another run put in place), and the same install would fail the same way.
+fn needs_a_new_start(reason: &str) -> bool {
+    matches!(reason, "update_install_started_inside" | "update_install_replaced_meanwhile")
+}
+
 /// The percent of a fetch, when the size is known: never more than 100.
 pub fn percent(progress: UpdateFetchProgress) -> Option<u64> {
     let total = progress.total.filter(|total| *total > 0)?;
@@ -169,6 +176,9 @@ pub struct UpdaterPage {
     job: Option<Job>,
     /// The install is ready, and the app restarts to finish it: taken once ([`Self::take_restart`]).
     restart: bool,
+    /// Why no install can succeed until the app is started again, by its fixed name
+    /// ([`needs_a_new_start`]): said for the rest of the run, and no install is offered.
+    restart_needed: Option<String>,
     /// The number of the core's last line about its own check that was taken.
     info_seq: u64,
     /// The channel what the page found belongs to (an offer, or that nothing is newer): another
@@ -192,6 +202,7 @@ impl Default for UpdaterPage {
             stopped: false,
             job: None,
             restart: false,
+            restart_needed: None,
             info_seq: 0,
             offered_on: None,
             link_failed: Arc::new(Mutex::new(None)),
@@ -307,7 +318,7 @@ impl UpdaterPage {
     /// When the install is ready the app restarts ([`Self::take_restart`]); `wake`, when given,
     /// is called once it has ended.
     pub fn install(&mut self, updater: &Arc<dyn UpdateService>, wake: Option<Wake>) -> bool {
-        if self.is_busy() || self.channel_saving() || self.status != UpdateStatus::Verified || updater.mode() != UpdateMode::Install {
+        if self.is_busy() || self.channel_saving() || self.status != UpdateStatus::Verified || updater.mode() != UpdateMode::Install || self.restart_needed.is_some() {
             return false;
         }
         let Some(version) = self.verified.clone() else { return false };
@@ -513,12 +524,17 @@ impl UpdaterPage {
 
     /// What an install ended with. A ready one restarts the app, and the page stays on it until
     /// the app ends. A failed one says why; a file whose signature no longer holds, or none that
-    /// was verified, is fetched again, and anything else can be installed again.
+    /// was verified, is fetched again, one that only a new start of the app can get past is not
+    /// offered again in this run, and anything else can be installed again.
     fn take_install(&mut self, installed: UpdateInstallResult) {
         match installed {
             UpdateInstallResult::Ready { .. } => {
                 self.status = UpdateStatus::Installing;
                 self.restart = true;
+            }
+            UpdateInstallResult::Failed { reason } if needs_a_new_start(&reason) => {
+                self.status = UpdateStatus::Verified;
+                self.restart_needed = Some(reason);
             }
             UpdateInstallResult::Failed { reason } => {
                 if matches!(reason.as_str(), "update_signature_invalid" | "update_not_checked" | "update_fetched_file_gone") {
@@ -666,6 +682,9 @@ impl UpdaterPage {
                     if let Some(reason) = &self.failure {
                         status_readout(ui, theme, ReadoutTone::Failed, &failure_key(reason).to_string());
                     }
+                    if let Some(reason) = &self.restart_needed {
+                        status_readout(ui, theme, ReadoutTone::Failed, &failure_key(reason).to_string());
+                    }
 
                     // What an update can do for this copy of the app.
                     ui.text(policy_key(&mode, updater.install_kind()).to_string()).text_size(small).text_color(quiet);
@@ -675,7 +694,7 @@ impl UpdaterPage {
                     if looks {
                         page.section(ui, sections::UPDATER_CHECK, |ui, page| {
                             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                                if mode == UpdateMode::Install && status == UpdateStatus::Verified {
+                                if mode == UpdateMode::Install && status == UpdateStatus::Verified && self.restart_needed.is_none() {
                                     // The version whose file was verified is the one installed.
                                     let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
                                     let words = tr!(app_update::INSTALL, version = verified).to_string();
@@ -846,6 +865,10 @@ mod tests {
         assert_eq!(failure_key("update_install_not_replaceable"), text::INSTALL_NOT_REPLACEABLE);
         assert_eq!(failure_key("update_install_started_inside"), text::INSTALL_STARTED_INSIDE);
         assert_eq!(failure_key("update_install_replaced_meanwhile"), text::INSTALL_REPLACED_MEANWHILE);
+        assert!(needs_a_new_start("update_install_started_inside"));
+        assert!(needs_a_new_start("update_install_replaced_meanwhile"));
+        assert!(!needs_a_new_start("update_install_failed"));
+        assert!(!needs_a_new_start("update_install_not_writable"));
         assert_eq!(failure_key("package_manager"), app_update::errors::UPDATE_UNSUPPORTED);
         assert_eq!(failure_key("a_later_one"), app_update::errors::UPDATE_CHECK_FAILED, "one this screen has no name for");
     }

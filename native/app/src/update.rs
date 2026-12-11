@@ -586,8 +586,9 @@ pub struct AppUpdater {
     verified: Mutex<Option<Verified>>,
     /// What an install left to do once the app has ended.
     pending: Mutex<Option<Pending>>,
-    /// Held by an install while it runs: the end of the app waits for it ([`Self::finish_install`]).
-    installing: Mutex<()>,
+    /// Held by an install while it runs: the end of the app waits for it, and then marks it
+    /// true, so that an install asked after it does nothing ([`Self::finish_install`]).
+    installing: Mutex<bool>,
     /// The folder of this run's own in `folder` that its fetches keep their file in, once one
     /// was made ([`Self::run_folder`]).
     run_folder: Mutex<Option<PathBuf>>,
@@ -607,7 +608,12 @@ impl AppUpdater {
             None => InstallKind::Unsupported,
         };
         let mut place = InstallPlace { executable, appimage, started_in: std::env::current_dir().ok(), ..InstallPlace::default() };
-        place.identity = place.replaced(&install).and_then(Identity::of);
+        // The tar.gz's is the program running, wherever it is now: what is in the folder when an
+        // install looks must be it. The AppImage's is the file, as it is when the app starts.
+        place.identity = match install {
+            InstallKind::LinuxArchive => Identity::of_running(),
+            _ => place.replaced(&install).and_then(Identity::of),
+        };
         Self::new(version, install, Arc::new(fetch_over_https)).with_place(place)
     }
 
@@ -624,7 +630,7 @@ impl AppUpdater {
             place: InstallPlace::default(),
             verified: Mutex::new(None),
             pending: Mutex::new(None),
-            installing: Mutex::new(()),
+            installing: Mutex::new(false),
             run_folder: Mutex::new(None),
             launch: Arc::new(launch_with_the_shell),
             temp: std::env::temp_dir(),
@@ -857,8 +863,9 @@ pub struct InstallPlace {
     /// The folder this run started in, which the new run starts in too
     /// ([`crate::restart::Relaunch`]).
     pub started_in: Option<PathBuf>,
-    /// What the place an install replaces (the AppImage, or the tar.gz's folder) was when this
-    /// run started. None where the system does not tell, and then it is not looked at.
+    /// What the file an install replaces (the AppImage, or the tar.gz's executable) was when this
+    /// run started: for the tar.gz, the program running. None where the system does not tell,
+    /// and then it is not looked at.
     pub identity: Option<Identity>,
 }
 
@@ -868,11 +875,12 @@ impl InstallPlace {
         self.executable.as_deref()?.parent().filter(|folder| !folder.as_os_str().is_empty())
     }
 
-    /// What an install of `install` replaces: the AppImage, or the tar.gz's folder.
+    /// The file an install of `install` replaces: the AppImage, or the tar.gz's executable, which
+    /// goes with its folder.
     fn replaced(&self, install: &InstallKind) -> Option<&Path> {
         match install {
             InstallKind::AppImage => self.appimage.as_deref(),
-            InstallKind::LinuxArchive => self.app_folder(),
+            InstallKind::LinuxArchive => self.executable.as_deref(),
             _ => None,
         }
     }
@@ -887,6 +895,21 @@ pub struct Identity {
 }
 
 impl Identity {
+    /// The program this process runs, wherever it is now: on Linux, the file `/proc/self/exe`
+    /// leads to. A folder traded for another one since does not change it.
+    pub fn of_running() -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let found = std::fs::metadata("/proc/self/exe").ok()?;
+            Some(Self { device: found.dev(), number: found.ino() })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            None
+        }
+    }
+
     /// What is at `path` itself, a link not followed. None where it is not there, or where the
     /// system does not tell.
     pub fn of(path: &Path) -> Option<Self> {
@@ -1065,8 +1088,12 @@ impl AppUpdater {
 
     fn install_inner(&self, version: &str) -> Result<(), Fault> {
         // The end of the app waits for an install under way: a restart asked from elsewhere
-        // meanwhile finishes it, rather than overtaking it.
-        let _installing = lock(&self.installing);
+        // meanwhile finishes it, rather than overtaking it. One that begins after the end puts
+        // nothing aside, as nothing would finish it.
+        let ended = lock(&self.installing);
+        if *ended {
+            return Err(Fault::new(InstallError::Failed, "app_ended"));
+        }
         if self.install.mode() != UpdateMode::Install || self.folder.is_none() {
             return Err(Fault::new(InstallError::Unsupported, "install_kind"));
         }
@@ -1089,13 +1116,13 @@ impl AppUpdater {
             },
             InstallKind::AppImage => {
                 let appimage = self.place.appimage.as_deref().ok_or(Fault::new(InstallError::Unsupported, "appimage_unknown"))?;
-                replace_appimage(appimage, &verified.path, &check, || self.unchanged_since_start(appimage))?;
+                replace_appimage(appimage, &verified.path, &check, || self.unchanged_since_start())?;
                 Pending::Restart
             }
             InstallKind::LinuxArchive => {
                 let folder = self.place.app_folder().ok_or(Fault::new(InstallError::Unsupported, "app_folder_unknown"))?;
                 let executable = self.place.executable.as_deref().and_then(Path::file_name).ok_or(Fault::new(InstallError::Unsupported, "app_folder_unknown"))?;
-                self.unchanged_since_start(folder)?;
+                self.unchanged_since_start()?;
                 let unpacked = unpack_archive(&verified.path, folder, executable, &check)?;
                 holds_only_the_apps(folder, &unpacked)
                     .and_then(|()| self.keeps_the_start_folder(folder, &unpacked))
@@ -1136,6 +1163,9 @@ impl AppUpdater {
         if !directory_is_writable(parent) {
             return Err(Fault::new(InstallError::NotWritable, "app_folder_parent_not_writable"));
         }
+        // The clean-up at start, beside the app, removes what such a check leaves: not while one
+        // is under way.
+        let _one_at_a_time = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
         folders_trade_in_one_step(parent)
     }
 
@@ -1149,15 +1179,17 @@ impl AppUpdater {
         Ok(app)
     }
 
-    /// Fails when the place an install replaces (`replaced`: the AppImage, or the tar.gz's
-    /// folder) is not what it was when this run started: another run of the app from the same
-    /// place, given settings of its own and so no single-instance lock, put a version there
-    /// meanwhile. An install of this run would put an older one back, or take away the folder
-    /// that run runs from.
-    fn unchanged_since_start(&self, replaced: &Path) -> Result<(), Fault> {
-        match self.place.identity {
-            Some(identity) if Identity::of(replaced) != Some(identity) => Err(Fault::new(InstallError::ReplacedMeanwhile, "place_replaced_meanwhile")),
-            _ => Ok(()),
+    /// Fails when the file an install replaces (the AppImage, or the tar.gz's executable) is not
+    /// what it was when this run started ([`InstallPlace::identity`]): another run of the app
+    /// from the same place, given settings of its own and so no single-instance lock, put a
+    /// version there meanwhile. An install of this run would put an older one back, or take away
+    /// the folder that run runs from.
+    fn unchanged_since_start(&self) -> Result<(), Fault> {
+        let (Some(identity), Some(replaced)) = (self.place.identity, self.place.replaced(&self.install)) else { return Ok(()) };
+        if Identity::of(replaced) == Some(identity) {
+            Ok(())
+        } else {
+            Err(Fault::new(InstallError::ReplacedMeanwhile, "place_replaced_meanwhile"))
         }
     }
 
@@ -1196,12 +1228,14 @@ impl AppUpdater {
     ///   the app and starts it again itself. A copy changed or gone meanwhile does not start.
     ///
     /// An install still under way when the app ended (a restart asked from elsewhere meanwhile)
-    /// is waited for, and then finished: the restart does not overtake it. A failure leaves the
+    /// is waited for, and then finished: the restart does not overtake it. One asked after this
+    /// does nothing. A failure leaves the
     /// app as it was, and is written to the log by its step. Call it while this run still holds
     /// the single-instance lock: a copy started meanwhile would take what the install put aside
     /// for leftovers of an earlier run.
     pub fn finish_install(&self, arguments: &[OsString]) -> Finish {
-        let _installing = lock(&self.installing);
+        let mut ended = lock(&self.installing);
+        *ended = true;
         let Some(pending) = lock(&self.pending).take() else { return Finish::Nothing };
         let finished = match pending {
             Pending::Restart => return Finish::Restart,
@@ -1210,7 +1244,7 @@ impl AppUpdater {
                 .ok_or(Fault::new(InstallError::Failed, "app_folder_parent"))
                 .and_then(lock_folder)
                 .and_then(|_held| {
-                    self.unchanged_since_start(&folder)?;
+                    self.unchanged_since_start()?;
                     self.reaches_no_kept_folder(&folder)?;
                     holds_only_the_apps(&folder, &unpacked)?;
                     self.keeps_the_start_folder(&folder, &unpacked)?;
@@ -1239,9 +1273,10 @@ impl AppUpdater {
 
     /// Drops an install that waited for the app to end, and what it had put aside for it. An
     /// AppImage was replaced already and stays so. Whether one was dropped. An install still
-    /// under way is waited for, and dropped too.
+    /// under way is waited for, and dropped too; one asked after this does nothing.
     pub fn discard_pending(&self) -> bool {
-        let _installing = lock(&self.installing);
+        let mut ended = lock(&self.installing);
+        *ended = true;
         self.drop_pending()
     }
 
@@ -1279,9 +1314,12 @@ impl AppUpdater {
             return;
         }
         if let Some(folder) = &self.folder {
+            // This run's own folder stays: the clean-up runs beside the app, whose first fetch
+            // may have made it meanwhile. It is made only while its lock is held.
+            let own = lock(&self.run_folder);
             // Files at its top: where an earlier version of the app kept a fetched file.
             clear_folder(folder);
-            remove_named(folder, RUN_FOLDER_PREFIX, Versioned::No);
+            remove_named(folder, RUN_FOLDER_PREFIX, Versioned::No, own.as_deref());
         }
         match &self.install {
             InstallKind::AppImage => {
@@ -1294,7 +1332,7 @@ impl AppUpdater {
                     remove_folder_leftovers(folder);
                 }
             }
-            InstallKind::WindowsInstaller => remove_named(&self.temp, INSTALLER_FOLDER_PREFIX, Versioned::Yes),
+            InstallKind::WindowsInstaller => remove_named(&self.temp, INSTALLER_FOLDER_PREFIX, Versioned::Yes, None),
             _ => {}
         }
     }
@@ -1702,8 +1740,9 @@ fn windows_process_runs(process: u32) -> bool {
 /// Removes the folders directly in `folder` that an update of this app made there: named
 /// `prefix` and the rest of a name it gives ([`made_by_an_update`]), by a run that has ended
 /// ([`left_by_an_ended_run`]), and holding the mark it puts in them ([`FOLDER_MARK`]). A file or
-/// a link under such a name is not one, and stays; a link is never followed.
-fn remove_named(folder: &Path, prefix: &str, versioned: Versioned) {
+/// a link under such a name is not one, and stays; a link is never followed. `keep`, a folder of
+/// this run's own, stays too.
+fn remove_named(folder: &Path, prefix: &str, versioned: Versioned, keep: Option<&Path>) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
@@ -1711,6 +1750,9 @@ fn remove_named(folder: &Path, prefix: &str, versioned: Versioned) {
             continue;
         }
         let path = entry.path();
+        if keep == Some(path.as_path()) {
+            continue;
+        }
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) && marked_by_an_update(&path) {
             let _ = std::fs::remove_dir_all(&path);
         }
@@ -2075,8 +2117,8 @@ fn remove_staging_of(unpacked: &Path) {
 /// a check that the folders can trade places left.
 fn remove_folder_leftovers(folder: &Path) {
     let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else { return };
-    remove_named(parent, &unpacking_prefix(name), Versioned::No);
-    remove_named(parent, PROBE_PREFIX, Versioned::No);
+    remove_named(parent, &unpacking_prefix(name), Versioned::No, None);
+    remove_named(parent, PROBE_PREFIX, Versioned::No, None);
 }
 
 fn channel_name(channel: UpdateChannel) -> &'static str {
@@ -3149,7 +3191,7 @@ mod tests {
         std::fs::write(app.join("astarot-app"), b"\x7fELF old app\n").unwrap();
         std::fs::write(app.join("_internal").join("old-only"), b"old").unwrap();
         // As the app found it when it started.
-        let place = InstallPlace { executable: Some(app.join("astarot-app")), kept: vec![root.join("config"), root.join("data")], identity: Identity::of(&app), ..InstallPlace::default() };
+        let place = InstallPlace { executable: Some(app.join("astarot-app")), kept: vec![root.join("config"), root.join("data")], identity: Identity::of(&app.join("astarot-app")), ..InstallPlace::default() };
         (app, place)
     }
 
@@ -3219,7 +3261,7 @@ mod tests {
         // Put there before the install: it is said at once, and nothing waits for the end.
         std::fs::write(app.join("notes.txt"), b"mine").unwrap();
         assert_eq!(updater.install_fetched("9.9.9"), Err(InstallError::HoldsOtherFiles));
-        assert_eq!(updater.finish_install(&[]), Finish::Nothing);
+        assert!(lock(&updater.pending).is_none());
         assert_eq!(files_in(&apps), ["ASTAROT"]);
         // Put there while the app ran: there is no trade, and the folder is as it was.
         std::fs::remove_file(app.join("notes.txt")).unwrap();
@@ -3397,6 +3439,81 @@ mod tests {
         assert_eq!(std::fs::read(app.join("astarot-app")).unwrap(), b"\x7fELF new app\n");
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_clean_up_leaves_the_folder_this_run_fetches_into() {
+        let release = release("appimage");
+        let folder = tempfile::tempdir().unwrap();
+        let appimage = folder.path().join("ASTAROT.AppImage");
+        std::fs::write(&appimage, b"\x7fELF old").unwrap();
+        let place = InstallPlace { appimage: Some(appimage), ..InstallPlace::default() };
+        let updates = folder.path().join("updates");
+        let updater = fetched(InstallKind::AppImage, place, &release, "ASTAROT.AppImage", &updates);
+        let file = fetched_file(&updater);
+        // The clean-up at start runs beside the app: the first fetch has made its folder, and
+        // has verified nothing yet.
+        *lock(&updater.verified) = None;
+        updater.clean_up();
+        assert_eq!(std::fs::read(&file).unwrap(), release.payload, "the run's own folder went");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_look_at_the_drive_waits_for_the_clean_up() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, place) = archive_copy(root.path());
+        let (updater, _) = updater("0.8.0", InstallKind::LinuxArchive, Ok(Vec::new()));
+        let updater = Arc::new(updater.with_place(place));
+        // The clean-up at start, beside the app, removes what such a look leaves.
+        let cleaning = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let (send, looked) = std::sync::mpsc::channel();
+        let looking = Arc::clone(&updater);
+        let waiting = std::thread::spawn(move || send.send(looking.replaceable().is_ok()).unwrap());
+        assert!(looked.recv_timeout(Duration::from_millis(200)).is_err(), "it looked while the clean-up ran");
+        drop(cleaning);
+        assert!(looked.recv().unwrap());
+        waiting.join().unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_install_asked_after_the_app_ended_puts_nothing_aside() {
+        let release = release("archive");
+        let root = tempfile::tempdir().unwrap();
+        let (app, place) = archive_copy(root.path());
+        let apps = root.path().join("apps");
+        let updates = root.path().join("updates");
+        for end in [Ending::Discard, Ending::Finish] {
+            let updater = fetched(InstallKind::LinuxArchive, place.clone(), &release, "ASTAROT-9.9.9-linux-x86_64.tar.gz", &updates);
+            // The app ended (its window closed, or a restart asked from elsewhere) before the
+            // install it was asked for began.
+            match end {
+                Ending::Discard => assert!(!updater.discard_pending()),
+                Ending::Finish => assert_eq!(updater.finish_install(&[]), Finish::Nothing),
+            }
+            assert_eq!(updater.install_fetched("9.9.9"), Err(InstallError::Failed), "{end:?}");
+            assert_eq!(updater.finish_install(&[]), Finish::Nothing, "{end:?}");
+            assert_eq!(files_in(&apps), ["ASTAROT"], "{end:?}: nothing was unpacked");
+            assert_eq!(std::fs::read(app.join("astarot-app")).unwrap(), b"\x7fELF old app\n");
+        }
+    }
+
+    /// How the app ended, in [`an_install_asked_after_the_app_ended_puts_nothing_aside`].
+    #[cfg(target_os = "linux")]
+    #[derive(Debug, Clone, Copy)]
+    enum Ending {
+        Discard,
+        Finish,
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_program_running_is_told_by_what_it_is_not_by_its_name() {
+        let running = Identity::of_running().expect("the system tells");
+        assert_eq!(Identity::of(&std::env::current_exe().unwrap()), Some(running));
+        assert_ne!(Identity::of(Path::new("/proc/self/exe")), Some(running), "the link itself is another thing");
+    }
+
     /// Makes `folder` as an update of a run that has ended left it: with the mark in it.
     fn leftover(folder: &Path) {
         std::fs::create_dir(folder).unwrap();
@@ -3429,12 +3546,12 @@ mod tests {
             let target = new_folder_in(elsewhere.path(), prefix, "test").unwrap();
             let link = format!("{prefix}{ENDED}-3");
             std::os::unix::fs::symlink(&target, folder.path().join(&link)).unwrap();
-            remove_named(folder.path(), prefix, Versioned::No);
+            remove_named(folder.path(), prefix, Versioned::No, None);
             assert!(marked_by_an_update(&target));
             kept.push(link);
         }
         #[cfg(not(unix))]
-        remove_named(folder.path(), prefix, Versioned::No);
+        remove_named(folder.path(), prefix, Versioned::No, None);
         kept.sort();
         assert_eq!(files_in(folder.path()), kept);
         assert_eq!(std::fs::read(folder.path().join(&users_folder).join("notes.txt")).unwrap(), b"mine");
