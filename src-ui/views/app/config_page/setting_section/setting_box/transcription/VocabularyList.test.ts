@@ -322,6 +322,12 @@ test("a long list is shown a page of 100 rows at a time, and adding a term turns
     findIn(s.render(), node => node.type === kitStandIns.Button && node.props.children === "realtime.vocabulary_add").props.onClick();
     assert.ok(s.row(s.render(), "黒猫"), "the page of the new term");
     assert.equal(said(), "realtime.vocabulary_page:{\"from\":201,\"to\":254,\"total\":254}");
+    // A written form typed with its spaces doubled is kept with single ones, and its page is found too.
+    pageButton("realtime.vocabulary_page_previous").onClick();
+    pageButton("realtime.vocabulary_page_previous").onClick();
+    s.field("realtime.vocabulary_new_written").onChange({ target: { value: " Midnight   Rooftop " } });
+    findIn(s.render(), node => node.type === kitStandIns.Button && node.props.children === "realtime.vocabulary_add").props.onClick();
+    assert.ok(s.row(s.render(), "Midnight Rooftop"), "the page of the new term");
     // A short list has no pages.
     const short = await setup({ builtin: true, terms: ["猫丸=ねこまる"] });
     assert.equal(find(short.render(), node => node.type === "nav"), null);

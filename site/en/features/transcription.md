@@ -102,7 +102,7 @@ Proper nouns such as world names and your friends' names are worth adding. The d
 
 A reading that is also an everyday word changes that word too, so choose readings that no other word shares.
 
-The term dictionary is under "Realtime captions" in "More settings". Enter the "Written form" and the readings, then press "Add term". To add many terms, use "Import from a file" to read a text file; importing replaces the current dictionary with the file's content. "Export to a file" keeps the dictionary in a file, to move it to another PC or keep a copy. Changes are saved at once. Your own terms and built-in terms with a changed reading can number 2,000 in all.
+The term dictionary is under "Realtime captions" in "More settings". Enter the "Written form" and the readings, then press "Add term". To add many terms, use "Import from a file" to read a text file; importing replaces the current dictionary with the file's content. "Export to a file" keeps the dictionary in a file, to move it to another PC or keep a copy. Changes are saved at once. Your own terms and built-in terms with a changed reading can number 2,000 in all. A term with a short reading, or a reading that is an everyday word, is more likely to be put in place of words it does not mean.
 
 ### Paste what you say into an input field
 

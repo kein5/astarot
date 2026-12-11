@@ -85,7 +85,8 @@ export const VocabularyList = ({ builtin, vocabulary, disabled, onVocabulary }: 
         if (!result.ok) return;
         onVocabulary(result.vocabulary);
         // The page that shows the term added, or the built-in term whose readings it changed.
-        const key = writtenKey(written);
+        // The written form as the term keeps it (parseTerm): its spaces made single.
+        const key = writtenKey(written.split(/\s+/).filter(Boolean).join(" "));
         const at = dictionaryRows(builtin, result.vocabulary).findIndex(row => writtenKey(row.written) === key);
         if (at >= 0) setPage(Math.floor(at / PAGE_SIZE));
         setWritten("");
