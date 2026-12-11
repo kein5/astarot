@@ -813,6 +813,10 @@ const INSTALLER_FOLDER_PREFIX: &str = "astarot-update-";
 const PROBE_PREFIX: &str = ".astarot-update-exchange-";
 /// How many names are tried for a file or folder of an install before giving up.
 const NAME_TRIES: u32 = 100;
+/// The file an update puts in each folder it makes ([`new_folder_in`]). The clean-up at a later
+/// start removes a folder only when it holds this file: a folder the user made stays, also under
+/// a name an update gives.
+const FOLDER_MARK: &str = ".made-by-astarot-update";
 /// A tar.gz unpacks to a few hundred megabytes. More bytes or entries than the release's own
 /// check of the tar.gz reads (`tools/check_voice_distribution.py`) are not the app.
 const LARGEST_UNPACKED: u64 = 16 * 1024 * 1024 * 1024;
@@ -1118,10 +1122,13 @@ impl AppUpdater {
     /// that led to it went with its run), the files an AppImage replacement wrote and did not
     /// rename, the folders a tar.gz install unpacked into (the new version that was not put in
     /// place, or the old one after it was), and the installers copied to `%TEMP%`. Only names
-    /// this updater gives, whole, are touched ([`made_by_an_update`]): a name the user gave
-    /// that starts as one of them stays. Once this run has fetched an update or put one aside,
-    /// nothing is: what is there is that update's. Another run's install is never under way
-    /// meanwhile: the single-instance lock is held from its start until it has finished.
+    /// this updater gives, whole, are touched (`made_by_an_update`), and of the folders only
+    /// those that hold its mark (`FOLDER_MARK`): a name the user gave that starts as one of
+    /// them, or a folder the user made under such a name, stays. What a run that still goes on
+    /// made stays too (`left_by_an_ended_run`). Once this run has fetched an update or put one
+    /// aside, nothing is: what is there is that update's. With the single-instance lock, another
+    /// run's install is never under way meanwhile: the lock is held from its start until it has
+    /// finished.
     pub fn clean_up(&self) {
         let _one_at_a_time = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
         if lock(&self.pending).is_some() || lock(&self.verified).is_some() {
@@ -1307,12 +1314,18 @@ fn new_file_in(folder: &Path, prefix: &str, step: &'static str) -> Result<(PathB
     Err(Fault::new(InstallError::Failed, step))
 }
 
-/// Makes a new folder named `prefix` and a number in `folder`, and answers its path.
+/// Makes a new folder named `prefix` and a number in `folder`, with the mark of an update in it
+/// ([`FOLDER_MARK`]), and answers its path.
 fn new_folder_in(folder: &Path, prefix: &str, step: &'static str) -> Result<PathBuf, Fault> {
     for attempt in 0..NAME_TRIES {
         let candidate = folder.join(format!("{prefix}{}-{attempt}", std::process::id()));
         match std::fs::create_dir(&candidate) {
-            Ok(()) => return Ok(candidate),
+            Ok(()) => {
+                return std::fs::write(candidate.join(FOLDER_MARK), b"Made by ASTAROT's updater. It is removed at a later start.\n").map(|()| candidate.clone()).map_err(|error| {
+                    let _ = std::fs::remove_dir_all(&candidate);
+                    Fault::io(step)(error)
+                });
+            }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(Fault::io(step)(error)),
         }
@@ -1467,9 +1480,6 @@ fn made_by_an_update(name: &OsStr, prefix: &str, versioned: Versioned) -> bool {
     }
 }
 
-/// Removes the entries directly in `folder` that an update of this app made there: the files and
-/// folders named `prefix` and the rest of a name it gives ([`made_by_an_update`]). A link is
-/// removed, never followed.
 /// Whether `name`, one an update gives ([`made_by_an_update`]), is of a run that has ended. A
 /// run that still goes on may be in the middle of its install, also without the single-instance
 /// lock: a run given a settings folder of its own has none. Only Linux tells; elsewhere every
@@ -1489,6 +1499,10 @@ fn process_runs(process: u32) -> bool {
     cfg!(target_os = "linux") && Path::new("/proc").join(process.to_string()).exists()
 }
 
+/// Removes the folders directly in `folder` that an update of this app made there: named
+/// `prefix` and the rest of a name it gives ([`made_by_an_update`]), by a run that has ended
+/// ([`left_by_an_ended_run`]), and holding the mark it puts in them ([`FOLDER_MARK`]). A file or
+/// a link under such a name is not one, and stays; a link is never followed.
 fn remove_named(folder: &Path, prefix: &str, versioned: Versioned) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
@@ -1497,12 +1511,15 @@ fn remove_named(folder: &Path, prefix: &str, versioned: Versioned) {
             continue;
         }
         let path = entry.path();
-        let _ = match entry.file_type() {
-            Ok(kind) if kind.is_dir() => std::fs::remove_dir_all(&path),
-            Ok(_) => std::fs::remove_file(&path),
-            Err(_) => continue,
-        };
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) && marked_by_an_update(&path) {
+            let _ = std::fs::remove_dir_all(&path);
+        }
     }
+}
+
+/// Whether `folder` holds the mark an update puts in the folders it makes ([`FOLDER_MARK`]).
+fn marked_by_an_update(folder: &Path) -> bool {
+    std::fs::symlink_metadata(folder.join(FOLDER_MARK)).is_ok_and(|mark| mark.is_file())
 }
 
 // --- the AppImage
@@ -2924,15 +2941,19 @@ mod tests {
         let apps = root.path().join("apps");
         // What installs of an earlier run left: a folder unpacked into, and the folders of a
         // check that two folders can trade places.
-        std::fs::create_dir(apps.join(format!(".ASTAROT.update-{ENDED}-0"))).unwrap();
-        std::fs::create_dir(apps.join(format!(".astarot-update-exchange-{ENDED}-0"))).unwrap();
-        // The user's own, named as the updater's start their names: they stay.
+        leftover(&apps.join(format!(".ASTAROT.update-{ENDED}-0")));
+        leftover(&apps.join(format!(".astarot-update-exchange-{ENDED}-0")));
+        // The user's own, named as the updater's start their names: they stay. So does one named
+        // as an update names its folders, as it lacks the mark an update puts in them.
         std::fs::create_dir(apps.join(".ASTAROT.update-manual")).unwrap();
         std::fs::create_dir(apps.join(".ASTAROT.old-1-0")).unwrap();
+        let exact = format!(".ASTAROT.update-{ENDED}-1");
+        std::fs::create_dir(apps.join(&exact)).unwrap();
+        std::fs::write(apps.join(&exact).join("notes.txt"), b"mine").unwrap();
         // One of a run that still goes on (the first process never ends): it may be in the middle
         // of its own install, and stays.
-        std::fs::create_dir(apps.join(".ASTAROT.update-1-0")).unwrap();
-        let users = [".ASTAROT.old-1-0", ".ASTAROT.update-manual"];
+        leftover(&apps.join(".ASTAROT.update-1-0"));
+        let users = [".ASTAROT.old-1-0", exact.as_str(), ".ASTAROT.update-manual"];
         let updates = root.path().join("updates");
         let updater = fetched(InstallKind::LinuxArchive, place.clone(), &release, "ASTAROT-9.9.9-linux-x86_64.tar.gz", &updates);
 
@@ -2944,6 +2965,7 @@ mod tests {
         let staging: Vec<String> = files_in(&apps).into_iter().filter(|name| name.starts_with(&ours)).collect();
         assert_eq!(staging.len(), 1, "{:?}", files_in(&apps));
         let staging = apps.join(&staging[0]);
+        assert!(marked_by_an_update(&staging));
 
         // Once it has ended, the new version takes the folder's place, with its permissions and
         // links, and without what only the old one had.
@@ -2958,7 +2980,8 @@ mod tests {
         assert_eq!(std::fs::read(staging.join("ASTAROT").join("astarot-app")).unwrap(), b"\x7fELF old app\n");
         assert_eq!(std::fs::read(staging.join("ASTAROT").join("_internal/old-only")).unwrap(), b"old");
         next_start(InstallKind::LinuxArchive, place, &updates, root.path()).clean_up();
-        assert_eq!(files_in(&apps), [users[0], ".ASTAROT.update-1-0", users[1], "ASTAROT"]);
+        assert_eq!(files_in(&apps), [users[0], ".ASTAROT.update-1-0", users[1], users[2], "ASTAROT"]);
+        assert_eq!(std::fs::read(apps.join(&exact).join("notes.txt")).unwrap(), b"mine");
         assert!(files_in(&updates).is_empty());
     }
 
@@ -3007,6 +3030,49 @@ mod tests {
             inventory.take(&entry).unwrap();
         }
         assert_eq!(inventory.size, 5);
+    }
+
+    /// Makes `folder` as an update of a run that has ended left it: with the mark in it.
+    fn leftover(folder: &Path) {
+        std::fs::create_dir(folder).unwrap();
+        std::fs::write(folder.join(FOLDER_MARK), b"").unwrap();
+    }
+
+    #[test]
+    fn only_a_folder_an_update_made_goes_at_a_later_start() {
+        let folder = tempfile::tempdir().unwrap();
+        let prefix = ".ASTAROT.update-";
+        // One an update made: it holds the mark, and goes with all in it.
+        let made = new_folder_in(folder.path(), prefix, "test").unwrap();
+        assert!(marked_by_an_update(&made));
+        std::fs::write(made.join("old-app"), b"old").unwrap();
+        // The user's, under names an update gives: a folder without the mark, a file, and a
+        // folder whose mark is only a folder of that name.
+        let users_folder = format!("{prefix}{ENDED}-0");
+        std::fs::create_dir(folder.path().join(&users_folder)).unwrap();
+        std::fs::write(folder.path().join(&users_folder).join("notes.txt"), b"mine").unwrap();
+        let users_file = format!("{prefix}{ENDED}-1");
+        std::fs::write(folder.path().join(&users_file), b"mine").unwrap();
+        let not_a_mark = format!("{prefix}{ENDED}-2");
+        std::fs::create_dir_all(folder.path().join(&not_a_mark).join(FOLDER_MARK)).unwrap();
+        let mut kept = vec![users_folder.clone(), users_file, not_a_mark];
+        // A link under such a name, to a folder an update made: the link stays, and the folder
+        // it leads to is not followed.
+        #[cfg(unix)]
+        {
+            let elsewhere = tempfile::tempdir().unwrap();
+            let target = new_folder_in(elsewhere.path(), prefix, "test").unwrap();
+            let link = format!("{prefix}{ENDED}-3");
+            std::os::unix::fs::symlink(&target, folder.path().join(&link)).unwrap();
+            remove_named(folder.path(), prefix, Versioned::No);
+            assert!(marked_by_an_update(&target));
+            kept.push(link);
+        }
+        #[cfg(not(unix))]
+        remove_named(folder.path(), prefix, Versioned::No);
+        kept.sort();
+        assert_eq!(files_in(folder.path()), kept);
+        assert_eq!(std::fs::read(folder.path().join(&users_folder).join("notes.txt")).unwrap(), b"mine");
     }
 
     #[test]
