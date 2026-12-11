@@ -4374,14 +4374,18 @@ cpui:
         # 保存してあるが、選択肢にはない値。
         current_value: "{{value}}（現在の設定）"
         # The Updater page (native/ui/src/updater_page.rs). It downloads an update and checks its
-        # signature; installing it is not part of this screen yet.
+        # signature, and then installs it with a button of its own (app_update.install).
         updater:
-            policy_fetch: "新しいバージョンはGitHub Releasesから取得します。この画面では、ダウンロードと署名の確認までを行います。この画面からのインストールには、まだ対応していません。"
             fetch: "{{version}}をダウンロードして署名を確認する"
             stop: "ダウンロードを中止"
             stopped: "ダウンロードを中止しました。ファイルは残っていません。"
-            verified: "バージョン{{version}}をダウンロードし、署名を確認しました。この画面からのインストールには、まだ対応していません。"
+            verified: "バージョン{{version}}をダウンロードし、署名を確認しました。"
             saved_at: "ダウンロードしたファイル:"
+            # Why an install was refused, where the folder of the app is the cause.
+            install_not_writable: "ASTAROTのあるフォルダーに書き込めないため、更新を入れられませんでした。今の版はそのまま使えます。新しい版はリリースのページから入手してください。"
+            install_holds_user_data: "ASTAROTのフォルダーには設定やデータも入っていて、フォルダーを置き換えるとそれも消えるため、更新を入れませんでした。今の版はそのまま使えます。新しい版はリリースのページから入手してください。"
+            # A notice at the start after an install that failed once the app had ended.
+            not_installed: "更新を入れられませんでした。今の版のままASTAROTを起動し直しました。"
             changed: "いま公開されているのは、ボタンの版ではなくバージョン{{version}}です。何もダウンロードしていません。{{version}}を入手するには、もう一度ダウンロードしてください。"
             # A notice, when the check at start finds a newer version.
             update_ready: "バージョン{{version}}が公開されています。設定の「アップデート」で確認できます。"

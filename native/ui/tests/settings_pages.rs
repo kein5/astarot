@@ -14,7 +14,7 @@ use astarot_i18n::keys::config_page::others as vrchat_text;
 use astarot_platform::Platform;
 use astarot_ui::SettingsApp;
 use astarot_ui::settings_frame::{FrameContext, PageId, PageUi, SETTINGS, SettingsFrame};
-use astarot_platform::{QueuedDialogs, RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode, UpdateService};
+use astarot_platform::{QueuedDialogs, RecordingUrlOpener, UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateInstallResult, UpdateMode, UpdateService};
 use astarot_ui::about_page::AboutPage;
 use astarot_ui::advanced_page::AdvancedPage;
 use astarot_ui::appearance_page::AppearancePage;
@@ -149,8 +149,11 @@ struct FakeUpdater {
     kind: &'static str,
     check: UpdateCheckResult,
     fetch: UpdateFetchResult,
+    install: UpdateInstallResult,
     /// The versions a fetch was asked for, in order.
     fetched: Arc<std::sync::Mutex<Vec<String>>>,
+    /// The versions an install was asked for, in order.
+    installed: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
 impl FakeUpdater {
@@ -161,7 +164,9 @@ impl FakeUpdater {
             kind: "windows_installer",
             check: UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: Some("https://github.com/kein5/astarot/releases/tag/v9.9.9".into()) },
             fetch: UpdateFetchResult::Verified { version: "9.9.9".into(), path: "ASTAROT_setup.exe".into() },
+            install: UpdateInstallResult::Ready { version: "9.9.9".into() },
             fetched: Arc::default(),
+            installed: Arc::default(),
         }
     }
 }
@@ -186,6 +191,10 @@ impl UpdateService for FakeUpdater {
         self.fetched.lock().unwrap().push(version.to_owned());
         progress(UpdateFetchProgress { received: 50, total: Some(100) });
         self.fetch.clone()
+    }
+    fn install_update(&self, version: &str) -> UpdateInstallResult {
+        self.installed.lock().unwrap().push(version.to_owned());
+        self.install.clone()
     }
 }
 
@@ -683,6 +692,33 @@ impl Stage {
         }
         panic!("the updater did not end");
     }
+
+    /// Draws until the install that runs has ended. Whether it is ready, and the app is to
+    /// restart: the page stays on it until the app ends.
+    fn until_installed(&mut self) -> bool {
+        for _ in 0..500 {
+            self.frames(1);
+            if self.app.updater_page.take_restart() {
+                self.frames(2);
+                return true;
+            }
+            if *self.app.updater_page.status() != UpdateStatus::Installing {
+                self.frames(2);
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the install did not end");
+    }
+
+    /// Checks, and fetches the version found: its file is verified.
+    fn fetch_the_offer(&mut self) {
+        self.click(Role::Button, "Check for updates");
+        self.until_idle();
+        self.click(Role::Button, "Download 9.9.9 and check its signature");
+        self.until_idle();
+        assert_eq!(*self.app.updater_page.status(), UpdateStatus::Verified);
+    }
 }
 
 #[test]
@@ -693,7 +729,7 @@ fn a_check_offers_the_newer_version_and_a_fetch_says_that_its_signature_holds() 
     stage.app.updater = Arc::new(FakeUpdater { fetched: Arc::clone(&fetched), ..FakeUpdater::installer() });
     // The version that runs, and what an update does for this copy. Nothing was asked yet.
     assert!(stage.says("ASTAROT 0.8.0"));
-    assert!(stage.says("This screen downloads one and checks its signature. Installing it from here is not available yet."));
+    assert!(stage.says("New versions come from GitHub Releases and are installed after their signature is checked. Updating restarts ASTAROT."));
     assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Idle);
     assert!(stage.find(Role::Button, "ASTAROT releases").is_some(), "every release, while no version was found");
 
@@ -707,7 +743,8 @@ fn a_check_offers_the_newer_version_and_a_fetch_says_that_its_signature_holds() 
     // The fetch starts with its own button, and ends on what it found.
     stage.click(Role::Button, "Download 9.9.9 and check its signature");
     stage.until_idle();
-    assert!(stage.says("Version 9.9.9 was downloaded and its signature was verified. Installing it from this screen is not available yet."));
+    assert!(stage.says("Version 9.9.9 was downloaded and its signature was verified."));
+    assert!(!stage.says("not available yet"));
     assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Verified);
     // The version on the button is the one asked for.
     assert_eq!(*fetched.lock().unwrap(), ["9.9.9"]);
@@ -732,6 +769,51 @@ fn a_check_offers_the_newer_version_and_a_fetch_says_that_its_signature_holds() 
     assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Available);
     assert!(stage.find(Role::Button, "Download 9.9.10 and check its signature").is_some());
     assert!(stage.find(Role::Button, "Release notes for 9.9.10").is_some());
+}
+
+#[test]
+fn a_verified_update_is_installed_by_its_own_button_and_the_app_restarts() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Updater);
+    let installed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    stage.app.updater = Arc::new(FakeUpdater { installed: Arc::clone(&installed), ..FakeUpdater::installer() });
+    // Nothing offers an install before a file was verified.
+    assert!(stage.find(Role::Button, "Update to 9.9.9 and restart").is_none());
+    stage.fetch_the_offer();
+    // A fetch installs nothing by itself.
+    assert!(installed.lock().unwrap().is_empty());
+    assert!(!stage.app.updater_page.take_restart());
+
+    stage.click(Role::Button, "Update to 9.9.9 and restart");
+    assert!(stage.until_installed(), "the install is ready, and the app restarts");
+    assert_eq!(*installed.lock().unwrap(), ["9.9.9"]);
+    assert!(stage.says("Installing the update. ASTAROT restarts when it is done."));
+    // Nothing else starts while the app restarts, and the restart is asked once.
+    assert!(stage.node(Role::Button, "Check for updates").is_disabled());
+    assert!(stage.find(Role::Button, "Update to 9.9.9 and restart").is_none());
+    assert!(!stage.app.updater_page.take_restart());
+}
+
+#[test]
+fn an_install_that_fails_says_why_and_the_running_version_stays() {
+    let _language = astarot_i18n::testing::use_language("en");
+    for (reason, words, again) in [
+        ("update_install_not_writable", "because the folder ASTAROT is in cannot be written to", "Update to 9.9.9 and restart"),
+        ("update_install_holds_user_data", "also holds your settings or data", "Update to 9.9.9 and restart"),
+        ("update_install_failed", "Could not install the update. The current version keeps working.", "Update to 9.9.9 and restart"),
+        // A file changed after its fetch is fetched again.
+        ("update_signature_invalid", "The downloaded update's signature could not be verified", "Download 9.9.9 and check its signature"),
+    ] {
+        let mut stage = Stage::on(PageId::Updater);
+        stage.app.updater = Arc::new(FakeUpdater { install: UpdateInstallResult::Failed { reason: reason.into() }, ..FakeUpdater::installer() });
+        stage.fetch_the_offer();
+        stage.click(Role::Button, "Update to 9.9.9 and restart");
+        assert!(!stage.until_installed(), "{reason}: the app does not restart");
+        assert!(stage.says(words), "{reason}");
+        assert!(!stage.says("ASTAROT restarts when it is done"), "{reason}");
+        assert!(stage.find(Role::Button, again).is_some(), "{reason}: it can be tried again");
+        assert!(!stage.node(Role::Button, "Check for updates").is_disabled(), "{reason}");
+    }
 }
 
 #[test]

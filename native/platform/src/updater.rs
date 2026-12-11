@@ -59,6 +59,16 @@ pub enum UpdateFetchResult {
     Failed { reason: String },
 }
 
+/// Outcome of installing an update that a fetch verified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateInstallResult {
+    /// The new version is in place, or ready to take the app's place once the app has ended.
+    /// The app restarts now: the restart finishes the install and starts the new version.
+    Ready { version: String },
+    /// It was not installed, and the running version stays as it is. `reason` is a fixed name.
+    Failed { reason: String },
+}
+
 /// OS/package auto-update boundary.
 pub trait UpdateService: Send + Sync {
     fn current_version(&self) -> &str;
@@ -84,5 +94,12 @@ pub trait UpdateService: Send + Sync {
     /// fetch. It blocks until it has ended: call it off the thread that draws.
     fn fetch_update(&self, _channel: UpdateChannel, _version: &str, _progress: &(dyn Fn(UpdateFetchProgress) + Sync), _cancel: &AtomicBool) -> UpdateFetchResult {
         UpdateFetchResult::Failed { reason: "update_unsupported".to_owned() }
+    }
+
+    /// Installs `version`, the update the last fetch verified, after checking its signature
+    /// again. When it answers [`UpdateInstallResult::Ready`], the app restarts at once. It blocks
+    /// until it has ended: call it off the thread that draws.
+    fn install_update(&self, _version: &str) -> UpdateInstallResult {
+        UpdateInstallResult::Failed { reason: "update_unsupported".to_owned() }
     }
 }

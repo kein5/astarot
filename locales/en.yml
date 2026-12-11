@@ -4388,14 +4388,18 @@ cpui:
         # A choice that is saved but is not among the ones offered.
         current_value: "{{value}} (current setting)"
         # The Updater page (native/ui/src/updater_page.rs). It downloads an update and checks its
-        # signature; installing it is not part of this screen yet.
+        # signature, and then installs it with a button of its own (app_update.install).
         updater:
-            policy_fetch: "New versions come from GitHub Releases. This screen downloads one and checks its signature. Installing it from here is not available yet."
             fetch: "Download {{version}} and check its signature"
             stop: "Stop the download"
             stopped: "The download was stopped. Nothing was kept."
-            verified: "Version {{version}} was downloaded and its signature was verified. Installing it from this screen is not available yet."
+            verified: "Version {{version}} was downloaded and its signature was verified."
             saved_at: "Downloaded file:"
+            # Why an install was refused, where the folder of the app is the cause.
+            install_not_writable: "Could not install the update, because the folder ASTAROT is in cannot be written to. The current version keeps working. Get the new version from the releases page."
+            install_holds_user_data: "Could not install the update, because ASTAROT's folder also holds your settings or data, which replacing the folder would remove. The current version keeps working. Get the new version from the releases page."
+            # A notice at the start after an install that failed once the app had ended.
+            not_installed: "Could not install the update. ASTAROT started again with the current version."
             changed: "Version {{version}} is out now, not the version on the button. Nothing was downloaded. Download it again to get {{version}}."
             # A notice, when the check at start finds a newer version.
             update_ready: "Version {{version}} is available. See Settings > Updater."

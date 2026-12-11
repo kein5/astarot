@@ -14,10 +14,27 @@ use std::process::{Command, Stdio};
 pub const RESTARTED_ENV: &str = "ASTAROT_RESTARTED";
 /// How long a process started by a restart waits between two tries for the lock.
 pub const ACQUIRE_RETRY_EVERY: std::time::Duration = std::time::Duration::from_millis(250);
+/// Set for the process a restart starts when the update the run before was to put in place at
+/// its end could not be: the new run says so.
+pub const UPDATE_NOT_INSTALLED_ENV: &str = "ASTAROT_UPDATE_NOT_INSTALLED";
 
 /// Whether a restart started this process.
 pub fn started_by_restart() -> bool {
     std::env::var_os(RESTARTED_ENV).is_some_and(|value| value == "1")
+}
+
+/// Whether the run before could not put an update in place. The mark is taken out of this
+/// process's environment, so that no process this one starts carries it: not a later restart,
+/// and not the installer of an update, whose new run would say it wrongly.
+///
+/// # Safety
+///
+/// It changes the process's environment: call it at the start, before any other thread runs.
+pub unsafe fn take_update_not_installed() -> bool {
+    let marked = std::env::var_os(UPDATE_NOT_INSTALLED_ENV).is_some_and(|value| value == "1");
+    // SAFETY: the caller runs it before any other thread, which could read the environment.
+    unsafe { std::env::remove_var(UPDATE_NOT_INSTALLED_ENV) };
+    marked
 }
 
 /// How often to ask for the single-instance lock. A process started by a restart asks for five
@@ -58,20 +75,33 @@ impl Relaunch {
         Ok(Self::plan(&executable, std::env::var_os("APPIMAGE").as_deref(), std::env::args_os().skip(1)))
     }
 
-    fn command(&self) -> Command {
+    /// The command of the new process. `update_not_installed` marks it as started after an
+    /// update that could not be put in place.
+    fn command(&self, update_not_installed: bool) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.arguments).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         // Under the AppImage the new run starts from the host's environment, as the first one
         // did: its own start sets the AppImage's values again.
         astarot_app_identity::appimage::restore_host_environment(&mut command);
         command.env(RESTARTED_ENV, "1");
+        if update_not_installed {
+            command.env(UPDATE_NOT_INSTALLED_ENV, "1");
+        } else {
+            command.env_remove(UPDATE_NOT_INSTALLED_ENV);
+        }
         command
     }
 
     /// Starts the new process and returns without waiting for it. Call it last, once the core
     /// has stopped and the single-instance lock is let go.
     pub fn start(&self) -> std::io::Result<()> {
-        self.command().spawn().map(drop)
+        self.command(false).spawn().map(drop)
+    }
+
+    /// Starts the new process as [`Self::start`] does, telling it that the update this run was
+    /// to put in place at its end could not be: it starts as the version that ran, and says so.
+    pub fn start_after_failed_update(&self) -> std::io::Result<()> {
+        self.command(true).spawn().map(drop)
     }
 }
 
@@ -107,11 +137,23 @@ mod tests {
     #[test]
     fn the_command_carries_the_program_and_arguments_and_no_console_streams() {
         let plan = Relaunch { program: PathBuf::from("astarot-app"), arguments: os(&["a", "b"]) };
-        let command = plan.command();
+        let command = plan.command(false);
         assert_eq!(command.get_program(), OsStr::new("astarot-app"));
         assert_eq!(command.get_args().collect::<Vec<_>>(), [OsStr::new("a"), OsStr::new("b")]);
         // The new run is told that a restart started it.
         assert!(command.get_envs().any(|(name, value)| name == OsStr::new(RESTARTED_ENV) && value == Some(OsStr::new("1"))));
+    }
+
+    #[test]
+    fn only_a_restart_after_an_update_that_failed_says_so() {
+        let plan = Relaunch { program: PathBuf::from("astarot-app"), arguments: Vec::new() };
+        let mark = |update_not_installed: bool| {
+            let command = plan.command(update_not_installed);
+            command.get_envs().find(|(name, _)| *name == OsStr::new(UPDATE_NOT_INSTALLED_ENV)).map(|(_, value)| value.map(OsStr::to_os_string))
+        };
+        assert_eq!(mark(true), Some(Some(OsString::from("1"))));
+        // Any other restart takes the mark away, also when this run was given it.
+        assert_eq!(mark(false), Some(None));
     }
 
     #[test]

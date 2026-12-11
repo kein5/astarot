@@ -1,27 +1,28 @@
-//! The Updater page of the settings: the version that runs, whether a newer one is out, and
-//! fetching it.
+//! The Updater page of the settings: the version that runs, whether a newer one is out,
+//! fetching it, and installing it.
 //!
-//! The rules are the shipping app's (`Updater.tsx`, `appUpdate.ts`, `AppUpdateController.tsx`),
-//! as far as this app goes: it fetches an update and verifies its signature, and does not yet
-//! install it.
+//! The rules are the shipping app's (`Updater.tsx`, `appUpdate.ts`, `AppUpdateController.tsx`).
+//! Where the shipping app fetches and installs with one button, this page keeps the two steps
+//! apart: the file is fetched and its signature verified first, and then installed.
 //!
 //! - The page says the version that runs, and what an update can do for this copy of the app:
-//!   one the user installed with the installer fetches updates here; a ZIP, a tar.gz or a
-//!   read-only AppImage is updated by hand; a package manager's copy and a development build
-//!   never look.
+//!   one the user installed with the installer, an AppImage in a folder that can be written and
+//!   the tar.gz install their updates here; a ZIP or a read-only AppImage is updated by hand; a
+//!   package manager's copy and a development build never look.
 //! - "Check for updates" asks on the update channel chosen. The start-up check, which the core
 //!   runs while "Check for updates at start" is on, reaches the page as the core's own line
 //!   (`/run/software_update_info`). A check the user did not press says nothing when it fails.
-//! - A newer version is offered with the way to its release notes. On a copy that fetches
+//! - A newer version is offered with the way to its release notes. On a copy that installs its
 //!   updates, a button fetches its file and verifies the signature; the fetch shows how far it
-//!   has come and can be stopped. Nothing is run or replaced: the page says that the file was
-//!   verified, and that installing it from here is not ready.
+//!   has come and can be stopped. Once the file was verified, a button installs it and restarts
+//!   the app, as the shipping app's does. The install checks the signature again over what it
+//!   puts in place. When it fails, the page says why, and the running version stays.
 //! - The update channel and the start-up check are settings, shown only for copies that look
 //!   for updates. That the start-up check asks at each start is said under its name, and what it
 //!   asks and sends are the hint after that sentence.
 //!
 //! Opening the page asks nothing of the network: a check starts with its button, and a fetch
-//! with its own.
+//! with its own. Nothing is installed but by the install's own button.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -35,7 +36,7 @@ use astarot_i18n::keys::config_page::updater as page_text;
 use astarot_i18n::keys::cpui::settings::updater as text;
 use astarot_i18n::keys::{app_update, fork_distribution};
 use astarot_i18n::{Key, tr};
-use astarot_platform::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode, UpdateService, UrlOpener};
+use astarot_platform::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateInstallResult, UpdateMode, UpdateService, UrlOpener};
 use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, progress, setting_group, status_readout};
 use serde_json::{Value, json};
@@ -82,6 +83,8 @@ pub enum UpdateStatus {
     Fetching,
     /// Its file was fetched and its signature holds.
     Verified,
+    /// The verified file is being put in place, or is in place and the app restarts.
+    Installing,
 }
 
 /// The words of a failure, by the fixed name the updater gave: the shipping app's texts for
@@ -91,6 +94,10 @@ pub fn failure_key(reason: &str) -> Key {
         "update_check_manifest" | "update_check_no_platform" => app_update::errors::UPDATE_METADATA_MISSING,
         "update_download_failed" => app_update::errors::UPDATE_DOWNLOAD_FAILED,
         "update_signature_invalid" => app_update::errors::UPDATE_SIGNATURE_INVALID,
+        "update_install_failed" => app_update::errors::UPDATE_INSTALL_FAILED,
+        "update_install_not_writable" => text::INSTALL_NOT_WRITABLE,
+        "update_install_holds_user_data" => text::INSTALL_HOLDS_USER_DATA,
+        "update_not_checked" => app_update::errors::UPDATE_NOT_CHECKED,
         "update_unsupported" | "package_manager" | "development_build" | "unsupported_install" | "unreadable_version" | "no_updater" => {
             app_update::errors::UPDATE_UNSUPPORTED
         }
@@ -108,19 +115,19 @@ pub fn percent(progress: UpdateFetchProgress) -> Option<u64> {
 /// What a copy of the app is told about its updates, by how it was installed.
 pub fn policy_key(mode: &UpdateMode, kind: &str) -> Key {
     match (mode, kind) {
-        (UpdateMode::Install, _) => text::POLICY_FETCH,
+        (UpdateMode::Install, _) => app_update::policy::INSTALL,
         (UpdateMode::PackageManager(_), _) => app_update::policy::PACKAGE_MANAGER,
         (UpdateMode::Manual, "windows_portable") => app_update::policy::WINDOWS_PORTABLE,
-        (UpdateMode::Manual, "linux_archive") => app_update::policy::LINUX_ARCHIVE,
         (UpdateMode::Manual, "appimage_read_only") => app_update::policy::APPIMAGE_READ_ONLY,
         _ => app_update::policy::DISABLED,
     }
 }
 
-/// A check or a fetch that runs on a thread of its own.
+/// A check, a fetch or an install that runs on a thread of its own.
 enum Job {
     Check { result: Receiver<UpdateCheckResult>, asked_by_user: bool, channel: UpdateChannel },
     Fetch { result: Receiver<UpdateFetchResult>, received: Arc<AtomicU64>, total: Arc<AtomicU64>, cancel: Arc<AtomicBool>, channel: UpdateChannel },
+    Install { result: Receiver<UpdateInstallResult> },
 }
 
 /// The page over the app's updater.
@@ -144,6 +151,8 @@ pub struct UpdaterPage {
     /// Whether the last fetch was stopped by the user.
     stopped: bool,
     job: Option<Job>,
+    /// The install is ready, and the app restarts to finish it: taken once ([`Self::take_restart`]).
+    restart: bool,
     /// The number of the core's last line about its own check that was taken.
     info_seq: u64,
     /// The channel what the page found belongs to (an offer, or that nothing is newer): another
@@ -166,6 +175,7 @@ impl Default for UpdaterPage {
             failure: None,
             stopped: false,
             job: None,
+            restart: false,
             info_seq: 0,
             offered_on: None,
             link_failed: Arc::new(Mutex::new(None)),
@@ -191,9 +201,15 @@ impl UpdaterPage {
         self.offered.as_ref()
     }
 
-    /// Whether a check or a fetch runs: no other is started meanwhile.
+    /// Whether a check, a fetch or an install runs, or the app restarts for an install: no other
+    /// is started meanwhile.
     pub fn is_busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.status == UpdateStatus::Installing
+    }
+
+    /// Whether an install is ready and the app is to restart now to finish it. True once.
+    pub fn take_restart(&mut self) -> bool {
+        std::mem::take(&mut self.restart)
     }
 
     /// Starts a check on `channel`, on a thread of its own. Not while another check or a fetch
@@ -243,6 +259,30 @@ impl UpdaterPage {
             .ok();
         self.job = Some(Job::Fetch { result, received, total, cancel, channel });
         self.status = UpdateStatus::Fetching;
+        self.failure = None;
+        self.stopped = false;
+        self.changed = false;
+        true
+    }
+
+    /// Starts installing the verified version on a thread of its own. Only once its file was
+    /// verified, on a copy that installs its updates, and not while anything else runs. When the
+    /// install is ready the app restarts ([`Self::take_restart`]).
+    pub fn install(&mut self, updater: &Arc<dyn UpdateService>) -> bool {
+        if self.is_busy() || self.status != UpdateStatus::Verified || updater.mode() != UpdateMode::Install {
+            return false;
+        }
+        let Some(version) = self.verified.clone() else { return false };
+        let (send, result) = channel_pair();
+        let updater = Arc::clone(updater);
+        std::thread::Builder::new()
+            .name("astarot-update-install".to_owned())
+            .spawn(move || {
+                let _ = send.send(updater.install_update(&version));
+            })
+            .ok();
+        self.job = Some(Job::Install { result });
+        self.status = UpdateStatus::Installing;
         self.failure = None;
         self.stopped = false;
         self.changed = false;
@@ -299,6 +339,15 @@ impl UpdaterPage {
                 }
                 Err(TryRecvError::Disconnected) => Some((self.take_fetch(UpdateFetchResult::Failed { reason: "update_download_failed".to_owned() }, asked_on), asked_on)),
             },
+            // An install says nothing of what is out on a channel.
+            Some(Job::Install { result }) => {
+                match result.try_recv() {
+                    Ok(installed) => self.take_install(installed),
+                    Err(TryRecvError::Empty) => self.job = Some(Job::Install { result }),
+                    Err(TryRecvError::Disconnected) => self.take_install(UpdateInstallResult::Failed { reason: "update_install_failed".to_owned() }),
+                }
+                None
+            }
             None => None,
         };
         // The page's own check or fetch found out how things are on the channel chosen now: what
@@ -413,6 +462,28 @@ impl UpdaterPage {
         }
     }
 
+    /// What an install ended with. A ready one restarts the app, and the page stays on it until
+    /// the app ends. A failed one says why; a file whose signature no longer holds, or none that
+    /// was verified, is fetched again, and anything else can be installed again.
+    fn take_install(&mut self, installed: UpdateInstallResult) {
+        match installed {
+            UpdateInstallResult::Ready { .. } => {
+                self.status = UpdateStatus::Installing;
+                self.restart = true;
+            }
+            UpdateInstallResult::Failed { reason } => {
+                if matches!(reason.as_str(), "update_signature_invalid" | "update_not_checked") {
+                    self.verified = None;
+                    self.verified_at = None;
+                    self.status = if self.offered.is_some() { UpdateStatus::Available } else { UpdateStatus::Idle };
+                } else {
+                    self.status = UpdateStatus::Verified;
+                }
+                self.failure = Some(reason);
+            }
+        }
+    }
+
     /// What the core's own check said since the last look: a newer version is an offer. That
     /// nothing is newer is not taken from it: it also says so when it did not ask.
     fn take_core_check(&mut self, link: &CoreLink, config: &Config) {
@@ -475,7 +546,7 @@ impl UpdaterPage {
         let busy = self.is_busy();
         let small = theme.typography.description;
         let quiet = theme.palette.description_text;
-        let (mut check, mut fetch, mut stop, mut open_notes) = (false, false, false, false);
+        let (mut check, mut fetch, mut stop, mut install, mut open_notes) = (false, false, false, false, false);
         let status = self.status.clone();
         let offered = self.offered.clone();
         let fetched = self.fetch_progress();
@@ -518,6 +589,7 @@ impl UpdaterPage {
                                 ui.text(path.to_string_lossy().into_owned()).mono().text_size(small).selectable();
                             }
                         }
+                        UpdateStatus::Installing => status_readout(ui, theme, ReadoutTone::Info, &tr!(app_update::status::INSTALLING).to_string()),
                     }
                     if self.changed {
                         status_readout(ui, theme, ReadoutTone::Info, &tr!(text::CHANGED, version = version_of(&offered)).to_string());
@@ -537,6 +609,16 @@ impl UpdaterPage {
                     if looks {
                         page.section(ui, sections::UPDATER_CHECK, |ui, page| {
                             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                                if mode == UpdateMode::Install && status == UpdateStatus::Verified {
+                                    // The version whose file was verified is the one installed.
+                                    let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
+                                    let words = tr!(app_update::INSTALL, version = verified).to_string();
+                                    let button = ui.button(&words).primary().disabled(busy).response();
+                                    if !busy {
+                                        page.tab_stop(&button);
+                                    }
+                                    install = button.clicked() && !busy;
+                                }
                                 if mode == UpdateMode::Install && matches!(status, UpdateStatus::Available | UpdateStatus::Fetching) {
                                     if status == UpdateStatus::Fetching {
                                         let button = ui.button(tr!(text::STOP)).outline().response();
@@ -648,6 +730,10 @@ impl UpdaterPage {
         if stop {
             self.stop_fetch();
         }
+        if install {
+            self.install(updater);
+            ui.request_repaint();
+        }
         if open_notes {
             let url = offered.as_ref().map_or_else(|| RELEASES_URL.to_owned(), |offered| offered.notes_url.clone());
             let failed = urls.open(&url).is_err().then_some(url);
@@ -681,6 +767,10 @@ mod tests {
         assert_eq!(failure_key("update_check_no_platform"), app_update::errors::UPDATE_METADATA_MISSING);
         assert_eq!(failure_key("update_download_failed"), app_update::errors::UPDATE_DOWNLOAD_FAILED);
         assert_eq!(failure_key("update_signature_invalid"), app_update::errors::UPDATE_SIGNATURE_INVALID);
+        assert_eq!(failure_key("update_install_failed"), app_update::errors::UPDATE_INSTALL_FAILED);
+        assert_eq!(failure_key("update_install_not_writable"), text::INSTALL_NOT_WRITABLE);
+        assert_eq!(failure_key("update_install_holds_user_data"), text::INSTALL_HOLDS_USER_DATA);
+        assert_eq!(failure_key("update_not_checked"), app_update::errors::UPDATE_NOT_CHECKED);
         assert_eq!(failure_key("package_manager"), app_update::errors::UPDATE_UNSUPPORTED);
         assert_eq!(failure_key("a_later_one"), app_update::errors::UPDATE_CHECK_FAILED, "one this screen has no name for");
     }
@@ -698,9 +788,10 @@ mod tests {
 
     #[test]
     fn a_copy_is_told_what_updates_it_by_how_it_was_installed() {
-        assert_eq!(policy_key(&UpdateMode::Install, "windows_installer"), text::POLICY_FETCH);
+        for kind in ["windows_installer", "appimage", "linux_archive"] {
+            assert_eq!(policy_key(&UpdateMode::Install, kind), app_update::policy::INSTALL, "{kind}");
+        }
         assert_eq!(policy_key(&UpdateMode::Manual, "windows_portable"), app_update::policy::WINDOWS_PORTABLE);
-        assert_eq!(policy_key(&UpdateMode::Manual, "linux_archive"), app_update::policy::LINUX_ARCHIVE);
         assert_eq!(policy_key(&UpdateMode::Manual, "appimage_read_only"), app_update::policy::APPIMAGE_READ_ONLY);
         assert_eq!(policy_key(&UpdateMode::PackageManager("deb".into()), "package_manager"), app_update::policy::PACKAGE_MANAGER);
         assert_eq!(policy_key(&UpdateMode::Disabled, "development"), app_update::policy::DISABLED);
