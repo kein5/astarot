@@ -308,7 +308,8 @@ impl InAppVoicevox {
     }
 
     /// The worker for `style` on `device`, started (after its measurement) unless one with that
-    /// device and voice model already runs. `cancelled` stops the wait.
+    /// device and voice model already runs. `cancelled` stops the wait, and a stop that comes
+    /// after the call cancels it, also when such a worker runs by then.
     pub fn prepare(&self, device: Device, style: u32, cancelled: &dyn Fn() -> bool) -> Result<(), SpeechError> {
         self.worker(device, style, cancelled).map(|_| ())
     }
@@ -319,26 +320,29 @@ impl InAppVoicevox {
         let overtaken = || shared.stops.load(Ordering::SeqCst) != stops;
         let files = (shared.locate)(style).map_err(SpeechError::from_code)?;
         let _one = locked(&shared.starting);
-        if let Some(worker) = locked(&shared.worker).as_ref()
-            && worker.alive.load(Ordering::SeqCst)
-            && worker.device == device
-            && worker.model == files.model
-        {
-            return Ok(worker.clone());
-        }
-        // Another voice model or device, or a worker that ended: start again.
-        if let Some(old) = locked(&shared.worker).take() {
-            old.end();
-        }
-        {
-            // Shown under the lock that a stop sets the state under: a stop that came since `stops`
-            // was read (as the voice was looked up, or another start ran) has left it stopped, and
-            // the start begins nothing. One that comes later finds it starting and stops it.
+        let old = {
+            // Asked under the locks a stop takes, before the worker is looked at: a stop that came
+            // since `stops` was read (as the voice was looked up, or another start ran) has left
+            // it stopped, and the start neither reuses nor ends the worker that another start has
+            // kept since. A stop that comes later finds it starting and stops it.
+            let mut current = locked(&shared.worker);
             let mut state = locked(&shared.state);
             if overtaken() {
                 return Err(SpeechError::new(Code::Cancelled));
             }
+            if let Some(worker) = current.as_ref()
+                && worker.alive.load(Ordering::SeqCst)
+                && worker.device == device
+                && worker.model == files.model
+            {
+                return Ok(worker.clone());
+            }
+            // Another voice model or device, or a worker that ended: start again.
             *state = State::Starting { device, model: files.model.clone() };
+            current.take()
+        };
+        if let Some(old) = old {
+            old.end();
         }
         let started = self.start(&files, device, style, &|| overtaken() || cancelled());
         let mut current = locked(&shared.worker);
@@ -845,6 +849,38 @@ mod tests {
         assert!(launcher.launches().is_empty(), "no process begins");
         voicevox.prepare(Device::Gpu, 3, &|| false).unwrap();
         assert_eq!(voicevox.status()["state"], "ready", "the next start");
+    }
+
+    /// A start that a stop overtook as it looked up the voice neither ends nor reuses the worker
+    /// that another start has kept since: it is cancelled, and that worker stays.
+    #[test]
+    fn an_overtaken_start_leaves_the_next_starts_worker() {
+        let launcher = FakeLauncher::new(2.0);
+        let (looking, looked) = (channel(), channel::<()>());
+        let voicevox = InAppVoicevox::new(launcher.clone(), {
+            let (told, wait, first) = (looking.0, Mutex::new(looked.1), AtomicBool::new(true));
+            Arc::new(move |_style| {
+                if first.swap(false, Ordering::SeqCst) {
+                    told.send(()).unwrap();
+                    wait.lock().unwrap().recv().unwrap();
+                }
+                Ok(files())
+            })
+        });
+        let overtaken = thread::spawn({
+            let voicevox = voicevox.clone();
+            move || voicevox.prepare(Device::Gpu, 3, &|| false)
+        });
+        looking.1.recv().unwrap();
+        // Text to speech goes off and on again, and the next start keeps a worker on the CPU.
+        voicevox.stop();
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        let stops = launcher.stops.load(Ordering::SeqCst);
+        looked.0.send(()).unwrap();
+        assert_eq!(overtaken.join().unwrap().unwrap_err().code(), "cancelled");
+        assert_eq!(voicevox.status()["state"], "ready");
+        assert_eq!(voicevox.placement().map(|placement| placement.runs), Some(Device::Cpu), "the next start's worker runs");
+        assert_eq!(launcher.stops.load(Ordering::SeqCst), stops, "and nothing ended it");
     }
 
     /// Checks that what waits for the worker's lock, held here as `current`, does not hold the
