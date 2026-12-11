@@ -112,11 +112,9 @@ ASTAROT単体は一番重い実測構成でもVRAM 4.0 GiBとRAM 1.6 GiBでし�
 | 使い方 | GPU（VRAM） | システムRAM | CPU |
 |---|---|---|---|
 | 字幕やおしゃべりAIだけ（GPU機能なし） | 内蔵GPUでも可 | 16 GiB | 4コア以上 |
-| 会話補助（VOICEVOXの読み上げまで） | 6 GiB級 | 16 GiB | 6コア以上 |
+| 会話補助（VOICEVOXの読み上げまで） | 8 GiB級 | 16 GiB | 6コア以上 |
 | 会話補助（Irodori-TTSの読み上げ、低遅延待機オン含む） | 12 GiB級 | 16 GiB | 6コア以上 |
 | フル装備をVRで併用 | 12 GiB級 | 16 GiB（余裕を見るなら32 GiB） | 8コア以上 |
-
-「会話補助（VOICEVOXの読み上げまで）」の6 GiB級は、音声認識にReazonSpeech v2 Q8を使う場合の見積もり（合計約5.9 GiB）です。Qwen3-ASR 0.6B Q8を使うと合計約6.1 GiBになり、6 GiB級を少し超えます。
 
 ## 注意
 
