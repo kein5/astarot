@@ -1725,7 +1725,7 @@ enum Versioned {
     No,
 }
 
-/// Whether `name` is one an update of this app gives ([`new_file_in`], [`new_folder_in`]):
+/// Whether `name` is one [`new_folder_in`] gives an update directory:
 /// `prefix`, then the version where it carries one, then the process's number and the try's,
 /// each joined by `-`. A name the user gave that only starts the same way is not one.
 fn made_by_an_update(name: &OsStr, prefix: &str, versioned: Versioned) -> bool {
