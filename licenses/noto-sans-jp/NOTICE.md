@@ -20,11 +20,11 @@ commit `66a36c8c94b1a5d992ee4e7f392fccfe4945767c`, unmodified.
 
 ## Distribution note
 
-The font file is kept unmodified as an external file under `fonts/`. Default
-current Tauri releases omit it until the CPUI switch; when
-`--include-cpui-fonts` (or `ASTAROT_INCLUDE_CPUI_FONTS=1`) is enabled,
-`tools/app_resources.py` stages it into `_internal/fonts/` alongside
-`_internal/licenses/noto-sans-jp/` (`OFL.txt` and `NOTICE.md`) for both Windows
-(ZIP and NSIS installer) and Linux (`tar.gz` and AppImage) packages. The CPUI
-executable (`astarot-app`) remains disconnected from release packaging
-(ADR-020 D5).
+The font file is kept unmodified as an external file under `fonts/`. From
+0.9.0-beta.1 the release packages hold the CPUI app (`astarot-app`, installed
+as `astarot`), and their builds pass `--include-cpui-fonts` (or
+`ASTAROT_INCLUDE_CPUI_FONTS=1`): `tools/app_resources.py` stages the font into
+`_internal/fonts/` alongside `_internal/licenses/noto-sans-jp/` (`OFL.txt` and
+`NOTICE.md`). On Windows it is in the ZIP, which the NSIS installer downloads;
+on Linux in the `tar.gz`, the AppImage, the deb and the rpm. The Tauri packages
+up to 0.8.x did not bundle it.

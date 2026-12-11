@@ -1,6 +1,65 @@
 {
   "about": "License texts for Rust crates whose published package carries none. tools/rust_licenses.py ships these in place of the package's own files and fails on any other crate without them. Each entry names the crate and version it was checked for; a new version needs a new review.",
   "crates": {
+    "accesskit-0.25.2": {
+      "license": "MIT OR Apache-2.0",
+      "files": {
+        "AUTHORS": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/AUTHORS",
+        "LICENSE-APACHE": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-APACHE",
+        "LICENSE-MIT": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-MIT",
+        "LICENSE.chromium": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE.chromium"
+      },
+      "note": "The package carries no license file; these are the repository root's at the commit the package was published from (.cargo_vcs_info.json). The README says that AUTHORS lists the authors for copyright purposes and that significant portions are derived from Chromium under LICENSE.chromium (BSD-style)."
+    },
+    "accesskit_atspi_common-0.21.1": {
+      "license": "MIT OR Apache-2.0",
+      "files": {
+        "AUTHORS": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/AUTHORS",
+        "LICENSE-APACHE": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-APACHE",
+        "LICENSE-MIT": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-MIT",
+        "LICENSE.chromium": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE.chromium"
+      },
+      "note": "The package carries no license file; these are the repository root's at the commit the package was published from (.cargo_vcs_info.json). The README says that AUTHORS lists the authors for copyright purposes and that significant portions are derived from Chromium under LICENSE.chromium (BSD-style)."
+    },
+    "accesskit_consumer-0.39.2": {
+      "license": "MIT OR Apache-2.0",
+      "files": {
+        "AUTHORS": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/AUTHORS",
+        "LICENSE-APACHE": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-APACHE",
+        "LICENSE-MIT": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-MIT",
+        "LICENSE.chromium": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE.chromium"
+      },
+      "note": "The package carries no license file; these are the repository root's at the commit the package was published from (.cargo_vcs_info.json). The README says that AUTHORS lists the authors for copyright purposes and that significant portions are derived from Chromium under LICENSE.chromium (BSD-style)."
+    },
+    "accesskit_unix-0.24.1": {
+      "license": "MIT OR Apache-2.0",
+      "files": {
+        "AUTHORS": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/AUTHORS",
+        "LICENSE-APACHE": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-APACHE",
+        "LICENSE-MIT": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-MIT",
+        "LICENSE.chromium": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE.chromium"
+      },
+      "note": "The package carries no license file; these are the repository root's at the commit the package was published from (.cargo_vcs_info.json). The README says that AUTHORS lists the authors for copyright purposes and that significant portions are derived from Chromium under LICENSE.chromium (BSD-style)."
+    },
+    "accesskit_windows-0.35.2": {
+      "license": "MIT OR Apache-2.0",
+      "files": {
+        "AUTHORS": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/AUTHORS",
+        "LICENSE-APACHE": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-APACHE",
+        "LICENSE-MIT": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-MIT",
+        "LICENSE.chromium": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE.chromium"
+      },
+      "note": "The package carries no license file; these are the repository root's at the commit the package was published from (.cargo_vcs_info.json). The README says that AUTHORS lists the authors for copyright purposes and that significant portions are derived from Chromium under LICENSE.chromium (BSD-style)."
+    },
+    "accesskit_winit-0.34.2": {
+      "license": "Apache-2.0",
+      "files": {
+        "AUTHORS": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/AUTHORS",
+        "LICENSE-APACHE": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE-APACHE",
+        "LICENSE.chromium": "https://github.com/AccessKit/accesskit/blob/f3026222559c7f5f46d8f25cb7404de68eb149f0/LICENSE.chromium"
+      },
+      "note": "The package carries no license file; these are the repository root's at the commit the package was published from (.cargo_vcs_info.json). The README says that AUTHORS lists the authors for copyright purposes and that significant portions are derived from Chromium under LICENSE.chromium (BSD-style). This crate is under Apache-2.0 alone (its Cargo.toml), so the MIT text is left out."
+    },
     "alloc-stdlib-0.3.0": {
       "license": "BSD-3-Clause",
       "files": {
@@ -29,12 +88,35 @@
       },
       "note": "Repository root at the commit the package was published from."
     },
+    "drm-fourcc-2.2.0": {
+      "license": "MIT",
+      "files": {
+        "LICENSE": "https://github.com/danielzfranklin/drm-fourcc-rs/blob/bb1b81f184650e1418e1dce512e34071675206d7/LICENSE"
+      },
+      "note": "The repository had no license file at the commit the package was published from (7b9f80060ffd4b35cd236437e65a17fb517d163c); the MIT text above was added later (\"Add license text\", 2023-07-23) and names no holder. Cargo.toml names the author, Daniel Franklin. Used by smithay-client-toolkit on Linux."
+    },
     "dwrote-0.11.5": {
       "license": "MPL-2.0",
       "files": {
         "LICENSE": "https://www.mozilla.org/media/MPL/2.0/index.txt"
       },
       "note": "The repository has no license file at the published commit (5bbe910f7156213cdbaca4e1addfe85ea8b421ef); its source files carry the MPL-2.0 header. The text is Mozilla's canonical MPL-2.0. Source: https://crates.io/crates/dwrote/0.11.5"
+    },
+    "fluent-langneg-0.13.1": {
+      "license": "Apache-2.0 OR MIT",
+      "files": {
+        "LICENSE-APACHE": "https://github.com/projectfluent/fluent-langneg-rs/blob/7fdc590466ea63ca2367ac10fb1b881fe561f1a8/LICENSE-APACHE",
+        "LICENSE-MIT": "https://github.com/projectfluent/fluent-langneg-rs/blob/7fdc590466ea63ca2367ac10fb1b881fe561f1a8/LICENSE-MIT"
+      },
+      "note": "Repository root at the commit the package was published from (.cargo_vcs_info.json)."
+    },
+    "intl_pluralrules-7.0.2": {
+      "license": "Apache-2.0/MIT",
+      "files": {
+        "LICENSE-APACHE": "https://github.com/zbraniecki/pluralrules/blob/d0715d5b7cca72e228d6e6c4de154bd30dfdd06a/intl_pluralrules/LICENSE-APACHE",
+        "LICENSE-MIT": "https://github.com/zbraniecki/pluralrules/blob/d0715d5b7cca72e228d6e6c4de154bd30dfdd06a/intl_pluralrules/LICENSE-MIT"
+      },
+      "note": "The intl_pluralrules/ folder of the repository at the commit the package was published from (.cargo_vcs_info.json); the published package leaves the files out."
     },
     "libappindicator-sys-0.9.0": {
       "license": "Apache-2.0 OR MIT",

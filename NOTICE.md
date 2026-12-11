@@ -92,13 +92,14 @@ The CPUI desktop interface uses the variable font Noto Sans JP
 font file placed in `fonts/`. Noto Sans JP is licensed under the SIL Open Font
 License 1.1, Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved
 Font Name 'Source'. The full license text and provenance are in
-`licenses/noto-sans-jp/`. Default Tauri release packages do not bundle this
-font yet; staging into `_internal/fonts/` alongside
-`_internal/licenses/noto-sans-jp/` (`OFL.txt` and `NOTICE.md`) for Windows
-(ZIP and NSIS installer) and Linux (`tar.gz` and AppImage) is opt-in via
-`--include-cpui-fonts` (or `ASTAROT_INCLUDE_CPUI_FONTS=1`), while the CPUI
-executable (`astarot-app`) itself remains disconnected from release packaging
-(ADR-020 D5).
+`licenses/noto-sans-jp/`. From 0.9.0-beta.1 the release packages carry the CPUI
+app (`astarot-app`, installed as `astarot`) and bundle this font in
+`_internal/fonts/`, with `_internal/licenses/noto-sans-jp/` (`OFL.txt` and
+`NOTICE.md`) beside it: on Windows in the ZIP, which the NSIS installer
+downloads and unpacks, and on Linux in the `tar.gz`, the AppImage, the deb and
+the rpm. `tools/build_windows.py` and the Linux candidate build stage it with
+`--include-cpui-fonts` (or `ASTAROT_INCLUDE_CPUI_FONTS=1`); without that flag,
+as in the Tauri packages up to 0.8.x, the font is not bundled.
 
 | Component | File | Version | Size | SHA-256 | License |
 |---|---|---|---|---|---|
@@ -223,9 +224,12 @@ file the user chooses.
 
 ## Rust crates in VRCT-VOX builds
 
-The application (`astarot`) and the RVC worker (`astarot-rvc-worker`) are built
-from Rust crates. Every build lists the crates compiled into these two
-executables for its platform, with each crate's license, in
+The application, the RVC worker (`astarot-rvc-worker`) and the VOICEVOX worker
+(`astarot-voicevox-worker`) are built from Rust crates. From 0.9.0-beta.1 the
+application installed as `astarot` is the CPUI app (`native/app`, the Cargo
+package `astarot-app`); up to 0.8.x it was the Tauri app (`src-tauri`). Every
+build lists the crates compiled into these executables for its platform, the
+Tauri app's included, with each crate's license, in
 `_internal/licenses/rust/README.md` (`crates.json` holds the same list), and
 carries the license texts each crate publishes in
 `_internal/licenses/rust/<crate>-<version>/`. `tools/rust_licenses.py` makes
@@ -322,8 +326,10 @@ Google's web speech requests or carry that library's default key.
 
 The crates are under permissive licenses (MIT, Apache-2.0, BSD, ISC, Zlib,
 Unicode-3.0, CC0-1.0 and similar), except a few, such as `cssparser`,
-`selectors` and `dwrote`, under the Mozilla Public License 2.0. VRCT-VOX does
-not modify them. The source code of every listed crate, these included, is on
+`selectors` and `dwrote`, under the Mozilla Public License 2.0, which only the
+Tauri app uses. Where a crate offers a choice that includes a copyleft license,
+such as `self_cell` (Apache-2.0 OR GPL-2.0-only) in the CPUI app, ASTAROT uses
+it under the permissive one. VRCT-VOX does not modify them. The source code of every listed crate, these included, is on
 crates.io at the version listed (`https://crates.io/crates/<crate>/<version>`),
 except `sudachi` (sudachi.rs, Apache-2.0, Works Applications), which is taken
 from its GitHub repository at the commit of the tag v0.6.11
@@ -343,6 +349,12 @@ A few crates publish no license text in their package. For those, the texts
 come from the crate's own repository or from the license's canonical text, as
 recorded with their sources in
 [`licenses/rust/supplements.json`](licenses/rust/supplements.json).
+
+The CPUI app uses AccessKit (`accesskit` and its platform crates, MIT OR
+Apache-2.0, `accesskit_winit` Apache-2.0) for screen readers. AccessKit's
+authors state that significant portions of it are derived from Chromium's
+accessibility code, under Chromium's BSD-style license; that text is in each
+AccessKit folder as `LICENSE.chromium`, with the `AUTHORS` list.
 
 ## SudachiDict (hiragana and romaji readings)
 
@@ -421,13 +433,29 @@ limits, and the voice choice repeats them for the chosen character.
 VOICEVOX ENGINE (LGPL-3.0) is not used, bundled or downloaded; connecting to a
 VOICEVOX ENGINE that the user installs (ADR-008) conveys nothing.
 
+## Windows installer (NSIS)
+
+From 0.9.0-beta.1 `tools/nsis_installer.py` builds the Windows installer with
+NSIS 3.13 (Nullsoft Scriptable Install System), the archive the Tauri project
+redistributes (`tauri-apps/binary-releases`, the one the Tauri CLI downloads
+for its own NSIS installers), and the `nsis_tauri_utils` 0.5.3 plugin (MIT OR
+Apache-2.0, the Tauri project), each pinned by size and SHA-256 in
+[`tools/nsis/nsis-tools.json`](tools/nsis/nsis-tools.json). The setup
+executable and the uninstaller it writes contain NSIS's installer stub and
+plug-ins (zlib/libpng license) and its LZMA decompressor (Common Public License
+1.0, with the authors' exception for code linked to it). ASTAROT does not modify
+NSIS; its source code, the LZMA module included, is published at
+[nsis.sourceforge.io](https://nsis.sourceforge.io/Download) and
+[github.com/kichik/nsis](https://github.com/kichik/nsis), and we will provide a
+copy of the NSIS 3.13 source on request through this repository's Issues.
+
 ## Windows installer download component
 
 The Windows installer uses NScurl. Its retained notices for NScurl, Brotli,
 curl, nghttp2, OpenSSL, zlib and Zstandard are embedded in the setup executable
 under `$PLUGINSDIR/licenses/nscurl/` and can be read by extracting the installer
-with 7-Zip, even if the application download fails. Both Windows application
-ZIPs also include these texts in `_internal/licenses/nscurl/` (the `../nscurl/`
+with 7-Zip, even if the application download fails. The Windows application
+ZIP also includes these texts in `_internal/licenses/nscurl/` (the `../nscurl/`
 directory relative to the installed copy of this NOTICE).
 The retained source copies are in
 [`src-tauri/nsis/licenses/nscurl/`](src-tauri/nsis/licenses/nscurl/).
