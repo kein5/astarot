@@ -75,7 +75,16 @@ const ASR_LOADS: [(&str, Load); 2] = [("qwen3-asr-06b-q8", Load::mib(1007, 168))
 /// Text to speech on the bundled speech.cpp server, by the catalog id of its model: Irodori-TTS
 /// v4.1 F16 at the end of its low-latency standby (3,055 MiB; 2,211 MiB without the standby
 /// before the first speech).
-const TTS_LOADS: [(&str, Load); 1] = [("irodori-v41-f16", Load::mib(3055, 190))];
+///
+/// Irodori-TTS v5 Small and v5 Small MF (Q8_0) were measured on 2026-12-11 on the same PC with
+/// speech.cpp 0.16.0, the bundled server started as the app starts it, by the same counters, at
+/// the highest steady value seen with and without the standby and after sentences of up to 290
+/// characters. Their VRAM depends on what was read before: v5 2,005 MiB with the standby after
+/// short sentences, 2,888 MiB after long ones without it; MF 1,984 MiB, and 3,019 MiB after long
+/// sentences once the standby had failed. The RAM is the speech process's alone, without the
+/// rest of the app (about 8 MiB less than the whole app's increase on 2026-12-06).
+const TTS_LOADS: [(&str, Load); 3] =
+    [("irodori-v41-f16", Load::mib(3055, 190)), ("irodori-v5-q8", Load::mib(2888, 219)), ("irodori-v5-mf-q8", Load::mib(3019, 204))];
 /// The in-app VOICEVOX after its first speech (DirectML).
 const VOICEVOX_IN_APP: Load = Load::mib(162, 142);
 /// The RVC worker, by its execution provider. Automatic is counted as DirectML, the smaller.
@@ -1028,6 +1037,14 @@ mod tests {
             local_translation_off_cpu: false,
         };
         assert_eq!(loads(&settings, true), [Load::mib(0, 853), ASR, ASR, CHAT_READING, TTS, RVC_CUDA]);
+        // Irodori-TTS v5 Small and v5 Small MF are measured too (2026-12-11).
+        for (id, file, load) in [
+            ("irodori-v5-q8", "Irodori-TTS-1.3B-v5-Q8_0.gguf", Load::mib(2888, 219)),
+            ("irodori-v5-mf-q8", "Irodori-TTS-1.3B-MF-v5-Q8_0.gguf", Load::mib(3019, 204)),
+        ] {
+            let v5 = speech_servers(json!({ "japanese": { "model": model(id, file), "device": "Vulkan1" } }));
+            assert_eq!(loads(&Settings { speech_servers: &v5, ..settings }, true)[4], load, "{id}");
+        }
         // Without a separate GPU the speech models are held in the main memory, and the voice
         // changer, refused on the CPU, is not known.
         let cpu_only = loads(&settings, false);
