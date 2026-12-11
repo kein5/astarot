@@ -437,7 +437,8 @@ pub struct Settings<'a> {
     /// The devices in-app VOICEVOX is asked for (true: the GPU) by the messages queued or
     /// speaking and by speech made apart from the queue, each as it was accepted
     /// (`VoiceEventBus::voicevox_devices`): a change of tab leaves them, and one asked for
-    /// another device than the worker's start replaces the worker.
+    /// another device than the worker's start replaces the worker. Counted while text to speech
+    /// is on.
     pub voicevox_asked: &'a [bool],
     pub direct: &'a DirectSettings,
     /// The conversion that runs, with the options its start took; None while none runs, when the
@@ -507,11 +508,14 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
         Prediction::of(Some(placed(VOICEVOX_IN_APP, placement)), cpu)
     };
     // The devices the next reads ask for: the saved one for a start or a message read now in
-    // Japanese, and the one each message queued or speaking, or speech made apart from the queue,
-    // was accepted with, which a change of tab leaves.
-    let asked: Vec<bool> = in_app.then_some(settings.voicevox_on_gpu).into_iter().chain(settings.voicevox_asked.iter().copied()).collect();
+    // Japanese, and while text to speech is on, the one each message queued or speaking, or
+    // speech made apart from the queue, was accepted with, which a change of tab leaves. Turned
+    // off, it empties the queue and ends the worker before it answers (`disable_tts`): what it
+    // holds meanwhile counts as nothing, as a switch that is off does.
+    let messages = if settings.tts_on { settings.voicevox_asked } else { &[] };
+    let asked: Vec<bool> = in_app.then_some(settings.voicevox_on_gpu).into_iter().chain(messages.iter().copied()).collect();
     match running.voicevox {
-        Some(worker) if settings.tts_on || !asked.is_empty() => {
+        Some(worker) if settings.tts_on || in_app => {
             tts = tts.and(voicevox(worker.on_gpu));
             // A read asked for another device than the worker's start replaces the worker once it
             // has ended it: that device counts too where it is another memory, so that nothing
@@ -1174,10 +1178,11 @@ mod tests {
         assert_eq!(queued(&none, &[true], true), VOICEVOX_IN_APP, "no worker: the queued message starts one");
         assert_eq!(queued(&none, &[true, false], true), VOICEVOX_IN_APP.add(VOICEVOX_IN_APP.in_ram()), "each memory once");
         assert_eq!(queued(&on_cpu, &[true], false), VOICEVOX_IN_APP.in_ram(), "without a separate GPU: once");
-        // Off, a message still speaking keeps the worker it reads with.
-        let speaking = Settings { voice: &voicevox, tts_roles: &[], voicevox_asked: &[false], ..saved.settings(&on_cpu) };
-        assert_eq!(loads(&speaking, true)[4], VOICEVOX_IN_APP.in_ram());
-        assert_eq!(loads(&Settings { voicevox_asked: &[], ..speaking }, true)[4], Load::default(), "nothing speaking: released");
+        // Off: turning it off empties the queue and ends the worker before it answers; what a
+        // message still reads meanwhile counts as nothing, as a switch that is off does.
+        let off = Settings { voice: &voicevox, tts_roles: &[], voicevox_asked: &[true], ..saved.settings(&on_cpu) };
+        assert_eq!(loads(&off, true)[4], Load::default());
+        assert_eq!(loads(&Settings { running: &none, ..off }, true)[4], Load::default(), "no worker: nothing to start");
     }
 
     /// The voice changer counts a conversion that runs by the device its start took, and one not

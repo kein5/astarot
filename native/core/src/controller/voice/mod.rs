@@ -1958,6 +1958,9 @@ impl Core {
         });
         // A start that would be refused reads in no role, and loads nothing.
         let roles = Voice::roles_of(self, &settings, self.config().read(keys::ENABLE_TRANSLATION)).unwrap_or_default();
+        // Where in-app VOICEVOX's worker runs and what its start asked for (of the same worker),
+        // and the devices the speech accepted asks it for, read as one state.
+        let (placement, asked) = read_together(|| voice.voicevox.placement(), || voice.bus.voicevox_devices());
         VoiceBudget {
             tts_on: enabled || starting,
             // Text to speech that is on starts no server when the tab changes: only a start reads
@@ -1967,14 +1970,13 @@ impl Core {
             // it reads, and a proxy answer, in Japanese or English whatever they are.
             spoken_roles: if enabled { spoken_roles(roles, self.talk_proxy_open()) } else { Vec::new() },
             voicevox_on_gpu: matches!(settings.voicevox_device_on(voice.tts_platform()), astarot_tts::settings::Device::Gpu),
-            // Where it runs and what it was asked for, read together: of the same worker.
-            voicevox_running: voice.voicevox.placement().map(|placement| resource_budget::VoicevoxWorker {
+            voicevox_running: placement.map(|placement| resource_budget::VoicevoxWorker {
                 on_gpu: placement.runs == astarot_voicevox::protocol::Device::Gpu,
                 asked_gpu: placement.asked == astarot_voicevox::protocol::Device::Gpu,
             }),
             // Chat queued in Japanese stays when the tab changes, with the device it was accepted
             // with: the settings' change that would change it empties the queue.
-            voicevox_asked: voice.bus.voicevox_devices().into_iter().map(|device| device == astarot_tts::settings::Device::Gpu).collect(),
+            voicevox_asked: asked.into_iter().map(|device| device == astarot_tts::settings::Device::Gpu).collect(),
             rvc_on: conversion.is_some(),
             conversion,
         }
@@ -2544,6 +2546,29 @@ mod tests {
         assert_eq!(core.voice_budget().tts_on, false);
     }
 
+    // #1971: where in-app VOICEVOX's worker runs and what the speech asks it for are read as one
+    // state: a worker started and its message ended between the two reads are not both missed.
+    #[test]
+    fn the_worker_and_the_speech_are_read_as_one_state() {
+        use std::cell::RefCell;
+        let script = |placements: Vec<Option<u8>>, asked: Vec<Vec<u8>>| {
+            let placements = RefCell::new(placements.into_iter());
+            let asked = RefCell::new(asked.into_iter());
+            read_together(|| placements.borrow_mut().next().expect("read once more"), || asked.borrow_mut().next().expect("read once more"))
+        };
+        // No worker when it is read; a message waiting then started one and ended before the
+        // speech was read: the worker is read again, and both while it changed.
+        assert_eq!(script(vec![None, Some(1), Some(1)], vec![vec![], vec![]]), (Some(1), vec![]));
+        // A message waiting when the speech is read starts a worker before the worker is read
+        // again: both are read again, the message ended by then.
+        assert_eq!(script(vec![None, Some(1), Some(1)], vec![vec![1], vec![]]), (Some(1), vec![]));
+        // Nothing changed: read once.
+        assert_eq!(script(vec![Some(0), Some(0)], vec![vec![1]]), (Some(0), vec![1]));
+        // A change at every read: the last reads after the tries.
+        let last = u8::try_from(READ_TOGETHER_TRIES).unwrap();
+        assert_eq!(script((0..=last).map(Some).collect(), vec![vec![]; READ_TOGETHER_TRIES]), (Some(last), vec![]));
+    }
+
     // #1971: a proxy answer is spoken in Japanese or English whatever languages text to speech
     // reads in (`speak_proxy_answer`): while a proxy session is open, a message read now may be in
     // Japanese, which starts in-app VOICEVOX's worker. The test reads your language in English.
@@ -2592,6 +2617,28 @@ mod tests {
         owners.heard(&registry, Profile::Japanese, None);
         assert!(token.wait(Duration::from_secs(2)));
         assert!(new.join(Duration::from_secs(2)));
+    }
+}
+
+/// How many times [`read_together`] reads again while the worker changes between its reads.
+const READ_TOGETHER_TRIES: usize = 4;
+
+/// Reads `placement` and `asked` as one state ([`Core::voice_budget`]): in-app VOICEVOX's worker
+/// and the speech bus keep them under locks of their own. The worker's is read again after the
+/// speech's, and both again while it changed meanwhile, so that a message that starts a worker
+/// and ends between the two reads is not missed by both. After [`READ_TOGETHER_TRIES`] changes in
+/// a row the last reads count: a worker takes milliseconds to change, the reads microseconds.
+fn read_together<P: PartialEq, A>(placement: impl Fn() -> P, asked: impl Fn() -> A) -> (P, A) {
+    let mut before = placement();
+    let mut tries = 0;
+    loop {
+        let devices = asked();
+        let after = placement();
+        tries += 1;
+        if after == before || tries == READ_TOGETHER_TRIES {
+            return (after, devices);
+        }
+        before = after;
     }
 }
 
