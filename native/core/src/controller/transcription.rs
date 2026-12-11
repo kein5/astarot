@@ -859,11 +859,7 @@ impl Core {
         // (#1999). The switches' requests take turns (`/lock/set/transcription_*`).
         let losses = on.mute_sync_losses.unwrap_or_else(|| self.transcription.mute_sync_losses());
         // Safe mode counts it as on while its start waits for the server and the device (#1971).
-        let feature = match source {
-            Source::Mic => super::readiness::Feature::TranscriptionSend,
-            Source::Speaker => super::readiness::Feature::TranscriptionReceive,
-        };
-        let _start = self.budget_start(feature);
+        let _start = self.budget_start(super::readiness::Feature::transcription(source));
         if self.realtime_toggles() {
             return self.enable_realtime_toggle(source, on, losses, &microphone);
         }

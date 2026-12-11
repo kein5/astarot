@@ -1304,6 +1304,10 @@ impl Core {
     /// the microphone: read again where the session is placed ([`super::microphone`]).
     fn start_realtime_session(self: &Arc<Self>, source: Source, expected: u64, prepared: Options, microphone: &Ticket<'_>) -> Result<(), String> {
         let i = index(source);
+        // Safe mode counts the session as its switch on from here (#1971): a start from Settings
+        // asks for the session before it drains the previous owner, which may have ended, and
+        // places its own owner only after that.
+        let _start = self.budget_start(super::readiness::Feature::transcription(source));
         // The bundled server the start was prepared on (#1242), read before any lock is taken.
         let profile = self.recognition_profile(source);
         let lifecycle = self.audio_devices().lock_source(source);
@@ -1884,6 +1888,12 @@ mod tests {
         assert!(session.close(std::time::Duration::from_secs(3)));
         assert!(core.realtime().state().requested[0]);
         assert_eq!(on()[1], false, "a session that has ended");
+        // A start of a new session that drains the ended one counts from its beginning
+        // (`start_realtime_session`), as the switch's own start does.
+        let start = core.budget_start(super::super::readiness::Feature::transcription(Source::Mic));
+        assert_eq!(on()[1], true, "a new start while the ended owner is drained");
+        drop(start);
+        assert_eq!(on()[1], false);
         core.stop_realtime(Some(RealtimeSource(Source::Mic)));
     }
 
