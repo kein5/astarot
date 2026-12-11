@@ -599,10 +599,22 @@ impl Translators {
         self.changed(provider);
     }
 
+    /// What the provider has now, for [`Translators::restore`].
+    fn previous(&self, provider: Provider) -> Previous {
+        Previous { session: self.session(provider), recent: self.recent.lock().unwrap().get(&provider).cloned() }
+    }
+
     /// [`Translators::commit`], giving back what the provider had before.
     fn swap(&self, provider: Provider, connected: &Connected) -> Previous {
-        let previous = Previous { session: self.session(provider), recent: self.recent.lock().unwrap().get(&provider).cloned() };
+        let previous = self.previous(provider);
         self.commit(provider, connected);
+        previous
+    }
+
+    /// [`Translators::forget`], giving back what the provider had before.
+    fn take(&self, provider: Provider) -> Previous {
+        let previous = self.previous(provider);
+        self.forget(provider);
         previous
     }
 
@@ -688,6 +700,22 @@ impl Core {
     /// back, and `false` says so; `save` puts back what it wrote before it failed.
     fn swap_then_save(&self, provider: Provider, connected: &Connected, save: impl FnOnce() -> bool) -> bool {
         let previous = self.translation.swap(provider, connected);
+        if save() {
+            return true;
+        }
+        self.translation.restore(provider, previous);
+        false
+    }
+
+    /// [`Core::swap_then_save`] for a save that leaves `engine` without a session: deleting its
+    /// key, alone or with the OpenAI-compatible URL. The session goes first, so a message
+    /// admitted once the save started a new translation history does not send its text with the
+    /// deleted key or to the URL before (AR-05 in `docs/spec/atomicity.md`, #2126); with no
+    /// session it checks the engine again under the credential lock, after the save
+    /// ([`Core::ensure_translator`]). When `save` fails (`false`), the previous session comes back.
+    pub(super) fn drop_then_save(&self, engine: &str, save: impl FnOnce() -> bool) -> bool {
+        let Some(provider) = Provider::from_engine(engine) else { return save() };
+        let previous = self.translation.take(provider);
         if save() {
             return true;
         }
@@ -826,7 +854,11 @@ impl Core {
     /// live session lists, which may be asked again, so the session is read under the credential
     /// lock and put back under it only while no save or delete has put in or dropped a session
     /// since. Otherwise theirs stands: a deleted key's session does not come back (#2054). The
-    /// catalog's use of an entry chooses the model outside the key's lock key.
+    /// catalog's use of an entry chooses the model outside the key's lock key. The choice starts a
+    /// new translation history (`TRANSLATION_HISTORY_SETTINGS`), so the session with the model
+    /// comes in first: a message admitted from then on does not send its text to the model before
+    /// (AR-05 in `docs/spec/atomicity.md`, #2126). Storing the choice does not fail, so nothing is
+    /// put back.
     pub(super) fn set_model(&self, provider: Provider, Text(model): Text) -> Reply {
         let (_, selected, invalid) = model_keys(provider).expect("a provider with models");
         let refused = || error(invalid, self.config().read_json(selected));
@@ -843,8 +875,8 @@ impl Core {
             return refused();
         }
         session.model = Some(model.clone());
-        self.config().store_json(selected, json!(model));
         self.translation.clients.lock().unwrap().insert(provider, session);
+        self.config().store_json(selected, json!(model));
         ok(self.config().read_json(selected))
     }
 
@@ -933,40 +965,34 @@ impl Core {
             },
             None => None,
         };
-        {
-            let _guard = self.credential_lock.lock().unwrap();
-            if snapshot() != previous {
-                return failed();
+        let _guard = self.credential_lock.lock().unwrap();
+        if snapshot() != previous {
+            return failed();
+        }
+        // The URL starts a new translation history as the key does, so both are saved after the
+        // session changes, and a failed save of the key puts the URL back.
+        let save = |key: Option<&str>| {
+            if self.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(url)).is_err() {
+                return false;
             }
-            let save_url = || self.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(url)).is_ok();
-            if let (Some(key), Some(connected)) = (&key, &connected) {
-                // The URL starts a new translation history as the key does, so both are saved
-                // after the session comes in, and a failed save of the key puts the URL back.
-                let saved = self.swap_then_save(Provider::OpenAiCompatible, connected, || {
-                    if !save_url() {
-                        return false;
-                    }
-                    if self.config().update_key(keys::AUTH_KEYS, engine, Some(key)).is_ok() {
-                        return true;
-                    }
-                    let _ = self.config().write_json(keys::OPENAI_COMPATIBLE_URL, previous.0.clone());
-                    false
-                });
-                if !saved {
-                    return Reply::status(500, "Internal error");
-                }
-                self.publish_compatible(connected);
-            } else if !save_url() {
+            if self.config().update_key(keys::AUTH_KEYS, engine, key).is_ok() {
+                return true;
+            }
+            let _ = self.config().write_json(keys::OPENAI_COMPATIBLE_URL, previous.0.clone());
+            false
+        };
+        if let (Some(key), Some(connected)) = (&key, &connected) {
+            if !self.swap_then_save(Provider::OpenAiCompatible, connected, || save(Some(key))) {
                 return Reply::status(500, "Internal error");
             }
-        }
-        if key.is_none() {
-            // `delOpenAICompatibleAuthKey`, which takes the credential lock itself and drops the
-            // session.
-            self.delete_translation_key(
-                engine,
-                Some((keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, keys::SELECTED_OPENAI_COMPATIBLE_MODEL)),
-            );
+            self.publish_compatible(connected);
+        } else {
+            // `delOpenAICompatibleAuthKey` with the URL, under the same hold of the credential
+            // lock: the session goes, then the URL and the key are saved (#2126).
+            if !self.drop_then_save(engine, || save(None)) {
+                return Reply::status(500, "Internal error");
+            }
+            self.key_deleted(engine, Some((keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST, keys::SELECTED_OPENAI_COMPATIBLE_MODEL)));
         }
         ok(json!({ "url": url, "auth_key": key }))
     }
@@ -1718,13 +1744,6 @@ impl Core {
         self.keep_checked(engine, provider, &checked)
     }
 
-    /// Drops the session of an engine whose key was deleted ([`Core::delete_translation_key`]).
-    pub(super) fn forget_translator(&self, engine: &str) {
-        if let Some(provider) = Provider::from_engine(engine) {
-            self.translation.forget(provider);
-        }
-    }
-
     /// The settings a check of `engine` connects with now ([`KeyedBasis`]).
     fn keyed_basis(&self, engine: &str, provider: Provider, keys: &AuthKeys) -> KeyedBasis {
         let config = self.config();
@@ -1958,15 +1977,28 @@ mod tests {
         assert_eq!(core.config().read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL), Value::Null);
     }
 
-    /// A secret store that notes, as a translation key reaches it, the key of that provider's
-    /// session at that moment. The settings write a key here after they stored it, which started
-    /// a new translation history (`TRANSLATION_HISTORY_SETTINGS`).
+    /// A secret store that notes, as a translation key reaches it or is deleted from it, the key
+    /// of that provider's session at that moment. The settings write or delete a key here after
+    /// they stored the change, which started a new translation history
+    /// (`TRANSLATION_HISTORY_SETTINGS`).
     #[derive(Default)]
     struct SessionAtSave {
         entries: Mutex<HashMap<String, String>>,
         core: Mutex<std::sync::Weak<Core>>,
         /// The key written, and the key of the provider's session then.
         seen: Mutex<Vec<(String, Option<String>)>>,
+        /// The entry deleted, and the key of the provider's session then.
+        deleted: Mutex<Vec<(String, Option<String>)>>,
+    }
+
+    impl SessionAtSave {
+        /// The key of the session of the provider whose translation key `entry` holds, when it is
+        /// one.
+        fn session_now(&self, entry: &str) -> Option<Option<String>> {
+            let core = self.core.lock().unwrap().upgrade()?;
+            let provider = entry.strip_prefix("AUTH_KEYS/").and_then(Provider::from_engine)?;
+            Some(core.translation.session(provider).and_then(|s| s.key))
+        }
     }
 
     impl crate::config::secrets::SecretStore for SessionAtSave {
@@ -1977,16 +2009,16 @@ mod tests {
             Ok(self.entries.lock().unwrap().get(entry).cloned())
         }
         fn write(&self, entry: &str, value: &str) -> Result<(), crate::config::secrets::StoreError> {
-            let core = self.core.lock().unwrap().upgrade();
-            let provider = entry.strip_prefix("AUTH_KEYS/").and_then(Provider::from_engine);
-            if let (Some(core), Some(provider)) = (core, provider) {
-                let session = core.translation.session(provider).and_then(|s| s.key);
+            if let Some(session) = self.session_now(entry) {
                 self.seen.lock().unwrap().push((value.to_string(), session));
             }
             self.entries.lock().unwrap().insert(entry.to_string(), value.to_string());
             Ok(())
         }
         fn delete(&self, entry: &str) -> Result<(), crate::config::secrets::StoreError> {
+            if let Some(session) = self.session_now(entry) {
+                self.deleted.lock().unwrap().push((entry.to_string(), session));
+            }
             self.entries.lock().unwrap().remove(entry);
             Ok(())
         }
@@ -2107,6 +2139,130 @@ mod tests {
             assert_eq!(settings(&core), before, "{provider:?}: a setting changed");
         }
         assert!(!moved.seen_under("/compatible/v1").is_empty(), "the pair was checked before its save failed");
+    }
+
+    // #2126, AR-05 in `docs/spec/atomicity.md`: deleting a translation key stored the deletion
+    // first, which started a new translation history, and dropped the key's session after it. A
+    // message admitted between them read the session and sent its text with the deleted key.
+    // Saving the OpenAI-compatible URL with an empty key saved the URL, let the credential lock
+    // go, and deleted the key and its session only then, so a message admitted between sent its
+    // text to the URL before. The session now goes first, so when the deletion reaches the secret
+    // store (after the settings stored it) the provider has no session.
+    #[test]
+    fn a_key_s_session_is_gone_before_the_key_is_deleted() {
+        use astarot_translation::fake::FakeProviders;
+        let fake = FakeProviders::start();
+        let moved = FakeProviders::start();
+        let store = Arc::new(SessionAtSave::default());
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core_with_store(dir.path(), faked(&fake), store.clone());
+        *store.core.lock().unwrap() = Arc::downgrade(&core);
+        core.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(fake.url_of("/compatible/v1"))).unwrap();
+        for provider in [Provider::DeepL, Provider::Groq, Provider::OpenAiCompatible] {
+            core.config().update_key(keys::AUTH_KEYS, provider.engine(), Some("older")).unwrap();
+            older_session(&core, provider, fake.url());
+        }
+        let groq = (keys::SELECTABLE_GROQ_MODEL_LIST, keys::SELECTED_GROQ_MODEL);
+        let deletes: [(Provider, Box<dyn Fn() -> Reply>); 3] = [
+            (Provider::DeepL, Box::new(|| core.delete_translation_key("DeepL_API", None))),
+            (Provider::Groq, Box::new(|| core.delete_translation_key("Groq_API", Some(groq)))),
+            (
+                Provider::OpenAiCompatible,
+                Box::new(|| core.set_compatible_key_and_url(&json!({ "url": moved.url_of("/compatible/v1"), "auth_key": "" }))),
+            ),
+        ];
+        let mut early = Vec::new();
+        for (provider, delete) in deletes {
+            let before = store.deleted.lock().unwrap().len();
+            assert_eq!(delete().status, 200, "{provider:?}");
+            let deleted = store.deleted.lock().unwrap()[before..].to_vec();
+            assert!(!deleted.is_empty(), "{provider:?}: the deletion did not reach the store");
+            early.extend(deleted.into_iter().filter(|(_, session)| session.is_some()).map(|(entry, _)| entry));
+            assert!(core.translation.session(provider).is_none(), "{provider:?}: the session stayed");
+            assert_eq!(core.config().read_json(keys::AUTH_KEYS)[provider.engine()], Value::Null, "{provider:?}");
+        }
+        assert!(early.is_empty(), "deleted while the key's session was in: {early:?}");
+        assert_eq!(core.config().read_json(keys::OPENAI_COMPATIBLE_URL), json!(moved.url_of("/compatible/v1")));
+    }
+
+    // #2126: when deleting the key fails, the session dropped for it comes back with its models,
+    // and nothing else changes: the engine, its models and the selection stay, and a URL saved
+    // with the empty key is put back. The delete fails only when the setting's check refuses it,
+    // which no request brings about: here the saved keys are not a table.
+    #[test]
+    fn a_key_whose_delete_fails_brings_back_its_session() {
+        use astarot_translation::fake::FakeProviders;
+        let fake = FakeProviders::start();
+        let moved = FakeProviders::start();
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), faked(&fake));
+        core.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(fake.url_of("/compatible/v1"))).unwrap();
+        for provider in [Provider::Groq, Provider::OpenAiCompatible] {
+            older_session(&core, provider, fake.url());
+        }
+        core.config().put(keys::AUTH_KEYS.name(), Value::Null);
+        let settings = |core: &Core| {
+            let config = core.config();
+            (
+                config.read_json(keys::SELECTABLE_TRANSLATION_ENGINE_STATUS),
+                config.read_json(keys::SELECTABLE_GROQ_MODEL_LIST),
+                config.read_json(keys::SELECTED_GROQ_MODEL),
+                config.read_json(keys::SELECTABLE_OPENAI_COMPATIBLE_MODEL_LIST),
+                config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL),
+                config.read_json(keys::OPENAI_COMPATIBLE_URL),
+                config.get(keys::AUTH_KEYS.name()),
+            )
+        };
+        let before = settings(&core);
+        let groq = (keys::SELECTABLE_GROQ_MODEL_LIST, keys::SELECTED_GROQ_MODEL);
+        let deletes: [(Provider, Box<dyn Fn() -> Reply>); 2] = [
+            (Provider::Groq, Box::new(|| core.delete_translation_key("Groq_API", Some(groq)))),
+            (
+                Provider::OpenAiCompatible,
+                Box::new(|| core.set_compatible_key_and_url(&json!({ "url": moved.url_of("/compatible/v1"), "auth_key": null }))),
+            ),
+        ];
+        for (provider, delete) in deletes {
+            assert_eq!(delete().status, 500, "{provider:?}");
+            let session = core.translation.session(provider).expect("the session before came back");
+            assert_eq!((session.base, session.key.as_deref()), (fake.url(), Some("older")), "{provider:?}");
+            let recent = core.translation.recent.lock().unwrap().get(&provider).map(|(_, models)| models.clone());
+            assert_eq!(recent, Some(vec!["older".to_string()]), "{provider:?}: the models before came back");
+            assert_eq!(settings(&core), before, "{provider:?}: a setting changed");
+        }
+    }
+
+    // #2126, AR-05: choosing a model stored the choice first, which started a new translation
+    // history, and put in the session with the model after it. A message admitted between them
+    // read the session and sent its text to the model before. The session with the model now
+    // comes in first. The test holds the settings while the choice runs (`Config::update` keeps
+    // their lock while its change runs), so the choice waits to store itself, and the session
+    // has the new model by then.
+    #[test]
+    fn a_model_s_session_is_in_before_the_choice_is_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let provider = Provider::Groq;
+        let session = Session { base: "http://127.0.0.1:9".into(), key: Some("k".into()), client_id: None, model: Some("older".into()) };
+        core.translation.commit(provider, &Connected { session, models: vec!["older".into(), "newer".into()] });
+        let model = || core.translation.session(provider).and_then(|s| s.model);
+        let (seen, reply) = std::thread::scope(|scope| {
+            let mut choice = None;
+            let mut seen = None;
+            core.config().update(keys::ENABLE_TRANSLATION.name(), |value| {
+                choice = Some(scope.spawn(|| core.set_model(provider, Text("newer".into()))));
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while model().as_deref() != Some("newer") && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                seen = model();
+                value.clone()
+            });
+            (seen, choice.expect("the choice ran").join().unwrap())
+        });
+        assert_eq!(seen.as_deref(), Some("newer"), "the choice was stored before the session with the model came in");
+        assert_eq!(reply.status, 200);
+        assert_eq!(core.config().read_json(keys::SELECTED_GROQ_MODEL), json!("newer"));
     }
 
     #[test]

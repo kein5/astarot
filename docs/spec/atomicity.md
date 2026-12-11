@@ -72,6 +72,8 @@ In PR #2019, saving the LM Studio or Ollama URL advances the generation of the t
 
 Saving a translation API key took the opposite order until #2125: the key was saved first and the connection replaced after it. `AUTH_KEYS` advances the history's generation too, so a translation accepted in between was sent with the previous key, and its answer stayed in the history of the new generation. Option (b) of decision 2 in PR #2019 kept that order as AE-05. Item 3 of decision set 288 (2026-12-11) changed it, and a key's save now takes the same order as the URL's: the new key's connection is put in first, then the key is saved (with the URL, for the OpenAI-compatible pair). When the save itself fails, the previous connection and its model list come back, and a URL saved with the key is put back (`swap_then_save` in `native/core/src/controller/translation.rs`).
 
+Deleting a translation key, saving the OpenAI-compatible URL with an empty key and choosing a model kept the old order until #2126: the setting was stored first, and the connection changed after it. They now change the connection first too. A delete drops the key's connection before it deletes the key, and the OpenAI-compatible URL saved with an empty key is saved in the same hold of `credential_lock`, after the connection is dropped. When the delete fails, the connection comes back (`drop_then_save` in `native/core/src/controller/translation.rs`). A model choice puts in the connection with the model before it stores the choice.
+
 ### AR-06: Build answers and notices from what was committed
 
 Build a request's answer and the notices to the UI from the values the flow committed inside the lock. Do not answer success from a state read after the lock was let go.
@@ -209,6 +211,8 @@ PR #2019の前の`set_server_url`は、新しいURLを動いている接続の�
 PR #2019では、LM StudioとOllamaのURLの保存が翻訳の履歴の世代を進める（`TRANSLATION_HISTORY_SETTINGS`）。そのため、接続を先に入れ替え、URLをあとで保存する。逆の順番だと、その間に受け付けた翻訳が古いサーバーへ送られ、答えが新しい世代の履歴に残る。
 
 翻訳のAPIキーの保存は、#2125まで逆の順番（キーを先に保存し、そのあとで接続を入れ替える）だった。`AUTH_KEYS`も履歴の世代を進めるので、その間に受け付けた翻訳は前のキーで送られ、答えが新しい世代の履歴に残った。PR #2019の判断2の（b）で、この順番をAE-05として残していた。判断セット288の判断3（2026-12-11）でこれを改め、キーの保存もURLと同じ順番にした。新しいキーの接続を先に入れ、そのあとでキーを保存する（OpenAI互換のURLとキーの組では、URLも）。保存そのものが失敗したときは、前の接続とそのモデルの一覧を戻し、キーと一緒に保存したURLも戻す（`native/core/src/controller/translation.rs`の`swap_then_save`）。
+
+翻訳のキーの削除、OpenAI互換のURLを空のキーと一緒に保存すること、モデルの選択は、#2126まで前の順番（設定を先に書き、そのあとで接続を変える）のままだった。これらも、接続を先に変える。削除は、キーを消す前に、そのキーの接続を外す。空のキーと一緒に保存するOpenAI互換のURLは、同じ`credential_lock`の中で、接続を外したあとに保存する。削除が失敗したときは、外した接続を戻す（`native/core/src/controller/translation.rs`の`drop_then_save`）。モデルの選択は、そのモデルの接続を入れてから、選択を保存する。
 
 ### AR-06：答えと知らせは、確定した中身から作る
 
