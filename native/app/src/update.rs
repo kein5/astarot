@@ -28,8 +28,9 @@
 //! signature once more over the very bytes it puts in place, and the app restarts:
 //!
 //! - The Windows installer is copied to a folder of its own in `%TEMP%`. Once the app has ended
-//!   and its core has stopped, it runs with the arguments the shipping updater gives it
-//!   (`/P /UPDATE /R /ARGS …`, [`installer_parameters`]): it replaces the app and starts it again.
+//!   and its core has stopped, it is checked once more and runs with the arguments the shipping
+//!   updater gives it (`/P /UPDATE /R /ARGS …`, [`installer_parameters`]): it replaces the app and
+//!   starts it again.
 //! - A writable AppImage is replaced in one rename, as the Tauri shell does (`replace_appimage`
 //!   of `src-tauri/src/app_update.rs`), and the app starts the new file.
 //! - The tar.gz, which only this app installs, is unpacked beside the app's folder. Once the app
@@ -851,8 +852,10 @@ enum Pending {
     Restart,
     /// The new version is unpacked at `unpacked`, and takes the place of the app's `folder`.
     SwapFolder { unpacked: PathBuf, folder: PathBuf },
-    /// The installer copied to `installer` runs and replaces the app.
-    RunInstaller { installer: PathBuf },
+    /// The installer copied to `installer` runs and replaces the app. It is checked once more,
+    /// right before it starts, against the release's `signature` and the `version` it named: the
+    /// copy waits in `%TEMP%` until the app has ended.
+    RunInstaller { installer: PathBuf, signature: String, version: semver::Version },
 }
 
 /// Starts an installer with its arguments, without waiting for it.
@@ -990,18 +993,18 @@ impl AppUpdater {
             .clone()
             .filter(|verified| verified.version.to_string() == version)
             .ok_or(Fault::new(InstallError::NotFetched, "nothing_verified"))?;
-        let key = text_of_base64(&self.public_key).and_then(|text| PublicKey::decode(&text).ok());
-        let signature = text_of_base64(&verified.signature).and_then(|text| Signature::decode(&text).ok());
-        let (Some(key), Some(signature)) = (key, signature) else {
-            return Err(Fault::new(InstallError::Signature, "signature_unreadable"));
-        };
+        let (key, signature) = self.signature_of(&verified.signature)?;
         // A fetch does not clear the folder under the file while it is installed.
         let _one_at_a_time = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
         // An install asked again takes the place of the one before.
         self.discard_pending();
         let check = Check { key: &key, signature: &signature, version: &verified.version };
         let pending = match &self.install {
-            InstallKind::WindowsInstaller => Pending::RunInstaller { installer: stage_installer(&verified.path, &self.temp, &check)? },
+            InstallKind::WindowsInstaller => Pending::RunInstaller {
+                installer: stage_installer(&verified.path, &self.temp, &check)?,
+                signature: verified.signature.clone(),
+                version: verified.version.clone(),
+            },
             InstallKind::AppImage => {
                 let appimage = self.place.appimage.as_deref().ok_or(Fault::new(InstallError::Unsupported, "appimage_unknown"))?;
                 replace_appimage(appimage, &verified.path, &check)?;
@@ -1038,12 +1041,20 @@ impl AppUpdater {
         folders_trade_in_one_step(parent)
     }
 
+    /// The project's key and the release's `signature` (as `latest.json` gives it), read.
+    fn signature_of(&self, signature: &str) -> Result<(PublicKey, Signature), Fault> {
+        let key = text_of_base64(&self.public_key).and_then(|text| PublicKey::decode(&text).ok());
+        let signature = text_of_base64(signature).and_then(|text| Signature::decode(&text).ok());
+        key.zip(signature).ok_or(Fault::new(InstallError::Signature, "signature_unreadable"))
+    }
+
     /// Finishes the install the app restarts for, once the app has ended and its core has
     /// stopped. `arguments` are this run's, which the new run gets.
     ///
     /// - The tar.gz's new folder and the old one trade places in one step. The old folder, now
     ///   where the new one was unpacked, goes at the next start.
-    /// - The Windows installer starts. It replaces the app and starts it again itself.
+    /// - The Windows installer is checked against its signature once more, and starts. It replaces
+    ///   the app and starts it again itself. A copy changed or gone meanwhile does not start.
     ///
     /// A failure leaves the app as it was, and is written to the log by its step. Call it while
     /// this run still holds the single-instance lock: a copy started meanwhile would take what
@@ -1053,9 +1064,13 @@ impl AppUpdater {
         let finished = match pending {
             Pending::Restart => return Finish::Restart,
             Pending::SwapFolder { unpacked, folder } => swap_folder(&unpacked, &folder).map(|()| Finish::Restart).inspect_err(|_| remove_staging_of(&unpacked)),
-            Pending::RunInstaller { installer } => {
+            Pending::RunInstaller { installer, signature, version } => {
                 let parameters = OsString::from(installer_parameters(arguments.iter().map(|argument| argument.to_string_lossy())));
-                (self.launch)(&installer, &parameters).map(|()| Finish::InstallerStarted).map_err(Fault::io("installer_start")).inspect_err(|_| {
+                let checked = self.signature_of(&signature).and_then(|(key, signature)| {
+                    verify_fetched(&installer, &Check { key: &key, signature: &signature, version: &version })
+                        .map_err(|fault| Fault { step: "installer_changed", ..fault })
+                });
+                checked.and_then(|()| (self.launch)(&installer, &parameters).map(|()| Finish::InstallerStarted).map_err(Fault::io("installer_start"))).inspect_err(|_| {
                     if let Some(folder) = installer.parent() {
                         let _ = std::fs::remove_dir_all(folder);
                     }
@@ -1076,7 +1091,7 @@ impl AppUpdater {
                 remove_staging_of(&unpacked);
                 true
             }
-            Some(Pending::RunInstaller { installer }) => {
+            Some(Pending::RunInstaller { installer, .. }) => {
                 if let Some(folder) = installer.parent() {
                     let _ = std::fs::remove_dir_all(folder);
                 }
@@ -2627,6 +2642,19 @@ mod tests {
         assert_eq!(updater.install_fetched("9.9.9"), Ok(()));
         assert_eq!(updater.finish_install(&[]), Finish::Failed { step: "installer_start" });
         assert!(installer_folders(&temp).is_empty());
+
+        // The copy changed, or went, while the app was ending: it does not start.
+        for change in [tamper_with as fn(&Path), |path: &Path| std::fs::remove_file(path).unwrap()] {
+            let (launch, started) = recording_launch();
+            let updater = fetched(InstallKind::WindowsInstaller, InstallPlace::default(), &release, "ASTAROT_9.9.9_x64-setup.exe", &updates).with_installer_launch(launch, temp.clone());
+            assert_eq!(updater.install_fetched("9.9.9"), Ok(()));
+            let staged = installer_folders(&temp);
+            assert_eq!(staged.len(), 1, "{staged:?}");
+            change(&temp.join(&staged[0]).join("ASTAROT_9.9.9_x64-setup.exe"));
+            assert_eq!(updater.finish_install(&[]), Finish::Failed { step: "installer_changed" });
+            assert!(started.lock().unwrap().is_empty());
+            assert!(installer_folders(&temp).is_empty());
+        }
 
         // The restart did not come: what was put aside for it is dropped.
         let (launch, started) = recording_launch();
