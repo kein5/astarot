@@ -3,7 +3,9 @@ import contextlib
 import datetime
 import importlib.util
 import io
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -179,6 +181,85 @@ class AdrCatalogFixtureTests(unittest.TestCase):
         self.assertReported("evidence 'native/missing.rs' does not exist")
         self.edit("adr-001-first-choice.md", "evidence:\n  - native/missing.rs\n", "")
         self.assertReported("evidence must list the files")
+
+    def test_paths_in_the_implementation_note_must_exist(self):
+        (self.root / "native/tts/src").mkdir(parents=True)
+        (self.root / "native/tts/src/client.rs").write_text("", encoding="utf-8")
+        # From the root, a path inside a crate and a file name alone; the rest are not the
+        # repository's files (a media type, a version, files outside it) and are left alone.
+        self.edit("adr-001-first-choice.md", "implementation_note: 実装した。",
+                  "implementation_note: native/tts の src/client.rs と client.rs。audio/pcm、0.3.0、DirectML.dll、TERMS.txt。")
+        self.assertEqual(self.errors(), [])
+        # A media type stays a word when the repository gets a folder of its name.
+        (self.root / "audio").mkdir()
+        (self.root / "audio/other.txt").write_text("", encoding="utf-8")
+        self.assertEqual(self.errors(), [])
+        # A path inside a crate still ends a path when the root gets a folder of its first name.
+        (self.root / "src").mkdir()
+        (self.root / "src/other.txt").write_text("", encoding="utf-8")
+        self.assertEqual(self.errors(), [])
+        # A folder written with a slash at its end is the same folder.
+        self.edit("adr-001-first-choice.md", "native/tts の", "native/tts/ の")
+        self.assertEqual(self.errors(), [])
+        self.edit("adr-001-first-choice.md", "native/tts/ の", "native/stt/ の")
+        self.assertReported("implementation_note names 'native/stt', which is not in the repository")
+        self.edit("adr-001-first-choice.md", "src/client.rs と", "src/server.rs と")
+        self.assertReported("implementation_note names 'src/server.rs'")
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_in_a_git_checkout_a_note_names_what_a_commit_holds(self):
+        # A file only in the working tree is not in a clean checkout of the commit (as in CI), so
+        # a note that names it is reported until the file is staged.
+        self.git("init", "-q")
+        (self.root / "native/tts").mkdir(parents=True)
+        (self.root / "native/tts/lib.rs").write_text("", encoding="utf-8")
+        self.edit("adr-001-first-choice.md", "implementation_note: 実装した。", "implementation_note: native/tts/lib.rs。")
+        # Nothing staged yet: git lists nothing, and the folder is not walked in its place.
+        self.assertReported("implementation_note names 'native/tts/lib.rs', which is not in the repository")
+        self.git("add", "-A")
+        self.assertEqual(self.errors(), [])
+        (self.root / "native/tts/new.rs").write_text("", encoding="utf-8")
+        self.edit("adr-001-first-choice.md", "native/tts/lib.rs。", "native/tts/new.rs。")
+        self.assertReported("implementation_note names 'native/tts/new.rs', which is not in the repository")
+        self.git("add", "native/tts/new.rs")
+        self.assertEqual(self.errors(), [])
+
+    @unittest.skipUnless(os.name == "posix" and sys.platform != "darwin" and shutil.which("git"),
+                         "a file name that is not UTF-8 needs a Linux file system and git")
+    def test_a_file_name_that_is_not_utf8_does_not_stop_the_check(self):
+        # git lists every file of the checkout, not only the ADRs; a name that is not UTF-8 is
+        # no ADR and no path a note can name, and the check goes on past it.
+        self.git("init", "-q")
+        try:
+            (self.root / os.fsdecode(b"\xff.bin")).write_bytes(b"")
+        except OSError:
+            self.skipTest("the file system refuses a name that is not UTF-8")
+        (self.root / "native/tts").mkdir(parents=True)
+        (self.root / "native/tts/lib.rs").write_text("", encoding="utf-8")
+        self.git("add", "-A")
+        self.assertEqual(self.errors(), [])
+        self.edit("adr-001-first-choice.md", "implementation_note: 実装した。", "implementation_note: native/stt。")
+        self.assertReported("implementation_note names 'native/stt'")
+
+    def test_an_old_implementation_check_is_named_but_is_no_error(self):
+        adrs = CATALOG.collect(self.root, [])
+        limit = datetime.date(2026, 11, 2) + datetime.timedelta(days=CATALOG.STALE_DAYS)
+        later = limit + datetime.timedelta(days=1)
+        self.assertEqual(CATALOG.stale(adrs, limit), [])
+        old = CATALOG.stale(adrs, later)
+        self.assertEqual(len(old), 2, old)
+        self.assertIn("adr-001-first-choice.md: implementation_checked is 2026-11-02", old[0])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(CATALOG.main(["--stale"], root=self.root, today=later), CATALOG.STALE_EXIT)
+            self.assertEqual(CATALOG.main(["--stale"], root=self.root, today=limit), 0)
+        self.assertEqual(self.errors(), [], "an old check is no error of --check")
+        # An ADR without the date (unknown, not_applicable) is never named.
+        self.edit("adr-001-first-choice.md", "implementation_status: implemented\nimplementation_checked: 2026-11-02\n",
+                  "implementation_status: not_applicable\n")
+        self.assertEqual(len(CATALOG.stale(CATALOG.collect(self.root, []), later)), 1)
 
     def test_unknown_everything_needs_no_evidence(self):
         self.edit("adr-001-first-choice.md", "validity: current", "validity: unknown")

@@ -135,6 +135,10 @@ const loadSwitches = async (b: BridgeStore, voice: { send?: (endpoint: string, d
         // A tag name stands in for the words that keep the room of the longest (#1364).
         "../../../../common_components/stable_words/StableWords": { StableWords: "stable-words" },
         "./BlockedSwitchDialog": { BlockedSwitchDialog: "blocked-switch-dialog" },
+        // No forecast of what turning a switch on would add (#1925): MainFunctionSwitch.test.ts shows it.
+        "../../../../../logics/resources/useResourceForecast.ts": { useResourceForecast: () => ({ currentResourceForecast: { data: null } }) },
+        "../../../../../logics/resources/resourceForecast.ts": { forecastView: () => null },
+        "../../../resource_usage/ForecastBars": { forecastTooltip: () => null },
         "../../../../../logics/main/useSwitchBlocks": { useSwitchBlocks: () => ({ blocks: setup.blocks, prepare: (action: string) => setup.prepared?.push(action) }) },
         "../../../../../logics/setup/useSetupLeads": { useSetupLeads: () => ({ leads: setup.leads ?? [], settle: (id: string) => setup.settled?.push(id) }) },
         "../../startupContext": { useIsStartingUp: () => starting },

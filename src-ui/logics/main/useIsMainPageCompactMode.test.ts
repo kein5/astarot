@@ -33,6 +33,7 @@ async function fixture(saved: boolean, context: TestContext) {
         "./engine_readout/EngineReadout": { EngineReadout: "engine-readout" },
         "./language_settings/LanguageSettings": { LanguageSettings: "languages" },
         "./language_readout/LanguageReadout": { LanguageReadout: "readout" },
+        "./resource_readout/ResourceReadout": { ResourceReadout: "resources" },
         "./open_settings/OpenSettings": { OpenSettings: "settings" },
         "../../others/stop_actions/StopActions": { StopActions: "stop-actions" },
     });
@@ -106,9 +107,13 @@ for (const saved of [false, true]) {
         // The toggle handles its own press; closing here as well would reopen it.
         s.document.dispatch("pointerdown", { target: { nodeType: 1, closest: (selector: string) => selector === "[data-sidebar-toggle]" ? {} : null } });
         assert.equal(s.render().button.props["aria-expanded"], true);
-        // The translator popover is portaled to the body; pressing inside it belongs to the rail.
-        s.document.dispatch("pointerdown", { target: { nodeType: 1, closest: (selector: string) => selector === "[data-translator-selector]" ? {} : null } });
-        assert.equal(s.render().button.props["aria-expanded"], true);
+        // The rail's popovers are portaled to the body; pressing inside one belongs to the rail: the
+        // translator choice, and the breakdown of what the app uses (#1924).
+        for (const popover of ["data-translator-selector", "data-resource-breakdown"]) {
+            s.document.dispatch("pointerdown", { target: { nodeType: 1,
+                closest: (selector: string) => selector.split(", ").includes(`[${popover}]`) ? {} : null } });
+            assert.equal(s.render().button.props["aria-expanded"], true, popover);
+        }
         // Other keys, and an Escape that a part inside the rail already took (a list it closed), leave it open.
         s.document.dispatch("keydown", { key: "Enter", defaultPrevented: false });
         s.document.dispatch("keydown", { key: "Escape", defaultPrevented: true });

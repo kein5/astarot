@@ -445,6 +445,40 @@ fn a_stop_cuts_the_speech_and_empties_the_queue_and_the_next_message_speaks() {
     run.ui.stop();
 }
 
+// CT-21 (docs/spec/contracts.md): a stop leaves the mute as it was, off or on, and TTS on.
+#[test]
+fn a_stop_of_the_speech_leaves_the_mute_as_it_was() {
+    let run = start(json!({}), Platform::Windows);
+    let server = FakeTts::speechcpp(3.0);
+    server.set_pace(Duration::from_millis(15));
+    speaking(&run, &server);
+    let muted = |run: &Run| {
+        let route = run.ui.ok("/get/data/voice_route", None);
+        (route["requested_muted"].clone(), run.status()["muted"].clone(), run.status()["tts_enabled"].clone())
+    };
+
+    // Not muted: a stop cuts the speech and does not mute.
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "k-1", "message": "cut" })));
+    eventually("speech plays", || run.played_on(OUTPUT) > 0);
+    assert_eq!(muted(&run), (json!(false), json!(false), json!(true)));
+    run.ui.ok("/run/stop_voice", None);
+    eventually("the speech stops", || run.status()["active"] == false);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(muted(&run), (json!(false), json!(false), json!(true)), "a stop muted the voice or turned TTS off");
+
+    // Muted: a stop does not resume, and the saved mute stays on.
+    run.ui.ok("/run/mute_voice", None);
+    eventually("the mute is confirmed", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
+    eventually("the mute is saved", || std::fs::read_to_string(run.ui.dir.join("voice_mute_state.json")).is_ok_and(|t| t.contains("true")));
+    run.ui.ok("/run/stop_voice", None);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(muted(&run), (json!(true), json!(true), json!(true)), "a stop resumed the voice or turned TTS off");
+    assert_eq!(run.ui.ok("/get/data/voice_route", None)["phase"], "muted");
+    let saved = std::fs::read_to_string(run.ui.dir.join("voice_mute_state.json")).unwrap();
+    assert!(saved.contains("true"), "the saved mute changed: {saved}");
+    run.ui.stop();
+}
+
 #[test]
 fn saving_the_voice_settings_cuts_the_speech_but_keeps_the_switch() {
     // The `configure` stop of `test_tts_playback_ownership.py`, through `/set/data/voice_settings`.
@@ -2033,6 +2067,52 @@ fn a_conversion_is_heard_on_the_monitor_only_while_it_is_on_and_not_muted() {
     run.ui.stop();
 }
 
+// CT-23 (docs/spec/contracts.md): on the Windows output device a mute cuts the speech and its
+// speaker monitor, drops what waits for them, and the resume plays nothing from before the mute.
+#[test]
+fn a_mute_cuts_the_speech_and_its_monitor_on_the_windows_output_and_nothing_old_plays_after() {
+    let run = start(json!({}), Platform::Windows);
+    let server = FakeTts::speechcpp(3.0);
+    server.set_pace(Duration::from_millis(15));
+    assert_eq!(run.settings(json!({ "monitor": "on", "monitor_device": MONITOR }))["status"], 200);
+    eventually("the voice is not muted", || run.status()["muted"] == false && run.ui.ok("/get/data/voice_route", None)["phase"] == "open");
+    speaking(&run, &server);
+    let monitor = format!("monitor:{MONITOR}");
+    let monitor_bytes = || run.voice.played().iter().filter(|p| p.device == monitor).map(|p| p.bytes.len()).sum::<usize>();
+    for (id, message) in [("w-1", "cut by the mute"), ("w-2", "waiting one"), ("w-3", "waiting two")] {
+        run.ui.ok("/run/send_message_box", Some(json!({ "id": id, "message": message })));
+    }
+    eventually("the speech plays on the output and its monitor", || run.played_on(OUTPUT) > 0 && monitor_bytes() > 0);
+    eventually("the others wait", || run.status()["queued"] == 2);
+
+    run.ui.ok("/run/mute_voice", None);
+    eventually("the speech stops", || run.status()["muted"] == true && run.status()["active"] == false);
+    let status = run.status();
+    assert_eq!((status["cancelled"].clone(), status["dropped"].clone(), status["queued"].clone()), (json!(1), json!(2), json!(0)), "{status}");
+    assert_eq!(status["tts_enabled"], true, "a mute is not OFF");
+    std::thread::sleep(Duration::from_millis(300));
+    let (heard, written) = (monitor_bytes(), run.played_on(OUTPUT));
+    let whole = (24000 * 3) * 2;
+    assert!(written < whole && heard < whole, "the speech played to its end: {written} and {heard} of {whole} bytes");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!((run.played_on(OUTPUT), monitor_bytes()), (written, heard), "the output or the monitor went on while muted");
+
+    // The resume plays nothing from before the mute; a message sent after it speaks.
+    eventually("the mute is confirmed", || run.ui.ok("/get/data/voice_route", None)["phase"] == "muted");
+    run.ui.ok("/run/resume_voice", None);
+    eventually("the resume is confirmed", || run.status()["muted"] == false && run.ui.ok("/get/data/voice_route", None)["phase"] == "open");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!((run.played_on(OUTPUT), monitor_bytes()), (written, heard), "old speech played after the resume");
+    assert_eq!(spoken_inputs(&server), ["cut by the mute"], "a message waiting at the mute was spoken");
+    server.set_pace(Duration::ZERO);
+    server.set_seconds(0.1);
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "w-4", "message": "after" })));
+    eventually("the next message is spoken", || run.status()["completed"] == 1);
+    assert_eq!(spoken_inputs(&server), ["cut by the mute", "after"]);
+    eventually("it plays on the output", || run.played_on(OUTPUT) > written);
+    run.ui.stop();
+}
+
 #[test]
 fn a_worker_that_stalls_or_only_finds_silence_is_never_taken_for_a_conversion() {
     // `test_seedvc_live.py` and `test_rvc_integration.py` (the generic parts): a worker that
@@ -2098,6 +2178,60 @@ fn speech_goes_through_a_running_conversion_when_chosen() {
     // No output of its own was opened for the speech: it went into the conversion.
     assert!(run.voice.played().iter().all(|p| p.rate == 48000), "speech opened a device of its own");
     eventually_or("the speech completes", || run.status()["completed"] == 1, explain);
+    run.ui.stop();
+}
+
+// CT-22 (docs/spec/contracts.md): the TTS and conversion switches are apart. Turning TTS off
+// leaves the conversion running; turning the conversion off leaves TTS on, and the speech it is
+// reading goes on to its end.
+#[test]
+fn turning_the_conversion_off_leaves_tts_on_and_its_speech_playing() {
+    let run = converting_run();
+    let server = FakeTts::speechcpp(3.0);
+    server.set_pace(Duration::from_millis(15));
+    let mic = source("Mic (Realtek)").id.to_json();
+    let (_files, options) = rvc_files("convert");
+    assert_eq!(run.settings(json!({ "mode": "original", "japanese_url": server.url }))["status"], 200);
+    assert_eq!(start_direct(&run, json!({ "source": mic, "mode": "converted", "options": options }))["status"], 200);
+    eventually("the conversion is verified", || run.ui.ok("/get/data/direct_voice_state", None)["conversion_verified"] == true);
+    let converting = || {
+        let state = run.ui.ok("/get/data/direct_voice_state", None);
+        (state["requested"].clone(), state["active"].clone(), state["generation"].clone())
+    };
+    let before = converting();
+    assert_eq!((before.0.clone(), before.1.clone()), (json!(true), json!(true)));
+
+    // TTS on and off leaves the conversion as it was.
+    eventually("TTS turns on", || run.enable()["result"]["tts_enabled"] == true);
+    assert_eq!(run.ui.ok("/run/disable_tts", None)["tts_enabled"], false);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(converting(), before, "turning TTS off touched the conversion");
+
+    // The conversion off while TTS reads: TTS stays on and the speech is not cut. The speech has
+    // an output of its own at the server's 24 kHz, apart from the conversion's 48 kHz on the same
+    // device, and the conversion is turned off once that output has audio and the speech is not
+    // over (`active` is set before the speech is made).
+    eventually("TTS turns on", || run.enable()["result"]["tts_enabled"] == true);
+    let generation = run.generation();
+    let speech_played = || run.voice.played().iter().filter(|p| p.device == OUTPUT && p.rate != 48000).map(|p| p.bytes.len()).sum::<usize>();
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "v-1", "message": "goes on" })));
+    eventually("the speech is audible", || speech_played() > 0);
+    let status = run.status();
+    assert_eq!((status["active"].clone(), status["completed"].clone()), (json!(true), json!(0)), "the speech was over before the conversion was turned off: {status}");
+    run.ui.ok("/run/stop_direct_voice", None);
+    eventually("the conversion stops", || {
+        let state = run.ui.ok("/get/data/direct_voice_state", None);
+        state["requested"] == false && state["pending"] == false && state["stopping"] == false
+    });
+    let status = run.status();
+    assert_eq!((status["tts_enabled"].clone(), status["tts_generation"].clone(), status["cancelled"].clone()), (json!(true), generation, json!(0)), "{status}");
+    server.set_pace(Duration::ZERO);
+    eventually("the speech plays to its end", || run.status()["completed"] == 1);
+    assert_eq!((run.status()["cancelled"].clone(), run.status()["dropped"].clone()), (json!(0), json!(0)));
+    assert_eq!(speech_played(), (24000.0 * 3.0) as usize * 2, "the speech was cut or played twice");
+    run.ui.ok("/run/send_message_box", Some(json!({ "id": "v-2", "message": "next" })));
+    eventually("the next message is spoken", || run.status()["completed"] == 2);
+    assert_eq!(spoken_inputs(&server), ["goes on", "next"]);
     run.ui.stop();
 }
 

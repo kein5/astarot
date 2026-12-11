@@ -9,6 +9,7 @@ import { CaptionOverlayController } from "./CaptionOverlayController";
 import { AvatarOverlayController } from "./AvatarOverlayController";
 import { CompanionController } from "./CompanionController";
 import { IoFlowController } from "./IoFlowController";
+import { ResourceUsageController } from "./ResourceUsageController";
 import { ConfigPageCloseTriggerController } from "./ConfigPageCloseTriggerController";
 import { VrPanelSyncController } from "./VrPanelSyncController";
 import { OcrSharedWindowController } from "./OcrSharedWindowController";
@@ -26,8 +27,9 @@ import { VoiceSwitchNoticesController } from "./VoiceSwitchNoticesController";
 //   phrases they send, the other windows
 //   (Quick Chat, the captions, the AI's avatar, the tray companion, the VR panel, the settings window), the input
 //   and output flow, the pause while the settings page is open, the window shared with chat
-//   reading, the update check and the notices of the text to speech and voice changer switches,
-//   which a hotkey or the tray may press while the pages are not drawn (#1329);
+//   reading, the update check, the notices of the text to speech and voice changer switches,
+//   which a hotkey or the tray may press while the pages are not drawn (#1329), and what the app
+//   uses of the PC, which the VR panel and the hexagram show as well (#1924);
 // - once the engine has sent its settings (locked false): Talk AI's status;
 // - and while the pages are shown, not while the app updates itself: what follows the main
 //   switches (the microphone waiting to open, the VR panel's text to speech and stop, and its
@@ -49,6 +51,7 @@ export const MainRuntimeControllers = ({ locked }: { locked: boolean }) => {
             <AvatarOverlayController />
             <CompanionController />
             <IoFlowController />
+            <ResourceUsageController />
             <ConfigPageCloseTriggerController />
             <VrPanelSyncController />
             <OcrSharedWindowController />

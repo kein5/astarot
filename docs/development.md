@@ -184,7 +184,7 @@ python tools/dev.py check --scope integration
 
 | Scope | What it covers |
 | --- | --- |
-| `tooling` | Tests `tests/devtools` with the standard library's unittest. This includes the [check of the bilingual documents](#checking-bilingual-documents) (`tools/bilingual_docs.py`) |
+| `tooling` | Tests `tests/devtools` with the standard library's unittest. This includes the [check of the bilingual documents](#checking-bilingual-documents) (`tools/bilingual_docs.py`). Then names, as a warning that does not stop the plan, the ADRs whose implementation was last checked long ago (`python tools/adr_catalog.py --stale`) |
 | `node` | Runs the `.test.js` / `.test.mjs` / `.test.ts` files under `src-ui`, Segal's tests (`packages/segal/src`) and the tests of `tools/i18n_gate` and `tools/writing_gate` with Vitest (`vitest.config.js`). Starts the Vitest in `node_modules` directly with Node and fetches nothing. If Vitest is not installed, it points to `setup --scope ui` and stops. Then runs the [UI text check](#checking-ui-text-and-translations) (`tools/i18n_gate/check.mjs`) and the [prose check](#checking-prose-docswriting) (`tools/writing_gate/check.mjs`) |
 | `lint` | Checks `LINT_PATHS` in `tools/dev.py` (`tests/voice`, `tests/devtools` and the audio, distribution and development tools) with Ruff. No automatic fixes. The voice CI runs the same scope |
 | `voice` | The contract tests without models, run with `tests/voice/pytest.ini`, and the two standalone tests in `tests/platform` |
@@ -889,7 +889,7 @@ python tools/dev.py check --scope integration
 
 | スコープ | 内容 |
 | --- | --- |
-| `tooling` | 標準ライブラリのunittestで `tests/devtools` を検証。[2か国語の文書の検査](#2か国語の文書の検査)（`tools/bilingual_docs.py`）もここに含まれる |
+| `tooling` | 標準ライブラリのunittestで `tests/devtools` を検証。[2か国語の文書の検査](#2か国語の文書の検査)（`tools/bilingual_docs.py`）もここに含まれる。続けて、実装を確かめた日の古い ADR を、計画を止めない警告で挙げる（`python tools/adr_catalog.py --stale`） |
 | `node` | `src-ui` 以下の `.test.js` / `.test.mjs` / `.test.ts`、Segalの試験（`packages/segal/src`）、`tools/i18n_gate`、`tools/writing_gate` の試験を Vitest で実行（`vitest.config.js`）。`node_modules` の Vitest を Node で直接起動し、取得はしない。未導入なら `setup --scope ui` を案内して止まる。続けて[文言の検査](#uiの文言と翻訳の検査)（`tools/i18n_gate/check.mjs`）と[文章の検査](#文章の検査docswriting)（`tools/writing_gate/check.mjs`）を実行する |
 | `lint` | `tools/dev.py` の `LINT_PATHS`（`tests/voice`、`tests/devtools`、音声・配布・開発の道具）をRuffで検査。自動修正なし。voice CIも同じスコープを実行する |
 | `voice` | `tests/voice/pytest.ini` を使ったモデルなしの契約試験と、`tests/platform`にある単体の試験2件 |

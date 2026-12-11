@@ -53,7 +53,7 @@ async function setup(context: TestContext) {
         return { saveState: settled ? field.saveState : edited ? "unsaved" : "saved", edited, dirty: edited,
             save: () => field.saveFunction(), discard: () => field.revert() };
     };
-    return { props, requests, render, get entry() { return entry(); }, get last() { return last; } };
+    return { props, requests, render, runtime, get entry() { return entry(); }, get last() { return last; } };
 }
 
 for (const result of [false, { status: 400, result: { data: "old" } }]) {
@@ -109,6 +109,31 @@ test("a field that saves by itself says a failed save under it and keeps the val
     s.render().revert();
     assert.equal(s.render().variable, "old");
     assert.equal(s.render().error, null);
+});
+
+// CT-43 (docs/spec/contracts.md): leaving with a refused or unsaved value drops it without asking.
+// The field drawn again from scratch, as leaving the page and coming back draws it, shows the saved
+// value with nothing under it, and the value dropped was never sent.
+for (const how of ["refused", "failed"] as const) test(`a ${how} value is gone after leaving the page and coming back`, async context => {
+    const s = await setup(context);
+    s.props.validate = value => value.trim() ? null : "empty";
+    s.render();
+    if (how === "refused") {
+        s.render().onChangeFunction("  ");
+        await s.render().saveFunction();
+        assert.equal(s.render().error, "empty");
+    } else {
+        s.render().onChangeFunction("attempted");
+        const saving = s.render().saveFunction();
+        s.requests[0].resolve({ status: 400, result: { data: "old" } }); await saving;
+        assert.equal(s.render().error, "config_page.auto_save.save_failed");
+    }
+    assert.notEqual(s.render().variable, "old");
+    const sent = s.requests.length;
+    s.runtime.remount();
+    s.render();
+    assert.deepEqual([s.render().variable, s.render().error, s.entry?.saveState], ["old", null, "saved"]);
+    assert.equal(s.requests.length, sent, "leaving sends nothing");
 });
 
 // #1111, decided 2: an API key that saves by itself is kept when its field is left empty, and

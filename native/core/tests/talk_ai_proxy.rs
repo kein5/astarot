@@ -114,6 +114,51 @@ fn the_proxy_waits_for_its_switch_its_notice_and_the_consent_of_each_start() {
     ui.stop();
 }
 
+// CT-16 (docs/spec/contracts.md): nothing but its start begins a proxy session. A launch with
+// everything a session needs saved starts none, and neither do the requests the hotkeys, the tray
+// menu and the control panel send for an open conversation, nor turning the feature on again.
+#[test]
+fn nothing_starts_a_proxy_session_at_launch_from_a_hotkey_or_with_its_switch() {
+    let saved = json!({
+        "EXPERIMENTAL_FEATURES": on(),
+        "TALK_AI_PROXY_NAMES": ["みお"],
+        "TALK_AI_PROXY_BACKEND": "local",
+        "TALK_AI_PROXY_LOCAL_URL": "http://127.0.0.1:9/v1",
+        "TALK_AI_PROXY_MODEL": "stand-in",
+        "TALK_AI_PROXY_NOTICE_ACK": 1,
+    });
+    let ui = Ui::with(Setup { saved: Some(saved), platform: Platform::Windows, ..Setup::default() });
+    let snapshot = ui.ready();
+    // Each field is there and null, not left out: a missing field reads as null through an index.
+    let idle = |status: &Value| ["phase", "mode", "proxy_state", "session_id"].map(|key| status.get(key).cloned());
+    let none = [Some(json!("idle")), Some(Value::Null), Some(Value::Null), Some(Value::Null)];
+    if let Some(status) = snapshot.get("/get/data/talk_ai_status") {
+        assert_eq!(idle(status), none, "the start-up snapshot");
+    }
+    assert_eq!(idle(&ui.ok("/get/data/talk_ai_status", None)), none, "a session started at launch");
+    assert_eq!(ui.ok("/get/data/talk_ai_proxy_readiness", None)["notice_acknowledged"], true);
+
+    // What the hotkeys, the tray menu and the control panel send acts only on an open conversation.
+    for (endpoint, data) in [
+        ("/set/disable/talk_ai", None),
+        ("/set/data/talk_ai_interrupt", Some(json!({ "session_id": 0 }))),
+        ("/set/data/talk_ai_end_turn", Some(json!({ "session_id": 0 }))),
+        ("/set/data/talk_ai_proxy_stop_answer", Some(json!({ "session_id": 0 }))),
+        ("/set/data/talk_ai_proxy_resume", Some(json!({ "session_id": 0 }))),
+        ("/set/disable/talk_ai_proxy", None),
+    ] {
+        ui.request(endpoint, data);
+        assert_eq!(idle(&ui.ok("/get/data/talk_ai_status", None)), none, "{endpoint} started a session");
+    }
+
+    // Turning the feature off and on again starts nothing either.
+    ui.ok("/set/data/experimental_features", Some(json!({ "saved_phrases": false, "talk_ai_proxy": false })));
+    ui.ok("/set/data/experimental_features", Some(on()));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(idle(&ui.ok("/get/data/talk_ai_status", None)), none, "turning the feature on started a session");
+    ui.stop();
+}
+
 /// An OpenAI-compatible engine on a loopback port: every request it read, and the answer it
 /// gives to each.
 struct Engine {
@@ -268,7 +313,50 @@ fn a_named_turn_is_answered_in_the_users_voice_and_the_user_steps_in() {
     let log = std::fs::read_to_string(ui.dir.join("logs").join("process.log")).unwrap_or_default();
     assert!(!log.contains("席を外して") && !log.contains("みお、いる"), "the conversation reached the log");
     ui.ok("/run/stop_realtime_asr", Some(json!({ "source": "speaker" })));
+    // CT-34 (docs/spec/contracts.md): nor any other file the core keeps, its settings included,
+    // once it has shut down. The note says 席を外しています too, so the answer is looked for whole.
+    ui.ok("/run/shutdown", None);
+    ui.flush_log();
+    let kept = files_holding(&ui.dir, &["みおは今、席を外しています", "みお、いる"]);
+    assert!(kept.is_empty(), "the conversation reached {kept:?}");
     ui.stop();
+}
+
+/// The files under `dir` that hold any of `texts`, as written or escaped as JSON escapes them.
+fn files_holding(dir: &std::path::Path, texts: &[&str]) -> Vec<std::path::PathBuf> {
+    let escaped = |text: &str| -> String {
+        text.chars().map(|c| if c.is_ascii() { c.to_string() } else { format!("\\u{:04x}", u32::from(c)) }).collect()
+    };
+    let forms: Vec<String> = texts.iter().flat_map(|&text| [text.to_owned(), escaped(text)]).collect();
+    let mut found = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    // A file or folder gone by the time it is read holds nothing. Any other error leaves it
+    // unread, and then the test cannot say the conversation is not there.
+    let gone = |error: &std::io::Error| error.kind() == std::io::ErrorKind::NotFound;
+    while let Some(folder) = folders.pop() {
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            Err(error) if gone(&error) => continue,
+            Err(error) => panic!("cannot read {}: {error}", folder.display()),
+        };
+        for entry in entries {
+            let path = entry.unwrap_or_else(|error| panic!("cannot read an entry of {}: {error}", folder.display())).path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let bytes = match std::fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) if gone(&error) => continue,
+                Err(error) => panic!("cannot read {}: {error}", path.display()),
+            };
+            let text = String::from_utf8_lossy(&bytes).to_lowercase();
+            if forms.iter().any(|form| text.contains(form.as_str())) {
+                found.push(path);
+            }
+        }
+    }
+    found
 }
 
 /// #1746: a saved phrase of audio only, pressed while the proxy answers, is the user stepping in.
@@ -442,6 +530,7 @@ fn the_user_steps_in_through_the_voice_conversion_without_a_second_capture() {
     ui.stop();
 }
 
+// CT-25 (docs/spec/contracts.md): a change of its settings, turning its feature off and a failure end it.
 #[test]
 fn turning_the_feature_off_ends_the_open_session() {
     let engine = Engine::start(r#"{"action":"silent","reason":"not_addressed"}"#);
@@ -961,6 +1050,7 @@ impl BadgeRun {
 
 /// #1566, decided in PR #1649 (★1 (b), ★2 (a)): the badge is a part of the avatar link (#382), with
 /// its own switch, on by default, and its own name. It goes only while the link is on.
+// CT-25 (docs/spec/contracts.md): the end sets the badge back to false once; nothing goes while the link is off.
 #[test]
 fn the_avatar_link_shows_the_proxy_while_it_answers() {
     let run = BadgeRun::start();
@@ -1030,5 +1120,66 @@ fn the_badge_goes_back_when_it_can_no_longer_show_the_proxy() {
     ui.ok("/run/shutdown", None);
     let quit = sent(&["Badge/AI"], 1);
     assert!(matches!(quit.len(), 1 | 2) && quit.iter().all(|(_, on)| !on), "the app quit: {quit:?}");
+    run.ui.stop();
+}
+
+// CT-25 (docs/spec/contracts.md): a change of any of the proxy's settings, turning its feature off
+// and ending it each end the open session for good: it does not come back by itself, and its
+// Resume is refused. While the avatar link is off, no session sends its badge, at its start or at
+// any of these ends, though the badge's own part is on.
+#[test]
+fn each_setting_and_each_end_ends_the_session_for_good_and_the_link_off_sends_nothing() {
+    let run = BadgeRun::start();
+    let ui = &run.ui;
+    assert_eq!(ui.ok("/get/data/avatar_parameters", None)["proxy"], true, "the badge's part is on");
+    let start = || {
+        let readiness = ui.ok("/get/data/talk_ai_proxy_readiness", None);
+        let consent = json!({
+            "backend": readiness["backend"], "destination": readiness["destination"],
+            "consent": { "proxy": true }, "virtual_mic_ack": true, "indicator_visible": true,
+        });
+        ui.ok("/set/enable/talk_ai_proxy", Some(consent));
+        eventually("the proxy listens", || run.status()["proxy_state"] == "listening");
+        run.status()["session_id"].clone()
+    };
+    let ended_for_good = |session_id: &Value, how: &str| {
+        eventually(how, || run.status()["phase"] == "idle");
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(run.status()["phase"], "idle", "{how}: the session came back");
+        let resumed = ui.request("/set/data/talk_ai_proxy_resume", Some(json!({ "session_id": session_id })));
+        assert_ne!(resumed["status"], 200, "{how}: Resume was taken: {resumed}");
+        // The status still names the session that started last, ended: no other session began.
+        let status = run.status();
+        assert_eq!((status["phase"].clone(), status["proxy_state"].clone(), &status["session_id"]), (json!("idle"), Value::Null, session_id), "{how}");
+    };
+
+    // Each of its settings, saved while a session is open. The local URL and the backend come
+    // last: the destination they choose is the one the next start consents to.
+    for (endpoint, value) in [
+        ("/set/data/talk_ai_proxy_names", json!(["みお", "Mio"])),
+        ("/set/data/talk_ai_proxy_options", json!({ "auto_stop_minutes": 0 })),
+        ("/set/data/talk_ai_proxy_instructions", json!("すぐ戻ります。")),
+        ("/set/data/talk_ai_proxy_model", json!("another")),
+        ("/set/data/talk_ai_proxy_local_url", json!("http://127.0.0.1:11434/v1")),
+    ] {
+        let session_id = start();
+        ui.ok(endpoint, Some(value));
+        ended_for_good(&session_id, endpoint);
+    }
+    let session_id = start();
+    ui.ok("/set/disable/talk_ai_proxy", None);
+    ended_for_good(&session_id, "ending it");
+    let session_id = start();
+    ui.ok("/set/data/experimental_features", Some(json!({ "talk_ai_proxy": false })));
+    eventually("turning the feature off ends the session", || run.status()["phase"] == "idle");
+    assert_eq!(error_code(&ui.request("/set/data/talk_ai_proxy_resume", Some(json!({ "session_id": session_id })))), "talk_proxy_disabled");
+    ui.ok("/set/data/experimental_features", Some(on()));
+    ended_for_good(&session_id, "turning the feature off");
+    let session_id = start();
+    ui.ok("/set/data/talk_ai_proxy_backend", Some(json!("openai")));
+    ended_for_good(&session_id, "/set/data/talk_ai_proxy_backend");
+
+    // Nothing of it reached VRChat while the link was off.
+    assert_eq!(proxy_parameter(&run.vrchat, Duration::from_millis(1000)), None, "the badge was sent while the link was off");
     run.ui.stop();
 }

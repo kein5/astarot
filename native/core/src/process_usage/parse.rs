@@ -1,0 +1,73 @@
+//! The text Linux answers with, read without touching the OS, so that every OS can test it.
+
+/// The processor time a process has used and when it started, both in clock ticks: `utime` and
+/// `stime` of `/proc/<pid>/stat`, the 14th and 15th fields, and `starttime`, the 22nd. The name
+/// in parentheses may hold spaces and parentheses itself, so the fields after it are counted from
+/// the last `)`.
+pub fn proc_stat_times(text: &str) -> Option<(u64, u64)> {
+    let close = text.rfind(')')?;
+    // After the name: state (3), parent (4), ... utime (14), stime (15), ... starttime (22).
+    let mut rest = text.get(close + 1..)?.split_whitespace().skip(11);
+    let user: u64 = rest.next()?.parse().ok()?;
+    let system: u64 = rest.next()?.parse().ok()?;
+    let started: u64 = rest.nth(6)?.parse().ok()?;
+    Some((user.checked_add(system)?, started))
+}
+
+/// A line `<key>: <number> kB` of a `/proc` file, in bytes.
+fn kib_line(text: &str, key: &str) -> Option<u64> {
+    let line = text.lines().find(|line| line.split(':').next() == Some(key))?;
+    let mut words = line.split_once(':')?.1.split_whitespace();
+    let kib: u64 = words.next()?.parse().ok()?;
+    (words.next() == Some("kB")).then_some(kib.checked_mul(1024)?)
+}
+
+/// The proportional set size of `/proc/<pid>/smaps_rollup`, in bytes.
+pub fn pss(text: &str) -> Option<u64> {
+    kib_line(text, "Pss")
+}
+
+/// The resident size of `/proc/<pid>/status` (`VmRSS`), in bytes.
+pub fn rss(text: &str) -> Option<u64> {
+    kib_line(text, "VmRSS")
+}
+
+/// The main memory's size and how much of it is used (`MemTotal` less `MemAvailable`) from
+/// `/proc/meminfo`, in bytes.
+pub fn meminfo(text: &str) -> (Option<u64>, Option<u64>) {
+    let total = kib_line(text, "MemTotal").filter(|size| *size > 0);
+    let used = total.zip(kib_line(text, "MemAvailable")).map(|(total, available)| total.saturating_sub(available));
+    (total, used)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_processor_time_is_read_after_the_name() {
+        let stat = "4242 (speech (x) 2) S 1 4242 4242 0 -1 4194560 100 0 0 0 1234 56 0 0 20 0 9 0 777 0 0";
+        assert_eq!(proc_stat_times(stat), Some((1290, 777)));
+        assert_eq!(proc_stat_times("1 (init) S 0 1 1 0 -1 0 0 0 0 0 nope 5 0 0 0 0 0 0 1"), None);
+        assert_eq!(proc_stat_times("1 (init) S 0 1 1 0 -1 0 0 0 0 0 4 5 0 0 0 0 0 0"), None, "no start");
+        assert_eq!(proc_stat_times("1 (short) S 0"), None);
+        assert_eq!(proc_stat_times("no name at all"), None);
+    }
+
+    #[test]
+    fn sizes_are_read_from_their_lines_in_kib() {
+        let rollup = "55de-7fff ---p 00000000 00:00 0 [rollup]\nRss:  6288 kB\nPss:  1074 kB\nPss_Dirty: 396 kB\n";
+        assert_eq!(pss(rollup), Some(1074 * 1024), "Pss, not Pss_Dirty");
+        assert_eq!(rss("Name:\tspeech\nVmRSS:\t  136160 kB\nRssAnon:\t 8300 kB\n"), Some(136_160 * 1024));
+        assert_eq!(rss("VmRSS: 12 MB\n"), None, "only kB is known");
+        assert_eq!(pss(""), None);
+    }
+
+    #[test]
+    fn the_main_memory_in_use_is_its_size_less_what_is_available() {
+        let text = "MemTotal:       32622180 kB\nMemFree:  1 kB\nMemAvailable:   22622180 kB\n";
+        assert_eq!(meminfo(text), (Some(32_622_180 * 1024), Some(10_000_000 * 1024)));
+        assert_eq!(meminfo("MemTotal: 100 kB\n"), (Some(100 * 1024), None));
+        assert_eq!(meminfo("MemTotal: 0 kB\nMemAvailable: 0 kB\n"), (None, None));
+    }
+}

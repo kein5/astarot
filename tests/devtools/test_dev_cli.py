@@ -369,6 +369,19 @@ class DeveloperCLITests(unittest.TestCase):
         self.assertEqual(lines, ["[cargo-deny] cargo-deny --frozen --manifest-path Cargo.toml --config deny.toml check "
                                  "licenses bans sources"])
 
+    def test_tooling_names_old_adr_checks_as_a_warning_only(self):
+        args = self.dev.parser().parse_args(["check", "--scope", "tooling"])
+        self.assertEqual([step.name for step in self.dev.checks_plan(args, self.root)], ["developer CLI tests"])
+        (self.root / "tools").mkdir()
+        (self.root / self.dev.ADR_CATALOG).write_text("", encoding="utf-8")
+        tests, dates = self.dev.checks_plan(args, self.root)
+        self.assertEqual(dates.argv[1:], [self.dev.ADR_CATALOG, "--stale"])
+        # The exit code adr_catalog.py --stale gives when an ADR's check is old.
+        spec = importlib.util.spec_from_file_location("adr_catalog_for_dev", ROOT / self.dev.ADR_CATALOG)
+        catalog = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(catalog)
+        self.assertEqual(dates.warn_on, (catalog.STALE_EXIT,))
+
     def test_rustdoc_check_fails_on_broken_doc_links_in_two_runs(self):
         # The Tauri app cannot be built together with the crates on CPUI, so it is documented apart.
         code, output = self.call("check", "--scope", "rustdoc", "--dry-run")

@@ -197,6 +197,31 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/safe_mode",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/enable/safe_mode",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/disable/safe_mode",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/resource_budget_deduction_gib",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/set/data/resource_budget_deduction_gib",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/run/shutdown",
       "wait_for_init": false,
       "immediate": false
@@ -2987,6 +3012,16 @@
       "immediate": false
     },
     {
+      "endpoint": "/get/data/resource_usage",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
+      "endpoint": "/get/data/resource_forecast",
+      "wait_for_init": false,
+      "immediate": false
+    },
+    {
       "endpoint": "/get/data/feature_readiness",
       "wait_for_init": false,
       "immediate": false
@@ -3726,6 +3761,13 @@
       "code": "VALIDATION_CONFIG_VALUE_INVALID",
       "category": "validation",
       "message": "The provided value was rejected",
+      "severity": "warning",
+      "user_action_required": true
+    },
+    {
+      "code": "VALIDATION_CONFIG_VALUE_CHANGED",
+      "category": "validation",
+      "message": "The setting changed before this change reached it",
       "severity": "warning",
       "user_action_required": true
     },
@@ -5505,6 +5547,16 @@
       "key": "AUTO_DOWNLOAD_MODELS",
       "kind": "saved",
       "default": false
+    },
+    {
+      "key": "SAFE_MODE",
+      "kind": "saved",
+      "default": true
+    },
+    {
+      "key": "RESOURCE_BUDGET_DEDUCTION_GIB",
+      "kind": "saved",
+      "default": 4
     },
     {
       "key": "LEGACY_MODEL_DOWNLOAD_CONSENTS",

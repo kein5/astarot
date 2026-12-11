@@ -42,7 +42,7 @@ fn adapters() -> Result<Vec<Adapter>, Unread> {
 }
 
 /// Every process with its parent and executable.
-fn processes() -> Vec<ProcessRow> {
+pub(super) fn processes() -> Vec<ProcessRow> {
     let mut rows = Vec::new();
     let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return rows };
     let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };

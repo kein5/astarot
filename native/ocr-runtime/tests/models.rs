@@ -12,6 +12,8 @@ use astarot_ocr_runtime::languages::{resolve_model_spec, selectable_languages, B
 use astarot_ocr_runtime::models::{catalog, catalog_entry, characters, is_installed, missing_models, resolve_artifact, resolve_model_files, DETECTOR_FILE_NAME, DETECTOR_MODEL_ID};
 use astarot_ocr_runtime::Error;
 
+// CT-11 (docs/spec/contracts.md): the models chat reading downloads are entries of the catalog,
+// which pins them.
 /// Chat reading reads the `ocr` entries of the model catalog, the ones the downloads offer (#1349):
 /// every model a language needs, and the chatbox detector, is one of them with the files chat
 /// reading resolves by role. `native/core/tests/downloads.rs` checks that the downloads list the

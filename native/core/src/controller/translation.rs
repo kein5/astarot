@@ -123,6 +123,18 @@ pub trait LocalTranslation: Send + Sync {
     fn placement(&self) -> Option<Placement> {
         None
     }
+    /// What is loaded and where it runs, without waiting for a translation that holds the model:
+    /// `None` while it is busy. The resource budget reads this (#1971); the default can never
+    /// tell.
+    fn try_loaded(&self) -> Option<Option<(LocalSetup, Option<Placement>)>> {
+        None
+    }
+    /// Whether loading `setup` would run on the CPU, as the start would decide it (a GPU
+    /// without a variant for it runs a CPU variant); `None` when it cannot tell. Read by the
+    /// resource budget (#1971), so it loads nothing.
+    fn starts_on_cpu(&self, _setup: &LocalSetup) -> Option<bool> {
+        None
+    }
     /// The language table (`{"source": {name: code}, "target": ...}`) of a weight the built-in
     /// table does not have: a model the user added.
     fn languages(&self, _weight: &str) -> Option<Value> {
@@ -150,6 +162,10 @@ impl LocalTranslation for NoLocalTranslation {
 
     fn loaded(&self) -> Option<LocalSetup> {
         None
+    }
+
+    fn try_loaded(&self) -> Option<Option<(LocalSetup, Option<Placement>)>> {
+        Some(None)
     }
 
     fn translate(&self, _text: &str, _source: &str, _target: &str) -> Result<String, LocalError> {
@@ -458,6 +474,9 @@ pub(crate) struct Translators {
     /// Loading and translating with the local model, one at a time (`_ctranslate2_lock`).
     local_lock: Mutex<()>,
     history: Mutex<History>,
+    /// What the resource budget last saw loaded, and where it runs (#1971): kept for the times
+    /// a translation holds the model, which the budget does not wait for.
+    budget_seen: Mutex<Option<(LocalSetup, Option<Placement>)>>,
 }
 
 impl Translators {
@@ -474,6 +493,7 @@ impl Translators {
             local: (ports.local)(env),
             local_lock: Mutex::new(()),
             history: Mutex::new(History::default()),
+            budget_seen: Mutex::new(None),
         }
     }
 
@@ -1044,7 +1064,18 @@ impl Core {
 
     fn load_local(&self) -> Result<(), LocalError> {
         let _guard = self.translation.local_lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.translation.local.load(&self.local_setup())
+        let loaded = self.translation.local.load(&self.local_setup());
+        self.record_local_for_budget();
+        loaded
+    }
+
+    /// What is loaded now and where it runs, kept for the resource budget right after a load
+    /// (#1971): a translation that starts at once holds the model before the budget reads it.
+    fn record_local_for_budget(&self) {
+        let now = self.translation.local.loaded().map(|setup| (setup, self.translation.local.placement()));
+        *self.translation.budget_seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = now;
+        // The switches' answer follows now, not only at the next line the core sends.
+        self.readiness_watch().poke();
     }
 
     /// Stops the local model at the end of the run (#1341), on every registered runtime: the
@@ -1237,7 +1268,9 @@ impl Core {
             if setup.weight != weight {
                 // The message's weight, even if a newer one is selected already.
                 setup.weight = weight.to_string();
-                if self.translation.local.load(&setup).is_err() {
+                let loaded = self.translation.local.load(&setup);
+                self.record_local_for_budget();
+                if loaded.is_err() {
                     return Attempt::Failed;
                 }
             }
@@ -1350,6 +1383,7 @@ impl Core {
             if self.translation.local.loaded().is_none() {
                 let setup = self.local_setup();
                 let _ = self.translation.local.load(&setup);
+                self.record_local_for_budget();
             }
         }
         status
@@ -1985,6 +2019,8 @@ mod tests {
         assert!(checked > 0, "the shipped catalog names at least one built-in model");
     }
 
+    // CT-11 (docs/spec/contracts.md): the default translation weight allows commercial use, and the
+    // UI lists each weight with the core's license and default.
     #[test]
     fn the_ui_lists_the_weights_with_their_licenses_and_default() {
         // `test_ui_weight_list_matches_backend_licenses` of the Python tests.
@@ -2029,5 +2065,55 @@ mod tests {
             assert!(m2m100.get(language).is_none(), "{language}");
             assert!(local["nllb-200-distilled-600M-ct2-int8"]["source"].get(language).is_some(), "{language}");
         }
+    }
+}
+
+impl Core {
+    /// Whether turning translation on loads the local model, for the resource budget (#1971).
+    /// Whether turning translation on would run the local model on the CPU: as the start
+    /// decides it where the runtime can tell, else the device the settings name (#1971).
+    pub(crate) fn local_translation_starts_on_cpu(&self) -> bool {
+        let setup = self.local_setup();
+        // A model of the same setup still loaded is used again as it is (`enable_translation`):
+        // where it runs now counts, also on the CPU after a GPU that failed.
+        if let Some((loaded, Some(placement))) = self.local_loaded_now()
+            && loaded == setup
+        {
+            return placement.device == "cpu";
+        }
+        self.translation.local.starts_on_cpu(&setup).unwrap_or(setup.device.device == "cpu")
+    }
+
+    pub(crate) fn translation_loads_local(&self) -> bool {
+        // As `enable_translation` decides: only a connected provider of the tab, with the local
+        // model unavailable, turns translation on without loading the local model.
+        let config = self.config();
+        let engine = config.read(keys::SELECTED_TRANSLATION_ENGINES).engine(&config.read(keys::SELECTED_TAB_NO)).to_owned();
+        !(engine != LOCAL_ENGINE && self.engine_status(&engine) && !self.engine_status(LOCAL_ENGINE))
+    }
+
+    /// The local translation model loaded now, when it runs on the CPU: its weight, for the
+    /// resource budget (#1971). A model stays loaded while the tab changes to another
+    /// translator, so it is read here rather than from the selected tab.
+    pub(crate) fn local_translation_on_cpu(&self) -> Option<String> {
+        let (loaded, placement) = self.local_loaded_now()?;
+        let on_cpu = placement.map_or(loaded.device.device == "cpu", |placement| placement.device == "cpu");
+        on_cpu.then_some(loaded.weight)
+    }
+
+    /// Whether the local translation model loaded now runs on a GPU, where its memory is not
+    /// measured (#1925).
+    pub(crate) fn local_translation_off_cpu(&self) -> bool {
+        self.local_loaded_now().is_some_and(|(loaded, placement)| placement.map_or(loaded.device.device != "cpu", |placement| placement.device != "cpu"))
+    }
+
+    /// What is loaded now and where it runs, without waiting for a translation in progress
+    /// (#1971): while one holds the model, what was seen before it, which it cannot change.
+    fn local_loaded_now(&self) -> Option<(LocalSetup, Option<Placement>)> {
+        let mut seen = self.translation.budget_seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(now) = self.translation.local.try_loaded() {
+            *seen = now;
+        }
+        seen.clone()
     }
 }

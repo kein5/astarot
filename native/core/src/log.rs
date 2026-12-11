@@ -73,7 +73,7 @@ pub const UNLOGGED_ENDPOINTS: [&str; 4] = ["/run/vr_panel_pointer", "/run/realti
 
 /// States the UI asks for every 0.5 to 2 s (the flow panel's route map and GPU memory only
 /// while it is shown).
-pub const POLLED_ENDPOINTS: [&str; 17] = [
+pub const POLLED_ENDPOINTS: [&str; 19] = [
     "/get/data/ocr_capture_status",
     // Every second while a Talk AI conversation is open (#388): whether the voice and screen go.
     "/get/data/talk_ai_status",
@@ -96,6 +96,10 @@ pub const POLLED_ENDPOINTS: [&str; 17] = [
     "/get/data/vc_runtime_state",
     "/get/data/io_flow",
     "/get/data/gpu_memory",
+    // Every 2 s while a window shows the resource readout (#1924).
+    "/get/data/resource_usage",
+    // Every 2 s while the main window is in sight, for the switches' forecast (#1925).
+    "/get/data/resource_forecast",
 ];
 
 const METER_ENDPOINTS: [&str; 2] = ["/run/check_mic_volume", "/run/check_speaker_volume"];

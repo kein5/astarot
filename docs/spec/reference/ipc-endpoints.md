@@ -12,7 +12,7 @@ What the columns mean:
 - UI receiver: the UI hook that handles a 200 answer, from the UI's route table as written to `src-ui/logics/ipc/route_manifest.json`. "—" means that there is no receiver.
 - Masked in the log: `process.log` replaces the value with `***MASKED***` (`log::SENSITIVE_ENDPOINT_MARKERS`). The IPC on stdout itself is not masked.
 
-## Requests (598: get 263, set 152, delete 13, enable 53, disable 56, run 61)
+## Requests (605: get 267, set 153, delete 13, enable 54, disable 57, run 61)
 
 The rows are in the order in which the core adds the routes (`controller/routes.rs`).
 
@@ -57,6 +57,11 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/get/data/auto_download_models` | get | accepted | useOthers.updateFromBackendAutoDownloadModels |  |
 | `/set/enable/auto_download_models` | enable | accepted | useOthers.setSuccessAutoDownloadModels |  |
 | `/set/disable/auto_download_models` | disable | accepted | useOthers.setSuccessAutoDownloadModels |  |
+| `/get/data/safe_mode` | get | accepted | useAdvancedSettings.updateFromBackendSafeMode |  |
+| `/set/enable/safe_mode` | enable | accepted | useAdvancedSettings.setSuccessSafeMode |  |
+| `/set/disable/safe_mode` | disable | accepted | useAdvancedSettings.setSuccessSafeMode |  |
+| `/get/data/resource_budget_deduction_gib` | get | accepted | useAdvancedSettings.updateFromBackendResourceBudgetDeductionGib |  |
+| `/set/data/resource_budget_deduction_gib` | set | accepted | useAdvancedSettings.setSuccessResourceBudgetDeductionGib |  |
 | `/run/shutdown` | run | accepted | (receive only) |  |
 | `/run/swap_your_language_and_target_language` | run | accepted | useLanguageSettings.updateBothSelectedLanguages |  |
 | `/set/disable/translation` | disable | waits | useMainFunction.updateTranslationStatus |  |
@@ -615,6 +620,8 @@ The rows are in the order in which the core adds the routes (`controller/routes.
 | `/run/start_vc_runtime_setup` | run | accepted | useVcRuntimes.acknowledge |  |
 | `/run/cancel_vc_runtime_setup` | run | accepted | useVcRuntimes.acknowledge |  |
 | `/get/data/gpu_memory` | get | accepted | useGpuMemory.updateGpuMemory |  |
+| `/get/data/resource_usage` | get | accepted | useResourceUsage.updateResourceUsage |  |
+| `/get/data/resource_forecast` | get | accepted | useResourceForecast.updateResourceForecast |  |
 | `/get/data/feature_readiness` | get | accepted | useSwitchBlocks.updateFeatureReadiness |  |
 
 ## Notifications (core to UI, 95)
@@ -740,7 +747,7 @@ If one of these arrives with status 200, the UI writes it to the console as `Inv
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## Routes only in the UI (64)
+## Routes only in the UI (65)
 
 Routes that have a receiver in the UI but are not among the core's requests and notifications. Most are made mechanically from the definitions in `ui_config_setter.ts` and are not used.
 
@@ -771,6 +778,7 @@ Routes that have a receiver in the UI but are not among the core's requests and 
 - `/set/data/overlay_vr_panel`
 - `/set/data/overlay_vr_panel_locked`
 - `/set/data/overlay_vr_tooltip`
+- `/set/data/safe_mode`
 - `/set/data/selectable_custom_whisper_model_list`
 - `/set/data/selectable_deepgram_model_list`
 - `/set/data/selectable_gemini_model_list`
@@ -821,7 +829,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - UIの受信先: 200の応答を処理するUIのフック（UIの経路の表から`src-ui/logics/ipc/route_manifest.json`に書き出したもの）。「—」は受信先がない。
 - ログで伏せる: `process.log`で値を`***MASKED***`に置き換える（`log::SENSITIVE_ENDPOINT_MARKERS`）。stdoutのIPCそのものは伏せない。
 
-## 要求（598件: 取得 263、設定 152、削除 13、有効化 53、無効化 56、実行 61）
+## 要求（605件: 取得 267、設定 153、削除 13、有効化 54、無効化 57、実行 61）
 
 並びは中核が経路を足した順（`controller/routes.rs`）。
 
@@ -866,6 +874,11 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/get/data/auto_download_models` | 取得 | 可 | useOthers.updateFromBackendAutoDownloadModels |  |
 | `/set/enable/auto_download_models` | 有効化 | 可 | useOthers.setSuccessAutoDownloadModels |  |
 | `/set/disable/auto_download_models` | 無効化 | 可 | useOthers.setSuccessAutoDownloadModels |  |
+| `/get/data/safe_mode` | 取得 | 可 | useAdvancedSettings.updateFromBackendSafeMode |  |
+| `/set/enable/safe_mode` | 有効化 | 可 | useAdvancedSettings.setSuccessSafeMode |  |
+| `/set/disable/safe_mode` | 無効化 | 可 | useAdvancedSettings.setSuccessSafeMode |  |
+| `/get/data/resource_budget_deduction_gib` | 取得 | 可 | useAdvancedSettings.updateFromBackendResourceBudgetDeductionGib |  |
+| `/set/data/resource_budget_deduction_gib` | 設定 | 可 | useAdvancedSettings.setSuccessResourceBudgetDeductionGib |  |
 | `/run/shutdown` | 実行 | 可 | （受け取るだけ） |  |
 | `/run/swap_your_language_and_target_language` | 実行 | 可 | useLanguageSettings.updateBothSelectedLanguages |  |
 | `/set/disable/translation` | 無効化 | 待つ | useMainFunction.updateTranslationStatus |  |
@@ -1424,6 +1437,8 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 | `/run/start_vc_runtime_setup` | 実行 | 可 | useVcRuntimes.acknowledge |  |
 | `/run/cancel_vc_runtime_setup` | 実行 | 可 | useVcRuntimes.acknowledge |  |
 | `/get/data/gpu_memory` | 取得 | 可 | useGpuMemory.updateGpuMemory |  |
+| `/get/data/resource_usage` | 取得 | 可 | useResourceUsage.updateResourceUsage |  |
+| `/get/data/resource_forecast` | 取得 | 可 | useResourceForecast.updateResourceForecast |  |
 | `/get/data/feature_readiness` | 取得 | 可 | useSwitchBlocks.updateFeatureReadiness |  |
 
 ## 通知（中核からUIへ、95件）
@@ -1549,7 +1564,7 @@ UIから中核への要求と、中核からUIへの通知（`RUN_MAPPING`）の
 - `/run/translation_model_retired`
 - `/run/vad_unavailable`
 
-## UIだけにあるルート（64件）
+## UIだけにあるルート（65件）
 
 UIに受信先が定義されているが、中核の要求と通知にはないもの。多くは`ui_config_setter.ts`の定義が機械的に作るルートで、使われない。
 
@@ -1580,6 +1595,7 @@ UIに受信先が定義されているが、中核の要求と通知にはない
 - `/set/data/overlay_vr_panel`
 - `/set/data/overlay_vr_panel_locked`
 - `/set/data/overlay_vr_tooltip`
+- `/set/data/safe_mode`
 - `/set/data/selectable_custom_whisper_model_list`
 - `/set/data/selectable_deepgram_model_list`
 - `/set/data/selectable_gemini_model_list`

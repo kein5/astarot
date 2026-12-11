@@ -91,9 +91,11 @@ test("long names end in an ellipsis; on is tinted and named in the rail", () => 
     assert.match(switches, /\[`&\.\$\{is_active\}`\]: \{ backgroundColor: vars\.vox_highlight_tint \}/);
     assert.match(switches, /\[`&\.\$\{is_active\}:not\(\.\$\{is_pending\}\)`\]: \{ color: vars\.vox_state_active \}/);
     const jsx = readFileSync(new URL("../main_function_switch/MainFunctionSwitch.tsx", import.meta.url), "utf8");
-    // The icon rail's tooltip names the switch when nothing else is to be said.
-    assert.match(jsx, /const tooltip = blockedTitle \?\? \(unavailableTitle \|\| null\) \?\? statusText \?\? \(currentIsMainPageCompactMode\.data \? switchLabel : undefined\);/);
-    assert.match(jsx, /<Tooltip bare placement="right" title=\{tooltip\}>/);
+    // The icon rail's tooltip names the switch when nothing else is to be said; a switch that is off
+    // adds under those words what turning it on would add (#1925).
+    assert.match(jsx, /const words = blockedTitle \?\? \(unavailableTitle \|\| null\) \?\? statusText \?\? \(currentIsMainPageCompactMode\.data \? switchLabel : undefined\);/);
+    assert.match(jsx, /const tooltip = outlook \? forecastTooltip\(words, outlook\) : words;/);
+    assert.match(jsx, /<Tooltip bare placement="right" title=\{tooltip\} inSight=\{/);
 });
 
 test("before the languages arrive the store's slots are empty, and the rail shows no pair", async () => {

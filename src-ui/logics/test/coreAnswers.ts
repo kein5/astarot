@@ -1,6 +1,8 @@
 import type { VcRuntimeCatalog } from "../voice/useVcRuntimes.ts";
+import type { Hotkeys } from "../store.ts";
 import { readFileSync } from "node:fs";
 import type { ModelKinds } from "../voice/modelCatalog.ts";
+import type { SetupCatalog } from "../setup/firstRunSetup.ts";
 
 // The core's own answers on a fresh configuration (src-ui/logics/ipc/codecs/core_payloads.json,
 // written by native/core/tests/ui_payloads.rs), for the tests that need an answer of the core's
@@ -65,7 +67,13 @@ export const READ_OF: Readonly<Record<string, string>> = {
 // The core's answer to an endpoint, or to the read whose answer a write gives; undefined without one.
 export const coreAnswerOf = (endpoint: string): unknown => CORE_ANSWERS[READ_OF[endpoint] ?? endpoint];
 
+// The core's model catalog, as the setup and the recommendations read it.
+export const CORE_SETUP_CATALOG = coreAnswerOf("/get/data/model_download_catalog") as SetupCatalog;
+
 // The kinds of model the core sends with its catalog (#1579), for a test's catalog of its own.
 export const CORE_MODEL_KINDS = (coreAnswerOf("/get/data/model_download_catalog") as { kinds: ModelKinds }).kinds;
 
 export const CORE_RUNTIME_ROLES = (coreAnswerOf("/get/data/vc_runtime_catalog") as VcRuntimeCatalog).roles;
+
+// The hotkeys of a fresh configuration, as the core answers them.
+export const CORE_HOTKEYS = coreAnswerOf("/get/data/hotkeys") as Hotkeys;

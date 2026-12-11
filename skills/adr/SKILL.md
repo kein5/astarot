@@ -46,7 +46,7 @@ When a decision made in the conversation meets the conditions, say that you will
    - Set any value you have not checked to `unknown`, and do not fill it in with a guess.
 5. Write the body in the template's sections (Context, Decision, Alternatives considered, Consequences, Verification / Acceptance criteria, Revisit triggers, Open questions). For the rules of the text (where references go, facts and evidence, how fine-grained a decision is, writing), follow the [ADR authoring guideline](../../docs/adr/authoring.md).
 6. Regenerate the index table with `python tools/adr_catalog.py --write` (`mise run adr`), and add one paragraph to "Summary of each ADR" in the index.
-7. Run `python tools/dev.py check` and confirm that `adr_catalog.py --check` in `tooling` passes. It checks for duplicate numbers, the fields and values, the `evidence` paths, links and a stale index.
+7. Run `python tools/dev.py check` and confirm that `adr_catalog.py --check` in `tooling` passes. It checks for duplicate numbers, the fields and values, the `evidence` paths, the paths in `implementation_note`, links and a stale index.
 
 ## 3. Keep one decision per file, and keep it short
 

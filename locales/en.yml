@@ -250,6 +250,7 @@ common_error:
 
     invalid_hex_color: "Please enter a valid HEX color code (e.g., {{brand_color_hex}})."
     invalid_config_value: "That value cannot be used. The previous setting is kept."
+    config_value_changed: "This setting changed elsewhere before your change arrived, so your change was not applied. Check the setting as it is now, and change it again if needed."
     ocr_engine_unavailable: "Chat reading could not start: the OCR engine is not included in this build."
     ocr_model_load_failed: "Chat reading could not start: the recognition models could not be loaded. Download them again under Settings → Chat reading (OCR)."
     ocr_unsupported_language: "Chat reading could not start: the selected source language is not supported."
@@ -423,6 +424,11 @@ main_page:
         rvc_model: "No conversion model and runtime are set. Set them in Settings → Voice changer (RVC) → Models and runtime."
         rvc_output_device: "No output is chosen for the converted voice. Choose an Output device in Settings → Text to speech (TTS)."
         rvc_route: "The audio route is not the managed virtual microphone. Choose it in Settings → Device → Audio route."
+        # #1971: safe mode keeps a switch off whose predicted memory would pass the limit. The
+        # _vram and _ram texts name the memory, the predicted use and the limit (formatted sizes).
+        resource_budget: "Safe mode keeps this off: turning it on may leave too little memory. Turn off Safe mode in Settings → Advanced to turn it on."
+        resource_budget_vram: "Safe mode keeps this off: turning it on may leave too little GPU memory (VRAM). Use would come to about {{predicted}}, over the limit of {{limit}}. Turn off Safe mode in Settings → Advanced to turn it on."
+        resource_budget_ram: "Safe mode keeps this off: turning it on may leave too little main memory (RAM). Use would come to about {{predicted}}, over the limit of {{limit}}. Turn off Safe mode in Settings → Advanced to turn it on."
     # #1314 (M-1): a greyed switch that is pressed opens why, with the step that fixes it.
     # #1314 (M-2): the things text to speech misses, listed in tts_missing.
     switch_blocked_items:
@@ -1698,6 +1704,15 @@ config_page:
             desc: "The microphone is converted in pieces of this length. Shorter pieces make the voice lag less, but the voice breaks up more easily when the GPU cannot keep up. Automatic times the GPU once for each voice model and GPU and keeps the shortest length it keeps up with. Choose Automatic again to have the GPU timed again the next time conversion starts. The default is Automatic. It applies from the next time conversion starts."
             automatic: "Automatic"
             length: "{{ms}} ms"
+        # #1971: safe mode and its limit (#1925).
+        section_label_safe_mode: "Safe mode"
+        safe_mode:
+            label: "Safe mode"
+            desc: "Keeps a feature off on the main screen when turning it on may leave too little memory. Its use is estimated from measurements of each feature and model. Features already on stay on. On by default."
+        resource_budget_deduction:
+            label: "Memory to leave for VRChat and the rest of the PC"
+            desc: "Safe mode's limit is the size of the GPU memory (VRAM) and of the main memory (RAM), each less this amount. The default is 4 GB."
+            option: "{{gib}} GB"
 
     notifications:
         opened_folder: "Opened the folder."
@@ -1736,6 +1751,9 @@ vr_panel:
         tts_source: "Nothing is chosen to read aloud. Choose it in PC settings → TTS."
         tts_output_device: "Choose an output device in PC settings → TTS."
         tts_model: "No text to speech model. Download one in PC settings → TTS."
+        # #1971: safe mode keeps the switch off; state_budget is its state in place of state.
+        state_budget: "Memory may run short"
+        resource_budget: "Safe mode keeps it off to save memory. Change it in PC settings → Advanced."
     # #1314 (V-1): the microphone button's tooltip while its open waits (#1300). A tooltip taller than
     # 104 px is never shown in VR, so each of these fits two lines (VrTooltipText.test.ts).
     mic_wait:
@@ -4281,6 +4299,72 @@ talk_ai:
     # that is not running than a network that is down.
     errors_local:
         talk_unreachable: "Check that vLLM-Omni is running: nothing answered at the address. Then check the server address."
+
+# What the app uses of the PC now (#1924): the readout at the foot of the main window's rail and
+# its breakdown, the VR panel's window and the hexagram's common settings. The limit is a memory's
+# size less what is left for VRChat and the other apps (4 GB unless changed), safe mode's limit.
+resource_usage:
+    title: "ASTAROT's use of your PC"
+    # The readout's tooltip: what pressing it does.
+    open: "Show what ASTAROT uses, part by part"
+    vr_window: "PC usage"
+    # The short names of the figures in the readout and the hexagram.
+    short:
+        vram: "VRAM"
+        ram: "RAM"
+        cpu: "CPU"
+    # Between the figures when they are read out as one sentence.
+    separator: ", "
+    memory:
+        vram: "GPU memory (VRAM)"
+        ram: "Main memory (RAM)"
+    app: "ASTAROT uses {{amount}}"
+    # Each part of ASTAROT with what it uses: a size, or a share of the processor.
+    part:
+        speech: "Recognition and speech {{amount}}"
+        conversion: "Voice changer {{amount}}"
+        other: "The app itself, with translation and chat reading {{amount}}"
+    others: "Other apps {{amount}}"
+    whole: "Whole PC {{used}} / {{size}}"
+    line: "Limit {{line}}: leaves {{left}} for VRChat and other apps"
+    cpu:
+        title: "CPU (share of the whole processor)"
+        app: "ASTAROT uses {{amount}}"
+    level:
+        within: "Room to spare"
+        over_line: "Using VRChat's share"
+        nearly_full: "Memory nearly full"
+    level_note:
+        within: "ASTAROT stays below the limit that leaves room for VRChat."
+        over_line: "ASTAROT is using memory meant for VRChat. If VRChat slows down, turn off a feature or choose a lighter model."
+        nearly_full: "The PC's memory is nearly full. Apps may slow down or stop."
+    state:
+        measuring: "Measuring…"
+        unsupported: "Usage cannot be measured on your PC."
+        failed: "Usage could not be measured."
+
+# #1925: what turning a main switch on is predicted to add, shown in the tooltip of a switch that
+# is off. One bar per memory: what the switches on use, with what this one adds stacked on it.
+resource_forecast:
+    title: "If you turn it on"
+    in_use: "Features on now {{amount}}"
+    adds: "This feature +{{amount}}"
+    adds_none: "This feature adds nothing more"
+    adds_unmeasured: "What this feature adds is not measured yet"
+    total: "Total {{amount}}"
+    capacity: "Whole memory {{size}}"
+    verdict:
+        over_line: "Goes past the limit and uses VRChat's share."
+        past: "More than the whole memory. Apps may slow down or stop."
+    partial_adds: "Some models this feature loads are not measured yet. It may add more."
+    partial_in_use: "Some models of the features on now are not measured yet. They may use more."
+    # The CPU is a level, not a figure: features together can use more than each alone.
+    cpu: "CPU load: {{level}}"
+    cpu_level:
+        light: "light"
+        medium: "medium"
+        heavy: "heavy"
+    with_chat_reading: "Used together with chat reading, the CPU load can be more than the two added up (up to 85% more when measured)."
 
 # The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).

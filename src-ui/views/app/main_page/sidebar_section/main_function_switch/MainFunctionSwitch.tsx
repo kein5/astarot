@@ -14,7 +14,7 @@ import { useServerWaitPhase } from "../../../../../logics/main/useServerWait.ts"
 import { splitFeatureLabel } from "../../../../../logics/common/featureLabel.ts";
 import { useSwitchBlocks } from "../../../../../logics/main/useSwitchBlocks";
 import { useSetupLeads } from "../../../../../logics/setup/useSetupLeads";
-import { activeSwitchBlock } from "../../../../../logics/main/switchBlocks";
+import { activeSwitchBlock, switchBlockText } from "../../../../../logics/main/switchBlocks";
 import { FEATURE_SWITCHES, featureSwitch } from "../../../../../logics/catalog/index.ts";
 import type { FeatureSwitchId } from "../../../../../logics/catalog/index.ts";
 import { useI18n } from "@useI18n";
@@ -36,9 +36,12 @@ import {
     useMainFunction,
 } from "@logics_main";
 import { StableWords } from "../../../../common_components/stable_words/StableWords";
-import { Button, Switch, Tooltip } from "astarot-segal";
+import { Button, Switch, Tooltip, wordsInSight } from "astarot-segal";
 import { BlockedSwitchDialog } from "./BlockedSwitchDialog";
 import type { SwitchBlock } from "../../../../../logics/main/switchBlocks";
+import { useResourceForecast } from "../../../../../logics/resources/useResourceForecast.ts";
+import { forecastAgrees, forecastView, type ForecastView, type ShownSwitches } from "../../../../../logics/resources/resourceForecast.ts";
+import { forecastTooltip } from "../../../resource_usage/ForecastBars";
 
 type SvgComponent = ComponentType<SVGProps<SVGSVGElement>>;
 
@@ -110,6 +113,9 @@ export const MainFunctionSwitch = () => {
     const micMutedWords = micMuted(voice.mute, switches.transcription_send.current) ? t(MIC_MUTED_KEY) : null;
     const micStatus = micKey && micKey !== "realtime.state_hearing" ? t(micKey) : micMutedWords ?? (micKey ? t(micKey) : null);
     const { blocks, prepare } = useSwitchBlocks();
+    // What turning each switch on would add (#1925), read every 2 s while the main window is in sight
+    // (ResourceUsageController).
+    const { currentResourceForecast, readResourceForecastNow } = useResourceForecast();
     // The voice switches are the voice controls', which a press may cancel. Text to speech says how
     // far the start of its server has come (#1393).
     const voiceRows: Readonly<Record<VoiceFeatureId, Pick<SwitchItem, "currentState" | "toggleFunction" | "cancellable" | "disabled" | "statusText" | "statusWords">>> = {
@@ -145,7 +151,38 @@ export const MainFunctionSwitch = () => {
     const [showOthers, setShowOthers] = useState(false);
     const { leads, settle } = useSetupLeads();
     // A greyed switch that is pressed opens why and the step that fixes it (#1314, M-1).
-    const [blockedPress, setBlockedPress] = useState<{ name: string; block: SwitchBlock } | null>(null);
+    // The dialog says why the switch did not turn on when it was pressed: the hold and the forecast
+    // of that moment, kept together while it is open (a switch turned off meanwhile changes the
+    // next forecast, not this one). `forecast` is undefined while the dialog waits for a forecast of
+    // the hold's moment (forecastOf): the one it had was a moment behind the hold.
+    const [blockedPress, setBlockedPress] = useState<{ id: SwitchBlockId; name: string; block: SwitchBlock; forecast: ForecastView | null | undefined } | null>(null);
+    // The switches as the rows show them (forecastAgrees): a voice switch whose state is not known
+    // yet is left out.
+    const shown: ShownSwitches = Object.fromEntries(switch_items.filter(item => !item.disabled)
+        .map(item => [item.switch_id, item.currentState.state === "pending" ? null : item.currentState.data === true]));
+    // The forecast of a switch that is off and waits for nothing, which can be turned on or is held
+    // off only by safe mode (#1971): for another hold, what is missing comes first. A switch that says
+    // something of itself under its name (its server starting, its captions stopped on an error) is
+    // described by that alone, as before (#1366): what it says comes first. Under safe mode's hold,
+    // a forecast appears only when it is of the hold's moment and of the switches as the rows show
+    // them (forecastAgrees): the hold is sent when it changes and the forecast read every 2 s, and
+    // the two never say different things side by side.
+    const forecastOf = (id: SwitchBlockId, block: SwitchBlock | undefined, state: SwitchState | undefined, said: string | null = null): ForecastView | null => {
+        if (state?.data === true || state?.state === "pending" || said || (block && block.reason !== "resource_budget")) return null;
+        if (block?.budget && !forecastAgrees(currentResourceForecast.data, id, block.budget, shown)) return null;
+        return forecastView(currentResourceForecast.data, id, t);
+    };
+    // A switch held off by safe mode whose forecast was a moment behind the hold reads it again at
+    // once; its dialog takes the first forecast of the hold's moment and keeps it.
+    const pressBlocked = (id: SwitchBlockId, name: string, block: SwitchBlock) => {
+        const forecast = block.reason === "resource_budget" ? forecastOf(id, block, undefined) : null;
+        const waits = block.reason === "resource_budget" && !forecast;
+        if (waits) readResourceForecastNow();
+        setBlockedPress({ id, name, block, forecast: waits ? undefined : forecast });
+    };
+    const awaited = blockedPress?.forecast === undefined ? blockedPress : null;
+    const caught = awaited ? forecastOf(awaited.id, awaited.block, undefined) : null;
+    useEffect(() => { if (awaited && caught) setBlockedPress({ ...awaited, forecast: caught }); });
     const inSight = (item: SwitchItem) => isSwitchShown(picked, item.switch_id,
         item.currentState?.data === true || item.currentState?.state === "pending" || leads.includes(item.switch_id));
     const hiddenCount = switch_items.filter(item => !inSight(item)).length;
@@ -167,6 +204,7 @@ export const MainFunctionSwitch = () => {
                 // translator list for translation, the feature's page for the others (the catalog,
                 // logics/catalog/features.ts).
                 const destination: SwitchBlockAction = block?.action ?? featureSwitch(item.switch_id).settings;
+                const forecast = ready && !item.disabled ? forecastOf(item.switch_id, block, item.currentState, item.statusText) : null;
                 return <SwitchRow
                     key={item.switch_id}
                     switch_id={item.switch_id}
@@ -185,8 +223,9 @@ export const MainFunctionSwitch = () => {
                     SvgComponent={item.SvgComponent}
                     settingsLabel={settingsLabel(destination, t)}
                     openSettings={() => prepare(destination)}
-                    onBlockedPress={block ? () => setBlockedPress({ name: item.label, block }) : undefined}
+                    onBlockedPress={block ? () => pressBlocked(item.switch_id, item.label, block) : undefined}
                     lead={leads.includes(item.switch_id) && item.currentState.data !== true}
+                    forecast={forecast}
                 />;
             }), ...(hiddenCount > 0 ? [<MoreFeaturesButton key="more_features" count={hiddenCount} expanded={showOthers}
                 onToggle={() => setShowOthers(value => !value)} />] : []),
@@ -194,6 +233,7 @@ export const MainFunctionSwitch = () => {
             ...(blockedPress ? [<BlockedSwitchDialog key="blocked_switch_dialog" name={blockedPress.name}
                 reason={switchBlockText(blockedPress.block, t)}
                 fixLabel={blockedPress.block.action ? settingsLabel(blockedPress.block.action, t) : null}
+                forecast={blockedPress.forecast ?? null}
                 onFix={() => prepare(blockedPress.block.action)} onClose={() => setBlockedPress(null)} />] : [])]}
         </div>
     );
@@ -222,13 +262,8 @@ export const MoreFeaturesButton = ({ count, expanded, onToggle }: { count: numbe
     );
 };
 
-// Why a switch cannot be turned on yet, in words: its reason, or everything it misses when more
-// than one thing is (#1314, M-2), named in the order the settings page shows them.
-export const switchBlockText = (block: SwitchBlock, t: TFunction): string => block.missing && block.missing.length > 1
-    // Only text to speech lists what it misses (switchBlocks.ts).
-    ? t("main_page.switch_blocked.tts_missing", {
-        items: block.missing.map(reason => t(`main_page.switch_blocked_items.${reason}`)).join(t("main_page.switch_blocked_items.separator")) })
-    : t(`main_page.switch_blocked.${block.reason}`);
+// Why a switch cannot be turned on yet, in words (logics/main/switchBlocks.ts).
+export { switchBlockText };
 
 // The icon button's name and tooltip: what pressing it does.
 export const settingsLabel = (destination: SwitchBlockAction, t: TFunction) => {
@@ -308,6 +343,8 @@ type SwitchContainerProps = {
     lead?: boolean;
     // A greyed switch's press: opens why it cannot be turned on yet and the step that fixes it.
     onBlockedPress?: () => void;
+    // What turning it on would add (#1925): bars in its tooltip, words in its description.
+    forecast?: ForecastView | null;
 };
 
 // The row is the label of the kit's switch at its end (D-19, decided on 2026-11-25): pressing
@@ -322,13 +359,19 @@ type SwitchContainerProps = {
 // alone, as the tooltip that shows them in the icon rail requires (DESIGN.md, Tooltip). The line
 // is there for every switch whatever its words, so that the first words it gets are told too; with
 // no words and no room to keep, it takes no room.
-export const SwitchContainer = ({ switchLabel, switch_id, children, currentState, toggleFunction, SvgComponent, cancellable = false, disabled = false, unavailable = false, starting = false, statusText = null, statusWords, level, unavailableText = null, blockedReason = null, inRow = false, lead = false, onBlockedPress }: SwitchContainerProps) => {
+// A switch that is off shows under its tooltip's words what turning it on would add (#1925), and is
+// described by the same in words after its reason and its state.
+export const SwitchContainer = ({ switchLabel, switch_id, children, currentState, toggleFunction, SvgComponent, cancellable = false, disabled = false, unavailable = false, starting = false, statusText = null, statusWords, level, unavailableText = null, blockedReason = null, inRow = false, lead = false, onBlockedPress, forecast = null }: SwitchContainerProps) => {
     const { currentIsMainPageCompactMode } = useIsMainPageCompactMode();
     const switchId = `main_switch_${switch_id}`;
     const reasonId = `${switchId}_reason`;
     const statusId = `${switchId}_status`;
-    // Why it is held off, then its state: each read after the switch's name and state.
-    const describedBy = [blockedReason ? reasonId : null, statusText ? statusId : null].filter(Boolean).join(" ") || undefined;
+    const forecastId = `${switchId}_forecast`;
+    const outlook = unavailable ? null : forecast;
+    // Why it is held off, then its state, then what turning it on would add: each read after the
+    // switch's name and state.
+    const describedBy = [blockedReason ? reasonId : null, statusText ? statusId : null, outlook ? forecastId : null]
+        .filter(Boolean).join(" ") || undefined;
     // A long name breaks before its short name in brackets, never in the middle of a word.
     const label = splitFeatureLabel(switchLabel);
     const active = !unavailable && currentState.data === true;
@@ -339,7 +382,9 @@ export const SwitchContainer = ({ switchLabel, switch_id, children, currentState
     const unavailableTitle = unavailable && unavailableText && (currentIsMainPageCompactMode.data ? `${switchLabel}: ${unavailableText}` : unavailableText);
     // The tooltip: why the switch is held off or cannot be used, else its state, else its name in
     // the icon rail. A state the wide rail prints under the name is not repeated in a bubble (Tooltip).
-    const tooltip = blockedTitle ?? (unavailableTitle || null) ?? statusText ?? (currentIsMainPageCompactMode.data ? switchLabel : undefined);
+    // Under those words, what turning it on would add.
+    const words = blockedTitle ?? (unavailableTitle || null) ?? statusText ?? (currentIsMainPageCompactMode.data ? switchLabel : undefined);
+    const tooltip = outlook ? forecastTooltip(words, outlook) : words;
     const blocked = greyed || disabled || (!cancellable && pending);
     // A switch held off for a missing setup answers its press with why and the fix (#1314, M-1); a
     // switch that cannot be used for another reason (the engine is gone, a change on its way) does not.
@@ -356,7 +401,9 @@ export const SwitchContainer = ({ switchLabel, switch_id, children, currentState
     });
 
     return (
-        <Tooltip bare placement="right" title={tooltip}>
+        // The tooltip's wrapper stays while its words and the forecast come and go (inSight), so the
+        // switch is not drawn anew, nor loses the focus, when it is turned on and the forecast goes.
+        <Tooltip bare placement="right" title={tooltip} inSight={control => typeof tooltip === "string" && wordsInSight(control, tooltip)}>
             <label htmlFor={switchId} className={getClassNames(styles.switch_container)} data-lead={(lead && currentIsMainPageCompactMode.data) || undefined}>
                 <div className={clsx(styles.label_wrapper, { [styles.has_level]: level !== undefined })}>
                     {!inRow && <SvgComponent aria-hidden="true" className={getClassNames(styles.switch_svg)} />}
@@ -380,6 +427,7 @@ export const SwitchContainer = ({ switchLabel, switch_id, children, currentState
                     </span>}
                     {/* Read only as the switch's description. */}
                     {blockedReason && <span id={reasonId} className={styles.visually_hidden} aria-hidden="true">{blockedReason}</span>}
+                    {outlook && <span id={forecastId} className={styles.visually_hidden} aria-hidden="true">{outlook.said}</span>}
                     {children}
                 </div>
 

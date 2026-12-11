@@ -18,6 +18,9 @@ pub mod gpu_check;
 mod gpu_memory;
 pub mod ocr;
 pub mod readiness;
+pub mod resource_budget;
+pub mod resource_forecast;
+pub mod resource_usage;
 mod overlay;
 mod languages;
 pub mod legacy_weights;
@@ -238,6 +241,8 @@ pub struct Core {
     pub(crate) voice: std::sync::OnceLock<Arc<voice::Voice>>,
     /// The GPU memory readings of the flow panel ([`gpu_memory`]).
     gpu_memory: gpu_memory::GpuMemory,
+    /// The readings of what the app uses of the PC, for the resource readout ([`resource_usage`], #1924).
+    resource_usage: resource_usage::ResourceUsage,
     /// The GPU check the user starts to report how speech.cpp runs here ([`gpu_check`], #288).
     gpu_check: gpu_check::GpuCheck,
     /// Which update channel's start-up check may still report ([`updates`], #1017).
@@ -249,6 +254,8 @@ pub struct Core {
     microphone: Arc<microphone::MicrophoneArbiter>,
     /// Sends what the switches need again when it changes ([`readiness`], #1333).
     readiness: Arc<readiness::Watch>,
+    /// The sizes of the memories safe mode's line is drawn from ([`resource_budget`], #1971).
+    capacity: Arc<resource_budget::Capacity>,
 }
 
 impl Core {
@@ -290,12 +297,14 @@ impl Core {
             transcription,
             voice: std::sync::OnceLock::new(),
             gpu_memory: gpu_memory::GpuMemory::default(),
+            resource_usage: resource_usage::ResourceUsage::default(),
             gpu_check: gpu_check::GpuCheck::default(),
             update_checks: Arc::default(),
             talk_ai: OrderedMutex::at(Level::TalkSession),
             talk_proxy: talk_ai::ProxySlot::default(),
             microphone: Arc::default(),
             readiness: readiness::Watch::new(),
+            capacity: Arc::default(),
         })
     }
 

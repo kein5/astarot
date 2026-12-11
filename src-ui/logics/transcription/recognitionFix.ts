@@ -101,9 +101,10 @@ export const firstLanguage = (languages: readonly string[], uiLanguage: unknown)
     return languages.includes(ui) ? ui : languages[0] ?? "";
 };
 
-// The settings with the source's language changed, the rest as saved.
-export const withLanguage = <T extends { mic: { language: string }; speaker: { language: string } }>(settings: T, source: CaptionSource, language: string): T =>
-    ({ ...settings, [source]: { ...settings[source], language } });
+// The change of the realtime settings that gives the source this language: the core keeps the
+// rest as saved (AR-07 in docs/spec/atomicity.md), including what another window changed since.
+export const languageChange = (source: CaptionSource, language: string): Partial<Record<CaptionSource, { language: string }>> =>
+    ({ [source]: { language } });
 
 // Where Settings shows the source's language (RealtimeASRSettings.tsx), for "open the setting".
 export const languageSettingId = (source: CaptionSource): string => `realtime_${source}_language`;

@@ -35,6 +35,32 @@ test("the window name saves when focus leaves it, and an empty one is refused un
     expect(app.settings().OCR_WINDOW_TITLE).toBe("VRChat Beta");
 });
 
+// CT-43 (docs/spec/contracts.md): leaving with a refused value drops it without asking. After another
+// page and back, the field shows the saved name with nothing under it, and the refused one was
+// never saved.
+test("a refused window name is gone after leaving the page and coming back", async ({ app }) => {
+    const page = app.page;
+    await app.openSettings("Chat reading (OCR)");
+    const field = page.getByLabel("Window name", { exact: true });
+    await app.unfold(field);
+    const saved = app.settings().OCR_WINDOW_TITLE ?? "VRChat";
+    const problem = page.getByRole("alert").filter({ hasText: "The window name is empty." });
+    await field.fill("");
+    await field.press("Tab");
+    await expect(problem).toBeVisible();
+
+    // Another page, without a question on the way out, and back.
+    await page.getByRole("button", { name: "Translation", exact: true }).first().click();
+    await expect(field).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.getByRole("button", { name: "Chat reading (OCR)", exact: true }).first().click();
+    await app.unfold(field);
+    await expect(field).toHaveValue(String(saved));
+    await expect(field).not.toHaveAttribute("aria-invalid", "true");
+    await expect(problem).toHaveCount(0);
+    expect(app.settings().OCR_WINDOW_TITLE ?? "VRChat").toBe(saved);
+});
+
 // #1111: the refusal of a field's own save, said by the core, is said under the field in the words
 // of its old notice, and the notice is not shown as well. The value the core keeps stays saved.
 test("a server address the core refuses is said under the field, without a notice as well", async ({ app }) => {

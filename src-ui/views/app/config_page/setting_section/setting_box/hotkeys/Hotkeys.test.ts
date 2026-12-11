@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { test, vi } from "vitest";
 import { hooks, loadModule, findIn, find, componentName, componentOf, kitStandIns } from "../../../../../../logics/test/hookHarness.ts";
 import type { TreeNode } from "../../../../../../logics/test/hookHarness.ts";
@@ -59,6 +60,26 @@ test("in the settings window the button leaves the opening to the main window, a
 // The hotkeys wait while the page is shown, so a key pressed to record it does not act. In the
 // settings window the main window pauses them until the page goes; in a page of the main window
 // they wait while the settings are open, and the page asks nothing.
+// CT-13 (docs/spec/contracts.md): every page that records keys turns the hotkeys off while it is
+// shown. A page of the views that draws a key's row (HotkeysEntryContainer, or the HotkeysEntry it
+// wraps) asks for the pause as the Hotkeys page does; the test of each page checks when.
+test("every page that records keys asks the hotkeys to wait while it is shown", () => {
+    const views = new URL("../../../../../", import.meta.url);
+    const recorders = readdirSync(views, { recursive: true, encoding: "utf8" })
+        .filter(path => path.endsWith(".tsx") && !path.endsWith(".test.tsx"))
+        .map(path => ({ path, source: readFileSync(new URL(path, views), "utf8") }))
+        .filter(({ source }) => /<HotkeysEntry(Container)?\b/.test(source))
+        .map(({ path, source }) => ({ path: path.replaceAll("\\", "/"), pauses: source.includes("showingHotkeysPage(true)") }));
+    assert.ok(recorders.some(({ path }) => path.endsWith("hotkeys/Hotkeys.tsx")), "the Hotkeys page draws key rows");
+    assert.ok(recorders.some(({ path }) => path.endsWith("saved_phrases/SavedPhrases.tsx")), "the saved phrases draw key rows");
+    const definitions = ["_templates/Templates.tsx"];
+    for (const { path, pauses } of recorders) {
+        if (definitions.some(end => path.endsWith(end))) continue;
+        assert.ok(pauses, `${path} records keys but does not ask the hotkeys to wait`);
+    }
+});
+
+// CT-13 (docs/spec/contracts.md): the hotkeys are off while the settings window shows the Hotkeys page.
 test("in the settings window the Hotkeys page pauses the hotkeys while it is shown", async () => {
     for (const inSettingsWindow of [true, false]) {
         const runtime = hooks(), calls: unknown[] = [];

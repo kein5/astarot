@@ -5,7 +5,7 @@
 //! [`mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
 
 use super::settings::{
-    compute_device, get, integer, integer_or_message, store, store_object, store_text, switch, threshold, transcription_model,
+    compute_device, get, integer, integer_or_message, store, store_expected, store_object, store_text, switch, threshold, transcription_model,
     vad_switch, vr_panel_font_size,
 };
 use super::{Core, languages, ok, ok_true};
@@ -158,6 +158,14 @@ pub fn routes(core: &Arc<Core>) -> Routes {
 
     b.get("/get/data/telemetry", OPEN, keys::ENABLE_TELEMETRY);
     b.switch("auto_download_models", keys::AUTO_DOWNLOAD_MODELS, true);
+    // Safe mode and its budget line (#1971, #1925): the switches follow through
+    // /get/data/feature_readiness, which is sent again when either changes.
+    b.switch("safe_mode", keys::SAFE_MODE, true);
+    b.get("/get/data/resource_budget_deduction_gib", OPEN, keys::RESOURCE_BUDGET_DEDUCTION_GIB);
+    let deduction = integer(core, keys::RESOURCE_BUDGET_DEDUCTION_GIB, UiErrorCode::ValidationConfigValueInvalid, |v, _| {
+        (0..=crate::config::schema::MAX_BUDGET_DEDUCTION_GIB).contains(&v)
+    });
+    b.add("/set/data/resource_budget_deduction_gib", OPEN, deduction);
     b.with("/run/shutdown", OPEN, |core, _| {
         core.shutdown();
         ok_true()
@@ -329,7 +337,9 @@ pub fn routes(core: &Arc<Core>) -> Routes {
         reply
     });
     b.get("/get/data/usage_presets", OPEN, keys::USAGE_PRESETS);
-    let presets = store(core, keys::USAGE_PRESETS, UiErrorCode::ValidationConfigValueInvalid);
+    // A change of the presets is made against the list the UI read (AR-07): a list another window
+    // saved meanwhile is not overwritten.
+    let presets = store_expected(core, keys::USAGE_PRESETS, UiErrorCode::ValidationConfigValueInvalid);
     b.add("/set/data/usage_presets", OPEN, presets);
     // Where the app is used (#1569): the usage presets' other axis.
     b.get("/get/data/usage_environment", OPEN, keys::USAGE_ENVIRONMENT);
@@ -582,5 +592,7 @@ const AREAS: &[fn(&mut Builder<'_>)] = &[
     super::transcription::add,
     super::voice::add,
     super::gpu_memory::add,
+    super::resource_usage::add,
+    super::resource_forecast::add,
     super::readiness::add,
 ];

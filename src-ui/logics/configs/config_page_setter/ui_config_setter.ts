@@ -1615,6 +1615,26 @@ export const SETTINGS_ARRAY = [
         base_endpoint_name: "rvc_block_ms",
     },
     {
+        // Safe mode (#1971): a main switch whose predicted memory would pass the limit cannot be
+        // turned on. On by default; the switches follow through /get/data/feature_readiness.
+        Category: "AdvancedSettings",
+        Base_Name: "SafeMode",
+        default_value: true,
+        ui_template_id: "toggle",
+        logics_template_id: "toggle_enable_disable",
+        base_endpoint_name: "safe_mode",
+    },
+    {
+        // What safe mode's limit leaves of each memory for VRChat and the rest of the PC, in GiB
+        // (#1925): 4 by default.
+        Category: "AdvancedSettings",
+        Base_Name: "ResourceBudgetDeductionGib",
+        default_value: 4,
+        ui_template_id: "input",
+        logics_template_id: "get_set",
+        base_endpoint_name: "resource_budget_deduction_gib",
+    },
+    {
         // Whether the launch starts the bundled speech servers the switches would start, before
         // any switch is turned on (#1154). Off by default; it turns no switch on.
         Category: "AdvancedSettings",
