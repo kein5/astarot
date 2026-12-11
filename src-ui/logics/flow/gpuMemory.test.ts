@@ -15,7 +15,8 @@ const gpu = (extra: Record<string, unknown> = {}) => ({ name: "Test GPU", total:
 const answer = (gpus: unknown[], extra: Record<string, unknown> = {}) => unchecked<GpuMemory>({ state: "ready", gpus, age_ms: 300, ...extra });
 
 test("only a well-formed answer is read", () => {
-    assert.deepEqual(readGpuMemory(answer([gpu()])), answer([gpu()]));
+    // An answer that does not say whether a GPU is integrated is told by its size: 8 GB is not.
+    assert.deepEqual(readGpuMemory(answer([gpu()])), answer([{ ...gpu(), integrated: false }]));
     assert.equal(readGpuMemory(null), null);
     assert.equal(readGpuMemory({ state: "busy", gpus: [] }), null);
     assert.equal(readGpuMemory({ state: "ready", gpus: null }), null);
@@ -39,11 +40,30 @@ test("before the backend has measured, the answer has no age and is shown as it 
 
 test("on Linux, where the driver does not tell the shared memory, an integrated GPU counts only the app's own parts", () => {
     // The Linux readers leave app_shared out (null): it counts as none.
-    const igpu = gpu({ name: "Integrated", total: 128 * MB, used: 0, app: { speech: 0, conversion: 0, other: 0 }, app_shared: null });
+    const igpu = gpu({ name: "Integrated", total: 128 * MB, used: 0, app: { speech: 0, conversion: 0, other: 0 }, app_shared: null, integrated: true });
     assert.deepEqual(shownGpus(answer([igpu])), []);
     const busy = { ...igpu, app: { speech: 96 * MB, conversion: 0, other: 0 } };
     const [row] = gpuRows(answer([busy]), t);
     assert.deepEqual([row.memory, row.app], ["shared", "96 MB"]);
+});
+
+test("the core says which GPU is integrated, whatever its size", () => {
+    // An APU that the firmware gives 2 GB of the main memory as its own, which the app uses.
+    const apu = gpu({ name: "Radeon 610M", total: 2 * GB, used: 256 * MB, app: { speech: 0, conversion: 0, other: 163 * MB }, app_shared: null, integrated: true });
+    const [row] = gpuRows(answer([apu]), t);
+    assert.deepEqual([row.memory, row.app, row.whole, row.segments], ["shared", "163 MB", null, []]);
+    assert.deepEqual(shownGpus(answer([{ ...apu, app: { speech: 0, conversion: 0, other: 0 } }])), [], "idle, it has no row");
+    // A separate GPU with 512 MB of its own has its bar.
+    const small = gpu({ total: 512 * MB, used: 256 * MB, app: { speech: 0, conversion: 0, other: 128 * MB }, integrated: false });
+    const [bar] = gpuRows(answer([small]), t);
+    assert.deepEqual([bar.memory, bar.segments], ["dedicated", [{ part: "other", share: 1 / 4 }, { part: "rest", share: 1 / 4 }]]);
+});
+
+test("without the core's word, a GPU under 1 GB of its own, or of a size not known, is integrated", () => {
+    const told = (gpus: unknown[]) => readGpuMemory(answer(gpus))?.gpus.map(each => each.integrated);
+    assert.deepEqual(told([gpu({ total: GB - 1 }), gpu({ total: GB }), gpu({ total: null })]), [true, false, true]);
+    // Anything but true or false is not the core's word.
+    assert.deepEqual(told([gpu({ integrated: "yes" }), gpu({ total: 128 * MB, integrated: 1 })]), [false, true]);
 });
 
 test("a reading left from an earlier opening of the panel is not shown", () => {
@@ -75,7 +95,7 @@ test("a GPU's row gives the app's use by part and the whole GPU's use", () => {
 });
 
 test("an integrated GPU shows only while the app works on it, in shared memory", () => {
-    const igpu = gpu({ name: "Integrated", total: 128 * MB, used: 0, app: { speech: 0, conversion: 0, other: 0 }, app_shared: 140 * MB });
+    const igpu = gpu({ name: "Integrated", total: 128 * MB, used: 0, app: { speech: 0, conversion: 0, other: 0 }, app_shared: 140 * MB, integrated: true });
     const idle = { ...igpu, app_shared: 0 };
     assert.deepEqual(shownGpus(answer([idle, gpu()])).map(row => row.name), ["Test GPU"]);
     const [row] = gpuRows(answer([igpu]), t);

@@ -30,7 +30,8 @@ pub const GPU_EVERY: Duration = Duration::from_millis(2000);
 pub const TRACE_KEEP: usize = 20;
 /// A reading of the GPUs' memory older than this was taken before the section was opened again.
 const STALE_MS: u64 = 5000;
-/// A GPU with less memory of its own than this is integrated: it works in system memory.
+/// A GPU with less memory of its own than this counts as integrated, working in system memory,
+/// in an answer that does not say whether it is (the core says, from what the driver reports).
 const INTEGRATED_BELOW: u64 = 1024 * 1024 * 1024;
 /// The stages before any output, in the order they happen.
 const STAGES: [&str; 4] = ["recognition", "wait", "translate", "deliver"];
@@ -394,7 +395,8 @@ fn gpu_row(gpu: &Value) -> Option<GpuRow> {
         .filter(|(_, size)| *size > 0)
         .map(|(key, size)| key.message().arg("size", format_bytes(Some(size))).to_string())
         .collect();
-    match total.filter(|total| *total >= INTEGRATED_BELOW) {
+    let integrated = gpu.get("integrated").and_then(Value::as_bool).unwrap_or_else(|| total.is_none_or(|total| total < INTEGRATED_BELOW));
+    match total.filter(|_| !integrated) {
         Some(total) => Some(GpuRow {
             name,
             app: tr!(text::gpu::APP, size = format_bytes(Some(used_by_app))).to_string(),
@@ -402,7 +404,8 @@ fn gpu_row(gpu: &Value) -> Option<GpuRow> {
             whole: Some(tr!(text::gpu::WHOLE, used = format_bytes(gpu.get("used").and_then(Value::as_u64)), total = format_bytes(Some(total))).to_string()),
             share: Some((used_by_app as f64 / total as f64).clamp(0.0, 1.0) as f32),
         }),
-        // Its own memory is a few MB at most; what the app holds there is in system memory.
+        // What the app holds on an integrated GPU is in system memory, even the part the firmware
+        // sets aside as the GPU's own.
         None if used_by_app > 0 || shared > 0 => Some(GpuRow {
             name,
             app: tr!(text::gpu::APP_SHARED, size = format_bytes(Some(shared + used_by_app))).to_string(),
@@ -700,5 +703,15 @@ mod tests {
         let GpuView::Rows(rows) = gpu_view(Some(&json!({ "state": "ready", "gpus": [working], "age_ms": 100 }))) else { panic!("rows") };
         assert_eq!(rows[0].app, "ASTAROT uses 300 MB of shared memory");
         assert_eq!((rows[0].whole.as_deref(), rows[0].share), (None, None));
+
+        // The core says which GPU is integrated, whatever its size: an APU given 2 GB of the main
+        // memory as its own, and a separate GPU with 512 MB.
+        let apu = json!({ "name": "Radeon 610M", "total": 2 * GB, "used": GB / 4, "app": { "speech": 0, "conversion": 0, "other": 163 * 1024 * 1024 }, "app_shared": null, "integrated": true });
+        let small = json!({ "name": "GPU C", "total": GB / 2, "used": GB / 4, "app": { "speech": 0, "conversion": 0, "other": GB / 8 }, "app_shared": 0, "integrated": false });
+        let GpuView::Rows(rows) = gpu_view(Some(&json!({ "state": "ready", "gpus": [apu, small], "age_ms": 100 }))) else { panic!("rows") };
+        assert_eq!(rows[0].app, "ASTAROT uses 163 MB of shared memory");
+        assert_eq!((rows[0].whole.as_deref(), rows[0].share), (None, None));
+        assert_eq!(rows[1].whole.as_deref(), Some("Whole GPU 256 MB / 512 MB"));
+        assert_eq!(rows[1].share, Some(0.25));
     }
 }
