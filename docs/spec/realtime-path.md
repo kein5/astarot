@@ -263,7 +263,7 @@ The core keeps late work from acting on newer state mostly with numbers that mov
 | Voice generation | The speech bus's epoch and each source's epoch (`native/tts/src/scheduler.rs`) | A stop, a mute, TTS turned on or off, the end of the run, `cancel_mic_voice` | Before speech plays. Typed chat has it stamped on receipt (`_voice_generation`); a realtime final takes it on arrival | Speech of a request from before a stop playing after it |
 | Chatbox order | `ChatboxOrder { admitted, sent }` | `admitted` at each admission; `sent` only when a send went out | Under the same mutex as the send | An older message reaching the chatbox after a newer one |
 | Talk AI playback generation | `Audio::playback` | `interrupt` | `push` and `play` | Audio of an answer that was cut playing |
-| History generation | `history_generation` in the settings | A change of the translation's destination | The translation history | History of another destination going with a request |
+| History generation | `history_generation` in the settings | A change of the translation's destination | The translation history, and before a request goes out, the mark of the connection it goes to (`Live::since`, #2131) | History of another destination going with a request |
 
 ## Shared state
 
@@ -601,7 +601,7 @@ stateDiagram-v2
 | 声の世代 | 読み上げのバスのエポックと、入力元ごとのエポック（`native/tts/src/scheduler.rs`） | 停止、ミュート、TTSのオンオフ、実行の終わり、`cancel_mic_voice` | 読み上げの再生の前。入力したチャットは受信のときに押してあり（`_voice_generation`）、リアルタイムの確定結果は届いたときに取る | 停止の前の要求の読み上げが、停止のあとで再生されること |
 | チャットボックスの順番 | `ChatboxOrder { admitted, sent }` | `admitted`は受け付けのたび。`sent`は送信が出たときだけ | 送信と同じミューテックスの下 | 古いメッセージが、新しいもののあとでチャットボックスに届くこと |
 | おしゃべりAIの再生の世代 | `Audio::playback` | `interrupt` | `push`と`play` | 切った答えの音声が再生されること |
-| 履歴の世代 | 設定の`history_generation` | 翻訳の送り先の変更 | 翻訳の履歴 | ほかの送り先の履歴が要求と一緒に行くこと |
+| 履歴の世代 | 設定の`history_generation` | 翻訳の送り先の変更 | 翻訳の履歴と、要求を送る前に、送る接続の印（`Live::since`、#2131） | ほかの送り先の履歴が要求と一緒に行くこと |
 
 ## 共有する状態
 
