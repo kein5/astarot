@@ -9,7 +9,7 @@
 use cpui::accesskit::Role;
 use cpui::{Align, Color, Font, FontWeight, IconName, Place, Rect, Response, Side, Ui, Widget};
 
-use crate::tokens::SegalTheme;
+use crate::tokens::{SegalTheme, tint_over};
 
 /// Width threshold (logical px) below which [`setting_row`] stacks the control beneath its label
 /// (`DESIGN.md`: "Field labels stack below 700px").
@@ -466,7 +466,7 @@ pub fn restart_offer(ui: &mut Ui<'_>, theme: &SegalTheme, badge: &str, button: &
         ui.row()
             .px(theme.spacing.small)
             .py(2.0)
-            .bg(theme.palette.surface.mix(theme.palette.state_warning, 0.12))
+            .bg(tint_over(theme.palette.warning_tint, theme.palette.surface))
             .border(1.0, theme.palette.state_warning)
             .rounded(theme.radii.control)
             .children(|ui| {
@@ -484,28 +484,15 @@ pub fn restart_offer(ui: &mut Ui<'_>, theme: &SegalTheme, badge: &str, button: &
 /// Environment/status readout modeled after `DESIGN.md`'s `env-readout` (surface card with a
 /// 3 px colored accent bar on the left).
 pub fn status_readout(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, text: &str) {
-    let (rule_color, text_color, bg_color) = match tone {
-        ReadoutTone::Info => (
-            theme.palette.readout_rule,
-            theme.palette.secondary_text,
-            theme.palette.surface,
-        ),
-        ReadoutTone::Active => (
-            theme.palette.state_active,
-            theme.palette.state_active,
-            theme.palette.surface.mix(theme.palette.primary, 0.10),
-        ),
-        ReadoutTone::Warning => (
-            theme.palette.state_warning,
-            theme.palette.state_warning,
-            theme.palette.surface.mix(theme.palette.state_warning, 0.12),
-        ),
-        ReadoutTone::Failed => (
-            theme.palette.state_failed,
-            theme.palette.state_failed,
-            theme.palette.surface.mix(theme.palette.danger, 0.14),
-        ),
+    // The readout is the surface, tinted in the tone's color where the tone is a state.
+    let p = theme.palette;
+    let (rule_color, text_color, tint) = match tone {
+        ReadoutTone::Info => (p.readout_rule, p.secondary_text, None),
+        ReadoutTone::Active => (p.state_active, p.state_active, Some(p.highlight_tint)),
+        ReadoutTone::Warning => (p.state_warning, p.state_warning, Some(p.warning_tint)),
+        ReadoutTone::Failed => (p.state_failed, p.state_failed, Some(p.failed_tint)),
     };
+    let bg_color = tint.map_or(p.surface, |tint| tint_over(tint, p.surface));
 
     ui.row()
         .w_fill()

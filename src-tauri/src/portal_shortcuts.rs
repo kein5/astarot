@@ -854,6 +854,7 @@ mod tests {
         tempfile::tempdir().unwrap()
     }
 
+    // CT-03 (docs/spec/contracts.md): the desktop file of the old app ID moves to the new one.
     #[test]
     fn the_file_an_earlier_version_wrote_goes_once_the_new_one_is_there() {
         let directory = applications();
@@ -868,6 +869,7 @@ mod tests {
         assert_eq!(names, ["io.github.kein5.astarot.desktop"]);
     }
 
+    // CT-03 (docs/spec/contracts.md): the move takes only the file ASTAROT wrote under the old app ID.
     #[test]
     fn a_file_under_the_old_app_id_without_the_marker_is_left_alone() {
         // A packager's or the user's own file: no marker, or the marker only as part of a line.
@@ -884,6 +886,7 @@ mod tests {
         }
     }
 
+    // CT-03 (docs/spec/contracts.md): the old file stays until the new one is in place.
     #[test]
     fn the_old_file_stays_when_the_new_one_cannot_be_written() {
         let directory = applications();

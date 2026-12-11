@@ -127,7 +127,9 @@ pub fn survey(
 
 // ------------------------------------------------------------------------------ vocabulary
 
-pub const MAX_TERMS: usize = 150;
+/// The most terms recognition uses: the user's 2,000 and the 50 built-in ones (#2049, decided in
+/// decision set 249).
+pub const MAX_TERMS: usize = 2050;
 const MAX_PROMPT: usize = 300;
 const PROMPT_PREFIX: &str = "VRChat用語: ";
 
@@ -160,18 +162,19 @@ pub fn merged_terms(vocabulary: &Value) -> Vec<String> {
     let builtin = vocabulary["builtin"].as_bool().unwrap_or(true);
     let user = vocabulary["terms"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string);
     let built: &[String] = if builtin { vrchat_terms() } else { &[] };
-    let mut seen: Vec<String> =
+    // Sets, so that 2,000 terms are not compared with each other one by one (#2049).
+    let mut seen: std::collections::HashSet<String> =
         vocabulary["removed"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_lowercase).collect();
     for term in vocabulary["terms"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         // A user's own term is never taken out by `removed`, only the built-in one it names.
-        let key = written_form(term).to_lowercase();
-        seen.retain(|taken_out| *taken_out != key);
+        seen.remove(&written_form(term).to_lowercase());
     }
     let mut result = Vec::new();
     for term in user.chain(built.iter().cloned()) {
-        let key = written_form(&term).to_lowercase();
-        if !seen.contains(&key) && result.len() < MAX_TERMS {
-            seen.push(key);
+        if result.len() >= MAX_TERMS {
+            break;
+        }
+        if seen.insert(written_form(&term).to_lowercase()) {
             result.push(term);
         }
     }
@@ -242,8 +245,21 @@ mod tests {
         assert_eq!(terms[1], "猫");
         assert!(!terms.iter().any(|t| t.starts_with("VRChat=")), "the user's spelling wins");
         assert_eq!(merged_terms(&json!({ "builtin": false, "terms": [] })), Vec::<String>::new());
-        let many: Vec<String> = (0..200).map(|i| format!("t{i}")).collect();
+        let many: Vec<String> = (0..MAX_TERMS + 100).map(|i| format!("t{i}")).collect();
         assert_eq!(merged_terms(&json!({ "builtin": true, "terms": many })).len(), MAX_TERMS);
+    }
+
+    // #2049: 2,000 of the user's terms and the 50 built-in ones all reach recognition, and a user's
+    // term with a built-in term's written form (any letter case) still stands for it once.
+    #[test]
+    fn the_user_s_two_thousand_terms_and_the_built_in_ones_all_fit() {
+        assert_eq!(MAX_TERMS, 2050);
+        let mut user: Vec<String> = (0..1999).map(|i| format!("用語{i}=ようご")).collect();
+        user.push("vrchat=ぶいちゃ".into());
+        let merged = merged_terms(&json!({ "builtin": true, "terms": user }));
+        assert_eq!(merged.len(), 2000 + vrchat_terms().len() - 1);
+        assert_eq!(merged.iter().filter(|t| written_form(t).eq_ignore_ascii_case("vrchat")).count(), 1);
+        assert_eq!(merged[..2000], user[..]);
     }
 
     // #792: a built-in term the user took out is not sent nor applied; their own term with the

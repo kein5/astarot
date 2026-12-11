@@ -310,6 +310,8 @@ impl Core {
             capacity: _,
             // Counters of the starts under way, each brought back by the start's own guard.
             budget_starts: _,
+            // Dictionaries in memory, made from the settings; nothing runs.
+            terms: _,
         } = self;
         [readiness, gpu_check, talk_ai, transcription, voice, speech, translation, ops, audio, ocr, avatar, adapters, messages, vr, steamvr, config]
     }

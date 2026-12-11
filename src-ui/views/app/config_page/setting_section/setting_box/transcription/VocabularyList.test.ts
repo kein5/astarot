@@ -298,9 +298,47 @@ test("each row keeps its own identity, a term of the user's apart from a built-i
     assert.equal(line(), undefined, "added");
 });
 
+test("a long list is shown a page of 100 rows at a time, and adding a term turns to its page", async () => {
+    // #2049: 2,000 terms drawn at once made each change slow.
+    const items = (tree: unknown) => nodesIn(tree).filter(node => node.type === kitStandIns.Item);
+    const pageButton = (name: string) => findIn(s.render(), node => node.type === kitStandIns.Button && String(node.props.children).startsWith(name)).props;
+    const said = () => findIn(s.render(), node => node.type === "span" && node.props["aria-live"] === "polite").props.children;
+    const s = await setup({ builtin: true, terms: Array.from({ length: 250 }, (_, i) => `term${i}`) });
+    assert.equal(items(s.render()).length, 100);
+    assert.equal(said(), "realtime.vocabulary_page:{\"from\":1,\"to\":100,\"total\":253}");
+    assert.equal(pageButton("realtime.vocabulary_page_previous").disabled, true);
+    assert.equal(pageButton("realtime.vocabulary_page_previous").children, "realtime.vocabulary_page_previous:{\"size\":100}");
+    pageButton("realtime.vocabulary_page_next").onClick();
+    pageButton("realtime.vocabulary_page_next").onClick();
+    // The last page: the user's last 50 and the 3 built-in terms.
+    assert.equal(items(s.render()).length, 53);
+    assert.equal(said(), "realtime.vocabulary_page:{\"from\":201,\"to\":253,\"total\":253}");
+    assert.equal(pageButton("realtime.vocabulary_page_next").disabled, true);
+    assert.ok(s.row(s.render(), "VRChat"));
+    // Back to the first page, then a term added: the page that shows it (after the user's 250).
+    pageButton("realtime.vocabulary_page_previous").onClick();
+    pageButton("realtime.vocabulary_page_previous").onClick();
+    s.field("realtime.vocabulary_new_written").onChange({ target: { value: "黒猫" } });
+    findIn(s.render(), node => node.type === kitStandIns.Button && node.props.children === "realtime.vocabulary_add").props.onClick();
+    assert.ok(s.row(s.render(), "黒猫"), "the page of the new term");
+    assert.equal(said(), "realtime.vocabulary_page:{\"from\":201,\"to\":254,\"total\":254}");
+    // A written form typed with its spaces doubled is kept with single ones, and its page is found too.
+    pageButton("realtime.vocabulary_page_previous").onClick();
+    pageButton("realtime.vocabulary_page_previous").onClick();
+    s.field("realtime.vocabulary_new_written").onChange({ target: { value: " Midnight   Rooftop " } });
+    findIn(s.render(), node => node.type === kitStandIns.Button && node.props.children === "realtime.vocabulary_add").props.onClick();
+    assert.ok(s.row(s.render(), "Midnight Rooftop"), "the page of the new term");
+    // A short list has no pages.
+    const short = await setup({ builtin: true, terms: ["猫丸=ねこまる"] });
+    assert.equal(find(short.render(), node => node.type === "nav"), null);
+});
+
 test("with the user's terms at their limit, changing a built-in term's readings says the list is full", async () => {
     const terms = Array.from({ length: vocabularyTerms.MAX_USER_TERMS }, (_, i) => `term${i}`);
     const s = await setup({ builtin: true, terms });
+    // The built-in terms come after the user's 2,000, on the last page.
+    const next = () => findIn(s.render(), node => node.type === kitStandIns.Button && String(node.props.children).startsWith("realtime.vocabulary_page_next"));
+    while (!next().props.disabled) next().props.onClick();
     s.button(s.row(s.render(), "VRChat"), "realtime.vocabulary_change_readings_of").props.onClick();
     findIn(s.row(s.render(), "VRChat"), node => node.type === kitStandIns.TextField).props.onChange({ target: { value: "ぶいちゃ" } });
     const row = s.row(s.render(), "VRChat");

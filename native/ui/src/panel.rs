@@ -19,7 +19,7 @@ use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Rect, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, ToastTone, group, progress, status_readout, toast};
+use segal_cpui::{ReadoutTone, SegalTheme, ToastTone, danger_theme, group, progress, status_readout, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
 use crate::language_settings::LanguageView;
@@ -283,16 +283,19 @@ impl ControlPanel {
             // With nothing to stop, assistive technology reads when it can be pressed after its
             // name: CPUI has no way to say "unavailable" of a control that keeps the focus.
             let idle = !voice.stop_offered();
-            let stop = ui
-                .button(voice.stop_words())
-                .small()
-                .w_fill()
-                .when(can_stop, |button| button.danger())
-                .when(!can_stop, |button| button.outline())
-                .aria_label(voice.stop_name())
-                .when(idle, |button| button.aria_value(&stop_scope))
-                .tooltip(&stop_scope)
-                .response();
+            // With something to stop it is the danger button: red words on no fill (`DESIGN.md`
+            // "Components").
+            let scoped = if can_stop { danger_theme(&ui.theme(), theme) } else { ui.theme() };
+            let stop = ui.with_theme(scoped, |ui| {
+                ui.button(voice.stop_words())
+                    .small()
+                    .w_fill()
+                    .outline()
+                    .aria_label(voice.stop_name())
+                    .when(idle, |button| button.aria_value(&stop_scope))
+                    .tooltip(&stop_scope)
+                    .response()
+            });
             self.stops.add(&stop);
             if stop.clicked() && can_stop {
                 actions.push(PanelAction::StopSpeech);

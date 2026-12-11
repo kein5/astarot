@@ -4,6 +4,8 @@ import re
 import subprocess
 import tomllib
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -74,6 +76,60 @@ def test_windows_installer_identity_finds_previous_install_location():
     assert 'Delete "$INSTDIR\\config.json"' not in install
 
 
+# The names ADR-014 keeps under the old name (2.3), as each file that defines one spells it.
+# A shipped version, a saved file or a downloaded model depends on each of them, so a change made
+# only to follow the new name breaks what users already have.
+KEPT_IDENTIFIERS = (
+    # The update check and telemetry Workers: shipped versions contain the URLs.
+    ("native/app/src/update.rs",
+     'STABLE_MANIFEST: &str = "https://vrct-vox-updates.kei9d09.workers.dev/latest.json"'),
+    ("native/app/src/update.rs",
+     'BETA_MANIFEST: &str = "https://vrct-vox-updates.kei9d09.workers.dev/beta/latest.json"'),
+    ("src-tauri/src/app_update.rs",
+     'STABLE_MANIFEST: &str = "https://vrct-vox-updates.kei9d09.workers.dev/latest.json"'),
+    ("src-tauri/src/app_update.rs",
+     'BETA_MANIFEST: &str = "https://vrct-vox-updates.kei9d09.workers.dev/beta/latest.json"'),
+    ("native/ops/src/telemetry/client.rs",
+     'ENDPOINT: &str = "https://vrct-vox-telemetry.kei9d09.workers.dev/v1/events"'),
+    # The chat box detector: a downloaded model is found by its ID, folder and repository.
+    ("native/model-catalog/src/lib.rs", 'DETECTOR_MODEL_ID: &str = "vrct-vox-chatbox-detector"'),
+    ("native/model-catalog/src/lib.rs", 'DETECTOR_FILE_NAME: &str = "vrct_vox_chatbox_yolox_tiny.onnx"'),
+    ("native/model-catalog/src/lib.rs", 'DETECTOR_REPO: &str = "kein5/vrct-vox-chatbox-detector"'),
+    # A value the IPC answers with: the name of the chat box detection.
+    ("native/ocr-runtime/src/pipeline.rs", '"vrct-vox-chatbox".into()'),
+    # A setting key: renaming it would make the validation reset every hotkey.
+    ("native/core/src/config/schema.rs", '"toggle_vrct_visibility",'),
+    # The entropy that encrypts secrets.json: a saved file could no longer be decrypted.
+    ("native/core/src/config/secrets.rs", 'ENTROPY: &[u8] = b"VRCT-VOX secrets v1"'),
+    # The platform keys of latest.json, which shipped versions look up.
+    ("tools/updater_manifest.py", 'return {"windows-x86_64": windows, "linux-x86_64": appimage}'),
+    ("native/app/src/update.rs", 'Self::WindowsInstaller | Self::WindowsPortable => Some("windows-x86_64")'),
+    ("native/app/src/update.rs",
+     'Self::AppImage | Self::AppImageReadOnly | Self::LinuxArchive => Some("linux-x86_64")'),
+    # The OSC addresses VRChat listens on and sends.
+    ("native/adapters/src/osc/mod.rs", 'PARAMETER_MUTE_SELF: &str = "/avatar/parameters/MuteSelf"'),
+    ("native/adapters/src/osc/mod.rs", 'AVATAR_PARAMETERS: &str = "/avatar/parameters/"'),
+    ("native/adapters/src/osc/mod.rs", 'CHATBOX_TYPING: &str = "/chatbox/typing"'),
+    ("native/adapters/src/osc/mod.rs", 'CHATBOX_INPUT: &str = "/chatbox/input"'),
+    ("native/core/src/controller/adapters/osc.rs", 'AVATAR_CHANGE: &str = "/avatar/change"'),
+)
+
+
+# CT-03 (docs/spec/contracts.md): the names ADR-014 keeps under the old name (2.3) are still
+# spelled as they were.
+@pytest.mark.parametrize(("path", "text"), KEPT_IDENTIFIERS, ids=[f"{p}:{t[:40]}" for p, t in KEPT_IDENTIFIERS])
+def test_a_name_kept_under_the_old_name_is_unchanged(path, text):
+    assert text in (ROOT / path).read_text(encoding="utf-8"), (
+        f"{path} no longer has {text!r}; ADR-014, 2.3 keeps it, so change it only with a migration"
+    )
+
+
+# CT-03 (docs/spec/contracts.md): the updater plugin still asks the Worker of the old name.
+def test_the_updater_still_asks_the_worker_of_the_old_name():
+    conf = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+    assert conf["plugins"]["updater"]["endpoints"] == ["https://vrct-vox-updates.kei9d09.workers.dev/latest.json"]
+
+
 def test_installer_never_skips_the_package_checksum():
     script = (ROOT / "src-tauri/nsis/template.nsi").read_text(encoding="utf-8")
     assert '"HTTP|404"' not in script
@@ -81,7 +137,7 @@ def test_installer_never_skips_the_package_checksum():
 
 
 def test_installer_downloads_belong_to_fork():
-    # The app's own release URLs are checked by native/core/tests/updates.rs.
+    # The app's own release URLs are checked by the tests in native/app/src/update.rs.
     script = (ROOT / "src-tauri/nsis/template.nsi").read_text(encoding="utf-8")
     assert "ms-software/VRCT" not in script
     assert "https://github.com/kein5/astarot/releases/download/" in script
