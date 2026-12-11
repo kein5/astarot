@@ -161,8 +161,10 @@ impl Launcher for OwnedLauncher {
                 child.kill();
             }
             // This thread owns the child until it ends, also after a stop that could not confirm
-            // its end, and then tells that end. A state that cannot be read ends the wait too, as
-            // nothing more can be learned of it.
+            // its end, and then tells that end. A wait that fails is told as the end too: the OS
+            // can tell nothing more of the child (on Unix it fails as a rule when the child was
+            // reaped elsewhere, that is, has gone), and the end of this thread and of the last
+            // handle to the child end it (`PR_SET_PDEATHSIG` on Linux, the job on Windows).
             while matches!(child.wait_timeout(Duration::from_secs(1)), Ok(None)) {}
             watched.tell();
         })?;
