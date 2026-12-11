@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use astarot_core::config::Platform;
+use astarot_core::controller::resource_budget::Machine;
 use astarot_speech_server::server::Launch;
 use astarot_test_fakes::archive::zip;
 use astarot_voice_conversion::runtime::{Asset, Library, Runtime};
@@ -695,6 +696,75 @@ fn a_failed_on_leaves_no_in_app_voicevox_worker() {
     assert_eq!(error_code(&run.ui.request("/run/enable_tts", Some(json!({ "generation": before_the_save })))), "tts_state_changed");
     assert_eq!(voicevox(), "ready");
     run.ui.ok("/run/disable_tts", None);
+    run.ui.stop();
+}
+
+// #2136: a process of in-app VOICEVOX's worker whose end a stop could not confirm still holds its
+// voice model. Safe mode counts it in the memory in use until it ends, whatever the switches say,
+// and the switches' answer follows its end with no request of its own.
+#[test]
+fn safe_mode_counts_a_worker_a_stop_left_running_until_it_ends() {
+    // No separate GPU: each process of the worker, asked for the GPU as saved by default, holds
+    // 304 MiB of the main memory, whose line (its size less the default 4 GiB) is 900 MiB.
+    left_running_counts(Machine { gpu: None, ram: Some((4 << 30) + 900 * MIB) }, (0, 304 * MIB), ("ram", 900 * MIB));
+}
+
+// #2136: with a separate GPU, a process left running that computes on it counts there: 162 MiB of
+// its memory, whose line is 400 MiB, and 142 MiB of the main memory.
+#[test]
+fn safe_mode_counts_a_worker_a_stop_left_running_on_the_gpu() {
+    left_running_counts(Machine { gpu: Some((4 << 30) + 400 * MIB), ram: Some(32 << 30) }, (162 * MIB, 142 * MIB), ("vram", 400 * MIB));
+}
+
+const MIB: u64 = 1 << 20;
+
+/// Turns in-app VOICEVOX on and off on `machine` with stops that cannot confirm the ends of its
+/// processes, each of which holds `each` (VRAM, RAM), and finds text to speech held by `held`
+/// (the memory and its line) while two of them are left running.
+fn left_running_counts(machine: Machine, each: (u64, u64), held: (&str, u64)) {
+    let voice = FakeVoice::new();
+    let ends = voice.hold_voicevox_ends();
+    let mut setup = Setup { saved: Some(json!({})), platform: Platform::Windows, ..Setup::default() };
+    setup.services.voice = voice.platform();
+    setup.services.machine_memory = Arc::new(move || machine);
+    let run = Run { ui: Ui::with(setup), voice };
+    run.ui.ready();
+    place_voicevox(&run.ui.dir, true);
+    let changed = run.settings(json!({ "mode": "original", "output_device": OUTPUT, "japanese_engine": "voicevox_core",
+        "engine_voice_id": "3", "engine_voice_speaker": "ずんだもん", "engine_voice_style": "ノーマル" }));
+    assert_eq!(changed["status"], 200, "{changed}");
+    let tts = || run.ui.ok("/get/data/feature_readiness", None)["tts"].clone();
+    let in_use = || {
+        let in_use = run.ui.ok("/get/data/resource_forecast", None)["in_use"].clone();
+        (in_use["vram"].as_u64().unwrap(), in_use["ram"].as_u64().unwrap())
+    };
+    let processes = |count: u64| (count * each.0, count * each.1);
+    eventually("the memories' sizes are read", || run.ui.ok("/get/data/resource_forecast", None)["state"] == "ready");
+    assert_ne!(tts()["reason"], "resource_budget", "one process fits");
+
+    // The ON's measuring process is left running beside the worker that reads.
+    assert_eq!(run.enable()["result"]["tts_enabled"], true);
+    assert_eq!(ends.held(), 1);
+    assert_eq!(in_use(), processes(2));
+    // The OFF leaves the worker running too: both count with the switch off, and turning it on
+    // again would pass the line.
+    run.ui.ok("/run/disable_tts", None);
+    assert_eq!(ends.held(), 2);
+    assert_eq!(in_use(), processes(2));
+    let (memory, line) = held;
+    let one = if memory == "vram" { each.0 } else { each.1 };
+    assert_eq!(tts()["budget"], json!({ "resource": memory, "predicted_bytes": 3 * one, "limit_bytes": line }));
+
+    // They end: the answer is sent again as they do. The answer is read again at most every 100 ms
+    // after a line, so the read the requests above left is waited out first: only the end sends
+    // it then.
+    std::thread::sleep(Duration::from_millis(300));
+    let mark = run.ui.lines().len();
+    ends.release();
+    run.ui.wait_from(mark, "text to speech no longer held", |line| {
+        line["endpoint"] == "/get/data/feature_readiness" && line["result"]["tts"]["reason"] != "resource_budget"
+    });
+    assert_eq!(in_use(), (0, 0));
     run.ui.stop();
 }
 

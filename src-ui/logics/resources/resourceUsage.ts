@@ -37,6 +37,12 @@ export interface ResourceUsage {
 // hexagram does. The core reads at most once every 1.5 s, whoever asks.
 export const RESOURCE_POLL_MS = 2000;
 export const RESOURCE_POLL_HEXAGRAM_MS = 5000;
+
+// How often the readout is read, in ms, by what shows it now: the main window in sight, the VR
+// panel on, the hexagram on. null: nothing shows it, and it is not read.
+export const resourcePollEvery = ({ mainWindow, vrPanel, hexagram }: { mainWindow: boolean; vrPanel: boolean; hexagram: boolean }): number | null =>
+    mainWindow || vrPanel ? RESOURCE_POLL_MS : hexagram ? RESOURCE_POLL_HEXAGRAM_MS : null;
+
 // An older reading was taken before the readout was shown again, or the core stopped answering: it
 // is not shown, and the readout says it is measuring until a new one comes. Longer than the
 // hexagram's poll, whose answers are always that old.

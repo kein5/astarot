@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
-    companionResources, formatPercent, readResourceUsage, resourceGlance, resourceUsageShape, resourceView, sameReading,
-    type ResourceUsage,
+    companionResources, formatPercent, readResourceUsage, RESOURCE_POLL_HEXAGRAM_MS, RESOURCE_POLL_MS, resourceGlance, resourcePollEvery,
+    resourceUsageShape, resourceView, sameReading, type ResourceUsage,
 } from "./resourceUsage.ts";
 
 // #1924: what the app uses of the PC, as /get/data/resource_usage answers it, worded for the
@@ -125,4 +125,15 @@ test("without a reading the glance has no figure and says the state in words", (
         assert.deepEqual(glance, { level: null, figures: [], main: null, label: `resource_usage.title: resource_usage.state.${state}` });
         assert.deepEqual(companionResources(usage, t), { value: "", level: null });
     }
+});
+
+test("the readout is read every 2 s while the main window is in sight or the VR panel is on, every 5 s for the hexagram alone, and not otherwise", () => {
+    const every = (mainWindow: boolean, vrPanel: boolean, hexagram: boolean) => resourcePollEvery({ mainWindow, vrPanel, hexagram });
+    assert.equal(every(true, false, false), RESOURCE_POLL_MS);
+    assert.equal(every(false, true, false), RESOURCE_POLL_MS);
+    assert.equal(every(true, true, true), RESOURCE_POLL_MS);
+    assert.equal(every(false, true, true), RESOURCE_POLL_MS, "the VR panel keeps the 2 s beside the hexagram");
+    assert.equal(every(true, false, true), RESOURCE_POLL_MS);
+    assert.equal(every(false, false, true), RESOURCE_POLL_HEXAGRAM_MS);
+    assert.equal(every(false, false, false), null, "nothing shows it");
 });

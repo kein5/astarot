@@ -13,6 +13,7 @@ mod caption_overlay;
 mod code;
 mod companion;
 mod key_menu;
+mod main_window_sight;
 mod path_picker;
 mod settings_window;
 mod quick_chat;
@@ -251,6 +252,7 @@ pub fn run() {
             if let Err(error) = window.set_focus() {
                 startup_log(&format!("Main window focus failed: {error}"));
             }
+            main_window_sight::follow(app);
         }));
     }
     let result = builder
@@ -289,6 +291,7 @@ pub fn run() {
             // Nothing could bring a hidden window back (Issue #455): start as usual.
             startup_log("Tray companion: no tray icon, so the main window shows");
             main_window.show()?;
+            main_window_sight::follow(app.handle());
             if let Err(error) = main_window.set_focus() {
                 startup_log(&format!("Main window focus failed: {error}"));
             }
@@ -303,6 +306,7 @@ pub fn run() {
         // main が閉じたらアプリを終了する。
         .on_window_event(|window, event| {
             companion::on_window_event(window, event);
+            main_window_sight::on_window_event(window, event);
             if window.label() == "quick_chat" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
@@ -339,8 +343,10 @@ pub fn run() {
         .manage(backend_host::BackendHost::default())
         .manage(ui_state::UiState::from_saved(&saved))
         .manage(companion::Companion::default())
+        .manage(main_window_sight::Told::default())
         .manage(settings_window::SettingsWindowState::default())
         .invoke_handler(tauri::generate_handler![get_font_list, set_vr_panel_window, main_window_restore,
+            main_window_sight::main_window_in_sight,
             path_picker::pick_folder,
             path_picker::pick_file,
             backend_host::backend_start, backend_host::backend_write,
@@ -426,6 +432,7 @@ async fn main_window_restore(window: tauri::WebviewWindow) -> Result<(), Code> {
     }
     window.unminimize().map_err(failed(Code::MainWindowUnavailable, MAIN_ORIGIN, "unminimize"))?;
     window.set_focus().map_err(failed(Code::MainWindowUnavailable, MAIN_ORIGIN, "set_focus"))?;
+    main_window_sight::follow(window.app_handle());
     #[cfg(target_os = "linux")]
     if quick_chat::native_wayland() {
         portal_shortcuts::raise_with_kwin(MAIN_TITLE);

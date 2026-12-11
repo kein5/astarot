@@ -5,12 +5,13 @@ import { UsageBar } from "./UsageBar";
 import * as styles from "./ForecastBars.css.ts";
 import * as bar from "./UsageBar.css.ts";
 
-// What turning a switch on is predicted to add (#1925): for each memory, a bar of what the switches
-// on use with what this one adds stacked on it, striped, the mark of the limit that leaves room for
-// VRChat and the mark of the whole memory; under it, every figure in words. Then the CPU's level and,
-// beside chat reading, a warning. The tooltip of a switch that is off shows it, where it is only
-// drawn and the switch's description carries the same words (`said`), and the dialog of a switch
-// safe mode holds off, where its words are read as they are.
+// What turning a switch on is predicted to add (#1925): for each memory, a bar of what is in use now
+// (the switches on, and a process a stop left running, #2136) with what this one adds stacked on
+// it, striped, the mark of the limit that leaves room for VRChat and the mark of the whole memory;
+// under it, every figure in words. Then the CPU's level and, beside chat reading, a warning. The
+// tooltip of a switch that is off shows it, where it is only drawn and the switch's description
+// carries the same words (`said`), and the dialog of a switch safe mode holds off, where its words
+// are read as they are.
 export const ForecastBars = ({ view }: { view: ForecastView }) => (
     <div className={styles.body} data-forecast>
         <p className={styles.title}>{view.title}</p>
