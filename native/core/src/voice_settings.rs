@@ -164,21 +164,26 @@ pub fn normalize_vocabulary(value: Option<&Value>) -> Result<Value, Invalid> {
 
 /// The head of a dictionary file the user writes out (#792). The lines after it are the form the
 /// settings page reads back: one term a line, as the built-in terms' data file has them. Lines
-/// starting with `#` are notes.
+/// starting with `#` are notes, so a term that starts with `#` is written with a `\` before it
+/// (#2134, `speechcpp::term_line`).
 const VOCABULARY_FILE_HEAD: &str = "\
 # ASTAROT term dictionary / 用語辞書
 # The terms in use, one a line: written=reading,reading. Reading this file in makes the dictionary these terms.
+# Lines that start with \"#\" are notes. A term that starts with \"#\" is written with \"\\\" before it.
 # 使っている用語を1行に1語、「表記=読み,読み」で書いています。読み込むと、辞書がこのファイルの用語に置き換わります。
+# 「#」で始まる行は注記です。「#」で始まる用語は、前に「\\」を付けて書いています。
 ";
 
 /// `vocabulary_file`: the dictionary in use as a file (#792): every term recognition uses, in the
 /// order it uses them (`merged_terms`): the user's terms, a built-in term's changed readings among
 /// them, then the built-in terms left as they ship. A built-in term taken out is not in use and
-/// not written. From a value already normalized (`normalize_vocabulary`).
+/// not written. From a value already normalized (`normalize_vocabulary`). A term that starts with
+/// `#` takes a `\` before it, so that it is not read back as a note (#2134).
 pub fn vocabulary_file(vocabulary: &Value) -> String {
+    use astarot_transcription::speechcpp::{merged_terms, term_line};
     let mut text = VOCABULARY_FILE_HEAD.to_string();
-    for term in astarot_transcription::speechcpp::merged_terms(vocabulary) {
-        text.push_str(&term);
+    for term in merged_terms(vocabulary) {
+        text.push_str(&term_line(&term));
         text.push('\n');
     }
     text
@@ -818,6 +823,23 @@ mod tests {
         assert_eq!(vocabulary_file(&own).lines().filter(|line| !line.starts_with('#')).collect::<Vec<_>>(), ["猫丸=ねこまる"]);
         let none = normalize_vocabulary(Some(&json!({ "builtin": false, "terms": [] }))).unwrap();
         assert!(vocabulary_file(&none).lines().all(|line| line.starts_with('#')), "nothing but the head");
+    }
+
+    // #2134: a line that starts with `#` is a note, so a term whose written form starts with `#`
+    // (after any `\`) is written with one `\` more before it. The file reads back as the terms in
+    // use, every one of them in its place.
+    #[test]
+    fn a_dictionary_file_reads_back_with_terms_that_start_with_a_hash() {
+        use astarot_transcription::speechcpp::{merged_terms, terms_in};
+        let own = normalize_vocabulary(Some(&json!({ "builtin": false,
+            "terms": ["#tag=はっしゅたぐ", "#", "\\#odd=おっど", "\\back", "a#b", "猫丸=ねこまる"] }))).unwrap();
+        let text = vocabulary_file(&own);
+        let head = VOCABULARY_FILE_HEAD.lines().count();
+        assert_eq!(text.lines().skip(head).collect::<Vec<_>>(), ["\\#tag=はっしゅたぐ", "\\#", "\\\\#odd=おっど", "\\back", "a#b", "猫丸=ねこまる"]);
+        assert_eq!(terms_in(&text), merged_terms(&own));
+        // With the built-in terms, one of them changed and one taken out.
+        let all = normalize_vocabulary(Some(&json!({ "terms": ["#tag=はっしゅたぐ", "Quest=くえすと"], "removed": ["Vket"] }))).unwrap();
+        assert_eq!(terms_in(&vocabulary_file(&all)), merged_terms(&all));
     }
 
     #[test]
