@@ -483,6 +483,10 @@
     "reason": "A dependency list that never changes keeps the hook's first value either way.",
     "where": "src-ui/logics/configs/config_page_setter/useSettingsLogics.ts:397:8 [] -> [\"Stryker was here!\"]"
   },
+  "7wwnc5punm": {
+    "reason": "The effect's dependencies are a constant list either way, so the shell is asked once, when the controller is first drawn.",
+    "where": "src-ui/views/app/_app_controllers/ResourceUsageController.tsx:62:8 [] -> [\"Stryker was here!\"]"
+  },
   "8dovv340ij": {
     "reason": "The tracker is made once for the form's life (useState), so the effect that disposes it runs once either way.",
     "where": "src-ui/logics/configs/useSaveMachine.ts:16:46 [tracker] -> []"
