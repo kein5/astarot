@@ -236,6 +236,8 @@ These are the results of running the 0.5.0 Windows build (WebView2 Runtime 158.0
 
 ### App updates
 
+#### Tauri
+
 Updates use the Tauri updater (`tauri-plugin-updater`) (`src-tauri/src/app_update.rs`, #330). The UI uses only the `app_update_*` commands ([Tauri commands](#tauri-commands)), and no window is given permission for the updater plugin's own commands.
 
 | How it was installed | How it is detected | What updating can do (`mode`) |
@@ -259,6 +261,10 @@ Updates use the Tauri updater (`tauri-plugin-updater`) (`src-tauri/src/app_updat
   - `/get/data/available_releases` returns, from the list of GitHub releases above (the newest 30), the releases the update channel takes, newest first, as `[{tag, version, is_prerelease, published_at}]`. Stable takes stable releases only; Beta takes both. Drafts, tags that are not versions, releases without `latest.json` and releases whose downloads are not this repository's are left out. Copies that do not check (deb, rpm, development builds) return an empty list without network access.
   - `/run/software_update_info` at startup (`{is_update_available, new_version}`) checks with the updater only when `CHECK_SOFTWARE_UPDATES` is on. When it is off, "no update" is sent without network access. This check runs at the same time as the Updater page's check, so a check in progress, and a successful result from within 30 seconds after a check finished, are shared. When the channel is changed to a different value (`/set/data/release_channel`), the core checks the new channel the same way and sends the result. When the setting is off, "no update" is sent again without network access. If a check of the previous channel finishes after the change, its result is not sent. This way, the last `/run/software_update_info` sent always belongs to the current channel (#1017).
   - `/run/update_software` and `/run/update_cuda_software` download the latest version of the update channel, or the version in `data` (one from the list), verify the signature and install it. There is only one distributable, so the two endpoints behave the same (`/run/update_cuda_software` remains as part of the IPC contract; the UI uses only `/run/update_software`). A copy whose `mode` is not `install` does not install. A signature failure gives `UPDATE_SOFTWARE_VERIFY` and any other failure `UPDATE_SOFTWARE_DOWNLOAD`, and the current version keeps running.
+
+#### CPUI
+
+On CPUI, `/run/software_update_info` reports `is_update_available`, `new_version`, `channel` and `installable`. A newer release can be available even when this copy cannot install it. The Updater page takes its download from the matching CPUI entry in `latest.json`: `windows-x86_64-cpui` for the Windows installer, `linux-x86_64-cpui` for AppImage and `linux-x86_64-cpui-archive` for Linux tar.gz. If only a Tauri entry exists, the page directs the user to the release page. Downloading and checking the signature is a separate action from installing and restarting.
 
 ### Translation with LLMs
 
@@ -743,6 +749,8 @@ Microsoftの文書（[Data and privacy in WebView2](https://learn.microsoft.com/
 
 ### アプリの更新
 
+#### Tauri
+
 Tauriのupdater（`tauri-plugin-updater`）で行う（`src-tauri/src/app_update.rs`、#330）。UIは`app_update_*`のコマンド（[Tauriのコマンド](#tauriのコマンド)）だけを使い、updaterのプラグインのコマンドの権限はどのウィンドウにも与えない。
 
 | 入れ方 | 判定 | 更新でできること（`mode`） |
@@ -766,6 +774,10 @@ Tauriのupdater（`tauri-plugin-updater`）で行う（`src-tauri/src/app_update
   - `/get/data/available_releases`は、上のGitHubのリリースの一覧（新しい30件）から、更新のチャンネルが取るものを新しい順に`[{tag, version, is_prerelease, published_at}]`で返す。Stableは安定版だけ、Betaは両方。下書き、版でないタグ、`latest.json`がないもの、このリポジトリのダウンロードでないものは除く。確認しないコピー（deb、rpm、開発用のビルド）は通信せずに空を返す。
   - 起動時の`/run/software_update_info`（`{is_update_available, new_version}`）は、`CHECK_SOFTWARE_UPDATES`がオンのときだけupdaterで確かめる。オフなら通信せずに「更新なし」を送る。更新の画面の確認と同時に走るので、走っている確認の結果と、終わってから30秒以内の成功した結果は共有する。チャンネルを前と違う値に変えると（`/set/data/release_channel`）、中核は新しいチャンネルで同じように確かめ直して送る。オフなら通信せずに「更新なし」をもう一度送る。前のチャンネルの確認が、変えた後に終わったときは、その結果を送らない。こうして、最後に送った`/run/software_update_info`は、いつも今のチャンネルのものになる（#1017）。
   - `/run/update_software`と`/run/update_cuda_software`は、更新のチャンネルの最新版か、`data`の版（一覧にある版）を取得し、署名を確かめて入れる。配布物は1つなので、2つのエンドポイントは同じ動きである（`/run/update_cuda_software`はIPCの契約として残す。UIは`/run/update_software`だけを使う）。`mode`が`install`でないコピーでは入れない。署名の失敗は`UPDATE_SOFTWARE_VERIFY`、ほかの失敗は`UPDATE_SOFTWARE_DOWNLOAD`で、今の版のまま動き続ける。
+
+#### CPUI
+
+CPUI の `/run/software_update_info` は `is_update_available`、`new_version`、`channel`、`installable` を返す。新版があっても、その配布形式ではアプリ内から入れられない場合がある。更新画面は `latest.json` の CPUI 専用キーからファイルを取得する。Windows インストーラー版は `windows-x86_64-cpui`、AppImage は `linux-x86_64-cpui`、Linux tar.gz は `linux-x86_64-cpui-archive` を使う。Tauri の項目しかない場合はリリースページを案内する。ダウンロードと署名の確認を終えた利用者は、別のボタンでインストールと再起動を選べる。
 
 ### LLMでの翻訳
 
