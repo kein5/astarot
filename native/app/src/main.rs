@@ -17,7 +17,7 @@ use astarot_app::single_instance::{
     single_instance_enabled,
 };
 use astarot_app::tray::{TrayError, command_for, default_labels, install_tray};
-use astarot_app::update::{AppUpdater, Finish};
+use astarot_app::update::{AppUpdater, Finish, StartedFrom};
 use astarot_core::controller::Services;
 use astarot_core::controller::updates::SoftwareUpdates;
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
@@ -41,6 +41,9 @@ fn main() -> Result<(), cpui::Error> {
     // out of the environment, so that nothing this run starts carries it.
     // SAFETY: as above, before any other thread starts.
     let update_not_installed = unsafe { restart::take_update_not_installed() };
+    // What an update of this run replaces, read before anything else: another run started
+    // from the same place, with settings of its own, may put a version there meanwhile.
+    let started_from = StartedFrom::now();
     // The uninstaller's run (#1384): nothing of the app starts, and the settings stay unread.
     if Launch::from_env() == Launch::SteamVrUnregister {
         std::process::exit(steamvr_unregister());
@@ -130,7 +133,7 @@ fn main() -> Result<(), cpui::Error> {
     // it found. A fetched update is kept in a folder of the updater's own, beside the settings.
     // An install never replaces a folder that holds the settings or the data.
     let updater = Arc::new(
-        AppUpdater::for_this_process(version)
+        AppUpdater::for_this_process(version, started_from)
             .with_folder(folders.state_dir.join("updates"))
             .with_kept_folders(vec![folders.state_dir.clone(), folders.data_dir.clone()]),
     );

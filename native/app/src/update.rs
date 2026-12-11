@@ -597,10 +597,21 @@ pub struct AppUpdater {
     temp: PathBuf,
 }
 
-impl AppUpdater {
-    /// The updater of this process: its version, how it was installed and where, and the
-    /// network.
-    pub fn for_this_process(version: &str) -> Self {
+/// How this process was started and from where, read first thing in `main`
+/// ([`StartedFrom::now`]): what an install of this run replaces is what this run was started
+/// from, not what another run put there before the app came this far.
+#[derive(Debug, Clone)]
+pub struct StartedFrom {
+    install: InstallKind,
+    place: InstallPlace,
+}
+
+impl StartedFrom {
+    /// Reads it now. The tar.gz's is the program running, wherever it is later: what is in the
+    /// folder when an install looks must be it. The AppImage's is the file as it is now, as
+    /// nothing leads from the program running to the AppImage it was started from: the sooner
+    /// this is read, the shorter the time in which another run can replace it unseen.
+    pub fn now() -> Self {
         let executable = std::env::current_exe().ok();
         let appimage = std::env::var_os("APPIMAGE").filter(|path| !path.is_empty()).map(PathBuf::from);
         let install = match &executable {
@@ -608,13 +619,19 @@ impl AppUpdater {
             None => InstallKind::Unsupported,
         };
         let mut place = InstallPlace { executable, appimage, started_in: std::env::current_dir().ok(), ..InstallPlace::default() };
-        // The tar.gz's is the program running, wherever it is now: what is in the folder when an
-        // install looks must be it. The AppImage's is the file, as it is when the app starts.
         place.identity = match install {
             InstallKind::LinuxArchive => Identity::of_running(),
             _ => place.replaced(&install).and_then(Identity::of),
         };
-        Self::new(version, install, Arc::new(fetch_over_https)).with_place(place)
+        Self { install, place }
+    }
+}
+
+impl AppUpdater {
+    /// The updater of this process: its version, how it was installed and where
+    /// (`started`, read when the app started), and the network.
+    pub fn for_this_process(version: &str, started: StartedFrom) -> Self {
+        Self::new(version, started.install, Arc::new(fetch_over_https)).with_place(started.place)
     }
 
     /// An updater that reads its manifests through `fetch`. It fetches an update's file from
@@ -3297,6 +3314,15 @@ mod tests {
     }
 
     #[cfg(any(target_os = "linux", windows))]
+    #[test]
+    fn what_a_run_was_started_from_is_where_it_runs_now() {
+        let started = StartedFrom::now();
+        assert_eq!(started.place.executable, std::env::current_exe().ok());
+        assert_eq!(started.place.started_in, std::env::current_dir().ok());
+        // A test's program is no copy an update replaces.
+        assert_ne!(started.install.mode(), UpdateMode::Install);
+    }
+
     #[test]
     fn a_run_that_goes_on_is_told_from_one_that_ended() {
         assert!(process_runs(std::process::id()));
