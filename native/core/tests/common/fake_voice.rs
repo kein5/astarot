@@ -4,6 +4,7 @@
 //! and the downloads are the stand-ins native/voice-conversion's tests use too
 //! (`astarot-test-fakes`).
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -21,6 +22,7 @@ use astarot_ops::downloads::transport::Transport;
 use astarot_test_fakes::capture::ToneCapture;
 use astarot_test_fakes::output::{FaultyOutput, Recorder};
 use astarot_test_fakes::transport::Served;
+use astarot_tts::in_app_voicevox::{Exit, Launcher, OwnedLauncher, Pipes};
 use astarot_voice_conversion::runtime::{Runtime, Target};
 use astarot_voice_conversion::{DirectBackend, Health};
 
@@ -49,6 +51,8 @@ struct Inner {
     monitor_fault: Mutex<MonitorFault>,
     /// A capture fails to start with this code.
     capture_fails: Mutex<Option<String>>,
+    /// How in-app VOICEVOX starts its worker, when not as the app does (`hold_voicevox_ends`).
+    voicevox_launcher: Mutex<Option<Arc<dyn Launcher>>>,
 }
 
 /// The fake; clone it to keep a handle after giving it to the tests' `Setup`.
@@ -64,6 +68,15 @@ impl FakeVoice {
 
     pub fn platform(&self) -> Arc<dyn VoicePlatform> {
         Arc::new(self.clone())
+    }
+
+    /// In-app VOICEVOX's worker starts as the app starts it, but no stop can confirm the end of a
+    /// process of it (#2136): each stop ends its process and says that it could not, and the ends
+    /// are told only at [`HeldEnds::release`].
+    pub fn hold_voicevox_ends(&self) -> Arc<HeldEnds> {
+        let held = Arc::new(HeldEnds::default());
+        *self.0.voicevox_launcher.lock().unwrap() = Some(held.clone());
+        held
     }
 
     /// Microphones as WASAPI lists them (`None`: the list cannot be read).
@@ -317,6 +330,9 @@ impl VoicePlatform for FakeVoice {
     fn rvc_worker(&self, _: &Path) -> PathBuf {
         self.0.worker.lock().unwrap().clone()
     }
+    fn voicevox_launcher(&self) -> Arc<dyn Launcher> {
+        self.0.voicevox_launcher.lock().unwrap().clone().unwrap_or_else(|| Arc::new(OwnedLauncher))
+    }
     fn voicevox_worker(&self, app_dir: &Path) -> Option<PathBuf> {
         let built = PathBuf::from(env!("CARGO_BIN_EXE_fake-voicevox-worker"));
         if !built.as_os_str().is_empty() {
@@ -342,5 +358,41 @@ impl VoicePlatform for FakeVoice {
     }
     fn loaded_libraries(&self) -> Vec<std::path::PathBuf> {
         self.0.loaded.lock().unwrap().clone()
+    }
+}
+
+/// The app's launcher of in-app VOICEVOX's worker, whose stops cannot confirm the ends of the
+/// processes they end ([`FakeVoice::hold_voicevox_ends`]).
+#[derive(Default)]
+pub struct HeldEnds {
+    held: Arc<Mutex<Vec<Exit>>>,
+}
+
+impl HeldEnds {
+    /// How many processes the stops have ended without the ends told.
+    pub fn held(&self) -> usize {
+        self.held.lock().unwrap().len()
+    }
+
+    /// Tells the ends of the processes the stops have ended so far.
+    pub fn release(&self) {
+        let held = std::mem::take(&mut *self.held.lock().unwrap());
+        for exit in held {
+            exit.tell();
+        }
+    }
+}
+
+impl Launcher for HeldEnds {
+    fn start(&self, program: &Path, args: &[OsString]) -> std::io::Result<Pipes> {
+        let Pipes { input, output, stop, exit: _ } = OwnedLauncher.start(program, args)?;
+        let exit = Exit::default();
+        let (held, told) = (Arc::clone(&self.held), exit.clone());
+        let stop = Box::new(move || {
+            stop();
+            held.lock().unwrap().push(told.clone());
+            false
+        });
+        Ok(Pipes { input, output, stop, exit })
     }
 }

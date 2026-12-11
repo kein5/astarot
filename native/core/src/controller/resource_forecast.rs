@@ -11,8 +11,8 @@
 //!
 //! Answer: `state` (`ready`, or `measuring` while the sizes are not read yet); `vram` and `ram`,
 //! each `{size, line}` in bytes or `null` where the size is not known (no separate GPU);
-//! `in_use`, `{vram, ram, measured}` for the switches on; `features`, by switch id, `{on, adds:
-//! {vram, ram}, measured, cpu, with_chat_reading}`.
+//! `in_use`, `{vram, ram, measured}` for the switches on and the processes a stop left running
+//! (#2136); `features`, by switch id, `{on, adds: {vram, ram}, measured, cpu, with_chat_reading}`.
 
 use super::readiness::Feature;
 use super::resource_budget::Outlook;
@@ -85,7 +85,7 @@ mod tests {
     fn outlook(on: [bool; 6], predictions: [Prediction; 6]) -> Outlook {
         let machine = Machine { gpu: Some(8 * GIB), ram: Some(32 * GIB) };
         let (vram_limit, ram_limit) = Budget::limits(machine, 4);
-        Outlook { machine, vram_limit, ram_limit, predictions, on, recognition_apart: false }
+        Outlook { machine, vram_limit, ram_limit, predictions, on, recognition_apart: false, left_running: Load::default() }
     }
 
     fn measured(vram: u64, ram: u64, cpu: CpuLoad) -> Prediction {
@@ -132,5 +132,19 @@ mod tests {
         assert_eq!(answer["in_use"]["measured"], false);
         assert_eq!(answer["in_use"]["vram"], 3055 * MIB, "what is measured still counts");
         assert_eq!(forecast(None), json!({ "state": "measuring", "vram": null, "ram": null, "in_use": null, "features": null }));
+    }
+
+    /// What the processes a stop left running hold (#2136) is in use beside the switches on, with
+    /// every switch off too; what each switch adds stays its own.
+    #[test]
+    fn what_a_stop_left_running_is_in_use() {
+        let voicevox = measured(162, 142, CpuLoad::Light);
+        let predictions = [Prediction::default(), Prediction::default(), Prediction::default(), Prediction::default(), voicevox, Prediction::default()];
+        let left = Load { vram: 162 * MIB, ram: 142 * MIB };
+        let answer = forecast(Some(&Outlook { left_running: left, ..outlook([false; 6], predictions) }));
+        assert_eq!(answer["in_use"], json!({ "vram": 162 * MIB, "ram": 142 * MIB, "measured": true }));
+        assert_eq!(answer["features"]["tts"]["adds"], json!({ "vram": 162 * MIB, "ram": 142 * MIB }));
+        let on = forecast(Some(&Outlook { left_running: left, ..outlook([false, false, false, false, true, false], predictions) }));
+        assert_eq!(on["in_use"], json!({ "vram": 2 * 162 * MIB, "ram": 2 * 142 * MIB, "measured": true }));
     }
 }

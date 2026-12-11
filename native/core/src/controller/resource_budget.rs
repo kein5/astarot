@@ -15,6 +15,9 @@
 //! - **Only the turning on is held.** A switch that is on stays on whatever the total, and a
 //!   switch adds to the check only the memory it would use itself: one that uses no VRAM is
 //!   never held for the VRAM. Turning safe mode off lifts the hold at once.
+//! - **A process a stop left running** (#2136) counts where it computes until it ends, whatever
+//!   the switches say ([`left_running`]): a process of in-app VOICEVOX's worker whose end its stop
+//!   could not confirm still holds its voice model.
 //! - **The same predictions are shown** before a switch is turned on, whether safe mode is on or
 //!   not ([`Outlook`], `/get/data/resource_forecast`, #1925), with whether each was measured and
 //!   how hard the switch works the processor ([`CpuLoad`]).
@@ -231,6 +234,9 @@ pub struct Budget {
     /// (#1242), on a server of its own, or only one of them uses the bundled server (a cloud
     /// engine with the VAD of one recorder on). They share one, counted once, otherwise.
     pub recognition_apart: bool,
+    /// What the processes a stop left running hold ([`left_running`]): in use whatever the
+    /// switches say.
+    pub left_running: Load,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -259,10 +265,10 @@ impl Budget {
         !self.recognition_apart && shares_recognition(feature)
     }
 
-    /// What the switches on use: Mic input and Listening share one server, counted once, unless
-    /// Listening has its own.
+    /// What the switches on use, and what the processes a stop left running hold: Mic input and
+    /// Listening share one server, counted once, unless Listening has its own.
     pub(crate) fn in_use(&self) -> Load {
-        let mut total = Load::default();
+        let mut total = self.left_running;
         let mut recognition = false;
         for feature in Feature::ALL {
             let switch = self.switch(feature);
@@ -395,6 +401,8 @@ pub struct Running {
     pub auto_on_cpu: bool,
     /// In-app VOICEVOX's worker, starting or ready.
     pub voicevox: Option<VoicevoxWorker>,
+    /// The processes of in-app VOICEVOX's worker that a stop left running, until they end.
+    pub voicevox_left: Vec<VoicevoxLeft>,
 }
 
 /// In-app VOICEVOX's worker, starting or ready (`InAppVoicevox::placement`).
@@ -404,6 +412,15 @@ pub struct VoicevoxWorker {
     pub on_gpu: bool,
     /// Its start asked for the GPU: a message read on the other device replaces it.
     pub asked_gpu: bool,
+}
+
+/// A process of in-app VOICEVOX's worker that a stop left running (#2136,
+/// `InAppVoicevox::left_running`): its end could not be confirmed, and it holds its voice model
+/// until it ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoicevoxLeft {
+    /// It computes on the GPU.
+    pub on_gpu: bool,
 }
 
 /// What a read asks in-app VOICEVOX for ([`Settings::voicevox_asked`]).
@@ -549,17 +566,15 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
         }
     }
     let on_separate_gpu = |on_gpu: bool| on_gpu && gpu_present;
-    let voicevox = |on_gpu: bool| {
-        let (placement, cpu) = if on_separate_gpu(on_gpu) { (Placement::Gpu, CpuLoad::Light) } else { (Placement::Ram, CpuLoad::Medium) };
-        Prediction::of(Some(placed(VOICEVOX_IN_APP, placement)), cpu)
-    };
+    let voicevox = |on_gpu: bool| voicevox_worker(on_gpu, gpu_present);
     // The devices the next reads ask for: the saved one for a start or a message read now in
     // Japanese, and while text to speech is on, the one each message queued or speaking, or
     // speech made apart from the queue, was accepted with, which a change of tab leaves. Turned
     // off, by its switch or as a server it reads with ends, it empties the queue, stops a saved
     // phrase being recorded and ends the worker, one still starting included (`stop_with_tts`):
     // a worker that runs while it is off and no start is under way is one that is ending, and it
-    // counts as nothing, as a switch that is off does.
+    // counts as nothing, as a switch that is off does. A process whose end its stop could not
+    // confirm counts apart, until it ends ([`left_running`]).
     let messages = if settings.tts_on { settings.voicevox_asked } else { &[] };
     let saved = VoicevoxRead { gpu: settings.voicevox_on_gpu, other_model: settings.voicevox_other_model };
     let asked: Vec<VoicevoxRead> = in_app.then_some(saved).into_iter().chain(messages.iter().copied()).collect();
@@ -616,6 +631,21 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
     let chat_reading = Prediction::of(Some(CHAT_READING), CpuLoad::Medium);
     // In the order of Feature::ALL: translation, mic input, listening, chat reading, TTS, RVC.
     [translation, recognition, listening, chat_reading, tts, rvc]
+}
+
+/// A process of in-app VOICEVOX's worker where it computes: on the separate GPU, else in the main
+/// memory, as on the CPU or an integrated GPU.
+fn voicevox_worker(on_gpu: bool, gpu_present: bool) -> Prediction {
+    let (placement, cpu) = if on_gpu && gpu_present { (Placement::Gpu, CpuLoad::Light) } else { (Placement::Ram, CpuLoad::Medium) };
+    Prediction::of(Some(placed(VOICEVOX_IN_APP, placement)), cpu)
+}
+
+/// What the processes a stop left running hold (#2136), each where it computes, with or without a
+/// separate GPU: in-app VOICEVOX's worker processes whose ends could not be confirmed, until they
+/// end. No switch runs them, so they count whatever the switches say: in the memory in use, never
+/// in what a switch adds.
+pub fn left_running(running: &Running, gpu_present: bool) -> Load {
+    running.voicevox_left.iter().fold(Load::default(), |total, left| total.add(voicevox_worker(left.on_gpu, gpu_present).load))
 }
 
 /// The sizes of this PC's memories, read once per run off the request thread.
@@ -761,6 +791,7 @@ impl Core {
                 .collect(),
             auto_on_cpu: hub.auto_on_cpu(),
             voicevox: voice.voicevox_running,
+            voicevox_left: voice.voicevox_left.clone(),
         };
         let models_root = config.environment().state_dir.join(DOWNLOADED_MODELS);
         let models_root_resolved = resolved(&models_root);
@@ -807,13 +838,14 @@ impl Core {
         let uses = |vad: bool, session: bool| local_engine || vad || session;
         let both_use_server = uses(config.read(keys::MIC_ENABLE_VAD), sessions.0) && uses(config.read(keys::SPEAKER_ENABLE_VAD), sessions.1);
         let recognition_apart = listening_apart(&settings) || !both_use_server;
-        Some(Outlook { machine, vram_limit, ram_limit, predictions, on, recognition_apart })
+        let left_running = left_running(&running, machine.gpu.is_some());
+        Some(Outlook { machine, vram_limit, ram_limit, predictions, on, recognition_apart, left_running })
     }
 }
 
 /// What the switches are predicted to use now, whatever safe mode says (#1925): the memories'
 /// sizes and lines, and each switch's prediction and whether it is on, in the order of
-/// [`Feature::ALL`].
+/// [`Feature::ALL`], beside what the processes a stop left running hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Outlook {
     pub machine: Machine,
@@ -822,13 +854,15 @@ pub struct Outlook {
     pub predictions: [Prediction; 6],
     pub on: [bool; 6],
     pub recognition_apart: bool,
+    /// [`left_running`].
+    pub left_running: Load,
 }
 
 impl Outlook {
     /// What the gate reads of it.
     pub fn budget(&self) -> Budget {
         let switches = std::array::from_fn(|index| Switch { on: self.on[index], load: self.predictions[index].load });
-        Budget { vram_limit: self.vram_limit, ram_limit: self.ram_limit, switches, recognition_apart: self.recognition_apart }
+        Budget { vram_limit: self.vram_limit, ram_limit: self.ram_limit, switches, recognition_apart: self.recognition_apart, left_running: self.left_running }
     }
 }
 
@@ -845,7 +879,7 @@ mod tests {
 
     fn budget(on: [bool; 6], loads: [Load; 6]) -> Budget {
         let (vram_limit, ram_limit) = Budget::limits(machine(), 3);
-        Budget { vram_limit, ram_limit, switches: std::array::from_fn(|i| Switch { on: on[i], load: loads[i] }), recognition_apart: false }
+        Budget { vram_limit, ram_limit, switches: std::array::from_fn(|i| Switch { on: on[i], load: loads[i] }), recognition_apart: false, left_running: Load::default() }
     }
 
     const ASR: Load = Load::mib(1007, 168);
@@ -919,7 +953,7 @@ mod tests {
     #[test]
     fn the_ram_line_holds_a_switch_with_main_memory_only() {
         let (vram_limit, _) = Budget::limits(machine(), 3);
-        let small = Budget { vram_limit, ram_limit: Some(MIB * 1000), switches: std::array::from_fn(|i| Switch { on: i == 4, load: [Load::mib(0, 853), ASR, ASR, CHAT_READING, TTS, Load::default()][i] }), recognition_apart: false };
+        let small = Budget { vram_limit, ram_limit: Some(MIB * 1000), switches: std::array::from_fn(|i| Switch { on: i == 4, load: [Load::mib(0, 853), ASR, ASR, CHAT_READING, TTS, Load::default()][i] }), recognition_apart: false, left_running: Load::default() };
         let held = over_budget(&small);
         assert_eq!(held[&Feature::Translation], OverBudget { resource: Resource::Ram, predicted_bytes: (190 + 853) * MIB, limit_bytes: 1000 * MIB });
         assert_eq!(held.get(&Feature::Ocr), None, "190 + 56 MiB fits");
@@ -1369,6 +1403,34 @@ mod tests {
         let off = Settings { voice: &voicevox, tts_roles: &[], voicevox_asked: &[VoicevoxRead { gpu: true, other_model: true }], ..saved.settings(&on_cpu) };
         assert_eq!(loads(&off, true)[4], Load::default());
         assert_eq!(loads(&Settings { running: &none, ..off }, true)[4], Load::default(), "no worker: nothing to start");
+    }
+
+    /// A process of in-app VOICEVOX's worker that a stop left running (#2136) holds its voice
+    /// model where it computes until it ends: it is in use whatever the switches say, so a switch
+    /// that would pass a line beside it is held, and it adds to no switch.
+    #[test]
+    fn a_process_a_stop_left_running_counts_whatever_the_switches_say() {
+        let left = |on_gpu: &[bool]| Running { voicevox_left: on_gpu.iter().map(|&on_gpu| VoicevoxLeft { on_gpu }).collect(), ..Running::default() };
+        assert_eq!(left_running(&Running::default(), true), Load::default());
+        assert_eq!(left_running(&left(&[true]), true), VOICEVOX_IN_APP, "on the separate GPU");
+        assert_eq!(left_running(&left(&[true]), false), VOICEVOX_IN_APP.in_ram(), "without one, in the main memory");
+        assert_eq!(left_running(&left(&[false]), true), VOICEVOX_IN_APP.in_ram());
+        assert_eq!(left_running(&left(&[true, false, true]), true), VOICEVOX_IN_APP.add(VOICEVOX_IN_APP.in_ram()).add(VOICEVOX_IN_APP), "each process");
+        // Every switch off, text to speech with 5,000 MiB: it fits the 5 GiB line alone, and not
+        // beside a process left running on the GPU.
+        let heavy = Load::mib(5000, 0);
+        let off = budget([false; 6], [Load::default(), ASR, ASR, CHAT_READING, heavy, RVC_DIRECTML]);
+        assert!(over_budget(&off).is_empty());
+        let beside = Budget { left_running: left_running(&left(&[true]), true), ..off };
+        assert_eq!(beside.in_use(), VOICEVOX_IN_APP);
+        assert_eq!(over_budget(&beside).keys().copied().collect::<Vec<_>>(), [Feature::Tts]);
+        assert_eq!(over_budget(&beside)[&Feature::Tts], OverBudget { resource: Resource::Vram, predicted_bytes: (162 + 5000) * MIB, limit_bytes: 5 * GIB });
+        assert_eq!(beside.added(Feature::Tts), heavy, "it adds to no switch");
+        // One left running in the main memory holds nothing for the VRAM.
+        assert!(over_budget(&Budget { left_running: left_running(&left(&[false]), true), ..off }).is_empty());
+        // Beside the switches on.
+        let tts_on = budget([false, false, false, false, true, false], [Load::default(), ASR, ASR, CHAT_READING, TTS, RVC_DIRECTML]);
+        assert_eq!(Budget { left_running: VOICEVOX_IN_APP, ..tts_on }.in_use(), TTS.add(VOICEVOX_IN_APP));
     }
 
     /// The voice changer counts a conversion that runs by the device its start took, and one not
