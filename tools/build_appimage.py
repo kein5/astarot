@@ -1,4 +1,10 @@
-"""Create an inspected AppImage from the Linux candidate; never publish or fetch models."""
+"""Create an inspected AppImage from the Linux candidate; never publish or fetch models.
+
+The candidate's build-manifest.json names the app it carries (tools/build_linux.py). The Tauri app
+shows its screens in WebKitGTK, so its image carries GTK 3, WebKitGTK and their helpers
+(linuxdeploy's gtk plugin). The CPUI app draws its windows itself and links only the C library,
+the compiler's runtime and libpipewire, so its image carries neither.
+"""
 import argparse
 import hashlib
 import json
@@ -224,6 +230,31 @@ def webkit_helpers(appdir):
         shutil.copy2(source, target)
 
 
+def uses_webkit(manifest):
+    """Whether the candidate's app shows its screens in WebKitGTK: the Tauri app's does. A
+    candidate from before build_linux.py recorded the app carries the Tauri app."""
+    app = manifest.get('app', 'tauri')
+    if app not in ('cpui', 'tauri'):
+        raise ValueError(f'unknown app in the candidate: {app}')
+    return app == 'tauri'
+
+
+# What linuxdeploy's gtk plugin and webkit_helpers put into an image, which the CPUI app's must
+# not carry: it would only make the image larger, and a stale copy would hide the host's.
+WEBKIT_PARTS = ('libwebkit2gtk', 'libjavascriptcoregtk', 'libgtk-3', 'libgdk-3', 'webkit2gtk-4.1')
+
+
+def check_no_webkit(appdir):
+    """Refuses GTK and WebKit in an image, outside the payload (usr/lib/astarot), whose license
+    texts name the Tauri app's crates too (tools/rust_licenses.py)."""
+    appdir = Path(appdir)
+    payload = appdir / 'usr/lib/astarot'
+    found = sorted(str(path.relative_to(appdir)) for path in appdir.rglob('*')
+                   if not path.is_relative_to(payload) and any(path.name.startswith(part) for part in WEBKIT_PARTS))
+    if found:
+        raise ValueError(f'GTK or WebKit in the CPUI app\'s image: {", ".join(found[:5])}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--candidate', type=Path, default=ROOT / 'build/linux/candidate/ASTAROT')
@@ -255,12 +286,18 @@ def main():
     shutil.copyfile(ROOT / 'src-tauri/icons/128x128@2x.png', icon)
     desktop = ROOT / 'tools/appimage/astarot.desktop'
     run(['desktop-file-validate', desktop])
-    webkit_helpers(appdir)
-    env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN='1', DEPLOY_GTK_VERSION='3',
+    source = json.loads((candidate / 'build-manifest.json').read_text(encoding='utf-8'))
+    webkit = uses_webkit(source)
+    env = dict(os.environ, APPIMAGE_EXTRACT_AND_RUN='1',
                NO_STRIP='1', ARCH='x86_64', PATCHELF=str(tools['patchelf']),
                PATH=str(args.tools_dir.resolve()) + os.pathsep + os.environ['PATH'])
+    plugins = []
+    if webkit:
+        webkit_helpers(appdir)
+        env['DEPLOY_GTK_VERSION'] = '3'
+        plugins = ['--plugin', 'gtk']
     run([tools['linuxdeploy-x86_64.AppImage'], '--appdir', appdir, '--executable', gui,
-         '--desktop-file', desktop, '--icon-file', icon, '--plugin', 'gtk'], env=env)
+         '--desktop-file', desktop, '--icon-file', icon, *plugins], env=env)
     # After linuxdeploy, which would otherwise rewrite it; never in usr/lib (check_appdir).
     install_fallback_libraries(appdir, candidate / 'astarot')
     # Nothing that rewrites ELF bytes may run over the pinned engine and the helpers in _internal.
@@ -269,8 +306,9 @@ def main():
     shutil.copytree(ROOT / 'licenses/appimage', appdir / 'usr/share/licenses/astarot-appimage')
     normalize_modes(appdir)
     check_appdir(appdir, include_cpui_fonts=include_cpui_fonts)
+    if not webkit:
+        check_no_webkit(appdir)
     before = inventory(appdir)
-    source = json.loads((candidate / 'build-manifest.json').read_text(encoding='utf-8'))
     name = f'ASTAROT-{source["version"]}-{source["variant"]}-{source["profile"]}.AppImage'
     output = work / name
     output.unlink(missing_ok=True)

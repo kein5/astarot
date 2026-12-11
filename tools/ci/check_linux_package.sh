@@ -69,6 +69,18 @@ if [ -n "$missing" ]; then
     echo "$missing" >&2
     exit 1
 fi
+# The CPUI app (from 0.9.0) loads the display's libraries and fontconfig by name when it opens its
+# window; nothing links them, so only the declared requirements bring them (DISPLAY in
+# tools/linux_packages.py).
+if grep -q '"app": "cpui"' /opt/astarot/build-manifest.json; then
+    for soname in libwayland-client.so.0 libxkbcommon.so.0 libX11.so.6 libX11-xcb.so.1 libxcb.so.1 \
+        libxkbcommon-x11.so.0 libXcursor.so.1 libXi.so.6 libfontconfig.so.1; do
+        if ! ldconfig -p | grep -qF "$soname (libc6,x86-64)"; then
+            echo "the CPUI app loads $soname, which no requirement installed" >&2
+            exit 1
+        fi
+    done
+fi
 # Both bundled speech engines start. The backend runs inside astarot, whose libraries are
 # checked above; starting the GUI needs a display and is left to the AppImage and tar.gz tests.
 # The CPU build needs only the declared requirements.

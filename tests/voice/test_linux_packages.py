@@ -68,17 +68,21 @@ def control_fields(control):
     return dict(line.split(": ", 1) for line in control.splitlines() if line and not line.startswith(" "))
 
 
-def test_the_deb_declares_glibc_gtk_webkit_and_recommends_the_vulkan_loader():
+def test_the_deb_declares_glibc_and_pipewire_and_recommends_the_vulkan_loader():
     control = lp.deb_control("0.3.0-beta.1", "linux-x64", "2.39", 1234)
     fields = control_fields(control)
     assert fields["Package"] == "astarot"
     assert fields["Version"] == "0.3.0~beta.1"
     assert fields["Architecture"] == "amd64"
     assert fields["Installed-Size"] == "1234"
-    assert fields["Depends"] == ("libc6 (>= 2.39), libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, "
+    # The CPUI app draws its windows itself: nothing of GTK or WebKit, but the display's libraries,
+    # which it loads by name.
+    assert fields["Depends"] == ("libc6 (>= 2.39), libwayland-client0, libxkbcommon0, libx11-6, libx11-xcb1, "
+                                  "libxcb1, libxkbcommon-x11-0, libxcursor1, libxi6, libfontconfig1, "
                                   "libpipewire-0.3-0t64 | libpipewire-0.3-0")
+    assert "gtk" not in fields["Depends"] and "webkit" not in fields["Depends"]
     # The CPU build in the same package runs without Vulkan; the Vulkan build needs the loader.
-    assert fields["Recommends"] == "pipewire-bin, libvulkan1, mesa-vulkan-drivers"
+    assert fields["Recommends"] == "pipewire-bin, libegl1, libvulkan1, mesa-vulkan-drivers"
     assert "@" not in fields["Maintainer"]  # No personal address in published metadata.
     assert control.endswith("\n")
 
@@ -97,6 +101,29 @@ def test_the_package_and_the_displayed_text_name_astarot():
     assert "ASTAROT translates" in control and "ASTAROT translates" in description
 
 
+def test_the_tauri_app_needs_gtk_and_webkit_too(tmp_path):
+    fields = control_fields(lp.deb_control("0.8.0", "linux-x64", "2.39", 1, "tauri"))
+    assert fields["Depends"] == ("libc6 (>= 2.39), libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, "
+                                  "libpipewire-0.3-0t64 | libpipewire-0.3-0")
+    assert fields["Recommends"] == "pipewire-bin, libvulkan1, mesa-vulkan-drivers"
+    spec = lp.rpm_spec("0.8.0", "linux-x64", "2.39", "/staged", "tauri").splitlines()
+    assert "Requires: webkit2gtk4.1" in spec and "Requires: gtk3" in spec
+    assert "Requires: libxkbcommon" not in spec
+    with pytest.raises(ValueError, match="app"):
+        lp.requirements("deb", "linux-x64", "2.39", "electron")
+
+
+def test_the_candidate_names_its_app(tmp_path):
+    (tmp_path / "build-manifest.json").write_text(json.dumps({"app": "cpui"}))
+    assert lp.build_app(tmp_path) == "cpui"
+    # A candidate from before the manifest named its app carries the Tauri app.
+    (tmp_path / "build-manifest.json").write_text(json.dumps({}))
+    assert lp.build_app(tmp_path) == "tauri"
+    (tmp_path / "build-manifest.json").write_text(json.dumps({"app": "other"}))
+    with pytest.raises(ValueError, match="app"):
+        lp.build_app(tmp_path)
+
+
 def test_nothing_of_vulkan_is_required():
     fields = control_fields(lp.deb_control("0.3.0", "linux-x64", "2.39", 1))
     assert "vulkan" not in fields["Depends"]
@@ -111,9 +138,12 @@ def test_the_rpm_takes_the_files_as_built_and_declares_its_requirements(tmp_path
     assert "Version: 0.3.0~beta.1" in spec
     assert "AutoReqProv: no" in spec  # The bundled libraries are not offered to other packages.
     assert "%global __os_install_post %{nil}" in spec  # Nothing is stripped or rewritten.
-    for line in ("Requires: glibc >= 2.39", "Requires: webkit2gtk4.1", "Requires: gtk3", "Requires: pipewire-libs",
-                 "Recommends: pipewire-utils", "Recommends: vulkan-loader", "Recommends: mesa-vulkan-drivers"):
+    for line in ("Requires: glibc >= 2.39", "Requires: pipewire-libs", "Requires: libxkbcommon",
+                 "Requires: libX11", "Requires: libwayland-client", "Requires: fontconfig",
+                 "Recommends: pipewire-utils", "Recommends: libglvnd-egl", "Recommends: vulkan-loader",
+                 "Recommends: mesa-vulkan-drivers"):
         assert line in spec.splitlines()
+    assert not [line for line in spec.splitlines() if "webkit" in line or "gtk" in line]
     assert f"cp -al '{tmp_path / 'staged root'}/.'" in spec  # Hard links: no second 1 GB copy.
     files = spec.split("%files\n", 1)[1].splitlines()
     assert files[:3] == ["/opt/astarot", "/usr/bin/astarot", "/usr/bin/vrct-vox"]

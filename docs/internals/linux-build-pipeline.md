@@ -12,6 +12,16 @@ speech.cpp and the helpers in `_internal` beside the binary.
 Add `--appimage --download-appimage-tools` for an additional inspected AppImage;
 see [AppImage build and acceptance](appimage.md). The CI builds both formats.
 
+From 0.9.0 the `astarot` in the candidate is the CPUI app (`native/app`, the Cargo package
+`astarot-app`). `--app cpui`, the default, builds it with `--features pipewire` and
+`ASTAROT_LINUX_BUNDLE=1`, which keeps the settings in `$XDG_CONFIG_HOME/astarot` and the data in
+`$XDG_DATA_HOME/astarot`. `--app tauri` builds the Tauri app that the packages carried up to
+0.8.x, and the manifest records which app a candidate carries (`app`). The CI also passes
+`--include-cpui-fonts`, which puts the bundled Noto Sans JP in `_internal/fonts`. The CPUI app
+draws its window on the CPU and needs no GTK or WebKitGTK. Besides glibc it links libpipewire, and
+it loads the Wayland, X11, xkbcommon, fontconfig, EGL and Vulkan libraries at run time, so its
+AppImage is built without linuxdeploy's GTK plugin.
+
 The CI then makes a `.deb` and an `.rpm` from the same candidate directory with
 `python3 tools/linux_packages.py --candidate build/linux/candidate/ASTAROT --output-dir build/linux/artifacts`
 (needs `dpkg-deb` and `rpmbuild`). The package is `astarot`. It installs the unchanged files under
@@ -23,13 +33,17 @@ The CI then makes a `.deb` and an `.rpm` from the same candidate directory with
 package. The command up to 0.6.x, `/usr/bin/vrct-vox`, starts the same executable during 0.7.x
 (`LEGACY_COMMAND_UNTIL` in `tools/linux_packages.py`). The CI installs a stand-in of the old
 package first (`tools/ci/legacy_linux_packages.py`) and checks that it is replaced.
-They require glibc (the highest version the manifest records), GTK 3, WebKitGTK 4.1 and
-libpipewire. The Vulkan loader (`libvulkan1`, `vulkan-loader`), the Mesa Vulkan drivers and the
+They require glibc (the highest version the manifest records) and libpipewire. For the CPUI app they
+also require the display libraries it loads at run time (the Wayland client, xkbcommon, X11 and xcb,
+Xcursor, Xi and fontconfig; `DISPLAY` in `tools/linux_packages.py`) and recommend EGL, which only
+chat reading from the SteamVR mirror needs. For the Tauri app they require GTK 3 and WebKitGTK 4.1
+instead. The Vulkan loader (`libvulkan1`, `vulkan-loader`), the Mesa Vulkan drivers and the
 PipeWire tools are recommended: the Vulkan build of speech.cpp loads the loader from the system,
 and the CPU build in the same package runs without it (decision 48 in
 [core integration](core-integration.md)). `tools/ci/check_linux_package.sh` installs each package in a
 clean Ubuntu 24.04, Debian 13 or Fedora 44 container without recommended packages and checks
-that the GUI binary's libraries resolve, the CPU build starts without Vulkan, the Vulkan build
+that the GUI binary's libraries resolve (for the CPUI app, also that the libraries it loads at run
+time are installed), the CPU build starts without Vulkan, the Vulkan build
 starts once the loader is installed, and removal leaves nothing behind. It does not open the GUI, so the backend core inside it is tested by the tar.gz and
 AppImage acceptance instead.
 
@@ -229,7 +243,9 @@ These are the gates that still apply; the first releases have been published.
 
 `tools/build_linux.py`はx86_64の候補をビルドします。候補は`astarot`アプリ（0.6.xまでは`vrct-vox`）とその`_internal`フォルダーです。`astarot`アプリはRustのバックエンドの中核（`native/core`）を自分のプロセスの中で動かします。`_internal`には固定したspeech.cpp 0.16.0の2つのビルド（Vulkan版は`build/speechcpp`、CPU版は`build/speechcpp-cpu`）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、Cで書いた音声と取り込みのヘルパー、SudachiDict、ONNX Runtime、OpenVR、PipeWireのテンプレート、ライセンスの文書が入ります（`tools/app_resources.py`がこれらを列挙しています）。0.5.0からはPythonの実行環境を固めることも同梱することもありません。既定の出力は`tar.gz`、SHA-256のファイル、JSONのファイルの一覧です。`astarot`と`_internal`は一緒に置いてください。中核は実行ファイルの隣の`_internal`からspeech.cppとヘルパーを探します。検査済みのAppImageも作るときは、`--appimage --download-appimage-tools`を足します（[AppImageのビルドと受け入れ試験](appimage.md)）。CIは両方の形式をビルドします。
 
-CIは続けて、同じ候補のフォルダーから`.deb`と`.rpm`を作ります。コマンドは`python3 tools/linux_packages.py --candidate build/linux/candidate/ASTAROT --output-dir build/linux/artifacts`です（`dpkg-deb`と`rpmbuild`が要ります）。パッケージの名前は`astarot`です。パッケージは変更していないファイルを`/opt/astarot`の下に入れ、コマンド`/usr/bin/astarot`、デスクトップエントリ（`astarot.desktop`）、アイコン（`astarot.png`）、ライセンスの通知文書を足します。また、パッケージマネージャーで入れたことをアプリが見分けられるように、`/opt/astarot/package-manager`（`deb`か`rpm`）を書きます。0.6.xまでのパッケージの名前は`vrct-vox`で、`/opt/vrct-vox`の下に入っていました。新しいパッケージは古いパッケージを置き換えます。debは`vrct-vox`に対してconflicts、replaces、providesを宣言し、rpmはobsoletesとprovidesを宣言するので、新しいファイルを入れると古いパッケージは削除されます。0.6.xまでのコマンド`/usr/bin/vrct-vox`は、0.7.xの間は同じ実行ファイルを起動します（`tools/linux_packages.py`の`LEGACY_COMMAND_UNTIL`）。CIは先に古いパッケージの代わりになるもの（`tools/ci/legacy_linux_packages.py`）を入れ、それが置き換わることを確かめます。パッケージにはglibc（マニフェストに記録したいちばん新しい版）、GTK 3、WebKitGTK 4.1、libpipewireが要ります。Vulkanローダー（`libvulkan1`、`vulkan-loader`）、MesaのVulkanドライバー、PipeWireのツールは推奨の依存です。speech.cppのVulkan版はローダーをシステムから読み込み、同じパッケージのCPU版はローダーがなくても動くからです（[中核の統合](core-integration.md)の決定48）。`tools/ci/check_linux_package.sh`は各パッケージを推奨パッケージなしで、クリーンなUbuntu 24.04、Debian 13、Fedora 44のいずれかのコンテナに入れます。そして、GUIの実行ファイルのライブラリが解決できること、CPU版がVulkanなしで起動すること、ローダーを入れるとVulkan版が起動すること、削除で何も残らないことを確かめます。この検査はGUIを開かないので、GUIの中にあるバックエンドの中核は代わりにtar.gzとAppImageの受け入れ試験で確かめます。
+0.9.0からは、候補の`astarot`はCPUIのアプリ（`native/app`、Cargoのパッケージ`astarot-app`）です。既定の`--app cpui`は、`--features pipewire`と`ASTAROT_LINUX_BUNDLE=1`で組みます。`ASTAROT_LINUX_BUNDLE=1`は、設定を`$XDG_CONFIG_HOME/astarot`に、データを`$XDG_DATA_HOME/astarot`に置かせます。`--app tauri`は、0.8.xまでの配布物に入っていたTauriのアプリを組みます。候補がどちらのアプリかは、マニフェストの`app`に記録します。CIは`--include-cpui-fonts`も渡し、同梱のNoto Sans JPを`_internal/fonts`に入れます。CPUIのアプリはウィンドウをCPUで描き、GTKもWebKitGTKも使いません。glibcのほかにリンクするのはlibpipewireで、Wayland、X11、xkbcommon、fontconfig、EGL、Vulkanのライブラリは実行時に読み込みます。そのため、CPUIのアプリのAppImageはlinuxdeployのGTKのプラグインを使わずに組みます。
+
+CIは続けて、同じ候補のフォルダーから`.deb`と`.rpm`を作ります。コマンドは`python3 tools/linux_packages.py --candidate build/linux/candidate/ASTAROT --output-dir build/linux/artifacts`です（`dpkg-deb`と`rpmbuild`が要ります）。パッケージの名前は`astarot`です。パッケージは変更していないファイルを`/opt/astarot`の下に入れ、コマンド`/usr/bin/astarot`、デスクトップエントリ（`astarot.desktop`）、アイコン（`astarot.png`）、ライセンスの通知文書を足します。また、パッケージマネージャーで入れたことをアプリが見分けられるように、`/opt/astarot/package-manager`（`deb`か`rpm`）を書きます。0.6.xまでのパッケージの名前は`vrct-vox`で、`/opt/vrct-vox`の下に入っていました。新しいパッケージは古いパッケージを置き換えます。debは`vrct-vox`に対してconflicts、replaces、providesを宣言し、rpmはobsoletesとprovidesを宣言するので、新しいファイルを入れると古いパッケージは削除されます。0.6.xまでのコマンド`/usr/bin/vrct-vox`は、0.7.xの間は同じ実行ファイルを起動します（`tools/linux_packages.py`の`LEGACY_COMMAND_UNTIL`）。CIは先に古いパッケージの代わりになるもの（`tools/ci/legacy_linux_packages.py`）を入れ、それが置き換わることを確かめます。パッケージにはglibc（マニフェストに記録したいちばん新しい版）とlibpipewireが要ります。CPUIのアプリでは、実行時に読み込む画面のライブラリ（Waylandのクライアント、xkbcommon、X11とxcb、Xcursor、Xi、fontconfig。`tools/linux_packages.py`の`DISPLAY`）も要り、EGLを推奨の依存にします。EGLが要るのは、SteamVRのミラーからのチャット読み取りだけです。Tauriのアプリでは、代わりにGTK 3とWebKitGTK 4.1が要ります。Vulkanローダー（`libvulkan1`、`vulkan-loader`）、MesaのVulkanドライバー、PipeWireのツールは推奨の依存です。speech.cppのVulkan版はローダーをシステムから読み込み、同じパッケージのCPU版はローダーがなくても動くからです（[中核の統合](core-integration.md)の決定48）。`tools/ci/check_linux_package.sh`は各パッケージを推奨パッケージなしで、クリーンなUbuntu 24.04、Debian 13、Fedora 44のいずれかのコンテナに入れます。そして、GUIの実行ファイルのライブラリが解決できること（CPUIのアプリでは、実行時に読み込むライブラリが入っていることも）、CPU版がVulkanなしで起動すること、ローダーを入れるとVulkan版が起動すること、削除で何も残らないことを確かめます。この検査はGUIを開かないので、GUIの中にあるバックエンドの中核は代わりにtar.gzとAppImageの受け入れ試験で確かめます。
 
 GitHub Actionsのワークフロー`Release: Linux candidate`はUbuntu 24.04を対象にします。関係するPRか手動実行で動き、アプリの単体試験（`src-tauri`。ほかのジョブは実行しません）を流し、再配置したパッケージとAppImageの展開による代わりの起動を試験します。そのあと、成功した候補を7日間保存します。権限は`contents: read`で、公開のための資格情報もリリースやAURへの操作もありません。[`v0.1.0-beta.1`のプレリリース](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)から後に公開したリリースのLinuxのパッケージは、このワークフローの候補で、[リリースの下書きの検査](release-candidates.md)を通して公開しました。手元でビルドしたものは公開していない候補です。
 

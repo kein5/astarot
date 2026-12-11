@@ -1,6 +1,9 @@
 """Build an unpublished Linux x86_64 tar.gz candidate: the app and its `_internal` folder.
 
-The app runs the Rust backend core in its own process; no Python is frozen or shipped.
+The app is the CPUI app (native/app, `--app cpui`, the default from 0.9.0), which draws its
+windows itself, or the Tauri app (src-tauri, `--app tauri`, the packages up to 0.8.x), which
+shows its screens in WebKitGTK. Either runs the Rust backend core in its own process; no Python
+is frozen or shipped. Either is installed as `astarot`, the executable's name in the packages.
 `_internal` holds what tools/app_resources.py lists for Linux: both pinned speech.cpp builds
 (the Vulkan build in build/speechcpp, the CPU build in build/speechcpp-cpu; the user chooses in
 the settings which one runs), the RVC worker, the audio and capture helpers, the readings'
@@ -182,6 +185,42 @@ def stage_internal(work, archives, *, offline=False, download=False, dictionary=
     return internal
 
 
+# The apps a package can carry: (the default first) the CPUI app and the Tauri app.
+APPS = ('cpui', 'tauri')
+
+
+def build_cpui(work, profile, *, offline=False):
+    """Builds the CPUI app (native/app) for a Linux package and returns its executable.
+
+    ASTAROT_LINUX_BUNDLE makes it find `_internal` beside itself and keep the settings in the XDG
+    folders, as the Tauri app of a package does (native/app/src/folders.rs). It links the host's
+    libpipewire for the audio devices (the `pipewire` feature), and nothing of GTK or WebKit."""
+    env = dict(os.environ, ASTAROT_LINUX_BUNDLE='1', CARGO_TARGET_DIR=str(work / 'cargo'))
+    env.setdefault('CARGO_BUILD_JOBS', '4')
+    if offline:
+        env['CARGO_NET_OFFLINE'] = 'true'
+    run(['cargo', 'build', '--locked', '--profile', 'release' if profile == 'release' else 'dev',
+         '-p', 'astarot-app', '--bin', 'astarot-app', '--features', 'pipewire'], env=env)
+    return work / 'cargo' / profile / 'astarot-app'
+
+
+def build_tauri(work, internal, profile, *, offline=False):
+    """Builds the Tauri app (src-tauri) with its screens in a copy of the workspace and returns
+    its executable."""
+    run(['npm', 'ci', '--ignore-scripts', *(['--offline'] if offline else [])])
+    run(['npm', 'run', 'vite-build'])
+    workspace = tauri_workspace(work, internal)
+    env = dict(os.environ, ASTAROT_LINUX_BUNDLE='1', CARGO_TARGET_DIR=str(work / 'cargo'))
+    env.setdefault('CARGO_BUILD_JOBS', '4')
+    if offline:
+        env['CARGO_NET_OFFLINE'] = 'true'
+    # A debug candidate still embeds the production frontend, not a Vite URL.
+    env['CARGO_PROFILE_DEV_DEBUG_ASSERTIONS'] = 'false'
+    run([ROOT / 'node_modules/.bin/tauri', 'build', '--no-bundle',
+         *(['--debug'] if profile == 'debug' else []), '--', '--locked'], cwd=workspace, env=env)
+    return work / 'cargo' / profile / 'astarot'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--work-dir', type=Path, default=ROOT / 'build/linux')
@@ -192,9 +231,11 @@ def main():
                              'under their release names')
     source.add_argument('--download-speech', action='store_true', help='fetch only the pinned engine binaries, runtime libraries and readings dictionary, never weights')
     parser.add_argument('--profile', choices=('debug', 'release'), default='release')
+    parser.add_argument('--app', choices=APPS, default=APPS[0],
+                        help='the app the package carries: the CPUI app (native/app) or the Tauri app (src-tauri)')
     parser.add_argument('--resources-only', action='store_true',
                         help='stage and inspect _internal only; no distributable is produced')
-    parser.add_argument('--offline', action='store_true', help='use cached npm/Cargo dependencies')
+    parser.add_argument('--offline', action='store_true', help='use cached Cargo (and, for --app tauri, npm) dependencies')
     parser.add_argument('--appimage', action='store_true', help='also package/inspect an AppImage candidate')
     parser.add_argument('--download-appimage-tools', action='store_true', help='fetch pinned build tools for --appimage')
     parser.add_argument('--include-cpui-fonts', action=argparse.BooleanOptionalAction, default=None,
@@ -214,30 +255,23 @@ def main():
     if args.resources_only:
         print(f'Staged _internal ready: {internal}')
         return
-    run(['npm', 'ci', '--ignore-scripts', *(['--offline'] if args.offline else [])])
-    run(['npm', 'run', 'vite-build'])
-    workspace = tauri_workspace(work, internal)
-    env = dict(os.environ, ASTAROT_LINUX_BUNDLE='1', CARGO_TARGET_DIR=str(work / 'cargo'))
-    env.setdefault('CARGO_BUILD_JOBS', '4')
-    if args.offline:
-        env['CARGO_NET_OFFLINE'] = 'true'
-    # A debug candidate still embeds the production frontend, not a Vite URL.
-    env['CARGO_PROFILE_DEV_DEBUG_ASSERTIONS'] = 'false'
-    run([ROOT / 'node_modules/.bin/tauri', 'build', '--no-bundle',
-         *(['--debug'] if args.profile == 'debug' else []), '--', '--locked'], cwd=workspace, env=env)
+    if args.app == 'cpui':
+        binary = build_cpui(work, args.profile, offline=args.offline)
+    else:
+        binary = build_tauri(work, internal, args.profile, offline=args.offline)
     # The tar.gz unpacks to this folder (VRCT-VOX up to 0.6.x).
     candidate = work / 'candidate/ASTAROT'
     if candidate.exists():
         shutil.rmtree(candidate)
     candidate.mkdir(parents=True)
     shutil.copytree(internal, candidate / '_internal', symlinks=True)
-    shutil.copy2(work / 'cargo' / args.profile / 'astarot', candidate / 'astarot')
+    shutil.copy2(binary, candidate / 'astarot')
     normalize_modes(candidate)
     check_tree(candidate, require_runtime=True, include_cpui_fonts=include_cpui_fonts)
     for _, folder in SPEECH_BUILDS:
         verify_bundle(candidate / '_internal/build' / folder)
     version = json.loads((ROOT / 'package.json').read_text(encoding='utf-8'))['version']
-    report = {'schema': 1, 'version': version, 'profile': args.profile, 'variant': PACKAGE_VARIANT,
+    report = {'schema': 1, 'version': version, 'app': args.app, 'profile': args.profile, 'variant': PACKAGE_VARIANT,
               'speech_builds': [variant for variant, _ in SPEECH_BUILDS],
               'include_cpui_fonts': include_cpui_fonts,
               'platform': platform.platform(), 'libc': platform.libc_ver(),
