@@ -108,21 +108,29 @@ def pointer_location():
 def borrowed_pointer():
     """Lend the test the real X11 pointer: move(*arguments) runs `xdotool mousemove` with them. On
     leaving, the pointer goes back to where it was, but only from where the test last put it: when
-    someone has moved it since, it stays where they put it. Two such tests on one display would
-    still move it under each other, so they run one at a time."""
+    someone has moved it since, it stays where they put it. When where the test put it cannot be
+    read, it goes back. Two such tests on one display would still move it under each other, so
+    they run one at a time."""
     before = pointer_location()
+    unread = object()
     placed = None
 
     def move(*arguments):
         nonlocal placed
+        placed = unread
         subprocess.run(['xdotool', 'mousemove', *map(str, arguments)], check=True, timeout=3)
         placed = pointer_location()
 
     try:
         yield move
     finally:
-        if placed is not None and pointer_location() == placed:
-            subprocess.run(['xdotool', 'mousemove', *map(str, before)], check=True, timeout=3)
+        if placed is not None:
+            try:
+                left_alone = placed is unread or pointer_location() == placed
+            except (subprocess.SubprocessError, KeyError):
+                left_alone = True
+            if left_alone:
+                subprocess.run(['xdotool', 'mousemove', *map(str, before)], check=True, timeout=3)
 
 
 def isolated_environment(state, tmp_path, **extra):
