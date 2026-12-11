@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use astarot_i18n::{Key, errors, tr};
 use cpui::{Response, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, SwitchOptions, scaled_switch, setting_row_with_focus, status_readout};
 use serde_json::Value;
 
 use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
@@ -155,7 +155,7 @@ pub fn switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
         let mut focused = false;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let mut shown = row.on;
-            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), ..SwitchOptions::default() });
+            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: description.as_deref(), ..SwitchOptions::default() });
             land(ui, page, row.id, &response, disabled);
             pressed = response.changed();
             focused = response.focused();
@@ -218,7 +218,7 @@ pub fn button_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
             // The button's own words say what it does; its name adds what it does it to.
             let words = row.button.to_string();
             let said = [label.as_str(), words.as_str()].join(": ");
-            let response = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).response();
+            let response = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
             land(ui, page, row.id, &response, disabled);
             pressed = response.clicked() && !disabled;
             focused = response.focused();
@@ -236,7 +236,7 @@ pub fn page_pointer(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, 
     setting_row_with_focus(ui, theme, label, description, |ui| {
         // The button says where it leads; its row says what is set there.
         let said = [label, action].join(": ");
-        let response = ui.button(action).small().outline().aria_label(&said).response();
+        let response = ui.button(action).small().outline().aria_label(&said).row_description(description).response();
         page.tab_stop(&response);
         pressed = response.clicked();
         response.focused()
@@ -309,7 +309,7 @@ pub fn slider_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, sl
         let mut focused = false;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                let spec = SliderSpec { id: row.id, name: &label, value: row.value, min: row.min, max: row.max, step: row.step, said: row.said, disabled: row.disabled };
+                let spec = SliderSpec { id: row.id, name: &label, description: description.as_deref(), value: row.value, min: row.min, max: row.max, step: row.step, said: row.said, disabled: row.disabled };
                 let slid = slider_field(ui, page, sliders, spec);
                 focused = slid.focused;
                 save = slid.save;
@@ -328,6 +328,8 @@ pub struct SliderSpec<'a> {
     pub id: &'static str,
     /// The slider's name for assistive technology.
     pub name: &'a str,
+    /// The description of the slider's row, which the slider carries for assistive technology.
+    pub description: Option<&'a str>,
     /// The value to show while the slider is not held.
     pub value: i64,
     pub min: i64,
@@ -353,7 +355,7 @@ pub fn slider_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, sliders: &mut Slider
     let saved = spec.value.clamp(spec.min, spec.max);
     let mut shown = sliders.held.get(spec.id).copied().unwrap_or(saved);
     let said = (spec.said)(shown);
-    let response = ui.slider(&mut shown, spec.min..=spec.max).step(spec.step).disabled(spec.disabled).aria_label(spec.name).aria_value(&said).response();
+    let response = ui.slider(&mut shown, spec.min..=spec.max).step(spec.step).disabled(spec.disabled).aria_label(spec.name).aria_value(&said).row_description(spec.description).response();
     land(ui, page, spec.id, &response, spec.disabled);
     if response.changed() {
         sliders.held.insert(spec.id, shown);
@@ -394,7 +396,7 @@ pub fn choice_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, ro
     setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
         let mut focused = false;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let response = ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).response();
+            let response = ui.select(&mut chosen, row.options).w_fill().disabled(row.disabled).aria_label(&label).row_description(description.as_deref()).response();
             land(ui, page, row.id, &response, row.disabled);
             focused = response.focused();
             said_under(ui, theme, None, row.refusal);
@@ -512,6 +514,8 @@ pub struct TextSpec<'a> {
     pub id: &'static str,
     /// The field's name for assistive technology.
     pub name: &'a str,
+    /// The description of the field's row, which the field carries for assistive technology.
+    pub description: Option<&'a str>,
     /// The saved value.
     pub saved: &'a str,
     /// The field's width; none fills the row.
@@ -546,7 +550,7 @@ pub fn text_field_with(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts
     }
     let disabled = spec.disabled || spec.pending;
     let before = field.text.clone();
-    let mut input = ui.text_input(&mut field.text).disabled(disabled).aria_label(spec.name);
+    let mut input = ui.text_input(&mut field.text).disabled(disabled).aria_label(spec.name).row_description(spec.description);
     if secret {
         input = input.password();
     }
@@ -600,7 +604,7 @@ pub fn text_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, text
     let (mut focused, mut submitted) = (false, false);
     setting_row_with_focus(ui, theme, &label, description.as_deref(), |ui| {
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-            let spec = TextSpec { id: row.id, name: &label, saved: row.saved, width: Some(row.width), disabled: row.disabled, pending: row.pending };
+            let spec = TextSpec { id: row.id, name: &label, description: description.as_deref(), saved: row.saved, width: Some(row.width), disabled: row.disabled, pending: row.pending };
             (focused, submitted) = text_field(ui, page, texts, spec);
             said_under(ui, theme, None, texts.problem(row.id).or(row.refusal));
         });
@@ -657,7 +661,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
                 let words = tr!(key_text::KEY_WITH_URL, url = url).to_string();
                 ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.danger);
             }
-            let spec = TextSpec { id: row.id, name: &label, saved: "", width: None, disabled: !ready, pending };
+            let spec = TextSpec { id: row.id, name: &label, description: row.description, saved: "", width: None, disabled: !ready, pending };
             (focused, submitted) = text_field_with(ui, page, texts, spec, true);
             // One under the other: they keep their whole words in a narrow window.
             ui.column().gap(theme.spacing.xsmall).children(|ui| {
@@ -665,7 +669,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
                     let words = key_text::DELETE_KEY.to_string();
                     let said = [label.as_str(), words.as_str()].join(": ");
                     let off = !ready || pending;
-                    let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
+                    let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).row_description(row.description).response();
                     if !off {
                         page.tab_stop(&button);
                     }
@@ -676,7 +680,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
                     // Short on the button, so that it fits a narrow window; whole for
                     // assistive technology.
                     let said = [label.to_string(), common_text::OPEN_AUTH_KEY_WEBPAGE.to_string()].join(": ");
-                    let button = ui.button(key_text::GET_KEY.to_string()).small().outline().aria_label(&said).response();
+                    let button = ui.button(key_text::GET_KEY.to_string()).small().outline().aria_label(&said).row_description(row.description).response();
                     page.tab_stop(&button);
                     get_key = button.clicked();
                     focused |= button.focused();

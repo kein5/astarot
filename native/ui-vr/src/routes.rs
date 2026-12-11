@@ -225,7 +225,10 @@ impl App for VrRoutesPanel {
                 // Top bar: Stop all (never locked) + Presets
                 ui.row().w_fill().flex_wrap().gap(10.0).items_center().children(|ui| {
                     let (_, stop_wrap) = ui.row().children_with_response(|ui| {
-                        if danger_button(ui, &theme, tr!(text::STOP_ALL), DangerButton::default()).clicked() {
+                        // With nothing running it is drawn at half strength, as in the Tauri app's
+                        // window, and still answers a press: stop all is never locked.
+                        let idle = !self.state.running();
+                        if danger_button(ui, &theme, tr!(text::STOP_ALL), DangerButton { idle, ..DangerButton::default() }).clicked() {
                             clicked_stop_all = true;
                         }
                     });
@@ -524,16 +527,38 @@ mod tests {
         // Re-read stop button rect after resize and click it via PanelSurface::pointer.
         host.render_and_publish();
         let stop_rect = host.app().stop_button_rect();
-        let cx = (stop_rect.x + stop_rect.w * 0.5) as i64;
-        let cy = (stop_rect.y + stop_rect.h * 0.5) as i64;
-        handoff.pointer(id, PointerInput::Down { x: cx, y: cy });
-        handoff.pointer(id, PointerInput::Up { x: cx, y: cy });
-        assert!(host.pump_and_render().expect("pump click"));
-        // One extra render publishes the post-click visual state.
-        host.render_and_publish();
+        // How far the stop's words lean to red at their reddest: the failed color's red over
+        // its blue, nothing in white.
+        let reddest = |handoff: &PageHandoff| {
+            let frame = handoff.capture(id).expect("frame");
+            let (x0, y0) = (stop_rect.x.ceil() as u32 + 4, stop_rect.y.ceil() as u32 + 4);
+            let (x1, y1) = ((stop_rect.x + stop_rect.w) as u32 - 4, (stop_rect.y + stop_rect.h) as u32 - 4);
+            (y0..y1)
+                .flat_map(|y| (x0..x1).map(move |x| ((y * frame.width + x) * 4) as usize))
+                .map(|at| i32::from(frame.bgra[at + 2]) - i32::from(frame.bgra[at]))
+                .max()
+                .expect("the stop's words")
+        };
+        let running = reddest(&handoff);
+        assert!(running > 30, "stop all is red words while routes run ({running})");
+        let press = |handoff: &PageHandoff, host: &mut VrPanelHost<VrRoutesPanel>| {
+            let cx = (stop_rect.x + stop_rect.w * 0.5) as i64;
+            let cy = (stop_rect.y + stop_rect.h * 0.5) as i64;
+            handoff.pointer(id, PointerInput::Down { x: cx, y: cy });
+            handoff.pointer(id, PointerInput::Up { x: cx, y: cy });
+            assert!(host.pump_and_render().expect("pump click"));
+            // One extra render publishes the post-click visual state.
+            host.render_and_publish();
+        };
+        press(&handoff, &mut host);
 
         assert!(!host.app().state().running(), "Stop all must disable every route even when locked");
         assert_eq!(host.app().state().stop_all_count, 1);
+        // With nothing running it is drawn at half strength, and it still answers a press.
+        let idle = reddest(&handoff);
+        assert!(idle > 10 && idle * 3 < running * 2, "stop all at half strength ({idle}, {running} while running)");
+        press(&handoff, &mut host);
+        assert_eq!(host.app().state().stop_all_count, 2);
 
         // Dropping the host detaches from PageHandoff and clears the captured picture.
         drop(host);

@@ -256,6 +256,8 @@ pub struct Core {
     readiness: Arc<readiness::Watch>,
     /// The sizes of the memories safe mode's line is drawn from ([`resource_budget`], #1971).
     capacity: Arc<resource_budget::Capacity>,
+    /// The term dictionaries, kept until the vocabulary changes ([`terms`], #2049).
+    terms: terms::TermCache,
 }
 
 impl Core {
@@ -305,6 +307,7 @@ impl Core {
             microphone: Arc::default(),
             readiness: readiness::Watch::new(),
             capacity: Arc::default(),
+            terms: terms::TermCache::default(),
         })
     }
 

@@ -1,7 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { MAX_USER_TERMS, addTerm, builtinRows, changeOwnReadings, changeReadings, deleteOwn, dictionaryRows, importVocabulary, ownTerms,
+import { MAX_IMPORT_BYTES, MAX_USER_TERMS, addTerm, builtinRows, changeOwnReadings, changeReadings, deleteOwn, dictionaryRows, importVocabulary, ownTerms,
     parseTerm, readingsText, restoreAllBuiltin, restoreBuiltin, takeOut, writtenKey } from "./vocabularyTerms.ts";
+
+test("the largest dictionary the core keeps, written out, can be read back", () => {
+    // #2049: 2,050 lines (the user's 2,000 and the 50 built-in terms) of the longest entry the rules
+    // take, in characters of 4 bytes, and the file's head the core writes (well under 1 KB).
+    const wide = "𠀋";
+    const line = (index: number) => `${wide.repeat(44)}${String(index).padStart(4, "0")}=${Array.from({ length: 8 }, () => wide.repeat(32)).join(",")}`;
+    assert.notEqual(parseTerm(line(0)), null, "the longest entry the rules take");
+    assert.equal(parseTerm(`${line(0)},${wide}`), null, "one reading more is refused");
+    const file = `${"#".repeat(1024)}\n${Array.from({ length: MAX_USER_TERMS + 50 }, (_, index) => line(index)).join("\n")}\n`;
+    assert.ok(new TextEncoder().encode(file).length <= MAX_IMPORT_BYTES, "the file fits the import's limit");
+});
 
 test("an entry is made canonical as the core makes it, or refused", () => {
     assert.equal(parseTerm("  VRChat = ブイアールチャット , ブイチャ "), "VRChat=ブイアールチャット,ブイチャ");
