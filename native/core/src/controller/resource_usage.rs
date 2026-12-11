@@ -13,14 +13,15 @@
 //! every program uses now and the budget line: the size less what is left for VRChat and the
 //! rest of the PC (`RESOURCE_BUDGET_DEDUCTION_GIB`), as safe mode draws it (#1925, #1971), but
 //! whether safe mode is on or off. The GPU memory is that of the separate GPU with the most
-//! memory, the one safe mode watches. Its `level` says, for all of it, whether the app stays
+//! memory, the one safe mode watches ([`largest_separate`]): none on a PC with only an integrated
+//! GPU, which works in the main memory. Its `level` says, for all of it, whether the app stays
 //! within the lines ([`Level`]).
 
 use super::resource_budget::{Budget, Machine};
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::config::keys;
-use crate::gpu_memory::{AppUsage, Gpu};
+use crate::gpu_memory::{AppUsage, Gpu, largest_separate};
 use crate::process_usage::{CpuShare, Reader, Sample, Unread, cpu_percent};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -31,8 +32,6 @@ use std::time::{Duration, Instant};
 /// A memory whose whole use has reached this share of its size (19 in 20: 95%) is nearly full,
 /// whoever uses it.
 const NEARLY_FULL: (u128, u128) = (19, 20);
-/// A GPU with less memory of its own than this is integrated, as safe mode tells them apart.
-const INTEGRATED_BELOW: u64 = 1 << 30;
 
 #[derive(Default)]
 struct State {
@@ -100,11 +99,6 @@ pub fn level(memories: &[&Memory]) -> Option<Level> {
     }
 }
 
-/// The separate GPU with the most memory, the one safe mode's line is drawn for.
-pub fn line_gpu(gpus: &[Gpu]) -> Option<&Gpu> {
-    gpus.iter().filter(|gpu| gpu.total.is_some_and(|total| total >= INTEGRATED_BELOW)).max_by_key(|gpu| gpu.total)
-}
-
 /// The parts' shares to one decimal of a percent, as the readout shows them, and still 100% at most
 /// together: rounded each on its own, three shares of 33.36, 33.36 and 33.28% would add up to
 /// 100.1%. While they pass 100% together, the part rounded up the most gives a tenth back. Parts
@@ -169,7 +163,7 @@ impl ResourceUsage {
             (Some(_), Some(_)) => "failed",
         };
         let sample = state.latest.as_ref().map(|(_, sample)| sample);
-        let gpu = gpus.and_then(|(_, gpus)| line_gpu(gpus));
+        let gpu = gpus.and_then(|(_, gpus)| largest_separate(gpus));
         let oldest = match (state.measured, gpu.and(gpus)) {
             (Some(processes), Some((gpus, _))) => Some(processes.min(gpus)),
             (processes, _) => processes,
@@ -254,13 +248,5 @@ mod tests {
         assert_eq!(parts(tenths(share(12.34, 0.06, 87.61))), [12.3, 0.1, 87.6]);
         // A whole 100% stays whole.
         assert_eq!(parts(tenths(share(0.0, 0.0, 100.0))), [0.0, 0.0, 100.0]);
-    }
-
-    #[test]
-    fn the_line_gpu_is_the_separate_one_with_the_most_memory() {
-        let gpu = |name: &str, total: Option<u64>| Gpu { name: name.into(), total, used: None, app: AppUsage::default(), app_shared: None };
-        let gpus = [gpu("integrated", Some(128 << 20)), gpu("small", Some(6 * GIB)), gpu("big", Some(12 * GIB)), gpu("unknown", None)];
-        assert_eq!(line_gpu(&gpus).map(|gpu| gpu.name.as_str()), Some("big"));
-        assert_eq!(line_gpu(&gpus[..1]), None, "an integrated GPU has no line");
     }
 }

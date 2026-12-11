@@ -24,6 +24,7 @@
 
 use super::Core;
 use crate::config::keys;
+use crate::gpu_memory::{Gpu, largest_separate};
 use crate::voice_settings::{DirectMode, DirectSettings, RealtimeAsrSettings};
 use astarot_speech_server::Profile;
 use astarot_speech_server::settings::Settings as SpeechServerSettings;
@@ -40,10 +41,6 @@ use super::readiness::Feature;
 
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
-
-/// A GPU with less memory of its own than this is integrated: it works in the main memory, and
-/// the bundled servers never choose it for `auto` (as the flow panel tells them apart, #448).
-const INTEGRATED_BELOW: u64 = GIB;
 
 /// Memory a feature is predicted to use, in bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -170,18 +167,19 @@ pub struct Machine {
 }
 
 impl Machine {
-    /// From the GPUs' own memory sizes and the main memory's: an integrated GPU is not the line's.
-    pub fn from_sizes(gpus: impl IntoIterator<Item = Option<u64>>, ram: Option<u64>) -> Self {
-        let gpu = gpus.into_iter().flatten().filter(|total| *total >= INTEGRATED_BELOW).max();
-        Self { gpu, ram: ram.filter(|size| *size > 0) }
+    /// From the GPUs and the main memory's size: the line's GPU is the separate one with the most
+    /// memory ([`largest_separate`]). An integrated GPU works in the main memory, and the bundled
+    /// servers never choose it for `auto`, whatever memory the firmware gives it.
+    pub fn from_gpus(gpus: &[Gpu], ram: Option<u64>) -> Self {
+        Self { gpu: largest_separate(gpus).and_then(|gpu| gpu.total), ram: ram.filter(|size| *size > 0) }
     }
 }
 
-/// This PC's sizes: the GPUs' from the reading the flow panel makes (DXGI on Windows; the
-/// drivers on Linux), the main memory's from the OS. What cannot be read is `None`.
+/// This PC's sizes: the GPUs' from the reading the flow panel makes (DXGI and DXCore on Windows;
+/// the drivers on Linux), the main memory's from the OS. What cannot be read is `None`.
 pub fn native_machine() -> Machine {
     let gpus = (crate::gpu_memory::native_reader())().unwrap_or_default();
-    Machine::from_sizes(gpus.iter().map(|gpu| gpu.total), total_ram())
+    Machine::from_gpus(&gpus, total_ram())
 }
 
 #[cfg(windows)]
@@ -872,9 +870,13 @@ mod tests {
     use crate::config::SettingValue;
     use serde_json::json;
 
+    fn gpu(total: Option<u64>, integrated: bool) -> Gpu {
+        Gpu { name: "GPU".into(), total, used: None, app: crate::gpu_memory::AppUsage::default(), app_shared: None, integrated }
+    }
+
     /// An 8 GiB separate GPU beside an integrated one with 128 MiB of its own, and 32 GiB of RAM.
     fn machine() -> Machine {
-        Machine::from_sizes([Some(128 * MIB), Some(8 * GIB), None], Some(32 * GIB))
+        Machine::from_gpus(&[gpu(Some(128 * MIB), true), gpu(Some(8 * GIB), false), gpu(None, false)], Some(32 * GIB))
     }
 
     fn budget(on: [bool; 6], loads: [Load; 6]) -> Budget {
@@ -894,8 +896,22 @@ mod tests {
         assert_eq!(crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB, 4);
         assert_eq!(Budget::limits(machine(), crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB), (Some(4 * GIB), Some(28 * GIB)));
         assert_eq!(Budget::limits(Machine { gpu: Some(2 * GIB), ram: None }, 3), (Some(0), None), "never below 0");
-        assert_eq!(Machine::from_sizes([Some(128 * MIB), None], Some(0)), Machine::default(), "no separate GPU and no RAM size: no line");
-        assert_eq!(Machine::from_sizes([Some(6 * GIB), Some(12 * GIB)], None).gpu, Some(12 * GIB), "the GPU with the most memory");
+        assert_eq!(Machine::from_gpus(&[gpu(Some(128 * MIB), true), gpu(None, false)], Some(0)), Machine::default(), "no separate GPU and no RAM size: no line");
+        assert_eq!(Machine::from_gpus(&[gpu(Some(6 * GIB), false), gpu(Some(12 * GIB), false)], None).gpu, Some(12 * GIB), "the GPU with the most memory");
+    }
+
+    #[test]
+    fn an_integrated_gpu_has_no_line_whatever_memory_the_firmware_gives_it() {
+        // An APU given 2 GiB of the main memory as its own: no line of 0 for it, and the models
+        // count in the main memory.
+        let apu = Machine::from_gpus(&[gpu(Some(2 * GIB), true)], Some(32 * GIB));
+        assert_eq!(apu.gpu, None);
+        assert_eq!(Budget::limits(apu, crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB), (None, Some(28 * GIB)));
+        // Beside a separate GPU, the line is the separate GPU's even when the APU holds more.
+        assert_eq!(Machine::from_gpus(&[gpu(Some(16 * GIB), true), gpu(Some(8 * GIB), false)], None).gpu, Some(8 * GIB));
+        // A small separate GPU keeps its line, at 0 below the deduction.
+        let small = Machine::from_gpus(&[gpu(Some(2 * GIB), false)], None);
+        assert_eq!(Budget::limits(small, crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB), (Some(0), None));
     }
 
     #[test]

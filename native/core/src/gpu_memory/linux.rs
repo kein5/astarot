@@ -55,7 +55,10 @@ fn nvidia(app: &HashMap<u32, Part>) -> Vec<Gpu> {
             usage.entry(device).or_default().add(*part, bytes);
         }
     }
-    gpus.into_iter().map(|(device, name, total, used)| Gpu { name, total, used, app: usage.remove(&device).unwrap_or_default(), app_shared: None }).collect()
+    // `nvidia-smi` does not say whether a GPU is integrated: its size tells, as before.
+    gpus.into_iter()
+        .map(|(device, name, total, used)| Gpu { name, total, used, app: usage.remove(&device).unwrap_or_default(), app_shared: None, integrated: super::integrated(None, total) })
+        .collect()
 }
 
 fn read_number(path: &Path) -> Option<u64> {
@@ -86,30 +89,52 @@ fn drm_usage(app: &HashMap<u32, Part>) -> HashMap<String, AppUsage> {
     usage
 }
 
-/// GPUs whose driver reports VRAM in sysfs (amdgpu, xe). NVIDIA's are read through
-/// `nvidia-smi` instead, so they are left out here.
-fn drm(app: &HashMap<u32, Part>, nvidia_found: bool) -> Vec<Gpu> {
-    let Ok(cards) = fs::read_dir("/sys/class/drm") else { return Vec::new() };
+/// Whether an amdgpu card is integrated in the processor (an APU): amdgpu gives an APU, and only
+/// an APU, a sensor for the voltage of the processor's northbridge (`in1_label` is `vddnb` in its
+/// hwmon). The label is read without waking the GPU. `None` when no such sensor is there, as on
+/// a separate GPU, or an APU whose driver has power management off (no hwmon): the size tells.
+fn amdgpu_apu(device: &Path) -> Option<bool> {
+    let sensors = fs::read_dir(device.join("hwmon")).ok()?;
+    sensors.flatten().any(|sensor| fs::read_to_string(sensor.path().join("in1_label")).is_ok_and(|label| label.trim() == "vddnb")).then_some(true)
+}
+
+/// GPUs whose driver reports VRAM in sysfs (`mem_info_vram_total`, which only amdgpu writes) under
+/// `root` (`/sys/class/drm`). NVIDIA's are read through `nvidia-smi` instead, so they are left out
+/// here.
+fn drm_cards(root: &Path, app: &HashMap<u32, Part>, nvidia_found: bool) -> Vec<Gpu> {
+    let Ok(cards) = fs::read_dir(root) else { return Vec::new() };
     let mut names: Vec<String> = cards.flatten().filter_map(|c| c.file_name().into_string().ok()).filter(|n| n.strip_prefix("card").is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()))).collect();
     names.sort();
     let mut usage: Option<HashMap<String, AppUsage>> = None;
     let mut found = Vec::new();
     for card in names {
-        let device = Path::new("/sys/class/drm").join(&card).join("device");
+        let device = root.join(&card).join("device");
         let vendor = fs::read_to_string(device.join("vendor")).unwrap_or_default();
         if nvidia_found && vendor.trim() == "0x10de" {
             continue;
         }
         let Some(total) = read_number(&device.join("mem_info_vram_total")) else { continue };
+        let total = (total > 0).then_some(total);
         let address = card_address(&device);
         let app_usage = match &address {
             Some(address) => usage.get_or_insert_with(|| drm_usage(app)).remove(address).unwrap_or_default(),
             None => AppUsage::default(),
         };
         let name = fs::read_to_string(device.join("product_name")).ok().map(|n| n.trim().chars().filter(|c| !c.is_control()).take(128).collect::<String>()).filter(|n| !n.is_empty());
-        found.push(Gpu { name: name.unwrap_or(card), total: (total > 0).then_some(total), used: read_number(&device.join("mem_info_vram_used")), app: app_usage, app_shared: None });
+        found.push(Gpu {
+            name: name.unwrap_or(card),
+            total,
+            used: read_number(&device.join("mem_info_vram_used")),
+            app: app_usage,
+            app_shared: None,
+            integrated: super::integrated(amdgpu_apu(&device), total),
+        });
     }
     found
+}
+
+fn drm(app: &HashMap<u32, Part>, nvidia_found: bool) -> Vec<Gpu> {
+    drm_cards(Path::new("/sys/class/drm"), app, nvidia_found)
 }
 
 pub(super) fn read(root: u32) -> Result<Vec<Gpu>, Unread> {
@@ -122,4 +147,94 @@ pub(super) fn read(root: u32) -> Result<Vec<Gpu>, Unread> {
     let nvidia_found = !gpus.is_empty();
     gpus.extend(drm(&app, nvidia_found));
     if gpus.is_empty() { Err(UNSUPPORTED) } else { Ok(gpus) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    const GIB: u64 = 1 << 30;
+    const AMD: u32 = 0x1002;
+
+    /// A stand-in for `/sys/class/drm`, as the drivers write it.
+    struct Sysfs {
+        dir: tempfile::TempDir,
+    }
+
+    impl Sysfs {
+        fn new() -> Self {
+            let machine = Self { dir: tempfile::tempdir().unwrap() };
+            fs::create_dir_all(machine.drm()).unwrap();
+            machine
+        }
+
+        fn drm(&self) -> PathBuf {
+            self.dir.path().join("class/drm")
+        }
+
+        fn write(&self, file: &str, text: &str) -> PathBuf {
+            let path = self.dir.path().join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, text).unwrap();
+            path
+        }
+
+        /// An amdgpu card: its PCI ids, its VRAM and the labels of its hwmon's voltage sensors.
+        fn card(&self, card: &str, (vendor, device, revision): (u32, u32, u32), vram: u64, sensors: &[&str]) {
+            let at = |file: &str| format!("class/drm/{card}/device/{file}");
+            self.write(&at("vendor"), &format!("0x{vendor:04x}\n"));
+            self.write(&at("device"), &format!("0x{device:04x}\n"));
+            self.write(&at("revision"), &format!("0x{revision:02x}\n"));
+            self.write(&at("mem_info_vram_total"), &format!("{vram}\n"));
+            self.write(&at("mem_info_vram_used"), "195035136\n");
+            for (index, label) in sensors.iter().enumerate() {
+                self.write(&at(&format!("hwmon/hwmon3/in{index}_label")), &format!("{label}\n"));
+            }
+        }
+
+        fn read(&self) -> Vec<Gpu> {
+            drm_cards(&self.drm(), &HashMap::new(), false)
+        }
+    }
+
+    /// An APU whose firmware gives its GPU 2 GiB of the main memory (a Ryzen 9000's Radeon 610M),
+    /// beside a separate 24 GiB GPU, as amdgpu shows them in sysfs.
+    fn apu_and_separate() -> Sysfs {
+        let machine = Sysfs::new();
+        machine.card("card0", (AMD, 0x13c0, 0xc9), 2 * GIB, &["vddgfx", "vddnb"]);
+        machine.card("card1", (AMD, 0x744c, 0xc8), 24 * GIB, &["vddgfx"]);
+        machine.write("class/drm/card1/device/product_name", "AMD Radeon RX 7900 XTX\n");
+        // A connector of the card, not a card.
+        machine.write("class/drm/card1-DP-1/status", "connected\n");
+        machine
+    }
+
+    #[test]
+    fn an_apu_is_integrated_whatever_memory_the_firmware_gives_it() {
+        let gpus = apu_and_separate().read();
+        let seen: Vec<_> = gpus.iter().map(|gpu| (gpu.name.as_str(), gpu.total, gpu.integrated)).collect();
+        assert_eq!(seen, [("card0", Some(2 * GIB), true), ("AMD Radeon RX 7900 XTX", Some(24 * GIB), false)]);
+        assert_eq!(super::super::largest_separate(&gpus).map(|gpu| gpu.name.as_str()), Some("AMD Radeon RX 7900 XTX"));
+    }
+
+    #[test]
+    fn a_pc_with_only_an_apu_has_no_separate_gpu() {
+        let machine = Sysfs::new();
+        machine.card("card0", (AMD, 0x13c0, 0xc9), 2 * GIB, &["vddgfx", "vddnb"]);
+        let gpus = machine.read();
+        assert_eq!(gpus.iter().map(|gpu| gpu.integrated).collect::<Vec<_>>(), [true]);
+        assert_eq!(super::super::largest_separate(&gpus), None, "no line is drawn for the APU's 2 GiB");
+    }
+
+    #[test]
+    fn without_the_apu_sensor_the_size_tells() {
+        let machine = Sysfs::new();
+        // An APU whose driver has power management off (no hwmon), with 512 MiB of its own.
+        machine.card("card0", (AMD, 0x1681, 0xc8), 512 << 20, &[]);
+        // A separate GPU with no sensor.
+        machine.card("card1", (AMD, 0x7480, 0xc0), 8 * GIB, &[]);
+        let seen: Vec<_> = machine.read().into_iter().map(|gpu| (gpu.name, gpu.integrated)).collect();
+        assert_eq!(seen, [("card0".to_owned(), true), ("card1".to_owned(), false)]);
+    }
 }
