@@ -635,8 +635,9 @@ pub struct SwitchOptions<'a> {
 /// pointer, so at 200% the switch is a quarter of the target it would be if it scaled with the
 /// rest of the screen. The switch here stands in a box at least as large as the track would be
 /// at the theme's scaling, at its start or, [at a row's end](SwitchOptions::at_row_end), at its
-/// end, and a press anywhere in the box toggles `on` as one on the switch does; the keyboard
-/// focus moves to the switch without a ring, as a press on it gives. The track keeps CPUI's look,
+/// end, and a press anywhere in the box toggles `on` as one on the switch does, also one pressed
+/// on the track and let go beside it or the other way; the keyboard focus moves to the switch
+/// without a ring, as a press on it gives. The track keeps CPUI's look,
 /// size and place, and at 100% or less the box is no larger than the switch.
 ///
 /// Returns the switch's response; `changed()` says whether `on` was toggled this frame, by the
@@ -657,8 +658,13 @@ pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: i
             }
             element.response()
         });
-    // A press on the switch itself is the switch's; one beside it in the box is the box's.
-    if target.clicked() && !options.disabled {
+    // A press on the switch itself is the switch's; one beside it in the box is the box's. CPUI
+    // clicks a widget only when the press and its release are both on it, so a press across the
+    // track's edge is neither's: it is the box's when it is let go in the box. A touch lets go
+    // where it pressed, and hovers nothing.
+    let let_go = target.released() || response.released();
+    let across = let_go && !response.clicked() && (target.hovered() || response.hovered());
+    if (target.clicked() || across) && !options.disabled {
         *on = !*on;
         response.mark_changed();
         ui.focus(&response);
@@ -1800,9 +1806,16 @@ mod tests {
         }
 
         fn click_at(&mut self, x: f32, y: f32) {
-            self.ctx.input.pointer = Some((x, y));
+            self.press_and_release((x, y), (x, y));
+        }
+
+        /// Presses at `from`, moves the pointer to `to` with the button held, and lets go there.
+        fn press_and_release(&mut self, from: (f32, f32), to: (f32, f32)) {
+            self.ctx.input.pointer = Some(from);
             self.frames(1);
             (self.ctx.input.pressed, self.ctx.input.down) = (true, true);
+            self.frames(1);
+            self.ctx.input.pointer = Some(to);
             self.frames(1);
             (self.ctx.input.released, self.ctx.input.down) = (true, false);
             self.frames(1);
@@ -2008,6 +2021,30 @@ mod tests {
             assert_eq!((bench.app.on, bench.app.changed), (false, 2), "{percent}%: a press on the switch");
             bench.tab_to(Role::Button, CLOSE);
         }
+    }
+
+    #[test]
+    fn a_press_and_its_release_anywhere_in_the_box_toggle_the_switch_once() {
+        let mut bench = switch_bench(200, false);
+        let own = rect_of(&bench.node(Role::Switch, AUTO));
+        let on_track = (own.x + own.w / 2.0, own.y + own.h / 2.0);
+        // In the box the track would fill at 200%, past what CPUI's switch takes.
+        let beside = (own.x + 72.0 - 1.0, own.y + own.h / 2.0);
+        assert!(beside.0 > own.x + own.w, "{own:?}");
+        let past = (own.x + 72.0 + 4.0, own.y + own.h / 2.0);
+        // Across the track's edge, either way: one press of the box.
+        bench.press_and_release(beside, on_track);
+        assert_eq!((bench.app.on, bench.app.changed), (true, 1), "pressed beside, let go on the track");
+        bench.press_and_release(on_track, beside);
+        assert_eq!((bench.app.on, bench.app.changed), (false, 2), "pressed on the track, let go beside");
+        // Let go outside the box: no press, as for CPUI's own switch.
+        bench.press_and_release(on_track, past);
+        bench.press_and_release(beside, past);
+        assert_eq!((bench.app.on, bench.app.changed), (false, 2), "let go outside the box");
+        // Pressed outside the box: nothing, wherever it is let go.
+        bench.press_and_release(past, on_track);
+        bench.press_and_release(past, beside);
+        assert_eq!((bench.app.on, bench.app.changed), (false, 2), "pressed outside the box");
     }
 
     #[test]
