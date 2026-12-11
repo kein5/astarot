@@ -768,7 +768,7 @@ impl UpdateService for FetchesWhenLetGo {
         false
     }
     fn check_for_update(&self, _: UpdateChannel) -> UpdateCheckResult {
-        UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: None }
+        UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: None, installable: true }
     }
     fn mode(&self) -> UpdateMode {
         UpdateMode::Install

@@ -39,6 +39,8 @@ serde_json = { workspace = true }
 tar = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# The system call that trades two folders in one step, for the tar.gz's update (src/update.rs).
+libc = { workspace = true }
 zbus = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]

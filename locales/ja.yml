@@ -4381,10 +4381,15 @@ cpui:
             stop: "ダウンロードを中止"
             stopped: "ダウンロードを中止しました。ファイルは残っていません。"
             verified: "バージョン{{version}}をダウンロードし、署名を確認しました。"
+            # A version that is out, whose release has no file this copy can install itself.
+            by_hand: "この版は、この画面からは入れられません。リリースのページから入手してください。"
             saved_at: "ダウンロードしたファイル:"
+            # The file a download kept was removed before it was installed.
+            fetched_file_gone: "ダウンロードしたファイルが見つかりません。もう一度ダウンロードしてください。"
             # Why an install was refused, where the folder of the app is the cause.
             install_not_writable: "ASTAROTのあるフォルダーに書き込めないため、更新を入れられませんでした。今の版はそのまま使えます。新しい版はリリースのページから入手してください。"
             install_holds_user_data: "ASTAROTのフォルダーには設定やデータも入っていて、フォルダーを置き換えるとそれも消えるため、更新を入れませんでした。今の版はそのまま使えます。新しい版はリリースのページから入手してください。"
+            install_not_replaceable: "ASTAROTのフォルダーがあるドライブでは、フォルダーを一度に置き換えられず、途中で止まるとASTAROTがなくなるおそれがあるため、更新を入れませんでした。今の版はそのまま使えます。新しい版はリリースのページから入手してください。"
             # A notice at the start after an install that failed once the app had ended.
             not_installed: "更新を入れられませんでした。今の版のままASTAROTを起動し直しました。"
             changed: "いま公開されているのは、ボタンの版ではなくバージョン{{version}}です。何もダウンロードしていません。{{version}}を入手するには、もう一度ダウンロードしてください。"

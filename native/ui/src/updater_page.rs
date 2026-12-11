@@ -62,13 +62,19 @@ pub struct Offered {
     pub version: String,
     /// Its release notes.
     pub notes_url: String,
+    /// Whether this copy can fetch and install it from here: the release carries this app's own
+    /// file for it. One the core's check found is taken to be, until a fetch finds it is not.
+    pub installable: bool,
 }
 
 impl Offered {
     fn of(version: &str, notes_url: Option<String>) -> Self {
-        Self { version: version.to_owned(), notes_url: notes_url.unwrap_or_else(|| format!("{RELEASE_PAGE}{version}")) }
+        Self { version: version.to_owned(), notes_url: notes_url.unwrap_or_else(|| format!("{RELEASE_PAGE}{version}")), installable: true }
     }
 }
+
+/// The setting of the update channel, while its change is being saved.
+const CHANNEL_SETTING: &str = "updater.release_channel";
 
 /// Where the page is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +103,9 @@ pub fn failure_key(reason: &str) -> Key {
         "update_install_failed" => app_update::errors::UPDATE_INSTALL_FAILED,
         "update_install_not_writable" => text::INSTALL_NOT_WRITABLE,
         "update_install_holds_user_data" => text::INSTALL_HOLDS_USER_DATA,
+        "update_install_not_replaceable" => text::INSTALL_NOT_REPLACEABLE,
         "update_not_checked" => app_update::errors::UPDATE_NOT_CHECKED,
+        "update_fetched_file_gone" => text::FETCHED_FILE_GONE,
         "update_unsupported" | "package_manager" | "development_build" | "unsupported_install" | "unreadable_version" | "no_updater" => {
             app_update::errors::UPDATE_UNSUPPORTED
         }
@@ -129,6 +137,10 @@ enum Job {
     Fetch { result: Receiver<UpdateFetchResult>, received: Arc<AtomicU64>, total: Arc<AtomicU64>, cancel: Arc<AtomicBool>, channel: UpdateChannel },
     Install { result: Receiver<UpdateInstallResult> },
 }
+
+/// Wakes the app from the thread of an install that has ended, so that its restart is not kept
+/// waiting for a frame: a minimized window draws none.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// The page over the app's updater.
 pub struct UpdaterPage {
@@ -212,6 +224,25 @@ impl UpdaterPage {
         std::mem::take(&mut self.restart)
     }
 
+    /// Whether a change of the update channel is being saved: what the page found belongs to the
+    /// channel before, and nothing of it is fetched or installed until the change is answered.
+    fn channel_saving(&self) -> bool {
+        self.writes.is_pending(CHANNEL_SETTING)
+    }
+
+    /// Takes what an install that runs ended with, without a frame: the app calls it when it is
+    /// woken while no window draws ([`Wake`]). The rest waits for [`Self::poll`].
+    pub fn poll_install(&mut self) {
+        let Some(Job::Install { result }) = &self.job else { return };
+        let installed = match result.try_recv() {
+            Ok(installed) => installed,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => UpdateInstallResult::Failed { reason: "update_install_failed".to_owned() },
+        };
+        self.job = None;
+        self.take_install(installed);
+    }
+
     /// Starts a check on `channel`, on a thread of its own. Not while another check or a fetch
     /// runs. `asked_by_user` is false for a check that follows a change of the channel: its
     /// failure is not said.
@@ -235,14 +266,15 @@ impl UpdaterPage {
         true
     }
 
-    /// Starts fetching the offered version on a thread of its own. Only from an offer, on a
-    /// copy that fetches updates, and not while a check or another fetch runs.
+    /// Starts fetching the offered version on a thread of its own. Only from an offer this copy
+    /// can install, on a copy that fetches updates, not while a check or another fetch runs, and
+    /// not while a change of the channel is being saved.
     pub fn fetch(&mut self, updater: &Arc<dyn UpdateService>, channel: UpdateChannel) -> bool {
-        if self.is_busy() || self.status != UpdateStatus::Available || updater.mode() != UpdateMode::Install {
+        if self.is_busy() || self.channel_saving() || self.status != UpdateStatus::Available || updater.mode() != UpdateMode::Install {
             return false;
         }
         // Only the version on the button is fetched.
-        let Some(version) = self.offered.as_ref().map(|offered| offered.version.clone()) else { return false };
+        let Some(version) = self.offered.as_ref().filter(|offered| offered.installable).map(|offered| offered.version.clone()) else { return false };
         let (send, result) = channel_pair();
         let (received, total, cancel) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(UNKNOWN)), Arc::new(AtomicBool::new(false)));
         let updater = Arc::clone(updater);
@@ -266,10 +298,12 @@ impl UpdaterPage {
     }
 
     /// Starts installing the verified version on a thread of its own. Only once its file was
-    /// verified, on a copy that installs its updates, and not while anything else runs. When the
-    /// install is ready the app restarts ([`Self::take_restart`]).
-    pub fn install(&mut self, updater: &Arc<dyn UpdateService>) -> bool {
-        if self.is_busy() || self.status != UpdateStatus::Verified || updater.mode() != UpdateMode::Install {
+    /// verified, on a copy that installs its updates, not while anything else runs, and not while
+    /// a change of the channel is being saved: the version verified is the channel's before.
+    /// When the install is ready the app restarts ([`Self::take_restart`]); `wake`, when given,
+    /// is called once it has ended.
+    pub fn install(&mut self, updater: &Arc<dyn UpdateService>, wake: Option<Wake>) -> bool {
+        if self.is_busy() || self.channel_saving() || self.status != UpdateStatus::Verified || updater.mode() != UpdateMode::Install {
             return false;
         }
         let Some(version) = self.verified.clone() else { return false };
@@ -279,6 +313,9 @@ impl UpdaterPage {
             .name("astarot-update-install".to_owned())
             .spawn(move || {
                 let _ = send.send(updater.install_update(&version));
+                if let Some(wake) = wake {
+                    wake();
+                }
             })
             .ok();
         self.job = Some(Job::Install { result });
@@ -315,7 +352,7 @@ impl UpdaterPage {
         }
         // Another channel was saved: it is checked, as the shipping app does, also while the
         // check at start is off (the core does not ask then).
-        if self.writes.take_ended("updater.release_channel") && self.writes.refusal("updater.release_channel").is_none() {
+        if self.writes.take_ended(CHANNEL_SETTING) && self.writes.refusal(CHANNEL_SETTING).is_none() {
             self.check_channel = true;
         }
         let channel = channel_of(config);
@@ -396,8 +433,8 @@ impl UpdaterPage {
             return false;
         }
         match found {
-            UpdateCheckResult::Available { version, notes_url } => {
-                self.offered = Some(Offered::of(&version, notes_url));
+            UpdateCheckResult::Available { version, notes_url, installable } => {
+                self.offered = Some(Offered { installable, ..Offered::of(&version, notes_url) });
                 self.offered_on = Some(asked_on);
                 self.verified = None;
                 self.status = UpdateStatus::Available;
@@ -454,6 +491,14 @@ impl UpdaterPage {
                 self.status = UpdateStatus::Available;
                 false
             }
+            // The release has no file this copy installs: the offer stays, to get by hand.
+            UpdateFetchResult::Failed { reason } if reason == "update_not_installable" => {
+                if let Some(offered) = &mut self.offered {
+                    offered.installable = false;
+                }
+                self.status = UpdateStatus::Available;
+                false
+            }
             UpdateFetchResult::Failed { reason } => {
                 self.failure = Some(reason);
                 self.status = UpdateStatus::Available;
@@ -472,7 +517,7 @@ impl UpdaterPage {
                 self.restart = true;
             }
             UpdateInstallResult::Failed { reason } => {
-                if matches!(reason.as_str(), "update_signature_invalid" | "update_not_checked") {
+                if matches!(reason.as_str(), "update_signature_invalid" | "update_not_checked" | "update_fetched_file_gone") {
                     self.verified = None;
                     self.verified_at = None;
                     self.status = if self.offered.is_some() { UpdateStatus::Available } else { UpdateStatus::Idle };
@@ -519,6 +564,16 @@ impl UpdaterPage {
         }
     }
 
+    /// The changes of the page's settings, for a screen drawn without a core.
+    #[doc(hidden)]
+    pub fn writes_for_test(&mut self) -> &mut Writes {
+        &mut self.writes
+    }
+
+    /// The setting of the update channel, as the page's changes name it.
+    #[doc(hidden)]
+    pub const CHANNEL_SETTING: &'static str = CHANNEL_SETTING;
+
     /// Takes a state as given, for a screen drawn without an updater that answers.
     #[doc(hidden)]
     pub fn set_for_test(&mut self, status: UpdateStatus, offered: Option<Offered>, failure: Option<&str>) {
@@ -544,6 +599,7 @@ impl UpdaterPage {
         let looks = matches!(mode, UpdateMode::Install | UpdateMode::Manual);
         let channel = channel_of(config);
         let busy = self.is_busy();
+        let saving = self.channel_saving();
         let small = theme.typography.description;
         let quiet = theme.palette.description_text;
         let (mut check, mut fetch, mut stop, mut install, mut open_notes) = (false, false, false, false, false);
@@ -570,6 +626,11 @@ impl UpdaterPage {
                         UpdateStatus::UpToDate => status_readout(ui, theme, ReadoutTone::Active, &tr!(app_update::status::UP_TO_DATE).to_string()),
                         UpdateStatus::Available => {
                             status_readout(ui, theme, ReadoutTone::Active, &tr!(app_update::status::AVAILABLE, version = version_of(&offered)).to_string());
+                            // A copy that installs its updates, offered a version it cannot
+                            // install: the release page below is where to get it.
+                            if mode == UpdateMode::Install && offered.as_ref().is_some_and(|offered| !offered.installable) {
+                                status_readout(ui, theme, ReadoutTone::Info, &tr!(text::BY_HAND).to_string());
+                            }
                         }
                         UpdateStatus::Fetching => {
                             let words = match fetched.and_then(percent) {
@@ -613,24 +674,27 @@ impl UpdaterPage {
                                     // The version whose file was verified is the one installed.
                                     let verified = self.verified.clone().unwrap_or_else(|| version_of(&offered));
                                     let words = tr!(app_update::INSTALL, version = verified).to_string();
-                                    let button = ui.button(&words).primary().disabled(busy).response();
-                                    if !busy {
+                                    let held = busy || saving;
+                                    let button = ui.button(&words).primary().disabled(held).response();
+                                    if !held {
                                         page.tab_stop(&button);
                                     }
-                                    install = button.clicked() && !busy;
+                                    install = button.clicked() && !held;
                                 }
-                                if mode == UpdateMode::Install && matches!(status, UpdateStatus::Available | UpdateStatus::Fetching) {
+                                let installable = offered.as_ref().is_some_and(|offered| offered.installable);
+                                if mode == UpdateMode::Install && (status == UpdateStatus::Fetching || (status == UpdateStatus::Available && installable)) {
                                     if status == UpdateStatus::Fetching {
                                         let button = ui.button(tr!(text::STOP)).outline().response();
                                         page.tab_stop(&button);
                                         stop = button.clicked();
                                     } else {
                                         let words = tr!(text::FETCH, version = version_of(&offered)).to_string();
-                                        let button = ui.button(&words).primary().disabled(busy).response();
-                                        if !busy {
+                                        let held = busy || saving;
+                                        let button = ui.button(&words).primary().disabled(held).response();
+                                        if !held {
                                             page.tab_stop(&button);
                                         }
-                                        fetch = button.clicked() && !busy;
+                                        fetch = button.clicked() && !held;
                                     }
                                 }
                                 if looks {
@@ -676,13 +740,13 @@ impl UpdaterPage {
                         theme,
                         page,
                         ChoiceRow {
-                            id: "updater.release_channel",
+                            id: CHANNEL_SETTING,
                             label: page_text::release_channel::LABEL,
                             description: Some(page_text::release_channel::DESC),
                             value: saved,
                             options: &channels,
-                            disabled: !ready || writes.is_pending("updater.release_channel") || busy,
-                            refusal: writes.refusal("updater.release_channel"),
+                            disabled: !ready || writes.is_pending(CHANNEL_SETTING) || busy,
+                            refusal: writes.refusal(CHANNEL_SETTING),
                         },
                     );
                     // That the app asks for a new version at each start stays on screen under the
@@ -709,7 +773,7 @@ impl UpdaterPage {
         }
 
         if let (Some(chosen), Some(link)) = (channel_chosen, link) {
-            self.writes.send(link, "updater.release_channel", &endpoint::set_data("release_channel"), Some(&json!(chosen)));
+            self.writes.send(link, CHANNEL_SETTING, &endpoint::set_data("release_channel"), Some(&json!(chosen)));
             ui.request_repaint();
         }
         if check {
@@ -731,7 +795,8 @@ impl UpdaterPage {
             self.stop_fetch();
         }
         if install {
-            self.install(updater);
+            let waker = ui.waker();
+            self.install(updater, Some(Arc::new(move || waker.wake())));
             ui.request_repaint();
         }
         if open_notes {
@@ -771,6 +836,8 @@ mod tests {
         assert_eq!(failure_key("update_install_not_writable"), text::INSTALL_NOT_WRITABLE);
         assert_eq!(failure_key("update_install_holds_user_data"), text::INSTALL_HOLDS_USER_DATA);
         assert_eq!(failure_key("update_not_checked"), app_update::errors::UPDATE_NOT_CHECKED);
+        assert_eq!(failure_key("update_fetched_file_gone"), text::FETCHED_FILE_GONE);
+        assert_eq!(failure_key("update_install_not_replaceable"), text::INSTALL_NOT_REPLACEABLE);
         assert_eq!(failure_key("package_manager"), app_update::errors::UPDATE_UNSUPPORTED);
         assert_eq!(failure_key("a_later_one"), app_update::errors::UPDATE_CHECK_FAILED, "one this screen has no name for");
     }

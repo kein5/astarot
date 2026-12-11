@@ -15,7 +15,9 @@ pub enum UpdateChannel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateCheckResult {
     UpToDate,
-    Available { version: String, notes_url: Option<String> },
+    /// `version` is out. `installable` is whether this copy can fetch and install it itself:
+    /// when it cannot, the user gets it from its release notes' page.
+    Available { version: String, notes_url: Option<String>, installable: bool },
     Unavailable { reason: String },
 }
 

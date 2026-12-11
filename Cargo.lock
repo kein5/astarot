@@ -362,6 +362,7 @@ dependencies = [
  "cpui",
  "embed-resource",
  "flate2",
+ "libc",
  "minisign-verify",
  "segal-cpui",
  "semver",

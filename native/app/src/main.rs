@@ -234,26 +234,35 @@ fn main() -> Result<(), cpui::Error> {
     // The causes still waiting to be written, before the process ends.
     startup_log::flush(std::time::Duration::from_secs(1));
     startup_log::line("ASTAROT event loop ended");
-    // A restart is a quit followed by a new process. The single-instance lock goes first, so
-    // that the new process is not taken for a second copy.
-    drop(instance_guard);
     let restarting = run_result.is_ok() && commands.restart_marked();
-    if restarting && !realtime.shutdown_completed() {
+    let core_stopped = realtime.shutdown_completed();
+    // An update that waited for the app's end is put in place first, now that the core has
+    // stopped, and while this run still holds the single-instance lock: a copy started meanwhile
+    // would take what the update put aside for an earlier run's leftovers. The Windows installer
+    // starts, or the tar.gz's new folder takes the old one's place. The installer starts the app
+    // again itself when it is done, as the shipping updater's does.
+    let finished = if restarting && core_stopped {
+        let arguments = relaunch.as_ref().map(|relaunch| relaunch.arguments.clone()).unwrap_or_default();
+        Some(installer.finish_install(&arguments))
+    } else {
+        None
+    };
+    // What an update put aside goes when the app ends without the restart it waited for, also
+    // while the lock is held.
+    let dropped = finished.is_none() && installer.discard_pending();
+    // A restart is a quit followed by a new process. The single-instance lock goes before the new
+    // process starts, so that it is not taken for a second copy.
+    drop(instance_guard);
+    if restarting && !core_stopped {
         // The core is still stopping, so the settings may not be written yet: a new run now
         // could read the old ones. The app ends without starting again, and an update that
         // waited for the restart is dropped with it: the app stays the version that ran.
         startup_log::report("restart_skipped", &DiagnosticCause::new("app.restart", "core_still_stopping"));
-        if installer.discard_pending() {
+        if dropped {
             startup_log::report("update_install_skipped", &DiagnosticCause::new("app.update", "core_still_stopping"));
         }
         startup_log::flush(std::time::Duration::from_secs(1));
-    } else if restarting {
-        // An update that waited for the app's end is put in place first, now that the core has
-        // stopped: the Windows installer starts, or the tar.gz's new folder takes the old one's
-        // place. The installer starts the app again itself when it is done, as the shipping
-        // updater's does.
-        let arguments = relaunch.as_ref().map(|relaunch| relaunch.arguments.clone()).unwrap_or_default();
-        let finished = installer.finish_install(&arguments);
+    } else if let Some(finished) = finished {
         if finished == Finish::InstallerStarted {
             startup_log::line("ASTAROT ends: the update's installer runs and starts it again");
         } else {
@@ -274,8 +283,8 @@ fn main() -> Result<(), cpui::Error> {
             }
         }
         startup_log::flush(std::time::Duration::from_secs(1));
-    } else if installer.discard_pending() {
-        // The app ended without the restart an update waited for: what was put aside for it goes.
+    } else if dropped {
+        // The app ended without the restart an update waited for: what was put aside for it went.
         startup_log::line("An update that waited for the restart was dropped: the app ended without one");
     }
     run_result

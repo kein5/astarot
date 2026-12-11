@@ -33,10 +33,15 @@
 //! - A writable AppImage is replaced in one rename, as the Tauri shell does (`replace_appimage`
 //!   of `src-tauri/src/app_update.rs`), and the app starts the new file.
 //! - The tar.gz, which only this app installs, is unpacked beside the app's folder. Once the app
-//!   has ended, the new folder takes the old one's place in two renames, and the app starts the
-//!   new version. Its file comes from its own entry of `latest.json` ([`ARCHIVE_TARGET`]). A
-//!   folder that cannot be written, or that holds the user's settings or data, is not replaced:
-//!   the install fails and says so.
+//!   has ended, the new folder and the old one trade places in one step of the system
+//!   (`renameat2` with `RENAME_EXCHANGE`), and the app starts the new version. A folder that
+//!   cannot be written, that holds the user's settings or data, or whose drive cannot trade two
+//!   folders so, is not replaced: the install fails and says so.
+//!
+//! The file an install takes is this app's own: the Tauri shell's files are under the same
+//! `latest.json`, and an install of one would put the other app in this one's place. Each kind
+//! of copy installs from an entry only this app reads ([`InstallKind::own_target`]); a release
+//! that has none for it is offered, and its release page says where to get it.
 //!
 //! What an install left half done (a stop, a failure) goes at the next start ([`AppUpdater::clean_up`]).
 //! The Microsoft Store package is not handled.
@@ -99,7 +104,7 @@ pub enum InstallKind {
     /// An AppImage in a place the user cannot write.
     AppImageReadOnly,
     /// Extracted from the tar.gz. Unlike the Tauri shell's, it replaces itself: an install
-    /// whose folder cannot be written fails and says so.
+    /// whose folder cannot be replaced fails and says so.
     LinuxArchive,
     /// Installed by a package manager (deb, rpm).
     PackageManager(String),
@@ -159,13 +164,29 @@ impl InstallKind {
         }
     }
 
-    /// The `platforms` key of `latest.json` whose file an update of this copy installs: the
-    /// tar.gz's own for a tar.gz copy ([`ARCHIVE_TARGET`]), and otherwise the one it checks.
-    pub fn fetch_target(&self) -> Option<&'static str> {
+    /// The `platforms` key of `latest.json` whose file an update of this copy installs: one only
+    /// this app reads, so that the Tauri shell's file under [`Self::target`] is never put in its
+    /// place. `None` for a copy the user updates by hand, or that does not check.
+    pub fn own_target(&self) -> Option<&'static str> {
         match self {
+            Self::WindowsInstaller => Some(WINDOWS_INSTALLER_TARGET),
+            Self::AppImage => Some(APPIMAGE_TARGET),
             Self::LinuxArchive => Some(ARCHIVE_TARGET),
-            _ => self.target(),
+            _ => None,
         }
+    }
+
+    /// The `platforms` keys a check of this copy reads to learn of a version, the first one it
+    /// finds: the file of this app's own kind, and then the one every copy on the system reads.
+    /// The version is the manifest's; the key found says whether this copy can install it.
+    fn check_targets(&self) -> Vec<&'static str> {
+        let own = match self {
+            Self::WindowsInstaller | Self::WindowsPortable => Some(WINDOWS_INSTALLER_TARGET),
+            Self::AppImage | Self::AppImageReadOnly => Some(APPIMAGE_TARGET),
+            Self::LinuxArchive => Some(ARCHIVE_TARGET),
+            _ => None,
+        };
+        own.into_iter().chain(self.target()).collect()
     }
 
     /// Why this copy does not check, as a fixed name. `None` when it checks.
@@ -290,6 +311,19 @@ pub fn newer_offer(manifest: &[u8], target: &str, current: &semver::Version) -> 
         return Err(CheckError::NoPlatform);
     };
     Ok((announced > *current).then_some(Offer { version: announced, url, signature }))
+}
+
+/// What a manifest offers under the first of `targets` it has an entry for, when it is newer
+/// than `current`, and that key.
+fn newer_offer_of(manifest: &[u8], targets: &[&'static str], current: &semver::Version) -> Result<Option<(Offer, &'static str)>, CheckError> {
+    for target in targets {
+        match newer_offer(manifest, target, current) {
+            Ok(found) => return Ok(found.map(|offer| (offer, *target))),
+            Err(CheckError::NoPlatform) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(CheckError::NoPlatform)
 }
 
 /// The version a manifest announces for `target`, when it is newer than `current`.
@@ -630,17 +664,21 @@ impl AppUpdater {
     /// What the channel's manifest offers that is newer than the running version, or the fixed
     /// name of why nothing could be found out. `channel` is "stable" or "beta"; anything else
     /// means the running build's channel.
-    fn offer(&self, channel: Option<&str>) -> Result<Option<Offer>, &'static str> {
+    fn offer(&self, channel: Option<&str>) -> Result<Option<Found>, &'static str> {
         find_offer(&self.fetch, &self.install, &self.version, channel, &Cancel::new(), Look::Check)
     }
 
     /// Looks for a version newer than the running one on `channel` ("stable" or "beta"; anything
-    /// else means the running build's channel).
+    /// else means the running build's channel). A version is installable from here only on a
+    /// copy that installs its updates, and only when the release carries this app's own file
+    /// for it ([`InstallKind::own_target`]).
     pub fn check(&self, channel: Option<&str>) -> UpdateCheckResult {
         match self.offer(channel) {
-            Ok(Some(offer)) => {
-                UpdateCheckResult::Available { notes_url: Some(format!("{RELEASE_PAGE}{}", offer.version)), version: offer.version.to_string() }
-            }
+            Ok(Some(Found { offer, installable })) => UpdateCheckResult::Available {
+                notes_url: Some(format!("{RELEASE_PAGE}{}", offer.version)),
+                version: offer.version.to_string(),
+                installable: installable && self.can_self_update(),
+            },
             Ok(None) => UpdateCheckResult::UpToDate,
             Err(reason) => UpdateCheckResult::Unavailable { reason: reason.to_owned() },
         }
@@ -691,7 +729,7 @@ impl AppUpdater {
             }
         };
         let offer = match offer {
-            Ok(Some(offer)) => offer,
+            Ok(Some(Found { offer, .. })) => offer,
             Ok(None) => return UpdateFetchResult::UpToDate,
             Err(reason) => return failed(reason),
         };
@@ -718,34 +756,57 @@ enum Look {
     Fetch,
 }
 
+/// A newer version a manifest offers, and whether its entry is the file this copy installs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Found {
+    offer: Offer,
+    installable: bool,
+}
+
 /// What the channel's manifest offers that is newer than `version`, or the fixed name of why
 /// nothing could be found out. `channel` is "stable" or "beta"; anything else means the running
-/// build's channel. A fetch reads the entry of the file this copy installs.
-fn find_offer(fetch: &FetchManifest, install: &InstallKind, version: &str, channel: Option<&str>, stop: &Cancel, look: Look) -> Result<Option<Offer>, &'static str> {
+/// build's channel. A check reads the first entry it finds of [`InstallKind::check_targets`]; a
+/// fetch reads only the entry of the file this copy installs, and a release without one is
+/// `update_not_installable`.
+fn find_offer(fetch: &FetchManifest, install: &InstallKind, version: &str, channel: Option<&str>, stop: &Cancel, look: Look) -> Result<Option<Found>, &'static str> {
     if let Some(reason) = install.no_check_reason() {
         return Err(reason);
     }
-    let target = match look {
-        Look::Check => install.target(),
-        Look::Fetch => install.fetch_target(),
+    let own = install.own_target();
+    let targets = match look {
+        Look::Check => install.check_targets(),
+        Look::Fetch => own.into_iter().collect(),
     };
-    let target = target.ok_or("unsupported_install")?;
+    if targets.is_empty() {
+        return Err("unsupported_install");
+    }
     let current = semver::Version::parse(version).map_err(|_| "unreadable_version")?;
     let channel = update_channel(channel, &current);
     // The beta channel falls back to the stable address when its own cannot be read, as the
     // Tauri shell does: a beta tester still learns of the next stable release.
     let manifest = fetch(manifest_url(channel), stop).or_else(|error| if channel == "beta" { fetch(STABLE_MANIFEST, stop) } else { Err(error) });
-    manifest.and_then(|manifest| newer_offer(&manifest, target, &current)).map_err(CheckError::code)
+    let found = manifest.and_then(|manifest| newer_offer_of(&manifest, &targets, &current));
+    match found {
+        Ok(found) => Ok(found.map(|(offer, target)| Found { offer, installable: Some(target) == own })),
+        Err(CheckError::NoPlatform) if look == Look::Fetch => Err("update_not_installable"),
+        Err(error) => Err(error.code()),
+    }
 }
 
 // ---------------------------------------------------------------------- installing an update
 
-/// The `platforms` key of `latest.json` a tar.gz copy installs its update from: the release's
-/// tar.gz, signed as the installer and the AppImage are. Its check reads `linux-x86_64`, as every
-/// Linux copy's does, to learn of a version. The Tauri shell names its own key and reads no other.
-pub const ARCHIVE_TARGET: &str = "linux-x86_64-archive";
+/// The `platforms` keys of `latest.json` this app installs its updates from: its own Windows
+/// installer, its own AppImage and its tar.gz, each signed as the Tauri shell's files are. The
+/// Tauri shell reads `windows-x86_64` and `linux-x86_64`, and before them a key with its
+/// installer's name (`-nsis`, `-appimage` and the like): these names are none of them.
+pub const WINDOWS_INSTALLER_TARGET: &str = "windows-x86_64-cpui";
+pub const APPIMAGE_TARGET: &str = "linux-x86_64-cpui";
+pub const ARCHIVE_TARGET: &str = "linux-x86_64-cpui-archive";
 /// The start of the folder in `%TEMP%` that a copy of the Windows installer runs from.
 const INSTALLER_FOLDER_PREFIX: &str = "astarot-update-";
+/// The start of the folder beside a tar.gz's folder in which two empty folders try trading
+/// places ([`folders_trade_in_one_step`]).
+const PROBE_PREFIX: &str = ".astarot-update-exchange-";
 /// How many names are tried for a file or folder of an install before giving up.
 const NAME_TRIES: u32 = 100;
 /// A tar.gz unpacks to a few hundred megabytes. More bytes or entries than the release's own
@@ -819,12 +880,17 @@ pub enum InstallError {
     Unsupported,
     /// No file of that version was fetched and verified.
     NotFetched,
+    /// The file the fetch verified is gone from where it was kept: it is fetched again.
+    Gone,
     /// The fetched file's signature does not hold any more: it was changed after the fetch.
     Signature,
     /// The place the new version goes cannot be written.
     NotWritable,
     /// The tar.gz's folder holds the user's settings or data, which a replacement would take.
     HoldsUserData,
+    /// The drive of the tar.gz's folder cannot trade two folders in one step: a replacement in
+    /// two steps could leave no app where it was, if it stopped between them.
+    NotReplaceable,
     /// The file is not what this copy installs (an AppImage, the installer, the tar.gz of this
     /// app), or reading or writing it failed.
     Failed,
@@ -835,9 +901,11 @@ impl InstallError {
         match self {
             Self::Unsupported => "update_unsupported",
             Self::NotFetched => "update_not_checked",
+            Self::Gone => "update_fetched_file_gone",
             Self::Signature => "update_signature_invalid",
             Self::NotWritable => "update_install_not_writable",
             Self::HoldsUserData => "update_install_holds_user_data",
+            Self::NotReplaceable => "update_install_not_replaceable",
             Self::Failed => "update_install_failed",
         }
     }
@@ -904,6 +972,11 @@ impl AppUpdater {
     pub fn install_fetched(&self, version: &str) -> Result<(), InstallError> {
         self.install_inner(version).map_err(|fault| {
             startup_log::report("update_install_failed", &fault.cause());
+            // A file that is gone (the user removed it from where the page showed it) is fetched
+            // again: what was verified is no more.
+            if fault.error == InstallError::Gone {
+                *lock(&self.verified) = None;
+            }
             fault.error
         })
     }
@@ -947,32 +1020,34 @@ impl AppUpdater {
     }
 
     /// Whether the place an install of this copy replaces can be replaced. A tar.gz's folder must
-    /// be one whose folder can be written, and must not hold the user's settings or data.
+    /// not hold the user's settings or data, nor a way to them; the folder it is in must be one
+    /// that can be written, on a drive that can trade two folders in one step.
     fn replaceable(&self) -> Result<(), Fault> {
         if self.install != InstallKind::LinuxArchive {
             return Ok(());
         }
         let folder = self.place.app_folder().ok_or(Fault::new(InstallError::Unsupported, "app_folder_unknown"))?;
-        let resolved = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let app = resolved(folder);
-        if self.place.kept.iter().any(|kept| resolved(kept).starts_with(&app)) {
+        let app = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+        if self.place.kept.iter().any(|kept| reached_through(&app, kept)) {
             return Err(Fault::new(InstallError::HoldsUserData, "app_folder_holds_user_data"));
         }
-        let writable = app.parent().is_some_and(directory_is_writable);
-        if !writable {
+        let parent = app.parent().ok_or(Fault::new(InstallError::Unsupported, "app_folder_parent"))?;
+        if !directory_is_writable(parent) {
             return Err(Fault::new(InstallError::NotWritable, "app_folder_parent_not_writable"));
         }
-        Ok(())
+        folders_trade_in_one_step(parent)
     }
 
     /// Finishes the install the app restarts for, once the app has ended and its core has
     /// stopped. `arguments` are this run's, which the new run gets.
     ///
-    /// - The tar.gz's new folder takes the old one's place. The old folder goes at the next
-    ///   start.
+    /// - The tar.gz's new folder and the old one trade places in one step. The old folder, now
+    ///   where the new one was unpacked, goes at the next start.
     /// - The Windows installer starts. It replaces the app and starts it again itself.
     ///
-    /// A failure leaves the app as it was, and is written to the log by its step.
+    /// A failure leaves the app as it was, and is written to the log by its step. Call it while
+    /// this run still holds the single-instance lock: a copy started meanwhile would take what
+    /// the install put aside for leftovers of an earlier run.
     pub fn finish_install(&self, arguments: &[OsString]) -> Finish {
         let Some(pending) = lock(&self.pending).take() else { return Finish::Nothing };
         let finished = match pending {
@@ -1013,9 +1088,12 @@ impl AppUpdater {
 
     /// At start: removes what updates of an earlier run left. The file a fetch kept (the state
     /// that led to it went with its run), the files an AppImage replacement wrote and did not
-    /// rename, the folders a tar.gz install unpacked or replaced, and the installers copied to
-    /// `%TEMP%`. Only names this updater gives are touched. Once this run has fetched an update
-    /// or put one aside, nothing is: what is there is that update's.
+    /// rename, the folders a tar.gz install unpacked into (the new version that was not put in
+    /// place, or the old one after it was), and the installers copied to `%TEMP%`. Only names
+    /// this updater gives, whole, are touched ([`made_by_an_update`]): a name the user gave
+    /// that starts as one of them stays. Once this run has fetched an update or put one aside,
+    /// nothing is: what is there is that update's. Another run's install is never under way
+    /// meanwhile: the single-instance lock is held from its start until it has finished.
     pub fn clean_up(&self) {
         let _one_at_a_time = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
         if lock(&self.pending).is_some() || lock(&self.verified).is_some() {
@@ -1035,10 +1113,37 @@ impl AppUpdater {
                     remove_folder_leftovers(folder);
                 }
             }
-            InstallKind::WindowsInstaller => remove_named(&self.temp, INSTALLER_FOLDER_PREFIX),
+            InstallKind::WindowsInstaller => remove_named(&self.temp, INSTALLER_FOLDER_PREFIX, Versioned::Yes),
             _ => {}
         }
     }
+}
+
+/// Whether `kept`, a folder of the user's settings or data, is reached through the app's folder
+/// `app` (resolved): it is in it, or a name looked up on the way to it is one of the app's
+/// folder, such as a link in it that leads out of it. Either goes with the folder when it is
+/// replaced. A `..` that only passes through the folder does not.
+fn reached_through(app: &Path, kept: &Path) -> bool {
+    let Ok(kept) = std::path::absolute(kept) else { return true };
+    let mut at = PathBuf::new();
+    for component in kept.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => at.push(component),
+            Component::CurDir => {}
+            // `at` is resolved where it exists, so its parent is the one the system goes to.
+            Component::ParentDir => {
+                at.pop();
+            }
+            Component::Normal(name) => {
+                if at.starts_with(app) {
+                    return true;
+                }
+                let next = at.join(name);
+                at = std::fs::canonicalize(&next).unwrap_or(next);
+            }
+        }
+    }
+    at.starts_with(app)
 }
 
 /// What an install checks a file against: the key, the file's signature, and the version the
@@ -1071,7 +1176,7 @@ impl Check<'_> {
 /// copy is not flushed to disk.
 fn copy_verified(source: &Path, target: &mut std::fs::File, check: &Check<'_>, magic: &[u8]) -> Result<(), Fault> {
     let mut verifier = check.verifier()?;
-    let mut from = std::fs::File::open(source).map_err(Fault::io("open_fetched"))?;
+    let mut from = open_fetched(source)?;
     let mut chunk = vec![0u8; CHUNK];
     let mut head = Vec::with_capacity(magic.len());
     loop {
@@ -1090,6 +1195,34 @@ fn copy_verified(source: &Path, target: &mut std::fs::File, check: &Check<'_>, m
         return Err(Fault::new(InstallError::Failed, "not_the_kind_of_file"));
     }
     Ok(())
+}
+
+/// Opens the file a fetch verified. One that is gone is no file that was fetched: it is fetched
+/// again, not installed again.
+fn open_fetched(source: &Path) -> Result<std::fs::File, Fault> {
+    std::fs::File::open(source).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            Fault::new(InstallError::Gone, "fetched_file_gone")
+        } else {
+            Fault::io("open_fetched")(error)
+        }
+    })
+}
+
+/// Reads all of the file a fetch verified through the signature's verifier, and answers whether
+/// the signature still holds for it.
+fn verify_fetched(source: &Path, check: &Check<'_>) -> Result<(), Fault> {
+    let mut verifier = check.verifier()?;
+    let mut from = open_fetched(source)?;
+    let mut chunk = vec![0u8; CHUNK];
+    loop {
+        let read = from.read(&mut chunk).map_err(Fault::io("read_fetched"))?;
+        if read == 0 {
+            break;
+        }
+        verifier.update(&chunk[..read]);
+    }
+    check.holds(&mut verifier)
 }
 
 /// Makes a new file named `prefix` and a number in `folder`, and answers it with its path.
@@ -1222,12 +1355,38 @@ fn launch_with_the_shell(_installer: &Path, _parameters: &OsStr) -> std::io::Res
     Err(std::io::ErrorKind::Unsupported.into())
 }
 
-/// Removes the entries directly in `folder` whose names start with `prefix`: the files and
-/// folders an update of this app made there. A link is removed, never followed.
-fn remove_named(folder: &Path, prefix: &str) {
+/// Whether a name of the folder an update writes in carries a version before its numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Versioned {
+    Yes,
+    No,
+}
+
+/// Whether `name` is one an update of this app gives ([`new_file_in`], [`new_folder_in`]):
+/// `prefix`, then the version where it carries one, then the process's number and the try's,
+/// each joined by `-`. A name the user gave that only starts the same way is not one.
+fn made_by_an_update(name: &OsStr, prefix: &str, versioned: Versioned) -> bool {
+    let Some(rest) = name.to_str().and_then(|name| name.strip_prefix(prefix)) else { return false };
+    let number = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let mut parts = rest.rsplitn(3, '-');
+    let (Some(attempt), Some(process)) = (parts.next(), parts.next()) else { return false };
+    if !number(attempt) || !number(process) {
+        return false;
+    }
+    match (versioned, parts.next()) {
+        (Versioned::No, None) => true,
+        (Versioned::Yes, Some(version)) => semver::Version::parse(version).is_ok(),
+        _ => false,
+    }
+}
+
+/// Removes the entries directly in `folder` that an update of this app made there: the files and
+/// folders named `prefix` and the rest of a name it gives ([`made_by_an_update`]). A link is
+/// removed, never followed.
+fn remove_named(folder: &Path, prefix: &str, versioned: Versioned) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
-        if !entry.file_name().to_str().is_some_and(|name| name.starts_with(prefix)) {
+        if !made_by_an_update(&entry.file_name(), prefix, versioned) {
             continue;
         }
         let path = entry.path();
@@ -1276,13 +1435,13 @@ fn replace_appimage(appimage: &Path, source: &Path, check: &Check<'_>) -> Result
 }
 
 /// Removes what an AppImage replacement that stopped before its rename left beside `appimage`:
-/// the regular files named with [`appimage_staged_prefix`].
+/// the regular files named with [`appimage_staged_prefix`] as a replacement names them.
 fn remove_appimage_leftovers(appimage: &Path) {
     let (Some(folder), Some(name)) = (appimage.parent(), appimage.file_name()) else { return };
     let prefix = appimage_staged_prefix(name);
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
-        let ours = entry.file_name().to_str().is_some_and(|entry| entry.starts_with(&prefix));
+        let ours = made_by_an_update(&entry.file_name(), &prefix, Versioned::No);
         if ours && entry.file_type().is_ok_and(|kind| kind.is_file()) {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -1292,13 +1451,9 @@ fn remove_appimage_leftovers(appimage: &Path) {
 // --- the tar.gz
 
 /// The start of the name of the folder a tar.gz install unpacks into beside the app's folder
-/// `name`, and of the name the old folder is given once the new one has taken its place.
+/// `name`. Once the new version has traded places with the old one, the old one is in it.
 fn unpacking_prefix(name: &OsStr) -> String {
     format!(".{}.update-", name.to_string_lossy())
-}
-
-fn replaced_prefix(name: &OsStr) -> String {
-    format!(".{}.old-", name.to_string_lossy())
 }
 
 /// Hands every byte read through it to the signature's verifier.
@@ -1316,18 +1471,20 @@ impl<R: Read> Read for Verifying<'_, '_, R> {
 }
 
 /// Unpacks the verified tar.gz at `source` into a new folder beside the app's `folder`, and
-/// answers where its one top folder is. The signature is checked over the very bytes that were
-/// unpacked, to the end of the file, before the answer: a file changed after its fetch is told
-/// by its signature, whatever step it broke. The archive must keep the rules of [`Inventory`] and
-/// hold the app in its top folder under its running name (`executable`). A failure removes what
-/// was unpacked.
+/// answers where its one top folder is. The signature is checked over the whole file before
+/// anything of it is read as an archive, so that a file changed after its fetch never reaches
+/// the reader; and again over the very bytes that were unpacked, to the end of the file, before
+/// the answer, so that one changed meanwhile is told too, whatever step it broke. The archive
+/// must keep the rules of [`Inventory`] and hold the app in its top folder under its running
+/// name (`executable`). A failure removes what was unpacked.
 fn unpack_archive(source: &Path, folder: &Path, executable: &OsStr, check: &Check<'_>) -> Result<PathBuf, Fault> {
     let parent = folder.parent().ok_or(Fault::new(InstallError::Failed, "app_folder_parent"))?;
     let name = folder.file_name().ok_or(Fault::new(InstallError::Failed, "app_folder_name"))?;
+    verify_fetched(source, check)?;
     let staging = new_folder_in(parent, &unpacking_prefix(name), "archive_folder")?;
     let unpacked = (|| {
         let mut verifier = check.verifier()?;
-        let file = std::fs::File::open(source).map_err(Fault::io("open_fetched"))?;
+        let file = open_fetched(source)?;
         let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(Verifying { inner: file, verifier: &mut verifier }));
         archive.set_preserve_permissions(true);
         archive.set_preserve_mtime(true);
@@ -1452,7 +1609,10 @@ impl Inventory {
             }
             self.links.insert(name, resolved.iter().collect());
         }
-        self.size = self.size.saturating_add(header.size().map_err(|_| refused("archive_entry_size"))?);
+        // The size the entry is read by: a PAX `size` takes the header's place, and is the larger
+        // one where they differ.
+        let size = header.size().map_err(|_| refused("archive_entry_size"))?.max(entry.size());
+        self.size = self.size.saturating_add(size);
         if self.size > LARGEST_UNPACKED {
             return Err(refused("archive_too_large"));
         }
@@ -1491,40 +1651,79 @@ fn plain_parts(path: &Path) -> Option<Vec<OsString>> {
         .collect()
 }
 
-/// Puts the unpacked new version in the place of the app's `folder` in two renames: the folder
-/// is moved aside under a hidden name, and the new one takes its name. When the second rename
-/// fails, the folder is moved back. The folder moved aside goes at the next start.
+/// Puts the unpacked new version in the place of the app's `folder`: the two trade places in one
+/// step of the system, so that at every moment, a stop or a power cut included, the folder holds
+/// one whole version, the old or the new. Afterwards the old version is where the new one was
+/// unpacked, and goes at the next start. A failure leaves both where they were.
 fn swap_folder(unpacked: &Path, folder: &Path) -> Result<(), Fault> {
     let parent = folder.parent().ok_or(Fault::new(InstallError::Failed, "app_folder_parent"))?;
-    let name = folder.file_name().ok_or(Fault::new(InstallError::Failed, "app_folder_name"))?;
-    let aside = (0..NAME_TRIES)
-        .map(|attempt| parent.join(format!("{}{}-{attempt}", replaced_prefix(name), std::process::id())))
-        .find(|candidate| std::fs::symlink_metadata(candidate).is_err())
-        .ok_or(Fault::new(InstallError::Failed, "app_folder_aside"))?;
-    std::fs::rename(folder, &aside).map_err(Fault::io("app_folder_aside"))?;
-    if let Err(error) = std::fs::rename(unpacked, folder) {
-        let _ = std::fs::rename(&aside, folder);
-        return Err(Fault::io("app_folder_replace")(error));
-    }
-    remove_staging_of(unpacked);
+    exchange_folders(unpacked, folder).map_err(|error| {
+        if trading_unsupported(&error) { Fault::new(InstallError::NotReplaceable, "app_folder_exchange") } else { Fault::io("app_folder_exchange")(error) }
+    })?;
     sync_folder(parent);
     Ok(())
 }
 
-/// Removes the folder a tar.gz was unpacked into, which holds `unpacked`: all of it before the
-/// swap, and what is left of it (nothing) after.
+/// Trades the places of two folders in one step (`renameat2` with `RENAME_EXCHANGE`).
+#[cfg(target_os = "linux")]
+fn exchange_folders(one: &Path, other: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let c_path = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    let (one, other) = (c_path(one)?, c_path(other)?);
+    // The system call itself, not the C library's wrapper, which older C libraries lack.
+    // SAFETY: both paths are NUL-terminated and outlive the call; the folders are named from
+    // the current directory's descriptor, which `AT_FDCWD` stands for.
+    let result = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, one.as_ptr(), libc::AT_FDCWD, other.as_ptr(), libc::RENAME_EXCHANGE) };
+    if result == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
+/// Only Linux has the tar.gz copy, and the step that trades two folders.
+#[cfg(not(target_os = "linux"))]
+fn exchange_folders(_one: &Path, _other: &Path) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
+
+/// Whether the system or the drive cannot trade two folders in one step: an old kernel, or a
+/// file system that does not do it (a network share, some removable drives).
+fn trading_unsupported(error: &std::io::Error) -> bool {
+    #[cfg(target_os = "linux")]
+    if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOSYS | libc::EOPNOTSUPP)) {
+        return true;
+    }
+    error.kind() == std::io::ErrorKind::Unsupported
+}
+
+/// Whether two folders can trade places in `folder`, tried on two empty ones made there for it:
+/// said before an install is fetched or unpacked, rather than once the app has ended.
+fn folders_trade_in_one_step(folder: &Path) -> Result<(), Fault> {
+    let probe = new_folder_in(folder, PROBE_PREFIX, "app_folder_probe").map_err(Fault::not_of_the_app_folder)?;
+    let tried = std::fs::create_dir(probe.join("a"))
+        .and_then(|()| std::fs::create_dir(probe.join("b")))
+        .map_err(Fault::io("app_folder_probe"))
+        .and_then(|()| {
+            exchange_folders(&probe.join("a"), &probe.join("b")).map_err(|error| {
+                if trading_unsupported(&error) { Fault::new(InstallError::NotReplaceable, "app_folder_exchange") } else { Fault::io("app_folder_probe")(error) }
+            })
+        });
+    let _ = std::fs::remove_dir_all(&probe);
+    tried
+}
+
+/// Removes the folder a tar.gz was unpacked into, which holds `unpacked`: the new version that
+/// was not put in place.
 fn remove_staging_of(unpacked: &Path) {
     if let Some(staging) = unpacked.parent() {
         let _ = std::fs::remove_dir_all(staging);
     }
 }
 
-/// Removes what tar.gz installs left beside the app's `folder`: the folders unpacked into and
-/// not swapped, and the old folders swapped out.
+/// Removes what tar.gz installs left beside the app's `folder`: the folders unpacked into, which
+/// hold the new version that was not put in place or the old one after it was, and the folders
+/// a check that the folders can trade places left.
 fn remove_folder_leftovers(folder: &Path) {
     let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else { return };
-    remove_named(parent, &unpacking_prefix(name));
-    remove_named(parent, &replaced_prefix(name));
+    remove_named(parent, &unpacking_prefix(name), Versioned::No);
+    remove_named(parent, PROBE_PREFIX, Versioned::No);
 }
 
 fn channel_name(channel: UpdateChannel) -> &'static str {
@@ -1643,6 +1842,7 @@ mod tests {
             UpdateCheckResult::Available {
                 version: "0.9.0".into(),
                 notes_url: Some("https://github.com/kein5/astarot/releases/tag/v0.9.0".into()),
+                installable: false,
             }
         );
         assert_eq!(*asked.lock().unwrap(), [STABLE_MANIFEST]);
@@ -1693,6 +1893,7 @@ mod tests {
             UpdateCheckResult::Available {
                 version: "0.8.0".into(),
                 notes_url: Some("https://github.com/kein5/astarot/releases/tag/v0.8.0".into()),
+                installable: false,
             }
         );
         assert_eq!(*asked.lock().unwrap(), [BETA_MANIFEST, STABLE_MANIFEST]);
@@ -2082,17 +2283,60 @@ mod tests {
         assert_eq!(was_reached.recv_timeout(Duration::from_secs(15)), Ok(true));
     }
 
-    /// A manifest that offers the fixture's file as version 9.9.9.
+    /// A manifest that offers the fixture's file as version 9.9.9, as this app's own file and as
+    /// the Tauri shell's.
     fn signed_manifest(signature: &str) -> Vec<u8> {
+        let entry = json!({ "signature": signature, "url": "https://github.com/kein5/astarot/releases/download/v9.9.9/ASTAROT_setup.exe" });
         json!({
             "version": "9.9.9",
-            "platforms": {
-                "windows-x86_64": { "signature": signature, "url": "https://github.com/kein5/astarot/releases/download/v9.9.9/ASTAROT_setup.exe" },
-                "linux-x86_64": { "signature": signature, "url": "https://github.com/kein5/astarot/releases/download/v9.9.9/ASTAROT_setup.exe" },
-            },
+            "platforms": { "windows-x86_64": entry, "linux-x86_64": entry, WINDOWS_INSTALLER_TARGET: entry, APPIMAGE_TARGET: entry },
         })
         .to_string()
         .into_bytes()
+    }
+
+    #[test]
+    fn a_release_without_this_apps_own_file_is_offered_to_get_by_hand_and_nothing_is_fetched() {
+        let signed = signed();
+        let folder = tempfile::tempdir().unwrap();
+        let kept = folder.path().join("updates");
+        // The Tauri shell's files only: the installer and the AppImage that start the other app.
+        let entry = json!({ "signature": signed.for_9_9_9, "url": "https://github.com/kein5/astarot/releases/download/v9.9.9/ASTAROT_setup.exe" });
+        let tauri_only = json!({ "version": "9.9.9", "platforms": { "windows-x86_64": entry, "linux-x86_64": entry, "windows-x86_64-nsis": entry, "linux-x86_64-appimage": entry } })
+            .to_string()
+            .into_bytes();
+        for install in [InstallKind::WindowsInstaller, InstallKind::AppImage, InstallKind::LinuxArchive] {
+            let (updater, _) = updater("0.8.0", install.clone(), Ok(tauri_only.clone()));
+            let (open, asked) = download(signed.payload.clone(), None);
+            let updater = updater.with_download(open, &signed.key).with_folder(kept.clone());
+            // Offered, with its release page, as one to get by hand.
+            assert_eq!(
+                updater.check(Some("stable")),
+                UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: Some("https://github.com/kein5/astarot/releases/tag/v9.9.9".into()), installable: false },
+                "{install:?}"
+            );
+            // Its fetch reads only this app's own file, and there is none: nothing is downloaded.
+            if install == InstallKind::LinuxArchive && !updater.replaceable().is_ok() {
+                continue;
+            }
+            assert_eq!(
+                updater.fetch_update(UpdateChannel::Stable, "9.9.9", &quiet, &AtomicBool::new(false)),
+                UpdateFetchResult::Failed { reason: "update_not_installable".to_owned() },
+                "{install:?}"
+            );
+            assert!(asked.lock().unwrap().is_empty(), "{install:?}");
+        }
+
+        // With this app's own file it is installable here; a copy updated by hand never is.
+        let (updater, _) = updater("0.8.0", InstallKind::WindowsInstaller, Ok(signed_manifest(&signed.for_9_9_9)));
+        let updater = updater.with_folder(kept.clone());
+        assert!(matches!(updater.check(Some("stable")), UpdateCheckResult::Available { installable: true, .. }));
+        let (updater, _) = self::updater("0.8.0", InstallKind::WindowsPortable, Ok(signed_manifest(&signed.for_9_9_9)));
+        assert!(matches!(updater.with_folder(kept).check(Some("stable")), UpdateCheckResult::Available { installable: false, .. }));
+        // A release with this app's own file only is still offered to a copy updated by hand.
+        let own_only = json!({ "version": "9.9.9", "platforms": { WINDOWS_INSTALLER_TARGET: entry } }).to_string().into_bytes();
+        let (updater, _) = self::updater("0.8.0", InstallKind::WindowsPortable, Ok(own_only));
+        assert!(matches!(updater.check(Some("stable")), UpdateCheckResult::Available { installable: false, .. }));
     }
 
     #[test]
@@ -2192,15 +2436,25 @@ mod tests {
         assert_eq!(InstallKind::AppImage.mode(), UpdateMode::Install);
         assert_eq!(InstallKind::PackageManager("rpm".into()).target(), None);
         assert_eq!(InstallKind::Development.target(), None);
-        // The tar.gz installs its update, from its own file; it learns of a version as every
-        // Linux copy does.
+        // The tar.gz installs its update too. It learns of a version as every Linux copy does.
         assert_eq!(InstallKind::LinuxArchive.mode(), UpdateMode::Install);
         assert_eq!(InstallKind::LinuxArchive.target(), Some("linux-x86_64"));
-        assert_eq!(InstallKind::LinuxArchive.fetch_target(), Some(ARCHIVE_TARGET));
-        assert_eq!(InstallKind::AppImage.fetch_target(), Some("linux-x86_64"));
-        assert_eq!(InstallKind::WindowsInstaller.fetch_target(), Some("windows-x86_64"));
         assert_eq!(InstallKind::WindowsPortable.mode(), UpdateMode::Manual);
         assert_eq!(InstallKind::AppImageReadOnly.mode(), UpdateMode::Manual);
+        // Each copy that installs its updates does so from a file only this app reads, never from
+        // the Tauri shell's: neither the key the shell reads nor one with its installer's name.
+        assert_eq!(InstallKind::WindowsInstaller.own_target(), Some(WINDOWS_INSTALLER_TARGET));
+        assert_eq!(InstallKind::AppImage.own_target(), Some(APPIMAGE_TARGET));
+        assert_eq!(InstallKind::LinuxArchive.own_target(), Some(ARCHIVE_TARGET));
+        for kind in [InstallKind::WindowsPortable, InstallKind::AppImageReadOnly, InstallKind::PackageManager("deb".into()), InstallKind::Development, InstallKind::Unsupported] {
+            assert_eq!(kind.own_target(), None, "{kind:?}");
+        }
+        let tauri_reads = |key: &str| {
+            ["windows-x86_64", "linux-x86_64"].iter().any(|system| key == *system || ["nsis", "msi", "appimage", "deb", "rpm", "app"].iter().any(|installer| key == format!("{system}-{installer}")))
+        };
+        for own in [WINDOWS_INSTALLER_TARGET, APPIMAGE_TARGET, ARCHIVE_TARGET] {
+            assert!(!tauri_reads(own), "{own}");
+        }
     }
 
     // ------------------------------------------------------------------ installing
@@ -2227,7 +2481,7 @@ mod tests {
     /// A manifest that offers `release` as version 9.9.9, published as `file` for every platform.
     fn release_manifest(release: &Release, file: &str) -> Vec<u8> {
         let entry = json!({ "signature": release.signature, "url": format!("https://github.com/kein5/astarot/releases/download/v9.9.9/{file}") });
-        json!({ "version": "9.9.9", "platforms": { "windows-x86_64": entry, "linux-x86_64": entry, "linux-x86_64-archive": entry } }).to_string().into_bytes()
+        json!({ "version": "9.9.9", "platforms": { WINDOWS_INSTALLER_TARGET: entry, APPIMAGE_TARGET: entry, ARCHIVE_TARGET: entry } }).to_string().into_bytes()
     }
 
     /// An updater of `install`, placed at `place`, whose download answers with `release`, and the
@@ -2285,7 +2539,7 @@ mod tests {
 
     /// The folders an install copied the installer into, in `temp`.
     fn installer_folders(temp: &Path) -> Vec<String> {
-        files_in(temp).into_iter().filter(|name| name.starts_with(INSTALLER_FOLDER_PREFIX)).collect()
+        files_in(temp).into_iter().filter(|name| made_by_an_update(OsStr::new(name), INSTALLER_FOLDER_PREFIX, Versioned::Yes)).collect()
     }
 
     #[test]
@@ -2323,6 +2577,9 @@ mod tests {
         let temp = folder.path().join("temp");
         std::fs::create_dir(&temp).unwrap();
         std::fs::write(temp.join("someone-elses"), b"kept").unwrap();
+        // Named as the updater's start their names, but not by it.
+        std::fs::create_dir(temp.join("astarot-update-notes")).unwrap();
+        std::fs::create_dir(temp.join("astarot-update-9.9.9-backup")).unwrap();
         let (launch, started) = recording_launch();
         let updates = folder.path().join("updates");
         let updater = fetched(InstallKind::WindowsInstaller, InstallPlace::default(), &release, "ASTAROT_9.9.9_x64-setup.exe", &updates).with_installer_launch(launch, temp.clone());
@@ -2352,7 +2609,7 @@ mod tests {
         // What it ran from goes at the next start, with the file the fetch kept, and nothing else
         // in the folder.
         next_start(InstallKind::WindowsInstaller, InstallPlace::default(), &updates, &temp).clean_up();
-        assert_eq!(files_in(&temp), ["someone-elses"]);
+        assert_eq!(files_in(&temp), ["astarot-update-9.9.9-backup", "astarot-update-notes", "someone-elses"]);
         assert!(files_in(&updates).is_empty());
     }
 
@@ -2404,6 +2661,15 @@ mod tests {
         // The file was changed after its fetch: its signature says so, and nothing is copied.
         tamper_with(&updates.join("setup.exe"));
         assert_eq!(updater.install_fetched("9.9.9"), Err(InstallError::Signature));
+        assert!(installer_folders(&temp).is_empty());
+
+        // The file is gone from where the page showed it: it is fetched again, not installed
+        // again, and what the fetch verified is forgotten.
+        let updater = fetched(InstallKind::WindowsInstaller, InstallPlace::default(), &installer, "setup.exe", &updates).with_installer_launch(launch.clone(), temp.clone());
+        std::fs::remove_file(updates.join("setup.exe")).unwrap();
+        assert_eq!(updater.install_update("9.9.9"), UpdateInstallResult::Failed { reason: "update_fetched_file_gone".to_owned() });
+        assert!(lock(&updater.verified).is_none());
+        assert_eq!(updater.install_fetched("9.9.9"), Err(InstallError::NotFetched));
         assert!(installer_folders(&temp).is_empty());
 
         // A file signed for the release that is not an installer is not run.
@@ -2496,7 +2762,7 @@ mod tests {
         (app, place)
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_tar_gz_is_unpacked_beside_its_folder_and_takes_its_place_once_the_app_has_ended() {
         use std::os::unix::fs::PermissionsExt;
@@ -2504,16 +2770,25 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (app, place) = archive_copy(root.path());
         let apps = root.path().join("apps");
-        // What installs of an earlier run left.
+        // What installs of an earlier run left: a folder unpacked into, and the folders of a
+        // check that two folders can trade places.
         std::fs::create_dir(apps.join(".ASTAROT.update-1-0")).unwrap();
+        std::fs::create_dir(apps.join(".astarot-update-exchange-1-0")).unwrap();
+        // The user's own, named as the updater's start their names: they stay.
+        std::fs::create_dir(apps.join(".ASTAROT.update-manual")).unwrap();
         std::fs::create_dir(apps.join(".ASTAROT.old-1-0")).unwrap();
+        let users = [".ASTAROT.old-1-0", ".ASTAROT.update-manual"];
         let updates = root.path().join("updates");
         let updater = fetched(InstallKind::LinuxArchive, place.clone(), &release, "ASTAROT-9.9.9-linux-x86_64.tar.gz", &updates);
 
-        // The running copy stays as it is while the app runs.
+        // The running copy stays as it is while the app runs. The new version waits in a folder
+        // of its own beside it.
         assert_eq!(updater.install_update("9.9.9"), UpdateInstallResult::Ready { version: "9.9.9".to_owned() });
         assert_eq!(std::fs::read(app.join("astarot-app")).unwrap(), b"\x7fELF old app\n");
-        assert_eq!(files_in(&apps).len(), 4, "{:?}", files_in(&apps));
+        let ours = format!(".ASTAROT.update-{}-", std::process::id());
+        let staging: Vec<String> = files_in(&apps).into_iter().filter(|name| name.starts_with(&ours)).collect();
+        assert_eq!(staging.len(), 1, "{:?}", files_in(&apps));
+        let staging = apps.join(&staging[0]);
 
         // Once it has ended, the new version takes the folder's place, with its permissions and
         // links, and without what only the old one had.
@@ -2523,14 +2798,106 @@ mod tests {
         assert_eq!(std::fs::read_link(app.join("_internal/libfixture.so")).unwrap(), Path::new("libfixture.so.1"));
         assert_eq!(std::fs::read(app.join("_internal/libfixture.so")).unwrap(), b"new library\n");
         assert!(!app.join("_internal/old-only").exists());
-        // The old folder is kept aside until the next start, and goes then with the leftovers.
-        assert!(files_in(&apps).iter().any(|name| name.starts_with(&format!(".ASTAROT.old-{}-", std::process::id()))), "{:?}", files_in(&apps));
+        // The old version traded places with it: it is where the new one was unpacked, whole,
+        // until the next start, and goes then with the leftovers.
+        assert_eq!(std::fs::read(staging.join("ASTAROT").join("astarot-app")).unwrap(), b"\x7fELF old app\n");
+        assert_eq!(std::fs::read(staging.join("ASTAROT").join("_internal/old-only")).unwrap(), b"old");
         next_start(InstallKind::LinuxArchive, place, &updates, root.path()).clean_up();
-        assert_eq!(files_in(&apps), ["ASTAROT"]);
+        assert_eq!(files_in(&apps), [users[0], users[1], "ASTAROT"]);
         assert!(files_in(&updates).is_empty());
     }
 
+    #[test]
+    fn an_entry_is_counted_by_the_size_it_is_read_by() {
+        // A PAX `size` larger than the header's: the reader reads by the PAX one.
+        let mut builder = tar::Builder::new(Vec::new());
+        builder.append_pax_extensions([("size", b"5".as_slice())]).unwrap();
+        let mut header = tar::Header::new_ustar();
+        header.set_path("ASTAROT/file").unwrap();
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_mode(0o644);
+        header.set_size(0);
+        header.set_cksum();
+        builder.append(&header, b"12345".as_slice()).unwrap();
+        let bytes = builder.into_inner().unwrap();
+        let mut archive = tar::Archive::new(bytes.as_slice());
+        let mut inventory = Inventory::default();
+        for entry in archive.entries().unwrap() {
+            let entry = entry.unwrap();
+            assert_eq!((entry.header().size().unwrap(), entry.size()), (0, 5));
+            inventory.take(&entry).unwrap();
+        }
+        assert_eq!(inventory.size, 5);
+    }
+
+    #[test]
+    fn only_the_names_an_update_gives_are_its_leftovers() {
+        let ours = |name: &str, prefix: &str, versioned| made_by_an_update(OsStr::new(name), prefix, versioned);
+        assert!(ours(".ASTAROT.update-1234-0", ".ASTAROT.update-", Versioned::No));
+        assert!(ours(".ASTAROT.update-1-99", ".ASTAROT.update-", Versioned::No));
+        assert!(ours("astarot-update-9.9.9-1234-0", INSTALLER_FOLDER_PREFIX, Versioned::Yes));
+        assert!(ours("astarot-update-0.9.0-beta.1-1234-0", INSTALLER_FOLDER_PREFIX, Versioned::Yes));
+        for (name, prefix, versioned) in [
+            (".ASTAROT.update-manual", ".ASTAROT.update-", Versioned::No),
+            (".ASTAROT.update-1234", ".ASTAROT.update-", Versioned::No),
+            (".ASTAROT.update-1234-0-copy", ".ASTAROT.update-", Versioned::No),
+            (".ASTAROT.update--0", ".ASTAROT.update-", Versioned::No),
+            (".ASTAROT.update-a-1234-0", ".ASTAROT.update-", Versioned::No),
+            (".ASTAROT.old-1-0", ".ASTAROT.update-", Versioned::No),
+            ("astarot-update-notes", INSTALLER_FOLDER_PREFIX, Versioned::Yes),
+            ("astarot-update-9.9.9-backup", INSTALLER_FOLDER_PREFIX, Versioned::Yes),
+            ("astarot-update-1234-0", INSTALLER_FOLDER_PREFIX, Versioned::Yes),
+        ] {
+            assert!(!ours(name, prefix, versioned), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_drive_that_cannot_trade_two_folders_in_one_step_is_told_as_such() {
+        #[cfg(target_os = "linux")]
+        for code in [libc::EINVAL, libc::ENOSYS, libc::EOPNOTSUPP] {
+            assert!(trading_unsupported(&std::io::Error::from_raw_os_error(code)), "{code}");
+        }
+        assert!(trading_unsupported(&std::io::ErrorKind::Unsupported.into()));
+        assert!(!trading_unsupported(&std::io::ErrorKind::PermissionDenied.into()));
+        // Where they can (the drive of the tests), the check leaves nothing behind.
+        let folder = tempfile::tempdir().unwrap();
+        if cfg!(target_os = "linux") {
+            assert!(folders_trade_in_one_step(folder.path()).is_ok());
+        } else {
+            assert_eq!(folders_trade_in_one_step(folder.path()).unwrap_err().error, InstallError::NotReplaceable);
+        }
+        assert!(files_in(folder.path()).is_empty());
+    }
+
     #[cfg(unix)]
+    #[test]
+    fn a_folder_of_the_users_reached_through_the_apps_folder_is_in_it() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(root.path()).unwrap();
+        let app = root.join("apps").join("ASTAROT");
+        std::fs::create_dir_all(app.join("config")).unwrap();
+        let data = root.join("data");
+        std::fs::create_dir(&data).unwrap();
+        // In it, also where it is not made yet.
+        assert!(reached_through(&app, &app.join("config")));
+        assert!(reached_through(&app, &app.join("not-yet").join("data")));
+        assert!(reached_through(&app, &app));
+        // A link in it that leads out of it goes with the folder.
+        symlink(&data, app.join("data-link")).unwrap();
+        assert!(reached_through(&app, &app.join("data-link")));
+        assert!(reached_through(&app, &app.join("data-link").join("more")));
+        // A link out of it that leads into it.
+        symlink(app.join("config"), root.join("config-link")).unwrap();
+        assert!(reached_through(&app, &root.join("config-link")));
+        // Outside it, and through it only by `..`.
+        assert!(!reached_through(&app, &data));
+        assert!(!reached_through(&app, &app.join("..").join("..").join("data")));
+        assert!(!reached_through(&app, &root.join("apps")));
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_tar_gz_that_breaks_a_rule_leaves_the_folder_as_it_was() {
         for (name, step) in [
@@ -2570,13 +2937,13 @@ mod tests {
         assert_eq!(files_in(&root.path().join("apps")), ["ASTAROT"]);
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_tar_gz_fetches_its_own_file_and_only_where_its_folder_can_be_replaced() {
         use std::os::unix::fs::PermissionsExt;
         let release = release("archive");
         let entry = |file: &str| json!({ "signature": release.signature, "url": format!("https://github.com/kein5/astarot/releases/download/v9.9.9/{file}") });
-        let manifest = json!({ "version": "9.9.9", "platforms": { "linux-x86_64": entry("ASTAROT.AppImage"), "linux-x86_64-archive": entry("ASTAROT.tar.gz") } }).to_string().into_bytes();
+        let manifest = json!({ "version": "9.9.9", "platforms": { "linux-x86_64": entry("ASTAROT.AppImage"), APPIMAGE_TARGET: entry("ASTAROT.AppImage"), ARCHIVE_TARGET: entry("ASTAROT.tar.gz") } }).to_string().into_bytes();
         let fetch = |place: InstallPlace, manifest: Vec<u8>, updates: &Path| {
             let (updater, asked) = installing(InstallKind::LinuxArchive, place, &release, manifest, updates);
             let outcome = updater.fetch(Some("stable"), Some("9.9.9"), &quiet, &AtomicBool::new(false));
@@ -2593,9 +2960,9 @@ mod tests {
         assert_eq!(asked, ["https://github.com/kein5/astarot/releases/download/v9.9.9/ASTAROT.tar.gz"]);
 
         // A release that does not list it has nothing this copy installs.
-        let without = json!({ "version": "9.9.9", "platforms": { "linux-x86_64": entry("ASTAROT.AppImage") } }).to_string().into_bytes();
+        let without = json!({ "version": "9.9.9", "platforms": { "linux-x86_64": entry("ASTAROT.AppImage"), APPIMAGE_TARGET: entry("ASTAROT.AppImage") } }).to_string().into_bytes();
         let (outcome, asked) = fetch(place.clone(), without, &updates);
-        assert_eq!(outcome, UpdateFetchResult::Failed { reason: "update_check_no_platform".to_owned() });
+        assert_eq!(outcome, UpdateFetchResult::Failed { reason: "update_not_installable".to_owned() });
         assert!(asked.is_empty());
 
         // Settings or data kept in the folder would go with it: nothing is fetched, and that is said.
@@ -2604,6 +2971,15 @@ mod tests {
         holding.kept.push(app.join("config"));
         std::fs::create_dir(app.join("config")).unwrap();
         let (outcome, asked) = fetch(holding, manifest.clone(), &updates);
+        assert_eq!(outcome, UpdateFetchResult::Failed { reason: "update_install_holds_user_data".to_owned() });
+        assert!(asked.is_empty());
+        // So would a link in it that the data is reached through, though the data is elsewhere.
+        let (app, mut linked) = archive_copy(other.path());
+        let elsewhere = other.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, app.join("data-link")).unwrap();
+        linked.kept = vec![app.join("data-link")];
+        let (outcome, asked) = fetch(linked, manifest.clone(), &updates);
         assert_eq!(outcome, UpdateFetchResult::Failed { reason: "update_install_holds_user_data".to_owned() });
         assert!(asked.is_empty());
 

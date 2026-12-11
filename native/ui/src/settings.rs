@@ -2174,6 +2174,12 @@ impl App for SettingsApp {
         if let Some(link) = self.core_link.clone() {
             let _ = self.advanced.poll_away(&link, Instant::now());
         }
+        // Also while no window draws (a minimized one draws no frame): an install that has ended
+        // woke the app, and a ready one restarts it as the user's press asked, as in a frame.
+        self.updater.poll_install();
+        if self.updater.take_restart() {
+            self.platform.commands.send(AppCommand::Restart);
+        }
         for command in self.platform.commands.drain() {
             match self.apply_command(command) {
                 CommandEffect::None => {}
