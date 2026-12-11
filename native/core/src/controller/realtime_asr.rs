@@ -475,6 +475,16 @@ impl Core {
         Self::realtime_active(&self.realtime().state(), source)
     }
 
+    /// The bundled server a source's realtime session listens through, while one is on and its
+    /// start found the server: the one the settings named then, as a save since does not move it
+    /// (the resource budget, #1971).
+    pub(crate) fn realtime_server(&self, source: Source) -> Option<Profile> {
+        let state = self.realtime().state();
+        let i = index(source);
+        let (generation, profile, _) = state.server_runs[i]?;
+        (Self::realtime_active(&state, source) && generation == state.generation[i]).then_some(profile)
+    }
+
     /// Whether a source listens, or waits for Settings to close to listen again: proxy
     /// conversation keeps its session meanwhile (#1563).
     pub(crate) fn realtime_listening(&self, source: Source) -> bool {
@@ -1971,6 +1981,32 @@ mod tests {
         let_go.send(()).unwrap();
         switch.join().unwrap();
         assert!(!on(), "a switch's start that failed");
+    }
+
+    // #1971: the memories count the bundled server a session listens through, which a save of the
+    // settings since does not move: Listening's own, its model taken away since, keeps the two
+    // sources apart.
+    #[test]
+    fn a_session_counts_the_server_it_listens_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core_on(dir.path(), super::super::resource_budget::Machine { gpu: Some(8 << 30), ram: Some(32 << 30) });
+        core.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some(crate::languages::LOCAL_SPEECH_ENGINE.to_string())).unwrap();
+        let apart = || super::super::test_support::resource_outlook(&core).recognition_apart;
+        assert_eq!(core.realtime_server(Source::Speaker), None);
+        assert!(!apart(), "no model of its own saved: Mic input's server");
+        let _session = place_session(&core, Source::Speaker);
+        assert_eq!(core.realtime_server(Source::Speaker), None, "a session whose start found no server yet");
+        let run = |generation: u64| core.realtime().state().server_runs[1] = Some((generation, Profile::AsrListening, 7));
+        let generation = core.realtime().state().generation[1];
+        run(generation);
+        assert_eq!(core.realtime_server(Source::Speaker), Some(Profile::AsrListening));
+        assert!(apart(), "on Listening's own server");
+        run(generation - 1);
+        assert_eq!(core.realtime_server(Source::Speaker), None, "the run of an earlier start");
+        run(generation);
+        core.realtime().state().requested[1] = false;
+        assert_eq!(core.realtime_server(Source::Speaker), None, "a session that ended");
+        assert!(!apart());
     }
 
     // #1999: a switch ON that found Mic input's session running started nothing. Coming between a

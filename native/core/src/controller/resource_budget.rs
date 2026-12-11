@@ -436,6 +436,10 @@ pub struct Settings<'a> {
     /// under way: it listens through the realtime settings' server, whatever the transcription
     /// engine (a session started from Settings, #1971).
     pub realtime_sessions: (bool, bool),
+    /// The bundled server Listening's realtime session listens through, while one is on: a save of
+    /// the settings does not move it, so it counts whatever they say since. None while no session
+    /// listens through one, when the saved settings say where a start listens.
+    pub listening_server: Option<Profile>,
     pub realtime: &'a RealtimeAsrSettings,
     pub speech_servers: &'a SpeechServerSettings,
     pub running: &'a Running,
@@ -475,6 +479,12 @@ pub struct Settings<'a> {
     pub local_translation_off_cpu: bool,
 }
 
+/// Listening runs on a recognition server of its own (#1242): the one its realtime session listens
+/// through, or as the saved settings start it, with a model of its own.
+fn listening_apart(settings: &Settings<'_>) -> bool {
+    settings.listening_server.map_or_else(|| settings.speech_servers.profile(Profile::Asr).listening_apart(), |profile| profile == Profile::AsrListening)
+}
+
 /// The predicted load of every switch, in the order of [`Feature::ALL`], with or without a
 /// separate GPU. A model that is not measured counts as nothing.
 pub fn loads(settings: &Settings<'_>, gpu_present: bool) -> [Load; 6] {
@@ -505,7 +515,7 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
     // device (#1242).
     let listening = if !uses_server(settings.vad.1, settings.realtime_sessions.1) {
         Prediction::default()
-    } else if asr.listening_apart() {
+    } else if listening_apart(settings) {
         speech(Profile::AsrListening, &asr.listening_model, &asr.device, &ASR_LOADS)
     } else {
         speech(Profile::Asr, &asr.model, &asr.device, &ASR_LOADS)
@@ -749,6 +759,7 @@ impl Core {
             transcription_engine: &config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
             vad: (config.read(keys::MIC_ENABLE_VAD), config.read(keys::SPEAKER_ENABLE_VAD)),
             realtime_sessions: sessions,
+            listening_server: self.realtime_server(Source::Speaker),
             realtime: &config.read(keys::REALTIME_ASR_SETTINGS),
             speech_servers: &speech_servers,
             running: &running,
@@ -781,7 +792,7 @@ impl Core {
         let local_engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
         let uses = |vad: bool, session: bool| local_engine || vad || session;
         let both_use_server = uses(config.read(keys::MIC_ENABLE_VAD), sessions.0) && uses(config.read(keys::SPEAKER_ENABLE_VAD), sessions.1);
-        let recognition_apart = speech_servers.profile(Profile::Asr).listening_apart() || !both_use_server;
+        let recognition_apart = listening_apart(&settings) || !both_use_server;
         Some(Outlook { machine, vram_limit, ram_limit, predictions, on, recognition_apart })
     }
 }
@@ -931,6 +942,7 @@ mod tests {
             transcription_engine: &engine,
             vad: (false, false),
             realtime_sessions: (false, false),
+            listening_server: None,
             realtime: &realtime,
             speech_servers: &servers,
             running: &none,
@@ -979,6 +991,15 @@ mod tests {
         assert_eq!(loads(&Settings { speech_servers: &apart, ..settings }, true)[1..3], [ASR, Load::mib(715, 127)]);
         let same = speech_servers(json!({ "asr": { "model": model("qwen3-asr-06b-q8", "q.gguf"), "listening_model": model("qwen3-asr-06b-q8", "q.gguf") } }));
         assert_eq!(loads(&Settings { speech_servers: &same, ..settings }, true)[1..3], [ASR, ASR]);
+        // Listening's realtime session counts the server it listens through: a save of the
+        // settings since does not move it. Its own model, taken away since, still runs on the GPU.
+        let own = Running { servers: vec![(Profile::AsrListening, RunningServer { model: model("reazonspeech-v2-q8", "r.gguf"), on_cpu: false })], ..Running::default() };
+        let taken_away = speech_servers(json!({ "asr": { "model": model("qwen3-asr-06b-q8", "q.gguf"), "device": "cpu" } }));
+        let session = Settings { transcription_engine: &cloud, realtime_sessions: (false, true), speech_servers: &taken_away, running: &own, ..settings };
+        assert_eq!(loads(&Settings { listening_server: Some(Profile::AsrListening), ..session }, true)[1..3], [Load::default(), Load::mib(715, 127)]);
+        assert_eq!(loads(&session, true)[1..3], [Load::default(), ASR.in_ram()], "no session: as a start would run with the saved settings");
+        // One on Mic input's server keeps it, though a model of its own is saved since.
+        assert_eq!(loads(&Settings { speech_servers: &apart, listening_server: Some(Profile::Asr), ..settings }, true)[1..3], [ASR, ASR]);
         // The voice changer on Automatic is counted as CUDA, the larger; DirectML as itself.
         let automatic = DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "auto" }));
         assert_eq!(loads(&Settings { direct: &automatic, ..settings }, true)[5], RVC_CUDA);
@@ -1009,6 +1030,7 @@ mod tests {
             transcription_engine: &engine,
             vad: (false, false),
             realtime_sessions: (false, false),
+            listening_server: None,
             realtime: &realtime,
             speech_servers: &servers,
             running: &none,
@@ -1121,6 +1143,7 @@ mod tests {
                 transcription_engine: &self.engine,
                 vad: (false, false),
                 realtime_sessions: (false, false),
+                listening_server: None,
                 realtime: &self.realtime,
                 speech_servers: &self.servers,
                 running,
