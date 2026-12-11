@@ -74,11 +74,13 @@ impl Relaunch {
         Self { program, arguments: arguments.into_iter().collect(), directory: None }
     }
 
-    /// The plan for this process.
-    pub fn for_this_process() -> std::io::Result<Self> {
-        let executable = std::env::current_exe()?;
-        let plan = Self::plan(&executable, std::env::var_os("APPIMAGE").as_deref(), std::env::args_os().skip(1));
-        Ok(Self { directory: std::env::current_dir().ok(), ..plan })
+    /// The plan for this process, started as `executable` in `directory`: what the app read of
+    /// itself when it started ([`crate::update::StartedFrom`]), so that a restart starts what an
+    /// update of this run looks at, not a folder another run's update moved aside since.
+    pub fn for_this_process(executable: Option<&Path>, directory: Option<PathBuf>) -> std::io::Result<Self> {
+        let executable = executable.ok_or(std::io::ErrorKind::NotFound)?;
+        let plan = Self::plan(executable, std::env::var_os("APPIMAGE").as_deref(), std::env::args_os().skip(1));
+        Ok(Self { directory, ..plan })
     }
 
     /// The command of the new process. `update_not_installed` marks it as started after an

@@ -371,6 +371,22 @@ const CHUNK: usize = 64 * 1024;
 const PART_SUFFIX: &str = ".part";
 /// Held by the fetch that is under way: fetches run one after another.
 static FETCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Waits for [`FETCHING`], and gives up once `cancel` is set: a stop asked while the clean-up
+/// at start removes an old folder, which takes a while, ends the wait.
+fn wait_for_fetching(cancel: &AtomicBool) -> Option<std::sync::MutexGuard<'static, ()>> {
+    loop {
+        match FETCHING.try_lock() {
+            Ok(held) => return Some(held),
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => return Some(poisoned.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => {}
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return None;
+        }
+        std::thread::sleep(STOP_LOOK);
+    }
+}
 /// How often a fetch looks whether it was asked to stop, to tell its connection.
 const STOP_LOOK: Duration = Duration::from_millis(50);
 
@@ -460,7 +476,7 @@ pub fn fetch_and_verify(
     // One fetch at a time, from clearing the folder to the file taking its name: a second one
     // into the same folder would remove the first one's file and put its own unverified bytes
     // under that name. It waits here, and a stop that came meanwhile is noticed before it reads.
-    let _one_at_a_time = FETCHING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(_one_at_a_time) = wait_for_fetching(cancel) else { return Err(FetchError::Cancelled) };
     std::fs::create_dir_all(folder).map_err(|_| FetchError::Download)?;
     clear_folder(folder);
     let staged = folder.join(format!("{name}{PART_SUFFIX}"));
@@ -611,20 +627,53 @@ impl StartedFrom {
     /// folder when an install looks must be it. The AppImage's is the file as it is now, as
     /// nothing leads from the program running to the AppImage it was started from: the sooner
     /// this is read, the shorter the time in which another run can replace it unseen.
+    ///
+    /// A tar.gz started just before another run's update traded its folder away runs from
+    /// where that update moved the old folder: its paths are read where the folder that took
+    /// its place is (`put_back`), and what is there now is not the program running.
     pub fn now() -> Self {
-        let executable = std::env::current_exe().ok();
+        let executable = std::env::current_exe().ok().map(|path| put_back(&path));
         let appimage = std::env::var_os("APPIMAGE").filter(|path| !path.is_empty()).map(PathBuf::from);
         let install = match &executable {
             Some(executable) => detect_install(executable, appimage.as_deref(), cfg!(debug_assertions)),
             None => InstallKind::Unsupported,
         };
-        let mut place = InstallPlace { executable, appimage, started_in: std::env::current_dir().ok(), ..InstallPlace::default() };
+        let started_in = std::env::current_dir().ok().map(|path| put_back(&path));
+        let mut place = InstallPlace { executable, appimage, started_in, ..InstallPlace::default() };
         place.identity = match install {
             InstallKind::LinuxArchive => Identity::of_running(),
             _ => place.replaced(&install).and_then(Identity::of),
         };
         Self { install, place }
     }
+
+    /// The running executable, as read when the app started: what a restart starts too.
+    pub fn executable(&self) -> Option<&Path> {
+        self.place.executable.as_deref()
+    }
+
+    /// The folder the app was started in: the one a restart starts in.
+    pub fn started_in(&self) -> Option<&Path> {
+        self.place.started_in.as_deref()
+    }
+}
+
+/// Where `path` belongs when it is in an app folder a tar.gz update moved aside: the same path
+/// in the folder that took its place. The folder an update moved aside is in a folder it made
+/// beside the app's, named after the app's folder and holding its mark ([`unpacking_prefix`],
+/// [`FOLDER_MARK`]). Any other path is answered as it is.
+fn put_back(path: &Path) -> PathBuf {
+    for moved in path.ancestors() {
+        let Some(staging) = moved.parent() else { continue };
+        let (Some(staging_name), Some(parent)) = (staging.file_name(), staging.parent()) else { continue };
+        let Some(name) = staging_name.to_str().and_then(|text| text.strip_prefix('.')).and_then(|text| text.rsplit_once(".update-")).map(|(name, _)| name) else { continue };
+        let app = parent.join(name);
+        if !name.is_empty() && made_by_an_update(staging_name, &unpacking_prefix(OsStr::new(name)), Versioned::No) && marked_by_an_update(staging) && app.is_dir() {
+            let inside = path.strip_prefix(moved).unwrap_or(Path::new(""));
+            return if inside.as_os_str().is_empty() { app } else { app.join(inside) };
+        }
+    }
+    path.to_path_buf()
 }
 
 impl AppUpdater {
@@ -734,7 +783,10 @@ impl AppUpdater {
             return failed("update_unsupported");
         };
         // Said before anything is downloaded: the folder would refuse the install after it.
-        if let Err(fault) = self.replaceable() {
+        if let Err(fault) = self.replaceable(cancel) {
+            if cancel.load(Ordering::SeqCst) {
+                return UpdateFetchResult::Cancelled;
+            }
             startup_log::report("update_fetch_refused", &fault.cause());
             return failed(fault.error.code());
         }
@@ -1114,7 +1166,7 @@ impl AppUpdater {
         if self.install.mode() != UpdateMode::Install || self.folder.is_none() {
             return Err(Fault::new(InstallError::Unsupported, "install_kind"));
         }
-        self.replaceable()?;
+        self.replaceable(&AtomicBool::new(false))?;
         let verified = lock(&self.verified)
             .clone()
             .filter(|verified| verified.version.to_string() == version)
@@ -1169,8 +1221,9 @@ impl AppUpdater {
 
     /// Whether the place an install of this copy replaces can be replaced. A tar.gz's folder must
     /// not hold the user's settings or data, nor a way to them; the folder it is in must be one
-    /// that can be written, on a drive that can trade two folders in one step.
-    fn replaceable(&self) -> Result<(), Fault> {
+    /// that can be written, on a drive that can trade two folders in one step. A fetch's stop
+    /// (`cancel`) ends the wait for the clean-up at start.
+    fn replaceable(&self, cancel: &AtomicBool) -> Result<(), Fault> {
         if self.install != InstallKind::LinuxArchive {
             return Ok(());
         }
@@ -1182,7 +1235,7 @@ impl AppUpdater {
         }
         // The clean-up at start, beside the app, removes what such a check leaves: not while one
         // is under way.
-        let _one_at_a_time = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(_one_at_a_time) = wait_for_fetching(cancel) else { return Err(Fault::new(InstallError::Failed, "stopped")) };
         folders_trade_in_one_step(parent)
     }
 
@@ -2731,7 +2784,7 @@ mod tests {
                 "{install:?}"
             );
             // There is no file of this app's own to fetch: nothing is downloaded.
-            if install == InstallKind::LinuxArchive && !updater.replaceable().is_ok() {
+            if install == InstallKind::LinuxArchive && !updater.replaceable(&AtomicBool::new(false)).is_ok() {
                 continue;
             }
             assert_eq!(
@@ -3319,8 +3372,10 @@ mod tests {
         let started = StartedFrom::now();
         assert_eq!(started.place.executable, std::env::current_exe().ok());
         assert_eq!(started.place.started_in, std::env::current_dir().ok());
-        // A test's program is no copy an update replaces.
-        assert_ne!(started.install.mode(), UpdateMode::Install);
+        // A test's program built for debugging is no copy an update replaces.
+        if cfg!(debug_assertions) {
+            assert_eq!(started.install, InstallKind::Development);
+        }
     }
 
     #[test]
@@ -3494,11 +3549,64 @@ mod tests {
         let cleaning = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
         let (send, looked) = std::sync::mpsc::channel();
         let looking = Arc::clone(&updater);
-        let waiting = std::thread::spawn(move || send.send(looking.replaceable().is_ok()).unwrap());
+        let waiting = std::thread::spawn(move || send.send(looking.replaceable(&AtomicBool::new(false)).is_ok()).unwrap());
         assert!(looked.recv_timeout(Duration::from_millis(200)).is_err(), "it looked while the clean-up ran");
         drop(cleaning);
         assert!(looked.recv().unwrap());
         waiting.join().unwrap();
+    }
+
+    #[test]
+    fn a_path_in_a_folder_an_update_moved_aside_is_put_back() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("ASTAROT");
+        std::fs::create_dir_all(app.join("_internal")).unwrap();
+        // The old folder, which another run's update traded away: in a folder that update made,
+        // under the tar.gz's own top name.
+        let staging = new_folder_in(root.path(), &unpacking_prefix(OsStr::new("ASTAROT")), "test").unwrap();
+        let moved = staging.join("ASTAROT-0.8.0-linux-x86_64");
+        std::fs::create_dir_all(moved.join("_internal")).unwrap();
+        assert_eq!(put_back(&moved.join("astarot-app")), app.join("astarot-app"));
+        assert_eq!(put_back(&moved.join("_internal")), app.join("_internal"));
+        assert_eq!(put_back(&moved), app);
+        // A folder of the same name without the mark is the user's, and paths elsewhere stay.
+        let users = root.path().join(format!(".ASTAROT.update-{ENDED}-7"));
+        std::fs::create_dir_all(users.join("ASTAROT")).unwrap();
+        assert_eq!(put_back(&users.join("ASTAROT").join("astarot-app")), users.join("ASTAROT").join("astarot-app"));
+        assert_eq!(put_back(&app.join("astarot-app")), app.join("astarot-app"));
+        // With no folder that took its place, nothing is put back.
+        let lone = new_folder_in(root.path(), &unpacking_prefix(OsStr::new("Other")), "test").unwrap();
+        assert_eq!(put_back(&lone.join("Other").join("astarot-app")), lone.join("Other").join("astarot-app"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_fetch_waiting_for_the_clean_up_can_be_stopped() {
+        let root = tempfile::tempdir().unwrap();
+        let (_, archive) = archive_copy(root.path());
+        let appimage = root.path().join("ASTAROT.AppImage");
+        std::fs::write(&appimage, b"\x7fELF old").unwrap();
+        let appimage = InstallPlace { appimage: Some(appimage), ..InstallPlace::default() };
+        // The tar.gz waits before it looks at the drive; the AppImage, before it downloads.
+        for (install, place, name, file) in [
+            (InstallKind::LinuxArchive, archive, "archive", "ASTAROT-9.9.9-linux-x86_64.tar.gz"),
+            (InstallKind::AppImage, appimage, "appimage", "ASTAROT.AppImage"),
+        ] {
+            let release = release(name);
+            let (updater, _) = installing(install.clone(), place, &release, release_manifest(&release, file), &root.path().join("updates"));
+            let updater = Arc::new(updater);
+            let cleaning = FETCHING.lock().unwrap_or_else(PoisonError::into_inner);
+            let cancel = Arc::new(AtomicBool::new(false));
+            let (send, fetched) = std::sync::mpsc::channel();
+            let (fetching, stop) = (Arc::clone(&updater), Arc::clone(&cancel));
+            let waiting = std::thread::spawn(move || send.send(fetching.fetch(Some("stable"), Some("9.9.9"), &quiet, &stop)).unwrap());
+            assert!(fetched.recv_timeout(Duration::from_millis(200)).is_err(), "{install:?}: it went on while the clean-up ran");
+            // The stop ends the wait while the clean-up still runs.
+            cancel.store(true, Ordering::SeqCst);
+            assert_eq!(fetched.recv_timeout(Duration::from_secs(5)).expect("the stop ends the wait"), UpdateFetchResult::Cancelled, "{install:?}");
+            drop(cleaning);
+            waiting.join().unwrap();
+        }
     }
 
     #[cfg(target_os = "linux")]

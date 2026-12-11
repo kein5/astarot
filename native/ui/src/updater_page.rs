@@ -177,7 +177,8 @@ pub struct UpdaterPage {
     /// The install is ready, and the app restarts to finish it: taken once ([`Self::take_restart`]).
     restart: bool,
     /// Why no install can succeed until the app is started again, by its fixed name
-    /// ([`needs_a_new_start`]): said for the rest of the run, and no install is offered.
+    /// ([`needs_a_new_start`]): said for the rest of the run, and neither a download nor an
+    /// install is offered, as what they lead to would fail the same way.
     restart_needed: Option<String>,
     /// The number of the core's last line about its own check that was taken.
     info_seq: u64,
@@ -282,10 +283,11 @@ impl UpdaterPage {
     }
 
     /// Starts fetching the offered version on a thread of its own. Only from an offer this copy
-    /// can install, on a copy that fetches updates, not while a check or another fetch runs, and
-    /// not while a change of the channel is being saved.
+    /// can install, on a copy that fetches updates, not while a check or another fetch runs, not
+    /// while a change of the channel is being saved, and not after an install that only a new
+    /// start of the app can get past.
     pub fn fetch(&mut self, updater: &Arc<dyn UpdateService>, channel: UpdateChannel) -> bool {
-        if self.is_busy() || self.channel_saving() || self.status != UpdateStatus::Available || updater.mode() != UpdateMode::Install {
+        if self.is_busy() || self.channel_saving() || self.status != UpdateStatus::Available || updater.mode() != UpdateMode::Install || self.restart_needed.is_some() {
             return false;
         }
         // Only the version on the button is fetched.
@@ -706,7 +708,7 @@ impl UpdaterPage {
                                     install = button.clicked() && !held;
                                 }
                                 let installable = offered.as_ref().is_some_and(|offered| offered.installable);
-                                if mode == UpdateMode::Install && (status == UpdateStatus::Fetching || (status == UpdateStatus::Available && installable)) {
+                                if mode == UpdateMode::Install && (status == UpdateStatus::Fetching || (status == UpdateStatus::Available && installable && self.restart_needed.is_none())) {
                                     if status == UpdateStatus::Fetching {
                                         let button = ui.button(tr!(text::STOP)).outline().response();
                                         page.tab_stop(&button);

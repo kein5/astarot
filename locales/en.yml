@@ -4408,7 +4408,7 @@ cpui:
             install_started_inside: "Could not install the update, because ASTAROT was started from a folder inside its own folder that the new version does not have, and the restart would start it there again. The current version keeps working. Start ASTAROT from another folder and try again, or get the new version from the releases page."
             install_replaced_meanwhile: "Could not install the update, because another ASTAROT started from the same place installed a version while this one was running. The current version keeps working. Restart ASTAROT to use the version installed now, then check for updates again."
             # A notice at the start after an install that failed once the app had ended.
-            not_installed: "Could not install the update. ASTAROT started again with the current version."
+            not_installed: "Could not install the update. ASTAROT started again without it."
             changed: "Version {{version}} is out now, not the version on the button. Nothing was downloaded. Download it again to get {{version}}."
             # A notice, when the check at start finds a newer version.
             update_ready: "Version {{version}} is available. See Settings > Updater."

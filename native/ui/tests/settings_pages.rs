@@ -961,10 +961,12 @@ fn an_install_that_needs_a_new_start_is_not_offered_again() {
         assert!(stage.says(words), "{reason}");
         assert!(stage.find(Role::Button, "Update to 9.9.9 and restart").is_none(), "{reason}: the same install is not offered again");
         assert!(!stage.node(Role::Button, "Check for updates").is_disabled(), "{reason}");
-        // A check the user asks for meanwhile does not take the reason away.
+        // A check the user asks for meanwhile does not take the reason away, and what it
+        // finds is not offered for download: its install would fail the same way.
         stage.click(Role::Button, "Check for updates");
         stage.until_idle();
         assert!(stage.says(words), "{reason}: still said after a check");
+        assert!(stage.find(Role::Button, "Download 9.9.9 and check its signature").is_none(), "{reason}: nothing is offered for download");
     }
 }
 

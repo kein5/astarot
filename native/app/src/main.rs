@@ -5,7 +5,7 @@
 // `eprintln!` and a panic's message can be read.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use astarot_app::cli::{Launch, steamvr_unregister};
@@ -49,11 +49,11 @@ fn main() -> Result<(), cpui::Error> {
         std::process::exit(steamvr_unregister());
     }
 
-    let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
-    // What a restart starts, and the folder it starts in, read now: an update of the tar.gz moves
-    // this run's folder aside before the restart, and both would then be read where the old one
-    // went.
-    let relaunch = Relaunch::for_this_process();
+    let executable = started_from.executable().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    // What a restart starts, and the folder it starts in, as read at the start: an update of the
+    // tar.gz moves this run's folder aside before the restart, and both would then be read where
+    // the old one went. They are the paths an update of this run looks at, too.
+    let relaunch = Relaunch::for_this_process(started_from.executable(), started_from.started_in().map(Path::to_path_buf));
     // The folders, before anything reads them (the log below is in one of them): the Linux
     // packages' folders of 0.5.x move to their new names here, and the paths saved under a
     // folder the Windows installer moved are rewritten.
