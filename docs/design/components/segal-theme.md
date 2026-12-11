@@ -86,7 +86,7 @@ The themes scoped to one widget:
 | Function | What it changes |
 |---|---|
 | `separator` | `border` to `border`: the quiet hairline between regions, where CPUI's separator would take the field's edge |
-| `danger_theme`, `danger_button` | `foreground` to `state_failed`, `muted` to `surface_elevated`: the outline button with red words, which reach 4.5:1 on the fill under the pointer. The panel's stop speech, stop all in the VR UI's routes window and the removal of a model of the user's own use it |
+| `danger_theme`, `danger_button` | `foreground` to `state_failed`, `muted` to `canvas`: the outline button with red words. Under the pointer its fill sinks to the canvas, as the destructive confirmation's does, so that the red words still reach 4.5:1 when CPUI lightens the fill 6% toward them while it is pressed. From the raised surface, where the Tauri app's danger button goes under the pointer, they would fall below 4.5:1 in some themes. The panel's stop speech, stop all in the VR UI's routes window and the removal of a model of the user's own use it |
 | `confirm_dialog` (destructive) | `danger` to `dialog`, `danger_hover` to `surface`, `danger_active` to `canvas`, `danger_foreground` to `state_failed`: the confirming button is red words on the dialog's ground |
 | `dialog` | `surface` to `dialog`, `border` to `dialog_border`, no shadow |
 | `sidebar_item`, `sidebar_entry`, `sidebar_action` | `muted` to `selected`, `muted_foreground` to `secondary_text` |
@@ -235,7 +235,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | 関数 | 変えるもの |
 |---|---|
 | `separator` | `border` を `border` に。領域の間の控えめな線にします。CPUI の区切り線のままだと入力欄の縁の色になります |
-| `danger_theme`、`danger_button` | `foreground` を `state_failed` に、`muted` を `surface_elevated` に。赤い文字の輪郭のボタンで、ポインターの下の塗りの上でも文字が 4.5:1 に届きます。パネルの「読み上げを停止」、VR UI の経路のウィンドウの「すべて停止」、自分のモデルの削除が使います |
+| `danger_theme`、`danger_button` | `foreground` を `state_failed` に、`muted` を `canvas` に。赤い文字の輪郭のボタンです。ポインターの下では、取り消せない操作の確認のボタンと同じく、塗りが地の色に沈みます。押している間、CPUI は塗りを文字の色へ 6% 寄せますが、そのときも赤い文字は 4.5:1 に届きます。Tauri 版の danger ボタンのようにポインターの下で一段上げた面にすると、テーマによっては 4.5:1 を下回ります。パネルの「読み上げを停止」、VR UI の経路のウィンドウの「すべて停止」、自分のモデルの削除が使います |
 | `confirm_dialog`（取り消せない操作） | `danger` を `dialog` に、`danger_hover` を `surface` に、`danger_active` を `canvas` に、`danger_foreground` を `state_failed` に。確定のボタンは、ダイアログの地の上の赤い文字になります |
 | `dialog` | `surface` を `dialog` に、`border` を `dialog_border` に。影はなし |
 | `sidebar_item`、`sidebar_entry`、`sidebar_action` | `muted` を `selected` に、`muted_foreground` を `secondary_text` に |

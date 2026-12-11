@@ -16,6 +16,12 @@ const SWITCH_KNOB_OFF: Color = Color::hex(0xffffff);
 /// How far CPUI moves the track of a switch that is off toward `muted_foreground` under the
 /// pointer.
 const SWITCH_TRACK_HOVER: f32 = 0.3;
+/// How far CPUI moves the fill of an outline or ghost button toward its words while it is
+/// pressed (`ui/button.rs`).
+const OUTLINE_PRESS: f32 = 0.06;
+/// How far CPUI moves the default button's fill toward its words under the pointer and pressed.
+const SECONDARY_HOVER: f32 = 0.05;
+const SECONDARY_PRESS: f32 = 0.1;
 
 fn rgb(color: Color) -> Rgb {
     [color.r, color.g, color.b].map(|channel| (channel * 255.0).round() as u8)
@@ -425,13 +431,18 @@ fn every_state_has_its_own_look() {
     for case in cases() {
         let (p, t) = (case.theme.palette, case.theme.to_cpui_theme());
         let lighter = |what: &str, a: Color, b: Color| (luminance(a) > luminance(b), format!("{}: {what}", case.name));
+        let danger = danger_theme(&t, &case.theme);
+        let danger_pressed = danger.muted.mix(danger.foreground, OUTLINE_PRESS);
         for (holds, what) in [
             lighter("hover over the primary fill", t.accent_hover, t.accent),
             lighter("the primary fill over its pressed look", t.accent, t.accent_active),
             lighter("the surface over the canvas", t.surface, t.background),
             lighter("the raised fill over the surface", t.secondary, t.surface),
             lighter("the fill under the pointer over the raised fill", t.muted, t.secondary),
-            lighter("the danger button under the pointer over its rest", danger_theme(&t, &case.theme).muted, t.surface),
+            // The danger button sinks under the pointer, as the destructive confirmation does, and
+            // CPUI lightens it toward its words when it is pressed.
+            lighter("the danger button at rest over its look under the pointer", t.surface, danger.muted),
+            lighter("the danger button pressed over its look under the pointer", danger_pressed, danger.muted),
             lighter("the focus over the primary fill", p.focus, p.primary),
         ] {
             found.expect(holds, || what);
@@ -480,14 +491,20 @@ fn text_reaches_4_5_on_every_ground_it_stands_on() {
     for case in cases() {
         let (p, t) = (case.theme.palette, case.theme.to_cpui_theme());
         let name = case.name.as_str();
-        for (what, ground) in [("canvas", t.background), ("surface", t.surface), ("raised fill", t.secondary), ("hover", t.muted)] {
+        let pressed = t.muted.mix(t.foreground, OUTLINE_PRESS);
+        for (what, ground) in
+            [("canvas", t.background), ("surface", t.surface), ("raised fill", t.secondary), ("hover", t.muted), ("pressed fill", pressed)]
+        {
             found.reaches(name, &format!("text on the {what}"), (t.foreground, ground), 4.5);
         }
         for (what, ground) in [("canvas", t.background), ("surface", t.surface), ("raised fill", t.secondary), ("dialog", p.dialog)] {
             found.reaches(name, &format!("descriptions on the {what}"), (t.muted_foreground, ground), 4.5);
             found.reaches(name, &format!("errors on the {what}"), (t.danger, ground), 4.5);
         }
-        found.reaches(name, "the raised fill's text", (t.secondary_foreground, t.secondary), 4.5);
+        for (what, strength) in [("rest", 0.0), ("hover", SECONDARY_HOVER), ("pressed", SECONDARY_PRESS)] {
+            let fill = t.secondary.mix(t.secondary_foreground, strength);
+            found.reaches(name, &format!("the raised fill's text at {what}"), (t.secondary_foreground, fill), 4.5);
+        }
         found.reaches(name, "a tooltip", (t.tooltip_foreground, t.tooltip), 4.5);
         for (what, fill) in [("rest", t.accent), ("hover", t.accent_hover), ("pressed", t.accent_active)] {
             found.reaches(name, &format!("text on the primary fill at {what}"), (t.accent_foreground, fill), 4.5);
@@ -509,7 +526,14 @@ fn text_reaches_4_5_on_every_ground_it_stands_on() {
             found.reaches(name, &format!("a {what} readout on its tint"), (ink, tint_over(tint, p.surface)), 4.5);
         }
         let danger = danger_theme(&t, &case.theme);
-        for (what, ground) in [("rest", danger.surface), ("hover", danger.muted), ("confirm hover", p.surface), ("confirm press", p.canvas)] {
+        let danger_pressed = danger.muted.mix(danger.foreground, OUTLINE_PRESS);
+        for (what, ground) in [
+            ("rest", danger.surface),
+            ("hover", danger.muted),
+            ("pressed", danger_pressed),
+            ("confirm hover", p.surface),
+            ("confirm press", p.canvas),
+        ] {
             found.reaches(name, &format!("red words at {what}"), (danger.foreground, ground), 4.5);
         }
     }

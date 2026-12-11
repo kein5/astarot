@@ -577,19 +577,21 @@ pub struct DangerButton<'a> {
 }
 
 /// The theme a button that removes or stops something is drawn with, inside `base`: CPUI's
-/// outline button, whose words take the failed color, on the raised surface under the pointer
-/// (`packages/segal/src/Button.css.ts`, `danger`). The red words reach 4.5:1 on that fill, as
-/// they do not on the lists' lighter hover ground. [`danger_button`] draws one; a caller that
-/// sets more of the button (its width, its tooltip) declares `ui.button(..).outline()` in it.
+/// outline button, whose words take the failed color. Under the pointer its fill sinks to the
+/// canvas, as the destructive confirmation's does. Pressed, CPUI lightens that fill a little
+/// toward the words, and the red words still reach 4.5:1 on it; from the raised surface, the
+/// Tauri kit's fill under the pointer (`packages/segal/src/Button.css.ts`, `danger`), they would
+/// not in every theme. [`danger_button`] draws one; a caller that sets more of the button (its
+/// width, its tooltip) declares `ui.button(..).outline()` in it.
 pub fn danger_theme(base: &Theme, theme: &SegalTheme) -> Theme {
     let p = theme.palette;
-    Theme { foreground: p.state_failed, muted: p.surface_elevated, ..*base }
+    Theme { foreground: p.state_failed, muted: p.canvas, ..*base }
 }
 
 /// A button that removes or stops something: red words on no fill, inside the edge of every
 /// outlined control (`DESIGN.md` "Components": the `danger` button). Under the pointer and
-/// pressed it takes the fills of the outline buttons; red is never a fill, so the primary
-/// action stays the one color that is clicked.
+/// pressed it takes the fills of [`danger_theme`]; red is never a fill, so the primary action
+/// stays the one color that is clicked.
 ///
 /// Returns the button's response; `clicked()` says whether it was pressed this frame.
 pub fn danger_button(ui: &mut Ui<'_>, theme: &SegalTheme, text: impl Display, button: DangerButton<'_>) -> Response {
