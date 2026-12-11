@@ -833,10 +833,11 @@ impl Voice {
             // A failed or cancelled ON leaves no server of its own running.
             self.release_tts_servers(core, Some(&started), false);
             // Nor in-app VOICEVOX's worker (#1971), unless another ON has turned text to speech on
-            // since.
+            // since or is still under way: the worker may be the one that ON has prepared, and
+            // the last ON to end stops it if that ON fails too.
             let released = {
                 let owner = self.owner.lock().unwrap();
-                self.stop_with_tts(&owner)
+                if owner.attempts.is_empty() { self.stop_with_tts(&owner) } else { Released::default() }
             };
             released.end();
             // OFF during ON is the user's choice, not an error to report.
@@ -2613,6 +2614,44 @@ mod tests {
         let answer = recording.join().unwrap();
         assert_eq!((answer.status, answer.result["error_code"].as_str()), (409, Some(UiErrorCode::SavedPhraseRecordingSpeechOff.as_str())));
         assert_eq!(voice.recorder.status()["state"], "idle");
+    }
+
+    // #1971: an ON that fails while another ON is under way stops nothing of what reads with
+    // speech off: in-app VOICEVOX's worker may be the one the other ON has prepared, and that ON
+    // stops it if it fails too. What `stop_with_tts` stops is shown here by a recording, which it
+    // stops with the worker.
+    #[test]
+    fn a_failed_on_leaves_what_reads_to_an_on_under_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        let voice = Arc::clone(core.voice().expect("the voice is made"));
+        let settings = json!({ "mode": "original", "output_device": "Speakers", "japanese_server": "external", "japanese_url": "http://127.0.0.1:9" });
+        voice.bus.configure(VoiceSettings::read_fields(&settings).unwrap());
+        let waits: recording::Job = Box::new(|token: &CancelToken, _: &recording::Stage| {
+            token.wait(Duration::from_secs(30));
+            Err("cancelled".to_owned())
+        });
+        voice.recorder.start("saved_phrase_1", Duration::from_secs(30), waits).unwrap();
+        let stale = TtsOn { generation: voice.bus.generation() + 100 };
+
+        let under_way = Arc::new(AtomicBool::new(false));
+        voice.owner.lock().unwrap().attempts.push(Arc::clone(&under_way));
+        let answer = voice.enable_tts(&core, Some(stale));
+        assert_eq!((answer.status, answer.result["error_code"].as_str()), (409, Some(UiErrorCode::TtsStateChanged.as_str())));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(voice.recorder.status()["state"], "recording", "left to the ON under way");
+
+        // That ON ends too: the last to end stops it.
+        voice.owner.lock().unwrap().attempts.clear();
+        let answer = voice.enable_tts(&core, Some(stale));
+        assert_eq!(answer.status, 409);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while voice.recorder.status()["state"] != "idle" {
+            assert!(Instant::now() < deadline, "the recording is stopped");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(voice.recorder.status()["outcome"], "stopped");
     }
 
     // #1971: where in-app VOICEVOX's worker runs and what the speech asks it for are read as one
