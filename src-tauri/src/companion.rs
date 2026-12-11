@@ -587,9 +587,14 @@ pub(crate) fn open_settings(app: &AppHandle) {
 
 pub(crate) fn show_main<R: Runtime>(app: &AppHandle<R>) -> Result<(), Code> {
     let main = app.get_webview_window("main").ok_or(Code::CompanionNoMain)?;
-    main.show().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "show_main"))?;
-    main.unminimize().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "unminimize_main"))?;
-    main.set_focus().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "focus_main"))
+    let shown = (|| {
+        main.show().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "show_main"))?;
+        main.unminimize().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "unminimize_main"))?;
+        main.set_focus().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "focus_main"))
+    })();
+    // Whatever step failed, the page is told how the steps before it left the window.
+    crate::main_window_sight::follow(app);
+    shown
 }
 
 /// Where a popover goes: right-aligned to `right`, above `top` if it fits in the
@@ -1815,6 +1820,7 @@ pub async fn companion_hide_main(window: WebviewWindow, state: State<'_, Compani
         return Ok(false);
     }
     window.hide().map_err(failed(Code::MainWindowUnavailable, ORIGIN, "hide_main"))?;
+    crate::main_window_sight::follow(window.app_handle());
     Ok(true)
 }
 
