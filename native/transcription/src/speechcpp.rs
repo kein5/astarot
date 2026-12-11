@@ -312,7 +312,8 @@ mod tests {
         assert_eq!(term_line("\\#odd"), "\\\\#odd");
         assert_eq!(term_line("\\back"), "\\back");
         assert_eq!(term_line("a#b"), "a#b");
-        let terms = ["#tag=たぐ", "#", "\\#odd", "\\\\#", "\\back", "\\", "a#b", "猫丸=ねこまる"];
+        assert_eq!(term_line("a\\#b"), "a\\#b");
+        let terms = ["#tag=たぐ", "#", "\\#odd", "\\\\#", "\\back", "\\", "a#b", "a\\#b", "猫丸=ねこまる"];
         let text: String = terms.iter().map(|term| format!("{}\n", term_line(term))).collect();
         assert_eq!(terms_in(&format!("# a comment\n{text}")), terms);
         // A line trimmed first, as every line is.

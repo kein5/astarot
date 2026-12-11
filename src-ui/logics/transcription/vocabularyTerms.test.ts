@@ -179,10 +179,11 @@ test("a dictionary file becomes the dictionary: built-in terms kept, changed or 
 // with "#" with a "\" before it, and one "\" before a "#" is taken off when the line is read. A
 // file written before keeps being read as it was: its other lines do not change.
 test("a term that starts with # is read back from its line with a \\ before it, and notes stay notes", () => {
-    const file = "# ASTAROT term dictionary / 用語辞書\n# a note\n\\#tag=はっしゅたぐ\n \\# \r\n\\\\#odd=おっど\n\\back\n#VRChat=ぶい\n猫丸=ねこまる\n";
+    const file = "# ASTAROT term dictionary / 用語辞書\n# a note\n\\#tag=はっしゅたぐ\n \\# \r\n\\\\#odd=おっど\n\\back\na\\#b\n#VRChat=ぶい\n猫丸=ねこまる\n";
     const read = importVocabulary({ builtin: false, terms: [] }, BUILTIN, file);
-    assert.deepEqual(read.vocabulary.terms, ["#tag=はっしゅたぐ", "#", "\\#odd=おっど", "\\back", "猫丸=ねこまる"]);
-    assert.deepEqual([read.own, read.invalid, read.duplicate], [5, 0, 0]);
+    // Only a "\" at the start of a line is taken off: "a\#b" keeps its own.
+    assert.deepEqual(read.vocabulary.terms, ["#tag=はっしゅたぐ", "#", "\\#odd=おっど", "\\back", "a\\#b", "猫丸=ねこまる"]);
+    assert.deepEqual([read.own, read.invalid, read.duplicate], [6, 0, 0]);
     // A "\" alone before "#" is a term of the written form "#" and the readings after it.
     assert.deepEqual(importVocabulary({ builtin: false, terms: [] }, BUILTIN, "\\#=はっしゅ\n").vocabulary.terms, ["#=はっしゅ"]);
     // The dictionary read back from such a file is the same dictionary.
