@@ -1219,6 +1219,33 @@ fn the_frame_is_drawn_for_a_look() {
         ctx.input.keys.push(Key::Enter);
         let _ = ctx.frame(target, app);
     });
+    // The usage data row, and the hint after its sentence with the pointer resting on it.
+    let usage_data = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp| {
+        assert!(app.settings_frame_mut().open_setting("usage_data.send"));
+        for _ in 0..4 {
+            let _ = ctx.frame(target, app);
+        }
+    };
+    shot("frame-ja-usage-data", "ja", &|ctx, target, app| usage_data(ctx, target, app));
+    for (name, language) in [("frame-ja-usage-data-hint", "ja"), ("frame-en-usage-data-hint", "en")] {
+        shot(name, language, &|ctx, target, app| {
+            usage_data(ctx, target, app);
+            let lead = astarot_i18n::keys::config_page::advanced_settings::telemetry::LEAD.to_string();
+            let sentence = ctx
+                .accessibility()
+                .nodes
+                .into_iter()
+                .find(|(_, node)| node.role() == Role::Label && node.value() == Some(lead.as_str()))
+                .and_then(|(_, node)| node.bounds())
+                .expect("the sentence of what is sent");
+            ctx.input.pointer = Some((((sentence.x0 + sentence.x1) / 2.0) as f32, ((sentence.y0 + sentence.y1) / 2.0) as f32));
+            let start = Instant::now();
+            for ms in (16..=480).step_by(16) {
+                ctx.input.time = Some(start + Duration::from_millis(ms));
+                let _ = ctx.frame(target, app);
+            }
+        });
+    }
 }
 
 #[test]
@@ -1502,5 +1529,69 @@ fn a_rows_description_is_told_by_its_control_and_not_by_its_mark() {
         assert!(told >= 70, "{language}: {told} rows");
         // Rows that put the keyboard on their control in this window, where the core is not.
         assert!(landed >= 6, "{language}: {landed} rows");
+    }
+}
+
+/// The usage data row says what it sends in a sentence that stays on screen under the row's name,
+/// and its details are the hint after that sentence, opening under it (DESIGN.md: what leaves the
+/// PC). The switch is described by the sentence, then the details.
+#[test]
+fn the_usage_data_row_keeps_what_it_sends_on_screen_and_its_details_in_a_hint_under_it() {
+    use astarot_i18n::keys::config_page::advanced_settings::telemetry as text;
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        let font_set = FontConfig::default().to_cpui_font_set();
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        let mut target = Offscreen::with_fonts(870.0, 654.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let start = Instant::now();
+        let mut ms = 0;
+        let mut frames = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, count: u64| {
+            for _ in 0..count {
+                ms += 16;
+                ctx.input.time = Some(start + Duration::from_millis(ms));
+                let _ = ctx.frame(target, app);
+            }
+        };
+        assert!(app.settings_frame_mut().open_setting("usage_data.send"));
+        frames(&mut ctx, &mut target, &mut app, 4);
+
+        let (name, lead, details) = (text::LABEL.to_string(), text::LEAD.to_string(), text::DESC.to_string());
+        let shown = |ctx: &Context, words: &str| {
+            ctx.accessibility().nodes.into_iter().find(|(_, node)| node.role() == Role::Label && node.value() == Some(words)).and_then(|(_, node)| node.bounds())
+        };
+        let label = shown(&ctx, &name).unwrap_or_else(|| panic!("{language}: the row's name is not shown"));
+        let sentence = shown(&ctx, &lead).unwrap_or_else(|| panic!("{language}: what is sent is not on screen"));
+        assert!(sentence.y0 >= label.y1 - 0.5, "{language}: the sentence is under the row's name: {sentence:?} {label:?}");
+        assert!(shown(&ctx, &details).is_none(), "{language}: the details are the sentence's hint, not on screen");
+        let tree = ctx.accessibility();
+        let (_, switch) = tree.nodes.iter().find(|(_, node)| node.role() == Role::Switch && node.label() == Some(name.as_str())).expect("the switch");
+        assert_eq!(switch.description(), Some(format!("{lead} {details}").as_str()), "{language}: the sentence, then the details");
+        // The row's info mark is not read: the switch tells the words.
+        let holders: Vec<Role> = tree.nodes.iter().filter(|(_, node)| node.description().is_some_and(|told| told.contains(&details))).map(|(_, node)| node.role()).collect();
+        assert_eq!(holders, [Role::Switch], "{language}");
+
+        // The pointer on the sentence opens the details, under it.
+        let tooltip = |ctx: &Context| {
+            let nodes = ctx.accessibility().nodes;
+            let (_, tip) = nodes.iter().find(|(_, node)| node.role() == Role::Tooltip)?;
+            let words = tip.value().map(str::to_owned).or_else(|| {
+                nodes.iter().filter(|(id, _)| tip.children().contains(id)).find_map(|(_, node)| node.value()).map(str::to_owned)
+            })?;
+            Some((words, tip.bounds()?))
+        };
+        assert!(tooltip(&ctx).is_none(), "{language}: no bubble before the pointer rests");
+        ctx.input.pointer = Some((((sentence.x0 + sentence.x1) / 2.0) as f32, ((sentence.y0 + sentence.y1) / 2.0) as f32));
+        frames(&mut ctx, &mut target, &mut app, 20);
+        let (words, bubble) = tooltip(&ctx).unwrap_or_else(|| panic!("{language}: the pointer on the sentence opens no bubble"));
+        assert_eq!(words, details, "{language}");
+        assert!(bubble.y0 >= sentence.y1 - 0.5, "{language}: the bubble opens under the sentence: {bubble:?} {sentence:?}");
+
+        config.close();
     }
 }

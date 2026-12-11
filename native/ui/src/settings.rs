@@ -29,7 +29,7 @@ use segal_cpui::{
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme, SwitchOptions,
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
     TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, packaged_font, scaled_switch, section_header,
-    setting_group, setting_row_with_focus,
+    setting_group, setting_row_with_focus, setting_row_with_lead, lead_description,
     ToastTone, dialog, focus_when_shown, restart_offer, status_readout, toast, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
@@ -3727,11 +3727,16 @@ impl SettingsApp {
                         self.telemetry.poll(link);
                     }
                     let label: &str = &tr!(telemetry_text::telemetry::LABEL).to_string();
-                    let desc: &str = &tr!(telemetry_text::telemetry::LEAD).to_string();
-                    setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
+                    // What is sent stays on screen under the row's name; what each event carries
+                    // and what is never sent are the hint after that sentence (DESIGN.md: what
+                    // leaves the PC), as the Tauri app's row has them.
+                    let lead: &str = &tr!(telemetry_text::telemetry::LEAD).to_string();
+                    let details: &str = &tr!(telemetry_text::telemetry::DESC).to_string();
+                    let described = lead_description(lead, details);
+                    setting_row_with_lead(ui, theme, label, lead, details, |ui| {
                         // The switch is a stop of Tab also where it has scrolled out of view,
                         // and what a search result leads to.
-                        self.telemetry.show_setting(ui, theme, link.as_deref(), desc, &mut |ui, switch| page.reveal_target(ui, "usage_data.send", switch))
+                        self.telemetry.show_setting(ui, theme, link.as_deref(), &described, &mut |ui, switch| page.reveal_target(ui, "usage_data.send", switch))
                     });
                 });
             });
