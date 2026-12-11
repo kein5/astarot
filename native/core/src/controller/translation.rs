@@ -401,6 +401,12 @@ impl Session {
             model: self.model.as_deref(),
         }
     }
+
+    /// Whether `other` sends to the same address with the same key and Client ID. The model is
+    /// not compared: choosing one keeps a session's mark too ([`Translators::choose`]).
+    fn same_destination(&self, other: &Session) -> bool {
+        self.base == other.base && self.key == other.key && self.client_id == other.client_id
+    }
 }
 
 impl std::fmt::Debug for Session {
@@ -461,15 +467,32 @@ struct History {
 /// What a provider had before [`Translators::swap`] put a session in, for
 /// [`Translators::restore`].
 struct Previous {
-    session: Option<Session>,
+    session: Option<Live>,
     recent: Option<(Instant, Vec<String>)>,
+}
+
+/// The mark of a session a save has put in and not yet stored its setting for
+/// ([`Live::since`]).
+const PENDING: u64 = u64::MAX;
+
+/// A provider's session as the translations take it up, with the first generation of the
+/// translation history it is the destination of (#2131).
+#[derive(Clone)]
+struct Live {
+    session: Session,
+    /// A message admitted under an older generation was admitted for the session before this one,
+    /// and the history it read is not sent to this one. [`PENDING`] while
+    /// the save that put the session in has not stored its setting; then the generation that
+    /// setting left ([`Translators::settle`]). A save of the live session's destination keeps
+    /// the mark the live session had ([`Translators::swap`]).
+    since: u64,
 }
 
 /// What the translation keeps between requests.
 pub(crate) struct Translators {
     transport: Transport,
     endpoints: Endpoints,
-    clients: Mutex<HashMap<Provider, Session>>,
+    clients: Mutex<HashMap<Provider, Live>>,
     /// How many times each provider's session was put in or dropped ([`Translators::commit`],
     /// [`Translators::forget`]). A check that read the saved address before it asked keeps what
     /// it found only when this has not moved meanwhile ([`Core::ensure_local_server`]).
@@ -582,11 +605,17 @@ impl Translators {
     }
 
     fn session(&self, provider: Provider) -> Option<Session> {
+        self.clients.lock().unwrap().get(&provider).map(|live| live.session.clone())
+    }
+
+    /// The session and its mark ([`Live::since`]), read together.
+    fn destination(&self, provider: Provider) -> Option<Live> {
         self.clients.lock().unwrap().get(&provider).cloned()
     }
 
-    fn commit(&self, provider: Provider, connected: &Connected) {
-        self.clients.lock().unwrap().insert(provider, connected.session.clone());
+    /// Puts in a session, marked `since` ([`Live::since`]).
+    fn commit(&self, provider: Provider, connected: &Connected, since: u64) {
+        self.clients.lock().unwrap().insert(provider, Live { session: connected.session.clone(), since });
         if !connected.models.is_empty() {
             self.recent.lock().unwrap().insert(provider, (Instant::now(), connected.models.clone()));
         }
@@ -601,14 +630,39 @@ impl Translators {
 
     /// What the provider has now, for [`Translators::restore`].
     fn previous(&self, provider: Provider) -> Previous {
-        Previous { session: self.session(provider), recent: self.recent.lock().unwrap().get(&provider).cloned() }
+        Previous { session: self.destination(provider), recent: self.recent.lock().unwrap().get(&provider).cloned() }
     }
 
-    /// [`Translators::commit`], giving back what the provider had before.
+    /// [`Translators::commit`] of a session a save puts in, marked [`PENDING`] until the save
+    /// has stored its setting ([`Translators::settle`]), giving back what the provider had
+    /// before. A session for the same destination as the live one ([`Session::same_destination`])
+    /// keeps the live one's mark: saving the same value again starts no new history, and a
+    /// message that reads the session while that save runs still sends the history it read.
     fn swap(&self, provider: Provider, connected: &Connected) -> Previous {
         let previous = self.previous(provider);
-        self.commit(provider, connected);
+        let since = match &previous.session {
+            Some(live) if live.session.same_destination(&connected.session) => live.since,
+            _ => PENDING,
+        };
+        self.commit(provider, connected, since);
         previous
+    }
+
+    /// Marks a session put in [`PENDING`] with `generation`, the translation history's
+    /// generation once its save has stored its setting.
+    fn settle(&self, provider: Provider, generation: u64) {
+        if let Some(live) = self.clients.lock().unwrap().get_mut(&provider)
+            && live.since == PENDING
+        {
+            live.since = generation;
+        }
+    }
+
+    /// Sets the model of the live session, which keeps its mark.
+    fn choose(&self, provider: Provider, model: &str) {
+        if let Some(live) = self.clients.lock().unwrap().get_mut(&provider) {
+            live.session.model = Some(model.to_string());
+        }
     }
 
     /// [`Translators::forget`], giving back what the provider had before.
@@ -697,10 +751,13 @@ impl Core {
     /// (`TRANSLATION_HISTORY_SETTINGS`), so the session comes in first: a message admitted from
     /// then on reads it and does not send its text with the previous key (AR-05 in
     /// `docs/spec/atomicity.md`, #2125). When `save` fails (`false`), the previous session comes
-    /// back, and `false` says so; `save` puts back what it wrote before it failed.
+    /// back, and `false` says so; `save` puts back what it wrote before it failed. Until the save
+    /// has stored its settings, the session is marked [`PENDING`], and then with the generation
+    /// they left: a message admitted before does not send it the history it read (#2131).
     fn swap_then_save(&self, provider: Provider, connected: &Connected, save: impl FnOnce() -> bool) -> bool {
         let previous = self.translation.swap(provider, connected);
         if save() {
+            self.translation.settle(provider, self.config().history_generation());
             return true;
         }
         self.translation.restore(provider, previous);
@@ -866,7 +923,7 @@ impl Core {
             let _guard = self.credential_lock.lock().unwrap();
             (self.translation.session(provider), self.translation.changes(provider))
         };
-        let Some(mut session) = session else { return refused() };
+        let Some(session) = session else { return refused() };
         if !self.translation.models_of(provider, &session).contains(&model) {
             return refused();
         }
@@ -874,8 +931,7 @@ impl Core {
         if self.translation.changes(provider) != before {
             return refused();
         }
-        session.model = Some(model.clone());
-        self.translation.clients.lock().unwrap().insert(provider, session);
+        self.translation.choose(provider, &model);
         self.config().store_json(selected, json!(model));
         ok(self.config().read_json(selected))
     }
@@ -1015,8 +1071,10 @@ impl Core {
     fn keep_local_server(&self, provider: Provider, base: &str, answer: Option<&[String]>) {
         match answer {
             Some(models) => {
+                // The saved address, where the messages admitted under this generation go.
                 let session = Session { base: base.to_string(), key: None, client_id: None, model: None };
-                self.translation.commit(provider, &Connected { session, models: models.to_vec() });
+                let since = self.config().history_generation();
+                self.translation.commit(provider, &Connected { session, models: models.to_vec() }, since);
             }
             None => self.translation.forget(provider),
         }
@@ -1052,10 +1110,7 @@ impl Core {
         let (_, selected, _) = model_keys(provider).expect("a provider with models");
         let saved = self.config().read(selected).unwrap_or_default();
         let choice = if models.contains(&saved) { saved } else { models[0].clone() };
-        if let Some(mut session) = self.translation.session(provider) {
-            session.model = Some(choice.clone());
-            self.translation.clients.lock().unwrap().insert(provider, session);
-        }
+        self.translation.choose(provider, &choice);
         choice
     }
 
@@ -1120,9 +1175,12 @@ impl Core {
         // The address, the session and its models change together, as a key's do. The session
         // comes in before the address is saved: saving it starts a new translation history
         // (`TRANSLATION_HISTORY_SETTINGS`), and a message admitted from then on is to read the
-        // new session, not send its text to the old server.
+        // new session, not send its text to the old server. The session is marked pending until
+        // then, so a message admitted before does not send it the history it read (#2131); one
+        // for the address saved now keeps its mark ([`Translators::swap`]). A failed save does not
+        // bring back the session before (below), so what the swap gives back is not kept.
         let _guard = self.credential_lock.lock().unwrap();
-        self.translation.commit(provider, &Connected { session, models: models.clone() });
+        self.translation.swap(provider, &Connected { session, models: models.clone() });
         self.translation.connected(provider).store(true, Ordering::SeqCst);
         if self.config().write_json(key, json!(url)).is_err() {
             // Not reached: the setting's check (`valid_saved_api_url`) takes every address the
@@ -1134,6 +1192,7 @@ impl Core {
             return invalid(self);
         }
         self.local_server_ready(provider, &models);
+        self.translation.settle(provider, self.config().history_generation());
         ok(self.config().read_json(key))
     }
 
@@ -1330,7 +1389,8 @@ impl Core {
             .unwrap_or_default()
     }
 
-    /// One try with one engine (`Translator.translate`).
+    /// One try with one engine (`Translator.translate`). `history`: what [`Core::history_for`]
+    /// read for a message admitted under `generation`.
     #[allow(clippy::too_many_arguments)]
     fn attempt(
         &self,
@@ -1341,6 +1401,7 @@ impl Core {
         country: &str,
         text: &str,
         history: &[HistoryItem],
+        generation: u64,
         speakers: &[String],
     ) -> Attempt {
         if source == Some(target) {
@@ -1375,7 +1436,13 @@ impl Core {
         if self.translation.session(provider).is_none() && !self.ensure_translator(engine) {
             return Attempt::Failed;
         }
-        let Some(session) = self.translation.session(provider) else { return Attempt::Failed };
+        let Some(Live { session, since }) = self.translation.destination(provider) else { return Attempt::Failed };
+        // The history was read before the session, outside the credential lock that a save
+        // changing where the messages go holds, so such a save may have put this session in
+        // meanwhile. The history then went to the destination before, and it is not sent here
+        // (#2131). The mark is read with the session and compared before the history goes out,
+        // and the pair does not change between (AE-02 in `docs/spec/atomicity.md`).
+        let history = if since <= generation { history } else { &[] };
         let supported = Self::supported_languages(engine);
         let glossary = self.translation_glossary(text);
         // What the user asks the AI providers for besides the text (#392); the others ignore it.
@@ -1514,7 +1581,7 @@ impl Core {
             Attempt::Text(t) if t.trim().is_empty() && !text.trim().is_empty() => Attempt::Failed,
             other => other,
         };
-        let first = empty(self.attempt(engine, weight, source, target, country, text, &history, speakers));
+        let first = empty(self.attempt(engine, weight, source, target, country, text, &history, generation, speakers));
         let primary_failed = match first {
             Attempt::Text(t) => return Ok(Translated { text: t, success: true, provenance: "translated" }),
             Attempt::OutOfMemory(message) => return Err(message),
@@ -1523,7 +1590,7 @@ impl Core {
         };
         let mut fallback = Attempt::Failed;
         for _ in 0..20 {
-            fallback = self.attempt(LOCAL_ENGINE, weight, source, target, country, text, &[], &[]);
+            fallback = self.attempt(LOCAL_ENGINE, weight, source, target, country, text, &[], generation, &[]);
             match fallback {
                 Attempt::Text(_) | Attempt::Unsupported | Attempt::OutOfMemory(_) => break,
                 Attempt::Failed if self.translation.local.loaded().is_none() => break,
@@ -1650,7 +1717,9 @@ impl Core {
             (Some(Checked { deferred: true, .. }), _) => {}
             (Some(Checked { available: true, models, connected, .. }), Some(provider)) => {
                 if let Some(connected) = connected {
-                    self.translation.commit(provider, connected);
+                    // Made with the saved settings, where the messages admitted under this
+                    // generation go.
+                    self.translation.commit(provider, connected, config.history_generation());
                 }
                 if let (Some((models, choice)), Some((list, selected, _))) = (models, model_keys(provider)) {
                     config.store_json(list, json!(models));
@@ -1946,7 +2015,7 @@ mod tests {
         let (provider, engine) = (Provider::OpenAiCompatible, Provider::OpenAiCompatible.engine());
         core.config().update_key(keys::AUTH_KEYS, engine, Some("k")).unwrap();
         let session = Session { base, key: Some("k".into()), client_id: None, model: None };
-        core.translation.commit(provider, &Connected { session, models: Vec::new() });
+        core.translation.commit(provider, &Connected { session, models: Vec::new() }, 0);
         let reply = std::thread::scope(|scope| {
             let choice = scope.spawn(|| core.set_model(provider, Text("m".into())));
             // The choice asks the endpoint for its models: held here until the key is deleted.
@@ -2035,7 +2104,7 @@ mod tests {
     /// A session of `provider` made with an older key, as a save before would have left it.
     fn older_session(core: &Core, provider: Provider, base: String) {
         let session = Session { base, key: Some("older".into()), client_id: None, model: Some("older".into()) };
-        core.translation.commit(provider, &Connected { session, models: vec!["older".into()] });
+        core.translation.commit(provider, &Connected { session, models: vec!["older".into()] }, 0);
     }
 
     // #2125, AR-05 in `docs/spec/atomicity.md`: a key's save stored the key first, which started
@@ -2244,7 +2313,7 @@ mod tests {
         let core = super::super::test_support::core(dir.path(), super::super::Services::default());
         let provider = Provider::Groq;
         let session = Session { base: "http://127.0.0.1:9".into(), key: Some("k".into()), client_id: None, model: Some("older".into()) };
-        core.translation.commit(provider, &Connected { session, models: vec!["older".into(), "newer".into()] });
+        core.translation.commit(provider, &Connected { session, models: vec!["older".into(), "newer".into()] }, 0);
         let model = || core.translation.session(provider).and_then(|s| s.model);
         let (seen, reply) = std::thread::scope(|scope| {
             let mut choice = None;
@@ -2263,6 +2332,235 @@ mod tests {
         assert_eq!(seen.as_deref(), Some("newer"), "the choice was stored before the session with the model came in");
         assert_eq!(reply.status, 200);
         assert_eq!(core.config().read_json(keys::SELECTED_GROQ_MODEL), json!("newer"));
+    }
+
+    /// A message of the conversation history, as it went to the server before.
+    const EARLIER: &str = "said before the destination changed";
+
+    /// Translates with `engine` in the selected tab, with translation on, and puts one message in
+    /// the conversation history under the generation now, which it gives back.
+    fn with_history(core: &Core, engine: &str) -> u64 {
+        let config = core.config();
+        let mut engines = config.read(keys::SELECTED_TRANSLATION_ENGINES);
+        engines.set(&config.read(keys::SELECTED_TAB_NO), engine);
+        config.store_computed(keys::SELECTED_TRANSLATION_ENGINES, engines);
+        config.store_json(keys::ENABLE_TRANSLATION, json!(true));
+        let generation = config.history_generation();
+        let mut history = core.translation.history.lock().unwrap();
+        history.generation = generation;
+        history.items = vec![Said { source: "chat".into(), text: EARLIER.into(), time: "12:00".into(), voices: None }];
+        generation
+    }
+
+    /// One try of a message admitted under `generation`, with the history it read.
+    fn attempt_with(core: &Core, engine: &str, history: &[HistoryItem], generation: u64) -> bool {
+        let attempt = core.attempt(engine, "", Some("Japanese"), "English", "United States", "now", history, generation, &[]);
+        matches!(attempt, Attempt::Text(_))
+    }
+
+    /// Whether a request under `prefix` carried the history.
+    fn carried(fake: &astarot_translation::fake::FakeProviders, prefix: &str) -> bool {
+        fake.seen_under(prefix).iter().any(|seen| seen.body.to_string().contains(EARLIER))
+    }
+
+    // #2131, AR-01 in `docs/spec/atomicity.md`: a translation reads the conversation history, then
+    // the provider's session, and sends the history with the text, apart from the credential lock
+    // that a save changing where the messages go holds. When such a save ran between the two
+    // reads, the history of the generation before, which went to the server before, was sent to
+    // the new one. The test runs the save between the reads, as a message's thread can meet it,
+    // then a check of the saved server, which puts in a session there again. A message admitted
+    // after the save sends its history to the new server.
+    #[test]
+    fn the_history_read_before_a_new_server_is_saved_is_not_sent_there() {
+        use astarot_translation::fake::FakeProviders;
+        let fake = FakeProviders::start();
+        fake.models("/lmstudio/v1", &["m"]);
+        let moved = FakeProviders::start();
+        moved.models("/lmstudio/v1", &["m"]);
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), faked(&fake));
+        let (provider, engine) = (Provider::LmStudio, Provider::LmStudio.engine());
+        assert_eq!(core.set_server_url(provider, &json!(fake.url_of("/lmstudio/v1"))).status, 200);
+        let generation = with_history(&core, engine);
+        let history = core.history_for(engine, generation, None);
+        assert_eq!(history.len(), 1, "the message read the history");
+        assert_eq!(core.set_server_url(provider, &json!(moved.url_of("/lmstudio/v1"))).status, 200);
+        assert!(attempt_with(&core, engine, &history, generation), "the new server translated");
+        assert!(!carried(&moved, "/lmstudio/v1"), "the history read before the save went to the new server");
+        assert_eq!(core.check_local_server(provider).status, 200);
+        assert!(attempt_with(&core, engine, &history, generation));
+        assert!(!carried(&moved, "/lmstudio/v1"), "the history read before the save went to the server checked after it");
+
+        let generation = with_history(&core, engine);
+        let history = core.history_for(engine, generation, None);
+        assert!(attempt_with(&core, engine, &history, generation));
+        assert!(carried(&moved, "/lmstudio/v1"), "a message admitted after the save sent no history");
+
+        let third = FakeProviders::start();
+        third.models("/lmstudio/v1", &["m"]);
+        assert_eq!(core.set_server_url(provider, &json!(third.url_of("/lmstudio/v1"))).status, 200);
+        let generation = with_history(&core, engine);
+        let history = core.history_for(engine, generation, None);
+        assert!(attempt_with(&core, engine, &history, generation));
+        assert!(carried(&third, "/lmstudio/v1"), "a message admitted after a save with no check after it sent no history");
+    }
+
+    /// A secret store that runs `during` once, when a translation key reaches it: after the
+    /// settings stored the key, which started a new translation history, and before the save
+    /// that wrote it has ended.
+    #[derive(Default)]
+    struct During {
+        entries: Mutex<HashMap<String, String>>,
+        during: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    }
+
+    impl crate::config::secrets::SecretStore for During {
+        fn kind(&self) -> &'static str {
+            "memory"
+        }
+        fn read(&self, entry: &str) -> Result<Option<String>, crate::config::secrets::StoreError> {
+            Ok(self.entries.lock().unwrap().get(entry).cloned())
+        }
+        fn write(&self, entry: &str, value: &str) -> Result<(), crate::config::secrets::StoreError> {
+            let during = if entry.starts_with("AUTH_KEYS/") { self.during.lock().unwrap().take() } else { None };
+            if let Some(during) = during {
+                during();
+            }
+            self.entries.lock().unwrap().insert(entry.to_string(), value.to_string());
+            Ok(())
+        }
+        fn delete(&self, entry: &str) -> Result<(), crate::config::secrets::StoreError> {
+            self.entries.lock().unwrap().remove(entry);
+            Ok(())
+        }
+    }
+
+    // #2131: the session a save puts in is in before the save stores its settings (AR-05), so a
+    // message that read the history before it could send that history to the new session while
+    // the save ran. The test translates, with the history read before, while the
+    // OpenAI-compatible endpoint's URL and key are saved: the session is the new one then, and
+    // the history does not go to it.
+    #[test]
+    fn the_history_read_before_a_save_is_not_sent_to_the_session_it_put_in_while_it_runs() {
+        use astarot_translation::fake::FakeProviders;
+        let fake = FakeProviders::start();
+        fake.key("/compatible/v1", "older-key").models("/compatible/v1", &["m"]);
+        let moved = FakeProviders::start();
+        moved.key("/compatible/v1", "moved-key").models("/compatible/v1", &["m"]);
+        let store = Arc::new(During::default());
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core_with_store(dir.path(), faked(&fake), store.clone());
+        let engine = Provider::OpenAiCompatible.engine();
+        core.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(fake.url_of("/compatible/v1"))).unwrap();
+        assert_eq!(core.set_compatible_key(Trimmed("older-key".into())).status, 200);
+        let generation = with_history(&core, engine);
+        let history = core.history_for(engine, generation, None);
+        assert_eq!(history.len(), 1, "the message read the history");
+        let translated = Arc::new(Mutex::new(None));
+        let (during_core, during_translated) = (Arc::clone(&core), Arc::clone(&translated));
+        *store.during.lock().unwrap() = Some(Box::new(move || {
+            *during_translated.lock().unwrap() = Some(attempt_with(&during_core, engine, &history, generation));
+        }));
+        let pair = json!({ "url": moved.url_of("/compatible/v1"), "auth_key": "moved-key" });
+        assert_eq!(core.set_compatible_key_and_url(&pair).status, 200);
+        assert_eq!(*translated.lock().unwrap(), Some(true), "the new session translated while the save ran");
+        assert!(!carried(&moved, "/compatible/v1"), "the history read before the save went to the session it put in");
+
+        let generation = with_history(&core, engine);
+        let history = core.history_for(engine, generation, None);
+        assert!(attempt_with(&core, engine, &history, generation));
+        assert!(carried(&moved, "/compatible/v1"), "a message admitted after the save sent no history");
+    }
+
+    // #2131: a save of the same value starts no new generation, and a message admitted before it
+    // sends its history to the session the save put in, which goes where the messages went.
+    #[test]
+    fn saving_the_same_destination_again_keeps_the_history() {
+        use astarot_translation::fake::FakeProviders;
+        let fake = FakeProviders::start();
+        fake.models("/lmstudio/v1", &["m"]);
+        fake.key("/compatible/v1", "k").models("/compatible/v1", &["m"]);
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), faked(&fake));
+        let server = json!(fake.url_of("/lmstudio/v1"));
+        assert_eq!(core.set_server_url(Provider::LmStudio, &server).status, 200);
+        core.config().write_json(keys::OPENAI_COMPATIBLE_URL, json!(fake.url_of("/compatible/v1"))).unwrap();
+        assert_eq!(core.set_compatible_key(Trimmed("k".into())).status, 200);
+        let pair = json!({ "url": fake.url_of("/compatible/v1"), "auth_key": "k" });
+        let saves: [(Provider, &str, Box<dyn Fn() -> Reply>); 2] = [
+            (Provider::LmStudio, "/lmstudio/v1", Box::new(|| core.set_server_url(Provider::LmStudio, &server))),
+            (Provider::OpenAiCompatible, "/compatible/v1", Box::new(|| core.set_compatible_key_and_url(&pair))),
+        ];
+        for (provider, prefix, save) in saves {
+            let engine = provider.engine();
+            let generation = with_history(&core, engine);
+            let history = core.history_for(engine, generation, None);
+            assert_eq!(save().status, 200, "{provider:?}");
+            assert_eq!(core.config().history_generation(), generation, "{provider:?}: the same value started a new history");
+            assert!(attempt_with(&core, engine, &history, generation), "{provider:?}");
+            assert!(carried(&fake, prefix), "{provider:?}: the history did not go to the same destination");
+        }
+    }
+
+    // #2131: a save of the same destination keeps the session's mark while it runs, so a message
+    // that reads the session then still sends the history it read; a save of another destination
+    // marks its session pending until it has stored its setting. The test holds the settings while
+    // the LM Studio URL is saved (`Config::update` keeps their lock while its change runs), so the
+    // save waits to store the URL after it put its session in.
+    #[test]
+    fn a_save_of_the_same_destination_keeps_the_mark_while_it_runs() {
+        use astarot_translation::fake::FakeProviders;
+        let fake = FakeProviders::start();
+        fake.models("/lmstudio/v1", &["m"]);
+        let moved = FakeProviders::start();
+        moved.models("/lmstudio/v1", &["m"]);
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), faked(&fake));
+        let provider = Provider::LmStudio;
+        assert_eq!(core.set_server_url(provider, &json!(fake.url_of("/lmstudio/v1"))).status, 200);
+        let since = core.translation.destination(provider).expect("a session").since;
+        assert_ne!(since, PENDING);
+        let mark_while_saving = |url: String| {
+            let before = core.translation.changes(provider);
+            std::thread::scope(|scope| {
+                let mut save = None;
+                let mut mark = None;
+                core.config().update(keys::ENABLE_TRANSLATION.name(), |value| {
+                    save = Some(scope.spawn(|| core.set_server_url(provider, &json!(url))));
+                    let deadline = Instant::now() + Duration::from_secs(10);
+                    while core.translation.changes(provider) == before && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    mark = core.translation.destination(provider).map(|live| live.since);
+                    value.clone()
+                });
+                assert_eq!(save.expect("the save ran").join().unwrap().status, 200);
+                mark
+            })
+        };
+        assert_eq!(mark_while_saving(fake.url_of("/lmstudio/v1")), Some(since), "saving the same server again marked its session pending");
+        assert_eq!(mark_while_saving(moved.url_of("/lmstudio/v1")), Some(PENDING), "saving another server did not mark its session pending");
+    }
+
+    // #2131: what a save compares to keep the live session's mark. Another model keeps it, as
+    // choosing one does; another address, key or Client ID marks the session pending.
+    #[test]
+    fn a_session_for_the_same_destination_keeps_its_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let provider = Provider::OpenAiCompatible;
+        let live = Session { base: "http://127.0.0.1:9".into(), key: Some("k".into()), client_id: None, model: Some("m".into()) };
+        let put_in = |session: Session| {
+            core.translation.commit(provider, &Connected { session: live.clone(), models: Vec::new() }, 3);
+            core.translation.swap(provider, &Connected { session, models: Vec::new() });
+            core.translation.destination(provider).expect("a session").since
+        };
+        assert_eq!(put_in(live.clone()), 3, "the same session");
+        assert_eq!(put_in(Session { model: Some("other".into()), ..live.clone() }), 3, "another model");
+        assert_eq!(put_in(Session { base: "http://127.0.0.1:10".into(), ..live.clone() }), PENDING, "another address");
+        assert_eq!(put_in(Session { key: Some("other".into()), ..live.clone() }), PENDING, "another key");
+        assert_eq!(put_in(Session { key: None, ..live.clone() }), PENDING, "no key");
+        assert_eq!(put_in(Session { client_id: Some("c".into()), ..live.clone() }), PENDING, "another Client ID");
     }
 
     #[test]
