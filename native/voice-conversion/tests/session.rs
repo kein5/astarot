@@ -570,7 +570,9 @@ fn a_close_gives_up_at_its_time_and_a_later_one_waits_for_the_end() {
     assert!(began.elapsed() < Duration::from_millis(700));
     let health = process.health();
     assert!(health.stopping && !health.requested, "{health:?}");
+    assert!(!process.cleanup_failed(), "still stopping is not a failed cleanup");
     assert!(process.close(common::TIMEOUT));
+    assert!(!process.cleanup_failed());
     assert_eq!(process.health().state, "stopped");
     // Closed, a close only says how it ended.
     assert!(process.close(Duration::ZERO));
