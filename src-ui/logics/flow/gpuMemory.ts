@@ -11,6 +11,8 @@ export interface GpuReading {
     used: number | null;
     app: Record<AppPart, number>;
     app_shared: number | null;
+    // Integrated: part of the processor, working in system memory, as the core tells it.
+    integrated: boolean;
 }
 
 export interface GpuMemory {
@@ -40,7 +42,8 @@ export interface GpuRow {
 export const GPU_MEMORY_POLL_MS = 2000;
 // An older reading was taken before the panel was opened again.
 const STALE_MS = 5000;
-// A GPU with less of its own memory than this is integrated: it works in system memory.
+// A GPU with less of its own memory than this counts as integrated in an answer that does not say
+// whether it is (the core says, from what the driver reports).
 const INTEGRATED_BELOW = 1024 ** 3;
 const PARTS: readonly AppPart[] = ["speech", "conversion", "other"];
 const STATES: readonly GpuMemoryState[] = ["measuring", "ready", "unsupported", "failed"];
@@ -52,12 +55,14 @@ const readGpu = (gpu: unknown): GpuReading | null => {
     const row = gpu as Record<string, unknown>;
     const app = row.app as Record<string, unknown> | null | undefined;
     if (typeof row.name !== "string" || !app || typeof app !== "object" || !PARTS.every(part => isBytes(app[part]))) return null;
+    const total = isBytes(row.total) ? row.total : null;
     return {
         name: row.name.slice(0, 128),
-        total: isBytes(row.total) ? row.total : null,
+        total,
         used: isBytes(row.used) ? row.used : null,
         app: { speech: app.speech as number, conversion: app.conversion as number, other: app.other as number },
         app_shared: isBytes(row.app_shared) ? row.app_shared : null,
+        integrated: typeof row.integrated === "boolean" ? row.integrated : total === null || total < INTEGRATED_BELOW,
     };
 };
 
@@ -83,7 +88,8 @@ export const formatBytes = (bytes: unknown): string => {
 
 const appTotal = (gpu: GpuReading): number => PARTS.reduce((sum, part) => sum + gpu.app[part], 0);
 
-const integrated = (gpu: GpuReading): boolean => gpu.total === null || gpu.total < INTEGRATED_BELOW;
+// A GPU whose own memory is not known has no bar either.
+const integrated = (gpu: GpuReading): boolean => gpu.integrated || gpu.total === null;
 
 // The GPUs worth a row: those with memory of their own, and an integrated one only while the
 // app works on it.
@@ -94,7 +100,8 @@ export const gpuRows = (memory: GpuMemory | null | undefined, t: Translate): Gpu
     const parts = PARTS.filter(part => gpu.app[part] > 0)
         .map(part => ({ part, text: t(`io_flow.gpu.part.${part}`, { size: formatBytes(gpu.app[part]) }) }));
     if (integrated(gpu)) {
-        // Its own memory is a few MB at most; what the app holds there is in system memory.
+        // What the app holds on it is in system memory, even the part the firmware sets aside as
+        // the GPU's own.
         return { name: gpu.name, memory: "shared", app: formatBytes((gpu.app_shared ?? 0) + appTotal(gpu)), parts, whole: null, segments: [] };
     }
     const total = gpu.total as number;
