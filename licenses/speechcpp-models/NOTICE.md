@@ -8,12 +8,12 @@ destination) and agrees. The file comes straight from the pinned Hugging Face
 revision to the user's PC and is checked against its size and SHA-256.
 VRCT-VOX does not redistribute, modify or host any of them.
 
-The files, sizes and SHA-256 are speech.cpp 0.15.0's (the same as 0.11.0's
+The files, sizes and SHA-256 are speech.cpp 0.16.0's (the same as 0.11.0's
 for the names offered before) (`speech models --json`, copied by
 `tools/speechcpp_models.py` into `native/ops/data/speechcpp_models.json`). The
 revisions of those names are those of 0.11.0 and 0.11.2: 0.11.4 moved every
 name but `parakeet-tdt-0.6b-v3` to a revision that changes only the model card,
-0.15.0 names the same revisions as 0.11.4, and the tool keeps a pinned revision
+0.15.0 and 0.16.0 name the same revisions as 0.11.4, and the tool keeps a pinned revision
 while the name's files stay the same. This ledger records
 the license review, made on 2026-11-16 against the pinned revisions and the
 upstream model cards. `parakeet-tdt_ctc-0.6b-ja-dialogue`, which speech.cpp
@@ -84,8 +84,8 @@ chosen by default.
 The same terms apply: VRCT-VOX does not ship, redistribute, modify or host
 these files. They are pinned by hand in the model download catalog
 (`native/model-catalog/src/entries.rs`), to the file speech.cpp
-0.10.0, 0.11.0, 0.11.2, 0.11.4 and 0.15.0 fetch for each name (the revisions, sizes and SHA-256
-are the same in all five). The review was made on 2026-11-16 against the pinned revisions;
+0.10.0, 0.11.0, 0.11.2, 0.11.4, 0.15.0 and 0.16.0 fetch for each name (the revisions, sizes and SHA-256
+are the same in all six). The review was made on 2026-11-16 against the pinned revisions;
 the details are in `docs/internals/licensing.md`
 ("Additional speech.cpp TTS models"). `irodori-tts-v5`, which speech.cpp 0.15.0
 added, was reviewed on 2026-12-09 at the revision 0.15.0 names ("Cohere

@@ -25,8 +25,8 @@ except ImportError:
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT/'tools/speechcpp-bundle-artifacts.json'
 NOTICES = ROOT/'licenses/speech.cpp'
-VERSION = '0.15.0'
-COMMIT = '13bb86b506776965308efc64808303d2fdc37cb7'
+VERSION = '0.16.0'
+COMMIT = '3df264cca15af28d5e3b43556ceb96f75ab10f51'
 LINUX_VARIANTS = ('linux-x64-cpu', 'linux-x64-vulkan')
 VARIANTS = (*LINUX_VARIANTS, 'windows-x64-vulkan')
 NOTICE_NAMES = frozenset(('NOTICE.md', 'speech.cpp-LICENSE', 'ggml-LICENSE',
