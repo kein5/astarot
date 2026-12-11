@@ -1,8 +1,6 @@
 # System requirements
 
-What your PC needs depends on the features you use. Text translation and captions of other people's voices need no GPU. Speech, the voice changer and VRChat on the same PC at once need more memory and a capable GPU.
-
-The values on this page were measured on one test PC or worked out from model sizes. They are estimates, not guarantees. The test PC is listed at the end of the page.
+The load figures on this page were measured by running ASTAROT 0.8.0. They show how much memory each feature adds. To estimate what your PC needs, add up only the features you use.
 
 ## Operating systems
 
@@ -14,19 +12,6 @@ The values on this page were measured on one test PC or worked out from model si
 There is no macOS version. [Platform support](support) shows how far each package and feature has been checked.
 
 On Linux, the audio route the app manages needs Linux 6.9 or later, PipeWire and WirePlumber 0.5 ([Linux audio](linux-audio)). The desktop caption overlay runs under X11 or XWayland.
-
-## Memory
-
-| Use | Memory the app used (measured) | Suggested PC memory |
-|---|---|---|
-| Translation and captions of other people's voices (earlier version, Whisper tiny for recognition, both on the CPU) | about 3.6 GB | 16 GB or more |
-| Speech, captions, the voice changer (RVC), translation and VR captions at once (with the RVC runtime of 0.3 and earlier) | about 11.5–13.1 GB | 32 GB or more |
-
-"Memory the app used" is the total private memory of the ASTAROT processes, measured over runs of 30 minutes to 2 hours. "Suggested PC memory" adds the operating system and VRChat to that. VRChat's own memory was not measured.
-
-The first row was measured with an earlier version, which still had the Whisper that ran inside the app. Speech recognition on your own PC is now done by Local (speech.cpp), and that setup has not been measured again.
-
-The second row was measured with the RVC runtime of 0.3 and earlier. In 0.4.0, RVC converts with code included in the app and uses a different runtime. The 0.4.0 setup has not been measured again.
 
 ## GPU
 
@@ -50,31 +35,110 @@ The NVIDIA Control Panel's System Information, or the command `nvidia-smi`, show
 
 Speech, speech recognition and captions run in speech.cpp on Vulkan, not CUDA, so this requirement does not affect them.
 
-## GPU memory
+## Measurement conditions
 
-The speech models use about this much GPU memory (more in [Getting models](models#gpu-and-memory-guidance)):
+The PC used for the measurements runs Windows 11 and has a GeForce RTX 3060 Ti, a Core i7-1255U and 32 GiB of memory. The ASTAROT version is 0.8.0. Each figure is the median of three measurements. Each feature was turned on and its model loaded, and the figure was taken in the steady state after the first processing had finished.
 
-| Model | GPU memory |
-|---|---|
-| Irodori-TTS v4.1 Small MF · F16 (Japanese) | about 2.3 GB |
-| Irodori-TTS v4.1 Small MF · Q8_0 (Japanese, compact) | about 1.6 GB |
-| Qwen3-TTS 0.6B · Q8_0 (other languages) | about 1.3 GB |
-| Qwen3-TTS 0.6B · Q5_K (other languages, compact) | about 1.0 GB |
+The figures are the load of ASTAROT alone. They do not include VRChat itself, SteamVR or Windows.
 
-On a GeForce RTX 3060 Ti (8 GB), speech, captions and RVC (the runtime of 0.3 and earlier) together used about 4.8 GB of GPU memory. With VRChat (desktop mode) on the same GPU it was about 6.1 GB, with a peak of about 7.2 GB. To run every feature with VRChat on one GPU, plan for 8 GB of GPU memory or more. VRChat on a VR headset was not measured.
+## Reading the tables
 
-To see what ASTAROT uses on your PC now, look at the foot of the main window's left column, above the settings button. It shows how much GPU memory (VRAM) and main memory (RAM) ASTAROT uses and its share of the CPU. Press it to see each part of ASTAROT, the other apps and the limit that leaves room for VRChat. The limit is the size of each memory less "Memory to leave for VRChat and the rest of the PC" under Settings → "Advanced" (4 GB by default). Once ASTAROT passes the limit, the stripe at its left changes color and it says "Using VRChat's share". Once the GPU memory or the main memory of the whole PC is nearly full, it says "Memory nearly full". When the column is narrowed to icons, only the color changes. The CPU figure there is a share of the whole processor (100% = every core busy), not of one core as in the table below. In VR, open "More windows" → "PC usage". With the hexagram on, its two rings change color at the same points, and pointing at its middle shows the GPU memory figure (the main memory on a PC with no separate GPU).
+The baseline is the state with every feature off. The baseline alone uses about 0.19 GiB of main memory (RAM). Add the increases of the features you use to the baseline to estimate ASTAROT as a whole.
+
+The increases in RAM and GPU memory (VRAM) can be added up. In the combinations measured, the error stayed within ±2.5%.
+
+The CPU load cannot be added up. Combinations of features swing far above the simple total, so for the CPU, go by the measured values of the typical uses below.
+
+## Load each feature adds
+
+| Feature | Added VRAM | Added RAM |
+|---|---:|---:|
+| Desktop caption overlay | 0 | +0.03 GiB |
+| Caption overlay in VR | 0 | +0.11 GiB |
+| VR UI | 0 | +0.05 GiB |
+| Speech recognition (Qwen3-ASR 0.6B Q8) | 1.0 GiB | +0.16 GiB |
+| Speech recognition (ReazonSpeech v2 Q8) | 0.7 GiB | +0.12 GiB |
+| Translation (NLLB-200 600M, on the CPU) | 0 | +0.83 GiB |
+| Translation (M2M100 418M, on the CPU) | 0 | +0.66 GiB |
+| Speech (Irodori-TTS, low-latency standby off) | 2.2 GiB | +0.14–0.18 GiB |
+| Speech (Irodori-TTS, low-latency standby on) | 3.0 GiB | +0.14–0.18 GiB |
+| Speech (VOICEVOX, in the app) | 0.2 GiB | +0.14 GiB |
+| Chat reading (OCR) | 0 | +0.05 GiB |
+| Voice changer (RVC, CUDA) | 1.31 GiB (1,341 MiB) | +1.00 GiB (+1,019 MiB) |
+| Voice changer (RVC, DirectML) | 1.01 GiB (1,033 MiB) | +0.28 GiB (+285 MiB) |
+| Talk AI (with screen sharing) | 0 | +0.03 GiB |
+
+Translation runs on the CPU, so it uses no VRAM. At the moment a translation is processed, allow about 1.0–1.4 GiB of RAM on top.
+
+Turning on low-latency standby for Irodori-TTS adds about 0.85 GiB of VRAM. While low-latency standby is on, it keeps using about 0.45 cores of the CPU even when idle. Low-latency standby is off by default.
+
+From start to ready, the voice changer (RVC) took about 14.1 s with CUDA and about 12.6 s with DirectML. Its CPU load is a median of about 0.80 cores with CUDA (in one run it swung up to 2.2 cores during the measurement) and about 0.45 cores with DirectML. Conversion goes on through silence, so the load is about the same while idle and while you speak.
+
+## Speech recognition and speech together (VRAM)
+
+| Speech recognition \ speech | No speech | VOICEVOX (in the app) | Irodori-TTS (low-latency standby off) | Irodori-TTS (low-latency standby on) |
+|---|---:|---:|---:|---:|
+| None | 0.0 GiB | 0.2 GiB | 2.2 GiB | 3.0 GiB |
+| ReazonSpeech v2 Q8 | 0.7 GiB | 0.9 GiB | 2.9 GiB | 3.7 GiB |
+| Qwen3-ASR 0.6B Q8 | 1.0 GiB | 1.1 GiB | 3.2 GiB | 4.0 GiB |
+
+With the voice changer (RVC), add 1.31 GiB for CUDA or 1.01 GiB for DirectML to the values in this table.
+
+On a PC with its display connected straight to the graphics card, 0.06–0.2 GiB of memory shared with the display can show up on the VRAM side.
+
+## Totals for typical uses
+
+| Use | Features | RAM | VRAM | Steady CPU (estimate) |
+|---|---|---:|---:|---|
+| Captions only | Desktop caption overlay | about 0.22 GiB | 0 GiB | — |
+| Light conversation aid | Speech recognition, translation, VOICEVOX and captions | 1.4 GiB | 1.1 GiB | about 0.26 cores |
+| Standard conversation aid | Speech recognition, translation, Irodori-TTS (low-latency standby on) and captions | 1.4 GiB | 4.0 GiB | about 0.83 cores |
+| Everything | The standard conversation aid plus chat reading (OCR), the caption overlay in VR, the VR UI and the avatar link | 1.6 GiB | 4.0 GiB | about 1.27 cores |
+| Everything with the voice changer | Everything plus the voice changer (RVC, CUDA) | about 2.6 GiB | about 5.3 GiB | Depends on the combination |
+| Mainly Talk AI | Talk AI (screen sharing), chat reading (OCR), translation and captions | 1.1 GiB | 0.0 GiB | about 0.55 cores |
+
+"Captions only" and "Everything with the voice changer" are estimates made by adding up the increases. The others were measured with the features running together.
+
+"Captions only" covers the caption overlay alone, so if you use speech recognition, add its row from [Load each feature adds](#load-each-feature-adds).
+
+Because of how the microphone is used, Talk AI and ordinary speech recognition cannot run at the same time.
+
+## The whole PC
+
+Even in the heaviest setup measured, ASTAROT alone used 4.0 GiB of VRAM and 1.6 GiB of RAM. VRChat itself also needs VRAM and RAM. What VRChat, SteamVR and Windows take up was not measured this time.
+
+The table below is an estimate that puts VRChat's side at about 5 GiB of VRAM and about 10 GiB of RAM. In practice, this varies widely with the world you are in and the avatars around you.
+
+| Use | GPU (VRAM) | System RAM | CPU |
+|---|---|---|---|
+| Captions or Talk AI only (no GPU features) | Integrated graphics will do | 16 GiB | 4 cores or more |
+| Conversation aid (up to speech with VOICEVOX) | 8 GiB class | 16 GiB | 6 cores or more |
+| Conversation aid (speech with Irodori-TTS, including low-latency standby on) | 12 GiB class | 16 GiB | 6 cores or more |
+| Everything, together with VRChat in VR | 12 GiB class | 16 GiB (32 GiB for headroom) | 8 cores or more |
+
+## Cautions
+
+The voice changer (RVC) needs CPU headroom. When conversion cannot keep up, on Windows it drops the pieces of your voice that are more than 240 ms late, so your voice may cut out. If the delay goes on, conversion stops. On Linux's managed virtual microphone, it drops nothing and stops as soon as a second piece is waiting to be converted. This is not a fault: it stops by design, so that late voice is not sent on. If you use it alongside heavy work such as VRChat, a CPU with cores to spare is recommended.
+
+When you use the voice changer (RVC) on DirectML, a message saying that the cleanup failed may appear each time you stop it. The memory itself is freed. When the message appears, restart ASTAROT before you start the voice changer again. This message is a known issue, and a fix is in progress.
+
+The figures were measured on version 0.8.0. The baseline memory use is expected to go down in future versions.
+
+## Being measured or not measured yet
+
+The following have not been measured yet. This page will be updated as the figures come in.
+
+- The load of showing a VRM avatar
+- The load of running a local LLM for Talk AI
+- The load of the VR overlays with SteamVR actually connected
+- The peak load while speech and translation keep running
+- The load on Linux
+
+## Checking usage in the app
+
+To see what ASTAROT uses on your PC now, look at the foot of the main window's left column, above the settings button. It shows how much GPU memory (VRAM) and main memory (RAM) ASTAROT uses and its share of the CPU. Press it to see each part of ASTAROT, the other apps and the limit that leaves room for VRChat. The limit is the size of each memory less "Memory to leave for VRChat and the rest of the PC" under Settings → "Advanced" (4 GB by default). Once ASTAROT passes the limit, the stripe at its left changes color and it says "Using VRChat's share". Once the GPU memory or the main memory of the whole PC is nearly full, it says "Memory nearly full". When the column is narrowed to icons, only the color changes. The CPU figure there is a share of the whole processor (100% = every core busy), not a count of cores as in the tables on this page. In VR, open "More windows" → "PC usage". With the hexagram on, its two rings change color at the same points, and pointing at its middle shows the GPU memory figure (the main memory on a PC with no separate GPU).
 
 Before you turn on a feature, point at its switch, or move to it with the keyboard, to see what turning it on is expected to add. One bar for the GPU memory and one for the main memory show what the features on now use, with what this feature adds striped on top. The part past the limit that leaves room for VRChat is amber, and the part past the whole memory is red. The figures are written under each bar, then the CPU load as light, medium or heavy. Used together with chat reading, the CPU load can be more than the two added up, and the switch says so. The figures come from measuring each model on one PC, so what your PC uses can differ. A model that has not been measured yet is not counted, and the switch says so. When safe mode keeps a switch off, pressing it shows the same bars.
-
-## CPU
-
-The only CPU tested is an Intel Core i7-1255U (a laptop CPU with 10 cores and 12 threads). There is no set minimum CPU.
-
-| Use | CPU use (100% = one logical core) |
-|---|---|
-| Translation and captions of other people's voices (earlier version, Whisper tiny for recognition, both on the CPU) | 21–34% |
-| Speech, captions and RVC on the GPU, translation on the CPU (with the RVC runtime of 0.3 and earlier) | 63–137% |
 
 ## Free disk space
 
@@ -90,14 +154,3 @@ The only CPU tested is an Intel Core i7-1255U (a laptop CPU with 10 cores and 12
 | llama.cpp's server for translation LLMs (only if used) | about 0.14 GB |
 
 For every feature on Windows, plan for about 11 GB free. The models and their sizes are listed in [Getting models](models).
-
-## Test PC
-
-| Part | Configuration |
-|---|---|
-| OS | Windows 11 |
-| CPU | Intel Core i7-1255U |
-| Memory | 32 GB |
-| GPU | NVIDIA GeForce RTX 3060 Ti (8 GB, connected over Thunderbolt), Intel Iris Xe (integrated) |
-
-The measurements are recorded in the developer [Windows voice report](https://github.com/kein5/astarot/blob/main/docs/records/windows-voice-report.md).
