@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Config, Environment as CoreEnvironment, Platform as CorePlatform, keys};
-use astarot_platform::Platform;
+use astarot_i18n::Key as I18nKey;
+use astarot_platform::{Platform, UpdateChannel, UpdateCheckResult, UpdateMode, UpdateService};
 use astarot_ui::SettingsApp;
 use astarot_ui::settings_frame::usage::{self, Purpose};
 use astarot_ui::settings_frame::{
@@ -1172,7 +1173,7 @@ fn the_frame_is_drawn_for_a_look() {
     assert!(font.is_file(), "the packaged font: {}", font.display());
     let (width, height) = (870.0, 654.0);
 
-    let shot = |name: &str, language: &str, setup: &dyn Fn(&mut Context, &mut Offscreen, &mut SettingsApp)| {
+    let shot_on = |name: &str, language: &str, platform: fn() -> Platform, setup: &dyn Fn(&mut Context, &mut Offscreen, &mut SettingsApp)| {
         let _language = astarot_i18n::testing::use_language(language);
         let dir = tempfile::tempdir().expect("tempdir");
         let config = open_config(dir.path());
@@ -1180,7 +1181,7 @@ fn the_frame_is_drawn_for_a_look() {
         let font_config = FontConfig::default().with_strategy(FontStrategy::FontFile { path: font.clone(), fallback_os: false });
         let font_set = font_config.to_cpui_font_set();
         let mut target = Offscreen::with_fonts(width, height, 1.0, &font_set).expect("offscreen");
-        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), font_config)
+        let mut app = SettingsApp::new(Arc::clone(&config), platform(), font_config)
             .with_close_config_on_exit(false)
             .with_bench_disabled();
         let mut ctx = Context::new(app.theme().to_cpui_theme());
@@ -1197,6 +1198,9 @@ fn the_frame_is_drawn_for_a_look() {
         std::fs::write(&path, png(picture.width, picture.height, &picture.pixels)).expect("the picture");
         println!("wrote {}", path.display());
         config.close();
+    };
+    let shot = |name: &str, language: &str, setup: &dyn Fn(&mut Context, &mut Offscreen, &mut SettingsApp)| {
+        shot_on(name, language, || Platform::noop("0.8.0-cpui-test", true), setup);
     };
 
     shot("frame-ja-translation", "ja", &|_, _, _| {});
@@ -1219,6 +1223,54 @@ fn the_frame_is_drawn_for_a_look() {
         ctx.input.keys.push(Key::Enter);
         let _ = ctx.frame(target, app);
     });
+    // A row opened from the search, and the hint after its sentence with the pointer resting on it.
+    let open = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, setting: &str| {
+        assert!(app.settings_frame_mut().open_setting(setting), "{setting}");
+        for _ in 0..4 {
+            let _ = ctx.frame(target, app);
+        }
+    };
+    let rest_on = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, words: &str| {
+        let sentence = ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .find(|(_, node)| node.role() == Role::Label && node.value() == Some(words))
+            .and_then(|(_, node)| node.bounds())
+            .unwrap_or_else(|| panic!("the sentence: {words}"));
+        ctx.input.pointer = Some((((sentence.x0 + sentence.x1) / 2.0) as f32, ((sentence.y0 + sentence.y1) / 2.0) as f32));
+        let start = Instant::now();
+        for ms in (16..=480).step_by(16) {
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            let _ = ctx.frame(target, app);
+        }
+    };
+    use astarot_i18n::keys::app_update;
+    use astarot_i18n::keys::config_page::advanced_settings::telemetry;
+    use astarot_i18n::keys::config_page::experimental_features::items::saved_phrases;
+    shot("frame-ja-usage-data", "ja", &|ctx, target, app| open(ctx, target, app, "usage_data.send"));
+    for (name, language) in [("frame-ja-usage-data-hint", "ja"), ("frame-en-usage-data-hint", "en")] {
+        shot(name, language, &|ctx, target, app| {
+            open(ctx, target, app, "usage_data.send");
+            rest_on(ctx, target, app, &telemetry::LEAD.to_string());
+        });
+    }
+    // The experimental features, with the hint after the first one's sentence.
+    shot("frame-ja-experimental", "ja", &|ctx, target, app| open(ctx, target, app, "experimental_features.saved_phrases"));
+    for (name, language) in [("frame-ja-experimental-hint", "ja"), ("frame-en-experimental-hint", "en")] {
+        shot(name, language, &|ctx, target, app| {
+            open(ctx, target, app, "experimental_features.saved_phrases");
+            rest_on(ctx, target, app, &saved_phrases::LEAD.to_string());
+        });
+    }
+    // The check at start, on a copy of the app that looks for updates.
+    shot_on("frame-ja-updater", "ja", platform_that_looks_for_updates, &|ctx, target, app| open(ctx, target, app, "updater.check_at_start"));
+    for (name, language) in [("frame-ja-updater-hint", "ja"), ("frame-en-updater-hint", "en")] {
+        shot_on(name, language, platform_that_looks_for_updates, &|ctx, target, app| {
+            open(ctx, target, app, "updater.check_at_start");
+            rest_on(ctx, target, app, &app_update::CHECK_AT_START_LEAD.to_string());
+        });
+    }
 }
 
 #[test]
@@ -1502,5 +1554,131 @@ fn a_rows_description_is_told_by_its_control_and_not_by_its_mark() {
         assert!(told >= 70, "{language}: {told} rows");
         // Rows that put the keyboard on their control in this window, where the core is not.
         assert!(landed >= 6, "{language}: {landed} rows");
+    }
+}
+
+/// A copy of the app that looks for updates, so that the Updater page draws the settings of the
+/// check. Nothing asks it here: no check is pressed, and no channel is changed.
+struct LooksForUpdates;
+
+impl UpdateService for LooksForUpdates {
+    fn current_version(&self) -> &str {
+        "0.8.0"
+    }
+    fn can_self_update(&self) -> bool {
+        false
+    }
+    fn check_for_update(&self, _: UpdateChannel) -> UpdateCheckResult {
+        UpdateCheckResult::Unavailable { reason: "update_check_network".to_owned() }
+    }
+    fn mode(&self) -> UpdateMode {
+        UpdateMode::Install
+    }
+    fn install_kind(&self) -> &str {
+        "windows_installer"
+    }
+}
+
+/// The platform of these windows, with a copy of the app that looks for updates.
+fn platform_that_looks_for_updates() -> Platform {
+    Platform { updater: Arc::new(LooksForUpdates), ..Platform::noop("0.8.0-cpui-test", true) }
+}
+
+/// A row whose name is followed by a sentence that stays on screen: its id among the settings the
+/// search finds, its name, the sentence, and the details.
+type LeadRow = (&'static str, I18nKey, I18nKey, I18nKey);
+
+/// Opens `row` from the search in `language` and checks that its sentence stays on screen under
+/// the row's name, that its details are the hint after that sentence, opening under it, and that
+/// the switch is described by the sentence, then the details (DESIGN.md: what leaves the PC, and
+/// what a switch changes beyond itself).
+fn a_row_keeps_its_sentence_on_screen_and_its_details_in_a_hint_under_it(language: &str, (setting, name, lead, details): LeadRow) {
+    let _language = astarot_i18n::testing::use_language(language);
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_config(dir.path());
+    show_every_page(&config);
+    let font_set = FontConfig::default().to_cpui_font_set();
+    let mut app = SettingsApp::new(Arc::clone(&config), platform_that_looks_for_updates(), FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut target = Offscreen::with_fonts(870.0, 654.0, 1.0, &font_set).expect("offscreen");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let start = Instant::now();
+    let mut ms = 0;
+    let mut frames = |ctx: &mut Context, target: &mut Offscreen, app: &mut SettingsApp, count: u64| {
+        for _ in 0..count {
+            ms += 16;
+            ctx.input.time = Some(start + Duration::from_millis(ms));
+            let _ = ctx.frame(target, app);
+        }
+    };
+    assert!(app.settings_frame_mut().open_setting(setting), "{language}: {setting}");
+    frames(&mut ctx, &mut target, &mut app, 4);
+
+    let (name, lead, details) = (name.to_string(), lead.to_string(), details.to_string());
+    let shown = |ctx: &Context, words: &str| {
+        ctx.accessibility().nodes.into_iter().find(|(_, node)| node.role() == Role::Label && node.value() == Some(words)).and_then(|(_, node)| node.bounds())
+    };
+    let label = shown(&ctx, &name).unwrap_or_else(|| panic!("{language}: {setting}: the row's name is not shown"));
+    let sentence = shown(&ctx, &lead).unwrap_or_else(|| panic!("{language}: {setting}: the sentence is not on screen"));
+    assert!(sentence.y0 >= label.y1 - 0.5, "{language}: {setting}: the sentence is under the row's name: {sentence:?} {label:?}");
+    assert!(sentence.x0 < label.x0 + 0.5, "{language}: {setting}: the sentence is in the column of the row's name: {sentence:?} {label:?}");
+    assert!(shown(&ctx, &details).is_none(), "{language}: {setting}: the details are the sentence's hint, not on screen");
+    let tree = ctx.accessibility();
+    let (_, switch) = tree.nodes.iter().find(|(_, node)| node.role() == Role::Switch && node.label() == Some(name.as_str())).expect("the switch");
+    assert_eq!(switch.description(), Some(format!("{lead} {details}").as_str()), "{language}: {setting}: the sentence, then the details");
+    // The row's info mark is not read: the switch tells the words.
+    let holders: Vec<Role> = tree.nodes.iter().filter(|(_, node)| node.description().is_some_and(|told| told.contains(&details))).map(|(_, node)| node.role()).collect();
+    assert_eq!(holders, [Role::Switch], "{language}: {setting}");
+
+    // The pointer on the sentence opens the details, under it.
+    let tooltip = |ctx: &Context| {
+        let nodes = ctx.accessibility().nodes;
+        let (_, tip) = nodes.iter().find(|(_, node)| node.role() == Role::Tooltip)?;
+        let words = tip.value().map(str::to_owned).or_else(|| {
+            nodes.iter().filter(|(id, _)| tip.children().contains(id)).find_map(|(_, node)| node.value()).map(str::to_owned)
+        })?;
+        Some((words, tip.bounds()?))
+    };
+    assert!(tooltip(&ctx).is_none(), "{language}: {setting}: no bubble before the pointer rests");
+    ctx.input.pointer = Some((((sentence.x0 + sentence.x1) / 2.0) as f32, ((sentence.y0 + sentence.y1) / 2.0) as f32));
+    frames(&mut ctx, &mut target, &mut app, 20);
+    let (words, bubble) = tooltip(&ctx).unwrap_or_else(|| panic!("{language}: {setting}: the pointer on the sentence opens no bubble"));
+    assert_eq!(words, details, "{language}: {setting}");
+    assert!(bubble.y0 >= sentence.y1 - 0.5, "{language}: {setting}: the bubble opens under the sentence: {bubble:?} {sentence:?}");
+
+    config.close();
+}
+
+/// The usage data row says what it sends in a sentence that stays on screen under the row's name,
+/// and its details are the hint after that sentence, opening under it (DESIGN.md: what leaves the
+/// PC). The switch is described by the sentence, then the details.
+#[test]
+fn the_usage_data_row_keeps_what_it_sends_on_screen_and_its_details_in_a_hint_under_it() {
+    use astarot_i18n::keys::config_page::advanced_settings::telemetry as text;
+    for language in ["ja", "en"] {
+        a_row_keeps_its_sentence_on_screen_and_its_details_in_a_hint_under_it(language, ("usage_data.send", text::LABEL, text::LEAD, text::DESC));
+    }
+}
+
+/// Each experimental feature says what turning it on changes beyond it in a sentence under its
+/// name, with what it does as the hint after that sentence (DESIGN.md: what a switch changes
+/// beyond itself), and the check at start says that it asks at each start, with what it asks and
+/// sends as that hint (DESIGN.md: what leaves the PC).
+#[test]
+fn the_experimental_features_and_the_check_at_start_keep_their_sentence_on_screen_and_their_details_in_a_hint_under_it() {
+    use astarot_i18n::keys::app_update;
+    use astarot_i18n::keys::config_page::experimental_features::items;
+    let rows: [LeadRow; 4] = [
+        ("experimental_features.saved_phrases", items::saved_phrases::LABEL, items::saved_phrases::LEAD, items::saved_phrases::DESC),
+        ("experimental_features.talk_ai_proxy", items::talk_ai_proxy::LABEL, items::talk_ai_proxy::LEAD, items::talk_ai_proxy::DESC),
+        ("experimental_features.avatar_parameters", items::avatar_parameters::LABEL, items::avatar_parameters::LEAD, items::avatar_parameters::DESC),
+        ("updater.check_at_start", app_update::CHECK_AT_START, app_update::CHECK_AT_START_LEAD, app_update::CHECK_AT_START_DESC),
+    ];
+    for language in ["ja", "en"] {
+        for row in rows {
+            a_row_keeps_its_sentence_on_screen_and_its_details_in_a_hint_under_it(language, row);
+        }
     }
 }

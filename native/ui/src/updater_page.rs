@@ -17,7 +17,8 @@
 //!   has come and can be stopped. Nothing is run or replaced: the page says that the file was
 //!   verified, and that installing it from here is not ready.
 //! - The update channel and the start-up check are settings, shown only for copies that look
-//!   for updates.
+//!   for updates. That the start-up check asks at each start is said under its name, and what it
+//!   asks and sends are the hint after that sentence.
 //!
 //! Opening the page asks nothing of the network: a check starts with its button, and a fetch
 //! with its own.
@@ -40,7 +41,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, progress, setting_group, status_readou
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, endpoint};
-use crate::setting_rows::{ChoiceRow, SwitchRow, Writes, choice_row, switch_row};
+use crate::setting_rows::{ChoiceRow, LeadSwitchRow, Writes, choice_row, switch_row_with_lead};
 use crate::settings_frame::{PageUi, sections};
 
 /// The line by which the core says what its start-up check found.
@@ -602,16 +603,20 @@ impl UpdaterPage {
                             refusal: writes.refusal("updater.release_channel"),
                         },
                     );
-                    switch_row(
+                    // That the app asks for a new version at each start stays on screen under the
+                    // row's name; what it asks and what it sends are the hint after that sentence
+                    // (DESIGN.md: what leaves the PC), as the Tauri app's row has them.
+                    switch_row_with_lead(
                         ui,
                         theme,
                         page,
                         writes,
                         link,
-                        SwitchRow {
+                        LeadSwitchRow {
                             id: "updater.check_at_start",
                             label: app_update::CHECK_AT_START,
-                            description: Some(app_update::CHECK_AT_START_LEAD),
+                            lead: app_update::CHECK_AT_START_LEAD,
+                            details: app_update::CHECK_AT_START_DESC,
                             on: config.read(keys::CHECK_SOFTWARE_UPDATES),
                             name: "check_software_updates",
                             blocked: None,

@@ -429,7 +429,8 @@ impl Telemetry {
     /// Draws the setting's row content: the switch, the note while the notice is unanswered,
     /// and what gets sent. `placed` is told of the switch right after it is declared, while
     /// it can be pressed: its host makes it a stop of Tab and what a search result leads to.
-    /// The switch carries `description`, its row's description, for assistive technology.
+    /// The switch carries `description` for assistive technology: what its row says of it, the
+    /// sentence of what is sent, then the details ([`segal_cpui::lead_description`]).
     /// Returns whether the switch has the keyboard.
     pub fn show_setting(
         &mut self,

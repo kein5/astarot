@@ -503,6 +503,10 @@ impl Voice {
                 Arc::new(move |style| voicevox::files(places.worker.as_deref(), &places.runtimes_root, &places.models_root, places.target, style)),
             )
         };
+        // A worker's process that a stop left running is in use until it ends (#2136): the
+        // switches' answer follows as one joins the list and as one ends, with no line of its own.
+        let readiness = Arc::clone(core.readiness_watch());
+        voicevox.on_left_change(Arc::new(move || readiness.poke()));
         // Japanese from an installed engine (ADR-008), or from in-app VOICEVOX (ADR-019).
         let installed = astarot_tts::engines::engine_factory();
         let in_app = voicevox.clone();
@@ -1993,9 +1997,9 @@ impl Core {
     /// What the resource budget (#1971) reads of the voice, without touching the states the UI
     /// observes: whether text to speech is on or a start of it is under way (its servers may be
     /// loading their models), the roles a start reads in as it would choose them now, where
-    /// in-app VOICEVOX is saved to run and where its worker runs, and whether the voice changer
-    /// is asked to convert, with the options its start took. Everything off and no role before
-    /// the voice is made.
+    /// in-app VOICEVOX is saved to run, where its worker runs and where its processes that a stop
+    /// left running compute, and whether the voice changer is asked to convert, with the options
+    /// its start took. Everything off and no role before the voice is made.
     pub(crate) fn voice_budget(&self) -> VoiceBudget {
         let Some(voice) = self.voice() else { return VoiceBudget::default() };
         let settings = voice.bus.settings();
@@ -2008,8 +2012,9 @@ impl Core {
         // A start that would be refused reads in no role, and loads nothing.
         let roles = Voice::roles_of(self, &settings, self.config().read(keys::ENABLE_TRANSLATION)).unwrap_or_default();
         // Where in-app VOICEVOX's worker runs, what its start asked for and the voice model it
-        // loads (of the same worker), and what the speech accepted asks it for, read as one state.
-        let (placement, asked) = read_together(|| voice.voicevox.placement(), || voice.bus.voicevox_asks());
+        // loads (of the same worker), where its processes that a stop left running compute
+        // (#2136), and what the speech accepted asks it for, read as one state.
+        let ((placement, left), asked) = read_together(|| (voice.voicevox.placement(), voice.voicevox.left_running()), || voice.bus.voicevox_asks());
         let (voicevox_other_model, voicevox_asked) =
             voicevox_reads(placement.as_ref(), settings.engine_voice_id.parse().ok(), &asked, |style| voice.voicevox.model_of(style));
         VoiceBudget {
@@ -2026,6 +2031,7 @@ impl Core {
                 on_gpu: placement.runs == astarot_voicevox::protocol::Device::Gpu,
                 asked_gpu: placement.asked == astarot_voicevox::protocol::Device::Gpu,
             }),
+            voicevox_left: left.into_iter().map(|runs| resource_budget::VoicevoxLeft { on_gpu: runs == astarot_voicevox::protocol::Device::Gpu }).collect(),
             // Chat queued in Japanese stays when the tab changes, with the device and the voice it
             // was accepted with: the settings' change that would change them empties the queue.
             voicevox_asked,
@@ -2860,6 +2866,9 @@ pub(crate) struct VoiceBudget {
     pub voicevox_other_model: bool,
     /// In-app VOICEVOX's worker, starting or ready.
     pub voicevox_running: Option<resource_budget::VoicevoxWorker>,
+    /// The processes of in-app VOICEVOX's worker that a stop left running, until they end
+    /// (`InAppVoicevox::left_running`, #2136).
+    pub voicevox_left: Vec<resource_budget::VoicevoxLeft>,
     /// What in-app VOICEVOX is asked for by speech accepted and not ended
     /// ([`astarot_tts::VoiceEventBus::voicevox_asks`]).
     pub voicevox_asked: Vec<resource_budget::VoicevoxRead>,

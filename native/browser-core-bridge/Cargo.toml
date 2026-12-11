@@ -23,6 +23,7 @@ astarot-audio-routing = { path = "../audio-routing", default-features = false }
 astarot-ops = { path = "../ops" }
 astarot-transcription = { path = "../transcription" }
 astarot-translation = { path = "../translation", features = ["sudachi"] }
+astarot-tts = { path = "../tts" }
 astarot-voice-conversion = { path = "../voice-conversion" }
 # The stand-ins the core's tests share (fake_voice.rs, fake_capture.rs and fake_asr.rs).
 astarot-test-fakes = { path = "../test-fakes", features = ["transcription"] }

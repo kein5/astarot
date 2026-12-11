@@ -3,8 +3,9 @@
 # editing this file, without touching the code.
 #
 # One term a line: `written=reading,reading`, the same form as the user's own terms and the
-# settings' "add several terms" field. The readings may be left out (`ワールド`). Lines that start
-# with `#` and blank lines are skipped.
+# dictionary file the settings write out and read back. The readings may be left out (`ワールド`).
+# Lines that start with `#` and blank lines are skipped; a term that starts with `#` would be
+# written with a `\` before it (`\#tag`, #2134).
 #
 # The rules of a user's term hold here too, and the tests check them
 # (native/core/src/voice_settings.rs, `parse_term`):

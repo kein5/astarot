@@ -208,7 +208,9 @@ export const addTerm = (vocabulary: Vocabulary, builtin: readonly string[] | nul
 // ------------------------------------------------------------------------ a dictionary file
 // The file the settings page writes out (the core's `vocabulary_file`) and reads back: the
 // dictionary in use, one term a line, "written=reading,reading", as the built-in terms' data file
-// has them. Lines starting with "#" are notes. Reading a file makes the dictionary in use the
+// has them. Lines starting with "#" are notes, so a term that starts with "#", after any "\", is
+// written with one "\" more before it, and reading the line takes that "\" off (#2134, the
+// core's `speechcpp::term_line` and `terms_in`). Reading a file makes the dictionary in use the
 // file's terms (#792):
 // - a line that is a built-in term as it ships keeps that term as it ships, following a newer app;
 // - a line with a built-in term's written form and other readings changes that term's readings;
@@ -243,6 +245,15 @@ export type ImportResult = {
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, index) => item === b[index]);
 
+// The term a line of a dictionary file holds: the line trimmed, without the "\" written before a
+// term that starts with "#" (#2134), or null for a blank line or a note. A file written before
+// reads as it did, except for a line of "\" before a "#".
+const lineTerm = (raw: string): string | null => {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) return null;
+    return /^\\+#/.test(line) ? line.slice(1) : line;
+};
+
 export const importVocabulary = (vocabulary: Vocabulary, builtin: readonly string[], text: string): ImportResult => {
     const shipped = new Map(builtin.map(term => [writtenKey(term), term]));
     const terms: string[] = [];
@@ -251,8 +262,8 @@ export const importVocabulary = (vocabulary: Vocabulary, builtin: readonly strin
     const result = { own: 0, changed: 0, removed: 0, invalid: 0, duplicate: 0, over: 0 };
     let kept = 0;
     for (const raw of text.split(/\r?\n/)) {
-        const line = raw.trim();
-        if (!line || line.startsWith("#")) continue;
+        const line = lineTerm(raw);
+        if (line === null) continue;
         const term = parseTerm(line);
         if (term === null) { result.invalid += 1; continue; }
         const key = writtenKey(term);
