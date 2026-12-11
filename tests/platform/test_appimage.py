@@ -124,14 +124,34 @@ def pointer_location():
 @contextlib.contextmanager
 def unwind_on_termination():
     """Let the AppImage and pointer contexts finish when the display guard terminates pytest."""
+    terminating = False
+    running = False
+
     def stop(signum, frame):
-        pytest.exit("AppImage test received SIGTERM", returncode=128 + signum)
+        nonlocal terminating
+        terminating = True
+        if running:
+            pytest.exit("AppImage test received SIGTERM", returncode=128 + signum)
+
+    @contextlib.contextmanager
+    def test_body():
+        nonlocal running
+        running = True
+        try:
+            if terminating:
+                pytest.exit("AppImage test received SIGTERM", returncode=128 + signal.SIGTERM)
+            yield
+        finally:
+            running = False
 
     previous = signal.signal(signal.SIGTERM, stop)
     try:
-        yield
+        yield test_body
     finally:
         signal.signal(signal.SIGTERM, previous)
+        if terminating:
+            pytest.exit("AppImage test received SIGTERM", returncode=128 + signal.SIGTERM)
+
 
 
 @contextlib.contextmanager
@@ -188,8 +208,8 @@ def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_p
     state = initial_state(tmp_path)
     env = isolated_environment(state, tmp_path)
     check_displays_on()
-    with unwind_on_termination(), borrowed_pointer() as move:
-        with launched(appimage, env, tmp_path/'normal-launch.log') as process:
+    with unwind_on_termination() as test_body, borrowed_pointer() as move:
+        with launched(appimage, env, tmp_path/'normal-launch.log') as process, test_body():
             deadline = time.monotonic() + 30
             window = None
             while time.monotonic() < deadline:
@@ -301,12 +321,12 @@ def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp
             found += result.stdout.split()
         return list(dict.fromkeys(found))
 
-    with unwind_on_termination(), borrowed_pointer() as move:
+    with unwind_on_termination() as test_body, borrowed_pointer() as move:
         # Away from the edge until the app has started, so that it comes out to the pointer. The
         # pointer goes back however the test ends, even if the app never starts, unless someone
         # has moved it meanwhile.
         move(left + width // 2, top + height // 2)
-        with launched(appimage, env, tmp_path/'hexagram.log') as process:
+        with launched(appimage, env, tmp_path/'hexagram.log') as process, test_body():
             # Its windows start hidden in the tray; the hexagram's own may only exist once it shows.
             deadline = time.monotonic() + 30
             while not windows('^ASTAROT', visible=False):
