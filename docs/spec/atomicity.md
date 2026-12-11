@@ -70,7 +70,7 @@ In a commit, write a value that other flows read as "changed" (a value that adva
 
 In PR #2019, saving the LM Studio or Ollama URL advances the generation of the translation history (`TRANSLATION_HISTORY_SETTINGS`), so the connection is replaced first and the URL saved after it. In the opposite order, a translation accepted in between is sent to the old server, and its answer stays in the history of the new generation.
 
-Saving a translation API key takes the opposite order (the key is saved first, then the connection is replaced), and `AUTH_KEYS` advances the history's generation too. This order is kept as it is (option (b) of decision 2 in PR #2019), because the destination is the same service: only the history of the translations accepted while the connection is replaced is off, and they went to the same service. The code does not limit how many translations that can be. This flow is handled as AE-05.
+Saving a translation API key took the opposite order until #2125: the key was saved first and the connection replaced after it. `AUTH_KEYS` advances the history's generation too, so a translation accepted in between was sent with the previous key, and its answer stayed in the history of the new generation. Option (b) of decision 2 in PR #2019 kept that order as AE-05. Item 3 of decision set 288 (2026-12-11) changed it, and a key's save now takes the same order as the URL's: the new key's connection is put in first, then the key is saved (with the URL, for the OpenAI-compatible pair). When the save itself fails, the previous connection and its model list come back, and a URL saved with the key is put back (`swap_then_save` in `native/core/src/controller/translation.rs`).
 
 ### AR-06: Build answers and notices from what was committed
 
@@ -119,7 +119,7 @@ A flow that meets one of these conditions need not keep AR-01 (AE-05 alone is an
 | AE-02 | On a path that cannot hold a lock throughout, the generation or number read at the start is compared before each effect, and the work is dropped when it is old. The gap left between the comparison and the effect is listed, with what happens, in the ordering assumptions (RO) of [Realtime path: states and ordering](realtime-path.md) and in the risky orderings (RR) of its [risk record](../records/realtime-path-risks-2026-12-11.md#risky-orderings) | The outputs of the realtime path (RR-09, RR-15) |
 | AE-03 | Start-up writes the value before any request or thread that writes the same value can run. If a request that writes the same value can run before start-up ends (`OPEN`), this exception does not apply | Moving the hand reach position in `make_overlay`, moving `managed` in `Voice::new` |
 | AE-04 | A derived value used for display, which the next check puts right, and the code says what puts it right and when. This exception does not apply if any of these can happen while the old value stands: sending data outside, starting to send, bringing back a deleted key or secret, changing a choice the user saved, opening the microphone, downloading a model, changing an audio route, or answering success about a state that is not there | None (not used now). Allowed by option (a) of decision 4 in PR #2044 (2026-12-10) |
-| AE-05 | Only the order of AR-05 is not kept. The destination does not change across the signal, and only the result of work accepted on the old side stays slightly off. A decision record says to keep it, after weighing the work of aligning it against the size of the gap | Saving a translation API key (RW-03, RW-04 and the OpenAI-compatible case of RW-05; option (b) of decision 2 in PR #2019). The speech recognition keys (`TRANSCRIPTION_AUTH_KEYS`) do not advance a generation, so this does not concern them |
+| AE-05 | Only the order of AR-05 is not kept. The destination does not change across the signal, and only the result of work accepted on the old side stays slightly off. A decision record says to keep it, after weighing the work of aligning it against the size of the gap | None (not used now). Saving a translation API key (RW-03, RW-04 and the OpenAI-compatible case of RW-05) was the example from option (b) of decision 2 in PR #2019 until #2125 put it in the order of AR-05 (item 3 of decision set 288, 2026-12-11) |
 
 ## Inventories
 
@@ -208,7 +208,7 @@ PR #2019の前の`set_server_url`は、新しいURLを動いている接続の�
 
 PR #2019では、LM StudioとOllamaのURLの保存が翻訳の履歴の世代を進める（`TRANSLATION_HISTORY_SETTINGS`）。そのため、接続を先に入れ替え、URLをあとで保存する。逆の順番だと、その間に受け付けた翻訳が古いサーバーへ送られ、答えが新しい世代の履歴に残る。
 
-翻訳のAPIキーの保存は逆の順番（キーを先に保存し、そのあとで接続を入れ替える）で、`AUTH_KEYS`も履歴の世代を進める。この順番はそのままにすると決まっている（PR #2019の判断2の（b））。送り先は同じサービスで、ずれるのは、接続を入れ替える間に受け付けた翻訳の履歴だけだからである。その件数をコードは制限していない。この流れはAE-05として扱う。
+翻訳のAPIキーの保存は、#2125まで逆の順番（キーを先に保存し、そのあとで接続を入れ替える）だった。`AUTH_KEYS`も履歴の世代を進めるので、その間に受け付けた翻訳は前のキーで送られ、答えが新しい世代の履歴に残った。PR #2019の判断2の（b）で、この順番をAE-05として残していた。判断セット288の判断3（2026-12-11）でこれを改め、キーの保存もURLと同じ順番にした。新しいキーの接続を先に入れ、そのあとでキーを保存する（OpenAI互換のURLとキーの組では、URLも）。保存そのものが失敗したときは、前の接続とそのモデルの一覧を戻し、キーと一緒に保存したURLも戻す（`native/core/src/controller/translation.rs`の`swap_then_save`）。
 
 ### AR-06：答えと知らせは、確定した中身から作る
 
@@ -257,7 +257,7 @@ PR #2019へのCodeRabbitの所見は、`set_server_url`が新しい接続を入�
 | AE-02 | ロックを持ち続けられない経路で、始めに読んだ世代や番号を、それぞれの効果の前に比べ、古ければ捨てる。比べてから効果までに残る幅を、[リアルタイム経路の状態と順序](realtime-path.md#リアルタイム経路の状態と順序日本語版)の順序の前提（RO）と、その[危うさの記録](../records/realtime-path-risks-2026-12-11.md#危うい順序)の危うい順序（RR）に、起きることと一緒に載せている | リアルタイム経路の出力（RR-09、RR-15） |
 | AE-03 | 起動の処理の中で、同じ値を書く要求もスレッドもまだ動けないうちに書く。同じ値を書く要求が開始前にも動ける（`OPEN`）なら、この例外にならない | `make_overlay`の手の届く位置への移し替え、`Voice::new`の`managed`の移し替え |
 | AE-04 | 表示に使う導かれた値で、次の確かめで正しい値に戻る。何がいつ戻すかをコードに書いてある。ただし、古い値の間に次のどれかが起きるなら、この例外にならない：データを外へ送る、送信を始める、消したキーや秘密を戻す、利用者が保存した選択を変える、マイクを開く、モデルを取る、音声の経路を変える、ない状態について成功と答える | なし（今は使っていない）。PR #2044の判断4の（a）で認められた（2026-12-10） |
-| AE-05 | AR-05の順番だけを満たさない。合図の値の前後で送り先が変わらず、古い側で受け付けた処理の結果がずれて残るだけである。そろえる手間とずれの大きさを比べて、そのままにすると判断の記録で決まっている | 翻訳のAPIキーの保存（RW-03、RW-04、RW-05のOpenAI互換。PR #2019の判断2の（b））。音声認識のキー（`TRANSCRIPTION_AUTH_KEYS`）は世代を進めないので当たらない |
+| AE-05 | AR-05の順番だけを満たさない。合図の値の前後で送り先が変わらず、古い側で受け付けた処理の結果がずれて残るだけである。そろえる手間とずれの大きさを比べて、そのままにすると判断の記録で決まっている | なし（今は使っていない）。翻訳のAPIキーの保存（RW-03、RW-04、RW-05のOpenAI互換）がPR #2019の判断2の（b）からの例だったが、#2125でAR-05の順番にそろえた（判断セット288の判断3、2026-12-11） |
 
 ## 棚卸し
 
