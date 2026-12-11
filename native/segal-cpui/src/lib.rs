@@ -19,6 +19,8 @@
 //!    colors and sizes, each through a theme scoped to that widget.
 
 mod color;
+#[cfg(test)]
+mod rules;
 pub mod components;
 pub mod fonts;
 pub mod themes;
