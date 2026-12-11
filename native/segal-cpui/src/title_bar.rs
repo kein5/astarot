@@ -292,8 +292,7 @@ fn title_bar(
             }
         });
         // `rail` over `canvas`: the same quiet line as the settings groups.
-        let hairline = p.canvas.mix(p.border, 0.62);
-        ui.row().w_fill().h(metrics.hairline).bg(hairline).children(|_| {});
+        ui.row().w_fill().h(metrics.hairline).bg(p.border).children(|_| {});
     });
 
     show_tooltip(ui, theme, &config, state, &buttons, window_focused);
@@ -693,7 +692,7 @@ mod tests {
         let p = stage.app.theme.palette;
         assert_eq!(stage.pixel(0, 300), rgb(p.border), "focused window border");
         assert_eq!(stage.pixel(400, 10), rgb(p.rail), "bar fill");
-        assert_eq!(stage.pixel(400, 35), rgb(p.canvas.mix(p.border, 0.62)), "hairline");
+        assert_eq!(stage.pixel(400, 35), rgb(p.border), "hairline");
         assert_eq!(stage.pixel(400, 300), rgb(p.canvas), "content");
     }
 
@@ -783,7 +782,7 @@ mod tests {
         // Nothing of CPUI's ring spills over the neighbors, the hairline or the border.
         assert_eq!(stage.pixel(left - 2, top + 17), rgb(p.rail), "left neighbor");
         assert_eq!(stage.pixel(left + 44 + 1, top + 17), rgb(p.rail), "right neighbor");
-        assert_eq!(stage.pixel(left + 22, 35), rgb(p.canvas.mix(p.border, 0.62)), "hairline");
+        assert_eq!(stage.pixel(left + 22, 35), rgb(p.border), "hairline");
         assert_eq!(stage.pixel(left + 22, 0), rgb(p.border), "window border");
         assert_eq!(stage.pixel(left + 22, 37), rgb(p.canvas), "no ring below the bar either");
     }

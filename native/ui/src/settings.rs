@@ -1565,8 +1565,10 @@ impl App for SettingsApp {
         let mut clicked_row: Option<usize> = None;
         let mut list_response: Option<Response> = None;
 
-        let stripe = theme.palette.canvas.mix(theme.palette.text, 0.035);
-        let selected_bg = theme.palette.canvas.mix(theme.palette.primary, 0.24);
+        // Every other row of the developer tools' list of settings is raised to the surface, and
+        // the chosen one takes the selection's fill, as a navigation rail's does.
+        let stripe = theme.palette.surface;
+        let selected_bg = theme.palette.selected;
         let row_count = self.config_rows.len();
         let developer_tools = self.shows_developer_tools();
         let scaling_display = format_scaling_label(self.ui_scaling, theme.ui_scaling_percent);

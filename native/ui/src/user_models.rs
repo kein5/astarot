@@ -29,7 +29,7 @@ use astarot_i18n::keys::{model_catalog, model_downloads as download_text, path_p
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest};
 use cpui::{FontWeight, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, separator, setting_group, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -534,7 +534,7 @@ impl UserModels {
                                 });
                             }
                         });
-                        ui.separator();
+                        separator(ui, theme);
                     }
                 });
             });

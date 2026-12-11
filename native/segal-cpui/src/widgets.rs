@@ -538,6 +538,14 @@ pub fn place_toasts(
     });
 }
 
+/// A hairline across its container between two parts of a page: the quiet line between regions
+/// (`DESIGN.md` "Colors": `border`), which assistive technology reads as a separator. CPUI's own
+/// separator takes the brighter edge of a field.
+pub fn separator(ui: &mut Ui<'_>, theme: &SegalTheme) {
+    let scoped = Theme { border: theme.palette.border, ..ui.theme() };
+    ui.with_theme(scoped, |ui| ui.separator());
+}
+
 /// The theme CPUI's progress bar is drawn with: the bars' groove, and the value in the tone's
 /// color.
 fn progress_theme(base: &Theme, theme: &SegalTheme, tone: ReadoutTone) -> Theme {
@@ -548,10 +556,13 @@ fn progress_theme(base: &Theme, theme: &SegalTheme, tone: ReadoutTone) -> Theme 
     }
 }
 
-fn progress_fill(theme: &SegalTheme, tone: ReadoutTone) -> Color {
+/// The value of a progress bar: work under way takes the active state's color, the lighter step
+/// of the brand that reaches 3:1 on the groove in every theme (the kit's `primary_500_color`
+/// stands between it and the primary fill).
+pub(crate) fn progress_fill(theme: &SegalTheme, tone: ReadoutTone) -> Color {
     let p = theme.palette;
     match tone {
-        ReadoutTone::Info | ReadoutTone::Active => p.primary,
+        ReadoutTone::Info | ReadoutTone::Active => p.state_active,
         ReadoutTone::Warning => p.state_warning,
         ReadoutTone::Failed => p.state_failed,
     }
@@ -1230,6 +1241,7 @@ mod tests {
         let panel = stage.rect(Role::Dialog, title);
         assert_pixel(&stage, left_of(panel, 6.0), p.dialog, "the question's ground");
         assert_pixel(&stage, left_of(panel, 0.0), p.dialog_border, "the question's edge");
+
     }
 
     #[test]
@@ -1302,8 +1314,8 @@ mod tests {
             let bar = stage.rect(Role::ProgressIndicator, DOWNLOAD_LABEL);
             assert_eq!(bar.h, 6.0, "{name}");
             let at = |part: f32| (bar.x + bar.w * part, bar.y + bar.h / 2.0);
-            assert_pixel(&stage, at(0.2), p.primary, &format!("{name}: the value"));
-            assert_pixel(&stage, at(0.39), p.primary, &format!("{name}: up to the value"));
+            assert_pixel(&stage, at(0.2), p.state_active, &format!("{name}: the value"));
+            assert_pixel(&stage, at(0.39), p.state_active, &format!("{name}: up to the value"));
             assert_pixel(&stage, at(0.42), p.track, &format!("{name}: the groove after it"));
             assert_pixel(&stage, at(0.9), p.track, &format!("{name}: the groove"));
 
@@ -1379,7 +1391,7 @@ mod tests {
             reaches(p.text, p.surface, 4.5, "notice");
             reaches(p.description_text, p.surface, 4.5, "notice's second line");
             // Progress: the value against the groove.
-            for fill in [p.primary, p.state_warning, p.state_failed] {
+            for fill in [p.state_active, p.state_warning, p.state_failed] {
                 reaches(fill, p.track, 3.0, "progress value");
             }
             // The focus ring, as translucent as CPUI's theme has it, on every ground a widget
