@@ -912,6 +912,10 @@ mod tests {
         // A small separate GPU keeps its line, at 0 below the deduction.
         let small = Machine::from_gpus(&[gpu(Some(2 * GIB), false)], None);
         assert_eq!(Budget::limits(small, crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB), (Some(0), None));
+        // A separate GPU under 1 GiB has no line either, so the models count in the main memory
+        // rather than being held by a line of 0, as when the size alone told GPUs apart.
+        let tiny = Machine::from_gpus(&[gpu(Some(512 << 20), false)], Some(32 * GIB));
+        assert_eq!(Budget::limits(tiny, crate::config::schema::DEFAULT_BUDGET_DEDUCTION_GIB), (None, Some(28 * GIB)));
     }
 
     #[test]

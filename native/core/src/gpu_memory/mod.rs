@@ -76,7 +76,8 @@ pub struct Gpu {
 }
 
 /// A GPU with less memory of its own than this, or with none known, counts as integrated when
-/// its driver does not say what it is.
+/// its driver does not say what it is. A separate GPU with less is not watched either
+/// ([`largest_separate`]).
 pub const INTEGRATED_BELOW: u64 = 1 << 30;
 
 /// Whether a GPU is integrated: as its driver reports it (`reported`), else by its own memory
@@ -87,9 +88,12 @@ pub fn integrated(reported: Option<bool>, total: Option<u64>) -> bool {
 
 /// The separate GPU with the most memory of its own: the GPU the resource readout shows and
 /// safe mode draws its line for, as the bundled servers choose it for `auto`. `None` when every
-/// GPU is integrated or of a size not known.
+/// GPU is integrated or of a size not known. A separate GPU with less than [`INTEGRATED_BELOW`]
+/// of its own is left out, as when the size alone told GPUs apart: safe mode counts a server's
+/// `auto` on the separate GPU until a start shows otherwise, and such a GPU's line is 0 after
+/// what is left for VRChat, so it would hold every switch whose model is measured.
 pub fn largest_separate(gpus: &[Gpu]) -> Option<&Gpu> {
-    gpus.iter().filter(|gpu| !gpu.integrated && gpu.total.is_some()).max_by_key(|gpu| gpu.total)
+    gpus.iter().filter(|gpu| !gpu.integrated && gpu.total.is_some_and(|total| total >= INTEGRATED_BELOW)).max_by_key(|gpu| gpu.total)
 }
 
 /// Reads every GPU once. `Err` says why it could not: [`UNSUPPORTED`] where nothing can be read
@@ -274,6 +278,10 @@ mod tests {
         assert_eq!(largest_separate(&gpus).map(|gpu| gpu.name.as_str()), Some("big"));
         assert_eq!(largest_separate(&gpus[..1]), None, "an integrated GPU, however large, is never the one");
         assert_eq!(largest_separate(&gpus[3..]), None, "nor is one whose size is not known");
+        // A separate GPU with less than 1 GiB of its own is left out, as when the size decided.
+        let tiny = [gpu("tiny", Some(512 << 20), false), gpu("edge", Some(GIB), false)];
+        assert_eq!(largest_separate(&tiny[..1]), None, "a separate GPU under 1 GiB is never the one");
+        assert_eq!(largest_separate(&tiny).map(|gpu| gpu.name.as_str()), Some("edge"), "1 GiB is enough");
     }
 
     #[test]
