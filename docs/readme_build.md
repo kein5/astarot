@@ -45,8 +45,9 @@ This one deletes the existing build output, syncs the version information, prepa
 From 0.9.0 the packages carry the CPUI app (`native/app`) as `astarot.exe`. On Windows, build them as the candidate workflow (`release.yml`) does:
 
 ```powershell
-# ASTAROT.zip: _internal (tools\build.bat with the bundled font) and the CPUI app
-python tools/build_windows.py
+# ASTAROT.zip: _internal (tools\build.bat with the bundled font) and the CPUI app.
+# uv runs it with tqdm, which tools/zip.py needs (the windows-package group, as CI installs it)
+uv run --frozen --only-group windows-package python tools/build_windows.py
 # The installer, with the ZIP's SHA-256 built in
 python tools/installer_package_hashes.py write --package ASTAROT.zip
 python tools/nsis_installer.py --download-tools --binary build/windows/package/astarot.exe `
@@ -227,8 +228,9 @@ npm run dev
 0.9.0からは、配布物にCPUIのアプリ（`native/app`）が`astarot.exe`として入ります。Windowsでは、候補のワークフロー（`release.yml`）と同じように組みます。
 
 ```powershell
-# ASTAROT.zip: _internal（同梱フォント付きのtools\build.bat）とCPUIのアプリ
-python tools/build_windows.py
+# ASTAROT.zip: _internal（同梱フォント付きのtools\build.bat）とCPUIのアプリ。
+# tools/zip.pyが使うtqdmを入れてuvで動かす（CIと同じwindows-packageのグループ）
+uv run --frozen --only-group windows-package python tools/build_windows.py
 # ZIPのSHA-256を埋め込んだインストーラー
 python tools/installer_package_hashes.py write --package ASTAROT.zip
 python tools/nsis_installer.py --download-tools --binary build/windows/package/astarot.exe `
