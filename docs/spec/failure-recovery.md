@@ -94,7 +94,7 @@ For every way of installing, when the download or the signature check fails, no 
 
 ### CPUI
 
-CPUI unpacks a verified Linux tar.gz beside the running copy. After the core stops, it exchanges the two directories atomically. If the exchange fails, the old copy stays at its original path. After a successful exchange, the next launch removes the old directory. CPUI refuses the exchange if a name at the top of the old directory is missing from the new one. User files inside a subdirectory shared by both versions can be lost.
+CPUI unpacks a verified Linux tar.gz beside the running copy. After the core stops, it exchanges the two directories atomically. If the exchange fails, the old copy stays at its original path. After a successful exchange, startup cleanup removes the old directory once the process that staged it has exited. CPUI refuses the exchange if a name at the top of the old directory is missing from the new one. User files inside a subdirectory shared by both versions can be lost.
 
 ## Remaining issues
 
@@ -197,7 +197,7 @@ RVC の worker が読む ONNX Runtime と 2 つのネットワーク、アプリ
 
 ### CPUI
 
-CPUI は署名を確認した Linux tar.gz をアプリのフォルダーの隣に展開する。中核が停止したら、新旧のフォルダーを一度に入れ替える。入れ替えに失敗した場合は元の場所に旧版が残る。成功した場合は次の起動時に旧版を削除する。旧版の最上位に新版にない名前があれば、入れ替えを中止する。両方の版にあるサブフォルダーに利用者が保存したファイルは失われることがある。
+CPUI は署名を確認した Linux tar.gz をアプリのフォルダーの隣に展開する。中核が停止したら、新旧のフォルダーを一度に入れ替える。入れ替えに失敗した場合は元の場所に旧版が残る。成功した場合は更新を準備したプロセスが終了した後の起動時に旧版を削除する。旧版の最上位に新版にない名前があれば、入れ替えを中止する。両方の版にあるサブフォルダーに利用者が保存したファイルは失われることがある。
 
 ## 残課題
 

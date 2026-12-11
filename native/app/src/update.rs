@@ -1387,8 +1387,7 @@ impl AppUpdater {
             // This run's own folder stays: the clean-up runs beside the app, whose first fetch
             // may have made it meanwhile. It is made only while its lock is held.
             let own = lock(&self.run_folder);
-            // Files at its top: where an earlier version of the app kept a fetched file.
-            clear_folder(folder);
+            // Earlier versions left unmarked files here. Their ownership cannot be checked.
             remove_named(folder, RUN_FOLDER_PREFIX, Versioned::No, own.as_deref());
         }
         match &self.install {
@@ -1553,19 +1552,6 @@ fn verify_fetched(source: &Path, check: &Check<'_>) -> Result<(), Fault> {
         verifier.update(&chunk[..read]);
     }
     check.holds(&mut verifier)
-}
-
-/// Makes a new file named `prefix` and a number in `folder`, and answers it with its path.
-fn new_file_in(folder: &Path, prefix: &str, step: &'static str) -> Result<(PathBuf, std::fs::File), Fault> {
-    for attempt in 0..NAME_TRIES {
-        let candidate = folder.join(format!("{prefix}{}-{attempt}", std::process::id()));
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
-            Ok(file) => return Ok((candidate, file)),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(Fault::io(step)(error)),
-        }
-    }
-    Err(Fault::new(InstallError::Failed, step))
 }
 
 /// Makes a new folder named `prefix` and a number in `folder`, with the mark of an update in it
@@ -1852,8 +1838,10 @@ fn replace_appimage(appimage: &Path, source: &Path, check: &Check<'_>, unchanged
     let folder = appimage.parent().ok_or(Fault::new(InstallError::Failed, "appimage_folder"))?;
     let name = appimage.file_name().ok_or(Fault::new(InstallError::Failed, "appimage_name"))?;
     let permissions = std::fs::metadata(appimage).map_err(Fault::io("appimage_read"))?.permissions();
-    let (staged, mut file) = new_file_in(folder, &appimage_staged_prefix(name), "appimage_write")?;
+    let staging = new_folder_in(folder, &appimage_staged_prefix(name), "appimage_write")?;
+    let staged = staging.join("payload");
     let replaced = (|| {
+        let mut file = std::fs::File::create_new(&staged).map_err(Fault::io("appimage_write"))?;
         // An AppImage is an ELF executable.
         copy_verified(source, &mut file, check, b"\x7fELF")?;
         file.set_permissions(permissions).map_err(Fault::io("appimage_write"))?;
@@ -1864,30 +1852,16 @@ fn replace_appimage(appimage: &Path, source: &Path, check: &Check<'_>, unchanged
         unchanged()?;
         std::fs::rename(&staged, appimage).map_err(Fault::io("appimage_rename"))
     })();
-    match replaced {
-        Ok(()) => {
-            sync_after(folder, "appimage_folder_sync");
-            Ok(())
-        }
-        Err(fault) => {
-            let _ = std::fs::remove_file(&staged);
-            Err(fault)
-        }
+    let _ = std::fs::remove_dir_all(&staging);
+    if replaced.is_ok() {
+        sync_after(folder, "appimage_folder_sync");
     }
+    replaced
 }
 
-/// Removes what an AppImage replacement that stopped before its rename left beside `appimage`:
-/// the regular files named with [`appimage_staged_prefix`] as a replacement names them.
 fn remove_appimage_leftovers(appimage: &Path) {
-    let (Some(folder), Some(name)) = (appimage.parent(), appimage.file_name()) else { return };
-    let prefix = appimage_staged_prefix(name);
-    let Ok(entries) = std::fs::read_dir(folder) else { return };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let ours = made_by_an_update(&name, &prefix, Versioned::No) && left_by_an_ended_run(&name);
-        if ours && entry.file_type().is_ok_and(|kind| kind.is_file()) {
-            let _ = std::fs::remove_file(entry.path());
-        }
+    if let (Some(folder), Some(name)) = (appimage.parent(), appimage.file_name()) {
+        remove_named(folder, &appimage_staged_prefix(name), Versioned::No, None);
     }
 }
 
@@ -2074,7 +2048,7 @@ impl Inventory {
             loop {
                 match self.kinds.get(at) {
                     Some(EntryKind::File) => break,
-                    Some(EntryKind::Link) if seen.insert(at) => at = &self.links[at],
+                    Some(EntryKind::Link) if seen.len() < MAX_LINKS && seen.insert(at) => at = &self.links[at],
                     _ => return Err(Fault::new(InstallError::Failed, "archive_link")),
                 }
             }
@@ -3199,7 +3173,8 @@ mod tests {
         let appimage = apps.join("ASTAROT.AppImage");
         std::fs::write(&appimage, b"\x7fELF old").unwrap();
         std::fs::set_permissions(&appimage, std::fs::Permissions::from_mode(0o750)).unwrap();
-        // What a replacement of an earlier run left when it broke off.
+        // Only the marked staging directory belongs to the updater.
+        leftover(&apps.join(format!(".ASTAROT.AppImage.update-{ENDED}-1")));
         std::fs::write(apps.join(format!(".ASTAROT.AppImage.update-{ENDED}-0")), b"half").unwrap();
         let place = InstallPlace { appimage: Some(appimage.clone()), identity: Identity::of(&appimage), ..InstallPlace::default() };
         let updates = folder.path().join("updates");
@@ -3211,7 +3186,7 @@ mod tests {
         // The restart starts it: nothing is left to do once the app has ended.
         assert_eq!(updater.finish_install(&[]), Finish::Restart);
         next_start(InstallKind::AppImage, InstallPlace { appimage: Some(appimage.clone()), ..InstallPlace::default() }, &updates, folder.path()).clean_up();
-        assert_eq!(files_in(&apps), ["ASTAROT.AppImage"]);
+        assert_eq!(files_in(&apps), [format!(".ASTAROT.AppImage.update-{ENDED}-0"), "ASTAROT.AppImage".to_owned()]);
         assert!(files_in(&updates).is_empty());
     }
 
@@ -3404,9 +3379,9 @@ mod tests {
         leftover(&updates.join(format!("run-{ENDED}-0")));
         std::fs::write(updates.join("ASTAROT_0.8.0_amd64.AppImage"), b"an earlier fetch").unwrap();
 
-        // A start leaves the run that goes on alone, and removes the rest.
+        // A start leaves the live run and the unmarked file alone.
         next_start(InstallKind::AppImage, place.clone(), &updates, folder.path()).clean_up();
-        assert_eq!(files_in(&updates), ["run-1-0"]);
+        assert_eq!(files_in(&updates), ["ASTAROT_0.8.0_amd64.AppImage", "run-1-0"]);
         // A fetch keeps its file in a folder of its own run, and clears only that one, also
         // when it fetches again.
         let this = fetched(InstallKind::AppImage, place, &release, "ASTAROT.AppImage", &updates);
@@ -3689,6 +3664,20 @@ mod tests {
         kept.sort();
         assert_eq!(files_in(folder.path()), kept);
         assert_eq!(std::fs::read(folder.path().join(&users_folder).join("notes.txt")).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn archive_links_allow_exactly_the_linux_limit() {
+        let mut inventory = Inventory::default();
+        let mut target = PathBuf::from("payload");
+        inventory.kinds.insert(target.clone(), EntryKind::File);
+        for index in 0..=MAX_LINKS {
+            let link = PathBuf::from(index.to_string());
+            inventory.kinds.insert(link.clone(), EntryKind::Link);
+            inventory.links.insert(link.clone(), target);
+            target = link;
+            assert_eq!(inventory.check_links().is_ok(), index < MAX_LINKS);
+        }
     }
 
     #[test]

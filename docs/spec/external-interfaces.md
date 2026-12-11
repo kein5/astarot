@@ -264,7 +264,7 @@ Updates use the Tauri updater (`tauri-plugin-updater`) (`src-tauri/src/app_updat
 
 #### CPUI
 
-On CPUI, `/run/software_update_info` reports `is_update_available`, `new_version`, `channel` and `installable`. A newer release can be available even when this copy cannot install it. The Updater page takes its download from the matching CPUI entry in `latest.json`: `windows-x86_64-cpui` for the Windows installer, `linux-x86_64-cpui` for AppImage and `linux-x86_64-cpui-archive` for Linux tar.gz. If only a Tauri entry exists, the page directs the user to the release page. Downloading and checking the signature is a separate action from installing and restarting.
+On CPUI, `/run/software_update_info` reports `is_update_available` and `new_version`. The response also includes `channel` and `installable` when an update is available. A newer release can be available even when this copy cannot install it. The Updater page takes its download from the matching CPUI entry in `latest.json`: `windows-x86_64-cpui` for the Windows installer, `linux-x86_64-cpui` for AppImage and `linux-x86_64-cpui-archive` for Linux tar.gz. If only a Tauri entry exists, the page directs the user to the release page. Downloading and checking the signature is a separate action from installing and restarting.
 
 ### Translation with LLMs
 
@@ -777,7 +777,7 @@ Tauriのupdater（`tauri-plugin-updater`）で行う（`src-tauri/src/app_update
 
 #### CPUI
 
-CPUI の `/run/software_update_info` は `is_update_available`、`new_version`、`channel`、`installable` を返す。新版があっても、その配布形式ではアプリ内から入れられない場合がある。更新画面は `latest.json` の CPUI 専用キーからファイルを取得する。Windows インストーラー版は `windows-x86_64-cpui`、AppImage は `linux-x86_64-cpui`、Linux tar.gz は `linux-x86_64-cpui-archive` を使う。Tauri の項目しかない場合はリリースページを案内する。ダウンロードと署名の確認を終えた利用者は、別のボタンでインストールと再起動を選べる。
+CPUI の `/run/software_update_info` は `is_update_available` と `new_version` を返す。新版がある場合は `channel` と `installable` も返す。新版があっても、その配布形式ではアプリ内から入れられない場合がある。更新画面は `latest.json` の CPUI 専用キーからファイルを取得する。Windows インストーラー版は `windows-x86_64-cpui`、AppImage は `linux-x86_64-cpui`、Linux tar.gz は `linux-x86_64-cpui-archive` を使う。Tauri の項目しかない場合はリリースページを案内する。ダウンロードと署名の確認を終えた利用者は、別のボタンでインストールと再起動を選べる。
 
 ### LLMでの翻訳
 

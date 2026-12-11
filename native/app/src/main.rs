@@ -57,7 +57,7 @@ fn main() -> Result<(), cpui::Error> {
     // The folders, before anything reads them (the log below is in one of them): the Linux
     // packages' folders of 0.5.x move to their new names here, and the paths saved under a
     // folder the Windows installer moved are rewritten.
-    let (folders, storage) = settle_folders(&executable);
+    let (folders, storage) = settle_folders(&executable, started_from.started_in());
     // The app's own log, from before the core starts until after it ends.
     startup_log::init(&folders.state_dir);
     startup_log::line("ASTAROT startup began");

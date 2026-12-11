@@ -34,14 +34,15 @@ const LINUX_BUNDLE: bool = match option_env!("ASTAROT_LINUX_BUNDLE") {
 /// Call it once, at the start, before anything reads the folders. On a Linux package it first
 /// asks the session bus whether another ASTAROT or VRCT-VOX runs, which starts a thread: call it
 /// after the start has set its environment variables.
-pub fn settle_folders(executable: &Path) -> (AppFolders, Option<String>) {
+pub fn settle_folders(executable: &Path, started_in: Option<&Path>) -> (AppFolders, Option<String>) {
     use astarot_app_identity::env::{CONFIG_DIR, DATA_DIR};
+    let from_start = |dir| from_start_folder(PathBuf::from(dir), started_in);
     settle_with(
         executable,
-        CONFIG_DIR.value_os().map(PathBuf::from),
+        CONFIG_DIR.value_os().map(from_start),
         #[cfg(target_os = "linux")]
         LINUX_BUNDLE,
-        DATA_DIR.value_os().map(PathBuf::from),
+        DATA_DIR.value_os().map(from_start),
         #[cfg(target_os = "linux")]
         std::env::var_os,
         #[cfg(target_os = "linux")]
@@ -122,6 +123,13 @@ pub(crate) fn settle_with(
     (AppFolders { state_dir, data_dir: data_dir.unwrap_or_else(|| app_dir.clone()), app_dir }, line)
 }
 
+fn from_start_folder(dir: PathBuf, started_in: Option<&Path>) -> PathBuf {
+    match started_in {
+        Some(base) if dir.is_relative() => base.join(dir),
+        _ => dir,
+    }
+}
+
 /// `dir` from the folder the process is in now, when it is relative: the path is not resolved
 /// further, nor looked up. Left as it is when the current folder cannot be read.
 fn fixed_at_start(dir: PathBuf) -> PathBuf {
@@ -175,6 +183,7 @@ mod tests {
         assert_eq!(folders, AppFolders { state_dir: dir.path().into(), app_dir: dir.path().into(), data_dir: data });
 
         // A relative folder is taken from the folder the app was started in, once.
+        assert_eq!(from_start_folder("profile".into(), Some(dir.path())), dir.path().join("profile"));
         let start = std::env::current_dir().unwrap();
         let (folders, _) = portable_with_data(&exe, Some(PathBuf::from("profile-b")), Some(PathBuf::from("profile-b-data")), false);
         assert_eq!(folders.state_dir, start.join("profile-b"));
