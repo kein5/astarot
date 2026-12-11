@@ -580,6 +580,8 @@ pub(crate) fn add(b: &mut Builder<'_>) {
             core.config().read_json(keys::ENABLE_OCR_CAPTURE)
         };
         if enabled == json!(false) {
+            // Safe mode counts it as on while its models load (#1971).
+            let _start = core.budget_start(super::readiness::Feature::Ocr);
             let started = core.start_ocr_capture();
             let _control = core.ocr.control.lock().unwrap();
             let _ = core.config().write_json(keys::ENABLE_OCR_CAPTURE, json!(started && !core.ocr.shutting_down()));

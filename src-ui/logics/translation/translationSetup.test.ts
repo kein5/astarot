@@ -188,6 +188,7 @@ test("the model that arrives does not turn Translation on while safe mode holds 
     s.weight({ is_downloaded: true });
     s.render();
     assert.equal(s.enables(), 1, "only the press that asked for the model");
+    assert.deepEqual(s.notices[0], ["success", "studio.setup_translation_downloaded"], "it is not said to turn on");
     assert.equal(s.notices.at(-1)?.[0], "warning");
     assert.match(String(s.notices.at(-1)?.[1]), /main_page\.switch_blocked\.resource_budget_ram/);
 });
@@ -209,7 +210,7 @@ test("a model that arrives after another was selected ends the wait and turns no
     s.select("third");
     s.render();
     assert.equal(s.enables(), 1, "only the press that asked for the model");
-    assert.equal(s.notices.at(-1)?.[0], "success");
+    assert.deepEqual(s.notices, [["success", "studio.setup_translation_downloaded"]], "it is not said to turn on");
 });
 
 // The model may be here before the core's answer has seen it: the switch waits for the answer that
@@ -231,6 +232,7 @@ test("the model that arrives before the core's answer waits for it before turnin
         s.render();
         assert.equal(s.enables(), then === "free" ? 2 : 1, then);
         assert.equal(s.notices.at(-1)?.[0], then === "free" ? "success" : "warning", then);
+        assert.deepEqual(s.notices[0], ["success", then === "free" ? "studio.setup_translation_ready" : "studio.setup_translation_downloaded"], then);
     }
 });
 
@@ -301,7 +303,7 @@ test("a model that arrives while Translation is already on is said, and the swit
     s.weight({ is_downloaded: true });
     s.render();
     s.render();
-    assert.deepEqual(s.notices, [["success", "studio.setup_translation_ready"]]);
+    assert.deepEqual(s.notices, [["success", "studio.setup_translation_downloaded"]], "it is not said to turn on");
     assert.equal(s.enables(), 1);
     assert.equal(s.setup.useTranslationSetup().waiting, null, "the wait is over");
 });

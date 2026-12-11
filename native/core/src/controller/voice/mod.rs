@@ -20,6 +20,7 @@ mod voicevox;
 pub use platform::{NativeVoice, NoGate, VoicePlatform};
 
 use super::messages::{SpeechStage, SpokenMessage};
+use super::resource_budget;
 use super::routes::{Builder, OPEN};
 use super::{Core, ok};
 use crate::config::{Platform, TabSlots};
@@ -44,12 +45,12 @@ use astarot_speech_server::{Code as SpeechCode, Profile};
 use astarot_tts::Code as TtsCode;
 use astarot_tts::converted::{Chunks, ConversionSpeaker, ConvertedSpeechRouter, SpeakError};
 use astarot_tts::engines::EngineClient;
-use astarot_tts::in_app_voicevox::InAppVoicevox;
+use astarot_tts::in_app_voicevox::{InAppVoicevox, Placement, Released};
 use astarot_tts::listener::{ListenerMonitor, ListenerMonitors, ProcessExit};
 use astarot_tts::message_hook::{TranscriptUpdate, TranslationTarget, chat_event, microphone_event, microphone_original_event};
 use astarot_tts::playback::{AudioRouter, FirstAudio, Frames, Monitor, OutputSink, SpeechRouter};
 use astarot_tts::scheduler::{BusOptions, MonitorRequest, Synthesizer};
-use astarot_tts::settings::{self as tts_settings, VoiceSettings};
+use astarot_tts::settings::{self as tts_settings, VoiceSettings, VoicevoxAsk};
 use astarot_tts::{AudioFrame, CancelToken, SpeechCppTts, SpeechError, TtsError, VoiceEventBus};
 use astarot_voice_conversion::direct::{ConvertedFactory, PassthroughFactory};
 use astarot_voice_conversion::runtime::{RuntimeSetup, SetupOptions, SetupRequest};
@@ -831,6 +832,14 @@ impl Voice {
         if let Err(code) = code {
             // A failed or cancelled ON leaves no server of its own running.
             self.release_tts_servers(core, Some(&started), false);
+            // Nor in-app VOICEVOX's worker (#1971), unless another ON has turned text to speech on
+            // since or is still under way: the worker may be the one that ON has prepared, and
+            // the last ON to end stops it if that ON fails too.
+            let released = {
+                let owner = self.owner.lock().unwrap();
+                if owner.attempts.is_empty() { self.stop_with_tts(&owner) } else { Released::default() }
+            };
+            released.end();
             // OFF during ON is the user's choice, not an error to report.
             return refused(409, if attempt.load(Ordering::SeqCst) { UiErrorCode::TtsEnableCancelled.as_str() } else { code });
         }
@@ -1066,9 +1075,29 @@ impl Voice {
         self.bus.set_enabled(false, None);
         // OFF also cancels an ON that is still waiting for its server.
         self.release_tts_servers(core, None, true);
-        // In-app VOICEVOX's worker holds its voice model in memory (and on the GPU): it ends.
-        self.voicevox.stop();
+        let released = {
+            let owner = self.owner.lock().unwrap();
+            self.stop_with_tts(&owner)
+        };
+        released.end();
         ok(self.status())
+    }
+
+    /// What goes when text to speech turns off, by its switch or as a server it reads with ends
+    /// (#1971, decided on 2026-12-11): a saved phrase's recording, which reads with the voice TTS
+    /// reads with, and in-app VOICEVOX's worker, which holds its voice model in memory (and on the
+    /// GPU). Neither waits; a worker that is starting ends itself.
+    ///
+    /// Only while text to speech is off, under the owner's lock (`_owner`): an ON turns it on under
+    /// that lock, and a recording starts under it only while it is on, so what this stops is never
+    /// what reads after another ON has turned it on again. The worker's process ends as the
+    /// returned [`Released`] ends, once the lock is free: the end may wait a moment for it.
+    fn stop_with_tts(&self, _owner: &TtsOwner) -> Released {
+        if self.bus.status().tts_enabled {
+            return Released::default();
+        }
+        self.recorder.stop();
+        self.voicevox.release()
     }
 
     /// The TTS epoch that uses this exact bundled run (`_speechTtsDependency`).
@@ -1101,7 +1130,7 @@ impl Voice {
         }
         let role: &'static str = ended.profile.name();
         let Some(run) = ended.run else { return };
-        let owned = {
+        let (owned, released) = {
             let mut owner = self.owner.lock().unwrap();
             if owner.ended.get(role).is_some_and(|last| run <= *last) {
                 return;
@@ -1127,10 +1156,13 @@ impl Voice {
                     break;
                 }
             }
-            owner.owned.clone()
+            // Before the lock goes, so that no ON turns text to speech on in between: what stops
+            // is what read with the speech that went off.
+            (owner.owned.clone(), self.stop_with_tts(&owner))
         };
         // TTS is off now; a waiting ON is not cancelled here: it reports this failure itself.
         self.release_tts_servers(core, Some(&owned), false);
+        released.end();
     }
 
     /// The options of a role's model, asked for at the boundary ([`crate::protocol::input`]):
@@ -1546,6 +1578,14 @@ impl Voice {
             let core = owner.upgrade().ok_or(UiErrorCode::SavedPhraseRecordingClosed.as_str())?;
             core.keep_recorded_saved_phrase(slot, &clip, &text, converted, &|| token.check().map_err(|error| error.code().to_owned()))
         });
+        // Speech may have gone off as the worker got ready. Asked again under the owner's lock,
+        // which a stop as it goes off takes too (`stop_with_tts`): the stop either finds this
+        // recording or comes first, and this one is refused.
+        let _owner = self.owner.lock().unwrap();
+        let status = self.bus.status();
+        if status.closed || !status.tts_enabled {
+            return refused(409, UiErrorCode::SavedPhraseRecordingSpeechOff.as_str());
+        }
         match self.recorder.start(slot, recording::TIMEOUT, job) {
             Ok(state) => ok(state),
             Err(code) => refused(409, code),
@@ -1710,9 +1750,11 @@ impl Voice {
 
     /// A start a request asked for, read at the boundary ([`crate::protocol::input`]): `None`
     /// when it was refused there.
-    fn start_direct(&self, start: Option<DirectStart>) -> Reply {
+    fn start_direct(&self, core: &Core, start: Option<DirectStart>) -> Reply {
         let Some(DirectStart { source, generation, mode, options }) = start else { return refused(400, RouteCode::SourceBridgeSourceInvalid.as_str()) };
         let converted = mode == DirectMode::Converted;
+        // Safe mode counts a conversion as on while its worker is made (#1971).
+        let _start = converted.then(|| core.budget_start(super::readiness::Feature::Rvc));
         let _settings = self.settings_lock.lock().unwrap();
         let outcome = (|| -> astarot_voice_conversion::Result<()> {
             if self.direct_closed.load(Ordering::SeqCst) {
@@ -1940,25 +1982,45 @@ impl Core {
 
     /// What the resource budget (#1971) reads of the voice, without touching the states the UI
     /// observes: whether text to speech is on or a start of it is under way (its servers may be
-    /// loading their models), the roles it reads in as the start would choose them, which of its
-    /// voices are loaded now, whether
-    /// in-app VOICEVOX runs on the GPU, and whether the voice changer is asked to convert.
-    /// Everything off and no role before the voice is made.
+    /// loading their models), the roles a start reads in as it would choose them now, where
+    /// in-app VOICEVOX is saved to run and where its worker runs, and whether the voice changer
+    /// is asked to convert, with the options its start took. Everything off and no role before
+    /// the voice is made.
     pub(crate) fn voice_budget(&self) -> VoiceBudget {
         let Some(voice) = self.voice() else { return VoiceBudget::default() };
         let settings = voice.bus.settings();
         let starting = !voice.owner.lock().unwrap().attempts.is_empty();
+        let enabled = voice.bus.tts_enabled();
+        let conversion = voice.direct.converting_options().map(|options| resource_budget::Conversion {
+            rvc: options.get("engine").and_then(Value::as_str) == Some("rvc"),
+            device: options.get("device").and_then(Value::as_str).unwrap_or("auto").to_owned(),
+        });
+        // A start that would be refused reads in no role, and loads nothing.
+        let roles = Voice::roles_of(self, &settings, self.config().read(keys::ENABLE_TRANSLATION)).unwrap_or_default();
+        // Where in-app VOICEVOX's worker runs, what its start asked for and the voice model it
+        // loads (of the same worker), and what the speech accepted asks it for, read as one state.
+        let (placement, asked) = read_together(|| voice.voicevox.placement(), || voice.bus.voicevox_asks());
+        let (voicevox_other_model, voicevox_asked) =
+            voicevox_reads(placement.as_ref(), settings.engine_voice_id.parse().ok(), &asked, |style| voice.voicevox.model_of(style));
         VoiceBudget {
-            tts_on: voice.bus.tts_enabled() || starting,
-            // A start that would be refused reads in no role, and loads nothing.
-            tts_roles: Voice::roles_of(self, &settings, self.config().read(keys::ENABLE_TRANSLATION)).unwrap_or_default(),
+            tts_on: enabled || starting,
+            // Text to speech that is on starts no server when the tab changes: only a start reads
+            // the roles in.
+            tts_roles: if enabled && !starting { Vec::new() } else { roles.clone() },
+            // While it is on, a message read now starts in-app VOICEVOX's worker: one in the roles
+            // it reads, and a proxy answer, in Japanese or English whatever they are.
+            spoken_roles: if enabled { spoken_roles(roles, self.talk_proxy_open()) } else { Vec::new() },
             voicevox_on_gpu: matches!(settings.voicevox_device_on(voice.tts_platform()), astarot_tts::settings::Device::Gpu),
-            // A language's model stays loaded after the tab changes away from it, until it is
-            // released: what runs counts while text to speech is on.
-            japanese_held: self.speech_servers().is_running(Profile::Japanese)
-                || matches!(voice.voicevox.status()["state"].as_str(), Some("starting" | "ready")),
-            multilingual_held: self.speech_servers().is_running(Profile::Multilingual),
-            rvc_on: voice.direct.converting_requested(),
+            voicevox_other_model,
+            voicevox_running: placement.map(|placement| resource_budget::VoicevoxWorker {
+                on_gpu: placement.runs == astarot_voicevox::protocol::Device::Gpu,
+                asked_gpu: placement.asked == astarot_voicevox::protocol::Device::Gpu,
+            }),
+            // Chat queued in Japanese stays when the tab changes, with the device and the voice it
+            // was accepted with: the settings' change that would change them empties the queue.
+            voicevox_asked,
+            rvc_on: conversion.is_some(),
+            conversion,
         }
     }
 
@@ -2369,7 +2431,7 @@ pub(crate) fn add(b: &mut Builder<'_>) {
     b.command("/set/data/direct_voice_settings", OPEN, |core, settings| with_voice(core, |voice| voice.set_direct_settings(core, settings)));
     b.with("/get/data/direct_voice_state", OPEN, |core, _| with_voice(core, |voice| ok(voice.direct_state())));
     b.with("/get/data/io_flow", OPEN, |core, _| core.io_flow());
-    b.command("/run/start_direct_voice", OPEN, |core, start| with_voice(core, |voice| voice.start_direct(start)));
+    b.command("/run/start_direct_voice", OPEN, |core, start| with_voice(core, |voice| voice.start_direct(core, start)));
     b.with("/run/stop_direct_voice", OPEN, |core, _| with_voice(core, Voice::stop_direct));
     // The voice audition of the TTS catalog (#415).
     b.with("/get/data/voice_audition_state", OPEN, |core, _| with_voice(core, |voice| ok(voice.audition.status())));
@@ -2492,6 +2554,183 @@ mod tests {
         drop(watches);
     }
 
+    // #1971: text to speech that is on starts no server when the tab or the settings change: only a
+    // start reads the roles in. The memories count what is on by what runs, and what a start of
+    // it would read in while it is off or a start is under way.
+    #[test]
+    fn text_to_speech_that_is_on_reads_in_no_role_until_a_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        let voice = Arc::clone(core.voice().expect("the voice is made"));
+        let settings = VoiceSettings::read_fields(&json!({ "mode": "original", "mic_mode": "off", "output_device": "Speakers" })).unwrap();
+        voice.bus.configure(settings.clone());
+        let roles = Voice::roles_of(&core, &settings, false).expect("your language is read");
+        assert!(!roles.is_empty());
+
+        let off = core.voice_budget();
+        assert_eq!((off.tts_on, off.tts_roles.clone(), off.voicevox_running, off.conversion.clone(), off.rvc_on), (false, roles.clone(), None, None, false));
+        assert_eq!(off.spoken_roles, Vec::<&str>::new(), "off, no message is read");
+
+        assert!(voice.bus.set_enabled(true, None));
+        let on = core.voice_budget();
+        assert_eq!((on.tts_on, on.tts_roles), (true, Vec::new()), "the tab or settings changed while it is on start nothing");
+        assert_eq!(on.spoken_roles, roles, "a message read now: in-app VOICEVOX starts its worker for it");
+
+        let attempt = Arc::new(AtomicBool::new(false));
+        voice.owner.lock().unwrap().attempts.push(Arc::clone(&attempt));
+        let starting = core.voice_budget();
+        assert_eq!((starting.tts_on, starting.tts_roles), (true, roles.clone()), "a start under way reads its roles in");
+
+        assert!(voice.bus.set_enabled(false, None));
+        assert_eq!(core.voice_budget().tts_on, true, "off with a start under way: it counts until the start ends");
+        voice.owner.lock().unwrap().attempts.clear();
+        assert_eq!(core.voice_budget().tts_on, false);
+    }
+
+    // #1971: text to speech going off as a saved phrase's recording gets ready, after the
+    // recording found it on: the OFF's stop, under the owner's lock, finds no recording yet, and
+    // the recording, which starts under that lock, finds speech off and is refused.
+    #[test]
+    fn a_recording_does_not_start_once_speech_went_off_as_it_got_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        let voice = Arc::clone(core.voice().expect("the voice is made"));
+        let settings = json!({ "mode": "original", "output_device": "Speakers", "japanese_server": "external", "japanese_url": "http://127.0.0.1:9" });
+        voice.bus.configure(VoiceSettings::read_fields(&settings).unwrap());
+        assert!(voice.bus.set_enabled(true, None));
+        // The OFF's stop holds the owner's lock.
+        let stopping = voice.owner.lock().unwrap();
+        let recording = std::thread::spawn({
+            let (core, voice) = (Arc::clone(&core), Arc::clone(&voice));
+            move || voice.start_saved_phrase_recording(&core, "saved_phrase_1", "こんにちは".into(), Some("ja".into()))
+        });
+        // Time for it to find speech on and reach the lock.
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(voice.recorder.status()["state"], "idle", "it started before the lock");
+        assert!(voice.bus.set_enabled(false, None));
+        drop(stopping);
+        let answer = recording.join().unwrap();
+        assert_eq!((answer.status, answer.result["error_code"].as_str()), (409, Some(UiErrorCode::SavedPhraseRecordingSpeechOff.as_str())));
+        assert_eq!(voice.recorder.status()["state"], "idle");
+    }
+
+    // #1971: an ON that fails while another ON is under way stops nothing of what reads with
+    // speech off: in-app VOICEVOX's worker may be the one the other ON has prepared, and that ON
+    // stops it if it fails too. What `stop_with_tts` stops is shown here by a recording, which it
+    // stops with the worker.
+    #[test]
+    fn a_failed_on_leaves_what_reads_to_an_on_under_way() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        let voice = Arc::clone(core.voice().expect("the voice is made"));
+        let settings = json!({ "mode": "original", "output_device": "Speakers", "japanese_server": "external", "japanese_url": "http://127.0.0.1:9" });
+        voice.bus.configure(VoiceSettings::read_fields(&settings).unwrap());
+        let waits: recording::Job = Box::new(|token: &CancelToken, _: &recording::Stage| {
+            token.wait(Duration::from_secs(30));
+            Err("cancelled".to_owned())
+        });
+        voice.recorder.start("saved_phrase_1", Duration::from_secs(30), waits).unwrap();
+        let stale = TtsOn { generation: voice.bus.generation() + 100 };
+
+        let under_way = Arc::new(AtomicBool::new(false));
+        voice.owner.lock().unwrap().attempts.push(Arc::clone(&under_way));
+        let answer = voice.enable_tts(&core, Some(stale));
+        assert_eq!((answer.status, answer.result["error_code"].as_str()), (409, Some(UiErrorCode::TtsStateChanged.as_str())));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(voice.recorder.status()["state"], "recording", "left to the ON under way");
+
+        // That ON ends too: the last to end stops it.
+        voice.owner.lock().unwrap().attempts.clear();
+        let answer = voice.enable_tts(&core, Some(stale));
+        assert_eq!(answer.status, 409);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while voice.recorder.status()["state"] != "idle" {
+            assert!(Instant::now() < deadline, "the recording is stopped");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(voice.recorder.status()["outcome"], "stopped");
+    }
+
+    // #1971: where in-app VOICEVOX's worker runs and what the speech asks it for are read as one
+    // state: a worker started and its message ended between the two reads are not both missed.
+    #[test]
+    fn the_worker_and_the_speech_are_read_as_one_state() {
+        use std::cell::RefCell;
+        let script = |placements: Vec<Option<u8>>, asked: Vec<Vec<u8>>| {
+            let placements = RefCell::new(placements.into_iter());
+            let asked = RefCell::new(asked.into_iter());
+            read_together(|| placements.borrow_mut().next().expect("read once more"), || asked.borrow_mut().next().expect("read once more"))
+        };
+        // No worker when it is read; a message waiting then started one and ended before the
+        // speech was read: the worker is read again, and both while it changed.
+        assert_eq!(script(vec![None, Some(1), Some(1)], vec![vec![], vec![]]), (Some(1), vec![]));
+        // A message waiting when the speech is read starts a worker before the worker is read
+        // again: both are read again, the message ended by then.
+        assert_eq!(script(vec![None, Some(1), Some(1)], vec![vec![1], vec![]]), (Some(1), vec![]));
+        // Nothing changed: read once.
+        assert_eq!(script(vec![Some(0), Some(0)], vec![vec![1]]), (Some(0), vec![1]));
+        // A change at every read: the last reads after the tries.
+        let last = u8::try_from(READ_TOGETHER_TRIES).unwrap();
+        assert_eq!(script((0..=last).map(Some).collect(), vec![vec![]; READ_TOGETHER_TRIES]), (Some(last), vec![]));
+    }
+
+    // #1971: a read of a voice whose voice model is not the worker's starts the worker again, as
+    // `InAppVoicevox` compares the models; one whose files are missing starts nothing, and with no
+    // worker the model changes nothing.
+    #[test]
+    fn a_voice_of_another_voice_model_is_told_apart() {
+        use astarot_tts::settings::Device;
+        use resource_budget::VoicevoxRead;
+        let model_of = |style: u32| match style {
+            3 | 1 => Some(PathBuf::from("/models/0.vvm")),
+            10 => Some(PathBuf::from("/models/5.vvm")),
+            _ => None,
+        };
+        let worker = Placement { runs: Device::Cpu, asked: Device::Gpu, model: PathBuf::from("/models/0.vvm") };
+        let asked = [VoicevoxAsk { device: Device::Gpu, style: 1 }, VoicevoxAsk { device: Device::Gpu, style: 10 }, VoicevoxAsk { device: Device::Cpu, style: 99 }];
+        let reads = |gpu: bool, other_model: bool| VoicevoxRead { gpu, other_model };
+        assert_eq!(
+            voicevox_reads(Some(&worker), Some(3), &asked, model_of),
+            (false, vec![reads(true, false), reads(true, true), reads(false, false)]),
+            "another voice of the worker's model, a voice of another model, a voice without its files"
+        );
+        assert!(voicevox_reads(Some(&worker), Some(10), &[], model_of).0, "the saved voice of another model");
+        assert!(!voicevox_reads(Some(&worker), None, &[], model_of).0, "no saved voice");
+        assert_eq!(voicevox_reads(None, Some(10), &asked, model_of), (false, vec![reads(true, false), reads(true, false), reads(false, false)]), "no worker");
+    }
+
+    // #1971: a proxy answer is spoken in Japanese or English whatever languages text to speech
+    // reads in (`speak_proxy_answer`): while a proxy session is open, a message read now may be in
+    // Japanese, which starts in-app VOICEVOX's worker. The test reads your language in English.
+    #[test]
+    fn a_proxy_session_may_speak_japanese_whatever_the_roles() {
+        assert_eq!(spoken_roles(vec!["multilingual"], false), ["multilingual"]);
+        assert_eq!(spoken_roles(vec!["multilingual"], true), ["multilingual", "japanese"]);
+        assert_eq!(spoken_roles(vec!["japanese", "multilingual"], true), ["japanese", "multilingual"]);
+        assert_eq!(spoken_roles(Vec::new(), true), ["japanese"]);
+
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        let voice = Arc::clone(core.voice().expect("the voice is made"));
+        let config = core.config();
+        let tab = config.read(keys::SELECTED_TAB_NO);
+        let mut your = config.read(keys::SELECTED_YOUR_LANGUAGES);
+        *your.tab_mut(&tab).and_then(crate::config::TabSlots::first_mut).expect("your language") = crate::config::LanguageChoice::new("English", "United States", true);
+        config.write(keys::SELECTED_YOUR_LANGUAGES, your).unwrap();
+        let settings = VoiceSettings::read_fields(&json!({ "mode": "original", "mic_mode": "off", "output_device": "Speakers" })).unwrap();
+        voice.bus.configure(settings);
+        assert!(voice.bus.set_enabled(true, None));
+        assert_eq!(core.voice_budget().spoken_roles, ["multilingual"]);
+        core.set_talk_proxy_open_for_test(true);
+        assert_eq!(core.voice_budget().spoken_roles, ["multilingual", "japanese"], "a proxy answer may be in Japanese");
+        core.set_talk_proxy_open_for_test(false);
+        assert_eq!(core.voice_budget().spoken_roles, ["multilingual"]);
+    }
+
     #[test]
     fn a_new_run_on_the_same_port_belongs_to_its_own_process() {
         // `test_owned_exit_before_first_pcm_and_port_reuse_keep_process_identity`: a request
@@ -2514,15 +2753,76 @@ mod tests {
     }
 }
 
+/// What the speech accepted asks in-app VOICEVOX for, as the resource budget reads it (#1971), and
+/// whether the saved voice (`saved_style`) is of another voice model than the worker's that runs.
+/// `model_of` looks a voice's model up as a start does: a read whose model is not the worker's
+/// starts the worker again, and one whose files are missing starts nothing.
+fn voicevox_reads(
+    placement: Option<&Placement>,
+    saved_style: Option<u32>,
+    asked: &[VoicevoxAsk],
+    model_of: impl Fn(u32) -> Option<PathBuf>,
+) -> (bool, Vec<resource_budget::VoicevoxRead>) {
+    let other_model = |style: u32| placement.is_some_and(|placement| model_of(style).is_some_and(|model| model != placement.model));
+    let reads = asked
+        .iter()
+        .map(|ask| resource_budget::VoicevoxRead { gpu: ask.device == astarot_tts::settings::Device::Gpu, other_model: other_model(ask.style) })
+        .collect();
+    (saved_style.is_some_and(other_model), reads)
+}
+
+/// How many times [`read_together`] reads again while the worker changes between its reads.
+const READ_TOGETHER_TRIES: usize = 4;
+
+/// Reads `placement` and `asked` as one state ([`Core::voice_budget`]): in-app VOICEVOX's worker
+/// and the speech bus keep them under locks of their own. The worker's is read again after the
+/// speech's, and both again while it changed meanwhile, so that a message that starts a worker
+/// and ends between the two reads is not missed by both. After [`READ_TOGETHER_TRIES`] changes in
+/// a row the last reads count: a worker takes milliseconds to change, the reads microseconds.
+fn read_together<P: PartialEq, A>(placement: impl Fn() -> P, asked: impl Fn() -> A) -> (P, A) {
+    let mut before = placement();
+    let mut tries = 0;
+    loop {
+        let devices = asked();
+        let after = placement();
+        tries += 1;
+        if after == before || tries == READ_TOGETHER_TRIES {
+            return (after, devices);
+        }
+        before = after;
+    }
+}
+
+/// The roles a message read now is read in while text to speech is on: the roles it reads, and
+/// Japanese while a proxy session is open, whose answers are spoken in Japanese or English
+/// whatever those roles are (`speak_proxy_answer`). Only Japanese starts something for a message:
+/// in-app VOICEVOX's worker.
+fn spoken_roles(mut roles: Vec<&'static str>, proxy_open: bool) -> Vec<&'static str> {
+    if proxy_open && !roles.contains(&"japanese") {
+        roles.push("japanese");
+    }
+    roles
+}
+
 /// The voice as the resource budget reads it ([`Core::voice_budget`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct VoiceBudget {
+    /// Text to speech is on, or a start of it is under way.
     pub tts_on: bool,
+    /// The roles a start reads in, while text to speech is off or starting; none while it is on.
     pub tts_roles: Vec<&'static str>,
+    /// The roles a message read now is read in, while text to speech is on ([`spoken_roles`]).
+    pub spoken_roles: Vec<&'static str>,
+    /// In-app VOICEVOX is saved to run on the GPU.
     pub voicevox_on_gpu: bool,
-    /// The Japanese voice's server, or in-app VOICEVOX, is loaded now.
-    pub japanese_held: bool,
-    /// The multilingual voice's server is loaded now.
-    pub multilingual_held: bool,
+    /// The saved voice is of another voice model than in-app VOICEVOX's worker that runs.
+    pub voicevox_other_model: bool,
+    /// In-app VOICEVOX's worker, starting or ready.
+    pub voicevox_running: Option<resource_budget::VoicevoxWorker>,
+    /// What in-app VOICEVOX is asked for by speech accepted and not ended
+    /// ([`astarot_tts::VoiceEventBus::voicevox_asks`]).
+    pub voicevox_asked: Vec<resource_budget::VoicevoxRead>,
     pub rvc_on: bool,
+    /// The conversion asked for, by the options its start took.
+    pub conversion: Option<resource_budget::Conversion>,
 }

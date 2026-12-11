@@ -308,6 +308,8 @@ impl Core {
             // The memories' sizes: one reading on a thread of its own, which ends by itself
             // within the device list's timeout.
             capacity: _,
+            // Counters of the starts under way, each brought back by the start's own guard.
+            budget_starts: _,
             // Dictionaries in memory, made from the settings; nothing runs.
             terms: _,
         } = self;

@@ -35,7 +35,7 @@ pub mod standby;
 pub mod warmup;
 
 pub use code::Code;
-pub use server::{Health, Hooks, SpeechServer, Stage, State};
+pub use server::{Health, Hooks, Placed, SpeechServer, Stage, State};
 pub use servers::SpeechServers;
 pub use profiles::{Capability, SpeechProfileSpec, WarmUp, PROFILES};
 pub use settings::{Profile, StartOptions};

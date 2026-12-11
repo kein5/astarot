@@ -638,6 +638,62 @@ fn speech_servers_the_switch_starts_are_its_own_and_go_with_it() {
     run.ui.stop();
 }
 
+// #1971 (decided on 2026-12-11): a server TTS reads with that ends turns TTS off, and in-app
+// VOICEVOX's worker, which read Japanese beside it, ends with it, as at the switch's OFF.
+#[test]
+fn a_server_end_that_turns_tts_off_ends_in_app_voicevox_too() {
+    let models = tempfile::tempdir().unwrap();
+    let model = models.path().join("tts.gguf");
+    std::fs::write(&model, b"GGUF\0\0\0\0\0\0\0\0").unwrap();
+    let row = |model: &str| json!({ "model": model, "vad_model": "", "diarization_model": "", "voice_file": "", "device": "auto", "low_latency": false });
+    let speech = json!({ "version": 1, "profiles": { "japanese": row(""), "multilingual": row(model.canonicalize().unwrap().to_str().unwrap()), "asr": row("") } });
+    // The microphone's speech is English, read by the bundled multilingual server; chat is read in
+    // Japanese by in-app VOICEVOX.
+    let saved = json!({ "SPEECH_SERVER_SETTINGS": speech, "REALTIME_ASR_SETTINGS": { "mic": { "language": "en-US" } } });
+    let run = start_with(saved, Platform::Windows, FakeVoice::new(), FakeAudio::new(), true);
+    place_voicevox(&run.ui.dir, true);
+    let changed = run.settings(json!({ "mode": "original", "mic_mode": "original", "output_device": OUTPUT, "multilingual_server": "bundled", "japanese_engine": "voicevox_core",
+        "engine_voice_id": "3", "engine_voice_speaker": "ずんだもん", "engine_voice_style": "ノーマル" }));
+    assert_eq!(changed["status"], 200, "{changed}");
+    let voicevox = || run.ui.ok("/get/data/tts_engine_voices", Some(json!({ "engine": "voicevox_core", "url": "", "request_id": "v-1" })))["voicevox"]["state"].clone();
+    let on = run.enable();
+    assert_eq!(on["status"], 200, "{on}");
+    assert_eq!(voicevox(), "ready");
+    assert_eq!(run.ui.ok("/get/data/speech_server_state", None)["multilingual"]["state"], "ready");
+    run.ui.ok("/run/stop_speech_server", Some(json!({ "profile": "multilingual" })));
+    eventually("TTS follows the server's stop", || run.status()["tts_enabled"] == false);
+    eventually("the worker ends with it", || voicevox() == "stopped");
+    run.ui.stop();
+}
+
+// #1971: an ON that fails after in-app VOICEVOX's worker started leaves it as it leaves the
+// servers it started: not running. The next ON starts it again.
+#[test]
+fn a_failed_on_leaves_no_in_app_voicevox_worker() {
+    let saved = json!({ "REALTIME_ASR_SETTINGS": { "mic": { "language": "en-US" } } });
+    let run = start(saved, Platform::Windows);
+    place_voicevox(&run.ui.dir, true);
+    let english = FakeTts::speechcpp(0.1);
+    let before_the_save = run.generation();
+    let changed = run.settings(json!({ "mode": "original", "mic_mode": "original", "output_device": OUTPUT, "multilingual_url": english.url, "japanese_engine": "voicevox_core",
+        "engine_voice_id": "3", "engine_voice_speaker": "ずんだもん", "engine_voice_style": "ノーマル" }));
+    assert_eq!(changed["status"], 200, "{changed}");
+    let voicevox = || run.ui.ok("/get/data/tts_engine_voices", Some(json!({ "engine": "voicevox_core", "url": "", "request_id": "v-1" })))["voicevox"]["state"].clone();
+    // The English server is checked after the worker started.
+    english.set_healthy(false);
+    assert_eq!(error_code(&run.enable()), "speech_server_not_ready");
+    assert_eq!(run.status()["tts_enabled"], false);
+    assert_eq!(voicevox(), "stopped");
+    english.set_healthy(true);
+    assert_eq!(run.enable()["result"]["tts_enabled"], true);
+    assert_eq!(voicevox(), "ready");
+    // An ON refused while text to speech is on leaves the worker that reads.
+    assert_eq!(error_code(&run.ui.request("/run/enable_tts", Some(json!({ "generation": before_the_save })))), "tts_state_changed");
+    assert_eq!(voicevox(), "ready");
+    run.ui.ok("/run/disable_tts", None);
+    run.ui.stop();
+}
+
 // #2006: a TTS model file that a later speech.cpp reads, or of a kind this one does not run, is told
 // by its own code when the switch starts its server, not as the general failure or as a damaged file.
 // (The stand-in reads a file that begins with "GGUF NEWER" or "GGUF FOREIGN" as speech.cpp 0.15.0

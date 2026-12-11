@@ -8,6 +8,15 @@ use serde_json::{Map, Value};
 
 pub use astarot_voicevox::protocol::Device;
 
+/// What in-app VOICEVOX is asked for to read a message: the device and the voice (a style id),
+/// whose voice model the worker loads. A worker started for another device or voice model is
+/// started again for it (`InAppVoicevox`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoicevoxAsk {
+    pub device: Device,
+    pub style: u32,
+}
+
 use crate::error::TtsError;
 use crate::events::{Source, SpeechMessageEvent};
 use crate::model_options::{SynthesisOptions, SAFE_SEED_MAX};
@@ -665,6 +674,14 @@ impl VoiceSettings {
     /// Windows and the CPU elsewhere (Linux has no GPU route, ADR-019).
     pub fn voicevox_device_on(&self, platform: Platform) -> Device {
         if platform == Platform::Windows && self.voicevox_core_device == "gpu" { Device::Gpu } else { Device::Cpu }
+    }
+
+    /// What in-app VOICEVOX is asked for to read `event` by these settings, when they read it
+    /// with in-app VOICEVOX ([`VoiceSettings::request_for`]).
+    pub fn voicevox_ask_for(&self, event: &SpeechMessageEvent) -> Option<VoicevoxAsk> {
+        // In-app VOICEVOX needs no server: the request is known without the bundled ones.
+        let request = self.request_for(event, None).ok()?;
+        Some(VoicevoxAsk { device: request.voicevox_device?, style: request.voice.parse().ok()? })
     }
 
     /// The saved URL of an installed engine (`voicevox`, `coeiroink`, `aivis`, `sharevox`).

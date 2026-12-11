@@ -63,7 +63,7 @@ On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the fi
 2. In the phrase's audio row, press "Record". It cannot be pressed until the phrase has words.
 3. The row shows each step, such as "Recording: reading the phrase aloud…". When it ends, the row says that the recorded voice plays instead of reading the phrase aloud.
 
-"Stop" ends the recording and keeps nothing. The audio the phrase had before stays.
+"Stop" ends the recording and keeps nothing. The audio the phrase had before stays. Turning off "Text to speech (TTS)" ends the recording the same way.
 
 - When "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On", the recording keeps the voice converted with the voice model chosen under Settings → "Voice changer (RVC)". A voice whose terms do not allow a voice changer is kept as it is. In this case, turn off "Voice changer (RVC)" on the main screen while you record: the recording converts the voice on its own.
 - The voice for the phrase's language has to be ready. Wait until "Text to speech (TTS)" has started before you record.

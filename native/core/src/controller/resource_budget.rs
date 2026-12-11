@@ -28,10 +28,11 @@ use astarot_tts::settings::VoiceSettings;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use super::audio_devices::Source;
 use super::readiness::Feature;
 
 const MIB: u64 = 1 << 20;
@@ -315,15 +316,35 @@ pub fn over_budget(budget: &Budget) -> BTreeMap<Feature, OverBudget> {
     held
 }
 
-/// The catalog id of a downloaded model's file: the folder under `downloaded_models` it is in
-/// (`downloaded_models/<id>/<revision>/<file>`), when it is one of `known`.
-fn catalog_id<'a>(path: &str, known: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
-    let components: Vec<String> = Path::new(path).components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
-    known.into_iter().find(|id| components.iter().any(|part| part == id))
+fn realtime_index(source: Source) -> usize {
+    match source {
+        Source::Mic => 0,
+        Source::Speaker => 1,
+    }
 }
 
-fn load_of(path: &str, table: &[(&'static str, Load)]) -> Option<Load> {
-    let id = catalog_id(path, table.iter().map(|(id, _)| *id))?;
+/// The folder the downloads put each model in, beside the settings (`downloads.rs`).
+const DOWNLOADED_MODELS: &str = "downloaded_models";
+
+/// The catalog id of a downloaded model's file: the folder it is in under the app's own
+/// download folder, written as any of `roots` (`<root>/<id>/<revision>/<file>`), when it is one of
+/// `known`. A file anywhere else is not one the table measured, whatever its folders are named.
+fn catalog_id<'a>(path: &str, roots: &[&Path], known: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let rest = roots.iter().find_map(|root| Path::new(path).strip_prefix(root).ok())?;
+    let components: Vec<String> = rest.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
+    let [id, _revision, _file] = components.as_slice() else { return None };
+    known.into_iter().find(|known| known == id)
+}
+
+/// `folder` as the OS resolves it (`fs::canonicalize`), when that is written otherwise: on Windows
+/// with the `\\?\` prefix, and elsewhere through the links in its path. A speech.cpp start keeps
+/// its model's resolved path (#1971), and the saved settings keep the path the download wrote.
+fn resolved(folder: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(folder).ok().filter(|resolved| resolved != folder)
+}
+
+fn load_of(path: &str, roots: &[&Path], table: &[(&'static str, Load)]) -> Option<Load> {
+    let id = catalog_id(path, roots, table.iter().map(|(id, _)| *id))?;
     table.iter().find(|(each, _)| *each == id).map(|(_, load)| *load)
 }
 
@@ -334,6 +355,19 @@ pub fn speech_placement(device: &str, gpu_present: bool) -> Placement {
     if device == "cpu" || !gpu_present { Placement::Ram } else { Placement::Gpu }
 }
 
+/// Where a start of a speech.cpp profile not running yet would run: [`speech_placement`], except
+/// that `auto` runs on the CPU when the latest `auto` start of this run did
+/// ([`Running::auto_on_cpu`]). Before any `auto` start, `auto` with a separate GPU is taken to
+/// choose it, as it does wherever the Vulkan build computes.
+fn start_placement(device: &str, gpu_present: bool, auto_on_cpu: bool) -> Placement {
+    if device == "auto" && auto_on_cpu { Placement::Ram } else { speech_placement(device, gpu_present) }
+}
+
+/// Where a speech.cpp server that runs computes: where its start placed it.
+fn run_placement(server: &RunningServer, gpu_present: bool) -> Placement {
+    if server.on_cpu || !gpu_present { Placement::Ram } else { Placement::Gpu }
+}
+
 fn placed(load: Load, placement: Placement) -> Load {
     match placement {
         Placement::Gpu => load,
@@ -341,26 +375,124 @@ fn placed(load: Load, placement: Placement) -> Load {
     }
 }
 
-/// What each switch is predicted to use with the saved settings.
+/// A bundled speech.cpp server that runs now, as its start placed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunningServer {
+    /// The model file its start loaded.
+    pub model: String,
+    /// It computes on the CPU: its start chose the CPU build or the device `cpu`.
+    pub on_cpu: bool,
+}
+
+/// What runs now, as the starts placed it: a model that runs counts where it runs and as the
+/// model it is, whatever the settings saved since say (#1971).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Running {
+    /// The bundled speech.cpp servers that run (preparing, ready or stopping), by profile.
+    pub servers: Vec<(Profile, RunningServer)>,
+    /// The latest start of this run that asked for `auto` computes on the CPU, as the next one
+    /// would ([`astarot_speech_server::SpeechServers::auto_on_cpu`]).
+    pub auto_on_cpu: bool,
+    /// In-app VOICEVOX's worker, starting or ready.
+    pub voicevox: Option<VoicevoxWorker>,
+}
+
+/// In-app VOICEVOX's worker, starting or ready (`InAppVoicevox::placement`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoicevoxWorker {
+    /// It computes on the GPU.
+    pub on_gpu: bool,
+    /// Its start asked for the GPU: a message read on the other device replaces it.
+    pub asked_gpu: bool,
+}
+
+/// What a read asks in-app VOICEVOX for ([`Settings::voicevox_asked`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VoicevoxRead {
+    /// It asks for the GPU rather than the CPU.
+    pub gpu: bool,
+    /// It reads a voice of another voice model than the worker's that runs, which it starts again
+    /// for it (`InAppVoicevox::model_of`). False while no worker runs, and for a voice whose
+    /// files are missing: that read starts nothing.
+    pub other_model: bool,
+}
+
+impl Running {
+    fn server(&self, profile: Profile) -> Option<&RunningServer> {
+        self.servers.iter().find(|(each, _)| *each == profile).map(|(_, server)| server)
+    }
+}
+
+/// A conversion as the voice changer runs it: whether it is RVC, and on which device.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conversion {
+    pub rvc: bool,
+    /// The device of its options (`auto` when they name none).
+    pub device: String,
+}
+
+/// What each switch is predicted to use with the saved settings, and what runs.
 pub struct Settings<'a> {
+    /// The app's own download folder: a model is known only there.
+    pub models_root: &'a Path,
+    /// The same folder as the OS resolves it, where that is written otherwise (`resolved`): a
+    /// start loads its model by the resolved path.
+    pub models_root_resolved: Option<&'a Path>,
     pub transcription_engine: &'a Value,
     /// Whether the VAD of Mic input's and of Listening's recorder is on (`MIC_ENABLE_VAD`,
     /// `SPEAKER_ENABLE_VAD`): under a cloud engine it runs on the bundled recognition server.
     pub vad: (bool, bool),
+    /// Whether a realtime session of Mic input, and of Listening, is on, or a start of one is
+    /// under way: it listens through the realtime settings' server, whatever the transcription
+    /// engine (a session started from Settings, #1971).
+    pub realtime_sessions: (bool, bool),
+    /// The bundled server Listening's realtime session listens through, while one is on: a save of
+    /// the settings does not move it, so it counts whatever they say since. None while no session
+    /// listens through one, when the saved settings say where a start listens.
+    pub listening_server: Option<Profile>,
     pub realtime: &'a RealtimeAsrSettings,
     pub speech_servers: &'a SpeechServerSettings,
+    pub running: &'a Running,
     pub voice: &'a VoiceSettings,
-    /// The roles text to speech reads in (`japanese`, `multilingual`), as its start chooses them
-    /// from the modes and the languages: a server of a role it does not read is not started.
+    /// The roles a start of text to speech reads in (`japanese`, `multilingual`), as it chooses
+    /// them from the modes and the languages: a server of a role it does not read is not started.
+    /// None while it is on and no start is under way: a change of tab starts no server.
     pub tts_roles: &'a [&'static str],
-    /// In-app VOICEVOX runs on the GPU (DirectML, Windows) rather than the CPU.
+    /// The roles a message read now is read in, while text to speech is on, Japanese also while a
+    /// proxy session may answer in it: in-app VOICEVOX starts its worker for the next message
+    /// (`InAppVoicevox::synthesize`), where a speech.cpp server is started only by a start of
+    /// text to speech.
+    pub spoken_roles: &'a [&'static str],
+    /// Text to speech is on, or a start of it is under way: the servers and the worker that run
+    /// count until they are released, whatever engine or server the settings name now.
+    pub tts_on: bool,
+    /// In-app VOICEVOX is saved to run on the GPU (DirectML, Windows) rather than the CPU: where
+    /// a worker not started yet runs, and where a start or the next message read in Japanese
+    /// moves one asked for the other device.
     pub voicevox_on_gpu: bool,
+    /// The saved voice is of another voice model than in-app VOICEVOX's worker that runs: a start
+    /// or the next message read in Japanese starts the worker again ([`VoicevoxRead::other_model`]).
+    pub voicevox_other_model: bool,
+    /// What in-app VOICEVOX is asked for by the messages queued or speaking and by speech made
+    /// apart from the queue, each as it was accepted (`VoiceEventBus::voicevox_asks`): a change
+    /// of tab leaves them, and one asked for another device than the worker's start, or for a
+    /// voice of another voice model, replaces the worker. Counted while text to speech is on.
+    pub voicevox_asked: &'a [VoicevoxRead],
     pub direct: &'a DirectSettings,
+    /// The conversion that runs, with the options its start took; None while none runs, when the
+    /// saved settings say what a start converts.
+    pub conversion: Option<&'a Conversion>,
     /// The local translation's model on the CPU: the one loaded while translation is on, else
     /// the one the selected tab would load.
     pub local_translation_weight: Option<&'a str>,
     /// The local translation's model runs, or would run, on a GPU, where it is not measured.
     pub local_translation_off_cpu: bool,
+}
+
+/// Listening runs on a recognition server of its own (#1242): the one its realtime session listens
+/// through, or as the saved settings start it, with a model of its own.
+fn listening_apart(settings: &Settings<'_>) -> bool {
+    settings.listening_server.map_or_else(|| settings.speech_servers.profile(Profile::Asr).listening_apart(), |profile| profile == Profile::AsrListening)
 }
 
 /// The predicted load of every switch, in the order of [`Feature::ALL`], with or without a
@@ -372,49 +504,102 @@ pub fn loads(settings: &Settings<'_>, gpu_present: bool) -> [Load; 6] {
 /// What every switch is predicted to use, in the order of [`Feature::ALL`], with or without a
 /// separate GPU: [`loads`] with whether each was measured and its CPU level.
 pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6] {
-    let speech = |profile: Profile, table: &[(&'static str, Load)]| {
-        let profile = settings.speech_servers.profile(profile);
-        let placement = speech_placement(&profile.device, gpu_present);
-        Prediction::of(load_of(&profile.model, table).map(|load| placed(load, placement)), steady(placement))
+    let running = settings.running;
+    let roots = [settings.models_root, settings.models_root_resolved.unwrap_or(settings.models_root)];
+    // A server that runs counts as its start placed it, with the model it loaded; one that does
+    // not, as a start would place it with the saved settings.
+    let speech = |profile: Profile, model: &str, device: &str, table: &[(&'static str, Load)]| {
+        let (model, placement) = match running.server(profile) {
+            Some(server) => (server.model.as_str(), run_placement(server, gpu_present)),
+            None => (model, start_placement(device, gpu_present, running.auto_on_cpu)),
+        };
+        Prediction::of(load_of(model, &roots, table).map(|load| placed(load, placement)), steady(placement))
     };
     // A source uses the bundled recognition server when the local engine listens through it, and
-    // also under a cloud engine while its recorder's VAD (Silero on that server) is on.
+    // also under a cloud engine while its recorder's VAD (Silero on that server) is on, or its
+    // realtime session (started from Settings) listens through it.
     let local_engine = settings.transcription_engine.as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
-    let uses_server = |vad: bool| settings.realtime.bundled() && (local_engine || vad);
-    let recognition = if uses_server(settings.vad.0) { speech(Profile::Asr, &ASR_LOADS) } else { Prediction::default() };
+    let uses_server = |vad: bool, session: bool| settings.realtime.bundled() && (local_engine || vad || session);
+    let asr = settings.speech_servers.profile(Profile::Asr);
+    let recognition = if uses_server(settings.vad.0, settings.realtime_sessions.0) { speech(Profile::Asr, &asr.model, &asr.device, &ASR_LOADS) } else { Prediction::default() };
     // Listening with a model of its own runs it on a server of its own, on the `asr` profile's
     // device (#1242).
-    let asr = settings.speech_servers.profile(Profile::Asr);
-    let asr_placement = speech_placement(&asr.device, gpu_present);
-    let listening = if !uses_server(settings.vad.1) {
+    let listening = if !uses_server(settings.vad.1, settings.realtime_sessions.1) {
         Prediction::default()
+    } else if listening_apart(settings) {
+        speech(Profile::AsrListening, &asr.listening_model, &asr.device, &ASR_LOADS)
     } else {
-        let model = if asr.listening_apart() { &asr.listening_model } else { &asr.model };
-        Prediction::of(load_of(model, &ASR_LOADS).map(|load| placed(load, asr_placement)), steady(asr_placement))
+        speech(Profile::Asr, &asr.model, &asr.device, &ASR_LOADS)
     };
     let voice = settings.voice;
+    let reads = |role: &str| settings.tts_roles.contains(&role);
+    // What a start would load for the roles it reads in, and while text to speech is on or
+    // starting also what it holds: a server or a worker that runs counts until it is released.
+    let japanese_server = reads("japanese") && voice.japanese_engine == astarot_tts::settings::SPEECHCPP && voice.japanese_server == "bundled";
+    // In-app VOICEVOX also while text to speech is on and a message read now is in Japanese: the
+    // message starts its worker, as the engine may have been chosen since the start.
+    let in_app = voice.japanese_engine == astarot_tts::settings::VOICEVOX_CORE
+        && (reads("japanese") || (settings.tts_on && settings.spoken_roles.contains(&"japanese")));
+    let multilingual_server = reads("multilingual") && voice.multilingual_server == "bundled";
     let mut tts = Prediction::default();
-    if settings.tts_roles.contains(&"japanese") {
-        if voice.japanese_engine == astarot_tts::settings::SPEECHCPP && voice.japanese_server == "bundled" {
-            tts = tts.and(speech(Profile::Japanese, &TTS_LOADS));
-        } else if voice.japanese_engine == astarot_tts::settings::VOICEVOX_CORE {
-            let on_gpu = settings.voicevox_on_gpu && gpu_present;
-            let (placement, cpu) = if on_gpu { (Placement::Gpu, CpuLoad::Light) } else { (Placement::Ram, CpuLoad::Medium) };
-            tts = tts.and(Prediction::of(Some(placed(VOICEVOX_IN_APP, placement)), cpu));
+    for (started, profile) in [(japanese_server, Profile::Japanese), (multilingual_server, Profile::Multilingual)] {
+        if started || (settings.tts_on && running.server(profile).is_some()) {
+            let saved = settings.speech_servers.profile(profile);
+            tts = tts.and(speech(profile, &saved.model, &saved.device, &TTS_LOADS));
         }
     }
-    if settings.tts_roles.contains(&"multilingual") && voice.multilingual_server == "bundled" {
-        tts = tts.and(speech(Profile::Multilingual, &TTS_LOADS));
+    let on_separate_gpu = |on_gpu: bool| on_gpu && gpu_present;
+    let voicevox = |on_gpu: bool| {
+        let (placement, cpu) = if on_separate_gpu(on_gpu) { (Placement::Gpu, CpuLoad::Light) } else { (Placement::Ram, CpuLoad::Medium) };
+        Prediction::of(Some(placed(VOICEVOX_IN_APP, placement)), cpu)
+    };
+    // The devices the next reads ask for: the saved one for a start or a message read now in
+    // Japanese, and while text to speech is on, the one each message queued or speaking, or
+    // speech made apart from the queue, was accepted with, which a change of tab leaves. Turned
+    // off, by its switch or as a server it reads with ends, it empties the queue, stops a saved
+    // phrase being recorded and ends the worker, one still starting included (`stop_with_tts`):
+    // a worker that runs while it is off and no start is under way is one that is ending, and it
+    // counts as nothing, as a switch that is off does.
+    let messages = if settings.tts_on { settings.voicevox_asked } else { &[] };
+    let saved = VoicevoxRead { gpu: settings.voicevox_on_gpu, other_model: settings.voicevox_other_model };
+    let asked: Vec<VoicevoxRead> = in_app.then_some(saved).into_iter().chain(messages.iter().copied()).collect();
+    match running.voicevox {
+        Some(worker) if settings.tts_on || in_app => {
+            tts = tts.and(voicevox(worker.on_gpu));
+            // A read asked for another device than the worker's start, or for a voice of another
+            // voice model, replaces the worker once it has ended it: the device it asks for counts
+            // too where it is another memory, so that nothing else takes that memory meanwhile.
+            let replaces = |read: &VoicevoxRead| {
+                (read.gpu != worker.asked_gpu || read.other_model) && on_separate_gpu(read.gpu) != on_separate_gpu(worker.on_gpu)
+            };
+            if let Some(read) = asked.iter().find(|read| replaces(read)) {
+                tts = tts.and(voicevox(read.gpu));
+            }
+        }
+        Some(_) => {}
+        // Without a worker, the next read starts one where it asks: each memory once.
+        None => {
+            for separate in [true, false] {
+                if let Some(read) = asked.iter().find(|read| on_separate_gpu(read.gpu) == separate) {
+                    tts = tts.and(voicevox(read.gpu));
+                }
+            }
+        }
     }
     let direct = settings.direct;
     // The switch starts only a conversion saved as converted, with RVC (useVoiceControls.ts): with
-    // another mode it loads nothing.
-    let rvc = if direct.mode == DirectMode::Converted && direct.engine == "rvc" {
-        match (gpu_present, direct.rvc_device.as_str()) {
+    // another mode it loads nothing. One that runs counts by the options its start took.
+    let saved = Conversion { rvc: direct.mode == DirectMode::Converted && direct.engine == "rvc", device: direct.rvc_device.clone() };
+    let conversion = settings.conversion.unwrap_or(&saved);
+    let rvc = if conversion.rvc {
+        match (gpu_present, conversion.device.as_str()) {
             // Automatic takes CUDA where it can (the worker's `auto`): counted as CUDA, the
             // larger, so that it is never under the use.
             (true, "cuda" | "auto" | "") => Prediction::of(Some(RVC_CUDA), CpuLoad::Medium),
             (true, "directml") => Prediction::of(Some(RVC_DIRECTML), CpuLoad::Medium),
+            // DirectML asked for without a separate GPU runs on the integrated one, in the main
+            // memory (the worker leaves an integrated GPU for the CPU only under Automatic).
+            (false, "directml") => Prediction::of(Some(RVC_DIRECTML.in_ram()), CpuLoad::Medium),
             // On the CPU, which runs it only when it is fast enough, or without a separate GPU:
             // not measured.
             (_, "cpu") | (false, "cuda" | "auto" | "") => Prediction::of(None, CpuLoad::Heavy),
@@ -440,7 +625,72 @@ pub(crate) struct Capacity {
     started: AtomicBool,
 }
 
+/// The starts of the main switches under way, one count per switch of [`Feature::ALL`]: a switch
+/// counts as on from the moment its enable request is taken, not only once its model has loaded,
+/// so that the switches' answer sent meanwhile counts it. Text to speech counts its own
+/// ([`Core::voice_budget`]). Apart, the starts of a realtime session of Mic input and of
+/// Listening, which listen through the bundled server whatever the transcription engine.
+#[derive(Default)]
+pub(crate) struct Starts {
+    features: [AtomicUsize; 6],
+    realtime: [AtomicUsize; 2],
+}
+
+/// A start of a main switch under way ([`Core::budget_start`]), or of a realtime session
+/// ([`Core::budget_realtime_start`]); dropped, it ends.
+pub(crate) struct StartUnderWay<'a> {
+    core: &'a Core,
+    index: usize,
+    realtime: Option<usize>,
+}
+
+impl Drop for StartUnderWay<'_> {
+    fn drop(&mut self) {
+        let starts = &self.core.budget_starts;
+        starts.features[self.index].fetch_sub(1, Ordering::SeqCst);
+        if let Some(realtime) = self.realtime {
+            starts.realtime[realtime].fetch_sub(1, Ordering::SeqCst);
+        }
+        // Started or not, the switches' answer follows now.
+        self.core.readiness_watch().poke();
+    }
+}
+
 impl Core {
+    /// Counts a start of `feature` as on until the guard it returns is dropped, at the end of the
+    /// start, and has the switches' answer worked out again now, not only at the next line the
+    /// core sends.
+    pub(crate) fn budget_start(&self, feature: Feature) -> StartUnderWay<'_> {
+        self.start_under_way(feature, None)
+    }
+
+    /// [`Core::budget_start`] of `source`'s switch for a start of its realtime session, which
+    /// also counts the bundled server it listens through whatever the transcription engine.
+    pub(crate) fn budget_realtime_start(&self, source: Source) -> StartUnderWay<'_> {
+        self.start_under_way(Feature::transcription(source), Some(realtime_index(source)))
+    }
+
+    fn start_under_way(&self, feature: Feature, realtime: Option<usize>) -> StartUnderWay<'_> {
+        let index = Budget::index(feature);
+        self.budget_starts.features[index].fetch_add(1, Ordering::SeqCst);
+        if let Some(realtime) = realtime {
+            self.budget_starts.realtime[realtime].fetch_add(1, Ordering::SeqCst);
+        }
+        self.readiness_watch().poke();
+        StartUnderWay { core: self, index, realtime }
+    }
+
+    /// Whether a start of `feature` is under way ([`Core::budget_start`]).
+    fn starting(&self, feature: Feature) -> bool {
+        self.budget_starts.features[Budget::index(feature)].load(Ordering::SeqCst) > 0
+    }
+
+    /// Whether `source`'s realtime session is on or a start of it is under way
+    /// ([`Core::budget_realtime_start`]): it listens through the realtime settings' server.
+    pub(crate) fn realtime_session_counted(&self, source: Source) -> bool {
+        self.realtime_session_on(source) || self.budget_starts.realtime[realtime_index(source)].load(Ordering::SeqCst) > 0
+    }
+
     /// Starts reading the memories' sizes at the end of the start-up, whether safe mode is on or
     /// not, so that they are known before a switch can be pressed or safe mode is turned on.
     pub(crate) fn start_reading_machine(&self) {
@@ -503,40 +753,60 @@ impl Core {
             (None, false)
         };
         let voice = self.voice_budget();
-        // Text to speech that is on also holds the voices it loaded for another tab until they
-        // are released; one that is off loads the roles its start chooses.
-        let mut tts_roles = voice.tts_roles.clone();
-        for (role, held) in [("japanese", voice.japanese_held), ("multilingual", voice.multilingual_held)] {
-            if voice.tts_on && held && !tts_roles.contains(&role) {
-                tts_roles.push(role);
-            }
-        }
+        let hub = self.speech_servers().hub();
+        let running = Running {
+            servers: Profile::ALL
+                .into_iter()
+                .filter_map(|profile| hub.placed(profile).map(|run| (profile, RunningServer { on_cpu: run.on_cpu(), model: run.model })))
+                .collect(),
+            auto_on_cpu: hub.auto_on_cpu(),
+            voicevox: voice.voicevox_running,
+        };
+        let models_root = config.environment().state_dir.join(DOWNLOADED_MODELS);
+        let models_root_resolved = resolved(&models_root);
+        // A realtime session listens through the bundled server whatever the engine: also one
+        // started from Settings while the main switch shows off.
+        let sessions = (self.realtime_session_counted(Source::Mic), self.realtime_session_counted(Source::Speaker));
         let settings = Settings {
+            models_root: &models_root,
+            models_root_resolved: models_root_resolved.as_deref(),
             transcription_engine: &config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
             vad: (config.read(keys::MIC_ENABLE_VAD), config.read(keys::SPEAKER_ENABLE_VAD)),
+            realtime_sessions: sessions,
+            listening_server: self.realtime_server(Source::Speaker),
             realtime: &config.read(keys::REALTIME_ASR_SETTINGS),
             speech_servers: &speech_servers,
+            running: &running,
             voice: &config.read(keys::VOICE_SETTINGS),
-            tts_roles: &tts_roles,
+            tts_roles: &voice.tts_roles,
+            spoken_roles: &voice.spoken_roles,
+            tts_on: voice.tts_on,
             voicevox_on_gpu: voice.voicevox_on_gpu,
+            voicevox_other_model: voice.voicevox_other_model,
+            voicevox_asked: &voice.voicevox_asked,
             direct: &config.read(keys::DIRECT_VOICE_SETTINGS),
+            conversion: voice.conversion.as_ref(),
             local_translation_weight: weight.as_deref(),
             local_translation_off_cpu,
         };
         let predictions = predictions(&settings, machine.gpu.is_some());
+        // A switch is on as it shows: its setting, or its realtime session (whose start turns the
+        // recorder's setting off) until it ends or fails, or a start of it under way.
         let on = [
-            translation_on,
-            config.read(keys::ENABLE_TRANSCRIPTION_SEND),
-            config.read(keys::ENABLE_TRANSCRIPTION_RECEIVE),
-            config.read(keys::ENABLE_OCR_CAPTURE),
+            translation_on || self.starting(Feature::Translation),
+            config.read(keys::ENABLE_TRANSCRIPTION_SEND) || self.realtime_session_on(Source::Mic) || self.starting(Feature::TranscriptionSend),
+            config.read(keys::ENABLE_TRANSCRIPTION_RECEIVE) || self.realtime_session_on(Source::Speaker) || self.starting(Feature::TranscriptionReceive),
+            config.read(keys::ENABLE_OCR_CAPTURE) || self.starting(Feature::Ocr),
             voice.tts_on,
-            voice.rvc_on,
+            voice.rvc_on || self.starting(Feature::Rvc),
         ];
         // Both sources use the one bundled server only with the local engine, or under a cloud
-        // engine with the VAD of both recorders on, and Listening without a model of its own.
+        // engine with the VAD of each recorder on or its realtime session, and Listening without a
+        // model of its own.
         let local_engine = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE).as_str() == Some(crate::languages::LOCAL_SPEECH_ENGINE);
-        let both_use_server = local_engine || (config.read(keys::MIC_ENABLE_VAD) && config.read(keys::SPEAKER_ENABLE_VAD));
-        let recognition_apart = speech_servers.profile(Profile::Asr).listening_apart() || !both_use_server;
+        let uses = |vad: bool, session: bool| local_engine || vad || session;
+        let both_use_server = uses(config.read(keys::MIC_ENABLE_VAD), sessions.0) && uses(config.read(keys::SPEAKER_ENABLE_VAD), sessions.1);
+        let recognition_apart = listening_apart(&settings) || !both_use_server;
         Some(Outlook { machine, vram_limit, ram_limit, predictions, on, recognition_apart })
     }
 }
@@ -680,15 +950,26 @@ mod tests {
         let voice = VoiceSettings::read_fields(&json!({ "japanese_engine": "speechcpp", "japanese_server": "bundled", "multilingual_server": "external" })).unwrap();
         let direct = DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "cuda" }));
         let engine = json!("SpeechCpp");
+        let none = Running::default();
         let settings = Settings {
+            models_root: Path::new(root),
+            models_root_resolved: None,
             transcription_engine: &engine,
             vad: (false, false),
+            realtime_sessions: (false, false),
+            listening_server: None,
             realtime: &realtime,
             speech_servers: &servers,
+            running: &none,
             voice: &voice,
             tts_roles: &["japanese"],
+            spoken_roles: &[],
+            tts_on: false,
             voicevox_on_gpu: true,
+            voicevox_other_model: false,
+            voicevox_asked: &[],
             direct: &direct,
+            conversion: None,
             local_translation_weight: Some("nllb-200-distilled-600M-ct2-int8"),
             local_translation_off_cpu: false,
         };
@@ -705,6 +986,12 @@ mod tests {
         // Under a cloud engine, a recorder whose VAD is on uses the bundled server and its model.
         let vad = loads(&Settings { transcription_engine: &cloud, vad: (true, false), ..settings }, true);
         assert_eq!(vad[1..3], [ASR, Load::default()]);
+        // So does a source whose realtime session, started from Settings, listens through it.
+        let session = loads(&Settings { transcription_engine: &cloud, realtime_sessions: (false, true), ..settings }, true);
+        assert_eq!(session[1..3], [Load::default(), ASR]);
+        let external = RealtimeAsrSettings::from_stored(&json!({ "server": "external" }));
+        let session_elsewhere = loads(&Settings { transcription_engine: &cloud, realtime_sessions: (true, true), realtime: &external, ..settings }, true);
+        assert_eq!(session_elsewhere[1..3], [Load::default(), Load::default()], "a session on an external server");
         assert_eq!(quiet[4], Load::default());
         let voicevox = VoiceSettings::read_fields(&json!({ "japanese_engine": "voicevox_core", "multilingual_server": "external" })).unwrap();
         assert_eq!(loads(&Settings { voice: &voicevox, ..settings }, true)[4], VOICEVOX_IN_APP);
@@ -719,6 +1006,15 @@ mod tests {
         assert_eq!(loads(&Settings { speech_servers: &apart, ..settings }, true)[1..3], [ASR, Load::mib(715, 127)]);
         let same = speech_servers(json!({ "asr": { "model": model("qwen3-asr-06b-q8", "q.gguf"), "listening_model": model("qwen3-asr-06b-q8", "q.gguf") } }));
         assert_eq!(loads(&Settings { speech_servers: &same, ..settings }, true)[1..3], [ASR, ASR]);
+        // Listening's realtime session counts the server it listens through: a save of the
+        // settings since does not move it. Its own model, taken away since, still runs on the GPU.
+        let own = Running { servers: vec![(Profile::AsrListening, RunningServer { model: model("reazonspeech-v2-q8", "r.gguf"), on_cpu: false })], ..Running::default() };
+        let taken_away = speech_servers(json!({ "asr": { "model": model("qwen3-asr-06b-q8", "q.gguf"), "device": "cpu" } }));
+        let session = Settings { transcription_engine: &cloud, realtime_sessions: (false, true), speech_servers: &taken_away, running: &own, ..settings };
+        assert_eq!(loads(&Settings { listening_server: Some(Profile::AsrListening), ..session }, true)[1..3], [Load::default(), Load::mib(715, 127)]);
+        assert_eq!(loads(&session, true)[1..3], [Load::default(), ASR.in_ram()], "no session: as a start would run with the saved settings");
+        // One on Mic input's server keeps it, though a model of its own is saved since.
+        assert_eq!(loads(&Settings { speech_servers: &apart, listening_server: Some(Profile::Asr), ..settings }, true)[1..3], [ASR, ASR]);
         // The voice changer on Automatic is counted as CUDA, the larger; DirectML as itself.
         let automatic = DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "auto" }));
         assert_eq!(loads(&Settings { direct: &automatic, ..settings }, true)[5], RVC_CUDA);
@@ -743,15 +1039,26 @@ mod tests {
         let rvc = |device: &str| DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": device }));
         let cuda = rvc("cuda");
         let engine = json!("SpeechCpp");
+        let none = Running::default();
         let settings = Settings {
+            models_root: Path::new(root),
+            models_root_resolved: None,
             transcription_engine: &engine,
             vad: (false, false),
+            realtime_sessions: (false, false),
+            listening_server: None,
             realtime: &realtime,
             speech_servers: &servers,
+            running: &none,
             voice: &voice,
             tts_roles: &["japanese"],
+            spoken_roles: &[],
+            tts_on: false,
             voicevox_on_gpu: true,
+            voicevox_other_model: false,
+            voicevox_asked: &[],
             direct: &cuda,
+            conversion: None,
             local_translation_weight: Some("m2m100_418M-ct2-int8"),
             local_translation_off_cpu: false,
         };
@@ -796,9 +1103,322 @@ mod tests {
 
     #[test]
     fn a_model_is_found_by_the_folder_it_was_downloaded_to() {
-        let path = Path::new("dl").join("qwen3-asr-06b-q8").join("rev").join("Qwen3-ASR-0.6B-Q8_0.gguf");
-        assert_eq!(load_of(&path.to_string_lossy(), &ASR_LOADS), Some(ASR));
-        assert_eq!(load_of("qwen3-asr-06b-q8.gguf", &ASR_LOADS), None, "a file name alone is not the folder");
-        assert_eq!(load_of("", &ASR_LOADS), None);
+        let path = |parts: &[&str]| parts.iter().collect::<std::path::PathBuf>().to_string_lossy().into_owned();
+        let root = Path::new("state").join("downloaded_models");
+        let downloaded = path(&["state", "downloaded_models", "qwen3-asr-06b-q8", "rev", "Qwen3-ASR-0.6B-Q8_0.gguf"]);
+        let roots = [root.as_path()];
+        assert_eq!(load_of(&downloaded, &roots, &ASR_LOADS), Some(ASR));
+        assert_eq!(load_of("qwen3-asr-06b-q8.gguf", &roots, &ASR_LOADS), None, "a file name alone is not the folder");
+        assert_eq!(load_of("", &roots, &ASR_LOADS), None);
+        // A model of the user's own in a folder named as a measured one is not that model: it is
+        // measured only in the folder its download made, the app's own.
+        for elsewhere in [
+            path(&["models", "qwen3-asr-06b-q8", "custom.gguf"]),
+            path(&["state", "dl", "qwen3-asr-06b-q8", "rev", "Qwen3-ASR-0.6B-Q8_0.gguf"]),
+            path(&["other", "downloaded_models", "qwen3-asr-06b-q8", "rev", "custom.gguf"]),
+            path(&["downloaded_models", "qwen3-asr-06b-q8", "rev", "custom.gguf"]),
+            path(&["state", "downloaded_models", "qwen3-asr-06b-q8", "custom.gguf"]),
+            path(&["state", "downloaded_models", "qwen3-asr-06b-q8", "rev", "sub", "custom.gguf"]),
+            path(&["state", "downloaded_models", "other", "qwen3-asr-06b-q8", "custom.gguf"]),
+        ] {
+            assert_eq!(load_of(&elsewhere, &roots, &ASR_LOADS), None, "{elsewhere}");
+        }
+    }
+
+    /// A model that a start loaded by its resolved path is the model it was before the start
+    /// (#1971): on Windows the resolved path has the `\\?\` prefix, and elsewhere it goes
+    /// through no link, so the download folder is also matched as the OS resolves it.
+    #[test]
+    fn a_model_is_found_by_its_resolved_path_too() {
+        let state = tempfile::tempdir().unwrap();
+        let place = |state: &Path| {
+            let folder = state.join(DOWNLOADED_MODELS).join("qwen3-asr-06b-q8").join("rev");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("Qwen3-ASR-0.6B-Q8_0.gguf"), b"GGUF").unwrap();
+            folder.join("Qwen3-ASR-0.6B-Q8_0.gguf")
+        };
+        let found = |state: &Path, file: &Path| {
+            let root = state.join(DOWNLOADED_MODELS);
+            let resolved = resolved(&root);
+            let roots = [root.as_path(), resolved.as_deref().unwrap_or(&root)];
+            let written = load_of(&file.to_string_lossy(), &roots, &ASR_LOADS);
+            let loaded = load_of(&std::fs::canonicalize(file).unwrap().to_string_lossy(), &roots, &ASR_LOADS);
+            (written, loaded)
+        };
+        let file = place(state.path());
+        assert_eq!(found(state.path(), &file), (Some(ASR), Some(ASR)));
+        // A state folder reached through a link, as a home folder that is one.
+        #[cfg(unix)]
+        {
+            let link = state.path().join("link");
+            std::os::unix::fs::symlink(state.path(), &link).unwrap();
+            let file = link.join(DOWNLOADED_MODELS).join("qwen3-asr-06b-q8").join("rev").join("Qwen3-ASR-0.6B-Q8_0.gguf");
+            assert_ne!(std::fs::canonicalize(&file).unwrap(), file);
+            assert_eq!(found(&link, &file), (Some(ASR), Some(ASR)));
+            let root = link.join(DOWNLOADED_MODELS);
+            let loaded = std::fs::canonicalize(&file).unwrap().to_string_lossy().into_owned();
+            assert_eq!(load_of(&loaded, &[root.as_path()], &ASR_LOADS), None, "the written folder alone misses it");
+        }
+        assert_eq!(resolved(&state.path().join("missing")), None, "a folder not made yet is written as it is");
+    }
+
+    /// The settings of the tests below: Irodori-TTS read by the bundled server, speech
+    /// recognition, the voice changer with CUDA, every model downloaded and measured.
+    struct Saved {
+        servers: SpeechServerSettings,
+        realtime: RealtimeAsrSettings,
+        voice: VoiceSettings,
+        direct: DirectSettings,
+        engine: Value,
+    }
+
+    fn downloaded(id: &str) -> String {
+        Path::new("downloaded_models").join(id).join("rev").join("m.gguf").to_string_lossy().into_owned()
+    }
+
+    impl Saved {
+        fn new() -> Self {
+            Self {
+                servers: speech_servers(json!({
+                    "japanese": { "model": downloaded("irodori-v41-f16"), "device": "auto" },
+                    "multilingual": { "model": downloaded("irodori-v41-f16"), "device": "auto" },
+                    "asr": { "model": downloaded("qwen3-asr-06b-q8"), "vad_model": downloaded("silero-vad-v62"), "device": "auto" },
+                })),
+                realtime: RealtimeAsrSettings::from_stored(&json!({ "server": "bundled" })),
+                voice: VoiceSettings::read_fields(&json!({ "japanese_engine": "speechcpp", "japanese_server": "bundled", "multilingual_server": "external" })).unwrap(),
+                direct: DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "cuda" })),
+                engine: json!("SpeechCpp"),
+            }
+        }
+
+        fn settings<'a>(&'a self, running: &'a Running) -> Settings<'a> {
+            Settings {
+                models_root: Path::new(DOWNLOADED_MODELS),
+                models_root_resolved: None,
+                transcription_engine: &self.engine,
+                vad: (false, false),
+                realtime_sessions: (false, false),
+                listening_server: None,
+                realtime: &self.realtime,
+                speech_servers: &self.servers,
+                running,
+                voice: &self.voice,
+                tts_roles: &["japanese"],
+                spoken_roles: &[],
+                tts_on: false,
+                voicevox_on_gpu: false,
+                voicevox_other_model: false,
+                voicevox_asked: &[],
+                direct: &self.direct,
+                conversion: None,
+                local_translation_weight: None,
+                local_translation_off_cpu: false,
+            }
+        }
+    }
+
+    fn server(id: &str, on_cpu: bool) -> RunningServer {
+        RunningServer { model: downloaded(id), on_cpu }
+    }
+
+    /// A server that runs counts where its start placed it (#1971): one that fell back to the CPU
+    /// is in the main memory, whatever its device says. A start not made yet is placed by the
+    /// saved device, and `auto` on the CPU when the latest `auto` start of this run went there.
+    #[test]
+    fn a_server_that_runs_counts_where_its_start_placed_it() {
+        let saved = Saved::new();
+        let none = Running::default();
+        assert_eq!(loads(&saved.settings(&none), true)[4], TTS, "auto with a separate GPU: on it");
+        let fell_back = Running { servers: vec![(Profile::Japanese, server("irodori-v41-f16", true))], ..Running::default() };
+        assert_eq!(predictions(&saved.settings(&fell_back), true)[4], Prediction { load: TTS.in_ram(), measured: true, cpu: CpuLoad::Heavy });
+        let on_gpu = Running { servers: vec![(Profile::Japanese, server("irodori-v41-f16", false))], ..Running::default() };
+        assert_eq!(loads(&saved.settings(&on_gpu), true)[4], TTS);
+        assert_eq!(loads(&saved.settings(&on_gpu), false)[4], TTS.in_ram(), "without a separate GPU, the main memory");
+        // The recognition server too, and Listening's own.
+        let asr = Running { servers: vec![(Profile::Asr, server("qwen3-asr-06b-q8", true))], ..Running::default() };
+        assert_eq!(loads(&saved.settings(&asr), true)[1..3], [ASR.in_ram(), ASR.in_ram()]);
+        // Not started yet: `auto` goes to the CPU when the latest `auto` start of this run did.
+        let known = Running { auto_on_cpu: true, ..Running::default() };
+        assert_eq!(loads(&saved.settings(&known), true)[4], TTS.in_ram());
+        let named = speech_servers(json!({ "japanese": { "model": downloaded("irodori-v41-f16"), "device": "Vulkan0" } }));
+        assert_eq!(loads(&Settings { speech_servers: &named, ..saved.settings(&known) }, true)[4], TTS, "a GPU by name is not `auto`");
+    }
+
+    /// A server that runs counts with the model its start loaded by the resolved path, under the
+    /// download folder as the OS resolves it (#1971).
+    #[test]
+    fn a_server_that_runs_counts_its_model_by_the_resolved_folder() {
+        let saved = Saved::new();
+        let resolved = Path::new("resolved").join(DOWNLOADED_MODELS);
+        let model = resolved.join("irodori-v41-f16").join("rev").join("m.gguf").to_string_lossy().into_owned();
+        let running = Running { servers: vec![(Profile::Japanese, RunningServer { model, on_cpu: false })], ..Running::default() };
+        assert_eq!(loads(&Settings { models_root_resolved: Some(&resolved), ..saved.settings(&running) }, true)[4], TTS);
+        assert_eq!(loads(&saved.settings(&running), true)[4], Load::default(), "outside the folder as written");
+    }
+
+    /// A server that runs counts with the model its start loaded, not the one saved since.
+    #[test]
+    fn a_server_that_runs_counts_the_model_it_loaded() {
+        let saved = Saved::new();
+        let other = Running { servers: vec![(Profile::Japanese, server("irodori-v41-q8", false))], ..Running::default() };
+        assert_eq!(predictions(&saved.settings(&other), true)[4], Prediction { load: Load::default(), measured: false, cpu: CpuLoad::Light });
+    }
+
+    /// Text to speech that is on counts what it holds until it is released (#1971): the
+    /// settings saved since (another server, another engine) and the tab (no role) do not take it
+    /// away, and what does not run is not counted. While it is off, what a start would read in.
+    #[test]
+    fn text_to_speech_that_is_on_counts_what_runs() {
+        let saved = Saved::new();
+        let irodori = Running { servers: vec![(Profile::Japanese, server("irodori-v41-f16", false))], ..Running::default() };
+        // On, with the Japanese server running: counted, whatever the settings say now.
+        let external = VoiceSettings::read_fields(&json!({ "japanese_engine": "speechcpp", "japanese_server": "external", "multilingual_server": "external" })).unwrap();
+        let voicevox = VoiceSettings::read_fields(&json!({ "japanese_engine": "voicevox_core", "multilingual_server": "external" })).unwrap();
+        for voice in [&saved.voice, &external, &voicevox] {
+            let held = Settings { voice, tts_roles: &[], tts_on: true, ..saved.settings(&irodori) };
+            assert_eq!(loads(&held, true)[4], TTS, "{voice:?}");
+        }
+        // On, with nothing running (a tab changed to Japanese): nothing to count.
+        let none = Running::default();
+        assert_eq!(loads(&Settings { tts_roles: &[], tts_on: true, ..saved.settings(&none) }, true)[4], Load::default());
+        // Off, the same server running: counted only for a role its start reads in.
+        assert_eq!(loads(&saved.settings(&irodori), true)[4], TTS);
+        assert_eq!(loads(&Settings { tts_roles: &["multilingual"], ..saved.settings(&irodori) }, true)[4], Load::default());
+        assert_eq!(loads(&Settings { voice: &external, ..saved.settings(&irodori) }, true)[4], Load::default(), "a start reads Japanese from the external server");
+        // Starting: the roles its start reads in, and what runs besides.
+        let multilingual = Running { servers: vec![(Profile::Multilingual, server("irodori-v41-f16", false))], ..Running::default() };
+        assert_eq!(loads(&Settings { tts_on: true, ..saved.settings(&multilingual) }, true)[4], Load::mib(2 * 3055, 2 * 190));
+    }
+
+    /// In-app VOICEVOX counts where its worker runs while it runs, and where it is saved to run
+    /// before (#1971): the worker is replaced only at the next message, or a start, which then
+    /// counts on the saved device too.
+    #[test]
+    fn in_app_voicevox_counts_where_its_worker_runs() {
+        let saved = Saved::new();
+        let voicevox = VoiceSettings::read_fields(&json!({ "japanese_engine": "voicevox_core", "multilingual_server": "external" })).unwrap();
+        let none = Running::default();
+        let read = |running: &Running, on_gpu: bool, tts_on: bool, roles: &'static [&'static str]| {
+            loads(&Settings { voice: &voicevox, voicevox_on_gpu: on_gpu, tts_on, tts_roles: roles, ..saved.settings(running) }, true)[4]
+        };
+        let spoken = |running: &Running, on_gpu: bool, roles: &'static [&'static str]| {
+            loads(&Settings { voice: &voicevox, voicevox_on_gpu: on_gpu, tts_on: true, tts_roles: &[], spoken_roles: roles, ..saved.settings(running) }, true)[4]
+        };
+        assert_eq!(read(&none, false, false, &["japanese"]), VOICEVOX_IN_APP.in_ram(), "not started: as saved");
+        assert_eq!(read(&none, true, false, &["japanese"]), VOICEVOX_IN_APP);
+        let worker = |on_gpu: bool, asked_gpu: bool| Running { voicevox: Some(VoicevoxWorker { on_gpu, asked_gpu }), ..Running::default() };
+        let (on_gpu, on_cpu) = (worker(true, true), worker(false, false));
+        assert_eq!(read(&on_gpu, false, true, &[]), VOICEVOX_IN_APP, "saved to the CPU since: still on the GPU");
+        assert_eq!(read(&on_cpu, true, true, &[]), VOICEVOX_IN_APP.in_ram());
+        // Off, a worker that runs (one a start under way has started) counts for a start that
+        // reads Japanese with it, and the start replaces one saved to another device since.
+        assert_eq!(read(&on_gpu, true, false, &["japanese"]), VOICEVOX_IN_APP);
+        assert_eq!(read(&on_gpu, false, false, &["japanese"]), VOICEVOX_IN_APP.add(VOICEVOX_IN_APP.in_ram()));
+        assert_eq!(read(&on_gpu, false, false, &["multilingual"]), Load::default());
+        // On, with no worker yet (the engine chosen since the start): the next message read in
+        // Japanese starts it on the saved device, so it counts there; one read in another language
+        // starts nothing.
+        assert_eq!(spoken(&none, true, &["japanese"]), VOICEVOX_IN_APP);
+        assert_eq!(spoken(&none, false, &["japanese"]), VOICEVOX_IN_APP.in_ram());
+        assert_eq!(spoken(&none, true, &["multilingual"]), Load::default());
+        // On, with a worker on the CPU and the GPU saved since: the worker that runs, and the GPU
+        // the next message read in Japanese moves it to.
+        assert_eq!(spoken(&on_cpu, false, &["japanese"]), VOICEVOX_IN_APP.in_ram());
+        assert_eq!(spoken(&on_cpu, true, &["japanese"]), VOICEVOX_IN_APP.in_ram().add(VOICEVOX_IN_APP), "the worker that runs, and where the next message moves it");
+        assert_eq!(spoken(&on_cpu, true, &["multilingual"]), VOICEVOX_IN_APP.in_ram(), "a message in another language replaces nothing");
+        // A worker asked for the GPU that runs on the CPU is kept by a message on the GPU, unless
+        // the message reads a voice of another voice model: it starts the worker again on the GPU.
+        assert_eq!(spoken(&worker(false, true), true, &["japanese"]), VOICEVOX_IN_APP.in_ram());
+        let other_voice = |running: &Running, tts_on: bool, roles: &'static [&'static str]| {
+            let (tts_roles, spoken_roles) = if tts_on { (&[][..], roles) } else { (roles, &[][..]) };
+            let settings = Settings { voice: &voicevox, voicevox_on_gpu: true, voicevox_other_model: true, tts_on, tts_roles, spoken_roles, ..saved.settings(running) };
+            loads(&settings, true)[4]
+        };
+        assert_eq!(other_voice(&worker(false, true), true, &["japanese"]), VOICEVOX_IN_APP.in_ram().add(VOICEVOX_IN_APP));
+        assert_eq!(other_voice(&worker(false, true), false, &["japanese"]), VOICEVOX_IN_APP.in_ram().add(VOICEVOX_IN_APP), "a start too");
+        assert_eq!(other_voice(&on_gpu, true, &["japanese"]), VOICEVOX_IN_APP, "the same memory: the worker is ended before");
+        assert_eq!(other_voice(&worker(false, true), true, &["multilingual"]), VOICEVOX_IN_APP.in_ram(), "no message read in Japanese");
+        // Without a separate GPU both devices are the main memory: the worker counts once.
+        let without_gpu = loads(&Settings { voice: &voicevox, voicevox_on_gpu: true, tts_on: true, tts_roles: &[], spoken_roles: &["japanese"], ..saved.settings(&on_cpu) }, false)[4];
+        assert_eq!(without_gpu, VOICEVOX_IN_APP.in_ram());
+        // On, after a change to a tab that does not read Japanese: chat accepted in Japanese
+        // before still asks for the device it was accepted with, and replaces a worker asked for
+        // another one, or starts one.
+        let queued_reads = |running: &Running, asked: &[VoicevoxRead], gpu_present: bool| {
+            let settings = Settings { voice: &voicevox, voicevox_on_gpu: true, tts_on: true, tts_roles: &[], spoken_roles: &["multilingual"], voicevox_asked: asked, ..saved.settings(running) };
+            loads(&settings, gpu_present)[4]
+        };
+        let queued = |running: &Running, asked: &[bool], gpu_present: bool| {
+            let reads: Vec<VoicevoxRead> = asked.iter().map(|&gpu| VoicevoxRead { gpu, other_model: false }).collect();
+            queued_reads(running, &reads, gpu_present)
+        };
+        assert_eq!(queued(&on_cpu, &[], true), VOICEVOX_IN_APP.in_ram(), "nothing in Japanese to read: the worker only");
+        assert_eq!(queued(&on_cpu, &[true], true), VOICEVOX_IN_APP.in_ram().add(VOICEVOX_IN_APP), "the worker, and the GPU a queued message moves it to");
+        assert_eq!(queued(&on_cpu, &[false], true), VOICEVOX_IN_APP.in_ram());
+        assert_eq!(queued(&worker(false, true), &[true], true), VOICEVOX_IN_APP.in_ram(), "kept by a message on the device it asked for");
+        assert_eq!(queued(&none, &[true], true), VOICEVOX_IN_APP, "no worker: the queued message starts one");
+        assert_eq!(queued(&none, &[true, false], true), VOICEVOX_IN_APP.add(VOICEVOX_IN_APP.in_ram()), "each memory once");
+        assert_eq!(queued(&on_cpu, &[true], false), VOICEVOX_IN_APP.in_ram(), "without a separate GPU: once");
+        // A queued message that reads a voice of another voice model starts the worker again.
+        let other_model = VoicevoxRead { gpu: true, other_model: true };
+        assert_eq!(queued_reads(&worker(false, true), &[other_model], true), VOICEVOX_IN_APP.in_ram().add(VOICEVOX_IN_APP), "the GPU it asks for again");
+        assert_eq!(queued_reads(&on_gpu, &[other_model], true), VOICEVOX_IN_APP, "the same memory: once");
+        assert_eq!(queued_reads(&worker(false, true), &[other_model], false), VOICEVOX_IN_APP.in_ram(), "without a separate GPU: once");
+        // Off: turning it off empties the queue and ends the worker that runs; what a message
+        // still reads meanwhile counts as nothing, as a switch that is off does.
+        let off = Settings { voice: &voicevox, tts_roles: &[], voicevox_asked: &[VoicevoxRead { gpu: true, other_model: true }], ..saved.settings(&on_cpu) };
+        assert_eq!(loads(&off, true)[4], Load::default());
+        assert_eq!(loads(&Settings { running: &none, ..off }, true)[4], Load::default(), "no worker: nothing to start");
+    }
+
+    /// The voice changer counts a conversion that runs by the device its start took, and one not
+    /// started by the saved one (#1971). DirectML asked for without a separate GPU runs on the
+    /// integrated one, in the main memory.
+    #[test]
+    fn the_voice_changer_counts_the_device_its_start_took() {
+        let saved = Saved::new();
+        let none = Running::default();
+        assert_eq!(loads(&saved.settings(&none), true)[5], RVC_CUDA);
+        let directml = Conversion { rvc: true, device: "directml".into() };
+        assert_eq!(loads(&Settings { conversion: Some(&directml), ..saved.settings(&none) }, true)[5], RVC_DIRECTML);
+        assert_eq!(predictions(&Settings { conversion: Some(&directml), ..saved.settings(&none) }, false)[5], Prediction { load: RVC_DIRECTML.in_ram(), measured: true, cpu: CpuLoad::Medium });
+        let other = Conversion { rvc: false, device: "cuda".into() };
+        assert_eq!(predictions(&Settings { conversion: Some(&other), ..saved.settings(&none) }, true)[5], Prediction::default(), "not RVC: nothing it loads");
+        // Not started: the saved device, DirectML without a separate GPU in the main memory too.
+        let saved_directml = DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "directml" }));
+        assert_eq!(loads(&Settings { direct: &saved_directml, ..saved.settings(&none) }, false)[5], RVC_DIRECTML.in_ram());
+        let automatic = DirectSettings::from_stored(&json!({ "mode": "converted", "engine": "rvc", "rvc_runtime": "", "rvc_model": "/m.pth", "rvc_device": "auto" }));
+        assert_eq!(predictions(&Settings { direct: &automatic, ..saved.settings(&none) }, false)[5].measured, false, "Automatic leaves an integrated GPU for the CPU");
+    }
+
+    /// A switch counts as on from the moment its start is taken (#1971), not only once its model
+    /// has loaded, until the start ends: another switch pressed meanwhile is judged with it.
+    #[test]
+    fn a_start_under_way_counts_as_its_switch_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core_on(dir.path(), machine());
+        let on = || super::super::test_support::resource_outlook(&core).on;
+        assert_eq!(on(), [false; 6]);
+        let first = core.budget_start(Feature::Rvc);
+        let second = core.budget_start(Feature::Rvc);
+        assert_eq!(on()[5], true);
+        drop(first);
+        assert_eq!(on()[5], true, "one start is still under way");
+        drop(second);
+        assert_eq!(on()[5], false);
+        for (index, feature) in Feature::ALL.into_iter().enumerate().filter(|(_, feature)| *feature != Feature::Tts) {
+            let _start = core.budget_start(feature);
+            assert_eq!(on().map(|on| on as u8), std::array::from_fn(|each| u8::from(each == index)), "{feature:?}");
+        }
+        // A start of a realtime session counts its switch on, and the session as listening
+        // through the bundled server whatever the engine, until it ends.
+        assert!(!core.realtime_session_counted(Source::Speaker));
+        let realtime = core.budget_realtime_start(Source::Speaker);
+        assert_eq!(on(), [false, false, true, false, false, false]);
+        assert!(core.realtime_session_counted(Source::Speaker) && !core.realtime_session_counted(Source::Mic));
+        let _switch = core.budget_start(Feature::TranscriptionReceive);
+        drop(realtime);
+        assert!(!core.realtime_session_counted(Source::Speaker), "a start of the switch alone is not a session");
+        assert_eq!(on()[2], true);
     }
 }

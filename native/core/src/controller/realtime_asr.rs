@@ -469,6 +469,22 @@ impl Core {
         self.realtime().state().requested[index(source)]
     }
 
+    /// Whether a source's realtime session counts as its switch on for the memories (#1971): asked
+    /// for, starting or running, and not ended, failed or stopping, as the switch shows it.
+    pub(crate) fn realtime_session_on(&self, source: Source) -> bool {
+        Self::realtime_active(&self.realtime().state(), source)
+    }
+
+    /// The bundled server a source's realtime session listens through, while one is on and its
+    /// start found the server: the one the settings named then, as a save since does not move it
+    /// (the resource budget, #1971).
+    pub(crate) fn realtime_server(&self, source: Source) -> Option<Profile> {
+        let state = self.realtime().state();
+        let i = index(source);
+        let (generation, profile, _) = state.server_runs[i]?;
+        (Self::realtime_active(&state, source) && generation == state.generation[i]).then_some(profile)
+    }
+
     /// Whether a source listens, or waits for Settings to close to listen again: proxy
     /// conversation keeps its session meanwhile (#1563).
     pub(crate) fn realtime_listening(&self, source: Source) -> bool {
@@ -1217,6 +1233,9 @@ impl Core {
     /// says why, as a session that ended by itself does. A start that went stale says no reason.
     fn restart_realtime(self: &Arc<Self>, source: Source, microphone: &Ticket<'_>) {
         let i = index(source);
+        // Safe mode counts the switch as on while the session starts again (#1971): the old session
+        // is let go before the new one is prepared and placed.
+        let _start = self.budget_realtime_start(source);
         {
             let mut toggle = self.realtime().toggle();
             toggle.starting += 1;
@@ -1270,6 +1289,10 @@ impl Core {
         let RealtimeGeneration::At(expected) = generation else {
             return refused(400, UiErrorCode::RealtimeStartInvalid.as_str());
         };
+        // Safe mode counts the session as its switch on from here, as the switch's own start does
+        // (#1971): the start asks the server for its models, and lets an ended session go, before
+        // it places its own.
+        let _start = self.budget_realtime_start(source);
         // Where the main switch shows this session, it starts Mic input as an ON does (#1999). A
         // loss of mute sync after this read stops the session, and Settings' resume stays declined.
         let losses = self.transcription().mute_sync_losses();
@@ -1857,6 +1880,135 @@ mod tests {
         core.realtime().toggle().restarting[0] = false;
     }
 
+    // #1971: a realtime session's start turns the recorder's switch setting off while the session
+    // runs, and the switch shows on: the memories count the session as the switch on.
+    #[test]
+    fn a_realtime_session_counts_as_its_switch_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let machine = super::super::resource_budget::Machine { gpu: Some(8 << 30), ram: Some(32 << 30) };
+        let core = super::super::test_support::core_on(dir.path(), machine);
+        let on = || super::super::test_support::resource_outlook(&core).on;
+        assert_eq!(on()[1..3], [false, false]);
+        core.realtime().state().requested[0] = true;
+        assert_eq!(on()[1..3], [true, false], "Mic input's session");
+        core.realtime().state().requested = [false, true];
+        assert_eq!(on()[1..3], [false, true], "Listening's session");
+        core.realtime().state().requested[1] = false;
+        // A session that has ended, failed or is stopping is not counted: the switch shows off,
+        // though the session is still asked for until its source is stopped.
+        let session = place_session(&core, Source::Mic);
+        assert_eq!(on()[1], true, "a session placed and starting");
+        assert!(session.close(std::time::Duration::from_secs(3)));
+        assert!(core.realtime().state().requested[0]);
+        assert_eq!(on()[1], false, "a session that has ended");
+        core.stop_realtime(Some(RealtimeSource(Source::Mic)));
+    }
+
+    // #1971: Settings' start and the restart on a device change ask for the devices and the
+    // server's models, and let the previous session go, before they place their own session: the
+    // memories count the session as its switch on meanwhile, as the switch's own start does. The
+    // test holds each start where it asks for the devices.
+    #[test]
+    fn a_session_counts_as_its_switch_on_while_it_is_started() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let machine = super::super::resource_budget::Machine { gpu: Some(8 << 30), ram: Some(32 << 30) };
+        let held = Arc::new(AtomicBool::new(false));
+        let (asked, asked_rx) = std::sync::mpsc::channel();
+        let (let_go, let_go_rx) = std::sync::mpsc::channel::<()>();
+        let let_go_rx = Mutex::new(let_go_rx);
+        let mut services = super::super::Services { machine_memory: Arc::new(move || machine), ..super::super::Services::default() };
+        let hold = Arc::clone(&held);
+        services.transcription.capture = Arc::new(move |_| {
+            if hold.swap(false, Ordering::SeqCst) {
+                asked.send(()).unwrap();
+                let _ = let_go_rx.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            }
+            Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new()) as Arc<dyn CapturePlatform>
+        });
+        let core = super::super::test_support::core(dir.path(), services);
+        // On, and listening through the bundled server whatever the engine.
+        let on = || {
+            let on = super::super::test_support::resource_outlook(&core).on[1];
+            assert_eq!(core.realtime_session_counted(Source::Mic), on, "a session's switch on listens through the server");
+            on
+        };
+        assert!(!on());
+
+        // Settings' start, refused once it goes on: no server is there to ask.
+        let generation = core.realtime().state().generation[0];
+        held.store(true, Ordering::SeqCst);
+        let start = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || core.start_realtime(Some(RealtimeStart { source: Source::Mic, generation: RealtimeGeneration::At(generation) })).status
+        });
+        asked_rx.recv_timeout(Duration::from_secs(10)).expect("the start asked for the devices");
+        assert!(on(), "Settings' start while it is prepared");
+        let_go.send(()).unwrap();
+        assert_ne!(start.join().unwrap(), 200, "a start with no server");
+        assert!(!on(), "a start that was refused");
+
+        // The restart lets the running session go first, and fails too.
+        let _session = place_session(&core, Source::Mic);
+        assert!(on());
+        held.store(true, Ordering::SeqCst);
+        let restart = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || {
+                let microphone = core.microphone.recognition(Source::Mic).unwrap();
+                core.restart_realtime(Source::Mic, &microphone);
+            }
+        });
+        asked_rx.recv_timeout(Duration::from_secs(10)).expect("the restart asked for the devices");
+        assert!(!core.realtime().state().requested[0], "the restart let the old session go");
+        assert!(on(), "a restart while it is prepared");
+        let_go.send(()).unwrap();
+        restart.join().unwrap();
+        assert!(!on(), "a restart that failed");
+        core.stop_realtime(Some(RealtimeSource(Source::Mic)));
+
+        // The main switch, where it starts a session instead of the recorder.
+        core.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some(crate::languages::LOCAL_SPEECH_ENGINE.to_string())).unwrap();
+        assert!(core.realtime_toggles());
+        held.store(true, Ordering::SeqCst);
+        let switch = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || core.set_enable_transcription(Source::Mic, TranscriptionOn { settings_resume: false, generation: RealtimeGeneration::Unstamped, mute_sync_losses: None }).status
+        });
+        asked_rx.recv_timeout(Duration::from_secs(10)).expect("the switch's start asked for the devices");
+        assert!(on(), "the switch's start of a session while it is prepared");
+        let_go.send(()).unwrap();
+        switch.join().unwrap();
+        assert!(!on(), "a switch's start that failed");
+    }
+
+    // #1971: the memories count the bundled server a session listens through, which a save of the
+    // settings since does not move: Listening's own, its model taken away since, keeps the two
+    // sources apart.
+    #[test]
+    fn a_session_counts_the_server_it_listens_through() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core_on(dir.path(), super::super::resource_budget::Machine { gpu: Some(8 << 30), ram: Some(32 << 30) });
+        core.config().write(keys::SELECTED_TRANSCRIPTION_ENGINE, Some(crate::languages::LOCAL_SPEECH_ENGINE.to_string())).unwrap();
+        let apart = || super::super::test_support::resource_outlook(&core).recognition_apart;
+        assert_eq!(core.realtime_server(Source::Speaker), None);
+        assert!(!apart(), "no model of its own saved: Mic input's server");
+        let _session = place_session(&core, Source::Speaker);
+        assert_eq!(core.realtime_server(Source::Speaker), None, "a session whose start found no server yet");
+        let run = |generation: u64| core.realtime().state().server_runs[1] = Some((generation, Profile::AsrListening, 7));
+        let generation = core.realtime().state().generation[1];
+        run(generation);
+        assert_eq!(core.realtime_server(Source::Speaker), Some(Profile::AsrListening));
+        assert!(apart(), "on Listening's own server");
+        run(generation - 1);
+        assert_eq!(core.realtime_server(Source::Speaker), None, "the run of an earlier start");
+        run(generation);
+        core.realtime().state().requested[1] = false;
+        assert_eq!(core.realtime_server(Source::Speaker), None, "a session that ended");
+        assert!(!apart());
+    }
+
     // #1999: a switch ON that found Mic input's session running started nothing. Coming between a
     // loss's count and the loss's stop of the session, it answered on, and the loss then stopped
     // the session: it does not count as Mic input's start, so Settings' resume stays declined. The
@@ -2028,6 +2180,39 @@ mod tests {
         Core::new(config, Arc::new(crate::log::Log::disabled()), Arc::new(Silent), super::super::Services::default())
     }
 
+    /// What a start of `source`'s realtime session does under the state's lock, before it lets
+    /// the lock go: the session asked for and placed as the source's owner, not started.
+    fn place_session(core: &Arc<Core>, source: Source) -> Session {
+        let i = index(source);
+        let mut state = core.realtime().state();
+        let generation = advance(&mut state, i);
+        state.requested[i] = true;
+        let options = Options {
+            base_url: "http://127.0.0.1:9".into(),
+            model: speechcpp::Model {
+                id: "model".into(),
+                languages: vec!["ja".into()],
+                accepts_language: true,
+                detects_language: false,
+                options: Vec::new(),
+            },
+            language: "ja".into(),
+            vocabulary: Vec::new(),
+            silence_duration_ms: None,
+            vad_threshold_percent: None,
+            diarizes: false,
+            limits: Default::default(),
+            diagnostics: None,
+        };
+        let endpoint = Endpoint { cookie: 1, serial: 1, name: "mic".into(), media_class: "Audio/Source".into() };
+        let platform = Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new());
+        let session = Session::new(source, options, endpoint, platform);
+        let delivery = core.realtime_delivery(source, generation, &session, false, None, String::new());
+        let owner = Owner { id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint: "mic".into() };
+        state.owners[i] = Some(owner);
+        session
+    }
+
     // RR-05 (#1999): a start places its session and delivery as the source's owner under the
     // state's lock, lets the lock go, then starts them. A stop that lands in between stops the
     // owner first: the session refuses to start, and the start gives up before it starts the
@@ -2042,35 +2227,7 @@ mod tests {
         let source = Source::Mic;
         let i = index(source);
         // What the start does under the state's lock, before it lets the lock go.
-        let session = {
-            let mut state = core.realtime().state();
-            let generation = advance(&mut state, i);
-            state.requested[i] = true;
-            let options = Options {
-                base_url: "http://127.0.0.1:9".into(),
-                model: speechcpp::Model {
-                    id: "model".into(),
-                    languages: vec!["ja".into()],
-                    accepts_language: true,
-                    detects_language: false,
-                    options: Vec::new(),
-                },
-                language: "ja".into(),
-                vocabulary: Vec::new(),
-                silence_duration_ms: None,
-                vad_threshold_percent: None,
-                diarizes: false,
-                limits: Default::default(),
-                diagnostics: None,
-            };
-            let endpoint = Endpoint { cookie: 1, serial: 1, name: "mic".into(), media_class: "Audio/Source".into() };
-            let platform = Arc::new(astarot_test_fakes::transcription_capture::FakeCapture::new());
-            let session = Session::new(source, options, endpoint, platform);
-            let delivery = core.realtime_delivery(source, generation, &session, false, None, String::new());
-            let owner = Owner { id: 0, session: session.clone(), delivery, device: "mic".into(), endpoint: "mic".into() };
-            state.owners[i] = Some(owner);
-            session
-        };
+        let session = place_session(&core, source);
         // The stop: the main window's `/run/stop_realtime_asr` for the source.
         core.stop_realtime(Some(RealtimeSource(source)));
         // The start goes on: its session refuses to start, so it does not start the delivery.

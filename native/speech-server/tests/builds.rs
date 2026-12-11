@@ -13,7 +13,7 @@ use astarot_error_codes::Detail;
 use astarot_speech_server::bundle::{checked_bundle, file_sha256, origin, Build, EXECUTABLE, VERSION};
 use astarot_speech_server::server::{Hooks, Launch, SpeechServer, State};
 use astarot_speech_server::settings::{start_options, Profile};
-use astarot_speech_server::Code;
+use astarot_speech_server::{Code, SpeechServers};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-speech");
 
@@ -180,6 +180,90 @@ fn windows_runs_every_choice_on_its_one_vulkan_build() {
     assert_eq!(outcome(&root.0, windows(&root.0, Pc::Gpu), "auto"), ready("Vulkan0"));
     // speech.cpp picks the CPU itself for "auto" when it shows no GPU.
     assert_eq!(outcome(&root.0, windows(&root.0, Pc::NoGpu), "auto"), ready("auto"));
+}
+
+/// Where an `auto` start computes, which the resource budget reads for a start not made yet
+/// (#1971): the CPU when the Vulkan build does not start or lists no GPU. A start that asked for
+/// another device tells nothing of it.
+#[test]
+fn an_auto_start_tells_whether_it_computes_on_the_cpu() {
+    let root = Folder::new();
+    let told = |launch, device| {
+        let server = start(&root.0, launch, device);
+        let placed = server.placed();
+        assert!(server.close(Duration::from_secs(3)));
+        (placed.on_cpu(), placed.auto_on_cpu)
+    };
+    assert_eq!(told(linux(&root.0, Pc::Gpu), "auto"), (false, Some(false)));
+    assert_eq!(told(linux(&root.0, Pc::NoGpu), "auto"), (true, Some(true)));
+    assert_eq!(told(linux(&root.0, Pc::NoLoader), "auto"), (true, Some(true)));
+    assert_eq!(told(linux(&root.0, Pc::Gpu), "cpu"), (true, None));
+    assert_eq!(told(linux(&root.0, Pc::Gpu), "Vulkan0"), (false, None));
+    assert_eq!(told(windows(&root.0, Pc::Gpu), "cpu"), (true, None), "the CPU on the Vulkan build");
+    // speech.cpp picks the device itself: the GPU wherever it lists one.
+    assert_eq!(told(windows(&root.0, Pc::NoGpu), "auto"), (false, Some(false)));
+}
+
+/// The hub tells what a profile's server that runs loads and where, and whether the latest `auto`
+/// start of the run went to the CPU, also after that server has stopped (#1971).
+#[test]
+fn the_hub_tells_where_its_servers_run_and_where_auto_went_last() {
+    let root = Folder::new();
+    let hub = SpeechServers::new(linux(&root.0, Pc::NoLoader), None);
+    let model = root.0.join("tts.gguf");
+    std::fs::write(&model, b"GGUF\0\0\0\0").unwrap();
+    let start = |profile: Profile, device: &str| {
+        let settings = json!({"profiles": {profile.name(): {"model": model.to_str().unwrap(), "device": device}}});
+        // A server that has stopped tells its end after its state says so: a start in its slot
+        // meanwhile is refused as stale or busy, and is made again on the generation read again.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match hub.start(profile, start_options(&settings, profile).unwrap(), hub.profile_state(profile).generation) {
+                Ok(()) => break,
+                Err(Code::SpeechServerStaleStart | Code::SpeechServerBusy) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                Err(code) => panic!("the start of {profile:?} was refused: {code:?}"),
+            }
+        }
+        while !matches!(hub.profile_state(profile).health.state, State::Ready | State::Failed) {
+            assert!(Instant::now() < deadline, "the server did not settle");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    let stop = |profile: Profile| {
+        assert!(hub.stop(profile, None, None));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while hub.profile_state(profile).health.state != State::Stopped {
+            assert!(Instant::now() < deadline, "the server did not stop");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    assert_eq!((hub.placed(Profile::Japanese), hub.auto_on_cpu()), (None, false), "nothing started");
+
+    start(Profile::Japanese, "auto");
+    let placed = hub.placed(Profile::Japanese).expect("it runs");
+    assert_eq!((placed.model.as_str(), placed.build, placed.device.as_str()), (model.to_str().unwrap(), Some(Build::Cpu), "cpu"));
+    assert!(hub.auto_on_cpu());
+    stop(Profile::Japanese);
+    assert_eq!(hub.placed(Profile::Japanese), None, "a server that has stopped runs nowhere");
+    assert!(hub.auto_on_cpu(), "the run that has ended still tells where `auto` goes");
+
+    // A start that asked for the CPU tells nothing of `auto`, also when it takes the place of the
+    // `auto` start's server.
+    start(Profile::Japanese, "cpu");
+    assert!(hub.auto_on_cpu(), "the start that took the `auto` start's place lost where it went");
+    stop(Profile::Japanese);
+    start(Profile::Multilingual, "cpu");
+    assert!(hub.auto_on_cpu());
+    stop(Profile::Multilingual);
+
+    // The Vulkan loader is installed: the next `auto` start runs on the GPU, and tells so.
+    std::fs::remove_file(root.0.join("speechcpp").join("no-loader")).unwrap();
+    let gpu = json!({"devices": [{"name": "Vulkan0", "description": "Fake GPU", "kind": "gpu", "memory_total": 1u64 << 33}]});
+    std::fs::write(root.0.join("speechcpp").join("devices.json"), gpu.to_string()).unwrap();
+    start(Profile::Multilingual, "auto");
+    assert_eq!(hub.placed(Profile::Multilingual).map(|placed| placed.on_cpu()), Some(false));
+    assert!(!hub.auto_on_cpu(), "the latest `auto` start went to the GPU");
+    assert!(hub.close(Duration::from_secs(3)));
 }
 
 #[test]

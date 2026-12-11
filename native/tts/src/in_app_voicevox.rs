@@ -117,13 +117,50 @@ impl Launcher for OwnedLauncher {
     }
 }
 
+/// A worker that [`InAppVoicevox::release`] let go of, or none (`default`). Its process ends as
+/// this ends or is dropped, which may wait a moment for it.
+#[must_use = "the worker's process ends as this ends"]
+#[derive(Default)]
+pub struct Released(Option<Arc<Worker>>);
+
+impl Released {
+    /// Ends the worker's process, if there was a worker.
+    pub fn end(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Released {
+    fn drop(&mut self) {
+        if let Some(worker) = self.0.take() {
+            worker.end();
+        }
+    }
+}
+
+/// Where the worker that reads aloud computes ([`InAppVoicevox::placement`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    /// While it starts, the device its start asked for; once it is ready, where it says it runs.
+    pub runs: Device,
+    /// The device its start asked for, which may not be where it runs (a GPU it could not use):
+    /// a message read on another device replaces the worker.
+    pub asked: Device,
+    /// The voice model it loads: a message read with a voice of another one replaces the worker
+    /// ([`InAppVoicevox::model_of`]).
+    pub model: PathBuf,
+}
+
 /// What the worker that reads aloud is doing, for the status.
 #[derive(Debug, Clone, Default, PartialEq)]
 enum State {
     #[default]
     Stopped,
-    Starting,
-    Ready { gpu: bool, synthesis: Synthesis, speed: f64 },
+    /// With the device the start asked for and the voice model it loads.
+    Starting { device: Device, model: PathBuf },
+    /// With the device its start asked for, whether it says it runs on the GPU, and the voice
+    /// model it loaded.
+    Ready { asked: Device, gpu: bool, synthesis: Synthesis, speed: f64, model: PathBuf },
     Failed(String),
 }
 
@@ -155,8 +192,12 @@ struct Shared {
     locate: Locate,
     /// One start at a time.
     starting: Mutex<()>,
+    /// Locked before `state` wherever both are held.
     worker: Mutex<Option<Arc<Worker>>>,
     state: Mutex<State>,
+    /// How many times [`InAppVoicevox::stop`] ran. A start that a stop came during ends its own
+    /// worker, so that none runs on after it (#1971).
+    stops: AtomicU64,
 }
 
 /// In-app VOICEVOX. Cheap to clone; every clone drives the same worker.
@@ -204,7 +245,7 @@ fn first_event(output: Box<dyn Read + Send>, timeout: Duration, cancelled: &dyn 
 
 impl InAppVoicevox {
     pub fn new(launcher: Arc<dyn Launcher>, locate: Locate) -> Self {
-        Self { shared: Arc::new(Shared { launcher, locate, starting: Mutex::new(()), worker: Mutex::new(None), state: Mutex::new(State::Stopped) }) }
+        Self { shared: Arc::new(Shared { launcher, locate, starting: Mutex::new(()), worker: Mutex::new(None), state: Mutex::new(State::Stopped), stops: AtomicU64::new(0) }) }
     }
 
     /// `{state, gpu, synthesis, speed, error_code}` for the screen: `stopped`, `starting`,
@@ -212,54 +253,114 @@ impl InAppVoicevox {
     pub fn status(&self) -> Value {
         match &*locked(&self.shared.state) {
             State::Stopped => json!({ "state": "stopped", "gpu": null, "synthesis": null, "speed": null, "error_code": null }),
-            State::Starting => json!({ "state": "starting", "gpu": null, "synthesis": null, "speed": null, "error_code": null }),
-            State::Ready { gpu, synthesis, speed } => {
+            State::Starting { .. } => json!({ "state": "starting", "gpu": null, "synthesis": null, "speed": null, "error_code": null }),
+            State::Ready { gpu, synthesis, speed, .. } => {
                 json!({ "state": "ready", "gpu": gpu, "synthesis": synthesis.name(), "speed": (speed * 100.0).round() / 100.0, "error_code": null })
             }
             State::Failed(code) => json!({ "state": "failed", "gpu": null, "synthesis": null, "speed": null, "error_code": code }),
         }
     }
 
-    /// Ends the worker, if one runs.
-    pub fn stop(&self) {
-        let worker = locked(&self.shared.worker).take();
-        if let Some(worker) = worker {
-            worker.end();
-        }
-        let mut state = locked(&self.shared.state);
-        if !matches!(*state, State::Failed(_)) {
-            *state = State::Stopped;
+    /// Where the worker that reads aloud computes, and the device its start asked for, for the
+    /// resource budget (#1971). Both are read from one state, so that they are of the same worker.
+    /// None while none starts or runs, also once the worker's process has ended by itself (its
+    /// output closed) before a message or a stop has seen it. The saved device may have changed
+    /// since: a worker is replaced only at the next message.
+    pub fn placement(&self) -> Option<Placement> {
+        let worker = locked(&self.shared.worker);
+        let runs = worker.as_ref().is_some_and(|worker| worker.alive.load(Ordering::SeqCst));
+        match &*locked(&self.shared.state) {
+            State::Starting { device, model } => Some(Placement { runs: *device, asked: *device, model: model.clone() }),
+            State::Ready { asked, gpu, model, .. } if runs => {
+                Some(Placement { runs: if *gpu { Device::Gpu } else { Device::Cpu }, asked: *asked, model: model.clone() })
+            }
+            State::Ready { .. } | State::Stopped | State::Failed(_) => None,
         }
     }
 
+    /// The voice model a worker for `style` loads, looked up as a start looks it up now, or None
+    /// when a file it needs is missing: a read with it then fails before it ends or starts a
+    /// worker. The resource budget compares it with [`Placement::model`] (#1971).
+    pub fn model_of(&self, style: u32) -> Option<PathBuf> {
+        (self.shared.locate)(style).ok().map(|files| files.model)
+    }
+
+    /// Ends the worker, if one runs. A start under way ends the worker it starts, at once: it
+    /// does not wait for it.
+    pub fn stop(&self) {
+        self.release().end();
+    }
+
+    /// What [`stop`](Self::stop) does without waiting: a start under way ends the worker it
+    /// starts, and the worker that runs is let go of. Its process ends as the returned
+    /// [`Released`] ends, which may wait a moment for it: one who holds a lock of its own ends it
+    /// once the lock is free.
+    pub fn release(&self) -> Released {
+        // Counted under the locks that a start holds while it keeps its worker: the start either
+        // sees this stop or has kept the worker that this stop ends.
+        let mut worker = locked(&self.shared.worker);
+        let mut state = locked(&self.shared.state);
+        self.shared.stops.fetch_add(1, Ordering::SeqCst);
+        if !matches!(*state, State::Failed(_)) {
+            *state = State::Stopped;
+        }
+        Released(worker.take())
+    }
+
     /// The worker for `style` on `device`, started (after its measurement) unless one with that
-    /// device and voice model already runs. `cancelled` stops the wait.
+    /// device and voice model already runs. `cancelled` stops the wait, and a stop that comes
+    /// after the call cancels it, also when such a worker runs by then.
     pub fn prepare(&self, device: Device, style: u32, cancelled: &dyn Fn() -> bool) -> Result<(), SpeechError> {
         self.worker(device, style, cancelled).map(|_| ())
     }
 
     fn worker(&self, device: Device, style: u32, cancelled: &dyn Fn() -> bool) -> Result<Arc<Worker>, SpeechError> {
         let shared = &self.shared;
+        let stops = shared.stops.load(Ordering::SeqCst);
+        let overtaken = || shared.stops.load(Ordering::SeqCst) != stops;
         let files = (shared.locate)(style).map_err(SpeechError::from_code)?;
         let _one = locked(&shared.starting);
-        if let Some(worker) = locked(&shared.worker).as_ref()
-            && worker.alive.load(Ordering::SeqCst)
-            && worker.device == device
-            && worker.model == files.model
-        {
-            return Ok(worker.clone());
-        }
-        // Another voice model or device, or a worker that ended: start again.
-        if let Some(old) = locked(&shared.worker).take() {
+        let old = {
+            // Asked under the locks a stop takes, before the worker is looked at: a stop that came
+            // since `stops` was read (as the voice was looked up, or another start ran) has left
+            // it stopped, and the start neither reuses nor ends the worker that another start has
+            // kept since. A stop that comes later finds it starting and stops it.
+            let mut current = locked(&shared.worker);
+            let mut state = locked(&shared.state);
+            if overtaken() {
+                return Err(SpeechError::new(Code::Cancelled));
+            }
+            if let Some(worker) = current.as_ref()
+                && worker.alive.load(Ordering::SeqCst)
+                && worker.device == device
+                && worker.model == files.model
+            {
+                return Ok(worker.clone());
+            }
+            // Another voice model or device, or a worker that ended: start again.
+            *state = State::Starting { device, model: files.model.clone() };
+            current.take()
+        };
+        if let Some(old) = old {
             old.end();
         }
-        *locked(&shared.state) = State::Starting;
-        let started = self.start(&files, device, style, cancelled);
+        let started = self.start(&files, device, style, &|| overtaken() || cancelled());
+        let mut current = locked(&shared.worker);
         let mut state = locked(&shared.state);
+        if overtaken() {
+            // A stop came while it started (text to speech went off, or another engine reads
+            // Japanese now): the stop has left the state stopped, after the start showed it
+            // starting, and the worker does not stay.
+            drop((state, current));
+            if let Ok((worker, ..)) = started {
+                worker.end();
+            }
+            return Err(SpeechError::new(Code::Cancelled));
+        }
         match started {
             Ok((worker, ready, speed)) => {
-                *state = State::Ready { gpu: ready.gpu, synthesis: ready.synthesis, speed };
-                *locked(&shared.worker) = Some(worker.clone());
+                *state = State::Ready { asked: device, gpu: ready.gpu, synthesis: ready.synthesis, speed, model: files.model.clone() };
+                *current = Some(worker.clone());
                 Ok(worker)
             }
             Err(error) => {
@@ -285,6 +386,10 @@ impl InAppVoicevox {
             _ => return Err(SpeechError::new(Code::VoicevoxWorkerFailed)),
         };
         let synthesis = if speed >= PARTS_MIN_SPEED { Synthesis::Parts } else { Synthesis::Whole };
+        // Cancelled or stopped as the measurement ended: no worker starts.
+        if cancelled() {
+            return Err(SpeechError::new(Code::Cancelled));
+        }
 
         let mut args = arguments(files, device);
         args.extend(["--synthesis".into(), synthesis.name().into()]);
@@ -486,6 +591,8 @@ mod tests {
     struct FakeLauncher {
         speed: f64,
         fail_measure: Option<&'static str>,
+        /// The worker runs on the CPU whatever it was asked for, as on a GPU it cannot use.
+        cpu_only: bool,
         frames: usize,
         launches: Mutex<Vec<Vec<String>>>,
         whole_calls: Arc<AtomicUsize>,
@@ -494,7 +601,7 @@ mod tests {
 
     impl FakeLauncher {
         fn new(speed: f64) -> Arc<Self> {
-            Arc::new(Self { speed, fail_measure: None, frames: 70, launches: Mutex::default(), whole_calls: Arc::default(), stops: Arc::default() })
+            Arc::new(Self { speed, fail_measure: None, cpu_only: false, frames: 70, launches: Mutex::default(), whole_calls: Arc::default(), stops: Arc::default() })
         }
 
         fn launches(&self) -> Vec<Vec<String>> {
@@ -526,10 +633,12 @@ mod tests {
                 return Ok(Pipes { input: Box::new(request_in), output: Box::new(event_out), stop });
             }
             let synthesis = Synthesis::parse(&args[args.iter().position(|a| a == "--synthesis").unwrap() + 1]).unwrap();
+            // The worker runs where it was asked to, unless it cannot use the GPU.
+            let gpu = !self.cpu_only && args.windows(2).any(|pair| pair == ["--device", "gpu"]);
             let core = FakeCore { frames: self.frames, whole_calls: self.whole_calls.clone() };
             thread::spawn(move || {
                 let voices = vec![Voice { speaker_uuid: "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9".into(), name: "ずんだもん".into(), styles: vec![Style { id: 3, name: "ノーマル".into() }] }];
-                Event::Ready(Ready { version: "0.17.1".into(), gpu: true, threads: 4, synthesis, voices }).write(&mut event_in).unwrap();
+                Event::Ready(Ready { version: "0.17.1".into(), gpu, threads: 4, synthesis, voices }).write(&mut event_in).unwrap();
                 let (sender, requests) = channel();
                 thread::spawn(move || {
                     let mut input = request_out;
@@ -623,9 +732,228 @@ mod tests {
         voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
         assert_eq!(launcher.launches().len(), 4, "the CPU route is measured again");
         *models.lock().unwrap() = "/models/b.vvm".into();
+        // The resource budget sees the voice model a read would load is not the worker's (#1971).
+        assert_eq!(voicevox.model_of(3), Some(PathBuf::from("/models/b.vvm")));
+        assert_eq!(voicevox.placement().map(|placement| placement.model), Some(PathBuf::from("/models/a.vvm")));
         voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
         assert_eq!(launcher.launches().len(), 6);
+        assert_eq!(voicevox.placement().map(|placement| placement.model), Some(PathBuf::from("/models/b.vvm")));
         assert!(launcher.stops.load(Ordering::SeqCst) >= 5, "each measurement and each replaced worker ended");
+    }
+
+    /// The resource budget counts the worker where it runs (#1971): while it starts, on the device
+    /// its start asked for; once it is ready, where it says it runs. A change of the saved device
+    /// replaces it only at the next message, so the saved one is not read. The device it was asked
+    /// for tells whether a message on the saved device replaces it.
+    #[test]
+    fn the_placement_is_the_workers_own() {
+        let at = |runs: Device, asked: Device| Some(Placement { runs, asked, model: files().model });
+        let launcher = FakeLauncher::new(2.0);
+        let voicevox = engine(launcher.clone());
+        assert_eq!(voicevox.placement(), None);
+        let seen = Mutex::new(Vec::new());
+        voicevox
+            .prepare(Device::Gpu, 3, &|| {
+                seen.lock().unwrap().push(voicevox.placement());
+                false
+            })
+            .unwrap();
+        let seen = seen.into_inner().unwrap();
+        assert!(!seen.is_empty() && seen.iter().all(|seen| *seen == at(Device::Gpu, Device::Gpu)), "while it starts: {seen:?}");
+        assert_eq!(voicevox.placement(), at(Device::Gpu, Device::Gpu));
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        assert_eq!(voicevox.placement(), at(Device::Cpu, Device::Cpu));
+        voicevox.stop();
+        assert_eq!(voicevox.placement(), None);
+        let mut failing = FakeLauncher::new(2.0);
+        Arc::get_mut(&mut failing).unwrap().fail_measure = Some(codes::GPU_UNAVAILABLE);
+        let failed = engine(failing);
+        assert!(failed.prepare(Device::Gpu, 3, &|| false).is_err());
+        assert_eq!(failed.placement(), None, "a failed start runs nothing");
+        let missing = InAppVoicevox::new(FakeLauncher::new(2.0), Arc::new(|_| Err("voicevox_model_missing")));
+        assert_eq!(missing.model_of(3), None, "a read without its voice model starts nothing");
+        // A worker asked for the GPU that runs on the CPU: a message on the GPU keeps it.
+        let mut cpu_only = FakeLauncher::new(2.0);
+        Arc::get_mut(&mut cpu_only).unwrap().cpu_only = true;
+        let on_cpu = engine(cpu_only.clone());
+        on_cpu.prepare(Device::Gpu, 3, &|| false).unwrap();
+        assert_eq!(on_cpu.placement(), at(Device::Cpu, Device::Gpu));
+        on_cpu.prepare(Device::Gpu, 3, &|| false).unwrap();
+        assert_eq!(cpu_only.launches().len(), 2, "one measurement and one worker");
+    }
+
+    /// A stop while a worker starts, as when text to speech goes off (#1971): the start keeps no
+    /// worker and ends every process it began, whether the stop comes while it measures or as its
+    /// worker gets ready. The stop does not wait for it, and the next start is not stopped.
+    #[test]
+    fn a_stop_while_it_starts_leaves_no_worker() {
+        for (when, launched) in [("measuring", 1), ("getting ready", 2)] {
+            let launcher = FakeLauncher::new(2.0);
+            let voicevox = engine(launcher.clone());
+            let stopped = AtomicBool::new(false);
+            let error = voicevox
+                .prepare(Device::Gpu, 3, &|| {
+                    if launcher.launches().len() == launched && !stopped.swap(true, Ordering::SeqCst) {
+                        voicevox.stop();
+                    }
+                    false
+                })
+                .unwrap_err();
+            assert!(stopped.load(Ordering::SeqCst), "{when}");
+            assert_eq!(error.code(), "cancelled", "{when}");
+            assert_eq!((voicevox.status()["state"].as_str(), voicevox.placement()), (Some("stopped"), None), "{when}");
+            assert!(locked(&voicevox.shared.worker).is_none(), "{when}");
+            assert_eq!(launcher.launches().len(), launched, "{when}: nothing started after the stop");
+            assert_eq!(launcher.stops.load(Ordering::SeqCst), launched, "{when}: every process it began ended");
+            voicevox.prepare(Device::Gpu, 3, &|| false).unwrap();
+            assert_eq!(voicevox.status()["state"], "ready", "{when}: the next start");
+        }
+    }
+
+    /// A release lets the worker go as a stop does, at once, and its process ends only as what it
+    /// returns ends, so that one who holds a lock of its own ends it once the lock is free (#1971).
+    #[test]
+    fn a_released_worker_ends_as_the_release_ends() {
+        let launcher = FakeLauncher::new(2.0);
+        let voicevox = engine(launcher.clone());
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        let measured = launcher.stops.load(Ordering::SeqCst);
+        let released = voicevox.release();
+        assert_eq!((voicevox.status()["state"].as_str(), voicevox.placement()), (Some("stopped"), None));
+        assert_eq!(launcher.stops.load(Ordering::SeqCst), measured, "the worker's process runs on until the release ends");
+        released.end();
+        assert_eq!(launcher.stops.load(Ordering::SeqCst), measured + 1);
+        voicevox.release().end();
+        assert_eq!(launcher.stops.load(Ordering::SeqCst), measured + 1, "no worker: nothing more ends");
+    }
+
+    /// A stop as a start looks up its voice, before the start shows a worker starting (#1971): the
+    /// start shows none and begins no process, so that nothing is counted for it.
+    #[test]
+    fn a_stop_before_it_starts_leaves_it_stopped() {
+        let launcher = FakeLauncher::new(2.0);
+        let this: Arc<std::sync::OnceLock<InAppVoicevox>> = Arc::new(std::sync::OnceLock::new());
+        let voicevox = InAppVoicevox::new(launcher.clone(), {
+            let (this, stopped) = (this.clone(), AtomicBool::new(false));
+            Arc::new(move |_style| {
+                if !stopped.swap(true, Ordering::SeqCst) {
+                    this.get().expect("set before the start").stop();
+                }
+                Ok(files())
+            })
+        });
+        assert!(this.set(voicevox.clone()).is_ok());
+        let error = voicevox.prepare(Device::Gpu, 3, &|| false).unwrap_err();
+        assert_eq!(error.code(), "cancelled");
+        assert_eq!((voicevox.status()["state"].as_str(), voicevox.placement()), (Some("stopped"), None));
+        assert!(launcher.launches().is_empty(), "no process begins");
+        voicevox.prepare(Device::Gpu, 3, &|| false).unwrap();
+        assert_eq!(voicevox.status()["state"], "ready", "the next start");
+    }
+
+    /// A start that a stop overtook as it looked up the voice neither ends nor reuses the worker
+    /// that another start has kept since: it is cancelled, and that worker stays.
+    #[test]
+    fn an_overtaken_start_leaves_the_next_starts_worker() {
+        let launcher = FakeLauncher::new(2.0);
+        let (looking, looked) = (channel(), channel::<()>());
+        let voicevox = InAppVoicevox::new(launcher.clone(), {
+            let (told, wait, first) = (looking.0, Mutex::new(looked.1), AtomicBool::new(true));
+            Arc::new(move |_style| {
+                if first.swap(false, Ordering::SeqCst) {
+                    told.send(()).unwrap();
+                    wait.lock().unwrap().recv().unwrap();
+                }
+                Ok(files())
+            })
+        });
+        let overtaken = thread::spawn({
+            let voicevox = voicevox.clone();
+            move || voicevox.prepare(Device::Gpu, 3, &|| false)
+        });
+        looking.1.recv().unwrap();
+        // Text to speech goes off and on again, and the next start keeps a worker on the CPU.
+        voicevox.stop();
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        let stops = launcher.stops.load(Ordering::SeqCst);
+        looked.0.send(()).unwrap();
+        assert_eq!(overtaken.join().unwrap().unwrap_err().code(), "cancelled");
+        assert_eq!(voicevox.status()["state"], "ready");
+        assert_eq!(voicevox.placement().map(|placement| placement.runs), Some(Device::Cpu), "the next start's worker runs");
+        assert_eq!(launcher.stops.load(Ordering::SeqCst), stops, "and nothing ended it");
+    }
+
+    /// Checks that what waits for the worker's lock, held here as `current`, does not hold the
+    /// state's meanwhile, then lets it go on.
+    fn waits_without_the_state(voicevox: &InAppVoicevox, current: MutexGuard<'_, Option<Arc<Worker>>>) {
+        // Time for it to reach its wait; one that took the state's lock first holds it then.
+        thread::sleep(Duration::from_millis(50));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while voicevox.shared.state.try_lock().is_err() {
+            assert!(Instant::now() < deadline, "the state's lock is held while the worker's is waited for");
+            thread::sleep(Duration::from_millis(5));
+        }
+        drop(current);
+    }
+
+    /// A stop, and a start as it keeps its worker, take the worker's lock before the state's, as a
+    /// read whose worker broke does (`produce`): none of them waits for another.
+    #[test]
+    fn the_locks_are_taken_in_one_order() {
+        let voicevox = engine(FakeLauncher::new(2.0));
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        // The broken read holds the worker's lock, then takes the state's.
+        let current = locked(&voicevox.shared.worker);
+        let stopping = thread::spawn({
+            let voicevox = voicevox.clone();
+            move || voicevox.stop()
+        });
+        waits_without_the_state(&voicevox, current);
+        stopping.join().unwrap();
+        assert_eq!(voicevox.status()["state"], "stopped");
+
+        // A start under way keeps its worker once the lock held here is free.
+        let (under_way, held) = (channel(), channel());
+        let starting = thread::spawn({
+            let voicevox = voicevox.clone();
+            let (told, wait) = (under_way.0, Mutex::new(held.1));
+            move || {
+                let asked = AtomicBool::new(false);
+                voicevox.prepare(Device::Cpu, 3, &|| {
+                    if matches!(*locked(&voicevox.shared.state), State::Starting { .. }) && !asked.swap(true, Ordering::SeqCst) {
+                        told.send(()).unwrap();
+                        wait.lock().unwrap().recv().unwrap();
+                    }
+                    false
+                })
+            }
+        });
+        under_way.1.recv().unwrap();
+        let current = locked(&voicevox.shared.worker);
+        held.0.send(()).unwrap();
+        waits_without_the_state(&voicevox, current);
+        starting.join().unwrap().unwrap();
+        assert_eq!(voicevox.status()["state"], "ready");
+    }
+
+    /// A worker whose process ends by itself, with no message or stop to see it, is not counted
+    /// where it ran (#1971); the next start's worker is.
+    #[test]
+    fn a_worker_that_ended_by_itself_has_no_placement() {
+        let launcher = FakeLauncher::new(2.0);
+        let voicevox = engine(launcher.clone());
+        voicevox.prepare(Device::Gpu, 3, &|| false).unwrap();
+        let worker = locked(&voicevox.shared.worker).clone().unwrap();
+        // The stand-in ends and closes its output, as a worker's process that exits.
+        let _ = worker.send(&Request::Quit);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while worker.alive.load(Ordering::SeqCst) {
+            assert!(Instant::now() < deadline, "the worker's output stays open");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(voicevox.placement(), None);
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        assert_eq!(voicevox.placement(), Some(Placement { runs: Device::Cpu, asked: Device::Cpu, model: files().model }));
     }
 
     #[test]

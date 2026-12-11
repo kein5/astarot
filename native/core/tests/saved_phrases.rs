@@ -404,3 +404,43 @@ fn a_recording_can_be_stopped_and_keeps_nothing() {
     assert!(run.kept().is_empty());
     run.ui.stop();
 }
+
+/// Text to speech going off stops a recording, which reads with the voice TTS reads with (#1971,
+/// decided on 2026-12-11): nothing is kept, as with the stop button, even from a server that the
+/// switch did not start and that goes on running.
+#[test]
+fn turning_text_to_speech_off_stops_a_recording() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": serde_json::from_str::<Value>(FEATURES_ON).unwrap(),
+        "SAVED_PHRASES": { "saved_phrase_1": { "text": "hello" } } }));
+    let server = FakeTts::speechcpp(0.5);
+    run.speaking(&server);
+    server.set_pace(std::time::Duration::from_millis(400));
+    let started = run.record("saved_phrase_1");
+    assert_eq!(started["status"], 200, "{started}");
+    run.ui.ok("/run/disable_tts", None);
+    assert_eq!(run.recorded(&started["result"]["run"]), (json!("stopped"), Value::Null));
+    assert!(run.phrase("saved_phrase_1").get("audio").is_none(), "a stopped recording kept audio");
+    assert!(run.kept().is_empty());
+    run.ui.stop();
+}
+
+/// What stops as text to speech goes off stops nothing while it is on (#1971): an ON that fails
+/// while speech is on, as another has turned it on, leaves a recording made with it, as a late
+/// OFF does once an ON has turned speech on again.
+#[test]
+fn an_on_that_fails_while_speech_is_on_leaves_a_recording() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": serde_json::from_str::<Value>(FEATURES_ON).unwrap(),
+        "SAVED_PHRASES": { "saved_phrase_1": { "text": "hello" } } }));
+    // 0.2 s of speech in 10 parts of 20 ms, one every 200 ms: the recording takes 2 s.
+    let server = FakeTts::speechcpp(0.2);
+    run.speaking(&server);
+    server.set_pace(std::time::Duration::from_millis(200));
+    let started = run.record("saved_phrase_1");
+    assert_eq!(started["status"], 200, "{started}");
+    let stale = run.status()["tts_generation"].as_u64().unwrap() + 100;
+    let refused = run.ui.request("/run/enable_tts", Some(json!({ "generation": stale })));
+    assert_eq!((refused["status"].clone(), error_code(&refused)), (json!(409), "tts_state_changed"), "{refused}");
+    assert_eq!(run.recorded(&started["result"]["run"]), (json!("completed"), Value::Null));
+    assert!(run.phrase("saved_phrase_1").get("audio").is_some(), "the recording was kept");
+    run.ui.stop();
+}

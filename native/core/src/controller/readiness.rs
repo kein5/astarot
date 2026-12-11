@@ -45,6 +45,14 @@ impl Feature {
     pub const ALL: [Feature; 6] =
         [Feature::Translation, Feature::TranscriptionSend, Feature::TranscriptionReceive, Feature::Ocr, Feature::Tts, Feature::Rvc];
 
+    /// The recognition switch of a source: Mic input or Listening.
+    pub(crate) fn transcription(source: super::audio_devices::Source) -> Feature {
+        match source {
+            super::audio_devices::Source::Mic => Feature::TranscriptionSend,
+            super::audio_devices::Source::Speaker => Feature::TranscriptionReceive,
+        }
+    }
+
     /// The id on the wire.
     pub fn id(self) -> &'static str {
         match self {

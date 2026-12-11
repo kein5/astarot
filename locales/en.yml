@@ -3341,6 +3341,7 @@ studio:
     startup_status: "Starting ASTAROT. You can use it once it is ready."
     startup_step: "Step {{step}} of {{total}}"
     setup_translation_ready: "The translation model is here. Turning Translation on."
+    setup_translation_downloaded: "The translation model is here."
     setup_translation_resume: "When the download finishes, Translation turns on. The selected model and the microphone do not change."
     # #1820 (as decision 1 of PR #1806): the download's start got no answer, so nothing is applied or turned on by itself.
     setup_translation_unanswered: "The download did not answer, so Translation does not turn on by itself. Once the model is downloaded, apply it on its card under Settings → Translation, then turn Translation on."
