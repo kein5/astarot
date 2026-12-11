@@ -793,7 +793,8 @@ fn settings_screen_leaves_the_read_aloud_volume_to_the_route_window() {
 }
 
 /// What a screen reader says for each control: the item's name alone, as in the Tauri app, and
-/// for the slider its value. The description stays with the row's info mark.
+/// for the slider its value. The row's description is the control's description, not part of its
+/// name.
 #[test]
 fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     use cpui::accesskit::Role;
@@ -891,7 +892,7 @@ fn settings_controls_are_named_by_their_items_and_the_slider_says_its_value() {
     config.close();
 }
 /// The four switches under the display settings stand one to a row, named by their rows, and
-/// the two that need a word of explanation have it on the row's info mark.
+/// the two that need a word of explanation have it as their description.
 #[test]
 fn settings_switches_stand_one_to_a_row_with_their_names() {
     let _language = astarot_i18n::testing::use_language("ja");
@@ -923,7 +924,7 @@ fn settings_switches_stand_one_to_a_row_with_their_names() {
     for pair in switches.windows(2) {
         assert!(pair[1].1 > pair[0].1 + 1.0, "{pair:?}");
     }
-    // What one of them does is said on its row's info mark.
+    // What one of them does is said as its description.
     let said = |name: &str, description: &str| nodes.iter().any(|(_, n)| n.label() == Some(name) && n.description() == Some(description));
     assert!(said("再送信ボタンを表示する", "送信したメッセージにポインターを重ねると、再送信ボタンが出ます"));
 
@@ -1618,25 +1619,13 @@ fn saved_theme_colors_the_screen_and_a_reload_applies_a_changed_one() {
 /// Each settings row with a description gives it to its controls as their accessible description,
 /// on every page and in every page's "More settings" (DESIGN.md: the words stay the control's
 /// accessible description): a screen reader says them about the control, where the row's tooltip
-/// shows them while the control has the keyboard.
+/// shows them while the control has the keyboard. The row's info mark is not read, as the Tauri
+/// app's is not. `a_rows_description_is_told_by_its_control_and_not_by_its_mark` in
+/// `settings_frame.rs` checks each row the search knows.
 #[test]
 fn the_controls_of_a_row_with_a_description_carry_it() {
     use astarot_ui::settings_frame::{PAGES, SETTINGS};
     use cpui::accesskit::Role;
-
-    // What a screen reader is told is a control: the info mark of a row's label is a note.
-    const CONTROLS: [Role; 10] = [
-        Role::Button,
-        Role::Switch,
-        Role::CheckBox,
-        Role::ComboBox,
-        Role::Slider,
-        Role::TextInput,
-        Role::PasswordInput,
-        Role::MultilineTextInput,
-        Role::SpinButton,
-        Role::RadioButton,
-    ];
 
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
@@ -1655,7 +1644,7 @@ fn the_controls_of_a_row_with_a_description_carry_it() {
     ctx.set_window_focused(true);
     assert!(ctx.frame(&mut target, &mut app).drawn);
 
-    let (mut rows, mut focused_rows) = (0, 0);
+    let mut focused_rows = 0;
     for spec in PAGES {
         // The page with its "More settings" open, as a search result inside the fold opens it.
         match SETTINGS.iter().find(|entry| entry.page == spec.id && entry.advanced) {
@@ -1668,18 +1657,10 @@ fn the_controls_of_a_row_with_a_description_carry_it() {
             let _ = ctx.frame(&mut target, &mut app);
         }
 
-        // Every row's description is the description of a control in the page.
+        // No row's info mark is read: its controls say the row's description.
         let nodes = ctx.accessibility().nodes;
-        for (_, mark) in nodes.iter().filter(|(_, n)| n.role() == Role::Note) {
-            let Some(words) = mark.description() else { continue };
-            let label = mark.label().unwrap_or_default();
-            assert!(
-                nodes.iter().any(|(_, n)| CONTROLS.contains(&n.role()) && n.description().is_some_and(|said| said.contains(words))),
-                "{:?}: no control of the row {label:?} carries its description {words:?}",
-                spec.id
-            );
-            rows += 1;
-        }
+        let notes: Vec<&str> = nodes.iter().filter(|(_, n)| n.role() == Role::Note).map(|(_, n)| n.label().unwrap_or_default()).collect();
+        assert!(notes.is_empty(), "{:?}: the marks of {notes:?} are read", spec.id);
 
         // A control whose keyboard focus opens its row's tooltip is described by its words.
         let mut first = None;
@@ -1707,9 +1688,7 @@ fn the_controls_of_a_row_with_a_description_carry_it() {
             focused_rows += 1;
         }
     }
-    // The pages hold many rows with a description, and some of their controls take the keyboard
-    // with no core running.
-    assert!(rows >= 90, "only {rows} rows with a description were found");
+    // Some controls of the rows with a description take the keyboard with no core running.
     assert!(focused_rows >= 10, "only {focused_rows} focused controls opened their row's tooltip");
 
     config.close();
