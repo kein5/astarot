@@ -97,6 +97,34 @@ def launched(appimage, env, log_path):
             assert all(p.status() == psutil.STATUS_ZOMBIE for p in alive), 'owned app survived cleanup'
 
 
+def pointer_location():
+    """Where the X11 pointer is on the screen, as (x, y)."""
+    location = dict(re.findall(r'^(X|Y)=(\d+)$', subprocess.check_output(
+        ['xdotool', 'getmouselocation', '--shell'], text=True, timeout=3), re.M))
+    return int(location['X']), int(location['Y'])
+
+
+@contextlib.contextmanager
+def borrowed_pointer():
+    """Lend the test the real X11 pointer: move(*arguments) runs `xdotool mousemove` with them. On
+    leaving, the pointer goes back to where it was, but only from where the test last put it: when
+    someone has moved it since, it stays where they put it. Two such tests on one display would
+    still move it under each other, so they run one at a time."""
+    before = pointer_location()
+    placed = None
+
+    def move(*arguments):
+        nonlocal placed
+        subprocess.run(['xdotool', 'mousemove', *map(str, arguments)], check=True, timeout=3)
+        placed = pointer_location()
+
+    try:
+        yield move
+    finally:
+        if placed is not None and pointer_location() == placed:
+            subprocess.run(['xdotool', 'mousemove', *map(str, before)], check=True, timeout=3)
+
+
 def isolated_environment(state, tmp_path, **extra):
     """The environment of a launch of its own: its settings, data and caches under tmp_path, and no
     telemetry, whatever the caller set. The app reads an ASTAROT_ name before the old VRCT_ one, so
@@ -121,10 +149,8 @@ def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_p
     state = initial_state(tmp_path)
     env = isolated_environment(state, tmp_path)
     check_displays_on()
-    pointer = dict(re.findall(r'^(X|Y)=(\d+)$', subprocess.check_output(
-        ['xdotool', 'getmouselocation', '--shell'], text=True, timeout=3), re.M))
-    with launched(appimage, env, tmp_path/'normal-launch.log') as process:
-        try:
+    with borrowed_pointer() as move:
+        with launched(appimage, env, tmp_path/'normal-launch.log') as process:
             deadline = time.monotonic() + 30
             window = None
             while time.monotonic() < deadline:
@@ -157,8 +183,7 @@ def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_p
             reports = []
             for index, position in enumerate([None, (100, 15), (90, 150), (350, 200)]):
                 if position:
-                    subprocess.run(['xdotool', 'mousemove', '--window', window, *map(str, position)],
-                                   check=True, timeout=3)
+                    move('--window', window, *position)
                     time.sleep(.3)
                 check_displays_on()
                 image_path = tmp_path/f'normal-window-{index}.png'
@@ -174,8 +199,6 @@ def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_p
                 # With the deterministic default theme/100% opacity, the entire
                 # interior has a nonblack background; the old window was ~0.1%.
                 assert painted > .98 and report['variance'] > 10, report
-        finally:
-            subprocess.run(['xdotool', 'mousemove', pointer['X'], pointer['Y']], check=True, timeout=3)
 
 
 def hexagram_work_area():
@@ -247,8 +270,6 @@ def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp
     env = isolated_environment(state, tmp_path, WEBKIT_DISABLE_DMABUF_RENDERER='1')
     left, top, width, height = hexagram_work_area()
     right, bottom = left + width, top + height
-    pointer = dict(re.findall(r'^(X|Y)=(\d+)$', subprocess.check_output(
-        ['xdotool', 'getmouselocation', '--shell'], text=True, timeout=3), re.M))
 
     def windows(name, visible):
         """This launch's windows only: another ASTAROT on the display has windows of the same names."""
@@ -264,10 +285,11 @@ def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp
             found += result.stdout.split()
         return list(dict.fromkeys(found))
 
-    try:
+    with borrowed_pointer() as move:
         # Away from the edge until the app has started, so that it comes out to the pointer. The
-        # pointer goes back however the test ends, even if the app never starts.
-        subprocess.run(['xdotool', 'mousemove', str(left + width // 2), str(top + height // 2)], check=True, timeout=3)
+        # pointer goes back however the test ends, even if the app never starts, unless someone
+        # has moved it meanwhile.
+        move(left + width // 2, top + height // 2)
         with launched(appimage, env, tmp_path/'hexagram.log') as process:
             # Its windows start hidden in the tray; the hexagram's own may only exist once it shows.
             deadline = time.monotonic() + 30
@@ -279,7 +301,7 @@ def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp
             time.sleep(3)
             # Resting on the middle of the right edge brings the hexagram out, and on its middle,
             # opens the common settings' card.
-            subprocess.run(['xdotool', 'mousemove', str(right - 1), str(top + height // 2)], check=True, timeout=3)
+            move(right - 1, top + height // 2)
             deadline = time.monotonic() + 10
             while len(found := windows('^ASTAROT Hexagram$', visible=True)) != 1:
                 assert process.poll() is None, 'AppImage exited before the hexagram came out'
@@ -306,5 +328,3 @@ def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp
                 time.sleep(.25)
             least = min(report['painted_fraction'] for report in reports)
             assert least >= HEXAGRAM_PAINTED_AT_LEAST, reports
-    finally:
-        subprocess.run(['xdotool', 'mousemove', pointer['X'], pointer['Y']], check=True, timeout=3)

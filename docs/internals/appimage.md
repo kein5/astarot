@@ -166,8 +166,9 @@ path with spaces and cover native drawing/shutdown and the settings screen, for
 both FUSE and extraction. The
 normal-launch test additionally needs ImageMagick and xdotool. It starts the app
 without WebDriver, idles for five seconds, then captures the actual X11 window
-before and after pointer movement. It checks painted interior coverage and
-restores the pointer on completion; no inference control is clicked. It records
+before and after pointer movement. It checks painted interior coverage and puts
+the pointer back on completion, unless someone moved it meanwhile; no inference
+control is clicked. It records
 no physical microphone and uses no inference models. The CI uses Xvfb and tests
 extraction; it does not claim FUSE or physical audio acceptance on Ubuntu 24.04.
 
@@ -180,7 +181,9 @@ capture at least 15% of the window's part on the screen must be
 painted; drawn whole it is 28 to 31%. The test finds the fault described above only in an image
 that carries WebKitGTK 2.54 or later, so CI's images pass with or without the workaround. On Xvfb on
 2026-12-11, a local build with the workaround held 31.0% in every capture, a local build without it
-fell from 26.6% to 2.4%, and the 0.8.0 release image held 28.1%.
+fell from 26.6% to 2.4%, and the 0.8.0 release image held 28.1%. The normal-launch and hexagram
+tests move the real pointer: run them one at a time on a display, and leave the pointer alone
+while they run.
 
 The WebDriver, normal-launch and hexagram tests pass `VRCT_CONFIG_DIR`, so they remain
 independent of an installed app. For manual AppImage tests with isolated `XDG_*`
@@ -293,9 +296,9 @@ build/dev/headless-venv/bin/python -m pytest \
   -c tests/voice/pytest.ini tests/platform/test_appimage.py -q
 ```
 
-tauri-driver 2.1.0が別の場所にあるときは、`ASTAROT_TEST_DRIVER`で指定します。`tools/display_power_guard.py`を動かすシステムのPythonにはGioが要ります。試験は実際のイメージを空白を含むパスにコピーし、FUSEと展開の両方の方式でネイティブの描画と終了、設定画面の操作を確かめます。通常起動の試験にはほかにImageMagickとxdotoolも要ります。この試験はWebDriverを使わずにアプリを起動し、5秒待ってから、ポインターを動かす前とあとに実際のX11のウィンドウを撮影します。ウィンドウの内側がどれだけ描画で埋まっているかを確かめ、終わるとポインターを元に戻します。推論に関わる部品は押しません。実際のマイクは録音せず、推論のモデルも使いません。CIはXvfbを使って展開の方式を試験します。Ubuntu 24.04でのFUSEと実際の音声の受け入れは、CIで確かめたことにしていません。
+tauri-driver 2.1.0が別の場所にあるときは、`ASTAROT_TEST_DRIVER`で指定します。`tools/display_power_guard.py`を動かすシステムのPythonにはGioが要ります。試験は実際のイメージを空白を含むパスにコピーし、FUSEと展開の両方の方式でネイティブの描画と終了、設定画面の操作を確かめます。通常起動の試験にはほかにImageMagickとxdotoolも要ります。この試験はWebDriverを使わずにアプリを起動し、5秒待ってから、ポインターを動かす前とあとに実際のX11のウィンドウを撮影します。ウィンドウの内側がどれだけ描画で埋まっているかを確かめ、終わるとポインターを元に戻します。ただし、途中でポインターが動かされていたら、そのままにします。推論に関わる部品は押しません。実際のマイクは録音せず、推論のモデルも使いません。CIはXvfbを使って展開の方式を試験します。Ubuntu 24.04でのFUSEと実際の音声の受け入れは、CIで確かめたことにしていません。
 
-六芒星の試験にもImageMagickとxdotoolが要ります。モニターが2台以上ある画面では、六芒星のいる主モニターを見つけるために、xrandrも要ります。1台なら、xdpyinfo（x11-utils）で足ります。この試験は六芒星を右の辺の中央に置いて有効にし、`WEBKIT_DISABLE_DMABUF_RENDERER=1`でアプリを起動して、ポインターをその辺に置きます。六芒星が出てカードを開いたら、六芒星のX11のウィンドウを4秒の間に16回撮影します。どの撮影でも、ウィンドウの画面に出ている部分の15%以上が描かれている必要があります。全体が描かれていれば28〜31%です。この試験が上の不具合を見つけるのは、WebKitGTK 2.54以降を含むイメージだけです。そのため、CIのイメージは回避策があってもなくても通ります。2026-12-11にXvfbで試すと、回避策を入れた手元のビルドはどの撮影でも31.0%を保ち、回避策のない手元のビルドは26.6%から2.4%に落ち、0.8.0のリリースのイメージは28.1%を保ちました。
+六芒星の試験にもImageMagickとxdotoolが要ります。モニターが2台以上ある画面では、六芒星のいる主モニターを見つけるために、xrandrも要ります。1台なら、xdpyinfo（x11-utils）で足ります。この試験は六芒星を右の辺の中央に置いて有効にし、`WEBKIT_DISABLE_DMABUF_RENDERER=1`でアプリを起動して、ポインターをその辺に置きます。六芒星が出てカードを開いたら、六芒星のX11のウィンドウを4秒の間に16回撮影します。どの撮影でも、ウィンドウの画面に出ている部分の15%以上が描かれている必要があります。全体が描かれていれば28〜31%です。この試験が上の不具合を見つけるのは、WebKitGTK 2.54以降を含むイメージだけです。そのため、CIのイメージは回避策があってもなくても通ります。2026-12-11にXvfbで試すと、回避策を入れた手元のビルドはどの撮影でも31.0%を保ち、回避策のない手元のビルドは26.6%から2.4%に落ち、0.8.0のリリースのイメージは28.1%を保ちました。通常起動の試験と六芒星の試験は、実際のポインターを動かします。1つの画面では1つずつ流し、流している間はポインターを動かさないでください。
 
 WebDriverの試験、通常起動の試験、六芒星の試験は、どれも`VRCT_CONFIG_DIR`を渡すので、インストール済みのアプリとは関係なく動きます。`XDG_*`のフォルダーを分けて手でAppImageを試験するときは、`ASTAROT_CONFIG_DIR`も`$XDG_CONFIG_HOME/astarot`に設定し、状態の保存先を同じに保ちます。二重起動の防止そのものの試験とそれに要るD-Busについては、[Linuxの受け入れ試験の案内](linux-build-pipeline.md#受け入れ試験と除外)を参照してください。
 
