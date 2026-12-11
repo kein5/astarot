@@ -69,7 +69,7 @@ impl Core {
 }
 
 #[cfg(test)]
-mod tests {
+mod cache_tests {
     use super::*;
 
     #[test]
