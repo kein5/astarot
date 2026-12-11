@@ -664,11 +664,23 @@ pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: i
     // where it pressed, and hovers nothing.
     let let_go = target.released() || response.released();
     let across = let_go && !response.clicked() && (target.hovered() || response.hovered());
-    if (target.clicked() || across) && !options.disabled {
+    // CPUI takes the keyboard from every widget at the end of a pass with a press that no widget
+    // claims, and the box claims none: after a press and its release in one frame, as a tap
+    // gives, the switch would be left without the keyboard. It asks again in the next pass,
+    // which has no press, unless a new press decides where the keyboard goes.
+    let again = ("segal.scaled_switch.focus_again", response.id());
+    let focus_again = ui.local_mut(again, || false, std::mem::take) && !ui.input().pressed;
+    let toggled = (target.clicked() || across) && !options.disabled;
+    if toggled {
         *on = !*on;
         response.mark_changed();
-        ui.focus(&response);
         ui.request_repaint();
+    }
+    if toggled || (focus_again && !options.disabled) {
+        ui.focus(&response);
+    }
+    if toggled && ui.input().pressed {
+        ui.local_mut(again, || false, |pending| *pending = true);
     }
     response
 }
@@ -1809,6 +1821,16 @@ mod tests {
             self.press_and_release((x, y), (x, y));
         }
 
+        /// Presses and lets go at `(x, y)` in one frame, as a tap does.
+        fn tap_at(&mut self, x: f32, y: f32) {
+            self.ctx.input.pointer = Some((x, y));
+            self.frames(1);
+            (self.ctx.input.pressed, self.ctx.input.released, self.ctx.input.down) = (true, true, false);
+            self.frames(1);
+            self.ctx.input.pointer = None;
+            self.frames(2);
+        }
+
         /// Presses at `from`, moves the pointer to `to` with the button held, and lets go there.
         fn press_and_release(&mut self, from: (f32, f32), to: (f32, f32)) {
             self.ctx.input.pointer = Some(from);
@@ -2045,6 +2067,25 @@ mod tests {
         bench.press_and_release(past, on_track);
         bench.press_and_release(past, beside);
         assert_eq!((bench.app.on, bench.app.changed), (false, 2), "pressed outside the box");
+    }
+
+    #[test]
+    fn a_tap_beside_the_track_leaves_the_keyboard_on_the_switch() {
+        let mut bench = switch_bench(200, false);
+        let own = rect_of(&bench.node(Role::Switch, AUTO));
+        let beside = (own.x + 72.0 - 1.0, own.y + own.h / 2.0);
+        assert!(beside.0 > own.x + own.w, "{own:?}");
+        // A press and its release in one frame, as a tap or a quick click gives.
+        bench.tap_at(beside.0, beside.1);
+        assert_eq!((bench.app.on, bench.app.changed), (true, 1), "the tap toggles the switch once");
+        let tree = bench.ctx.accessibility();
+        let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, n)| (n.role(), n.label()));
+        assert_eq!(focused, Some((Role::Switch, Some(AUTO))), "and the keyboard stays on the switch");
+        // The next press elsewhere is not followed by the switch taking the keyboard back.
+        bench.click(Role::Button, CLOSE);
+        let tree = bench.ctx.accessibility();
+        let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, n)| (n.role(), n.label()));
+        assert_eq!(focused, Some((Role::Button, Some(CLOSE))));
     }
 
     #[test]
