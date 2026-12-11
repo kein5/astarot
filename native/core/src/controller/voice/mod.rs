@@ -832,6 +832,14 @@ impl Voice {
         if let Err(code) = code {
             // A failed or cancelled ON leaves no server of its own running.
             self.release_tts_servers(core, Some(&started), false);
+            // Nor in-app VOICEVOX's worker (#1971), unless another ON has turned text to speech on
+            // since: an ON turns it on under the owner's lock.
+            {
+                let _owner = self.owner.lock().unwrap();
+                if !self.bus.status().tts_enabled {
+                    self.voicevox.stop();
+                }
+            }
             // OFF during ON is the user's choice, not an error to report.
             return refused(409, if attempt.load(Ordering::SeqCst) { UiErrorCode::TtsEnableCancelled.as_str() } else { code });
         }
@@ -1067,9 +1075,17 @@ impl Voice {
         self.bus.set_enabled(false, None);
         // OFF also cancels an ON that is still waiting for its server.
         self.release_tts_servers(core, None, true);
-        // In-app VOICEVOX's worker holds its voice model in memory (and on the GPU): it ends.
-        self.voicevox.stop();
+        self.stop_with_tts();
         ok(self.status())
+    }
+
+    /// What goes when text to speech turns off, by its switch or as a server it reads with ends
+    /// (#1971, decided on 2026-12-11): a saved phrase's recording, which reads with the voice TTS
+    /// reads with, and in-app VOICEVOX's worker, which holds its voice model in memory (and on the
+    /// GPU). Neither waits; a worker that is starting ends itself.
+    fn stop_with_tts(&self) {
+        self.recorder.stop();
+        self.voicevox.stop();
     }
 
     /// The TTS epoch that uses this exact bundled run (`_speechTtsDependency`).
@@ -1132,6 +1148,7 @@ impl Voice {
         };
         // TTS is off now; a waiting ON is not cancelled here: it reports this failure itself.
         self.release_tts_servers(core, Some(&owned), false);
+        self.stop_with_tts();
     }
 
     /// The options of a role's model, asked for at the boundary ([`crate::protocol::input`]):
