@@ -159,6 +159,9 @@ struct TooltipLabel<'a> {
     icon_color: Color,
     icon_gap: f32,
     focusable_icon: bool,
+    /// Whether the info mark stands by the text's last line, after a sentence, rather than
+    /// beside the middle of a name.
+    mark_after_last_line: bool,
     /// Where the info mark's response is put, to open its tooltip on the mark's keyboard focus.
     icon: Option<&'a mut Option<Response>>,
 }
@@ -174,8 +177,8 @@ impl Widget for TooltipLabel<'_> {
             None if self.fill_width => ui.row().w_fill(),
             None => ui.row(),
         }
-        .gap(self.icon_gap)
-        .items_center();
+        .gap(self.icon_gap);
+        let row = if self.mark_after_last_line { row.items_end() } else { row.items_center() };
 
         let (_, response) = row.children_with_response(|ui| {
             let mut label_el = ui
@@ -250,6 +253,7 @@ pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle
                 icon_color: theme.palette.description_text,
                 icon_gap: theme.spacing.xsmall + 2.0,
                 focusable_icon: true,
+                mark_after_last_line: false,
                 icon: Some(&mut info),
             };
             let label_resp = ui.add(widget).tooltip(sub).response();
@@ -325,7 +329,7 @@ pub fn setting_row(
     description: Option<&str>,
     control: impl FnOnce(&mut Ui<'_>),
 ) {
-    render_setting_row(ui, theme, label, description, true, |ui| {
+    render_setting_row(ui, theme, RowWords::Label { label, description }, true, |ui| {
         control(ui);
         false
     });
@@ -346,14 +350,62 @@ pub fn setting_row_with_focus(
     description: Option<&str>,
     control: impl FnOnce(&mut Ui<'_>) -> bool,
 ) {
-    render_setting_row(ui, theme, label, description, false, control);
+    render_setting_row(ui, theme, RowWords::Label { label, description }, false, control);
+}
+
+/// One settings row whose name is followed by a sentence that stays on screen, with the row's
+/// `details` as the hint after that sentence.
+///
+/// For what leaves the PC, or what a switch changes beyond itself (`DESIGN.md`: said in one
+/// sentence that stays on screen; its details are the hint after that sentence, not after the
+/// label). The `lead` sentence goes under the name in the description's look, and the info mark
+/// follows its last line; the name has no mark. The details open in a tooltip under the
+/// sentence, so that it stays in view beside them, while the pointer is on the sentence and while
+/// a control rendered by `control` reports keyboard focus. In the stacked layout that tooltip
+/// opens above the sentence, as a row's does above its label, so that it does not cover the
+/// control. Each control whose focus `control` reports carries [`lead_description`] as its
+/// accessible description, and the info mark is left out of the AccessKit tree, as in
+/// [`setting_row_with_focus`].
+pub fn setting_row_with_lead(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    label: &str,
+    lead: &str,
+    details: &str,
+    control: impl FnOnce(&mut Ui<'_>) -> bool,
+) {
+    render_setting_row(ui, theme, RowWords::Lead { label, lead, details }, false, control);
+}
+
+/// The accessible description of a control of a [`setting_row_with_lead`]: the sentence, then the
+/// details (`DESIGN.md`: "The control is described by the sentence, then the details").
+pub fn lead_description(lead: &str, details: &str) -> String {
+    format!("{lead} {details}")
+}
+
+/// What a settings row says beside its control.
+#[derive(Clone, Copy)]
+enum RowWords<'a> {
+    /// The row's name, with the description as the name's hint.
+    Label { label: &'a str, description: Option<&'a str> },
+    /// The row's name, then a sentence that stays on screen with the details as its hint.
+    Lead { label: &'a str, lead: &'a str, details: &'a str },
+}
+
+impl<'a> RowWords<'a> {
+    /// The words of the row's tooltip.
+    fn hint(self) -> Option<&'a str> {
+        match self {
+            Self::Label { description, .. } => description,
+            Self::Lead { details, .. } => Some(details),
+        }
+    }
 }
 
 fn render_setting_row(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
-    label: &str,
-    description: Option<&str>,
+    words: RowWords<'_>,
     focusable_info: bool,
     control: impl FnOnce(&mut Ui<'_>) -> bool,
 ) {
@@ -371,15 +423,7 @@ fn render_setting_row(
                 .py(theme.spacing.xsmall)
                 .gap(theme.spacing.xsmall)
                 .children(|ui| {
-                    label_resp = row_label(
-                        ui,
-                        theme,
-                        label,
-                        description,
-                        None,
-                        focusable_info,
-                        &mut info,
-                    );
+                    label_resp = row_words(ui, theme, words, None, focusable_info, &mut info);
                     control_focused = control(ui);
                 });
         }
@@ -390,20 +434,14 @@ fn render_setting_row(
                 .gap(theme.spacing.medium)
                 .items_center()
                 .children(|ui| {
-                    label_resp = row_label(
-                        ui,
-                        theme,
-                        label,
-                        description,
-                        Some(width),
-                        focusable_info,
-                        &mut info,
-                    );
+                    label_resp = row_words(ui, theme, words, Some(width), focusable_info, &mut info);
                     control_focused = control(ui);
                 });
         }
     }
 
+    // The tooltip belongs to what carries the info mark: the name, or the sentence after it.
+    let description = words.hint();
     if let (Some(desc), Some(resp)) = (description, label_resp) {
         info_mark_tooltip(ui, info, &resp, desc);
     }
@@ -421,6 +459,60 @@ fn render_setting_row(
     }
 }
 
+/// The size of a settings row's info mark, after its name or after its sentence.
+fn row_mark_size(theme: &SegalTheme) -> f32 {
+    (theme.typography.description + 2.0).max(12.0)
+}
+
+/// The room between a settings row's words and their info mark.
+fn row_mark_gap(theme: &SegalTheme) -> f32 {
+    theme.spacing.xsmall + 2.0
+}
+
+/// Draws what a row says beside its control. Returns the response of what carries the info mark,
+/// which the row's tooltip belongs to: the name, or the sentence after it.
+fn row_words(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    words: RowWords<'_>,
+    fixed_width: Option<f32>,
+    focusable_icon: bool,
+    info: &mut Option<Response>,
+) -> Option<Response> {
+    let (label, lead, details) = match words {
+        RowWords::Label { label, description } => {
+            return row_label(ui, theme, label, description, fixed_width, focusable_icon, info);
+        }
+        RowWords::Lead { label, lead, details } => (label, lead, details),
+    };
+    let mut sentence = None;
+    let column = match fixed_width {
+        Some(width) => ui.column().w(width),
+        None => ui.column().w_fill(),
+    };
+    column.gap(2.0).children(|ui| {
+        row_label(ui, theme, label, None, fixed_width, focusable_icon, &mut None);
+        // The description's look: what the row is said to do, not its name.
+        let widget = TooltipLabel {
+            text: lead,
+            description: details,
+            text_size: theme.typography.description,
+            font_weight: FontWeight::NORMAL,
+            text_color: theme.palette.description_text,
+            fixed_width,
+            fill_width: fixed_width.is_none(),
+            icon_size: row_mark_size(theme),
+            icon_color: theme.palette.description_text,
+            icon_gap: row_mark_gap(theme),
+            focusable_icon,
+            mark_after_last_line: true,
+            icon: Some(info),
+        };
+        sentence = Some(ui.add(widget).tooltip(details).response());
+    });
+    sentence
+}
+
 fn row_label(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -430,8 +522,8 @@ fn row_label(
     focusable_icon: bool,
     info: &mut Option<Response>,
 ) -> Option<Response> {
-    let icon_size = (theme.typography.description + 2.0).max(12.0);
-    let icon_gap = theme.spacing.xsmall + 2.0;
+    let icon_size = row_mark_size(theme);
+    let icon_gap = row_mark_gap(theme);
     match description {
         Some(desc) => {
             let widget = TooltipLabel {
@@ -446,6 +538,7 @@ fn row_label(
                 icon_color: theme.palette.description_text,
                 icon_gap,
                 focusable_icon,
+                mark_after_last_line: false,
                 icon: Some(info),
             };
             Some(ui.add(widget).tooltip(desc).response())
@@ -871,6 +964,115 @@ mod tests {
         let _ = frame_at(&mut ctx, &mut target, &mut app, 1348);
         let _ = frame_at(&mut ctx, &mut target, &mut app, 1364);
         assert_eq!(tooltip_text(&mut ctx).as_deref(), Some(HEADER_SUBTITLE));
+    }
+
+    /// A row with a lead keeps its sentence on screen under its name, and its details are the hint
+    /// after that sentence: they open under it, or above it in the stacked layout, while the switch
+    /// has the keyboard. The switch is described by the sentence, then the details, and the mark
+    /// is not read (`DESIGN.md`: what leaves the PC).
+    #[test]
+    fn a_row_with_a_lead_keeps_its_sentence_on_screen_and_opens_its_details_after_it() {
+        use cpui::Key;
+        use cpui::accesskit::Role;
+        use std::time::{Duration, Instant};
+
+        const NAME: &str = "利用状況を送信する";
+        const LEAD: &str = "起動したことと、起きたエラーの種類（エラーコード）を開発者へ送ります。";
+        const DETAILS: &str = "アプリのバージョン、OSの種類とバージョン、表示言語が付きます。会話の文字や音声は送りません。";
+
+        struct LeadHarness {
+            theme: SegalTheme,
+            on: bool,
+        }
+
+        impl App for LeadHarness {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().p(12.0).gap(6.0).children(|ui| {
+                    setting_group(ui, &self.theme, "利用状況の送信", |ui| {
+                        let described = lead_description(LEAD, DETAILS);
+                        setting_row_with_lead(ui, &self.theme, NAME, LEAD, DETAILS, |ui| {
+                            ui.switch(&mut self.on, "").aria_label(NAME).row_description(Some(&described)).response().focused()
+                        });
+                    });
+                });
+            }
+        }
+
+        let bounds = |ctx: &Context, role: Role, find: &dyn Fn(&cpui::accesskit::Node) -> bool| {
+            ctx.accessibility().nodes.into_iter().find(|(_, n)| n.role() == role && find(n)).and_then(|(_, n)| n.bounds())
+        };
+        let font_set = crate::FontConfig::default().to_cpui_font_set();
+        let theme = SegalTheme::dark_studio();
+        for width in [860.0_f32, 480.0] {
+            let mut target = Offscreen::with_fonts(width, 400.0, 1.0, &font_set).expect("offscreen");
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut app = LeadHarness { theme, on: false };
+            let t0 = Instant::now();
+            let mut ms = 0;
+            let mut frames = |ctx: &mut Context, target: &mut Offscreen, app: &mut LeadHarness, count: u64| {
+                for _ in 0..count {
+                    ms += 16;
+                    ctx.input.time = Some(t0 + Duration::from_millis(ms));
+                    let _ = ctx.frame(target, app);
+                }
+            };
+            frames(&mut ctx, &mut target, &mut app, 2);
+            // Under the breakpoint the switch goes under the sentence.
+            let stacked = width < NARROW_BREAKPOINT;
+
+            // The sentence is on screen under the name; the details are not.
+            let name = bounds(&ctx, Role::Label, &|n| n.value() == Some(NAME)).expect("the name");
+            let sentence = bounds(&ctx, Role::Label, &|n| n.value() == Some(LEAD)).expect("the sentence stays on screen");
+            assert!(sentence.y0 >= name.y1 - 0.5, "{width}: the sentence is under the name: {sentence:?} {name:?}");
+            assert!(bounds(&ctx, Role::Label, &|n| n.value() == Some(DETAILS)).is_none(), "{width}: the details are a hint");
+            // The switch alone tells them, after the sentence: the mark is not read.
+            let tree = ctx.accessibility();
+            let told: Vec<(Role, Option<&str>)> = tree.nodes.iter().filter(|(_, n)| n.description().is_some_and(|d| d.contains(DETAILS))).map(|(_, n)| (n.role(), n.description())).collect();
+            let described = lead_description(LEAD, DETAILS);
+            assert_eq!(told, [(Role::Switch, Some(described.as_str()))], "{width}");
+            assert!(tree.nodes.iter().all(|(_, n)| n.role() != Role::Note), "{width}: the mark is not read");
+
+            // The switch's keyboard focus opens the details after the sentence: under it, beside
+            // the switch, or above it where the switch is under it.
+            ctx.input.push_key(Key::Tab);
+            frames(&mut ctx, &mut target, &mut app, 2);
+            let tree = ctx.accessibility();
+            let (_, tip) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Tooltip).expect("the bubble opens with the keyboard");
+            assert_eq!(tip.value(), Some(DETAILS), "{width}");
+            let bubble = tip.bounds().expect("the bubble's bounds");
+            let switch = bounds(&ctx, Role::Switch, &|n| n.label() == Some(NAME)).expect("the switch");
+            if stacked {
+                assert!(bubble.y1 <= sentence.y0 + 0.5, "{width}: above the sentence: {bubble:?} {sentence:?}");
+                assert!(bubble.y1 <= switch.y0, "{width}: it does not cover the switch: {bubble:?} {switch:?}");
+            } else {
+                assert!(bubble.y0 >= sentence.y1 - 0.5, "{width}: under the sentence: {bubble:?} {sentence:?}");
+                assert!(bubble.x1 <= switch.x0, "{width}: within the name's column: {bubble:?} {switch:?}");
+            }
+
+            // The pointer resting on the sentence opens the details under it.
+            ctx.input.push_key(Key::Escape);
+            ctx.input.pointer = Some((4.0, 4.0));
+            ctx.input.pressed = true;
+            ctx.input.down = true;
+            frames(&mut ctx, &mut target, &mut app, 1);
+            ctx.input.pressed = false;
+            ctx.input.down = false;
+            ctx.input.released = true;
+            frames(&mut ctx, &mut target, &mut app, 1);
+            ctx.input.released = false;
+            frames(&mut ctx, &mut target, &mut app, 60);
+            assert!(ctx.accessibility().nodes.iter().all(|(_, n)| n.role() != Role::Tooltip), "{width}: closed");
+            ctx.input.pointer = Some((((sentence.x0 + sentence.x1) / 2.0) as f32, ((sentence.y0 + sentence.y1) / 2.0) as f32));
+            frames(&mut ctx, &mut target, &mut app, 20);
+            let tree = ctx.accessibility();
+            let (_, tip) = tree.nodes.iter().find(|(_, n)| n.role() == Role::Tooltip).expect("the pointer on the sentence opens the bubble");
+            let words = tip.value().map(str::to_owned).or_else(|| {
+                tree.nodes.iter().filter(|(id, _)| tip.children().contains(id)).find_map(|(_, n)| n.value()).map(str::to_owned)
+            });
+            assert_eq!(words.as_deref(), Some(DETAILS), "{width}");
+            assert!(tip.bounds().expect("bounds").y0 >= sentence.y1 - 0.5, "{width}: under the sentence");
+        }
     }
 
     /// A row without a description draws its label as a row with one does, in both layouts
