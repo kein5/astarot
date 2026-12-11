@@ -251,21 +251,21 @@ def hexagram_work_area():
         heads = len(re.findall(r'^\s*head #\d+: ', listed, re.M))
         assert heads == 1, ('install xrandr to find the primary monitor, which the hexagram is on: '
                             + (f'xdpyinfo shows {heads} monitors' if xdpyinfo else 'xdpyinfo is missing too'))
-    if shutil.which('xprop'):
-        # _NET_WORKAREA has an area for each virtual desktop; GDK takes the current desktop's.
-        listed = subprocess.run(['xprop', '-root', '_NET_WORKAREA', '_NET_CURRENT_DESKTOP'],
-                                capture_output=True, text=True, timeout=3).stdout
-        areas = re.search(r'^_NET_WORKAREA\(CARDINAL\) = ([\d, ]+)$', listed, re.M)
-        current = re.search(r'^_NET_CURRENT_DESKTOP\(CARDINAL\) = (\d+)$', listed, re.M)
-        numbers = [int(number) for number in areas.group(1).split(',')] if areas else []
-        desktop = int(current.group(1)) if current else 0
-        if len(numbers) >= 4 * (desktop + 1):
-            work_left, work_top, work_width, work_height = numbers[4 * desktop:4 * desktop + 4]
-            left, top = max(area[0], work_left), max(area[1], work_top)
-            right = min(area[0] + area[2], work_left + work_width)
-            bottom = min(area[1] + area[3], work_top + work_height)
-            if right > left and bottom > top:
-                area = (left, top, right - left, bottom - top)
+    assert shutil.which('xprop'), 'install xprop to read the desktop work area'
+    # _NET_WORKAREA has an area for each virtual desktop; GDK takes the current desktop's.
+    listed = subprocess.run(['xprop', '-root', '_NET_WORKAREA', '_NET_CURRENT_DESKTOP'],
+                            capture_output=True, text=True, timeout=3, check=True).stdout
+    areas = re.search(r'^_NET_WORKAREA\(CARDINAL\) = ([\d, ]+)$', listed, re.M)
+    current = re.search(r'^_NET_CURRENT_DESKTOP\(CARDINAL\) = (\d+)$', listed, re.M)
+    numbers = [int(number) for number in areas.group(1).split(',')] if areas else []
+    desktop = int(current.group(1)) if current else 0
+    if len(numbers) >= 4 * (desktop + 1):
+        work_left, work_top, work_width, work_height = numbers[4 * desktop:4 * desktop + 4]
+        left, top = max(area[0], work_left), max(area[1], work_top)
+        right = min(area[0] + area[2], work_left + work_width)
+        bottom = min(area[1] + area[3], work_top + work_height)
+        if right > left and bottom > top:
+            area = (left, top, right - left, bottom - top)
     return area
 
 
