@@ -556,9 +556,10 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
     // The devices the next reads ask for: the saved one for a start or a message read now in
     // Japanese, and while text to speech is on, the one each message queued or speaking, or
     // speech made apart from the queue, was accepted with, which a change of tab leaves. Turned
-    // off, it empties the queue and ends the worker that runs (`disable_tts`; a worker a saved
-    // phrase being recorded is starting can be left after it): what it still holds counts as
-    // nothing, as a switch that is off does.
+    // off, by its switch or as a server it reads with ends, it empties the queue, stops a saved
+    // phrase being recorded and ends the worker, one still starting included (`stop_with_tts`):
+    // a worker that runs while it is off and no start is under way is one that is ending, and it
+    // counts as nothing, as a switch that is off does.
     let messages = if settings.tts_on { settings.voicevox_asked } else { &[] };
     let saved = VoicevoxRead { gpu: settings.voicevox_on_gpu, other_model: settings.voicevox_other_model };
     let asked: Vec<VoicevoxRead> = in_app.then_some(saved).into_iter().chain(messages.iter().copied()).collect();
@@ -1309,8 +1310,8 @@ mod tests {
         let (on_gpu, on_cpu) = (worker(true, true), worker(false, false));
         assert_eq!(read(&on_gpu, false, true, &[]), VOICEVOX_IN_APP, "saved to the CPU since: still on the GPU");
         assert_eq!(read(&on_cpu, true, true, &[]), VOICEVOX_IN_APP.in_ram());
-        // Off, a worker left running counts for a start that reads Japanese with it, and the
-        // start replaces one saved to another device since.
+        // Off, a worker that runs (one a start under way has started) counts for a start that
+        // reads Japanese with it, and the start replaces one saved to another device since.
         assert_eq!(read(&on_gpu, true, false, &["japanese"]), VOICEVOX_IN_APP);
         assert_eq!(read(&on_gpu, false, false, &["japanese"]), VOICEVOX_IN_APP.add(VOICEVOX_IN_APP.in_ram()));
         assert_eq!(read(&on_gpu, false, false, &["multilingual"]), Load::default());
