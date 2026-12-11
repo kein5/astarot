@@ -10,7 +10,9 @@ import { RESOURCE_POLL_HEXAGRAM_MS, RESOURCE_POLL_MS, type ResourceUsage } from 
 // main window is in sight or the VR panel is on, every 5 s while only the hexagram is; never before
 // the core is ready, nor of a core that has stopped. While the hexagram is on it is sent its figure
 // and level each time they change, and none once it is off. #1925: what turning each switch on
-// would add is read every 2 s, only while the main window is in sight.
+// would add is read every 2 s, only while the main window is in sight. The main window is in sight
+// while the shell says its window is shown and not minimized and its page is not hidden (decision
+// set 311): WebView2 never hides the page.
 
 const ROUTE = "/get/data/resource_usage";
 const FORECAST = "/get/data/resource_forecast";
@@ -22,16 +24,25 @@ async function controller(context: TestContext) {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
     const runtime = hooks(), sent: string[] = [], invoked: [string, unknown][] = [];
     const state: { ready: boolean; stopped: boolean; hidden: boolean; vr: boolean; hexagram: boolean | undefined;
-        usage: ResourceUsage | null; refuse: boolean; slow: boolean } = { ready: true, stopped: false, hidden: false, vr: false,
-        hexagram: false, usage: null, refuse: false, slow: false };
+        usage: ResourceUsage | null; refuse: boolean; slow: boolean; window: boolean | "later"; shell: boolean } = { ready: true,
+        stopped: false, hidden: false, vr: false, hexagram: false, usage: null, refuse: false, slow: false, window: true, shell: true };
     // The sends the shell has not answered yet, while it is slow, oldest first.
     const unanswered: { take: () => void; refuse: () => void }[] = [];
+    // The shell's answers to whether the main window is in sight, while it answers later.
+    const sightAnswers: ((inSight: boolean) => void)[] = [];
     // The page's visibility, which the controller follows (document.visibilityState).
     const listeners = new Map<string, () => void>();
     const document = {
         get visibilityState() { return state.hidden ? "hidden" : "visible"; },
         addEventListener: (name: string, listener: () => void) => { listeners.set(name, listener); },
         removeEventListener: (name: string) => { listeners.delete(name); },
+    };
+    // The shell's events to the main window, of which the controller listens to whether it is in sight.
+    const events = new Map<string, (event: { payload: unknown }) => void>();
+    const listen = async (name: string, handler: (event: { payload: unknown }) => void) => {
+        if (!state.shell) throw new Error("no shell");
+        events.set(name, handler);
+        return () => { events.delete(name); };
     };
     stubGlobals(context, { document });
     context.onTestFinished(() => runtime.unmount());
@@ -40,9 +51,15 @@ async function controller(context: TestContext) {
         "@store": { sessionRegistry: { get backend_stopped() { return state.stopped; } } },
         "@tauri-apps/api/core": { invoke: async (command: string, args: unknown) => {
             invoked.push([command, args]);
+            if (command === "main_window_in_sight") {
+                if (!state.shell) throw new Error("no shell");
+                if (state.window === "later") return new Promise<boolean>(answer => { sightAnswers.push(answer); });
+                return state.window;
+            }
             if (state.slow) return new Promise<void>((take, refuse) => { unanswered.push({ take, refuse: () => refuse(new Error("no shell")) }); });
             if (state.refuse) throw new Error("no shell");
         } },
+        "@tauri-apps/api/event": { listen },
         "@logics_common": { useIsBackendReady: () => ({ currentIsBackendReady: { state: "ok", data: state.ready } }) },
         "@logics_configs": {
             useVr: () => ({ currentIsEnabledOverlayVrPanel: { state: "ok", data: state.vr } }),
@@ -63,19 +80,68 @@ async function controller(context: TestContext) {
     const after = (ms: number) => asked(ROUTE, ms);
     const render = async () => { runtime.render(ResourceUsageController); await flush(); };
     const turn = (visible: boolean) => { state.hidden = !visible; listeners.get("visibilitychange")?.(); };
-    return { state, after, asked, render, turn, invoked, sent, unanswered, unmount: () => runtime.unmount() };
+    // The shell says whether the main window is in sight: put away in the tray or minimized, or back.
+    const sight = (inSight: boolean) => {
+        const handler = events.get("main-window-sight");
+        assert.ok(handler, "the controller listens to the shell");
+        handler({ payload: inSight });
+    };
+    return { state, after, asked, render, turn, sight, sightAnswers, invoked, sent, unanswered, unmount: () => runtime.unmount() };
 }
 
 test("in sight, the main window reads what the app uses every two seconds, and nothing once it is out of sight", async context => {
     const s = await controller(context);
     // At once when it is drawn, then at its pace; drawn again, it keeps its timer.
     assert.equal(s.after(0), 1);
+    await flush();
     assert.equal(s.after(RESOURCE_POLL_MS * 3), 3);
     assert.equal(s.after(RESOURCE_POLL_MS - 1), 0);
-    s.turn(false);
+    // The shell says the window is put away in the tray or minimized, while the page still says it is
+    // visible, as WebView2 does.
+    s.sight(false);
     assert.equal(s.after(RESOURCE_POLL_MS * 5), 0, "put away in the tray or minimized");
+    assert.equal(s.asked(FORECAST, RESOURCE_POLL_MS * 5), 0);
+    s.sight(true);
+    assert.equal(s.after(0), 1);
+    // The page hidden counts too, as WebKitGTK hides it, whatever the shell said.
+    s.turn(false);
+    assert.equal(s.after(RESOURCE_POLL_MS * 5), 0, "the page hidden");
     s.turn(true);
     assert.equal(s.after(0), 1);
+});
+
+test("the shell's answer when the page starts counts until the shell says otherwise", async context => {
+    const s = await controller(context);
+    // Started in the tray: once the shell answers, nothing more is read.
+    s.state.window = false;
+    s.after(0);
+    await flush();
+    assert.equal(s.after(RESOURCE_POLL_MS * 5), 0);
+    assert.equal(s.asked(FORECAST, RESOURCE_POLL_MS * 5), 0);
+    s.sight(true);
+    assert.equal(s.after(RESOURCE_POLL_MS * 2), 3);
+});
+
+test("a change the shell sent while its answer was on its way is not undone by the answer", async context => {
+    const s = await controller(context);
+    s.state.window = "later";
+    s.after(0);
+    await flush();
+    // The window is put away and comes back while the answer, worked out before, is on its way.
+    s.sight(false);
+    s.sight(true);
+    s.sightAnswers.shift()?.(false);
+    await flush();
+    assert.equal(s.after(RESOURCE_POLL_MS * 2), 2, "the change the shell sent last holds");
+});
+
+test("without a shell to ask, the main window counts as in sight, as in a browser", async context => {
+    const s = await controller(context);
+    s.state.shell = false;
+    assert.equal(s.after(0), 1);
+    await flush();
+    assert.equal(s.after(RESOURCE_POLL_MS * 3), 3);
+    assert.equal(s.asked(FORECAST, RESOURCE_POLL_MS * 2), 2);
 });
 
 test("out of sight, the VR panel keeps the two seconds and the hexagram alone five", async context => {
