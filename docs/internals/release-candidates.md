@@ -321,6 +321,7 @@ While the CPUI app must not reach the users of the Tauri app (decision 4 (a) of 
 
 - Publish later CPUI betas (beta.2 and on) the same way while the decision holds.
 - Do not add `latest.json` to a published release afterwards. The next publish would point the beta channel at it.
+- While delivery of a faulty version is stopped ([Stop delivery when a problem is found](#stop-delivery-when-a-problem-is-found), step 2), the faulty version is still the newest published release that has `latest.json`. Publishing a release without `latest.json` then points the beta channel back at the faulty version. Publish the fix that has `latest.json` first, and the CPUI beta after it. When the faulty version is a beta, this is the opposite of the order in step 4 there, which is for a fixed beta that has `latest.json`.
 - The CPUI betas are not told about later betas in the app either. They learn about a new version only when a release with `latest.json` is published.
 
 ## Check after publishing
@@ -784,6 +785,7 @@ CPUIのアプリをTauriのアプリの利用者に届けないあいだは（�
 
 - この判断が続くあいだは、あとのCPUIのベータ版（beta.2から）も同じ手順で公開します。
 - 公開済みのリリースに、あとから`latest.json`を足さないでください。次の公開で、ベータ版のチャンネルがそれを指します。
+- 問題の見つかった版の配信を止めているあいだは（[問題が見つかったときに配信を止める](#問題が見つかったときに配信を止める)の2）、その版が、`latest.json`を持つ公開済みのリリースのうち最も新しいものです。そのため`latest.json`のないリリースを公開すると、ベータ版のチャンネルは問題の版に戻ります。`latest.json`を持つ修正版を先に公開し、CPUIのベータ版はそのあとに公開します。問題の版がベータ版のときは、そこの4の順番と逆になります。4の順番は、`latest.json`を持つ修正したベータ版のためのものです。
 - CPUIのベータ版にも、あとのベータ版はアプリの中で知らされません。`latest.json`を持つリリースが公開されたときに、初めて新しい版が知らされます。
 
 ## 公開してから確かめる
