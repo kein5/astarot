@@ -117,6 +117,27 @@ impl Launcher for OwnedLauncher {
     }
 }
 
+/// A worker that [`InAppVoicevox::release`] let go of, or none (`default`). Its process ends as
+/// this ends or is dropped, which may wait a moment for it.
+#[must_use = "the worker's process ends as this ends"]
+#[derive(Default)]
+pub struct Released(Option<Arc<Worker>>);
+
+impl Released {
+    /// Ends the worker's process, if there was a worker.
+    pub fn end(self) {
+        drop(self);
+    }
+}
+
+impl Drop for Released {
+    fn drop(&mut self) {
+        if let Some(worker) = self.0.take() {
+            worker.end();
+        }
+    }
+}
+
 /// Where the worker that reads aloud computes ([`InAppVoicevox::placement`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placement {
@@ -267,20 +288,23 @@ impl InAppVoicevox {
     /// Ends the worker, if one runs. A start under way ends the worker it starts, at once: it
     /// does not wait for it.
     pub fn stop(&self) {
-        let worker = {
-            // Counted under the locks that a start holds while it keeps its worker: the start
-            // either sees this stop or has kept the worker that this stop ends.
-            let mut worker = locked(&self.shared.worker);
-            let mut state = locked(&self.shared.state);
-            self.shared.stops.fetch_add(1, Ordering::SeqCst);
-            if !matches!(*state, State::Failed(_)) {
-                *state = State::Stopped;
-            }
-            worker.take()
-        };
-        if let Some(worker) = worker {
-            worker.end();
+        self.release().end();
+    }
+
+    /// What [`stop`](Self::stop) does without waiting: a start under way ends the worker it
+    /// starts, and the worker that runs is let go of. Its process ends as the returned
+    /// [`Released`] ends, which may wait a moment for it: one who holds a lock of its own ends it
+    /// once the lock is free.
+    pub fn release(&self) -> Released {
+        // Counted under the locks that a start holds while it keeps its worker: the start either
+        // sees this stop or has kept the worker that this stop ends.
+        let mut worker = locked(&self.shared.worker);
+        let mut state = locked(&self.shared.state);
+        self.shared.stops.fetch_add(1, Ordering::SeqCst);
+        if !matches!(*state, State::Failed(_)) {
+            *state = State::Stopped;
         }
+        Released(worker.take())
     }
 
     /// The worker for `style` on `device`, started (after its measurement) unless one with that
@@ -780,6 +804,23 @@ mod tests {
             voicevox.prepare(Device::Gpu, 3, &|| false).unwrap();
             assert_eq!(voicevox.status()["state"], "ready", "{when}: the next start");
         }
+    }
+
+    /// A release lets the worker go as a stop does, at once, and its process ends only as what it
+    /// returns ends, so that one who holds a lock of its own ends it once the lock is free (#1971).
+    #[test]
+    fn a_released_worker_ends_as_the_release_ends() {
+        let launcher = FakeLauncher::new(2.0);
+        let voicevox = engine(launcher.clone());
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        let measured = launcher.stops.load(Ordering::SeqCst);
+        let released = voicevox.release();
+        assert_eq!((voicevox.status()["state"].as_str(), voicevox.placement()), (Some("stopped"), None));
+        assert_eq!(launcher.stops.load(Ordering::SeqCst), measured, "the worker's process runs on until the release ends");
+        released.end();
+        assert_eq!(launcher.stops.load(Ordering::SeqCst), measured + 1);
+        voicevox.release().end();
+        assert_eq!(launcher.stops.load(Ordering::SeqCst), measured + 1, "no worker: nothing more ends");
     }
 
     /// A stop as a start looks up its voice, before the start shows a worker starting (#1971): the

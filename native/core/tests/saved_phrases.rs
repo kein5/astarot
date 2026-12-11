@@ -423,3 +423,24 @@ fn turning_text_to_speech_off_stops_a_recording() {
     assert!(run.kept().is_empty());
     run.ui.stop();
 }
+
+/// What stops as text to speech goes off stops nothing while it is on (#1971): an ON that fails
+/// while speech is on, as another has turned it on, leaves a recording made with it, as a late
+/// OFF does once an ON has turned speech on again.
+#[test]
+fn an_on_that_fails_while_speech_is_on_leaves_a_recording() {
+    let run = start(json!({ "EXPERIMENTAL_FEATURES": serde_json::from_str::<Value>(FEATURES_ON).unwrap(),
+        "SAVED_PHRASES": { "saved_phrase_1": { "text": "hello" } } }));
+    // 0.2 s of speech in 10 parts of 20 ms, one every 200 ms: the recording takes 2 s.
+    let server = FakeTts::speechcpp(0.2);
+    run.speaking(&server);
+    server.set_pace(std::time::Duration::from_millis(200));
+    let started = run.record("saved_phrase_1");
+    assert_eq!(started["status"], 200, "{started}");
+    let stale = run.status()["tts_generation"].as_u64().unwrap() + 100;
+    let refused = run.ui.request("/run/enable_tts", Some(json!({ "generation": stale })));
+    assert_eq!((refused["status"].clone(), error_code(&refused)), (json!(409), "tts_state_changed"), "{refused}");
+    assert_eq!(run.recorded(&started["result"]["run"]), (json!("completed"), Value::Null));
+    assert!(run.phrase("saved_phrase_1").get("audio").is_some(), "the recording was kept");
+    run.ui.stop();
+}

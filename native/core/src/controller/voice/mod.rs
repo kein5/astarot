@@ -45,7 +45,7 @@ use astarot_speech_server::{Code as SpeechCode, Profile};
 use astarot_tts::Code as TtsCode;
 use astarot_tts::converted::{Chunks, ConversionSpeaker, ConvertedSpeechRouter, SpeakError};
 use astarot_tts::engines::EngineClient;
-use astarot_tts::in_app_voicevox::{InAppVoicevox, Placement};
+use astarot_tts::in_app_voicevox::{InAppVoicevox, Placement, Released};
 use astarot_tts::listener::{ListenerMonitor, ListenerMonitors, ProcessExit};
 use astarot_tts::message_hook::{TranscriptUpdate, TranslationTarget, chat_event, microphone_event, microphone_original_event};
 use astarot_tts::playback::{AudioRouter, FirstAudio, Frames, Monitor, OutputSink, SpeechRouter};
@@ -833,13 +833,12 @@ impl Voice {
             // A failed or cancelled ON leaves no server of its own running.
             self.release_tts_servers(core, Some(&started), false);
             // Nor in-app VOICEVOX's worker (#1971), unless another ON has turned text to speech on
-            // since: an ON turns it on under the owner's lock.
-            {
-                let _owner = self.owner.lock().unwrap();
-                if !self.bus.status().tts_enabled {
-                    self.voicevox.stop();
-                }
-            }
+            // since.
+            let released = {
+                let owner = self.owner.lock().unwrap();
+                self.stop_with_tts(&owner)
+            };
+            released.end();
             // OFF during ON is the user's choice, not an error to report.
             return refused(409, if attempt.load(Ordering::SeqCst) { UiErrorCode::TtsEnableCancelled.as_str() } else { code });
         }
@@ -1075,7 +1074,11 @@ impl Voice {
         self.bus.set_enabled(false, None);
         // OFF also cancels an ON that is still waiting for its server.
         self.release_tts_servers(core, None, true);
-        self.stop_with_tts();
+        let released = {
+            let owner = self.owner.lock().unwrap();
+            self.stop_with_tts(&owner)
+        };
+        released.end();
         ok(self.status())
     }
 
@@ -1083,9 +1086,17 @@ impl Voice {
     /// (#1971, decided on 2026-12-11): a saved phrase's recording, which reads with the voice TTS
     /// reads with, and in-app VOICEVOX's worker, which holds its voice model in memory (and on the
     /// GPU). Neither waits; a worker that is starting ends itself.
-    fn stop_with_tts(&self) {
+    ///
+    /// Only while text to speech is off, under the owner's lock (`_owner`): an ON turns it on under
+    /// that lock, and a recording starts under it only while it is on, so what this stops is never
+    /// what reads after another ON has turned it on again. The worker's process ends as the
+    /// returned [`Released`] ends, once the lock is free: the end may wait a moment for it.
+    fn stop_with_tts(&self, _owner: &TtsOwner) -> Released {
+        if self.bus.status().tts_enabled {
+            return Released::default();
+        }
         self.recorder.stop();
-        self.voicevox.stop();
+        self.voicevox.release()
     }
 
     /// The TTS epoch that uses this exact bundled run (`_speechTtsDependency`).
@@ -1118,7 +1129,7 @@ impl Voice {
         }
         let role: &'static str = ended.profile.name();
         let Some(run) = ended.run else { return };
-        let owned = {
+        let (owned, released) = {
             let mut owner = self.owner.lock().unwrap();
             if owner.ended.get(role).is_some_and(|last| run <= *last) {
                 return;
@@ -1144,11 +1155,13 @@ impl Voice {
                     break;
                 }
             }
-            owner.owned.clone()
+            // Before the lock goes, so that no ON turns text to speech on in between: what stops
+            // is what read with the speech that went off.
+            (owner.owned.clone(), self.stop_with_tts(&owner))
         };
         // TTS is off now; a waiting ON is not cancelled here: it reports this failure itself.
         self.release_tts_servers(core, Some(&owned), false);
-        self.stop_with_tts();
+        released.end();
     }
 
     /// The options of a role's model, asked for at the boundary ([`crate::protocol::input`]):
@@ -1564,6 +1577,14 @@ impl Voice {
             let core = owner.upgrade().ok_or(UiErrorCode::SavedPhraseRecordingClosed.as_str())?;
             core.keep_recorded_saved_phrase(slot, &clip, &text, converted, &|| token.check().map_err(|error| error.code().to_owned()))
         });
+        // Speech may have gone off as the worker got ready. Asked again under the owner's lock,
+        // which a stop as it goes off takes too (`stop_with_tts`): the stop either finds this
+        // recording or comes first, and this one is refused.
+        let _owner = self.owner.lock().unwrap();
+        let status = self.bus.status();
+        if status.closed || !status.tts_enabled {
+            return refused(409, UiErrorCode::SavedPhraseRecordingSpeechOff.as_str());
+        }
         match self.recorder.start(slot, recording::TIMEOUT, job) {
             Ok(state) => ok(state),
             Err(code) => refused(409, code),
@@ -2564,6 +2585,34 @@ mod tests {
         assert_eq!(core.voice_budget().tts_on, true, "off with a start under way: it counts until the start ends");
         voice.owner.lock().unwrap().attempts.clear();
         assert_eq!(core.voice_budget().tts_on, false);
+    }
+
+    // #1971: text to speech going off as a saved phrase's recording gets ready, after the
+    // recording found it on: the OFF's stop, under the owner's lock, finds no recording yet, and
+    // the recording, which starts under that lock, finds speech off and is refused.
+    #[test]
+    fn a_recording_does_not_start_once_speech_went_off_as_it_got_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        let voice = Arc::clone(core.voice().expect("the voice is made"));
+        let settings = json!({ "mode": "original", "output_device": "Speakers", "japanese_server": "external", "japanese_url": "http://127.0.0.1:9" });
+        voice.bus.configure(VoiceSettings::read_fields(&settings).unwrap());
+        assert!(voice.bus.set_enabled(true, None));
+        // The OFF's stop holds the owner's lock.
+        let stopping = voice.owner.lock().unwrap();
+        let recording = std::thread::spawn({
+            let (core, voice) = (Arc::clone(&core), Arc::clone(&voice));
+            move || voice.start_saved_phrase_recording(&core, "saved_phrase_1", "こんにちは".into(), Some("ja".into()))
+        });
+        // Time for it to find speech on and reach the lock.
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(voice.recorder.status()["state"], "idle", "it started before the lock");
+        assert!(voice.bus.set_enabled(false, None));
+        drop(stopping);
+        let answer = recording.join().unwrap();
+        assert_eq!((answer.status, answer.result["error_code"].as_str()), (409, Some(UiErrorCode::SavedPhraseRecordingSpeechOff.as_str())));
+        assert_eq!(voice.recorder.status()["state"], "idle");
     }
 
     // #1971: where in-app VOICEVOX's worker runs and what the speech asks it for are read as one
