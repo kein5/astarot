@@ -1,4 +1,5 @@
 """Actual Type2 runtime -> AppRun -> Tauri with the backend core acceptance."""
+import contextlib
 import os
 import json
 from pathlib import Path
@@ -54,6 +55,48 @@ def test_appimage_settings_open_save_and_fit_a_small_window(appimage, tmp_path, 
     test_split_settings_small_window_keyboard_and_long_paths(tmp_path, scaling)
 
 
+def painted_fraction(image):
+    """The part of an X11 capture that is drawn: a pixel the window never drew is black."""
+    histogram = image.convert('L').histogram()
+    return sum(histogram[8:]) / sum(histogram)
+
+
+@contextlib.contextmanager
+def launched(appimage, env, log_path):
+    """The AppImage started in a session of its own; everything it started ends afterwards."""
+    import psutil
+
+    with log_path.open('w') as log:
+        process = subprocess.Popen([appimage], env=env, stdout=log, stderr=subprocess.STDOUT,
+                                   start_new_session=True)
+        try:
+            yield process
+        finally:
+            try:
+                owned = [psutil.Process(process.pid), *psutil.Process(process.pid).children(recursive=True)]
+            except psutil.NoSuchProcess:
+                owned = []
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            for child in owned:
+                try:
+                    child.terminate()
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+            _, alive = psutil.wait_procs(owned, timeout=3)
+            for child in alive:
+                try:
+                    if child.status() != psutil.STATUS_ZOMBIE:
+                        child.kill()
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+            process.wait(timeout=3)
+            _, alive = psutil.wait_procs(alive, timeout=3)
+            assert all(p.status() == psutil.STATUS_ZOMBIE for p in alive), 'owned app survived cleanup'
+
+
 def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_path):
     """WebDriver screenshots missed ordinary-launch corruption; inspect X11 pixels."""
     import psutil
@@ -72,9 +115,7 @@ def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_p
     check_displays_on()
     pointer = dict(re.findall(r'^(X|Y)=(\d+)$', subprocess.check_output(
         ['xdotool', 'getmouselocation', '--shell'], text=True, timeout=3), re.M))
-    with (tmp_path/'normal-launch.log').open('w') as log:
-        process = subprocess.Popen([appimage], env=env, stdout=log, stderr=subprocess.STDOUT,
-                                   start_new_session=True)
+    with launched(appimage, env, tmp_path/'normal-launch.log') as process:
         try:
             deadline = time.monotonic() + 30
             window = None
@@ -117,8 +158,7 @@ def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_p
                 with Image.open(image_path) as image:
                     rgb = image.convert('RGB')
                     interior = rgb.crop((8, 8, rgb.width-8, rgb.height-8))
-                    histogram = interior.convert('L').histogram()
-                    painted = sum(histogram[8:]) / sum(histogram)
+                    painted = painted_fraction(interior)
                     report = {'size': list(rgb.size), 'painted_fraction': painted,
                               'variance': max(ImageStat.Stat(interior).var)}
                 reports.append(report)
@@ -127,27 +167,86 @@ def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_p
                 # interior has a nonblack background; the old window was ~0.1%.
                 assert painted > .98 and report['variance'] > 10, report
         finally:
-            try:
-                owned = [psutil.Process(process.pid), *psutil.Process(process.pid).children(recursive=True)]
-            except psutil.NoSuchProcess:
-                owned = []
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            for child in owned:
-                try:
-                    child.terminate()
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    pass
-            _, alive = psutil.wait_procs(owned, timeout=3)
-            for child in alive:
-                try:
-                    if child.status() != psutil.STATUS_ZOMBIE:
-                        child.kill()
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    pass
-            process.wait(timeout=3)
-            _, alive = psutil.wait_procs(alive, timeout=3)
-            assert all(p.status() == psutil.STATUS_ZOMBIE for p in alive), 'owned app survived cleanup'
+            subprocess.run(['xdotool', 'mousemove', pointer['X'], pointer['Y']], check=True, timeout=3)
+
+
+# The least part of the hexagram's window that is drawn while it is out with its card open, of its
+# part on the screen. Drawn whole at the right edge it is 28 to 31%; WebKitGTK 2.54 drawing without
+# the GPU left 1.4 to 3.7% on a desktop and 2.4% on Xvfb.
+HEXAGRAM_PAINTED_AT_LEAST = .15
+
+
+def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp_path):
+    """The hexagram's window is always transparent. WebKitGTK 2.54, drawing without the GPU as the
+    launcher has it on NVIDIA systems (WEBKIT_DISABLE_DMABUF_RENDERER=1), kept only the last
+    change of such a window: once the card opened, the disc was gone. The main window is opaque
+    there and showed nothing of it. Inspect the hexagram's X11 pixels while it comes out to the
+    pointer and opens its card. WebKitGTK 2.52 draws it whole without the workaround too."""
+    from PIL import Image
+    from test_native_ui import initial_state
+
+    capture = ([shutil.which('magick'), 'import'] if shutil.which('magick')
+               else [shutil.which('import')])
+    assert capture[0] and shutil.which('xdotool'), 'install ImageMagick and xdotool for real-window acceptance'
+    state = initial_state(tmp_path)
+    config = json.loads((state/'config.json').read_text())
+    config.update(TRAY_COMPANION_HEXAGRAM=True, TRAY_COMPANION_EDGE='right', TRAY_COMPANION_POSITION='center',
+                  TRAY_COMPANION_WHEEL_HINT_SHOWN=True)
+    (state/'config.json').write_text(json.dumps(config))
+    env = dict(os.environ, VRCT_CONFIG_DIR=str(state), VRCT_DATA_DIR=str(tmp_path/'data'),
+               VRCT_CACHE_DIR=str(tmp_path/'cache'), XDG_DATA_HOME=str(tmp_path/'xdg-data'),
+               XDG_CACHE_HOME=str(tmp_path/'xdg-cache'), HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1',
+               VRCT_TELEMETRY='off', WEBKIT_DISABLE_DMABUF_RENDERER='1')
+    screen = dict(zip(('WIDTH', 'HEIGHT'), map(int, subprocess.check_output(
+        ['xdotool', 'getdisplaygeometry'], text=True, timeout=3).split())))
+    pointer = dict(re.findall(r'^(X|Y)=(\d+)$', subprocess.check_output(
+        ['xdotool', 'getmouselocation', '--shell'], text=True, timeout=3), re.M))
+
+    def windows(name, visible):
+        found = subprocess.run(['xdotool', 'search', *(['--onlyvisible'] if visible else []), '--name', name],
+                               capture_output=True, text=True, timeout=3)
+        return found.stdout.split()
+
+    # Away from the edge until the app has started, so that it comes out to the pointer.
+    subprocess.run(['xdotool', 'mousemove', str(screen['WIDTH'] // 2), str(screen['HEIGHT'] // 2)], check=True, timeout=3)
+    with launched(appimage, env, tmp_path/'hexagram.log') as process:
+        try:
+            # Its windows start hidden in the tray; the hexagram's own may only exist once it shows.
+            deadline = time.monotonic() + 30
+            while not windows('^ASTAROT', visible=False):
+                assert process.poll() is None, 'AppImage exited before making its windows'
+                assert time.monotonic() < deadline, 'the app made no window'
+                time.sleep(.2)
+            # The app reads the settings and watches the pointer once it runs.
+            time.sleep(3)
+            # Resting on the middle of the right edge brings the hexagram out, and on its middle,
+            # opens the common settings' card.
+            subprocess.run(['xdotool', 'mousemove', str(screen['WIDTH'] - 1), str(screen['HEIGHT'] // 2)], check=True, timeout=3)
+            deadline = time.monotonic() + 10
+            while len(found := windows('^ASTAROT Hexagram$', visible=True)) != 1:
+                assert process.poll() is None, 'AppImage exited before the hexagram came out'
+                assert time.monotonic() < deadline, 'the hexagram did not come out to the pointer'
+                time.sleep(.1)
+            window = found[0]
+            # Past its slide and the card's opening. Parts of the window then change on their own
+            # (on Xvfb, the old build lost all but a strip of the card within a second): look for
+            # four seconds.
+            time.sleep(1.5)
+            reports = []
+            for index in range(16):
+                geometry = dict(re.findall(r'^(X|Y|WIDTH|HEIGHT)=(-?\d+)$', subprocess.check_output(
+                    ['xdotool', 'getwindowgeometry', '--shell', window], text=True, timeout=3), re.M))
+                x, y, width, height = (int(geometry[key]) for key in ('X', 'Y', 'WIDTH', 'HEIGHT'))
+                image_path = tmp_path/f'hexagram-{index:02}.png'
+                subprocess.run([*capture, '-silent', '-window', window, str(image_path)], check=True, timeout=8)
+                with Image.open(image_path) as image:
+                    # The part on the screen: the window lies on the screen's side of the edge.
+                    shown = image.convert('RGB').crop((max(0, -x), max(0, -y),
+                                                       min(width, screen['WIDTH'] - x), min(height, screen['HEIGHT'] - y)))
+                    reports.append({'at': index * .25, 'size': list(shown.size), 'painted_fraction': painted_fraction(shown)})
+                (tmp_path/'hexagram-metrics.json').write_text(json.dumps(reports, indent=2))
+                time.sleep(.25)
+            least = min(report['painted_fraction'] for report in reports)
+            assert least >= HEXAGRAM_PAINTED_AT_LEAST, reports
+        finally:
             subprocess.run(['xdotool', 'mousemove', pointer['X'], pointer['Y']], check=True, timeout=3)
