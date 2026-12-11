@@ -316,23 +316,21 @@ pub fn over_budget(budget: &Budget) -> BTreeMap<Feature, OverBudget> {
     held
 }
 
-/// The folder the downloads put each model in, under the app's data folder (`downloads.rs`).
+/// The folder the downloads put each model in, beside the settings (`downloads.rs`).
 const DOWNLOADED_MODELS: &str = "downloaded_models";
 
-/// The catalog id of a downloaded model's file: the folder under `downloaded_models` it is in
-/// (`downloaded_models/<id>/<revision>/<file>`), when it is one of `known`. A file anywhere else is
-/// not one the table measured, whatever its folders are named.
-fn catalog_id<'a>(path: &str, known: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
-    let components: Vec<String> = Path::new(path).components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
-    let [.., root, id, _revision, _file] = components.as_slice() else { return None };
-    if root != DOWNLOADED_MODELS {
-        return None;
-    }
+/// The catalog id of a downloaded model's file: the folder it is in under the app's own
+/// download folder `root` (`<root>/<id>/<revision>/<file>`), when it is one of `known`. A file
+/// anywhere else is not one the table measured, whatever its folders are named.
+fn catalog_id<'a>(path: &str, root: &Path, known: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let rest = Path::new(path).strip_prefix(root).ok()?;
+    let components: Vec<String> = rest.components().map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
+    let [id, _revision, _file] = components.as_slice() else { return None };
     known.into_iter().find(|known| known == id)
 }
 
-fn load_of(path: &str, table: &[(&'static str, Load)]) -> Option<Load> {
-    let id = catalog_id(path, table.iter().map(|(id, _)| *id))?;
+fn load_of(path: &str, root: &Path, table: &[(&'static str, Load)]) -> Option<Load> {
+    let id = catalog_id(path, root, table.iter().map(|(id, _)| *id))?;
     table.iter().find(|(each, _)| *each == id).map(|(_, load)| *load)
 }
 
@@ -401,6 +399,8 @@ pub struct Conversion {
 
 /// What each switch is predicted to use with the saved settings, and what runs.
 pub struct Settings<'a> {
+    /// The app's own download folder: a model is known only there.
+    pub models_root: &'a Path,
     pub transcription_engine: &'a Value,
     /// Whether the VAD of Mic input's and of Listening's recorder is on (`MIC_ENABLE_VAD`,
     /// `SPEAKER_ENABLE_VAD`): under a cloud engine it runs on the bundled recognition server.
@@ -451,7 +451,7 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
             Some(server) => (server.model.as_str(), run_placement(server, gpu_present)),
             None => (model, start_placement(device, gpu_present, running.auto_on_cpu)),
         };
-        Prediction::of(load_of(model, table).map(|load| placed(load, placement)), steady(placement))
+        Prediction::of(load_of(model, settings.models_root, table).map(|load| placed(load, placement)), steady(placement))
     };
     // A source uses the bundled recognition server when the local engine listens through it, and
     // also under a cloud engine while its recorder's VAD (Silero on that server) is on.
@@ -641,7 +641,9 @@ impl Core {
             auto_on_cpu: hub.auto_on_cpu(),
             voicevox: voice.voicevox_running,
         };
+        let models_root = config.environment().state_dir.join(DOWNLOADED_MODELS);
         let settings = Settings {
+            models_root: &models_root,
             transcription_engine: &config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE),
             vad: (config.read(keys::MIC_ENABLE_VAD), config.read(keys::SPEAKER_ENABLE_VAD)),
             realtime: &config.read(keys::REALTIME_ASR_SETTINGS),
@@ -818,6 +820,7 @@ mod tests {
         let engine = json!("SpeechCpp");
         let none = Running::default();
         let settings = Settings {
+            models_root: Path::new(root),
             transcription_engine: &engine,
             vad: (false, false),
             realtime: &realtime,
@@ -886,6 +889,7 @@ mod tests {
         let engine = json!("SpeechCpp");
         let none = Running::default();
         let settings = Settings {
+            models_root: Path::new(root),
             transcription_engine: &engine,
             vad: (false, false),
             realtime: &realtime,
@@ -943,20 +947,23 @@ mod tests {
     #[test]
     fn a_model_is_found_by_the_folder_it_was_downloaded_to() {
         let path = |parts: &[&str]| parts.iter().collect::<std::path::PathBuf>().to_string_lossy().into_owned();
-        let downloaded = path(&["data", "downloaded_models", "qwen3-asr-06b-q8", "rev", "Qwen3-ASR-0.6B-Q8_0.gguf"]);
-        assert_eq!(load_of(&downloaded, &ASR_LOADS), Some(ASR));
-        assert_eq!(load_of("qwen3-asr-06b-q8.gguf", &ASR_LOADS), None, "a file name alone is not the folder");
-        assert_eq!(load_of("", &ASR_LOADS), None);
+        let root = Path::new("state").join("downloaded_models");
+        let downloaded = path(&["state", "downloaded_models", "qwen3-asr-06b-q8", "rev", "Qwen3-ASR-0.6B-Q8_0.gguf"]);
+        assert_eq!(load_of(&downloaded, &root, &ASR_LOADS), Some(ASR));
+        assert_eq!(load_of("qwen3-asr-06b-q8.gguf", &root, &ASR_LOADS), None, "a file name alone is not the folder");
+        assert_eq!(load_of("", &root, &ASR_LOADS), None);
         // A model of the user's own in a folder named as a measured one is not that model: it is
-        // measured only in the folder its download made.
+        // measured only in the folder its download made, the app's own.
         for elsewhere in [
             path(&["models", "qwen3-asr-06b-q8", "custom.gguf"]),
-            path(&["dl", "qwen3-asr-06b-q8", "rev", "Qwen3-ASR-0.6B-Q8_0.gguf"]),
-            path(&["downloaded_models", "qwen3-asr-06b-q8", "custom.gguf"]),
-            path(&["downloaded_models", "qwen3-asr-06b-q8", "rev", "sub", "custom.gguf"]),
-            path(&["downloaded_models", "other", "qwen3-asr-06b-q8", "custom.gguf"]),
+            path(&["state", "dl", "qwen3-asr-06b-q8", "rev", "Qwen3-ASR-0.6B-Q8_0.gguf"]),
+            path(&["other", "downloaded_models", "qwen3-asr-06b-q8", "rev", "custom.gguf"]),
+            path(&["downloaded_models", "qwen3-asr-06b-q8", "rev", "custom.gguf"]),
+            path(&["state", "downloaded_models", "qwen3-asr-06b-q8", "custom.gguf"]),
+            path(&["state", "downloaded_models", "qwen3-asr-06b-q8", "rev", "sub", "custom.gguf"]),
+            path(&["state", "downloaded_models", "other", "qwen3-asr-06b-q8", "custom.gguf"]),
         ] {
-            assert_eq!(load_of(&elsewhere, &ASR_LOADS), None, "{elsewhere}");
+            assert_eq!(load_of(&elsewhere, &root, &ASR_LOADS), None, "{elsewhere}");
         }
     }
 
@@ -991,6 +998,7 @@ mod tests {
 
         fn settings<'a>(&'a self, running: &'a Running) -> Settings<'a> {
             Settings {
+                models_root: Path::new(DOWNLOADED_MODELS),
                 transcription_engine: &self.engine,
                 vad: (false, false),
                 realtime: &self.realtime,
