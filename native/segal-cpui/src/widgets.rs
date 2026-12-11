@@ -698,9 +698,12 @@ pub fn scaled_switch(ui: &mut Ui<'_>, theme: &SegalTheme, on: &mut bool, text: i
     // claims, and the box claims none: after a press and its release in one frame, as a tap
     // gives, the switch would be left without the keyboard. It asks again in a later pass with
     // no press, once it takes presses again: its caller may turn it off while it saves the
-    // change. A new press or key decides where the keyboard goes instead.
+    // change. A new press, key or typed text decides where the keyboard goes instead: CPUI
+    // counts only the editing keys in `keys`, every key press in `shortcuts`, and the typed text
+    // in `text`.
     let again = ("segal.scaled_switch.focus_again", response.id());
-    let interrupted = ui.input().pressed || !ui.input().keys.is_empty();
+    let input = ui.input();
+    let interrupted = input.pressed || !input.keys.is_empty() || !input.shortcuts.is_empty() || !input.text.is_empty();
     let asked = ui.local_mut(again, || false, |pending| {
         let asked = *pending;
         if interrupted || !options.disabled {
@@ -2165,6 +2168,14 @@ mod tests {
         bench.app.disabled = false;
         bench.frames(2);
         assert_eq!(focused(&bench), after_tab, "after a key");
+        // And so does typed text, which CPUI does not count among the editing keys.
+        bench.tap_at(beside.0, beside.1);
+        assert_eq!((bench.app.on, bench.app.changed), (false, 4));
+        bench.ctx.input.text.push('a');
+        bench.frames(2);
+        bench.app.disabled = false;
+        bench.frames(2);
+        assert_ne!(focused(&bench), Some((Role::Switch, Some(AUTO.to_owned()))), "after typed text");
     }
 
     #[test]
