@@ -26,7 +26,7 @@ use astarot_platform::{
 };
 use cpui::{Align, App, AppControl, Appearance, Rect, Response, Ui, Waker, Window};
 use segal_cpui::{
-    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme,
+    FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, RowDescription, SegalTheme,
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
     TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, packaged_font, section_header,
     setting_group, setting_row_with_focus,
@@ -3126,6 +3126,7 @@ impl SettingsApp {
                                 let start_resp = ui
                                     .button(tr!(text::voice_route::START))
                                     .disabled(!can_start)
+                                    .aria_description(desc)
                                     .response();
                                 if start_resp.clicked() {
                                     realtime_actions.start_mic = true;
@@ -3137,12 +3138,14 @@ impl SettingsApp {
                                 let stop_resp = ui
                                     .button(tr!(text::voice_route::STOP))
                                     .disabled(!can_stop)
+                                    .aria_description(desc)
                                     .response();
                                 if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
                                 }
                                 let refresh_resp = ui
                                     .button(tr!(text::voice_route::REFRESH_DEVICES))
+                                    .aria_description(desc)
                                     .response();
                                 if refresh_resp.clicked() {
                                     realtime_actions.refresh_mics = true;
@@ -3173,7 +3176,7 @@ impl SettingsApp {
                     let desc: &str = &tr!(text::voice_route::AUTO_MIC_SELECT_DESCRIPTION).to_string();
                     let label: &str = &tr!(text::voice_route::AUTO_MIC_SELECT).to_string();
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                        let response = ui.switch(&mut self.auto_mic_select, "").aria_label(label).response();
+                        let response = ui.switch(&mut self.auto_mic_select, "").aria_label(label).aria_description(desc).response();
                         page.reveal_target(ui, "voice_route.auto_mic_select", &response);
                         response.focused()
                     });
@@ -3185,6 +3188,7 @@ impl SettingsApp {
                             .w_fill()
                             .disabled(self.auto_mic_select)
                             .aria_label(label)
+                            .aria_description(desc)
                             .response();
                         // While the automatic choice is on the select takes no keyboard: the
                         // result then lands on the section's head, as before.
@@ -3208,6 +3212,7 @@ impl SettingsApp {
                                         &mut self.realtime_translation,
                                         tr!(text::voice_route::TRANSLATION),
                                     )
+                                    .aria_description(desc)
                                     .response();
                                 page.reveal_target(ui, "voice_route.outputs", &r1);
                                 if r1.changed() {
@@ -3215,6 +3220,7 @@ impl SettingsApp {
                                 }
                                 let r2 = ui
                                     .switch(&mut self.realtime_chatbox, tr!(text::voice_route::CHATBOX))
+                                    .aria_description(desc)
                                     .response();
                                 if r2.changed() {
                                     realtime_actions.chatbox_toggled = true;
@@ -3224,12 +3230,14 @@ impl SettingsApp {
                                         &mut self.realtime_caption_overlay,
                                         tr!(text::voice_route::CAPTION_OVERLAY),
                                     )
+                                    .aria_description(desc)
                                     .response();
                                 if r3.changed() {
                                     realtime_actions.caption_overlay_toggled = true;
                                 }
                                 let r4 = ui
                                     .switch(&mut self.realtime_tts, tr!(main_page::TTS))
+                                    .aria_description(desc)
                                     .response();
                                 if r4.changed() {
                                     realtime_actions.tts_toggled = true;
@@ -3299,6 +3307,7 @@ impl SettingsApp {
                         .placeholder(tr!(text::translation::INSTRUCTIONS_PLACEHOLDER))
                         .w_fill()
                         .aria_label(label)
+                        .aria_description(desc)
                         .response();
                     page.reveal_target(ui, "translation.instructions", &response);
                     focused = response.focused();
@@ -3344,11 +3353,12 @@ impl SettingsApp {
                         .select(&mut self.selected_compute_device_key, &self.compute_device_options)
                         .w_fill()
                         .aria_label(label)
+                        .aria_description(desc)
                         .response();
                     page.reveal_target(ui, "translation.compute_device", &response);
                     focused = response.focused();
                     if waits {
-                        focused |= restart_offer_row(ui, theme, &mut restart_clicked);
+                        focused |= restart_offer_row(ui, theme, desc, &mut restart_clicked);
                     }
                 });
                 focused
@@ -3357,7 +3367,7 @@ impl SettingsApp {
             let desc: &str = &tr!(text::translation::COMPUTE_TYPE_DESCRIPTION).to_string();
             let label: &str = &tr!(compute_text::LABEL_TYPE).to_string();
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
-                let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).response();
+                let response = ui.select(&mut self.compute_type, &self.compute_type_options).w_fill().aria_label(label).aria_description(desc).response();
                 page.reveal_target(ui, "translation.compute_type", &response);
                 response.focused()
             });
@@ -3399,11 +3409,11 @@ impl SettingsApp {
             setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                 let mut focused = false;
                 ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                    let response = ui.select(&mut self.font_family, &self.font_options).w_fill().aria_label(label).response();
+                    let response = ui.select(&mut self.font_family, &self.font_options).w_fill().aria_label(label).aria_description(desc).response();
                     page.reveal_target(ui, "display.font", &response);
                     focused = response.focused();
                     if waits {
-                        focused |= restart_offer_row(ui, theme, &mut restart_clicked);
+                        focused |= restart_offer_row(ui, theme, desc, &mut restart_clicked);
                     }
                 });
                 focused
@@ -3433,6 +3443,7 @@ impl SettingsApp {
                             // What a screen reader says for the value: the percentage, as the
                             // Tauri app's slider says it.
                             .aria_value(&said)
+                            .aria_description(desc)
                             .response();
                         page.reveal_target(ui, "display.scaling", &slider_resp);
                         if slider_resp.changed() {
@@ -3452,6 +3463,7 @@ impl SettingsApp {
                             .button(tr!(text::display::SCALING_RESET))
                             .small()
                             .disabled(self.ui_scaling == UI_SCALING_DEFAULT)
+                            .aria_description(desc)
                             .response();
                         if reset_resp.clicked() {
                             self.ui_scaling = UI_SCALING_DEFAULT;
@@ -3471,7 +3483,7 @@ impl SettingsApp {
                 let label = label.to_string();
                 let desc = desc.map(|desc| desc.to_string());
                 setting_row_with_focus(ui, theme, &label, desc.as_deref(), |ui| {
-                    let response = ui.switch(value, "").aria_label(&label).response();
+                    let response = ui.switch(value, "").aria_label(&label).row_description(desc.as_deref()).response();
                     page.reveal_target(ui, id, &response);
                     if response.changed() {
                         *changed = true;
@@ -3719,7 +3731,7 @@ impl SettingsApp {
                     setting_row_with_focus(ui, theme, label, Some(desc), |ui| {
                         // The switch is a stop of Tab also where it has scrolled out of view,
                         // and what a search result leads to.
-                        self.telemetry.show_setting(ui, theme, link.as_deref(), &mut |ui, switch| page.reveal_target(ui, "usage_data.send", switch))
+                        self.telemetry.show_setting(ui, theme, link.as_deref(), desc, &mut |ui, switch| page.reveal_target(ui, "usage_data.send", switch))
                     });
                 });
             });
@@ -3875,10 +3887,10 @@ impl SettingsApp {
 /// Under a row's control while its change waits for the app to start again: the badge and the
 /// button that restarts now, in the shipping UI's words. Says whether the button has the
 /// keyboard focus, and sets `clicked` when it is pressed.
-fn restart_offer_row(ui: &mut Ui<'_>, theme: &SegalTheme, clicked: &mut bool) -> bool {
+fn restart_offer_row(ui: &mut Ui<'_>, theme: &SegalTheme, description: &str, clicked: &mut bool) -> bool {
     let badge = tr!(restart_text::BADGE).to_string();
     let restart_now = tr!(restart_text::RESTART_NOW).to_string();
-    let response = restart_offer(ui, theme, &badge, &restart_now);
+    let response = restart_offer(ui, theme, &badge, &restart_now, Some(description));
     if response.clicked() {
         *clicked = true;
     }

@@ -289,10 +289,32 @@ pub fn setting_group(
         });
 }
 
+/// Gives a control of a settings row the row's description as its own accessible description.
+///
+/// A row draws its description only in the tooltip of its label, which also opens while a control
+/// of the row has the keyboard focus. Each control whose focus opens it carries the same words
+/// for assistive technology (`DESIGN.md`: the words stay the control's accessible description),
+/// so that a screen reader says them where the tooltip shows them.
+pub trait RowDescription: Sized {
+    /// Tells assistive technology the row's `description` about this control. A row without a
+    /// description leaves the control as it is.
+    fn row_description(self, description: Option<&str>) -> Self;
+}
+
+impl<W: Widget> RowDescription for cpui::Element<'_, '_, W> {
+    fn row_description(self, description: Option<&str>) -> Self {
+        match description {
+            Some(words) => self.aria_description(words),
+            None => self,
+        }
+    }
+}
+
 /// One settings row with a label, optional tooltip description, and right-aligned control.
 ///
 /// The optional `description` is exposed via CPUI's `.tooltip(...)` on pointer hover, via a
-/// focusable info mark for keyboard users, and in AccessKit before hover. Callers that want
+/// focusable info mark for keyboard users, and in AccessKit before hover. `control` gives its
+/// controls the same words ([`RowDescription::row_description`]). Callers that want
 /// focusing the row's own control to reveal the tooltip without adding an extra Tab stop on the
 /// info mark can use [`setting_row_with_focus`]. Automatically stacks the control under the label
 /// when the available width is narrower than [`NARROW_BREAKPOINT`] or too tight for a scaled
@@ -315,7 +337,9 @@ pub fn setting_row(
 ///
 /// Keeps Tab order strictly on the setting controls (matching `DESIGN.md`: the tooltip opens while
 /// the pointer is on the label and while the row has keyboard focus) while keeping the description
-/// in the AccessKit tree before hover.
+/// in the AccessKit tree before hover. Each control whose focus `control` reports carries the
+/// description too ([`RowDescription::row_description`]): the tooltip opens for it, and a screen
+/// reader says the same words.
 pub fn setting_row_with_focus(
     ui: &mut Ui<'_>,
     theme: &SegalTheme,
@@ -459,8 +483,9 @@ fn row_label(
 ///
 /// `badge` says that a restart is needed and `button` offers it. Nothing restarts by itself:
 /// the caller acts on the returned button's response. Place it in the row's control, under
-/// the control itself.
-pub fn restart_offer(ui: &mut Ui<'_>, theme: &SegalTheme, badge: &str, button: &str) -> Response {
+/// the control itself. `description` is the row's description, which the button carries as the
+/// row's other controls do ([`RowDescription`]); `None` outside a row.
+pub fn restart_offer(ui: &mut Ui<'_>, theme: &SegalTheme, badge: &str, button: &str, description: Option<&str>) -> Response {
     let mut response = None;
     ui.column().items_start().gap(theme.spacing.xsmall).children(|ui| {
         ui.row()
@@ -476,7 +501,7 @@ pub fn restart_offer(ui: &mut Ui<'_>, theme: &SegalTheme, badge: &str, button: &
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.palette.state_warning);
             });
-        response = Some(ui.button(button).small().response());
+        response = Some(ui.button(button).small().row_description(description).response());
     });
     response.expect("the column's children run once")
 }
@@ -536,7 +561,7 @@ mod tests {
                 section_header(ui, &self.theme, "見出し", Some("補足説明"));
                 setting_group(ui, &self.theme, "グループ", |ui| {
                     setting_row(ui, &self.theme, "スイッチ項目", Some("説明文"), |ui| {
-                        ui.switch(&mut self.checked, "オン");
+                        ui.switch(&mut self.checked, "オン").row_description(Some("説明文"));
                     });
                 });
                 status_readout(ui, &self.theme, ReadoutTone::Active, "設定を読み込みました");
@@ -634,7 +659,8 @@ mod tests {
                                 |ui| {
                                     ui.select(&mut self.dev, &self.dev_opts)
                                         .w_fill()
-                                        .aria_label(format!("翻訳演算デバイス — {ROW1_DESC}"))
+                                        .aria_label("翻訳演算デバイス")
+                                        .row_description(Some(ROW1_DESC))
                                         .response()
                                         .focused()
                                 },
@@ -650,7 +676,8 @@ mod tests {
                                 |ui| {
                                     ui.select(&mut self.compute, &self.compute_opts)
                                         .w_fill()
-                                        .aria_label(format!("計算精度 — {ROW2_DESC}"))
+                                        .aria_label("計算精度")
+                                        .row_description(Some(ROW2_DESC))
                                         .response()
                                         .focused()
                                 },
@@ -680,6 +707,12 @@ mod tests {
                 .nodes
                 .iter()
                 .any(|(_, n)| n.role() == Role::Label && n.value() == Some(needle))
+        };
+        // The description the control with the keyboard focus carries.
+        let focused_description = |ctx: &mut Context| -> Option<String> {
+            let tree = ctx.accessibility();
+            let focus = tree.focus;
+            tree.nodes.into_iter().find(|(id, _)| *id == focus).and_then(|(_, n)| n.description().map(str::to_owned))
         };
         let has_accessible_description = |ctx: &mut Context, needle: &str| -> bool {
             ctx.accessibility().nodes.iter().any(|(_, n)| {
@@ -759,6 +792,8 @@ mod tests {
             Some(ROW1_DESC),
             "focusing row 1 control should reveal row 1 tooltip"
         );
+        // A screen reader says the same words about the control as the bubble shows.
+        assert_eq!(focused_description(&mut ctx).as_deref(), Some(ROW1_DESC));
         {
             let tree = ctx.accessibility();
             let tip_bounds = tree
@@ -790,6 +825,7 @@ mod tests {
             Some(ROW2_DESC),
             "focusing row 2 control should reveal row 2 tooltip"
         );
+        assert_eq!(focused_description(&mut ctx).as_deref(), Some(ROW2_DESC));
 
         // Reset focus by clicking neutral background, then verify pointer hover path still works.
         ctx.input.pointer = Some((4.0, 4.0));

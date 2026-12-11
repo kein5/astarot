@@ -405,7 +405,7 @@ impl AdvancedPage {
                 let (mut focused, mut submitted) = (false, false);
                 setting_row_with_focus(ui, theme, &label, None, |ui| {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        let spec = TextSpec { id: rows::LOG_FOLDER, name: &label, saved: &saved_folder, width: None, disabled: !ready, pending: log_pending };
+                        let spec = TextSpec { id: rows::LOG_FOLDER, name: &label, description: None, saved: &saved_folder, width: None, disabled: !ready, pending: log_pending };
                         (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                         let disabled = !ready || log_pending;
                         ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
@@ -574,7 +574,7 @@ impl AdvancedPage {
                         let disabled = !ready || self.writes.is_pending(rows::RVC_BLOCK);
                         let shown = rvc_block_words(saved_block);
                         let said = [label.as_str(), shown.as_str()].join(": ");
-                        let field = ui.button(&shown).small().outline().disabled(disabled).aria_label(&said).response();
+                        let field = ui.button(&shown).small().outline().disabled(disabled).aria_label(&said).aria_description(&description).response();
                         land(ui, page, rows::RVC_BLOCK, &field, disabled);
                         focused = field.focused();
                         ui.dropdown_menu(&field).children(|ui| {
@@ -619,7 +619,7 @@ impl AdvancedPage {
                         let disabled = !ready || self.writes.is_pending(rows::BUDGET_DEDUCTION);
                         let shown = budget_deduction_words(saved_deduction);
                         let said = [label.as_str(), shown.as_str()].join(": ");
-                        let field = ui.button(&shown).small().outline().disabled(disabled).aria_label(&said).response();
+                        let field = ui.button(&shown).small().outline().disabled(disabled).aria_label(&said).aria_description(&description).response();
                         land(ui, page, rows::BUDGET_DEDUCTION, &field, disabled);
                         focused = field.focused();
                         ui.dropdown_menu(&field).children(|ui| {

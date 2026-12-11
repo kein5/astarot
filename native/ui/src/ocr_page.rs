@@ -652,6 +652,7 @@ impl OcrPage {
                         let spec = SliderSpec {
                             id: slider_id,
                             name: &said_name,
+                            description: Some(&description),
                             value: percent_of(saved, edge),
                             min: edge.min(),
                             max: 100,
@@ -668,7 +669,7 @@ impl OcrPage {
                     });
                 }
                 let off = !ready || pending || saved.is_whole();
-                let response = ui.button(reset.to_string()).small().outline().disabled(off).response();
+                let response = ui.button(reset.to_string()).small().outline().disabled(off).aria_description(&description).response();
                 land(ui, page, row, &response, off);
                 focused |= response.focused();
                 put_back = response.clicked() && !off;

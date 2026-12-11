@@ -605,7 +605,7 @@ impl TranscriptionPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &name, Some(&description), |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id: rows::CUSTOM_URL, name: &name, saved: &saved, width: None, disabled: !ready, pending };
+                let spec = TextSpec { id: rows::CUSTOM_URL, name: &name, description: Some(&description), saved: &saved, width: None, disabled: !ready, pending };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(rows::CUSTOM_URL).or(refusal.as_deref()));
             });
@@ -690,7 +690,7 @@ impl TranscriptionPage {
                 for word in &listed {
                     // The button says which word it removes; a long word wraps.
                     let words = tr!(text::mic_word_filter::REMOVE_WORD, word = word).to_string();
-                    let button = ui.button(&words).small().outline().disabled(off).response();
+                    let button = ui.button(&words).small().outline().disabled(off).aria_description(&description).response();
                     if !off {
                         page.tab_stop(&button);
                     }
@@ -700,13 +700,13 @@ impl TranscriptionPage {
                     focused |= button.focused();
                 }
                 ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                    let spec = TextSpec { id: rows::MIC_WORD_FILTER, name: &label, saved: "", width: None, disabled: !ready, pending };
+                    let spec = TextSpec { id: rows::MIC_WORD_FILTER, name: &label, description: Some(&description), saved: "", width: None, disabled: !ready, pending };
                     let (field_focused, field_submitted) = text_field(ui, page, &mut self.texts, spec);
                     focused |= field_focused;
                     submitted = field_submitted;
                     let words = text::mic_word_filter::ADD_BUTTON_LABEL.to_string();
                     let said = [label.as_str(), words.as_str()].join(": ");
-                    let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).response();
+                    let button = ui.button(&words).small().outline().disabled(off).aria_label(&said).aria_description(&description).response();
                     if !off {
                         page.tab_stop(&button);
                     }

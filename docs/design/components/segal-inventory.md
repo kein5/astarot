@@ -4,7 +4,7 @@
 
 This document keeps the state of each component of Segal for CPUI (`native/segal-cpui`), compared with the usual components of shadcn/ui. It is stage 1 of the plan to grow Segal into a shadcn/ui for CPUI. Segal is grown for the components ASTAROT's screens need; covering every shadcn/ui component is not a goal.
 
-- Checked against: `main` at `afbad585c` (2026-12-10), with `cpui` pinned to `=0.1.4`. The tooltip row and the gaps in CPUI were brought up to `cpui` `=0.2.0` on `main` at `2299144f4` (2026-12-10). The gaps in CPUI were checked again against `cpui` 0.2.0 on `main` at `ddf553fa4` (2026-12-10). The rows of the tokens, the theme projection, Button, Switch, Alert Dialog, Progress and Separator were brought up to stage 2 ([theme document](segal-theme.md)) on `main` at `f3522f1c8` (2026-12-11)
+- Checked against: `main` at `afbad585c` (2026-12-10), with `cpui` pinned to `=0.1.4`. The tooltip row and the gaps in CPUI were brought up to `cpui` `=0.2.0` on `main` at `2299144f4` (2026-12-10). The gaps in CPUI were checked again against `cpui` 0.2.0 on `main` at `ddf553fa4` (2026-12-10). The rows of the tokens, the theme projection, Button, Switch, Alert Dialog, Progress and Separator were brought up to stage 2 ([theme document](segal-theme.md)) on `main` at `f3522f1c8` (2026-12-11). The Field, Label row and the row of cpui#336 were brought up to the descriptions on the settings rows' controls, from `main` at `f51ff2ec1` (2026-12-11)
 - What was checked: the code of `native/segal-cpui`, and the calls in the CPUI screens (`native/ui`, `native/app`, `native/ui-vr`)
 - Related documents: [ADR-021](../../adr/adr-021-native-ui-on-cpui.md) (the native UI on CPUI), [comparison of the Tauri app's components with shadcn/ui](shadcn-alignment.md) (Segal in `packages/segal/`, 2026-11-19), `DESIGN.md`
 
@@ -63,7 +63,7 @@ In the tables, "projection" means the widget is drawn only through `to_cpui_them
 | List | Present | `list` | Projection | Settings (developer tools' list of settings) | — | |
 | Scroll Area | Present | `scroll` | Projection | Panel, settings frame, settings | — | |
 | Separator | Present | `separator` | `separator` | Model downloads, runtime setup, user models | — | `separator` draws the hairline between regions; CPUI's own takes a field's edge |
-| Field, Label | Present | `field` (unused) | `setting_row`, `setting_row_with_focus`, `section_header` | Settings pages | Yes | Screens call `setting_row_with_focus`; plain `setting_row` is not called |
+| Field, Label | Present | `field` (unused) | `setting_row`, `setting_row_with_focus`, `RowDescription`, `section_header` | Settings pages | Yes | Screens call `setting_row_with_focus`; plain `setting_row` is not called. The controls of a row carry its description (`RowDescription::row_description`) |
 | Card | Partial | `card` | `setting_group` | Settings pages | Yes | `setting_group` is the settings' card. There is no general card |
 | Badge | Partial | `badge` | Inside `restart_offer` only | Appearance and settings (restart offer) | Yes | No badge on its own |
 | Alert | Partial | `alert` | `status_readout` | Most pages | — | `status_readout` (a bar on the left in the tone's color) does the job of an inline alert. CPUI's alert is unused |
@@ -105,7 +105,7 @@ CPUI also has a number input, a color picker, a segmented control, a tree and a 
 | Upstream | State on 2026-12-10 | What ASTAROT does since 0.2.0 |
 |---|---|---|
 | [cpui#334](https://github.com/DEEIX-AI/cpui/issues/334) Same-frame relayout told apart from the first frame after a restore | Closed | The visibility hotkey asks CPUI whether the window is minimized (`AppControl::is_window_minimized`) instead of guessing it from the timing of frames (`native/ui/src/hotkey_state.rs`). `focus_when_shown` is not tied to this issue |
-| [cpui#336](https://github.com/DEEIX-AI/cpui/issues/336) Accessible description on controls | Closed | A label's info mark is named by the label and tells the description as its accessible description (`aria_description`). The controls of a settings row do not carry the description yet |
+| [cpui#336](https://github.com/DEEIX-AI/cpui/issues/336) Accessible description on controls | Closed | A label's info mark is named by the label and tells the description as its accessible description (`aria_description`). Each control of a settings row whose keyboard focus opens the row's tooltip carries the description the same way (`RowDescription::row_description`). A switch with a sentence under it is described by that sentence, then the description |
 | [cpui#326](https://github.com/DEEIX-AI/cpui/issues/326) Japanese text in Simplified Chinese glyph forms on Windows ([cpui#341](https://github.com/DEEIX-AI/cpui/pull/341)) | Closed, merged | `fonts.rs` stays: it puts the app's own font first (the packaged Noto Sans JP, or the user's choice) and sets `cjk_language` to `ja` whatever the interface language. CPUI's own fallback no longer needs it |
 
 All three closed on 2026-12-08, and CPUI 0.2.0 was published after that. ASTAROT pins `cpui = "=0.2.0"`.
@@ -116,7 +116,7 @@ All three closed on 2026-12-08, and CPUI 0.2.0 was published after that. ASTAROT
 
 この文書は、CPUI 版 Segal（`native/segal-cpui`）の部品の状態を、shadcn/ui の定番の部品と並べて記録する。Segal を CPUI 版の shadcn/ui として育てる計画の、段1にあたる。Segal は ASTAROT の画面が必要とする部品に限って育てる。shadcn/ui の部品を網羅することは目指さない。
 
-- 確かめた版: `main` の `afbad585c`（2026-12-10）。`cpui` は `=0.1.4` に固定。ツールチップの行と CPUI 側の不足の節は、`main` の `2299144f4`（2026-12-10）で `cpui` を `=0.2.0` に上げたときに直した。CPUI 側の不足の節は、`main` の `ddf553fa4`（2026-12-10）で `cpui` 0.2.0 と照らして見直した。トークン、テーマ投影、Button、Switch、Alert Dialog、Progress、Separator の行は、`main` の `f3522f1c8`（2026-12-11）で段2（[テーマの文書](segal-theme.md#cpui-版-segal-のテーマ日本語版)）に合わせて直した
+- 確かめた版: `main` の `afbad585c`（2026-12-10）。`cpui` は `=0.1.4` に固定。ツールチップの行と CPUI 側の不足の節は、`main` の `2299144f4`（2026-12-10）で `cpui` を `=0.2.0` に上げたときに直した。CPUI 側の不足の節は、`main` の `ddf553fa4`（2026-12-10）で `cpui` 0.2.0 と照らして見直した。トークン、テーマ投影、Button、Switch、Alert Dialog、Progress、Separator の行は、`main` の `f3522f1c8`（2026-12-11）で段2（[テーマの文書](segal-theme.md#cpui-版-segal-のテーマ日本語版)）に合わせて直した。Field、Label の行と cpui#336 の行は、`main` の `f51ff2ec1`（2026-12-11）から、設定の行のコントロールに説明を付けたことに合わせて直した
 - 確かめたもの: `native/segal-cpui` のコードと、CPUI の画面（`native/ui`、`native/app`、`native/ui-vr`）からの呼び出し
 - 関連する文書: [ADR-021](../../adr/adr-021-native-ui-on-cpui.md)（CPUI によるネイティブ UI）、[Tauri のアプリの部品と shadcn/ui の照合](shadcn-alignment.md#部品の棚卸し-shadcnui-との照合日本語版)（`packages/segal/` の Segal、2026-11-19）、`DESIGN.md`
 
@@ -175,7 +175,7 @@ Segal は、ネイティブ UI で決めた二分割を保つ。対話する部�
 | List | ある | `list` | 投影 | 設定（開発者ツールの設定の一覧） | — | |
 | Scroll Area | ある | `scroll` | 投影 | パネル、設定の枠、設定 | — | |
 | Separator | ある | `separator` | `separator` | モデルの取得、ランタイムの準備、ユーザーモデル | — | `separator` は領域の間の細い線を描く。CPUI の区切り線のままだと入力欄の縁の色になる |
-| Field、Label | ある | `field`（未使用） | `setting_row`、`setting_row_with_focus`、`section_header` | 設定の各ページ | あり | 画面が呼ぶのは `setting_row_with_focus`。素の `setting_row` は呼ばれていない |
+| Field、Label | ある | `field`（未使用） | `setting_row`、`setting_row_with_focus`、`RowDescription`、`section_header` | 設定の各ページ | あり | 画面が呼ぶのは `setting_row_with_focus`。素の `setting_row` は呼ばれていない。行のコントロールは行の説明を持つ（`RowDescription::row_description`） |
 | Card | 部分的 | `card` | `setting_group` | 設定の各ページ | あり | `setting_group` が設定用のカードを担う。汎用のカードは無い |
 | Badge | 部分的 | `badge` | `restart_offer` の中だけ | 外観、設定（再起動の案内） | あり | 単独で使える Badge は無い |
 | Alert | 部分的 | `alert` | `status_readout` | ほとんどのページ | — | 左端に状態の色の帯が付く `status_readout` が、ページ内の注意書きを担う。CPUI の alert は使っていない |
@@ -217,7 +217,7 @@ CPUI には、ほかに数値の入力欄、色の選択、セグメントのコ
 | 上流 | 2026-12-10 の状態 | 0.2.0 からの ASTAROT |
 |---|---|---|
 | [cpui#334](https://github.com/DEEIX-AI/cpui/issues/334) 同じフレームでの再配置と、復元の直後の最初のフレームを見分ける | 閉じた | 表示を切り替えるホットキーは、ウィンドウが最小化されているかを CPUI に聞く（`AppControl::is_window_minimized`）。フレームの時間からは推し量らない（`native/ui/src/hotkey_state.rs`）。`focus_when_shown` はこの Issue と関係ない |
-| [cpui#336](https://github.com/DEEIX-AI/cpui/issues/336) コントロールに支援技術向けの説明を付ける | 閉じた | ラベルの i の印は、ラベルを名前にし、説明をアクセシブルな説明（`aria_description`）として伝える。設定の行のコントロールには、まだ説明を付けていない |
+| [cpui#336](https://github.com/DEEIX-AI/cpui/issues/336) コントロールに支援技術向けの説明を付ける | 閉じた | ラベルの i の印は、ラベルを名前にし、説明をアクセシブルな説明（`aria_description`）として伝える。設定の行で、キーボードのフォーカスを受けると行のツールチップを開くコントロールも、行の説明を同じように持つ（`RowDescription::row_description`）。下に1文を置くスイッチは、その文、説明の順に伝える |
 | [cpui#326](https://github.com/DEEIX-AI/cpui/issues/326) Windows で日本語が簡体字の字形で出る（[cpui#341](https://github.com/DEEIX-AI/cpui/pull/341)） | 閉じた。修正はマージ済み | `fonts.rs` は残す。アプリ自身のフォント（同梱の Noto Sans JP か、利用者が選んだもの）を先頭に置き、表示の言語によらず `cjk_language` を `ja` にする。CPUI 自身のフォールバックのためには要らなくなった |
 
 3 件とも 2026-12-08 に閉じ、そのあとに CPUI 0.2.0 が公開された。ASTAROT は `cpui = "=0.2.0"` に固定している。
