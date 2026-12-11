@@ -99,6 +99,8 @@ On a PC with its display connected straight to the graphics card, 0.06–0.2 GiB
 
 "Captions only" and "Everything with the voice changer" are estimates made by adding up the increases. The others were measured with the features running together.
 
+"Captions only" covers the caption overlay alone, so if you use speech recognition, add its row from [Load each feature adds](#load-each-feature-adds).
+
 Because of how the microphone is used, Talk AI and ordinary speech recognition cannot run at the same time.
 
 ## The whole PC
@@ -111,14 +113,14 @@ The table below is an estimate that puts VRChat's side at about 5 GiB of VRAM an
 |---|---|---|---|
 | Captions or Talk AI only (no GPU features) | Integrated graphics will do | 16 GiB | 4 cores or more |
 | Conversation aid (up to speech with VOICEVOX) | 6 GiB class | 16 GiB | 6 cores or more |
-| Conversation aid (speech with Irodori-TTS, including low-latency standby on) | 8 GiB class | 16 GiB | 6 cores or more |
-| Everything, together with VRChat in VR | 8 GiB class (12 GiB class for headroom) | 16 GiB (32 GiB for headroom) | 8 cores or more |
+| Conversation aid (speech with Irodori-TTS, including low-latency standby on) | 12 GiB class | 16 GiB | 6 cores or more |
+| Everything, together with VRChat in VR | 12 GiB class | 16 GiB (32 GiB for headroom) | 8 cores or more |
 
 ## Cautions
 
-The voice changer (RVC) needs CPU headroom. When the CPU of the whole PC is saturated, conversion stops. This is not a fault: it stops by design, so that no audio is dropped. If you use it alongside heavy work such as VRChat, a CPU with cores to spare is recommended.
+The voice changer (RVC) needs CPU headroom. When conversion cannot keep up, on Windows it drops the pieces of your voice that are more than 240 ms late, so your voice may cut out. If the delay goes on, conversion stops. On Linux's managed virtual microphone, it drops nothing and stops as soon as a second piece is waiting to be converted. This is not a fault: it stops by design, so that late voice is not sent on. If you use it alongside heavy work such as VRChat, a CPU with cores to spare is recommended.
 
-When you use the voice changer (RVC) on DirectML, a message saying that the cleanup failed may appear each time you stop it. The memory itself is freed, and even when the message asks you to restart, it does not affect actual use. This message is a known issue, and a fix is in progress.
+When you use the voice changer (RVC) on DirectML, a message saying that the cleanup failed may appear each time you stop it. The memory itself is freed. This message is a known issue, and a fix is in progress.
 
 The figures were measured on version 0.8.0. The baseline memory use is expected to go down in future versions.
 
