@@ -4,9 +4,12 @@
 
 The packages hold the same files as the release tar.gz. They install them read-only under
 /opt/astarot, add the command /usr/bin/astarot, a desktop entry, an icon and the license notices,
-and declare what the tar.gz needs from the host: glibc, GTK 3 and WebKitGTK 4.1 (with what they pull
-in). The app runs the backend core in its own process and links the host's libpipewire, which is
-required; _internal holds no Python runtime. One package carries both speech.cpp builds: the
+and declare what the tar.gz needs from the host: glibc, and for the Tauri app (the packages up to
+0.8.x) GTK 3 and WebKitGTK 4.1 (with what they pull in). The CPUI app (from 0.9.0, the app the
+candidate's build-manifest.json names) draws its windows itself and needs neither; it loads the
+libraries of the display (Wayland, X11, xkbcommon) and fontconfig when it starts, which GTK used
+to pull in, so the packages require those. Either app runs the backend core in its own process
+and links the host's libpipewire, which is required; _internal holds no Python runtime. One package carries both speech.cpp builds: the
 Vulkan build loads libvulkan.so.1 from the system, not from _internal, and the CPU build needs no
 Vulkan at all, so the Vulkan loader is recommended, not required (decision 48 in
 docs/internals/core-integration.md): without it the GPU choices are unavailable and "auto" runs
@@ -51,9 +54,22 @@ HOMEPAGE = 'https://github.com/kein5/astarot'
 # Debian and Fedora names of what the tar.gz needs from the host.
 # The app links libpipewire-0.3.so.0 itself (the core's audio devices, #285), so the library is
 # required; the PipeWire tools stay recommended.
-DEB_DEPENDS = ['libwebkit2gtk-4.1-0', 'libgtk-3-0t64 | libgtk-3-0', 'libpipewire-0.3-0t64 | libpipewire-0.3-0']
+DEB_DEPENDS = ['libpipewire-0.3-0t64 | libpipewire-0.3-0']
 DEB_RECOMMENDS = ['pipewire-bin']
-RPM_REQUIRES = ['webkit2gtk4.1', 'gtk3', 'pipewire-libs']
+RPM_REQUIRES = ['pipewire-libs']
+# What the Tauri app needs besides: it shows its screens in WebKitGTK, on GTK 3.
+WEBKIT = {'deb': ['libwebkit2gtk-4.1-0', 'libgtk-3-0t64 | libgtk-3-0'], 'rpm': ['webkit2gtk4.1', 'gtk3']}
+# What the CPUI app loads by name (dlopen) to open its window on Wayland or X11 and to find the
+# system's fonts: nothing links them, so the package manager would not know of them otherwise.
+DISPLAY = {'deb': ['libwayland-client0', 'libxkbcommon0', 'libx11-6', 'libx11-xcb1', 'libxcb1',
+                   'libxkbcommon-x11-0', 'libxcursor1', 'libxi6', 'libfontconfig1'],
+           'rpm': ['libwayland-client', 'libxkbcommon', 'libX11', 'libX11-xcb', 'libxcb', 'libxkbcommon-x11',
+                   'libXcursor', 'libXi', 'fontconfig']}
+# EGL, which the core loads to read the SteamVR mirror for chat reading: only that needs it.
+EGL = {'deb': ['libegl1'], 'rpm': ['libglvnd-egl']}
+# The apps a candidate can carry (tools/build_linux.py). A candidate from before the manifest
+# named its app carries the Tauri app.
+APPS = ('cpui', 'tauri')
 RPM_RECOMMENDS = ['pipewire-utils']
 # The Vulkan build's loader and a driver for the GPU; both recommended, since the CPU build in
 # the same package runs without them.
@@ -102,14 +118,26 @@ def build_facts(candidate):
     return manifest['version'], manifest['variant'], '.'.join(map(str, max(glibc)))
 
 
-def requirements(kind, variant, glibc):
+def build_app(candidate):
+    """The app the candidate carries, from its build-manifest.json: 'cpui' or 'tauri'."""
+    manifest = json.loads((Path(candidate) / 'build-manifest.json').read_text(encoding='utf-8'))
+    app = manifest.get('app', 'tauri')
+    if app not in APPS:
+        raise ValueError(f'Unknown app in the candidate: {app}')
+    return app
+
+
+def requirements(kind, variant, glibc, app='cpui'):
     """(required, recommended) package names."""
     if variant != PACKAGE_VARIANT:
         raise ValueError('Unknown package variant')
+    if app not in APPS:
+        raise ValueError(f'Unknown app: {app}')
+    gui, extra = (WEBKIT[kind], []) if app == 'tauri' else (DISPLAY[kind], EGL[kind])
     if kind == 'deb':
-        required, recommended = [f'libc6 (>= {glibc})', *DEB_DEPENDS], [*DEB_RECOMMENDS]
+        required, recommended = [f'libc6 (>= {glibc})', *gui, *DEB_DEPENDS], [*DEB_RECOMMENDS, *extra]
     else:
-        required, recommended = [f'glibc >= {glibc}', *RPM_REQUIRES], [*RPM_RECOMMENDS]
+        required, recommended = [f'glibc >= {glibc}', *gui, *RPM_REQUIRES], [*RPM_RECOMMENDS, *extra]
     recommended += VULKAN[kind]
     return required, recommended
 
@@ -153,8 +181,8 @@ def installed_kib(root):
     return sum(path.lstat().st_size for path in Path(root).rglob('*') if not path.is_dir()) // 1024 + 1
 
 
-def deb_control(version, variant, glibc, size_kib):
-    required, recommended = requirements('deb', variant, glibc)
+def deb_control(version, variant, glibc, size_kib, app='cpui'):
+    required, recommended = requirements('deb', variant, glibc, app)
     return '\n'.join([
         f'Package: {NAME}',
         f'Version: {package_version(version)}',
@@ -176,8 +204,8 @@ def deb_control(version, variant, glibc, size_kib):
     ])
 
 
-def rpm_spec(version, variant, glibc, staged):
-    required, recommended = requirements('rpm', variant, glibc)
+def rpm_spec(version, variant, glibc, staged, app='cpui'):
+    required, recommended = requirements('rpm', variant, glibc, app)
     requires = '\n'.join([*(f'Requires: {row}' for row in required),
                           *(f'Recommends: {row}' for row in recommended)])
     # Versioned, as Fedora's guidelines ask, so that the package does not obsolete itself.
@@ -225,7 +253,8 @@ def build_deb(candidate, output, work):
     version, variant, glibc = build_facts(candidate)
     root = stage(candidate, Path(work) / 'deb', 'deb')
     (root / 'DEBIAN').mkdir()
-    (root / 'DEBIAN/control').write_text(deb_control(version, variant, glibc, installed_kib(root)), encoding='utf-8')
+    control = deb_control(version, variant, glibc, installed_kib(root), build_app(candidate))
+    (root / 'DEBIAN/control').write_text(control, encoding='utf-8')
     run(['dpkg-deb', '--root-owner-group', '-Zxz', '--build', root, output])
     return output
 
@@ -237,7 +266,7 @@ def build_rpm(candidate, output, work):
     top = work / 'rpmbuild'
     (top / 'SPECS').mkdir(parents=True)
     spec = top / f'SPECS/{NAME}.spec'
-    spec.write_text(rpm_spec(version, variant, glibc, staged.resolve()), encoding='utf-8')
+    spec.write_text(rpm_spec(version, variant, glibc, staged.resolve(), build_app(candidate)), encoding='utf-8')
     run(['rpmbuild', '-bb', '--define', f'_topdir {top.resolve()}', '--target', 'x86_64', spec])
     built = list((top / 'RPMS/x86_64').glob(f'{NAME}-*.x86_64.rpm'))
     if len(built) != 1:

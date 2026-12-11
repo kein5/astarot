@@ -217,6 +217,47 @@ class NsisOneRunAtATimeTests(unittest.TestCase):
         for language in conf["bundle"]["windows"]["nsis"]["languages"]:
             self.assertRegex(SOURCE, rf"LangString anotherRunIsActive \$\{{LANG_{language.upper()}\}} \"[^\"]+\"")
 
+    def test_a_tauri_version_without_webview2_stops_before_anything_changes(self):
+        # The CPUI app's installer installs no WebView2 Runtime, which the Tauri app up to 0.8.x
+        # needs. /VERSION for such a version stops when the installer starts, before the
+        # language is stored, the pages and an uninstall of the same version.
+        init = self.code(block("Function", ".onInit"))
+        stop = init.index('${IfThen} $TargetVersion != "" ${|} Call StopIfTargetNeedsWebView2 ${|}')
+        self.assertEqual(init[stop - 2:stop], ["StrCpy $TargetVersion $0", '!if "${INSTALLWEBVIEW2MODE}" == "skip"'])
+        for word in ("WriteReg", "DeleteReg", "MUI_LANGDLL_DISPLAY", "Call ReadPreviousInstall", "Delete ", "RMDir"):
+            first = next((i for i, line in enumerate(init) if word in line), len(init))
+            self.assertLess(stop, first, word)
+        guard = block("Function", "StopIfTargetNeedsWebView2")
+        self.assertIn('nsis_tauri_utils::SemverCompare $TargetVersion "0.9.0-beta.1"', guard)
+        for word in ("Delete", "RMDir", "Rename", "WriteReg", "DeleteReg", "NScurl", "Exec"):
+            self.assertNotIn(word, guard)
+        silent, shown = guard.split("target_needs_webview2_message:", 1)
+        self.assertLess(silent.index("Call ReadWebView2Versions"), silent.index("IfSilent"))
+        self.assertIn('FileWrite $0 "$(targetNeedsWebview2)$\\n"', silent)
+        self.assertIn('MessageBox MB_OK|MB_ICONEXCLAMATION "$(targetNeedsWebview2)" /SD IDOK', shown)
+        self.assertLess(shown.index("SetErrorLevel 2"), shown.index("Quit"))
+        # The section no longer stops: by then the pages may have uninstalled the same version.
+        self.assertNotIn("targetNeedsWebview2", block("Section", "WebView2"))
+        conf = json.loads((ROOT / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
+        for language in conf["bundle"]["windows"]["nsis"]["languages"]:
+            message = re.search(rf"LangString targetNeedsWebview2 \$\{{LANG_{language.upper()}\}} \"([^\"]+)\"", SOURCE)
+            self.assertIsNotNone(message, language)
+            self.assertIn("https://developer.microsoft.com/microsoft-edge/webview2/", message.group(1))
+
+    def test_a_webview2_version_of_0_0_0_0_reads_as_no_runtime(self):
+        # Microsoft's detection: a "pv" that is empty or "0.0.0.0" means the Runtime is not installed.
+        read = self.code(block("Function", "ReadWebView2Versions"))
+        # Edge Update keeps the machine-wide version in the 32-bit view of HKLM. .onInit reads it
+        # before SetContext picks the 64-bit view, so the function picks the view itself and puts
+        # the caller's back, and does not name the WOW6432Node path, which depends on the view.
+        machine = 'ReadRegStr $4 HKLM "SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"'
+        self.assertEqual(read[:3], ["SetRegView 32", machine, "SetRegView lastused"])
+        self.assertNotIn("WOW6432Node", "\n".join(read))
+        for register in ("$4", "$5"):
+            self.assertIn(f'${{IfThen}} {register} == "0.0.0.0" ${{|}} StrCpy {register} "" ${{|}}', read)
+        webview = self.code(block("Section", "WebView2"))
+        self.assertEqual(webview[:3], ["Call ReadWebView2Versions", 'StrCmp $4 "" 0 webview2_done', 'StrCmp $5 "" 0 webview2_done'])
+
     def test_downloads_go_to_a_folder_of_the_run(self):
         init = block("Function", ".onInit")
         self.assertLess(init.index("InitPluginsDir"), init.index('StrCpy $download_dir "$PLUGINSDIR\\package"'))

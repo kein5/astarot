@@ -15,6 +15,12 @@ up to 0.6.x), so
 GUI library rewriting never changes the engine or helper bytes. The core finds them there
 (`native/core/src/resources.rs`).
 
+From 0.9.0 the GUI is the CPUI app (`tools/build_linux.py --app cpui`, the default). Its image is
+built without the GTK plugin and without WebKitGTK's helper programs, so it carries no GTK,
+WebKitGTK or GLib library, and `tools/build_appimage.py` refuses one that does
+(`check_no_webkit`). What this page says about GTK, WebKit and their input method modules applies
+to images of the Tauri app (`--app tauri`), as the releases up to 0.8.x shipped them.
+
 ## Build
 
 Use the prerequisites in [the Linux build guide](linux-build-pipeline.md), plus
@@ -140,6 +146,12 @@ build/dev/headless-venv/bin/python -m pytest \
   -c tests/voice/pytest.ini tests/platform/test_appimage.py -q
 ```
 
+For an image of the CPUI app, set `ASTAROT_TEST_CPUI_GUI=1` in place of
+`ASTAROT_TEST_NATIVE_GUI=1`; it needs no tauri-driver. Its test starts the app through the image,
+waits for the startup log to say that the main window is ready, and checks that the X11 window is
+drawn (xdotool and ImageMagick; on a Wayland desktop it runs through XWayland). The rest of this
+paragraph is about the Tauri app's image.
+
 Supply `ASTAROT_TEST_DRIVER` for a different tauri-driver 2.1.0 location. The system
 Python running the display guard needs Gio. Tests copy the actual image to a
 path with spaces and cover native drawing/shutdown and the settings screen, for
@@ -193,6 +205,8 @@ as described in [release candidates](release-candidates.md).
 # LinuxのAppImageの候補（日本語版）
 
 Linuxのビルダーはx86_64のAppImageも作れます。AppImageにはリリースビルドのGUIと、[Linuxの候補](linux-build-pipeline.md)の`_internal`フォルダーが入ります。GUIはRustのバックエンドの中核を自分のプロセスの中で動かします。`_internal`には固定したspeech.cppの2つのビルド（CPU版とVulkan版）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、音声と取り込みのヘルパー、SudachiDict、ONNX Runtime、OpenVRが入っています。0.5.0からはPythonの実行環境を同梱しません。[`v0.1.0-beta.1`のプレリリース](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)から後に公開したリリースには、GitHubがホストするLinuxの候補のワークフローでビルドしたAppImageが入っています。手元でビルドしたイメージは公開していない候補です。ビルダーはGTKとWebKitの依存を配置してから、`_internal`を`usr/lib/astarot/`（0.6.xまでは`usr/lib/vrct-vox/`）の下に足します。そのため、GUIのライブラリを書き換える処理がエンジンやヘルパーのバイト列を変えることはありません。中核はエンジンとヘルパーをそこから探します（`native/core/src/resources.rs`）。
+
+0.9.0からは、GUIはCPUIのアプリです（`tools/build_linux.py --app cpui`。既定）。そのイメージはGTKのプラグインもWebKitGTKの補助プログラムも使わずに組むので、GTK、WebKitGTK、GLibのライブラリを持ちません。持っているイメージは`tools/build_appimage.py`が拒みます（`check_no_webkit`）。このページのGTK、WebKit、その入力メソッドのモジュールについての説明は、0.8.xまでのリリースが配ったTauriのアプリのイメージ（`--app tauri`）のことです。
 
 ## ビルド
 
@@ -257,6 +271,8 @@ uv run --no-project --python /usr/bin/python3 tools/display_power_guard.py -- \
 build/dev/headless-venv/bin/python -m pytest \
   -c tests/voice/pytest.ini tests/platform/test_appimage.py -q
 ```
+
+CPUIのアプリのイメージでは、`ASTAROT_TEST_NATIVE_GUI=1`の代わりに`ASTAROT_TEST_CPUI_GUI=1`を設定します。tauri-driverは要りません。その試験はイメージを通してアプリを起動し、起動の記録がメインウィンドウの準備ができたと書くのを待って、X11のウィンドウが描かれていることを確かめます（xdotoolとImageMagick。WaylandのデスクトップではXWaylandを通します）。この段落の残りは、Tauriのアプリのイメージのことです。
 
 tauri-driver 2.1.0が別の場所にあるときは、`ASTAROT_TEST_DRIVER`で指定します。`tools/display_power_guard.py`を動かすシステムのPythonにはGioが要ります。試験は実際のイメージを空白を含むパスにコピーし、FUSEと展開の両方の方式でネイティブの描画と終了、設定画面の操作を確かめます。通常起動の試験にはほかにImageMagickとxdotoolも要ります。この試験はWebDriverを使わずにアプリを起動し、5秒待ってから、ポインターを動かす前とあとに実際のX11のウィンドウを撮影します。ウィンドウの内側がどれだけ描画で埋まっているかを確かめ、終わるとポインターを元に戻します。推論に関わる部品は押しません。実際のマイクは録音せず、推論のモデルも使いません。CIはXvfbを使って展開の方式を試験します。Ubuntu 24.04でのFUSEと実際の音声の受け入れは、CIで確かめたことにしていません。
 
