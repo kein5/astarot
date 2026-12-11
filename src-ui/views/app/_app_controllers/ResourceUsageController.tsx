@@ -5,13 +5,19 @@ import { sessionRegistry } from "@store";
 import { useIsBackendReady } from "@logics_common";
 import { useTrayCompanion, useVr } from "@logics_configs";
 import { sendCommand } from "../../../logics/common/ipcClient.ts";
+import { useTauriListener } from "../../../logics/common/useTauriListener.ts";
 import { useResourceUsage } from "../../../logics/resources/useResourceUsage.ts";
-import { companionResources, RESOURCE_POLL_HEXAGRAM_MS, RESOURCE_POLL_MS } from "../../../logics/resources/resourceUsage.ts";
+import { companionResources, RESOURCE_POLL_MS, resourcePollEvery } from "../../../logics/resources/resourceUsage.ts";
 import type { CompanionResources } from "../../../logics/companion/bridge.ts";
 
-// Whether this window's page is in sight: not minimized nor put away in the tray, as the webview
-// says it. Outside a browser (the tests) it is.
-const inSight = () => typeof document === "undefined" || document.visibilityState !== "hidden";
+// Whether the page says it is in sight: not hidden. WebKitGTK hides the page of a window put away
+// in the tray; WebView2 never does, minimized or put away. Outside a browser (the tests) it is.
+const pageInSight = () => typeof document === "undefined" || document.visibilityState !== "hidden";
+
+// What the shell says of the main window: in sight while it is shown and not minimized
+// (src-tauri/src/main_window_sight.rs). It answers main_window_in_sight when the page starts, and
+// sends MAIN_WINDOW_SIGHT each time that changes.
+const MAIN_WINDOW_SIGHT = "main-window-sight";
 
 // What the app uses of the PC now (#1924) is read only while something shows it: every 2 s while
 // the main window is in sight (the readout at the foot of its rail) or the VR panel is on (its
@@ -22,24 +28,44 @@ const inSight = () => typeof document === "undefined" || document.visibilityStat
 // (#1925) is read with it every 2 s, only while the main window is in sight: its switches show it,
 // so it is there when a pointer or the focus reaches one. The core works it out from the settings
 // and the sizes it read once, without measuring anything.
+//
+// The main window is in sight while the shell says its window is shown and not minimized, and its
+// page is not hidden (decision set 311): WebView2 keeps the page visible while the window is put
+// away in the tray or minimized, so the page alone kept reading every 2 s there. Until the shell
+// answers, and where there is no shell (a browser), the window counts as in sight, as before.
 export const ResourceUsageController = () => {
     const { t } = useI18n();
     const { currentIsBackendReady } = useIsBackendReady();
     const { currentIsEnabledOverlayVrPanel } = useVr();
     const { currentTrayCompanionHexagram } = useTrayCompanion();
     const { currentResourceUsage } = useResourceUsage();
-    const [shown, setShown] = useState(inSight);
+    const [pageShown, setPageShown] = useState(pageInSight);
     useEffect(() => {
         if (typeof document === "undefined") return undefined;
         const page = document;
-        const follow = () => setShown(inSight());
+        const follow = () => setPageShown(pageInSight());
         page.addEventListener("visibilitychange", follow);
         return () => page.removeEventListener("visibilitychange", follow);
     }, []);
+    const [windowShown, setWindowShown] = useState(true);
+    // Whether the shell has sent a change: the answer to the page's question may have left before
+    // it, so it then says nothing newer.
+    const told = useRef(false);
+    useTauriListener<boolean>(MAIN_WINDOW_SIGHT, event => {
+        told.current = true;
+        setWindowShown(event.payload !== false);
+    }, {
+        // Asked once the listener is in place, so no change is missed between the two.
+        onReady: () => {
+            invoke<boolean>("main_window_in_sight").then(inSight => { if (!told.current) setWindowShown(inSight !== false); }, () => {});
+        },
+        // Outside the app there is no shell to listen to: the window stays in sight.
+        onError: () => {},
+    });
+    const shown = windowShown && pageShown;
     const ready = currentIsBackendReady.data === true;
     const hexagram = currentTrayCompanionHexagram?.data === true;
-    const every = shown || currentIsEnabledOverlayVrPanel.data === true ? RESOURCE_POLL_MS
-        : hexagram ? RESOURCE_POLL_HEXAGRAM_MS : null;
+    const every = resourcePollEvery({ mainWindow: shown, vrPanel: currentIsEnabledOverlayVrPanel.data === true, hexagram });
 
     useEffect(() => {
         if (!ready || every === null) return undefined;

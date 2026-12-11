@@ -6,7 +6,8 @@
 //!
 //! - One switch for each feature the core knows (`EXPERIMENTAL_FEATURE_IDS`), saved one at a time
 //!   with `/set/data/experimental_features` (`{id: on}`). What turning a feature on changes beyond
-//!   it is said under its switch, where it is read before the switch is pressed.
+//!   it is said in a sentence under the feature's name, where it is read before the switch is
+//!   pressed, and what the feature does is the hint after that sentence.
 //! - With Saved phrases on, a row leads to the page it adds.
 //! - With the avatar link on, its three parts follow, each with its switch, saved with
 //!   `/set/data/avatar_parameters` (`{part: on}`). While a part is on, the names of its
@@ -21,7 +22,7 @@ use astarot_i18n::keys::config_page::experimental_features as text;
 use astarot_i18n::keys::config_page::experimental_features::items::avatar_parameters as avatar_text;
 use astarot_i18n::Key;
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, lead_description, scaled_switch, setting_group, setting_row_with_focus, setting_row_with_lead, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, endpoint};
@@ -325,7 +326,9 @@ impl ExperimentalPage {
         }
     }
 
-    /// A row with one switch. Answers the value a press asks for.
+    /// A row with one switch. With a `lead`, the sentence stays on screen under the row's name and
+    /// `description` is the hint after it ([`setting_row_with_lead`]); else `description` is the
+    /// hint of the name. Answers the value a press asks for.
     #[allow(clippy::too_many_arguments)]
     fn switch(
         &mut self,
@@ -341,15 +344,19 @@ impl ExperimentalPage {
     ) -> Option<bool> {
         let label = label.to_string();
         let description = description.to_string();
-        // The switch is described by the sentence under it, then by the details in the
-        // tooltip (DESIGN.md), as the shipping app's row reads its lead and its hint.
-        let described = match lead {
-            Some(lead) => [lead.to_string(), description.clone()].join(" "),
+        let lead = lead.map(|lead| lead.to_string());
+        // What turning the feature on changes beyond it stays on screen under the row's name, and
+        // what the feature does is the hint after that sentence (DESIGN.md: what a switch changes
+        // beyond itself). The switch is described by the sentence, then the details, as the
+        // shipping app's row reads its lead and its hint.
+        let described = match &lead {
+            Some(lead) => lead_description(lead, &description),
             None => description.clone(),
         };
         let disabled = !ready || self.writes.is_pending(id);
         let mut pressed = false;
-        setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
+        let writes = &self.writes;
+        let control = |ui: &mut Ui<'_>| {
             let mut focused = false;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 let mut shown = on;
@@ -357,14 +364,14 @@ impl ExperimentalPage {
                 land(ui, page, id, &response, disabled);
                 pressed = response.changed() && !disabled;
                 focused = response.focused();
-                // Read before the switch is pressed: what turning it on changes beyond it.
-                if let Some(lead) = lead {
-                    ui.text(lead.to_string()).text_size(theme.typography.description).text_color(theme.palette.description_text);
-                }
-                said_under(ui, theme, None, self.writes.refusal(id));
+                said_under(ui, theme, None, writes.refusal(id));
             });
             focused
-        });
+        };
+        match &lead {
+            Some(lead) => setting_row_with_lead(ui, theme, &label, lead, &description, control),
+            None => setting_row_with_focus(ui, theme, &label, Some(&description), control),
+        }
         pressed.then_some(!on)
     }
 }

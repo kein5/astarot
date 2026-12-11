@@ -39,6 +39,8 @@ const answers: Record<string, unknown> = {
     quick_chat_take: null,
     companion_take: [],
     companion_monitors: [],
+    // The page is the main window, in sight as a page in a browser is (decision set 311).
+    main_window_in_sight: true,
     app_update_info: { kind: "development", mode: "disabled", channel: "stable", current_version: "0.0.0", package_manager: null },
 };
 
