@@ -120,7 +120,7 @@ The table below is an estimate that puts VRChat's side at about 5 GiB of VRAM an
 
 The voice changer (RVC) needs CPU headroom. When conversion cannot keep up, on Windows it drops the pieces of your voice that are more than 240 ms late, so your voice may cut out. If the delay goes on, conversion stops. On Linux's managed virtual microphone, it drops nothing and stops as soon as a second piece is waiting to be converted. This is not a fault: it stops by design, so that late voice is not sent on. If you use it alongside heavy work such as VRChat, a CPU with cores to spare is recommended.
 
-When you use the voice changer (RVC) on DirectML, a message saying that the cleanup failed may appear each time you stop it. The memory itself is freed. This message is a known issue, and a fix is in progress.
+When you use the voice changer (RVC) on DirectML, a message saying that the cleanup failed may appear each time you stop it. The memory itself is freed. When the message appears, restart ASTAROT before you start the voice changer again. This message is a known issue, and a fix is in progress.
 
 The figures were measured on version 0.8.0. The baseline memory use is expected to go down in future versions.
 
