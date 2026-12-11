@@ -186,6 +186,11 @@ mod tests {
             code("speech: model_file: /m/v5.gguf has layout 4 of irodori-tts, which speech.cpp 0.15.0 and later read; this is 0.11.4"),
             Code::SpeechServerModelTooNew
         );
+        // As 0.15.0 refuses Irodori-TTS v5-Small-MF, whose file is in layout 5, read from 0.16.0 on.
+        assert_eq!(
+            code("speech: model_file: /m/v5-mf.gguf has layout 5 of irodori-tts, which speech.cpp 0.16.0 and later read; this is 0.15.0"),
+            Code::SpeechServerModelTooNew
+        );
         assert_eq!(
             code("speech: model_file: the tensor x of /m/a.gguf has the type q9_9, where layout 3 of qwen3-asr stores it in q8_0, f16; speech.cpp 0.16.0-rc.1 and later read it, and this is 0.15.0"),
             Code::SpeechServerModelTooNew

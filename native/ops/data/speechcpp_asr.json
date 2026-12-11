@@ -32,6 +32,7 @@
   "irodori-tts": {"summary": "irodori_small", "ids": {"f16": "irodori-v41-small-f16"}, "recommended_for": [], "memory_measured_on": "Apple M5 (Metal)", "cpu": "impractical", "gpu": "recommended", "memory": {"f16": 2030000000}},
   "irodori-tts-large": {"summary": "irodori_large", "ids": {"q8_0": "irodori-v4-large-q8"}, "recommended_for": [], "memory_measured_on": "Apple M5 (Metal)", "cpu": "impractical", "gpu": "recommended", "memory": {"q8_0": 4123168604}},
   "irodori-tts-v5": {"summary": "irodori_v5", "ids": {"q8_0": "irodori-v5-q8"}, "recommended_for": [], "memory_measured_on": "Apple M5 (Metal)", "cpu": "impractical", "gpu": "recommended", "memory": {"q8_0": 1814623683}},
+  "irodori-tts-v5-mf": {"summary": "irodori_v5_mf", "ids": {"q8_0": "irodori-v5-mf-q8"}, "recommended_for": [], "memory_measured_on": "Apple M5 (Metal)", "cpu": "impractical", "gpu": "recommended", "memory": {"q8_0": 1803886264}},
   "qwen3-tts-0.6b": {"summary": "qwen3_tts_06b", "ids": {"q8_0": "qwen3-06b-q8", "q5_k": "qwen3-06b-q5"}, "recommended_for": ["de", "en", "es", "fr", "it", "ko", "pt", "ru", "zh"], "memory_measured_on": "Apple M5 (Metal)", "cpu": "impractical", "gpu": "recommended", "memory": {"q8_0": 1370000000, "q5_k": 1030000000}},
   "qwen3-tts-1.7b": {"summary": "qwen3_tts_17b", "ids": {"q8_0": "qwen3-17b-q8"}, "recommended_for": [], "memory_measured_on": "Apple M5 (Metal)", "cpu": "impractical", "gpu": "recommended", "memory": {"q8_0": 2440000000}}
  }

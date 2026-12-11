@@ -385,6 +385,17 @@ mod tests {
         assert_eq!(profile.get("cpu").and_then(Json::as_str), Some("impractical"));
     }
 
+    // Irodori-TTS v5 Small MF (speech.cpp 0.16.0), as v5: the profile of its own name, the memory
+    // speech.cpp measured on an Apple M5 (1.68 GiB) and no language it is recommended for.
+    #[test]
+    fn irodori_v5_mf_has_the_profile_of_its_name() {
+        let profile = model_profile("irodori-v5-mf-q8");
+        assert_eq!(profile.get("summary").and_then(Json::as_str), Some("irodori_v5_mf"));
+        assert_eq!(profile.get("memory_bytes").cloned(), Some(Json::from(1_803_886_264_u64)));
+        assert_eq!(profile.get("recommended_for"), Some(&Json::Array(Vec::new())));
+        assert_eq!(profile.get("cpu").and_then(Json::as_str), Some("impractical"));
+    }
+
     // #1242: the catalog says which recognizers tell the language they hear, from speech.cpp's own
     // languages: Qwen3-ASR and Parakeet TDT v3 do, ReazonSpeech v2 and the Japanese-only ones do not.
     #[test]

@@ -176,6 +176,24 @@ pub const AFTER_RECOGNIZERS: &[Model] = &[
         notice: "irodori_v5",
         artifacts: &[file("Irodori-TTS-1.3B-v5-Q8_0.gguf", 1658369632, "b7e32a22df96c0de6c720b8f1fefcb44e4f4f2660e8e55d1ca310e703ac6cda7", "model")],
     },
+    // What speech.cpp 0.16.0 fetches for irodori-tts-v5-mf, v5 Small distilled with MeanFlow. The other
+    // types of its catalog are left out, as for v5.
+    Model {
+        id: "irodori-v5-mf-q8",
+        target: "japanese",
+        name: "Irodori-TTS v5 Small MF · Q8_0",
+        provider: "Aratako / sakasegawa",
+        repo: "sakasegawa/Irodori-TTS-v5-Small-MF-GGUF",
+        revision: IRODORI_V5_MF_REV,
+        license: "MIT + Apache-2.0",
+        licenses: &[
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-MF-GGUF/blob/6b7f6db8ff613a2c176af66abca74abef3164246/README.md",
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-MF-GGUF/blob/6b7f6db8ff613a2c176af66abca74abef3164246/LICENSE-MIT",
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-MF-GGUF/blob/6b7f6db8ff613a2c176af66abca74abef3164246/LICENSE-APACHE-2.0",
+        ],
+        notice: "irodori_v5_mf",
+        artifacts: &[file("Irodori-TTS-1.3B-MF-v5-Q8_0.gguf", 1647491296, "4f490910588f6ca63165a397c822f7435d438830bbcbb68b36682c96b163d507", "model")],
+    },
     Model {
         id: "qwen3-17b-q8",
         target: "multilingual",

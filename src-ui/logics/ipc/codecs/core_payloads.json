@@ -4993,6 +4993,62 @@
           "restrictions": []
         },
         {
+          "id": "irodori-v5-mf-q8",
+          "target": "japanese",
+          "name": "Irodori-TTS v5 Small MF · Q8_0",
+          "provider": "Aratako / sakasegawa",
+          "repo": "sakasegawa/Irodori-TTS-v5-Small-MF-GGUF",
+          "revision": "6b7f6db8ff613a2c176af66abca74abef3164246",
+          "license": "MIT + Apache-2.0",
+          "licenses": [
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-MF-GGUF/blob/6b7f6db8ff613a2c176af66abca74abef3164246/README.md",
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-MF-GGUF/blob/6b7f6db8ff613a2c176af66abca74abef3164246/LICENSE-MIT",
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-MF-GGUF/blob/6b7f6db8ff613a2c176af66abca74abef3164246/LICENSE-APACHE-2.0"
+          ],
+          "notice": "irodori_v5_mf",
+          "artifacts": [
+            {
+              "filename": "Irodori-TTS-1.3B-MF-v5-Q8_0.gguf",
+              "size": 1647491296,
+              "sha256": "4f490910588f6ca63165a397c822f7435d438830bbcbb68b36682c96b163d507",
+              "role": "model",
+              "remote": []
+            }
+          ],
+          "total_bytes": 1647491296,
+          "destination": "<state>/downloaded_models/irodori-v5-mf-q8/6b7f6db8ff613a2c176af66abca74abef3164246",
+          "source": "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-MF-GGUF/tree/6b7f6db8ff613a2c176af66abca74abef3164246",
+          "guidance": {
+            "tier": "standard",
+            "reference_memory_bytes": 2018634629,
+            "validation": {
+              "state": "passed",
+              "scope": "tts_speechcpp_0160_vulkan",
+              "device": "NVIDIA GeForce RTX 4080 SUPER",
+              "sampled_peak_bytes": 3334471680
+            }
+          },
+          "speech": null,
+          "profile": {
+            "summary": "irodori_v5_mf",
+            "languages": [
+              "ja"
+            ],
+            "recommended_for": [],
+            "stronger": [],
+            "talk_ai": [],
+            "memory_bytes": 1803886264,
+            "memory_measured_on": "Apple M5 (Metal)",
+            "tier": "medium",
+            "cpu": "impractical",
+            "gpu": "recommended"
+          },
+          "sources": [
+            "https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-MF-GGUF/tree/6b7f6db8ff613a2c176af66abca74abef3164246"
+          ],
+          "restrictions": []
+        },
+        {
           "id": "qwen3-17b-q8",
           "target": "multilingual",
           "name": "Qwen3-TTS 12Hz 1.7B CustomVoice · Q8_0",

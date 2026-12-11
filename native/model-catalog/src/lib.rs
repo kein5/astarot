@@ -144,6 +144,8 @@ pub const IRODORI_LARGE_REV: &str = "79cae5947a97e941c62912749e1387c8b35ec16b";
 pub const QWEN_17B_REV: &str = "a72e6c6575d67652488cdffc1c863215a9899978";
 /// The revision speech.cpp 0.15.0 pins for irodori-tts-v5 (Irodori-TTS v5 Small).
 pub const IRODORI_V5_REV: &str = "2ee8d8a2446038ea34ef09d55f5c0ad51251af33";
+/// The revision speech.cpp 0.16.0 pins for irodori-tts-v5-mf (Irodori-TTS v5 Small MF).
+pub const IRODORI_V5_MF_REV: &str = "6b7f6db8ff613a2c176af66abca74abef3164246";
 
 // OCR (chat reading): official PaddleOCR ONNX exports, Apache-2.0. det and rec live in separate
 // upstream repositories, so their files carry remote pins and are stored under local names.

@@ -659,6 +659,18 @@ On 2026-12-09, the model cards at the pinned revisions and the Hugging Face API 
 
 Each Cohere model has five entries, one per type of speech.cpp's catalog, with the sizes and SHA-256 that speech.cpp 0.15.0 lists. Irodori-TTS v5 has only the Q8_0 file that the name fetches (1,658,369,632 bytes, SHA-256 `b7e32a22…`), as the other Irodori entries offer one or two types, and the v4.1 entries stay. Aratako publishes v5 only as v5-Small: `Aratako/Irodori-TTS-v5` does not exist on Hugging Face, so there was no larger v5 to review. None of the three is chosen by default or recommended in place of another model; that is left to a decision (the pull request of this update). `haru-122b-preview` was not reviewed, as ADR-018 records.
 
+## Irodori-TTS v5 Small MF (2026-12-11)
+
+With the update to speech.cpp 0.16.0, the model its catalog added was reviewed and added to the downloads. Like the models above, it is not in the release packages, and it is downloaded from the pinned revision on Hugging Face after the user checks the consent screen. Its row is in [licenses/speechcpp-models/NOTICE.md](../../licenses/speechcpp-models/NOTICE.md).
+
+| Model | Catalog ID | License | What was checked |
+|---|---|---|---|
+| Irodori-TTS v5 Small MF (`irodori-tts-v5-mf`) | `irodori-v5-mf-q8` | MIT (model, codec) + Apache-2.0 (codec base) | The GGUF version (`sakasegawa/Irodori-TTS-v5-Small-MF-GGUF` at `6b7f6db8`) carries `LICENSE-MIT` and `LICENSE-APACHE-2.0`, the same texts as v5 Small's GGUF version. It was converted from Aratako's `Aratako/Irodori-TTS-v5-Small-MF` (MIT, at `add78d86`) and Semantic-DACVAE-Japanese-32dim (MIT), whose base `facebook/dacvae-watermarked` is Apache-2.0 |
+
+On 2026-12-11, the model cards at the pinned revisions and the Hugging Face API were checked. Neither repository is gated, neither needs a login or agreement to terms of use, and neither limits commercial use. The model is v5 Small distilled with MeanFlow to read in 4 steps: its training took v5 Small, reviewed on 2026-12-09, as the teacher, with its condition encoders unchanged, and the card names no new training data. Its cards carry the same ethical restrictions as v5 Small's (no imitation of a person's voice without their consent, no misleading synthetic speech, a note that a voice made from text alone can resemble a real person by chance, and no liability for misuse), and the consent screen's notice says so. The card thanks dots.tts as the reference of its MeanFlow code and SilentCipher for the official runtime's watermark; neither is part of the file, and speech.cpp adds no watermark. The model takes no voice description (`voice_caption`): speech.cpp 0.16.0 refuses one with every voice, and the notice says so.
+
+Only the Q8_0 file that the name fetches is offered (1,647,491,296 bytes, SHA-256 `4f490910…`), as for v5 Small. Its file is in layout 5, which speech.cpp 0.15.0 does not read. It is neither chosen by default nor recommended in place of v4.1 MF; that is left to a decision (the pull request of this update).
+
 ## Python no longer bundled (0.5.0, 2026-11-16)
 
 From 0.5.0, the backend is the Rust core running inside the app (`vrct-vox`) ([core integration](core-integration.md)), and the release packages contain no Python. The PyInstaller steps (`spec/*.spec`) were dropped as well. `tools/app_resources.py` builds `_internal` in the release packages, and it contains only the following.
@@ -1243,6 +1255,8 @@ miniaudioの二重ライセンス、静的GCCランタイムのGPLv3＋Runtime L
 
 2026-12-09に固定版を0.15.0（commit 13bb86b506776965308efc64808303d2fdc37cb7）へ更新。0.15.0は2026-12-09（UTCでは2026-12-08の16:29）の公開で、上流の作者本人のリリースであることを確かめたうえでの2026-12-09の決定により、公開から14日待つ決まり（`docs/development.md`）の例外として取り込んだ。版を上げるコミットはnyosegawaのもの（speech.cppのプルリクエスト#268）で、プロジェクトのリリースの工程が公開した。0.12.0、0.13.0、0.14.0は同梱していない。3種の公式ZIP（Linux CPU、Linux Vulkan、Windows Vulkan）は、リリースの`SHA256SUMS`とGitHubが示すダイジェストの両方と一致した。speech.cpp/cpp-httplib/miniaudioのライセンス文とvendorは0.11.4から変更がなく、GGMLはsubmodule 2e0321200c448d94b3528ff69e432125967a8430のままである。Linuxの実行ファイルのGCCは同じUbuntu 11.4.0-1ubuntu1~22.04.3で、必要なglibcは2.34のまま、動的に読むのはlibc・libm・（Vulkan版は）libvulkanだけ。Windowsの`speech.exe`が読み込むDLLは、Windows標準のものと`vulkan-1.dll`だけ。新規に同梱する第三者コードはない。モデルのカタログ（`speech models --json`）には、`haru-122b-preview`（0.12.0。アプリが出さない対話モデル。ADR-018）、`cohere-transcribe-2.0`と`cohere-transcribe-2.0-nano`（0.13.0）、`irodori-tts-v5`（0.15.0）が増えた。後の3つは審査して取得できるモデルに加えた（下の「Cohere Transcribe 2.0とIrodori-TTS v5」）。0.11.4がモデルカードだけを変えた版に移した6つの認識モデルは、ファイルが変わらないので、2026-11-16に審査した版を使い続ける。
 
+2026-12-11に固定版を0.16.0（commit 3df264cca15af28d5e3b43556ceb96f75ab10f51）へ更新。0.16.0は2026-12-11（UTCでは2026-12-10の17:46）の公開で、0.15.0と同じく2026-12-11の決定により、公開から14日待つ決まり（`docs/development.md`）の例外として取り込んだ。版を上げるコミットはnyosegawaのもの（speech.cppのプルリクエスト#271）で、プロジェクトのリリースの工程が公開した。3種の公式ZIP（Linux CPU、Linux Vulkan、Windows Vulkan）は、リリースの`SHA256SUMS`とGitHubが示すダイジェストの両方と一致した。speech.cpp/cpp-httplib/miniaudioのライセンス文とvendorは0.15.0から変更がなく、GGMLはsubmodule 2e0321200c448d94b3528ff69e432125967a8430のままである。Linuxの実行ファイルのGCCは同じUbuntu 11.4.0-1ubuntu1~22.04.3で、必要なglibcは2.34のまま、動的に読むのはlibc・libm・（Vulkan版は）libvulkanだけ。Windowsの`speech.exe`が読み込むDLLは、Windows標準のものと`vulkan-1.dll`だけ。新規に同梱する第三者コードはない。モデルのカタログ（`speech models --json`）には`irodori-tts-v5-mf`が増え、審査して取得できるモデルに加えた（下の「Irodori-TTS v5 Small MF」）。ほかの名前のrevisionは変わらない。
+
 ## Linuxの2つのspeech.cpp（0.5.0、2026-11-16）
 
 0.5.0から、Linuxの配布物（tar.gz、AppImage、deb、rpm）はアーキテクチャごとに1つになり、speech.cppのCPU版とVulkan版の両方を入れる。Vulkan版は`_internal/build/speechcpp/`、CPU版は`_internal/build/speechcpp-cpu/`にあり、それぞれが固定台帳のZIPから作った自分の`bundle.json`と通知一式を持つ。どちらを使うかは設定の推論デバイスで決まる（[中核の統合](core-integration.md)の「判断が要ること」の5）。2つの実行ファイルは同じリリース（0.11.0、commit 8d18924cd238b87c0297df112f7ff40783a6414f）の公式ZIPで、通知の文面は同じ。新規に同梱する第三者コードはない。CPU版が動的に読むのはlibcとlibmだけで、Vulkanローダーは読まない。Vulkan版はlibvulkanを読むが、ローダーとドライバーは今までどおり配布物に含めない。debとrpmではVulkanローダーを必須から推奨に移した（「判断が要ること」の48）。Windowsは公式のWindows版がVulkan版だけなので、今までどおりVulkan版だけを入れる。
@@ -1254,8 +1268,6 @@ miniaudioの二重ライセンス、静的GCCランタイムのGPLv3＋Runtime L
 ローカルの Whisper（faster-whisper）は #288 で削除し、Whisper の重み（OpenAIのMITモデルを元にしたSystran・Zoont・deepdmlのCTranslate2変換版）の取得もやめた。以前の版が取得した重みは読まず、設定の「音声認識（ASR）」から利用者が削除できる。提供元は[NOTICE](../../NOTICE.md#whisper-weights-from-earlier-versions)に残す。faster-whisperは依存から外し（`pyproject.toml`、`uv.lock`。PyAVも一緒に外れた）、発話区間の検出（同梱のSilero VAD）とOCRが使う`onnxruntime`を直接の依存にした。PyAVを必要とする依存はなくなったが、`packaging/pyinstaller-stubs/av`の代用モジュールと配布ポリシーによるPyAV・x264/x265の拒否は、防御として残す（代用モジュールは0.5.0でPyInstallerの工程と一緒に削除した）。CTranslate2と、そのCUDA用の追加依存は、ローカルの翻訳が使うので残す。
 
 CTranslate2翻訳はM2M100とその文章分割ファイルがMIT、NLLBとその文章分割ファイルがCC-BY-NC-4.0（非商用）。[NOTICEの一覧](../../NOTICE.md#downloadable-ctranslate2-translation-weights)を正本とする。非商用モデルは既定にしない。
-
-2026-12-11に固定版を0.16.0（commit 3df264cca15af28d5e3b43556ceb96f75ab10f51）へ更新。0.16.0は2026-12-11（UTCでは2026-12-10の17:46）の公開で、0.15.0と同じく2026-12-11の決定により、公開から14日待つ決まり（`docs/development.md`）の例外として取り込んだ。版を上げるコミットはnyosegawaのもの（speech.cppのプルリクエスト#271）で、プロジェクトのリリースの工程が公開した。3種の公式ZIP（Linux CPU、Linux Vulkan、Windows Vulkan）は、リリースの`SHA256SUMS`とGitHubが示すダイジェストの両方と一致した。speech.cpp/cpp-httplib/miniaudioのライセンス文とvendorは0.15.0から変更がなく、GGMLはsubmodule 2e0321200c448d94b3528ff69e432125967a8430のままである。Linuxの実行ファイルのGCCは同じUbuntu 11.4.0-1ubuntu1~22.04.3で、必要なglibcは2.34のまま、動的に読むのはlibc・libm・（Vulkan版は）libvulkanだけ。Windowsの`speech.exe`が読み込むDLLは、Windows標準のものと`vulkan-1.dll`だけ。新規に同梱する第三者コードはない。モデルのカタログ（`speech models --json`）には`irodori-tts-v5-mf`が増え、審査して取得できるモデルに加えた（下の「Irodori-TTS v5 Small MF」）。ほかの名前のrevisionは変わらない。
 
 内蔵モデルの取得は、選択済みのNLLBや同じ一式に含まれるtokenizerも含め、モデルと固定した一覧への明示的な同意を必要とする。起動時の取得は、その同意の記録がある版だけに限る。tokenizerはCTranslate2変換リポジトリ内の固定済みファイルを使い、容量・SHA-256を検証する。確認画面の合計容量に含め、取得元の変更によりmanifestの再同意が必要になる。ライセンスの条件は変えない。この追記で配布許可や完全性の検証完了を主張しない。取得画面と移行の詳細は[モデル取得](model-downloads.md#内蔵ctranslate2と文章分割ファイル)を参照する。
 
@@ -1558,6 +1570,18 @@ speech.cpp 0.15.0への更新にあわせて、そのカタログに増えたモ
 2026-12-09に、固定revisionのモデルカードとHugging FaceのAPIで確かめた。どのリポジトリもアクセス制限（gated）がなく、ログインや利用規約への同意は要らず、商用の利用を制限しない。CohereのカードはApache-2.0に利用の方針を足していない。Irodori-TTS v5 Smallのカードには、v4.1と同じ倫理上の制限がある。本人の同意のない声の模倣をしない、誤解を招く合成音声を作らない、文章だけから作った声が偶然実在の人に似ることがある、誤用に責任を負わない、の4つである。同意画面の注意書きで、v4.1と同じように伝える。文章と説明文のエンコーダーは`sbintuitions/modernbert-ja-310m`（MIT）から始めている。学習のデータの説明文は`Qwen/Qwen3.6-35B-A3B`と`google/gemma-4-26B-A4B-it`で書き直していて、このGemma 4のモデルはHugging FaceのメタデータでApache-2.0なので、Irodori-TTS v4 Largeと違ってGemmaの利用規約はかからない。Aratakoのカードによると、公式の実行環境は聞こえない透かし（SilentCipher）を入れるが、speech.cppは入れない。
 
 Cohereの2つは、speech.cppのカタログの種類ごとに5件ずつ置き、大きさとSHA-256はspeech.cpp 0.15.0の示す値である。Irodori-TTS v5は、ほかのIrodoriの項目が1〜2種類であるのに合わせて、名前が取得するQ8_0のファイル（1,658,369,632バイト、SHA-256は`b7e32a22…`）だけを置き、v4.1の項目は残す。Aratakoがv5を公開しているのはv5-Smallだけで、Hugging Faceに`Aratako/Irodori-TTS-v5`はないので、大きいv5は審査の対象がなかった。3つとも既定にはせず、ほかのモデルの代わりにも勧めない。それはこの更新のプルリクエストで判断を待つ。`haru-122b-preview`は、ADR-018にあるとおり審査していない。
+
+## Irodori-TTS v5 Small MF（2026-12-11）
+
+speech.cpp 0.16.0への更新にあわせて、そのカタログに増えたモデルを審査し、取得できるモデルに加えた。上のモデルと同じく配布物には含めず、利用者が同意画面で確認してから、Hugging Faceの固定revisionから取得する。行は[licenses/speechcpp-models/NOTICE.md](../../licenses/speechcpp-models/NOTICE.md)にある。
+
+| モデル | カタログID | ライセンス | 確認したこと |
+|---|---|---|---|
+| Irodori-TTS v5 Small MF（`irodori-tts-v5-mf`） | `irodori-v5-mf-q8` | MIT（モデル、codec）+ Apache-2.0（codecの基盤） | GGUF版（`sakasegawa/Irodori-TTS-v5-Small-MF-GGUF`の`6b7f6db8`）は`LICENSE-MIT`と`LICENSE-APACHE-2.0`を置き、文面はv5 SmallのGGUF版と同じである。変換元はAratakoの`Aratako/Irodori-TTS-v5-Small-MF`（MIT、`add78d86`）とSemantic-DACVAE-Japanese-32dim（MIT）で、codecの基盤の`facebook/dacvae-watermarked`はApache-2.0である |
+
+2026-12-11に、固定revisionのモデルカードとHugging FaceのAPIで確かめた。どちらのリポジトリもアクセス制限（gated）がなく、ログインや利用規約への同意は要らず、商用の利用を制限しない。このモデルは、v5 SmallをMeanFlowで蒸留して4ステップで読めるようにしたものである。学習では2026-12-09に審査したv5 Smallを教師にし、条件のエンコーダーは変えておらず、カードは新しい学習データを挙げていない。カードにはv5 Smallと同じ倫理上の制限（本人の同意のない声の模倣をしない、誤解を招く合成音声を作らない、文章だけから作った声が偶然実在の人に似ることがある、誤用に責任を負わない）があり、同意画面の注意書きで伝える。カードは、MeanFlowのコードの参考としてdots.ttsに、公式の実行環境の透かしとしてSilentCipherに謝辞を述べている。どちらもファイルには含まれず、speech.cppは透かしを入れない。このモデルは声の説明（`voice_caption`）を受け付けない。speech.cpp 0.16.0はどの声でも断り、注意書きでもそう伝える。
+
+v5 Smallと同じく、名前が取得するQ8_0のファイル（1,647,491,296バイト、SHA-256は`4f490910…`）だけを置く。ファイルはlayout 5で、speech.cpp 0.15.0は読まない。既定にはせず、v4.1 MFの代わりにも勧めない。それはこの更新のプルリクエストで判断を待つ。
 
 ## Pythonの同梱の終了（0.5.0、2026-11-16）
 
