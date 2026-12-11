@@ -17,6 +17,11 @@
 //! the worker, which ends it at its next part. A worker that ends or stalls fails the message with
 //! a fixed code and is started again for the next one; nothing switches to another voice or engine.
 //!
+//! A stop asks a process of the worker to end, gives it a moment and then kills it
+//! (`OwnedChild::end`). A process whose end the stop could not confirm by then is kept, with
+//! where it computes, until its launcher tells that it has ended ([`InAppVoicevox::left_running`]):
+//! it still holds its voice model, which the resource budget counts meanwhile (#2136).
+//!
 //! Nothing here logs a text, audio or a path.
 
 use std::ffi::OsString;
@@ -25,7 +30,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -74,7 +79,53 @@ pub type Locate = Arc<dyn Fn(u32) -> Result<Files, &'static str> + Send + Sync>;
 pub struct Pipes {
     pub input: Box<dyn Write + Send>,
     pub output: Box<dyn Read + Send>,
-    pub stop: Box<dyn Fn() + Send + Sync>,
+    /// Asks the process to end and waits a moment for it: false when its end could not be
+    /// confirmed by then. It may still end later, which `exit` tells.
+    pub stop: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Told once the process has ended, by whoever watches it until then: its launcher.
+    pub exit: Exit,
+}
+
+/// Whether a worker's process has ended, told by whoever watches it until it does (#2136). Cheap
+/// to clone; every clone tells the same end.
+#[derive(Clone, Default)]
+pub struct Exit(Arc<Mutex<Exited>>);
+
+/// What an [`Exit`] knows: whether the process has ended, and what waits for its end until then.
+#[derive(Default)]
+struct Exited {
+    told: bool,
+    waiting: Vec<Box<dyn FnOnce() + Send>>,
+}
+
+impl Exit {
+    /// The process has ended: what waits for its end runs now, on this thread.
+    pub fn tell(&self) {
+        let waiting = {
+            let mut exited = locked(&self.0);
+            exited.told = true;
+            std::mem::take(&mut exited.waiting)
+        };
+        for then in waiting {
+            then();
+        }
+    }
+
+    /// Whether the process has ended.
+    pub fn told(&self) -> bool {
+        locked(&self.0).told
+    }
+
+    /// Runs `then` once the process has ended: at once, on this thread, when it already has.
+    fn then(&self, then: impl FnOnce() + Send + 'static) {
+        let mut exited = locked(&self.0);
+        if exited.told {
+            drop(exited);
+            then();
+        } else {
+            exited.waiting.push(Box::new(then));
+        }
+    }
 }
 
 /// Starts worker processes. [`OwnedLauncher`] runs the shipped binary; the tests start stand-ins.
@@ -84,7 +135,8 @@ pub trait Launcher: Send + Sync {
 
 /// The shipped worker as an owned child (`astarot_ops::process`): it cannot outlive the app. A
 /// thread of its own starts it and waits for its end, so that on Linux the child is not ended by
-/// the end of a short-lived thread. Its error stream is not kept: it could hold paths.
+/// the end of a short-lived thread, and then tells its end ([`Exit`]). Its error stream is not
+/// kept: it could hold paths.
 pub struct OwnedLauncher;
 
 impl Launcher for OwnedLauncher {
@@ -94,6 +146,8 @@ impl Launcher for OwnedLauncher {
         // Under the AppImage, the host's environment rather than the GUI's (#924, item 22).
         astarot_app_identity::appimage::restore_host_environment(&mut command);
         let (sender, started) = sync_channel(1);
+        let exit = Exit::default();
+        let watched = exit.clone();
         thread::Builder::new().name("astarot-voicevox".into()).spawn(move || {
             let child = match astarot_ops::process::OwnedChild::spawn(command) {
                 Ok(child) => Arc::new(child),
@@ -106,14 +160,63 @@ impl Launcher for OwnedLauncher {
             if sender.send(Ok((child.clone(), pipes))).is_err() {
                 child.kill();
             }
-            // This thread owns the child until it ends.
+            // This thread owns the child until it ends, also after a stop that could not confirm
+            // its end, and then tells that end. A state that cannot be read ends the wait too, as
+            // nothing more can be learned of it.
             while matches!(child.wait_timeout(Duration::from_secs(1)), Ok(None)) {}
+            watched.tell();
         })?;
         let (child, (input, output)) = started.recv().map_err(|_| io::Error::other("voicevox worker thread"))??;
         let (Some(input), Some(output)) = (input, output) else { return Err(io::Error::other("voicevox worker pipes")) };
-        Ok(Pipes { input: Box::new(input), output: Box::new(output), stop: Box::new(move || {
-            child.end(END_GRACE);
-        }) })
+        Ok(Pipes { input: Box::new(input), output: Box::new(output), stop: Box::new(move || child.end(END_GRACE)), exit })
+    }
+}
+
+/// The device a process of the worker computes on, from whether it says it runs on the GPU.
+fn computes_on(gpu: bool) -> Device {
+    if gpu { Device::Gpu } else { Device::Cpu }
+}
+
+/// The processes of the worker that a stop left running (#2136): their ends could not be
+/// confirmed within the stop's waits, and each holds its voice model until it ends.
+#[derive(Default)]
+struct Left {
+    /// Where each computes, until its [`Exit`] tells its end.
+    processes: Mutex<Vec<(Device, Exit)>>,
+    /// Told as a process joins the list and as one ends ([`InAppVoicevox::on_left_change`]).
+    changed: OnceLock<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl Left {
+    /// Ends a process that computes on `runs` with its `stop`. One whose end the stop could not
+    /// confirm is kept until its `exit` tells that it has ended.
+    fn end(self: &Arc<Self>, runs: Device, stop: &(dyn Fn() -> bool + Send + Sync), exit: &Exit) {
+        if stop() {
+            return;
+        }
+        locked(&self.processes).push((runs, exit.clone()));
+        self.tell();
+        let left = Arc::downgrade(self);
+        exit.then(move || {
+            if let Some(left) = left.upgrade() {
+                // The list leaves out the processes that have ended as it is read.
+                left.running();
+                left.tell();
+            }
+        });
+    }
+
+    /// Where each process that has not ended computes.
+    fn running(&self) -> Vec<Device> {
+        let mut processes = locked(&self.processes);
+        processes.retain(|(_, exit)| !exit.told());
+        processes.iter().map(|(runs, _)| *runs).collect()
+    }
+
+    fn tell(&self) {
+        if let Some(changed) = self.changed.get() {
+            changed();
+        }
     }
 }
 
@@ -167,10 +270,15 @@ enum State {
 /// A worker that reads aloud.
 struct Worker {
     device: Device,
+    /// Where it computes, as it said once it was ready.
+    runs: Device,
     model: PathBuf,
     input: Mutex<Box<dyn Write + Send>>,
     events: Mutex<Receiver<Event>>,
-    stop: Box<dyn Fn() + Send + Sync>,
+    stop: Box<dyn Fn() -> bool + Send + Sync>,
+    exit: Exit,
+    /// Where its process is kept when its end cannot be confirmed.
+    left: Arc<Left>,
     alive: Arc<AtomicBool>,
     next_id: AtomicU64,
 }
@@ -183,7 +291,7 @@ impl Worker {
 
     fn end(&self) {
         let _ = self.send(&Request::Quit);
-        (self.stop)();
+        self.left.end(self.runs, &*self.stop, &self.exit);
     }
 }
 
@@ -198,6 +306,8 @@ struct Shared {
     /// How many times [`InAppVoicevox::stop`] ran. A start that a stop came during ends its own
     /// worker, so that none runs on after it (#1971).
     stops: AtomicU64,
+    /// The processes a stop left running (#2136).
+    left: Arc<Left>,
 }
 
 /// In-app VOICEVOX. Cheap to clone; every clone drives the same worker.
@@ -245,7 +355,17 @@ fn first_event(output: Box<dyn Read + Send>, timeout: Duration, cancelled: &dyn 
 
 impl InAppVoicevox {
     pub fn new(launcher: Arc<dyn Launcher>, locate: Locate) -> Self {
-        Self { shared: Arc::new(Shared { launcher, locate, starting: Mutex::new(()), worker: Mutex::new(None), state: Mutex::new(State::Stopped), stops: AtomicU64::new(0) }) }
+        Self {
+            shared: Arc::new(Shared {
+                launcher,
+                locate,
+                starting: Mutex::new(()),
+                worker: Mutex::new(None),
+                state: Mutex::new(State::Stopped),
+                stops: AtomicU64::new(0),
+                left: Arc::default(),
+            }),
+        }
     }
 
     /// `{state, gpu, synthesis, speed, error_code}` for the screen: `stopped`, `starting`,
@@ -271,11 +391,24 @@ impl InAppVoicevox {
         let runs = worker.as_ref().is_some_and(|worker| worker.alive.load(Ordering::SeqCst));
         match &*locked(&self.shared.state) {
             State::Starting { device, model } => Some(Placement { runs: *device, asked: *device, model: model.clone() }),
-            State::Ready { asked, gpu, model, .. } if runs => {
-                Some(Placement { runs: if *gpu { Device::Gpu } else { Device::Cpu }, asked: *asked, model: model.clone() })
-            }
+            State::Ready { asked, gpu, model, .. } if runs => Some(Placement { runs: computes_on(*gpu), asked: *asked, model: model.clone() }),
             State::Ready { .. } | State::Stopped | State::Failed(_) => None,
         }
+    }
+
+    /// Where each process of the worker that a stop left running computes (#2136): one whose end
+    /// the stop could not confirm within its waits, until it ends. Each holds its voice model
+    /// meanwhile, which the resource budget counts whatever the switches say. The measuring
+    /// process of a start is one too, and the worker that runs is not ([`placement`](Self::placement)).
+    pub fn left_running(&self) -> Vec<Device> {
+        self.shared.left.running()
+    }
+
+    /// Calls `changed` as a process joins [`left_running`](Self::left_running) and as one of them
+    /// ends, on the thread that stopped it or that saw it end, with no lock of in-app VOICEVOX
+    /// held. Set once: later calls change nothing.
+    pub fn on_left_change(&self, changed: Arc<dyn Fn() + Send + Sync>) {
+        let _ = self.shared.left.changed.set(changed);
     }
 
     /// The voice model a worker for `style` loads, looked up as a start looks it up now, or None
@@ -382,13 +515,19 @@ impl InAppVoicevox {
     /// Measures in a process of its own, then starts the worker that reads aloud.
     fn start(&self, files: &Files, device: Device, style: u32, cancelled: &dyn Fn() -> bool) -> Result<(Arc<Worker>, Ready, f64), SpeechError> {
         let launcher = &self.shared.launcher;
+        let left = &self.shared.left;
         let mut args = vec![OsString::from("--measure")];
         args.extend(arguments(files, device));
         args.extend(["--style".into(), style.to_string().into()]);
         let measuring = launcher.start(&files.worker, &args).map_err(|_| SpeechError::new(Code::VoicevoxWorkerFailed))?;
         drop(measuring.input);
         let measured = first_event(measuring.output, MEASURE_TIMEOUT, cancelled);
-        (measuring.stop)();
+        // It computed where its measurement says, else where it was asked to.
+        let measured_on = match &measured {
+            Ok((Event::Measured(measured), _)) => computes_on(measured.gpu),
+            _ => device,
+        };
+        left.end(measured_on, &*measuring.stop, &measuring.exit);
         let speed = match measured?.0 {
             Event::Measured(measured) => measured.speed(),
             Event::Failed { code } => return Err(SpeechError::from_code(code)),
@@ -402,20 +541,22 @@ impl InAppVoicevox {
 
         let mut args = arguments(files, device);
         args.extend(["--synthesis".into(), synthesis.name().into()]);
-        let pipes = launcher.start(&files.worker, &args).map_err(|_| SpeechError::new(Code::VoicevoxWorkerFailed))?;
-        let stop = pipes.stop;
-        let (ready, output) = match first_event(pipes.output, READY_TIMEOUT, cancelled) {
+        let Pipes { input, output, stop, exit } = launcher.start(&files.worker, &args).map_err(|_| SpeechError::new(Code::VoicevoxWorkerFailed))?;
+        // Before it says it is ready, it is taken to compute where it was asked to, as
+        // `placement` counts a start.
+        let end = |runs: Device| left.end(runs, &*stop, &exit);
+        let (ready, output) = match first_event(output, READY_TIMEOUT, cancelled) {
             Ok((Event::Ready(ready), output)) if ready.synthesis == synthesis => (ready, output),
             Ok((Event::Failed { code }, _)) => {
-                stop();
+                end(device);
                 return Err(SpeechError::from_code(code));
             }
             Ok(_) => {
-                stop();
+                end(device);
                 return Err(SpeechError::new(Code::VoicevoxWorkerFailed));
             }
             Err(error) => {
-                stop();
+                end(device);
                 return Err(error);
             }
         };
@@ -431,11 +572,23 @@ impl InAppVoicevox {
             }
             reading.store(false, Ordering::SeqCst);
         });
+        let runs = computes_on(ready.gpu);
         if reader.is_err() {
-            stop();
+            end(runs);
             return Err(SpeechError::new(Code::VoicevoxWorkerFailed));
         }
-        let worker = Worker { device, model: files.model.clone(), input: Mutex::new(pipes.input), events: Mutex::new(events), stop, alive, next_id: AtomicU64::new(1) };
+        let worker = Worker {
+            device,
+            runs,
+            model: files.model.clone(),
+            input: Mutex::new(input),
+            events: Mutex::new(events),
+            stop,
+            exit,
+            left: left.clone(),
+            alive,
+            next_id: AtomicU64::new(1),
+        };
         Ok((Arc::new(worker), ready, speed))
     }
 
@@ -606,15 +759,37 @@ mod tests {
         launches: Mutex<Vec<Vec<String>>>,
         whole_calls: Arc<AtomicUsize>,
         stops: Arc<AtomicUsize>,
+        /// While it is set, a stop cannot confirm the end of the process it stops (#2136): the
+        /// process ends only at [`FakeLauncher::end_held`].
+        holding: Arc<AtomicBool>,
+        held: Arc<Mutex<Vec<Exit>>>,
     }
 
     impl FakeLauncher {
         fn new(speed: f64) -> Arc<Self> {
-            Arc::new(Self { speed, fail_measure: None, cpu_only: false, frames: 70, launches: Mutex::default(), whole_calls: Arc::default(), stops: Arc::default() })
+            Arc::new(Self {
+                speed,
+                fail_measure: None,
+                cpu_only: false,
+                frames: 70,
+                launches: Mutex::default(),
+                whole_calls: Arc::default(),
+                stops: Arc::default(),
+                holding: Arc::default(),
+                held: Arc::default(),
+            })
         }
 
         fn launches(&self) -> Vec<Vec<String>> {
             self.launches.lock().unwrap().clone()
+        }
+
+        /// The processes whose ends the stops could not confirm end now.
+        fn end_held(&self) {
+            let held = std::mem::take(&mut *self.held.lock().unwrap());
+            for exit in held {
+                exit.tell();
+            }
         }
     }
 
@@ -624,26 +799,30 @@ mod tests {
             self.launches.lock().unwrap().push(args.clone());
             let (request_out, request_in) = io::pipe()?;
             let (event_out, mut event_in) = io::pipe()?;
-            let stops = self.stops.clone();
-            let ended = Arc::new(AtomicBool::new(false));
+            let exit = Exit::default();
             let stop = Box::new({
-                let ended = ended.clone();
+                let (stops, holding, held, exit) = (self.stops.clone(), self.holding.clone(), self.held.clone(), exit.clone());
                 move || {
                     stops.fetch_add(1, Ordering::SeqCst);
-                    ended.store(true, Ordering::SeqCst);
+                    if holding.load(Ordering::SeqCst) {
+                        held.lock().unwrap().push(exit.clone());
+                        return false;
+                    }
+                    exit.tell();
+                    true
                 }
             });
+            // The worker runs where it was asked to, unless it cannot use the GPU.
+            let gpu = !self.cpu_only && args.windows(2).any(|pair| pair == ["--device", "gpu"]);
             if args[0] == "--measure" {
                 let event = match self.fail_measure {
                     Some(code) => Event::Failed { code },
-                    None => Event::Measured(Measured { audio_ms: (self.speed * 1000.0) as u64, elapsed_ms: 1000, first_part_ms: 40, gpu: true }),
+                    None => Event::Measured(Measured { audio_ms: (self.speed * 1000.0) as u64, elapsed_ms: 1000, first_part_ms: 40, gpu }),
                 };
                 event.write(&mut event_in)?;
-                return Ok(Pipes { input: Box::new(request_in), output: Box::new(event_out), stop });
+                return Ok(Pipes { input: Box::new(request_in), output: Box::new(event_out), stop, exit });
             }
             let synthesis = Synthesis::parse(&args[args.iter().position(|a| a == "--synthesis").unwrap() + 1]).unwrap();
-            // The worker runs where it was asked to, unless it cannot use the GPU.
-            let gpu = !self.cpu_only && args.windows(2).any(|pair| pair == ["--device", "gpu"]);
             let core = FakeCore { frames: self.frames, whole_calls: self.whole_calls.clone() };
             thread::spawn(move || {
                 let voices = vec![Voice { speaker_uuid: "388f246b-8c41-4ac1-8e2d-5d79f3ff56d9".into(), name: "ずんだもん".into(), styles: vec![Style { id: 3, name: "ノーマル".into() }] }];
@@ -659,7 +838,7 @@ mod tests {
                 });
                 let _ = serve(&core, synthesis, &requests, &mut event_in);
             });
-            Ok(Pipes { input: Box::new(request_in), output: Box::new(event_out), stop })
+            Ok(Pipes { input: Box::new(request_in), output: Box::new(event_out), stop, exit })
         }
     }
 
@@ -836,6 +1015,131 @@ mod tests {
         assert_eq!(launcher.stops.load(Ordering::SeqCst), measured + 1);
         voicevox.release().end();
         assert_eq!(launcher.stops.load(Ordering::SeqCst), measured + 1, "no worker: nothing more ends");
+    }
+
+    /// Counts the calls of [`InAppVoicevox::on_left_change`].
+    fn count_changes(voicevox: &InAppVoicevox) -> Arc<AtomicUsize> {
+        let changes = Arc::new(AtomicUsize::new(0));
+        let counted = changes.clone();
+        voicevox.on_left_change(Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        }));
+        changes
+    }
+
+    /// A process of the worker whose end a stop could not confirm is left running (#2136): it is
+    /// kept, where it computes, until its launcher tells its end, and each change is told. The
+    /// worker that runs is not one of them; a start's measuring process is.
+    #[test]
+    fn a_process_a_stop_could_not_confirm_gone_is_kept_until_it_ends() {
+        let launcher = FakeLauncher::new(2.0);
+        let voicevox = engine(launcher.clone());
+        let changes = count_changes(&voicevox);
+        voicevox.prepare(Device::Gpu, 3, &|| false).unwrap();
+        assert_eq!((voicevox.left_running(), changes.load(Ordering::SeqCst)), (vec![], 0), "the measurement's end was confirmed");
+        launcher.holding.store(true, Ordering::SeqCst);
+        voicevox.stop();
+        assert_eq!(voicevox.placement(), None);
+        assert_eq!(voicevox.left_running(), [Device::Gpu], "the worker, where it computed");
+        assert_eq!(changes.load(Ordering::SeqCst), 1);
+        // A start on the CPU: its measuring process is left running too, and its worker runs.
+        voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
+        assert_eq!(voicevox.left_running(), [Device::Gpu, Device::Cpu]);
+        assert_eq!(voicevox.placement().map(|placement| placement.runs), Some(Device::Cpu));
+        // A start on the GPU replaces that worker: it is left running, and the new measurement.
+        voicevox.prepare(Device::Gpu, 3, &|| false).unwrap();
+        assert_eq!(voicevox.left_running(), [Device::Gpu, Device::Cpu, Device::Cpu, Device::Gpu]);
+        assert_eq!(changes.load(Ordering::SeqCst), 4);
+        launcher.end_held();
+        assert_eq!(voicevox.left_running(), [], "once they have ended");
+        assert_eq!(changes.load(Ordering::SeqCst), 8, "as each joined the list and as each ended");
+        assert_eq!(voicevox.placement().map(|placement| placement.runs), Some(Device::Gpu), "the worker that runs");
+
+        // A worker asked for the GPU that computes on the CPU is kept where it computes, and so
+        // is its measuring process.
+        let mut cpu_only = FakeLauncher::new(2.0);
+        Arc::get_mut(&mut cpu_only).unwrap().cpu_only = true;
+        cpu_only.holding.store(true, Ordering::SeqCst);
+        let on_cpu = engine(cpu_only.clone());
+        on_cpu.prepare(Device::Gpu, 3, &|| false).unwrap();
+        on_cpu.stop();
+        assert_eq!(on_cpu.left_running(), [Device::Cpu, Device::Cpu]);
+    }
+
+    /// The processes of a start that fails or is stopped are kept as the worker's are (#2136):
+    /// where they were asked to compute, until they say where they do.
+    #[test]
+    fn a_failed_or_stopped_start_keeps_the_processes_it_could_not_end() {
+        let mut failing = FakeLauncher::new(2.0);
+        Arc::get_mut(&mut failing).unwrap().fail_measure = Some(codes::GPU_UNAVAILABLE);
+        failing.holding.store(true, Ordering::SeqCst);
+        let failed = engine(failing.clone());
+        assert!(failed.prepare(Device::Gpu, 3, &|| false).is_err());
+        assert_eq!(failed.left_running(), [Device::Gpu], "the measuring process, where it was asked to compute");
+        failing.end_held();
+        assert_eq!(failed.left_running(), []);
+
+        // A stop as the worker gets ready: the start ends it, as it ended its measuring process.
+        let launcher = FakeLauncher::new(2.0);
+        launcher.holding.store(true, Ordering::SeqCst);
+        let voicevox = engine(launcher.clone());
+        let stopped = AtomicBool::new(false);
+        let error = voicevox
+            .prepare(Device::Cpu, 3, &|| {
+                if launcher.launches().len() == 2 && !stopped.swap(true, Ordering::SeqCst) {
+                    voicevox.stop();
+                }
+                false
+            })
+            .unwrap_err();
+        assert_eq!(error.code(), "cancelled");
+        assert_eq!((voicevox.placement(), voicevox.left_running()), (None, vec![Device::Cpu, Device::Cpu]));
+        launcher.end_held();
+        assert_eq!(voicevox.left_running(), []);
+    }
+
+    /// A process that ends as its stop gives up, before it is kept, is not left running: its end
+    /// is told at once. A stop that confirms the end keeps nothing and tells nothing.
+    #[test]
+    fn a_process_that_ended_before_it_was_kept_is_not_left_running() {
+        let left = Arc::new(Left::default());
+        let changes = Arc::new(AtomicUsize::new(0));
+        let counted = changes.clone();
+        assert!(left.changed.set(Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        })).is_ok());
+        let exit = Exit::default();
+        left.end(
+            Device::Gpu,
+            &|| {
+                exit.tell();
+                false
+            },
+            &exit,
+        );
+        assert_eq!((left.running(), changes.load(Ordering::SeqCst)), (vec![], 2), "kept, then ended");
+        left.end(Device::Gpu, &|| true, &Exit::default());
+        assert_eq!((left.running(), changes.load(Ordering::SeqCst)), (vec![], 2));
+    }
+
+    /// The shipped worker's launcher tells the end of its process, whether a stop ended it or it
+    /// ended by itself: a process a stop left running is counted until then (#2136).
+    #[cfg(unix)]
+    #[test]
+    fn the_owned_launcher_tells_the_end_of_its_process() {
+        let told = |exit: &Exit| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !exit.told() {
+                assert!(Instant::now() < deadline, "its end is not told");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let stopped = OwnedLauncher.start(Path::new("sleep"), &["30".into()]).unwrap();
+        assert!(!stopped.exit.told());
+        assert!((stopped.stop)(), "a stop ends it");
+        told(&stopped.exit);
+        let ending = OwnedLauncher.start(Path::new("true"), &[]).unwrap();
+        told(&ending.exit);
     }
 
     /// A stop as a start looks up its voice, before the start shows a worker starting (#1971): the
