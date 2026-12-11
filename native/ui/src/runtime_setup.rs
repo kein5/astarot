@@ -28,7 +28,7 @@ use astarot_i18n::keys::vc_runtime as text;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::{FontWeight, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, progress, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, progress, separator, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::CoreLink;
@@ -391,7 +391,7 @@ impl RuntimeSetup {
                     }
                 }
             });
-            ui.separator();
+            separator(ui, theme);
         }
         fetch_flow::after_rows(self, ui, theme, link, urls, now, (review, cancel));
     }

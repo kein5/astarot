@@ -19,7 +19,7 @@ use cpui::Color;
 use crate::color::{
     Oklch, Rgb, contrast, from_oklch, from_oklch_keeping_hue, from_u32, luminance, parse_hex, to_oklch, to_u32,
 };
-use crate::tokens::{SegalPalette, SegalTheme};
+use crate::tokens::{KeptColors, SegalPalette, SegalScale, SegalTheme};
 
 /// The preset name of the user's own two colors.
 pub const CUSTOM_PRESET: &str = "custom";
@@ -329,45 +329,49 @@ impl SegalPalette {
     }
 
     fn from_tokens(tokens: &ThemeTokens) -> Self {
-        let color = |token: &str| tokens.color(token);
-        Self {
-            canvas: color("--vox_canvas"),
-            rail: color("--vox_rail"),
-            surface: color("--vox_surface"),
-            surface_elevated: color("--dark_850_color"),
-            dialog: color("--dark_875_color"),
-            track: color("--dark_825_color"),
-            border: color("--vox_border"),
-            dialog_border: color("--dark_600_color"),
-            border_strong: color("--dark_775_color"),
-            field_border: color("--vox_field_border"),
-            primary: color("--primary_600_color"),
-            primary_hover: color("--primary_550_color"),
-            primary_active: color("--primary_700_color"),
-            selected: color("--primary_900_color"),
-            on_primary: color("--vox_on_primary"),
-            focus: color("--vox_focus"),
-            text: color("--dark_basic_text_color"),
-            secondary_text: color("--vox_secondary_text"),
-            description_text: color("--vox_description_text"),
-            state_active: color("--vox_state_active"),
-            on_danger: color("--dark_basic_text_color"),
-            success: color("--vox_speaker_c"),
-            on_success: color("--dark_1000_color"),
-            speaker_a: color("--vox_speaker_a"),
-            speaker_b: color("--vox_speaker_b"),
-            speaker_c: color("--vox_speaker_c"),
-            speaker_d: color("--vox_speaker_d"),
-            readout_rule: color("--vox_readout_rule"),
-            secondary_hover: color("--dark_800_color"),
-            highlight_tint: color("--vox_highlight_tint"),
-            scrim: color("--dark_1000_color_aa"),
-            selection: color("--primary_600_color_44"),
-            // Warning, failed, the destructive fills and the shadow are the same in every theme.
-            ..Self::dark_studio()
-        }
+        let scale = |names: [&str; 10]| SegalScale::new(names.map(|token| tokens.color(token)));
+        let brand = scale(BRAND_STEPS);
+        let neutral = scale(NEUTRAL_STEPS);
+        let kept = KeptColors {
+            speaker_a: tokens.color("--vox_speaker_a"),
+            speaker_b: tokens.color("--vox_speaker_b"),
+            speaker_c: tokens.color("--vox_speaker_c"),
+            speaker_d: tokens.color("--vox_speaker_d"),
+            // Warning, failed and the destructive fills are the same in every theme.
+            ..KeptColors::DARK_STUDIO
+        };
+        Self::from_scales(brand, neutral, tokens.color("--vox_on_primary"), kept)
     }
 }
+
+/// The tokens the ten steps of the brand scale take, the lightest first. Each is a step the
+/// shipping UI derives from the accent color, its contrasts reached ([`CONTRAST_RULES`]).
+const BRAND_STEPS: [&str; 10] = [
+    "--primary_100_color",
+    "--primary_150_color",
+    "--vox_focus",
+    "--primary_250_color",
+    "--vox_state_active",
+    "--primary_600_color",
+    "--primary_700_color",
+    "--primary_750_color",
+    "--primary_800_color",
+    "--primary_900_color",
+];
+
+/// The tokens the ten steps of the neutral scale take, the lightest first, from the base color.
+const NEUTRAL_STEPS: [&str; 10] = [
+    "--dark_basic_text_color",
+    "--vox_secondary_text",
+    "--vox_description_text",
+    "--vox_field_border",
+    "--vox_border",
+    "--dark_850_color",
+    "--vox_surface",
+    "--vox_canvas",
+    "--vox_rail",
+    "--dark_1000_color",
+];
 
 impl SegalTheme {
     /// The theme of two colors at 100% UI scaling.
@@ -380,6 +384,27 @@ impl SegalTheme {
     pub fn for_setting(preset: &str, custom_base: &str, custom_accent: &str) -> Self {
         Self::from_colors(ThemeColors::for_setting(preset, custom_base, custom_accent))
     }
+}
+
+/// The colors of the Vitest sweep (`themes.test.ts`): greys, the corners of the sRGB cube and
+/// eight hues at three lightnesses.
+#[cfg(test)]
+pub(crate) fn sample_seeds() -> Vec<Rgb> {
+    let mut seeds: Vec<Rgb> =
+        [0x000000, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x00ffff, 0xff00ff, 0x808080].map(from_u32).to_vec();
+    for hue in (0..360).step_by(45) {
+        for lightness in [0.2, 0.5, 0.85] {
+            seeds.push(from_oklch(Oklch { lightness, chroma: 0.2, hue: f64::from(hue) }));
+        }
+    }
+    seeds
+}
+
+/// Every pair of [`sample_seeds`] as a theme: the sweep of the user's own colors.
+#[cfg(test)]
+pub(crate) fn sample_themes() -> Vec<ThemeColors> {
+    let seeds = sample_seeds();
+    seeds.iter().flat_map(|&base| seeds.iter().map(move |&accent| ThemeColors { base, accent })).collect()
 }
 
 #[cfg(test)]
@@ -408,23 +433,12 @@ mod tests {
         ThemeColors::from_hex(base, accent).unwrap_or_else(|| panic!("{base} {accent}"))
     }
 
-    /// The colors of the Vitest sweep (`themes.test.ts`): greys, the corners of the sRGB cube and
-    /// eight hues at three lightnesses.
     fn seeds() -> Vec<Rgb> {
-        let mut seeds: Vec<Rgb> =
-            [0x000000, 0xffffff, 0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0x00ffff, 0xff00ff, 0x808080].map(from_u32).to_vec();
-        for hue in (0..360).step_by(45) {
-            for lightness in [0.2, 0.5, 0.85] {
-                seeds.push(from_oklch(Oklch { lightness, chroma: 0.2, hue: f64::from(hue) }));
-            }
-        }
-        seeds
+        sample_seeds()
     }
 
-    /// Every pair of [`seeds`] as a theme.
     fn sweep() -> Vec<ThemeColors> {
-        let seeds = seeds();
-        seeds.iter().flat_map(|&base| seeds.iter().map(move |&accent| ThemeColors { base, accent })).collect()
+        sample_themes()
     }
 
     /// The contrasts of the palette that `DESIGN.md` "Colors" asks for: those of
@@ -677,7 +691,7 @@ mod tests {
             assert_eq!(cpui.background, plain.palette.canvas);
             assert_eq!(cpui.accent, plain.palette.primary);
             assert_eq!(cpui.accent_foreground, plain.palette.on_primary);
-            assert_eq!(cpui.border_strong, plain.palette.border_strong);
+            assert_eq!(cpui.border_strong, plain.palette.field_border);
             // The colors are the same at every size.
             let colors_at = |percent: i64| {
                 let theme = plain.with_ui_scaling(percent).to_cpui_theme();

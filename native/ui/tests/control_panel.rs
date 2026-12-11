@@ -200,6 +200,24 @@ impl Stage {
     fn take_asked(&mut self) -> Vec<PanelAction> {
         std::mem::take(&mut self.app.asked)
     }
+
+    /// The pixels of the last frame inside `r`, as `[red, green, blue]`.
+    fn pixels_in(&self, r: Rect) -> Vec<[u8; 3]> {
+        let snap = self.target.snapshot();
+        let (x0, y0) = (r.x.ceil() as usize, r.y.ceil() as usize);
+        let (x1, y1) = ((r.x + r.w).floor() as usize, (r.y + r.h).floor() as usize);
+        (y0..y1.min(snap.height as usize))
+            .flat_map(|y| (x0..x1.min(snap.width as usize)).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let argb = snap.pixels[y * snap.width as usize + x];
+                [(argb >> 16) as u8, (argb >> 8) as u8, argb as u8]
+            })
+            .collect()
+    }
+}
+
+fn channels(color: cpui::Color) -> [u8; 3] {
+    [color.r, color.g, color.b].map(|channel| (channel * 255.0).round() as u8)
 }
 
 fn speaking(queued: u64) -> VoiceState {
@@ -251,6 +269,28 @@ fn stop_asks_for_nothing_while_there_is_nothing_to_stop_and_says_when_it_can_be_
     stage.key(Key::Enter);
     stage.click(Role::Button, &stop_name());
     assert_eq!(stage.take_asked(), [], "a press with nothing to stop asks for nothing");
+}
+
+#[test]
+fn stop_is_red_words_on_no_fill_while_there_is_something_to_stop() {
+    let _language = astarot_i18n::testing::use_language("en");
+    // How far the words lean to red: the failed color's red over its blue, nothing in white.
+    let reddest = |stage: &Stage, r: Rect| stage.pixels_in(r).iter().map(|[red, _, blue]| i32::from(*red) - i32::from(*blue)).max();
+    for (voice, name, red) in [(speaking(3), "Stop speech (3)", true), (VoiceState::default(), stop_name().leak() as &str, false)] {
+        let stage = Stage::new(voice);
+        let p = stage.app.theme.palette;
+        let stop = stage.rect(Role::Button, name);
+        // `DESIGN.md` "Components": the danger button has no fill, only the outline's ground.
+        let body = Rect::new(stop.x + 3.0, stop.y + stop.h / 2.0 - 1.0, 2.0, 2.0);
+        assert!(stage.pixels_in(body).iter().all(|&px| px == channels(p.surface)), "{name}: {:?}", stage.pixels_in(body));
+        let words = Rect::new(stop.x + 4.0, stop.y + 4.0, stop.w - 8.0, stop.h - 8.0);
+        let lean = reddest(&stage, words).expect("the words");
+        if red {
+            assert!(lean > 30, "{name}: the words are in the failed color ({lean})");
+        } else {
+            assert!(lean < 10, "{name}: the words stay plain while there is nothing to stop ({lean})");
+        }
+    }
 }
 
 #[test]

@@ -29,7 +29,7 @@ use astarot_i18n::keys::{model_catalog, model_downloads as download_text, path_p
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, PickKind, PickRequest};
 use cpui::{FontWeight, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
+use segal_cpui::{DangerButton, ReadoutTone, SegalTheme, danger_button, separator, setting_group, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -499,7 +499,12 @@ impl UserModels {
                                     }
                                     let label = tr!(text::REMOVE_CONFIRM_LABEL, name = &model.name).to_string();
                                     let off = !ready || busy;
-                                    let confirm = ui.button(tr!(text::REMOVE_DO)).small().danger().disabled(off).aria_label(&label).response();
+                                    let confirm = danger_button(
+                                        ui,
+                                        theme,
+                                        tr!(text::REMOVE_DO),
+                                        DangerButton { small: true, disabled: off, name: Some(&label) },
+                                    );
                                     if !off {
                                         page.tab_stop(&confirm);
                                     }
@@ -534,7 +539,7 @@ impl UserModels {
                                 });
                             }
                         });
-                        ui.separator();
+                        separator(ui, theme);
                     }
                 });
             });

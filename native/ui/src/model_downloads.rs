@@ -29,7 +29,7 @@ use astarot_i18n::keys::model_downloads as text;
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::{FontWeight, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, dialog, fold, progress, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, dialog, fold, progress, separator, status_readout};
 use serde_json::{Value, json};
 
 use astarot_core::config::Config;
@@ -720,7 +720,7 @@ impl ModelDownloads {
                     }
                 }
             });
-            ui.separator();
+            separator(ui, theme);
         }
         // A page's own list that warns has the way to measure again too: one who changed the
         // GPU need not go to the advanced page for it.

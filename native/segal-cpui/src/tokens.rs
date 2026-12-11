@@ -3,6 +3,15 @@
 //! Values derive from `DESIGN.md` and `src-ui/views/app/_index_css/variables.css`:
 //! Dark Plum (`#261633`), Lilac (`#a47af5`), and Off-White (`#fafafc`). The palettes of the
 //! other themes are derived from two colors in [`crate::themes`].
+//!
+//! A theme's colors come in three layers. Two scales of ten steps hold every color the theme
+//! has: [`SegalPalette::brand`], from its accent color, and [`SegalPalette::neutral`], from its
+//! base color, which gives the grounds, the greys, the text and the shadows their hue. The roles
+//! of [`SegalPalette`] (the canvas, the text, the primary action and so on) each take one step
+//! of a scale, so a screen names what a color is for and never mixes a color of its own. The
+//! colors that carry a meaning in every theme (warning, failed, the destructive fill, the
+//! speakers) are the only roles outside the two scales. [`SegalTheme::to_cpui_theme`] then gives
+//! each color of CPUI's theme one of these roles.
 
 use cpui::{Color, Theme};
 
@@ -11,131 +20,293 @@ pub const UI_SCALING_MIN: i64 = 40;
 /// Maximum allowed UI scaling percentage.
 pub const UI_SCALING_MAX: i64 = 200;
 
-/// Full semantic palette of a theme: [`SegalPalette::dark_studio`] for the default one,
-/// [`SegalPalette::from_colors`] for any other.
+/// One of the ten steps of a [`SegalScale`]: 50 is the lightest and 900 the darkest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Step {
+    S50,
+    S100,
+    S200,
+    S300,
+    S400,
+    S500,
+    S600,
+    S700,
+    S800,
+    S900,
+}
+
+impl Step {
+    /// The ten steps, from the lightest to the darkest.
+    pub const ALL: [Step; 10] =
+        [Step::S50, Step::S100, Step::S200, Step::S300, Step::S400, Step::S500, Step::S600, Step::S700, Step::S800, Step::S900];
+
+    /// The step's number: 50, 100, 200 and so on to 900.
+    pub const fn number(self) -> u16 {
+        match self {
+            Step::S50 => 50,
+            Step::S100 => 100,
+            Step::S200 => 200,
+            Step::S300 => 300,
+            Step::S400 => 400,
+            Step::S500 => 500,
+            Step::S600 => 600,
+            Step::S700 => 700,
+            Step::S800 => 800,
+            Step::S900 => 900,
+        }
+    }
+}
+
+/// Ten colors of one hue, from the lightest ([`Step::S50`]) to the darkest ([`Step::S900`]).
+/// Every step keeps the hue of the color the scale comes from and is no more vivid than it
+/// (`DESIGN.md` "Colors").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SegalScale([Color; 10]);
+
+impl SegalScale {
+    /// A scale of ten colors, the lightest first.
+    pub const fn new(steps: [Color; 10]) -> Self {
+        Self(steps)
+    }
+
+    /// The color of `step`.
+    pub const fn get(self, step: Step) -> Color {
+        self.0[step as usize]
+    }
+
+    /// The ten colors, the lightest first.
+    pub const fn steps(self) -> [Color; 10] {
+        self.0
+    }
+}
+
+/// The colors of a theme: its two scales, and the role each color plays.
+/// [`SegalPalette::dark_studio`] for the default theme, [`SegalPalette::from_colors`] for any
+/// other.
+///
+/// Every role names what the color is for, not how it looks, and takes a step of
+/// [`SegalPalette::brand`] or [`SegalPalette::neutral`]; the comment of each role says which.
+/// A tint is a step over the ground at a fixed alpha. Only the colors that keep their meaning in
+/// every theme are outside the scales: the warning, failed and destructive colors, success and
+/// the speakers.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SegalPalette {
-    /// Main workspace background (`--vox_canvas`, Dark Plum).
+    /// The ten steps of the accent color: the primary action, the selection, the active state
+    /// and the keyboard focus. Step 500 is the accent color of the default theme (Lilac).
+    pub brand: SegalScale,
+    /// The ten steps of the base color: the grounds, the edges, the text and the shadows.
+    /// Step 700 is the base color of the default theme (Dark Plum).
+    pub neutral: SegalScale,
+    /// Main workspace background (neutral 700, `--vox_canvas`, Dark Plum).
     pub canvas: Color,
-    /// Navigation rail background (`--vox_rail`).
+    /// Navigation rail and tooltip background (neutral 800, `--vox_rail`).
     pub rail: Color,
-    /// Raised surfaces: cards, inputs, groups (`--vox_surface`).
+    /// Raised surfaces: fields, groups, menus (neutral 600, `--vox_surface`).
     pub surface: Color,
-    /// Subtle elevated fill (`--dark_850_color`).
+    /// A surface raised over the surface: the selected tab, a quiet button, the fill under the
+    /// pointer (neutral 500, `--dark_850_color`).
     pub surface_elevated: Color,
-    /// Ground of a modal dialog (`--dark_875_color`).
+    /// Ground of a modal dialog (neutral 500, `--dark_850_color`).
     pub dialog: Color,
-    /// Groove of a progress bar (`--dark_825_color`).
+    /// Groove of a progress bar and of a level meter (neutral 400, `--vox_border`).
     pub track: Color,
-    /// Hairline dividers between working regions (`--vox_border`).
+    /// Hairline dividers between working regions (neutral 400, `--vox_border`).
     pub border: Color,
-    /// Edge of a modal dialog (`--dark_600_color`).
+    /// Edge of a modal dialog (neutral 300, `--vox_field_border`).
     pub dialog_border: Color,
-    /// Stronger edge, and the fill of a switch's track while it is off (`--dark_775_color`).
-    pub border_strong: Color,
-    /// Outlined control and field edge (`--vox_field_border`, >= 3.5:1 on surface).
+    /// Edge of a field and of every outlined control: a checkbox, a radio, the outline buttons,
+    /// and the track of a switch while it is off (neutral 300, `--vox_field_border`, >= 3.5:1 on
+    /// the surface).
     pub field_border: Color,
-    /// Primary accent fill (`--primary_600_color`, Lilac).
+    /// Primary accent fill (brand 500, `--primary_600_color`, Lilac).
     pub primary: Color,
-    /// Hovered primary fill (`--primary_550_color`).
+    /// Hovered primary fill (brand 400, `--vox_state_active`).
     pub primary_hover: Color,
-    /// Pressed primary fill (`--primary_700_color`).
+    /// Pressed primary fill (brand 600, `--primary_700_color`).
     pub primary_active: Color,
-    /// Fill of the selected item of a navigation list (`--primary_900_color`); the text on it
-    /// reaches 4.5:1.
+    /// Fill of the selected item of a navigation list (brand 900, `--primary_900_color`); the
+    /// text on it reaches 4.5:1.
     pub selected: Color,
-    /// Text and icons drawn on a primary Lilac fill (`--vox_on_primary`, Dark Plum, 5.4:1).
+    /// Text and icons drawn on a primary Lilac fill (`--vox_on_primary`, Dark Plum, 5.4:1):
+    /// neutral 700, made darker in a theme whose fills need it.
     pub on_primary: Color,
-    /// Keyboard focus ring (`--vox_focus`).
+    /// Keyboard focus ring (brand 200, `--vox_focus`).
     pub focus: Color,
-    /// Primary body text (`--dark_basic_text_color`, Off-White).
+    /// Primary body text (neutral 50, `--dark_basic_text_color`, Off-White).
     pub text: Color,
-    /// Secondary labels and values (`--vox_secondary_text`).
+    /// Secondary labels and values (neutral 100, `--vox_secondary_text`).
     pub secondary_text: Color,
-    /// Descriptions and helper text (`--vox_description_text`).
+    /// Descriptions, helper text and placeholders (neutral 200, `--vox_description_text`).
     pub description_text: Color,
-    /// Active readout accent (`--vox_state_active`).
+    /// Active readout text and accent (brand 400, `--vox_state_active`).
     pub state_active: Color,
-    /// Warning text and accent (`--vox_state_warning`).
+    /// Warning text and accent (`--vox_state_warning`). The same in every theme.
     pub state_warning: Color,
-    /// Failed/error readout text (`--vox_state_failed`).
+    /// Failed text and accent, and the words of a destructive action (`--vox_state_failed`).
+    /// The same in every theme.
     pub state_failed: Color,
-    /// Destructive action fill (`--error_bc_color`).
+    /// Destructive fill under [`SegalPalette::on_danger`]: the title bar's close button
+    /// (`--error_bc_color`). The same in every theme.
     pub danger: Color,
-    /// Hovered destructive action fill.
-    pub danger_hover: Color,
-    /// Pressed destructive action fill (`--error_bc_active_color`).
+    /// Pressed destructive fill (`--error_bc_active_color`). The same in every theme.
     pub danger_active: Color,
-    /// Text on destructive action fill.
+    /// Text on a destructive fill (neutral 50).
     pub on_danger: Color,
-    /// Positive/success indicator (matches speaker-c hue for dark studio balance).
+    /// Positive/success indicator: speaker C's color, the same hue in every theme.
     pub success: Color,
-    /// Text on success fill.
+    /// Text on success fill (neutral 900).
     pub on_success: Color,
-    /// Speaker A..D label colors (`--vox_speaker_a`..`d`).
+    /// Speaker A..D label colors (`--vox_speaker_a`..`d`): their hues in every theme.
     pub speaker_a: Color,
     pub speaker_b: Color,
     pub speaker_c: Color,
     pub speaker_d: Color,
-    /// Left border rule for environment readouts (`--vox_readout_rule`).
+    /// Left border rule for environment readouts (brand 500, `--vox_readout_rule`).
     pub readout_rule: Color,
-    /// Neutral secondary hover fill (`--vox_secondary_hover`).
+    /// Neutral fill under the pointer in lists and on the title bar's buttons (neutral 400,
+    /// `--vox_secondary_hover`).
     pub secondary_hover: Color,
-    /// Subtle lilac highlight surface (`--vox_highlight_tint`).
+    /// Lilac tint of an active readout (brand 500 at 16%, `--vox_highlight_tint`).
     pub highlight_tint: Color,
-    /// Subtle amber warning surface (`--vox_warning_tint`).
+    /// Amber tint of a warning readout and the restart badge (the warning color at 15%,
+    /// `--vox_warning_tint`).
     pub warning_tint: Color,
-    /// Overlay shadow (`--vox_shadow_overlay` base).
+    /// Red tint of a failed readout (the failed color at 15%).
+    pub failed_tint: Color,
+    /// Shadow of popovers and of the widened rail (neutral 900 at 60%): a shadow of the base
+    /// color's hue, not black.
     pub shadow: Color,
-    /// Backdrop scrim beneath modal dialogs (`--dark_1000_color_aa`).
+    /// Backdrop scrim beneath modal dialogs (neutral 900 at 67%, `--dark_1000_color_aa`).
     pub scrim: Color,
-    /// Text selection fill (`--primary_600_color_44`).
+    /// Text selection fill (brand 500 at 27%, `--primary_600_color_44`).
     pub selection: Color,
 }
 
+/// The colors that keep their meaning, and so their hue, in every theme (`DESIGN.md` "Colors").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct KeptColors {
+    pub state_warning: Color,
+    pub state_failed: Color,
+    pub danger: Color,
+    pub danger_active: Color,
+    pub speaker_a: Color,
+    pub speaker_b: Color,
+    pub speaker_c: Color,
+    pub speaker_d: Color,
+}
+
+impl KeptColors {
+    /// Their values in the default theme, which the warning, failed and destructive colors keep
+    /// in every theme.
+    pub(crate) const DARK_STUDIO: Self = Self {
+        state_warning: Color::hex(0xd4a162),
+        state_failed: Color::hex(0xe4938e),
+        danger: Color::hex(0xbb4448),
+        danger_active: Color::hex(0x9c3938),
+        speaker_a: Color::hex(0xcf86e6),
+        speaker_b: Color::hex(0xe6a84a),
+        speaker_c: Color::hex(0x5fcf8c),
+        speaker_d: Color::hex(0xee7f95),
+    };
+}
+
+/// The alpha of the tints over a ground, and of the scrim, the shadow and the text selection.
+const HIGHLIGHT_TINT_ALPHA: f32 = 0x29 as f32 / 255.0;
+const STATE_TINT_ALPHA: f32 = 0x26 as f32 / 255.0;
+const SHADOW_ALPHA: f32 = 0.60;
+const SCRIM_ALPHA: f32 = 0xaa as f32 / 255.0;
+const SELECTION_ALPHA: f32 = 0x44 as f32 / 255.0;
+/// The alpha of the keyboard focus ring CPUI draws around a control. Over the canvas, the
+/// surface, the rail and the raised surface it still reaches 3:1 (`DESIGN.md` "Colors").
+pub(crate) const FOCUS_RING_ALPHA: f32 = 0.55;
+
+/// What `tint`, a role drawn with an alpha (such as [`SegalPalette::warning_tint`]), shows over
+/// `ground`: the two blended as the renderer draws one over the other. It makes no color of its
+/// own, and a part whose ground CPUI does not draw under it (a readout's, a badge's) takes it.
+pub fn tint_over(tint: Color, ground: Color) -> Color {
+    ground.mix(tint.alpha(1.0), tint.a)
+}
+
 impl SegalPalette {
+    /// The brand scale of the default theme: the Lilac steps of `variables.css`.
+    pub const DARK_STUDIO_BRAND: SegalScale = SegalScale::new([
+        Color::hex(0xeee8fe), // --primary_100_color
+        Color::hex(0xe2d9fe), // --primary_150_color
+        Color::hex(0xd9c8fc), // --vox_focus
+        Color::hex(0xc8b0fa), // --primary_250_color
+        Color::hex(0xb797f8), // --vox_state_active
+        Color::hex(0xa47af5), // --primary_600_color: Lilac
+        Color::hex(0x9a70ea), // --primary_700_color
+        Color::hex(0x7551be), // --primary_750_color
+        Color::hex(0x6644ad), // --primary_800_color
+        Color::hex(0x4e2888), // --primary_900_color
+    ]);
+
+    /// The neutral scale of the default theme: the Dark Plum steps of `variables.css`.
+    pub const DARK_STUDIO_NEUTRAL: SegalScale = SegalScale::new([
+        Color::hex(0xfafafc), // --dark_basic_text_color: Off-White
+        Color::hex(0xcfc4d6), // --vox_secondary_text
+        Color::hex(0xaba0b5), // --vox_description_text
+        Color::hex(0x877a94), // --vox_field_border
+        Color::hex(0x4e3d5d), // --vox_border
+        Color::hex(0x3f2f4e), // --dark_850_color
+        Color::hex(0x332341), // --vox_surface
+        Color::hex(0x261633), // --vox_canvas: Dark Plum
+        Color::hex(0x1c0f27), // --vox_rail
+        Color::hex(0x12081a), // --dark_1000_color
+    ]);
+
     /// The canonical ASTAROT Dark Studio palette from `DESIGN.md`.
     pub const fn dark_studio() -> Self {
+        let neutral = Self::DARK_STUDIO_NEUTRAL;
+        Self::from_scales(Self::DARK_STUDIO_BRAND, neutral, neutral.get(Step::S700), KeptColors::DARK_STUDIO)
+    }
+
+    /// Gives every role its step. `on_primary` is the text on the brand fills, neutral 700 unless
+    /// a theme's fills need it darker.
+    pub(crate) const fn from_scales(brand: SegalScale, neutral: SegalScale, on_primary: Color, kept: KeptColors) -> Self {
+        use Step::*;
         Self {
-            canvas: Color::hex(0x261633),
-            rail: Color::hex(0x1c0f27),
-            surface: Color::hex(0x332341),
-            surface_elevated: Color::hex(0x3f2f4e),
-            dialog: Color::hex(0x382745),
-            track: Color::hex(0x463655),
-            border: Color::hex(0x4e3d5d),
-            dialog_border: Color::hex(0x988ba5),
-            border_strong: Color::hex(0x584767),
-            field_border: Color::hex(0x877a94),
-            primary: Color::hex(0xa47af5),
-            primary_hover: Color::hex(0xb897f7),
-            primary_active: Color::hex(0x9a70ea),
-            selected: Color::hex(0x4e2888),
-            on_primary: Color::hex(0x261633),
-            focus: Color::hex(0xd9c8fc),
-            text: Color::hex(0xfafafc),
-            secondary_text: Color::hex(0xcfc4d6),
-            description_text: Color::hex(0xaba0b5),
-            state_active: Color::hex(0xb797f8),
-            state_warning: Color::hex(0xd4a162),
-            state_failed: Color::hex(0xe4938e),
-            danger: Color::hex(0xbb4448),
-            danger_hover: Color::hex(0xcf565a),
-            danger_active: Color::hex(0x9c3938),
-            on_danger: Color::hex(0xfafafc),
-            success: Color::hex(0x5fcf8c),
-            on_success: Color::hex(0x12081a),
-            speaker_a: Color::hex(0xcf86e6),
-            speaker_b: Color::hex(0xe6a84a),
-            speaker_c: Color::hex(0x5fcf8c),
-            speaker_d: Color::hex(0xee7f95),
-            readout_rule: Color::hex(0xa47af5),
-            secondary_hover: Color::hex(0x4e3d5d),
-            highlight_tint: Color::hex(0xa47af5).alpha(0x29 as f32 / 255.0),
-            warning_tint: Color::hex(0xd4a162).alpha(0x26 as f32 / 255.0),
-            shadow: Color::hex(0x000000).alpha(0.60),
-            scrim: Color::hex(0x12081a).alpha(0xaa as f32 / 255.0),
-            selection: Color::hex(0xa47af5).alpha(0x44 as f32 / 255.0),
+            brand,
+            neutral,
+            canvas: neutral.get(S700),
+            rail: neutral.get(S800),
+            surface: neutral.get(S600),
+            surface_elevated: neutral.get(S500),
+            dialog: neutral.get(S500),
+            track: neutral.get(S400),
+            border: neutral.get(S400),
+            dialog_border: neutral.get(S300),
+            field_border: neutral.get(S300),
+            primary: brand.get(S500),
+            primary_hover: brand.get(S400),
+            primary_active: brand.get(S600),
+            selected: brand.get(S900),
+            on_primary,
+            focus: brand.get(S200),
+            text: neutral.get(S50),
+            secondary_text: neutral.get(S100),
+            description_text: neutral.get(S200),
+            state_active: brand.get(S400),
+            state_warning: kept.state_warning,
+            state_failed: kept.state_failed,
+            danger: kept.danger,
+            danger_active: kept.danger_active,
+            on_danger: neutral.get(S50),
+            success: kept.speaker_c,
+            on_success: neutral.get(S900),
+            speaker_a: kept.speaker_a,
+            speaker_b: kept.speaker_b,
+            speaker_c: kept.speaker_c,
+            speaker_d: kept.speaker_d,
+            readout_rule: brand.get(S500),
+            secondary_hover: neutral.get(S400),
+            highlight_tint: brand.get(S500).alpha(HIGHLIGHT_TINT_ALPHA),
+            warning_tint: kept.state_warning.alpha(STATE_TINT_ALPHA),
+            failed_tint: kept.state_failed.alpha(STATE_TINT_ALPHA),
+            shadow: neutral.get(S900).alpha(SHADOW_ALPHA),
+            scrim: neutral.get(S900).alpha(SCRIM_ALPHA),
+            selection: brand.get(S500).alpha(SELECTION_ALPHA),
         }
     }
 }
@@ -309,6 +480,13 @@ impl SegalTheme {
     /// Projects Segal tokens onto CPUI's global [`Theme`] so built-in CPUI widgets
     /// (`TextInput`, `Switch`, `Slider`, `Select`, `Button`, `Dialog`, `Tooltip`, `List`)
     /// match the theme.
+    ///
+    /// Every color of CPUI's theme takes a role of the palette, so it is a step of one of the
+    /// two scales or a color that keeps its meaning in every theme; nothing is mixed here.
+    /// `docs/design/components/segal-theme.md` lists where CPUI draws each one and what it
+    /// stands on, and the tests below check those contrasts in every preset and in the sweep of
+    /// the user's own colors. Where one color of CPUI's theme does several jobs, the role is the
+    /// one that keeps every job readable; a widget scoped in [`crate::widgets`] narrows it.
     pub fn to_cpui_theme(&self) -> Theme {
         let p = self.palette;
         let factor = self.ui_scaling_percent as f32 / 100.0;
@@ -318,27 +496,45 @@ impl SegalTheme {
             background: p.canvas,
             foreground: p.text,
             surface: p.surface,
-            muted: p.surface_elevated,
+            // The fill under the pointer: a row of a menu, a list or a fold, the outline and ghost
+            // buttons, a toggle. It is also the groove of a slider and a progress bar, as
+            // `palette.track` is. A toggle that is on takes `secondary`, a step darker, so on and
+            // the pointer over it are two looks.
+            muted: p.secondary_hover,
+            // Placeholders, icons and descriptions on the surface and the grounds.
             muted_foreground: p.description_text,
+            // A field's edge at rest, and CPUI's separators and panel edges. The field's edge
+            // must reach 3.5:1 on the surface (`DESIGN.md` "Colors"); a quiet hairline between
+            // regions is `widgets::separator`.
             border: p.field_border,
-            // CPUI's Switch paints its OFF track with `border_strong` (`paint.rs:422`), so keep it
-            // a muted step of the base color (`dark_775_color`) rather than the bright focus color.
-            border_strong: p.border_strong,
+            // CPUI draws the edge of the outline buttons, of a checkbox or radio while it is off,
+            // a field's edge under the pointer and the track of a switch while it is off with this
+            // one color. The field border is the edge `DESIGN.md` gives every outlined control,
+            // and the white knob of a switch that is off (`paint.rs`) still reaches 3:1 on it. A
+            // lighter step would leave the knob below 3:1, so a field's edge does not change
+            // under the pointer.
+            border_strong: p.field_border,
             accent: p.primary,
             accent_hover: p.primary_hover,
             accent_active: p.primary_active,
             accent_foreground: p.on_primary,
             secondary: p.surface_elevated,
             secondary_foreground: p.text,
-            danger: p.danger,
-            danger_hover: p.danger_hover,
-            danger_active: p.danger_active,
-            danger_foreground: p.on_danger,
+            // CPUI writes errors, the danger rows of a menu and a required field's mark in this
+            // color and draws an invalid field's edge with it, so it is the failed color, which
+            // reads on every ground. ASTAROT's destructive action is red words on no fill
+            // (`DESIGN.md` "Components", `widgets::danger_button`), so CPUI's filled danger
+            // button is not used and keeps one color under the pointer and pressed.
+            danger: p.state_failed,
+            danger_hover: p.state_failed,
+            danger_active: p.state_failed,
+            // Text on a light fill is the dark text of the primary fill (the app badge's).
+            danger_foreground: p.on_primary,
             success: p.success,
             success_foreground: p.on_success,
             warning: p.state_warning,
             warning_foreground: p.on_primary,
-            ring: p.focus.alpha(0.55),
+            ring: p.focus.alpha(FOCUS_RING_ALPHA),
             shadow: p.shadow,
             scrim: p.scrim,
             tooltip: p.rail,
