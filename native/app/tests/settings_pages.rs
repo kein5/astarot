@@ -1658,8 +1658,14 @@ fn the_ocr_page_reads_its_status_and_saves_where_and_how_often_it_reads() {
     stage.key(Key::Left);
     stage.frames_until("the core saves the confidence", |stage| (stage.app.config().read(keys::OCR_MIN_CONFIDENCE) - 0.84).abs() < 1e-9);
 
+    // A search result for the area puts the keyboard on its first slider, which tells what the
+    // area is for, also while the area is whole and cannot be put back.
+    let left = "Desktop window reading area: Left (%)";
+    assert!(stage.app.frame.open_setting("ocr.region"));
+    stage.frames_until("the keyboard is on the left edge", |stage| stage.focused() == Some((Role::Slider, left.to_owned())));
+    assert!(stage.node(Role::Slider, left).description().is_some_and(|told| told.starts_with("Part of the VRChat window to read")));
+    assert!(stage.node(Role::Button, "Use the whole window").description().is_none());
     // Moving the left edge narrows the area, which stays inside the window.
-    stage.tab_to(Role::Slider, "Desktop window reading area: Left (%)");
     stage.key(Key::Right);
     stage.frames_until("the core saves the area", |stage| stage.app.config().read(keys::OCR_CAPTURE_REGION)["x"].as_f64() == Some(0.01));
     assert_eq!(stage.app.config().read(keys::OCR_CAPTURE_REGION)["width"].as_f64(), Some(0.99));

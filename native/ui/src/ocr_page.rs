@@ -635,12 +635,14 @@ impl OcrPage {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 for edge in Edge::ALL {
                     let edge_label = edge.label().to_string();
+                    // The first slider takes the row's id: a search result for the row puts the
+                    // keyboard on it, and it tells what the row is for.
                     let slider_id: &'static str = match (vr, edge) {
-                        (false, Edge::Left) => "ocr.region_x",
+                        (false, Edge::Left) => row,
                         (false, Edge::Top) => "ocr.region_y",
                         (false, Edge::Width) => "ocr.region_width",
                         (false, Edge::Height) => "ocr.region_height",
-                        (true, Edge::Left) => "ocr.vr_region_x",
+                        (true, Edge::Left) => row,
                         (true, Edge::Top) => "ocr.vr_region_y",
                         (true, Edge::Width) => "ocr.vr_region_width",
                         (true, Edge::Height) => "ocr.vr_region_height",
@@ -672,7 +674,9 @@ impl OcrPage {
                 }
                 let off = !ready || pending || saved.is_whole();
                 let response = ui.button(reset.to_string()).small().outline().disabled(off).response();
-                land(ui, page, row, &response, off);
+                if !off {
+                    page.tab_stop(&response);
+                }
                 focused |= response.focused();
                 put_back = response.clicked() && !off;
                 said_under(ui, theme, None, self.writes.refusal(row));

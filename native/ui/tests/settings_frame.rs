@@ -1459,6 +1459,7 @@ fn a_rows_description_is_told_by_its_control_and_not_by_its_mark() {
         let mut ctx = Context::new(app.theme().to_cpui_theme());
         ctx.set_window_focused(true);
         let mut told = 0;
+        let mut landed = 0;
         for entry in SETTINGS.iter().filter(|entry| !says_its_own.contains(&entry.id) && !said_once_listed.contains(&entry.id)) {
             let Some(description) = entry.description else { continue };
             // A page that needs the core is not drawn in this window, which has none.
@@ -1486,8 +1487,17 @@ fn a_rows_description_is_told_by_its_control_and_not_by_its_mark() {
             let control = |role: &Role| matches!(role, Role::Button | Role::Switch | Role::ComboBox | Role::TextInput | Role::PasswordInput | Role::Slider);
             assert!(!holders.is_empty() && holders.iter().all(control), "{language}: {} is told by {holders:?}", entry.id);
             told += 1;
+            // The control the result put the keyboard on tells it. A row whose controls take no
+            // change in this window puts the keyboard on the section's landing place instead.
+            let (_, focused) = tree.nodes.iter().find(|(id, _)| *id == tree.focus).expect("something has the keyboard");
+            if control(&focused.role()) {
+                assert!(focused.description().is_some_and(|told| told.starts_with(words)), "{language}: {} lands on {:?} {:?}", entry.id, focused.role(), focused.label());
+                landed += 1;
+            }
         }
         // Most rows: a row that stops telling its description is not left out unseen.
         assert!(told >= 70, "{language}: {told} rows");
+        // Rows that put the keyboard on their control in this window, where the core is not.
+        assert!(landed >= 6, "{language}: {landed} rows");
     }
 }

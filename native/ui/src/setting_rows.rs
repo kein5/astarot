@@ -325,7 +325,9 @@ pub fn slider_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, sl
 
 /// One slider of a page's [`Sliders`].
 pub struct SliderSpec<'a> {
-    /// The slider's id among its page's sliders: the row's id for a row with one slider.
+    /// The slider's id among its page's sliders, and the setting a search result puts the
+    /// keyboard on it for: the row's id for a row with one slider, and for the slider a row of
+    /// several lands on.
     pub id: &'static str,
     /// The slider's name for assistive technology.
     pub name: &'a str,
