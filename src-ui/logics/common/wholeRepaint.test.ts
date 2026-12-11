@@ -13,13 +13,16 @@ const fakePage = () => {
     const page = {
         createElement: (tag: string) => {
             assert.equal(tag, "div");
-            const layer = { attributes: new Map<string, string>(), style: {} as Record<string, string>, removed: false,
+            const style: Record<string, string> = {};
+            const layer = { attributes: new Map<string, string>(), style, removed: false,
                 setAttribute(name: string, value: string) { layer.attributes.set(name, value); },
                 remove() { layer.removed = true; } };
             return layer;
         },
         body: { prepend: (layer: (typeof layers)[number]) => { layers.push(layer); } },
     };
+    // Test data: a page with only what startWholeRepaint uses (createElement and body.prepend), and
+    // layers with only the attributes, style and remove it touches.
     return { layers, page: unchecked<Pick<Document, "createElement" | "body">>(page) };
 };
 // Frames the test runs one at a time.

@@ -97,6 +97,17 @@ def launched(appimage, env, log_path):
             assert all(p.status() == psutil.STATUS_ZOMBIE for p in alive), 'owned app survived cleanup'
 
 
+def isolated_environment(state, tmp_path, **extra):
+    """The environment of a launch of its own: its settings, data and caches under tmp_path, and no
+    telemetry, whatever the caller set. The app reads an ASTAROT_ name before the old VRCT_ one, so
+    both are set."""
+    env = dict(os.environ, VRCT_CACHE_DIR=str(tmp_path/'cache'), XDG_DATA_HOME=str(tmp_path/'xdg-data'),
+               XDG_CACHE_HOME=str(tmp_path/'xdg-cache'), HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', **extra)
+    for name, value in (('CONFIG_DIR', str(state)), ('DATA_DIR', str(tmp_path/'data')), ('TELEMETRY', 'off')):
+        env[f'ASTAROT_{name}'] = env[f'VRCT_{name}'] = value
+    return env
+
+
 def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_path):
     """WebDriver screenshots missed ordinary-launch corruption; inspect X11 pixels."""
     import psutil
@@ -108,10 +119,7 @@ def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_p
                else [shutil.which('import')])
     assert capture[0] and shutil.which('xdotool'), 'install ImageMagick and xdotool for real-window acceptance'
     state = initial_state(tmp_path)
-    env = dict(os.environ, VRCT_CONFIG_DIR=str(state), VRCT_DATA_DIR=str(tmp_path/'data'),
-               VRCT_CACHE_DIR=str(tmp_path/'cache'), XDG_DATA_HOME=str(tmp_path/'xdg-data'),
-               XDG_CACHE_HOME=str(tmp_path/'xdg-cache'), HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1',
-               VRCT_TELEMETRY='off')
+    env = isolated_environment(state, tmp_path)
     check_displays_on()
     pointer = dict(re.findall(r'^(X|Y)=(\d+)$', subprocess.check_output(
         ['xdotool', 'getmouselocation', '--shell'], text=True, timeout=3), re.M))
@@ -170,8 +178,35 @@ def test_normal_launch_keeps_window_painted_after_idle_and_hover(appimage, tmp_p
             subprocess.run(['xdotool', 'mousemove', pointer['X'], pointer['Y']], check=True, timeout=3)
 
 
+def hexagram_work_area():
+    """Where the hexagram is by default (no TRAY_COMPANION_MONITOR), as (left, top, width, height) in
+    X11 pixels: the work area of the primary monitor, as GDK gives it to the app. That is RandR's
+    primary monitor, or its first one when none is primary (GDK's choice), less the desktop's panels
+    (_NET_WORKAREA) where the desktop names them. Without xrandr it is the whole screen, which is
+    right for one screen with no panels, such as CI's Xvfb."""
+    width, height = map(int, subprocess.check_output(['xdotool', 'getdisplaygeometry'], text=True, timeout=3).split())
+    area = (0, 0, width, height)
+    if shutil.which('xrandr'):
+        listed = subprocess.run(['xrandr', '--listactivemonitors'], capture_output=True, text=True, timeout=3).stdout
+        monitors = re.findall(r'^\s*\d+: \+?(\*?)\S+ (\d+)/\d+x(\d+)/\d+\+(\d+)\+(\d+)', listed, re.M)
+        if monitors:
+            primary = next((monitor for monitor in monitors if monitor[0]), monitors[0])
+            width, height, left, top = map(int, primary[1:])
+            area = (left, top, width, height)
+    if shutil.which('xprop'):
+        listed = subprocess.run(['xprop', '-root', '_NET_WORKAREA'], capture_output=True, text=True, timeout=3).stdout
+        if found := re.search(r'=\s*(\d+), (\d+), (\d+), (\d+)', listed):
+            work_left, work_top, work_width, work_height = map(int, found.groups())
+            left, top = max(area[0], work_left), max(area[1], work_top)
+            right = min(area[0] + area[2], work_left + work_width)
+            bottom = min(area[1] + area[3], work_top + work_height)
+            if right > left and bottom > top:
+                area = (left, top, right - left, bottom - top)
+    return area
+
+
 # The least part of the hexagram's window that is drawn while it is out with its card open, of its
-# part on the screen. Drawn whole at the right edge it is 28 to 31%; WebKitGTK 2.54 drawing without
+# part in the work area. Drawn whole at the right edge it is 28 to 31%; WebKitGTK 2.54 drawing without
 # the GPU left 1.4 to 3.7% on a desktop and 2.4% on Xvfb.
 HEXAGRAM_PAINTED_AT_LEAST = .15
 
@@ -182,6 +217,7 @@ def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp
     change of such a window: once the card opened, the disc was gone. The main window is opaque
     there and showed nothing of it. Inspect the hexagram's X11 pixels while it comes out to the
     pointer and opens its card. WebKitGTK 2.52 draws it whole without the workaround too."""
+    import psutil
     from PIL import Image
     from test_native_ui import initial_state
 
@@ -193,22 +229,28 @@ def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp
     config.update(TRAY_COMPANION_HEXAGRAM=True, TRAY_COMPANION_EDGE='right', TRAY_COMPANION_POSITION='center',
                   TRAY_COMPANION_WHEEL_HINT_SHOWN=True)
     (state/'config.json').write_text(json.dumps(config))
-    env = dict(os.environ, VRCT_CONFIG_DIR=str(state), VRCT_DATA_DIR=str(tmp_path/'data'),
-               VRCT_CACHE_DIR=str(tmp_path/'cache'), XDG_DATA_HOME=str(tmp_path/'xdg-data'),
-               XDG_CACHE_HOME=str(tmp_path/'xdg-cache'), HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1',
-               VRCT_TELEMETRY='off', WEBKIT_DISABLE_DMABUF_RENDERER='1')
-    screen = dict(zip(('WIDTH', 'HEIGHT'), map(int, subprocess.check_output(
-        ['xdotool', 'getdisplaygeometry'], text=True, timeout=3).split())))
+    env = isolated_environment(state, tmp_path, WEBKIT_DISABLE_DMABUF_RENDERER='1')
+    left, top, width, height = hexagram_work_area()
+    right, bottom = left + width, top + height
     pointer = dict(re.findall(r'^(X|Y)=(\d+)$', subprocess.check_output(
         ['xdotool', 'getmouselocation', '--shell'], text=True, timeout=3), re.M))
 
     def windows(name, visible):
-        found = subprocess.run(['xdotool', 'search', *(['--onlyvisible'] if visible else []), '--name', name],
-                               capture_output=True, text=True, timeout=3)
-        return found.stdout.split()
+        """This launch's windows only: another ASTAROT on the display has windows of the same names."""
+        try:
+            leader = psutil.Process(process.pid)
+            owned = [leader, *leader.children(recursive=True)]
+        except psutil.NoSuchProcess:
+            return []
+        found = []
+        for child in owned:
+            result = subprocess.run(['xdotool', 'search', '--all', *(['--onlyvisible'] if visible else []),
+                                     '--pid', str(child.pid), '--name', name], capture_output=True, text=True, timeout=3)
+            found += result.stdout.split()
+        return list(dict.fromkeys(found))
 
     # Away from the edge until the app has started, so that it comes out to the pointer.
-    subprocess.run(['xdotool', 'mousemove', str(screen['WIDTH'] // 2), str(screen['HEIGHT'] // 2)], check=True, timeout=3)
+    subprocess.run(['xdotool', 'mousemove', str(left + width // 2), str(top + height // 2)], check=True, timeout=3)
     with launched(appimage, env, tmp_path/'hexagram.log') as process:
         try:
             # Its windows start hidden in the tray; the hexagram's own may only exist once it shows.
@@ -221,7 +263,7 @@ def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp
             time.sleep(3)
             # Resting on the middle of the right edge brings the hexagram out, and on its middle,
             # opens the common settings' card.
-            subprocess.run(['xdotool', 'mousemove', str(screen['WIDTH'] - 1), str(screen['HEIGHT'] // 2)], check=True, timeout=3)
+            subprocess.run(['xdotool', 'mousemove', str(right - 1), str(top + height // 2)], check=True, timeout=3)
             deadline = time.monotonic() + 10
             while len(found := windows('^ASTAROT Hexagram$', visible=True)) != 1:
                 assert process.poll() is None, 'AppImage exited before the hexagram came out'
@@ -236,13 +278,13 @@ def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp
             for index in range(16):
                 geometry = dict(re.findall(r'^(X|Y|WIDTH|HEIGHT)=(-?\d+)$', subprocess.check_output(
                     ['xdotool', 'getwindowgeometry', '--shell', window], text=True, timeout=3), re.M))
-                x, y, width, height = (int(geometry[key]) for key in ('X', 'Y', 'WIDTH', 'HEIGHT'))
+                x, y, shown_width, shown_height = (int(geometry[key]) for key in ('X', 'Y', 'WIDTH', 'HEIGHT'))
                 image_path = tmp_path/f'hexagram-{index:02}.png'
                 subprocess.run([*capture, '-silent', '-window', window, str(image_path)], check=True, timeout=8)
                 with Image.open(image_path) as image:
-                    # The part on the screen: the window lies on the screen's side of the edge.
-                    shown = image.convert('RGB').crop((max(0, -x), max(0, -y),
-                                                       min(width, screen['WIDTH'] - x), min(height, screen['HEIGHT'] - y)))
+                    # The part in the work area: the window lies on its side of the edge.
+                    shown = image.convert('RGB').crop((max(0, left - x), max(0, top - y),
+                                                       min(shown_width, right - x), min(shown_height, bottom - y)))
                     reports.append({'at': index * .25, 'size': list(shown.size), 'painted_fraction': painted_fraction(shown)})
                 (tmp_path/'hexagram-metrics.json').write_text(json.dumps(reports, indent=2))
                 time.sleep(.25)
