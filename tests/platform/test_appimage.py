@@ -194,9 +194,15 @@ def hexagram_work_area():
             width, height, left, top = map(int, primary[1:])
             area = (left, top, width, height)
     if shutil.which('xprop'):
-        listed = subprocess.run(['xprop', '-root', '_NET_WORKAREA'], capture_output=True, text=True, timeout=3).stdout
-        if found := re.search(r'=\s*(\d+), (\d+), (\d+), (\d+)', listed):
-            work_left, work_top, work_width, work_height = map(int, found.groups())
+        # _NET_WORKAREA has an area for each virtual desktop; GDK takes the current desktop's.
+        listed = subprocess.run(['xprop', '-root', '_NET_WORKAREA', '_NET_CURRENT_DESKTOP'],
+                                capture_output=True, text=True, timeout=3).stdout
+        areas = re.search(r'^_NET_WORKAREA\(CARDINAL\) = ([\d, ]+)$', listed, re.M)
+        current = re.search(r'^_NET_CURRENT_DESKTOP\(CARDINAL\) = (\d+)$', listed, re.M)
+        numbers = [int(number) for number in areas.group(1).split(',')] if areas else []
+        desktop = int(current.group(1)) if current else 0
+        if len(numbers) >= 4 * (desktop + 1):
+            work_left, work_top, work_width, work_height = numbers[4 * desktop:4 * desktop + 4]
             left, top = max(area[0], work_left), max(area[1], work_top)
             right = min(area[0] + area[2], work_left + work_width)
             bottom = min(area[1] + area[3], work_top + work_height)
@@ -249,10 +255,11 @@ def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp
             found += result.stdout.split()
         return list(dict.fromkeys(found))
 
-    # Away from the edge until the app has started, so that it comes out to the pointer.
-    subprocess.run(['xdotool', 'mousemove', str(left + width // 2), str(top + height // 2)], check=True, timeout=3)
-    with launched(appimage, env, tmp_path/'hexagram.log') as process:
-        try:
+    try:
+        # Away from the edge until the app has started, so that it comes out to the pointer. The
+        # pointer goes back however the test ends, even if the app never starts.
+        subprocess.run(['xdotool', 'mousemove', str(left + width // 2), str(top + height // 2)], check=True, timeout=3)
+        with launched(appimage, env, tmp_path/'hexagram.log') as process:
             # Its windows start hidden in the tray; the hexagram's own may only exist once it shows.
             deadline = time.monotonic() + 30
             while not windows('^ASTAROT', visible=False):
@@ -290,5 +297,5 @@ def test_hexagram_stays_painted_while_webkit_draws_without_the_gpu(appimage, tmp
                 time.sleep(.25)
             least = min(report['painted_fraction'] for report in reports)
             assert least >= HEXAGRAM_PAINTED_AT_LEAST, reports
-        finally:
-            subprocess.run(['xdotool', 'mousemove', pointer['X'], pointer['Y']], check=True, timeout=3)
+    finally:
+        subprocess.run(['xdotool', 'mousemove', pointer['X'], pointer['Y']], check=True, timeout=3)
