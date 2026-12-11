@@ -1,22 +1,22 @@
 //! In-app updates through the Tauri updater (issue #330).
 //!
 //! Only copies the user installed themselves from the official downloads replace themselves:
-//! the Windows installer (NSIS) and the Linux AppImage. The Windows ZIP and the Linux tar.gz
-//! are told about a new version and link to the release page. A deb or rpm install, marked by
+//! the Windows installer (NSIS) and an AppImage in a writable folder. Other AppImages, the
+//! Windows ZIP and the Linux tar.gz check for updates and link to the release page. A deb or
+//! rpm install, marked by
 //! the `package-manager` file `tools/linux_packages.py` puts beside the binary, never checks:
-//! its package manager owns the files. So does an AppImage in a folder the user cannot write.
+//! its package manager owns the files.
 //!
 //! The update metadata (`latest.json`) and the signed files are assets of the GitHub release.
-//! The stable channel asks the project's Cloudflare Worker, which forwards to the latest.json of
-//! the latest release (prereleases are never "latest"); the beta channel, which a `-beta` version
-//! is on, reads the newest release of either kind through the GitHub API and falls back to the
-//! stable address. The download is verified against the public key in tauri.conf.json, and the
-//! signature has to name the announced version (`requireSignedVersion`).
+//! Both channels read manifests from the project's Cloudflare Worker. The stable channel reads
+//! `/latest.json`. The beta channel tries `/beta/latest.json` first and falls back to the stable
+//! endpoint if the request fails. The updater verifies the download with the public key in
+//! tauri.conf.json. The signature has to name the announced version (`requireSignedVersion`).
 //!
 //! The backend core's update endpoints (`/get/data/available_releases`, the start-up
 //! `/run/software_update_info`, `/run/update_software`) use the same updater through
-//! [`CoreUpdates`], which `backend_host.rs` gives the core. The release list comes from the same
-//! GitHub release list and channel rule as the beta manifest ([`list_releases`]).
+//! [`CoreUpdates`], which `backend_host.rs` gives the core. [`fetch_releases`] reads the release list
+//! from the GitHub API.
 //!
 //! Nothing here sees the user's text or voice. The log gets error kinds and URLs only.
 
@@ -156,8 +156,8 @@ fn directory_is_writable(directory: &Path) -> bool {
     }
 }
 
-/// The channel of the running build, like the release branches: a `-beta.N` version is on the
-/// beta channel. It is also the update channel until the user chooses one (#466).
+/// Any prerelease identifier puts the running build on the beta channel. All other builds use
+/// the stable channel. This is the update channel until the user chooses one (#466).
 pub fn channel_of(version: &semver::Version) -> &'static str {
     if version.pre.is_empty() { "stable" } else { "beta" }
 }
@@ -208,8 +208,7 @@ fn installable(release: &GithubRelease, channel: &str) -> Option<(semver::Versio
 /// A release download of the project's owner: `https://github.com/<owner>/<repository>/releases/download/…`.
 /// The repository's name is not checked. GitHub still answers the API at a renamed repository's
 /// old name, and the downloads it lists then carry the new name: checking the name would empty
-/// the beta channel and the release list without a word once the repository is renamed (Issue
-/// #456). What proves a download is its signature (`requireSignedVersion`); this only keeps the
+/// the release list after a repository rename (Issue #456). What proves a download is its signature (`requireSignedVersion`); this only keeps the
 /// updater on the owner's GitHub release files.
 fn project_download(url: &Url) -> bool {
     let plain = url.scheme() == "https"
