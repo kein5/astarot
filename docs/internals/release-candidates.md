@@ -418,15 +418,15 @@ Stop delivery in this order.
 
    The CPUI app (0.9.0-beta.1 on) does not install updates either: it tells of a newer version and can fetch and verify its file, but the user installs it. A CPUI beta published without `latest.json` is not announced in the app at all. When users of the CPUI app already have the faulty version, say in its notes where the fix is (the fix's release page) and how to install it by hand: run the fix's installer, which keeps the install folder, settings and models; replace the AppImage file with the new one; or install the ZIP or tar.gz again as for any update ("Updates" in the user guide's installation page). Say the same at the top of the fix's notes.
 
-   Nothing checks a file installed by hand before it runs. The CPUI app's signature check covers only the file it fetches itself, and the SHA-256 built into the installer covers the ZIP the installer downloads, not the installer. So the notes also tell users to check the file's build provenance before they run or replace anything, naming the fix's own workflow (`release.yml` for Windows, `build-linux.yml` for Linux) and commit, as `tools/prepare_release.py` does:
+   Nothing checks a file installed by hand before it runs. The CPUI app's signature check covers only the file it fetches itself, and the SHA-256 built into the installer covers the ZIP the installer downloads, not the installer. So the notes also tell users to check the file's build provenance before they run or replace anything, naming the fix's own workflow (`release.yml` for Windows, `build-linux.yml` for Linux) and the commit its files were built from, as `tools/prepare_release.py` does:
 
    ```sh
    gh attestation verify <file> --repo kein5/astarot \
      --signer-workflow kein5/astarot/.github/workflows/<workflow> \
-     --source-digest <the fix's commit>
+     --source-digest <the commit the fix's files were built from>
    ```
 
-   "Check your download" in the user guide's installation page says how to install the GitHub CLI and what to do when the check fails.
+   That commit is the one the candidates were built from, which the fix's tag `v<version>` points at (the draft's target, `CANDIDATE_COMMIT` in `prepare-release.yml`). It is not the commit of the fix itself: the fix reaches `release/X.Y` by cherry-pick, followed by the version bump, and the check fails with that commit even for the right file. "Check your download" in the user guide's installation page says how to install the GitHub CLI and what to do when the check fails.
 
 4. After the fix (or a revert of the change that caused the problem) is in `main`, release the fix according to whether a newer minor beta (`X'.Y'.0-beta.N`) is already published:
    - **When no newer minor beta is published:** cherry-pick the fix onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`) with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version). Publishing `X.Y.(Z+1)` moves both `releases/latest` and `beta/latest.json` on `updater-channels` on to the fix, so users of the Tauri app who had already updated to the faulty version also get the fix through in-app updates. Users of the CPUI app install it by hand (step 3).
@@ -894,15 +894,15 @@ CPUIのアプリをTauriのアプリの利用者に届けないあいだは（�
 
    CPUIのアプリ（0.9.0-beta.1から）も、更新を自分では入れません。新しい版を知らせ、そのファイルを取得して確かめることはできますが、入れるのは利用者です。`latest.json`なしで公開したCPUIのベータ版は、アプリの中では知らされもしません。CPUIのアプリの利用者がすでに問題の版を使っているときは、問題の版のノートに、修正版の場所（修正版のリリースのページ）と、手で入れる方法を書きます。修正版のインストーラーを実行する（インストール先のフォルダー、設定、モデルはそのまま）、AppImageのファイルを新しいものに置き換える、ZIPとtar.gzはふだんの更新と同じく入れ直す（利用者ガイドのインストールのページの「更新」）、のどれかです。修正版のノートの先頭にも同じことを書きます。
 
-   手で入れるファイルは、実行する前に何にも確かめられません。CPUIのアプリの署名の確かめは、アプリが自分で取得したファイルだけが対象です。インストーラーに組み込んだSHA-256は、インストーラーが取得するZIPを確かめるもので、インストーラー自身は確かめません。そのため、ノートには、実行や置き換えの前にファイルのビルドの来歴を確かめるよう書きます。`tools/prepare_release.py`と同じく、修正版のワークフロー（Windowsは`release.yml`、Linuxは`build-linux.yml`）とコミットを指定します。
+   手で入れるファイルは、実行する前に何にも確かめられません。CPUIのアプリの署名の確かめは、アプリが自分で取得したファイルだけが対象です。インストーラーに組み込んだSHA-256は、インストーラーが取得するZIPを確かめるもので、インストーラー自身は確かめません。そのため、ノートには、実行や置き換えの前にファイルのビルドの来歴を確かめるよう書きます。`tools/prepare_release.py`と同じく、修正版のワークフロー（Windowsは`release.yml`、Linuxは`build-linux.yml`）と、修正版のファイルを組んだコミットを指定します。
 
    ```sh
    gh attestation verify <ファイル> --repo kein5/astarot \
      --signer-workflow kein5/astarot/.github/workflows/<ワークフロー> \
-     --source-digest <修正版のコミット>
+     --source-digest <修正版のファイルを組んだコミット>
    ```
 
-   GitHub CLIの入れ方と、確かめが失敗したときにすることは、利用者ガイドのインストールのページの「ダウンロードを確かめる」にあります。
+   このコミットは候補を組んだコミットで、修正版のタグ`v<版>`が指すものです（下書きの対象、`prepare-release.yml`の`CANDIDATE_COMMIT`）。修正そのもののコミットではありません。修正はcherry-pickで`release/X.Y`に入り、そのあとに版上げが続くので、修正のコミットを指定すると、正しいファイルでも確かめは失敗します。GitHub CLIの入れ方と、確かめが失敗したときにすることは、利用者ガイドのインストールのページの「ダウンロードを確かめる」にあります。
 
 4. 修正（または問題となった変更の取り消し）を`main`へ入れたあと、新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）がすでに公開されているかに応じて修正版を出します。
    - **新しいマイナー系統のベータ版が公開されていない場合:** `release/X.Y`へcherry-pickして[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で新しいパッチ版（`X.Y.(Z+1)`）を公開します。公開すると`releases/latest`と`updater-channels`の`beta/latest.json`の両方が修正版へ進み、すでに問題のある版へ更新していたTauriのアプリの利用者も、アプリ内更新で修正版を受け取れます。CPUIのアプリの利用者は、手で入れます（3）。
