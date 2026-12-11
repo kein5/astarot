@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 use astarot_i18n::{Key, errors, tr};
 use cpui::{Response, Ui};
-use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, SwitchOptions, scaled_switch, setting_row_with_focus, status_readout};
 use serde_json::Value;
 
 use crate::core_link::{CoreError, CoreLink, RequestSlot, endpoint};
@@ -155,7 +155,7 @@ pub fn switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, wr
         let mut focused = false;
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let mut shown = row.on;
-            let response = ui.switch(&mut shown, "").disabled(disabled).aria_label(&label).row_description(description.as_deref()).response();
+            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: description.as_deref(), ..SwitchOptions::default() });
             land(ui, page, row.id, &response, disabled);
             pressed = response.changed();
             focused = response.focused();
@@ -781,5 +781,34 @@ mod tests {
         texts.settle("folder", "C:\\logs", true, false);
         assert!(!texts.is_changed("folder"));
         assert!(texts.take_left().is_empty());
+    }
+
+    /// P2 #13 of the impeccable critique: CPUI's switch keeps its 36 × 20 px target at any UI
+    /// scaling, so every switch of these screens is `segal_cpui::scaled_switch`, whose target
+    /// grows with the scaling.
+    #[test]
+    fn every_switch_takes_a_target_that_grows_with_the_ui_scaling() {
+        // Put together here, so that this test does not find itself.
+        let bare = ["ui", ".switch("].concat();
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut checked = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).expect("the sources") {
+                let path = entry.expect("a source").path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|extension| extension != "rs") {
+                    continue;
+                }
+                let source = std::fs::read_to_string(&path).expect("a source");
+                // Read without spaces, so a call split over lines is found too.
+                let code: String = source.chars().filter(|c| !c.is_whitespace()).collect();
+                assert!(!code.contains(&bare), "{} places CPUI's switch on its own target", path.display());
+                checked += 1;
+            }
+        }
+        assert!(checked > 40, "the sources were read ({checked})");
     }
 }

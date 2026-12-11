@@ -19,7 +19,7 @@ use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Rect, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, ToastTone, danger_theme, group, idle_danger_theme, progress, status_readout, toast};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastTone, danger_theme, group, idle_danger_theme, progress, scaled_switch, status_readout, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
 use crate::language_settings::LanguageView;
@@ -542,7 +542,7 @@ impl ControlPanel {
             ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
                 ui.text(&name).w_fill().text_size(theme.typography.body).truncate();
                 let mut shown = on;
-                let response = ui.switch(&mut shown, "").disabled(disabled).aria_label(&name).response();
+                let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&name), at_row_end: true, ..SwitchOptions::default() });
                 if !disabled {
                     stops.add(&response);
                 }
@@ -589,11 +589,8 @@ impl ControlPanel {
             // The switch shows the core's state. A blocked one stays pressable: its press says
             // why it cannot turn on.
             let mut shown = switch.on;
-            let response = ui
-                .switch(&mut shown, "")
-                .disabled(!cx.ready || !switch.pressable())
-                .aria_label(&said)
-                .response();
+            let disabled = !cx.ready || !switch.pressable();
+            let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&said), at_row_end: true, ..SwitchOptions::default() });
             // A switch that takes no press takes no keyboard either: Tab's next stop is the
             // control after it.
             if cx.ready && switch.pressable() {

@@ -143,7 +143,8 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | In CPUI 0.2.0 | Effect | What Segal does |
 |---|---|---|
 | The knob of a switch that is off is white in every theme; on, it takes the accent's text color (`paint.rs`) | The off knob reaches 3:1 on its track, but it is not a step and has no hue of the base (rule 10). The Tauri app's off knob is `--dark_300_color` (`#e0dbe6`). On, both apps draw the knob in the text color of the primary fill (Dark Plum in the default theme) | Nothing. The tests check both knobs on their tracks |
-| A switch is 36 × 20 px at any scaling | Recorded in the [inventory](segal-inventory.md) | Nothing |
+| A switch's track is 36 × 20 px at any scaling, and only the track and its words take the pointer | At 200% the switch takes a quarter of the target it would if it scaled (impeccable critique P2 #13) | `scaled_switch` stands it in a box as large as the track would be at the scaling, and a press in the box toggles it |
+| A slider is 16 px tall at any scaling, its thumb too | Its target does not grow taller with the scaling | Nothing: a press beside the slider cannot give it a value. Recorded in the [inventory](segal-inventory.md) |
 | One color (`border_strong`) is the outline button's edge, a field's edge under the pointer and the track of a switch while off | A field's edge does not change under the pointer, except in the combobox, which scopes it | The color is the field border, which every one of those jobs can take |
 | CPUI mixes some fills itself: the default button 5% and 10% toward its text under the pointer and pressed, the outline and ghost buttons 6% toward their text when pressed, and the sidebar's selection at half strength under the pointer | These fills are not steps of a scale | Each lies between two roles; left as CPUI draws it |
 | The outline button rests on `surface`, not on no fill | The Tauri app's quiet and danger buttons have no fill | Left as CPUI draws it |
@@ -295,7 +296,8 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 | CPUI 0.2.0 の挙動 | 影響 | Segal の対応 |
 |---|---|---|
 | オフのスイッチのつまみは、どのテーマでも白。オンのときはアクセントの上の文字の色を取る（`paint.rs`） | オフのつまみはトラックの上で 3:1 に届きますが、階調の段ではなく、ベースの色相も持ちません（決まり10）。Tauri 版のオフのつまみは `--dark_300_color`（`#e0dbe6`）です。オンのつまみは、どちらのアプリでも主な塗りの上の文字の色（既定のテーマでは Dark Plum）です | なし。試験は、オンとオフの両方のつまみをトラックの上で確かめます |
-| スイッチは UI の拡大率によらず 36 × 20 px | [棚卸し](segal-inventory.md)に記録済み | なし |
+| スイッチのトラックは UI の拡大率によらず 36 × 20 px で、ポインターを受けるのはトラックとその文字だけ | 200% では、拡大した場合の4分の1の範囲しか押せない（impeccable の批評の P2 #13） | `scaled_switch` が、その倍率でトラックが取るはずの大きさの箱にスイッチを置き、箱の中を押せば切り替える |
+| スライダーは拡大率によらず高さ 16 px で、つまみも同じ | 押せる範囲が拡大率に合わせて高くならない | なし。スライダーの横を押しても値を決められないため。[棚卸し](segal-inventory.md)に記録済み |
 | 1つの色（`border_strong`）が、輪郭のボタンの縁、ポインターの下の入力欄の縁、オフのスイッチのトラックを兼ねる | 入力欄の縁はポインターの下で変わりません。コンボボックスだけは絞ったテーマで変えます | どの仕事にも使える入力欄の枠線の色にしています |
 | CPUI がいくつかの塗りを自分で混ぜる。既定のボタンはポインターの下で文字の色へ 5%、押すと 10%、輪郭のボタンと枠のないボタンは押すと文字の色へ 6%、サイドバーはポインターの下で選択の色を半分の濃さで描く | これらの塗りは階調の段ではありません | どれも2つの役割の間の色です。CPUI の描くままにしています |
 | 輪郭のボタンは塗りなしではなく `surface` の上に描く | Tauri 版の quiet と danger のボタンには塗りがありません | CPUI の描くままにしています |

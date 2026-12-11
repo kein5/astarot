@@ -47,8 +47,9 @@ pub use tokens::{
     UI_SCALING_MAX, UI_SCALING_MIN, contrast_ratio, tint_over,
 };
 pub use widgets::{
-    ConfirmDialog, DangerButton, SIDEBAR_COMPACT_WIDTH_BASE, SIDEBAR_WIDTH_BASE, SidebarEntry, ToastPlacement, ToastTone,
-    combobox, confirm_dialog, danger_button, danger_theme, dialog, focus_when_shown, fold, group, idle_danger_theme, place_toasts, progress, separator,
-    sidebar, sidebar_action, sidebar_compact_width, sidebar_entry, sidebar_group, sidebar_group_rule, sidebar_item,
-    sidebar_width, tab_panel, tabs, toast,
+    ConfirmDialog, DangerButton, SIDEBAR_COMPACT_WIDTH_BASE, SIDEBAR_WIDTH_BASE, SidebarEntry, SwitchOptions,
+    ToastPlacement, ToastTone,
+    combobox, confirm_dialog, danger_button, danger_theme, dialog, focus_when_shown, fold, group, idle_danger_theme, place_toasts, progress,
+    scaled_switch, separator, sidebar, sidebar_action, sidebar_compact_width, sidebar_entry, sidebar_group,
+    sidebar_group_rule, sidebar_item, sidebar_width, tab_panel, tabs, toast,
 };

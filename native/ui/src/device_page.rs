@@ -29,7 +29,7 @@ use astarot_i18n::keys::{voice, voice_ui, vr_panel};
 use astarot_i18n::{Key, tr};
 use cpui::accesskit::Role;
 use cpui::{Rect, Ui};
-use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, SwitchOptions, scaled_switch, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -864,7 +864,7 @@ impl DevicePage {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 let disabled = !ready || auto_pending;
                 let mut shown = auto;
-                let response = ui.switch(&mut shown, tr!(text::LABEL_AUTO_SELECT)).disabled(disabled).aria_label(&named(text::LABEL_AUTO_SELECT)).row_description(description.as_deref()).response();
+                let response = scaled_switch(ui, theme, &mut shown, tr!(text::LABEL_AUTO_SELECT), SwitchOptions { disabled, name: Some(&named(text::LABEL_AUTO_SELECT)), description: description.as_deref(), ..SwitchOptions::default() });
                 land(ui, page, source.device_row(), &response, disabled);
                 auto_pressed = response.changed() && !disabled;
                 focused |= response.focused();
@@ -999,7 +999,7 @@ impl DevicePage {
             let mut focused = false;
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                 let mut shown = on;
-                let response = ui.switch(&mut shown, "").disabled(disabled).aria_label(&said).response();
+                let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&said), ..SwitchOptions::default() });
                 land(ui, page, source.check_row(), &response, disabled);
                 pressed = response.changed() && !disabled;
                 focused = response.focused();
