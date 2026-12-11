@@ -125,7 +125,7 @@ def pointer_location():
 def unwind_on_termination():
     """Let the AppImage and pointer contexts finish when the display guard terminates pytest."""
     def stop(signum, frame):
-        raise SystemExit(128 + signum)
+        pytest.exit("AppImage test received SIGTERM", returncode=128 + signum)
 
     previous = signal.signal(signal.SIGTERM, stop)
     try:
