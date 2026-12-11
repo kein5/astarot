@@ -4,8 +4,8 @@ status: accepted
 era: rust-core
 validity: current
 implementation_status: partial
-implementation_checked: 2026-12-09
-implementation_note: CPUI のクレート（native/segal-cpui、native/platform、native/ui、native/ui-vr、native/overlay、native/i18n、native/app）は main にあり、cpui は 0.2.0 に固定している。配布しているのは Tauri のアプリで、CPUI のアプリ（astarot-app）は配布物に入れていない（Cargo.toml の default-members は src-tauri だけ）。どの画面まで移したかは、この ADR を書くときには確かめていない。
+implementation_checked: 2026-12-11
+implementation_note: "CPUI のクレート（native/segal-cpui、native/platform、native/ui、native/ui-vr、native/overlay、native/i18n、native/app）は main にあり、cpui は 0.2.0 に固定している。PR #2155 で候補とリリースのビルドが CPUI のアプリ（astarot-app）に切り替わり、0.9.0 のベータの配布物は CPUI のアプリだけを入れる（本文の冒頭の決定の注記）。Tauri のアプリ（src-tauri）はリポジトリに残り、正式版は Tauri のアプリの 0.8.x のままである。2026-12-11 に確かめた範囲では、CPUI のアプリはヘッドセットの中に VR の UI を描かない。astarot-app は native/ui-vr を使わず、中核に VR パネルの描画先を渡していない（native/core/src/controller/services.rs の既定は描画先なし）。Wayland のセッションでは、グローバルのホットキーがない（native/app/src/hotkeys.rs）。ほかの画面がどこまで移ったかは確かめていない。"
 evidence:
   - docs/adr/adr-021-native-ui-on-cpui.md
   - docs/adr/adr-010-frontend-stack.md
@@ -19,7 +19,11 @@ evidence:
   - native/overlay
   - native/i18n
   - native/app
+  - native/core/src/controller/services.rs
   - src-tauri/src/vr_panel_surface.rs
+  - tools/build_linux.py
+  - tools/rust_licenses.py
+  - docs/internals/release-candidates.md
   - AGENTS.md
   - DESIGN.md
   - PRODUCT.md
@@ -33,6 +37,13 @@ Related: [ADR-010](adr-010-frontend-stack.md) (the frontend stack, which this AD
 Status: Accepted. The maintainers decided the migration on 2026-12-05, and its first step entered `main` that day (PR #1859). On 2026-12-09 they decided to record it as this ADR and to replace ADR-010 with it.
 
 This ADR applies to the app in this repository, ASTAROT. The premises at the time of writing are ASTAROT 0.8.0 on the Rust core layout (`rust-core`), with 0.9.0 in development on `main`.
+
+> **Decision note** (2026-12-11, PR #2155, which switches the candidate and release builds to the CPUI app): The maintainers decided that the betas of 0.9.0, from 0.9.0-beta.1, ship the CPUI app only. No beta of 0.9.0 ships the Tauri app. The betas are for checking the CPUI app on real PCs before a stable release ships it. This answers part of the first item of section 7 (Open questions), and it takes precedence over the parts of section 2 (Decision) that it touches. The body below is kept as the record of the time it was written.
+>
+> - **Scope**: the decision covers the betas of 0.9.0 only. The maintainers decide whether the stable 0.9.0 ships the CPUI app from the results of checking the betas on real PCs. The release that retires the Tauri app is still open.
+> - **Decision 2**: until then, the stable release stays 0.8.x, the Tauri app. The update channels do not offer the CPUI beta to users of the Tauri app. It is downloaded by hand from its release page.
+> - **Decision 3**: on 2026-12-11 the CPUI app does not yet keep everything that decision 3 keeps. For example, it does not draw the VR UI in the headset, and it has no hotkeys on a Wayland session, where the Tauri app has them. The betas ship it without these, as an exception for the betas of 0.9.0 only. Decision 3 itself does not change.
+> - **ADR-020, section 2 (Decision), item 4 (keep unfinished work off the user-facing UI on `main`)**: shipping the CPUI app before its migration ends connects unfinished work to the screens that beta users see. The maintainers accepted this as an exception for the betas of 0.9.0 only. ADR-020 carries a note on it.
 
 ## 1. Context
 
@@ -132,6 +143,13 @@ Related: [ADR-010](adr-010-frontend-stack.md)（フロントエンドのスタ�
 Status: 採用。保守担当者は 2026-12-05 に移行を決め、最初の段は同じ日に `main` に入った（PR #1859）。2026-12-09 に、この決定をこの ADR に記録し、ADR-010 をこの ADR で置き換えると決めた。
 
 この ADR は、このリポジトリのアプリ ASTAROT に当てはまる。書いた時点の前提は、Rust の中核の構成（`rust-core`）の ASTAROT 0.8.0 で、`main` では 0.9.0 を開発している。
+
+> **決定の注記**（2026-12-11、PR #2155。候補とリリースのビルドを CPUI のアプリに切り替える）：保守担当者は、0.9.0 のベータを、0.9.0-beta.1 から CPUI のアプリだけで出すと決めた。Tauri のアプリを入れた 0.9.0 のベータは出さない。ベータは、正式版で出す前に CPUI のアプリを実機で確かめるためのものである。この注記は 7（未決のこと）の 1 つめの項目の一部に答え、2（決定）のうち触れる部分では本文より優先する。以下の本文は、書いた時点の記録として残す。
+>
+> - **範囲**：この決定は 0.9.0 のベータだけに当てはまる。0.9.0 の正式版で CPUI のアプリを出すかは、ベータを実機で確かめた結果から、保守担当者が決める。Tauri のアプリをやめるリリースは、まだ決めていない。
+> - **決定 2**：それまでの正式版は、Tauri のアプリの 0.8.x のままである。更新のチャンネルは、CPUI のベータを Tauri のアプリの利用者に届けない。ベータは、そのリリースのページから手でダウンロードする。
+> - **決定 3**：2026-12-11 の時点で、CPUI のアプリは、決定 3 が守るものをまだすべては守っていない。たとえば、ヘッドセットの中に VR の UI を描かない。Wayland のセッションでは、Tauri のアプリにはあるホットキーがない。ベータはこれらを欠いたまま出す。0.9.0 のベータだけの例外であり、決定 3 そのものは変えない。
+> - **ADR-020 の 2（決定）の 4（`main` に入れる未完成の作業は利用者向けの UI につながない）**：移行が終わる前に CPUI のアプリを出すと、未完成の作業が、ベータの利用者の見る画面につながる。保守担当者は、これを 0.9.0 のベータだけの例外として認めた。ADR-020 にもこのことの注記がある。
 
 ## 1. Context（背景）
 

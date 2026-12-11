@@ -40,7 +40,7 @@ pub use tray::{
     TrayAction, TrayHandler, TrayLabels, TrayMenuEntry, TrayOutcome, TrayService, TrayState, TrayVoice,
     tray_menu,
 };
-pub use updater::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateMode, UpdateService};
+pub use updater::{UpdateChannel, UpdateCheckResult, UpdateFetchProgress, UpdateFetchResult, UpdateInstallResult, UpdateMode, UpdateService};
 pub use window_chrome::{
     ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, NoopWindowChrome, WindowChrome, WindowRect, WorkArea,
 };

@@ -652,6 +652,21 @@ impl SettingsApp {
         self
     }
 
+    /// Says, once the window shows, that the update the last run installed when it ended could
+    /// not be put in place, and that this run is the version that ran before. It stays until it
+    /// is closed.
+    #[must_use]
+    pub fn with_update_not_installed(mut self) -> Self {
+        self.notices.add(Notice {
+            tone: NoticeTone::Failed,
+            text: tr!(text::updater::NOT_INSTALLED).to_string(),
+            key: "update_not_installed".to_owned(),
+            sticky: true,
+            replaces: None,
+        });
+        self
+    }
+
     /// Disables opt-in benchmark environment hooks for deterministic unit/offscreen tests.
     #[must_use]
     pub fn with_bench_disabled(mut self) -> Self {
@@ -1639,6 +1654,11 @@ impl App for SettingsApp {
         if let Some(wait) = self.updater.poll(self.core_link.as_deref(), &self.config) {
             ui.request_repaint_after(wait);
         }
+        // An update that is ready restarts the app, as the user's press on its button asked:
+        // the restart, once the core has stopped, puts it in place.
+        if self.updater.take_restart() {
+            self.platform.commands.send(AppCommand::Restart);
+        }
         // The check, the update channel and the check at start exist only for copies that look
         // for updates.
         if !matches!(self.platform.updater.mode(), astarot_platform::UpdateMode::Install | astarot_platform::UpdateMode::Manual) {
@@ -2153,6 +2173,12 @@ impl App for SettingsApp {
         // sent, and a folder of the logs saved with "Open" is opened once it is taken.
         if let Some(link) = self.core_link.clone() {
             let _ = self.advanced.poll_away(&link, Instant::now());
+        }
+        // Also while no window draws (a minimized one draws no frame): an install that has ended
+        // woke the app, and a ready one restarts it as the user's press asked, as in a frame.
+        self.updater.poll_install();
+        if self.updater.take_restart() {
+            self.platform.commands.send(AppCommand::Restart);
         }
         for command in self.platform.commands.drain() {
             match self.apply_command(command) {

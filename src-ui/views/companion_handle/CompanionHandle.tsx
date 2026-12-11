@@ -19,6 +19,7 @@ import { FROM_X, FROM_Y } from "./CompanionHandle.css.ts";
 import { useTauriListener } from "../../logics/common/useTauriListener.ts";
 import { useLatestAsync } from "../../logics/common/useLatestAsync.ts";
 import { MIC_MUTED_KEY } from "../../logics/voice/micMuted.ts";
+import { keepRepaintingWhole } from "../../logics/common/wholeRepaint.ts";
 
 // The tray companion's hexagram (the setting TRAY_COMPANION_HEXAGRAM, Issue #355): a magic
 // circle around a hexagram, the shape of the ASTAROT symbol. It hides at a screen edge (the
@@ -282,6 +283,11 @@ export const CompanionHandle = ({ bridge = companionBridge }: { bridge?: Compani
         const timer = setTimeout(gone, RETRACT_MS);
         return () => clearTimeout(timer);
     }, [leaving, bridge]);
+
+    // WebKitGTK 2.54 without the GPU keeps only the last change of a transparent window, as this one
+    // always is: when the app's shell says so, the page draws itself whole on every frame while it
+    // is out (wholeRepaint.ts).
+    useEffect(() => (out ? keepRepaintingWhole() : undefined), [out]);
 
     if (!layout?.out) return null;
     const edge: Edge = isEdge(layout.edge) ? layout.edge : "right";

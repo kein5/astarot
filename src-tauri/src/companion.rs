@@ -885,7 +885,7 @@ fn panel_beside(edge: Edge, centre: (i32, i32), plate: f64, size: (u32, u32), wo
 }
 
 fn build_handle<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Result<WebviewWindow<R>> {
-    crate::webview_environment::window(manager, HANDLE, WebviewUrl::App("companion-handle.html".into()))
+    let builder = crate::webview_environment::window(manager, HANDLE, WebviewUrl::App("companion-handle.html".into()))
         .title(HANDLE_TITLE)
         .decorations(false)
         .transparent(true)
@@ -896,8 +896,18 @@ fn build_handle<R: Runtime, M: Manager<R>>(manager: &M) -> tauri::Result<Webview
         .focused(false)
         // Clicked, never focused: the game keeps the keyboard.
         .focusable(false)
-        .visible(false)
-        .build()
+        .visible(false);
+    // WebKitGTK 2.54 without the GPU keeps only the last change of a transparent page; the page
+    // then draws itself whole on every frame (whole_repaint.rs).
+    #[cfg(target_os = "linux")]
+    let builder = match crate::whole_repaint::script() {
+        Some(script) => {
+            crate::startup_log("Tray companion hexagram repaints whole: WebKitGTK draws without the GPU");
+            builder.initialization_script(script)
+        }
+        None => builder,
+    };
+    builder.build()
 }
 
 /// The monitors connected now, numbered left to right, then top to bottom.

@@ -37,6 +37,8 @@ mod portal_shortcut_worker;
 mod portal_screencast;
 #[cfg(target_os = "linux")]
 mod vr_panel_surface;
+#[cfg(target_os = "linux")]
+mod whole_repaint;
 #[cfg(not(target_os = "linux"))]
 mod portal_screencast {
     //! Sharing a window through the XDG ScreenCast portal exists only on Linux desktops.
@@ -329,8 +331,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // Windows: a bare Alt or F10 does not freeze a window in an unseen menu (Issue #2144).
         .plugin(key_menu::plugin())
-        // In-app updates (app_update.rs). The window gets no updater permission: the UI goes
-        // through the app_update_* commands, which only the main window may call.
+        // In-app updates (app_update.rs). No window gets updater permission: the UI goes
+        // through the app_update_* commands, which only the main and settings windows may call.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(app_update::AppUpdateState::default())
         .manage(quick_chat::QuickChatState::default())

@@ -127,6 +127,28 @@ impl Writes {
     pub fn refuse_for_test(&mut self, id: &'static str, words: &str) {
         self.refusals.insert(id, words.to_owned());
     }
+
+    /// Takes a change of the row as sent and not yet answered, for a screen drawn without a core.
+    /// As [`Self::send`] does, it takes away the row's last refusal.
+    #[doc(hidden)]
+    pub fn hold_for_test(&mut self, id: &'static str) {
+        self.refusals.remove(id);
+        self.codes.remove(id);
+        self.pending.push((id, RequestSlot::new()));
+    }
+
+    /// Takes the core's answer to a change held by [`Self::hold_for_test`] as given: saved, or
+    /// refused with `refused`.
+    #[doc(hidden)]
+    pub fn answer_for_test(&mut self, id: &'static str, refused: Option<&str>) {
+        self.pending.retain(|(row, _)| *row != id);
+        if let Some(words) = refused {
+            self.refusals.insert(id, words.to_owned());
+        }
+        if !self.ended.contains(&id) {
+            self.ended.push(id);
+        }
+    }
 }
 
 /// A row with one switch: a setting that is on or off.
