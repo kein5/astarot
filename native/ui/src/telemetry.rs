@@ -429,12 +429,14 @@ impl Telemetry {
     /// Draws the setting's row content: the switch, the note while the notice is unanswered,
     /// and what gets sent. `placed` is told of the switch right after it is declared, while
     /// it can be pressed: its host makes it a stop of Tab and what a search result leads to.
+    /// The switch carries `description`, its row's description, for assistive technology.
     /// Returns whether the switch has the keyboard.
     pub fn show_setting(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
         link: Option<&CoreLink>,
+        description: &str,
         placed: &mut dyn FnMut(&mut Ui<'_>, &cpui::Response),
     ) -> bool {
         let label = tr!(setting_text::telemetry::LABEL).to_string();
@@ -443,7 +445,7 @@ impl Telemetry {
         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             let mut shown = state.shown();
             let disabled = self.state.is_none() || self.is_answering() || link.is_none();
-            let switch = ui.switch(&mut shown, "").disabled(disabled).aria_label(&label).response();
+            let switch = ui.switch(&mut shown, "").disabled(disabled).aria_label(&label).aria_description(description).response();
             if !disabled {
                 placed(ui, &switch);
             }

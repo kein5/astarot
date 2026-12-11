@@ -23,7 +23,7 @@ use astarot_i18n::keys::{main_page, quick_chat};
 use astarot_i18n::tr;
 use astarot_platform::{Chord, HotkeyBinding, HotkeyError, HotkeyId, HotkeyService};
 use cpui::{Key, KeyCode, Shortcut, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, endpoint};
@@ -457,7 +457,7 @@ impl HotkeysPage {
                         keys.as_deref().map(shown_keys).unwrap_or_else(|| text::UNASSIGNED_PLACEHOLDER.to_string())
                     };
                     let said = [label.as_str(), words.as_str()].join(": ");
-                    let field = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).response();
+                    let field = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).row_description(description.as_deref()).response();
                     land(ui, page, id, &field, disabled);
                     focused |= field.focused();
                     if recording {
@@ -481,7 +481,7 @@ impl HotkeysPage {
                     // A saved value this screen cannot read is still keys to clear: only an
                     // action with none saved has nothing to clear.
                     let cannot_clear = disabled || saved.get(action).is_none_or(Value::is_null);
-                    let clear = ui.button(own_text::CLEAR.to_string()).small().outline().disabled(cannot_clear).aria_label(&clear_words).response();
+                    let clear = ui.button(own_text::CLEAR.to_string()).small().outline().disabled(cannot_clear).aria_label(&clear_words).row_description(description.as_deref()).response();
                     if !cannot_clear {
                         page.tab_stop(&clear);
                     }

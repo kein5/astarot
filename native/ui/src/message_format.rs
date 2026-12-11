@@ -305,12 +305,12 @@ impl FormatEditor {
                     let (first, second) = if fields.translation_first { (&translated, &original) } else { (&original, &translated) };
                     let order = [first.as_str(), second.as_str()].join(" → ");
                     let said = tr!(format_text::settings::SWAP_ORDER, first = first).to_string();
-                    let button = ui.button(&order).small().outline().disabled(disabled).aria_label(&said).response();
+                    let button = ui.button(&order).small().outline().disabled(disabled).aria_label(&said).aria_description(&description).response();
                     land(ui, page, id, &button, disabled);
                     swap = button.clicked();
                     any_focused |= button.focused();
                     let said = [format_text::settings::TITLE.to_string(), common_text::RESET_TO_DEFAULT.to_string()].join(": ");
-                    let button = ui.button(tr!(common_text::RESET_TO_DEFAULT)).small().ghost().disabled(disabled).aria_label(&said).response();
+                    let button = ui.button(tr!(common_text::RESET_TO_DEFAULT)).small().ghost().disabled(disabled).aria_label(&said).aria_description(&description).response();
                     if !disabled {
                         page.tab_stop(&button);
                     }
@@ -322,7 +322,7 @@ impl FormatEditor {
                     let name = name.to_string();
                     ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                         ui.text(&name).w_fill().text_size(small).text_color(quiet);
-                        let response = ui.text_input(value).w(160.0).disabled(disabled).aria_label(&name).response();
+                        let response = ui.text_input(value).w(160.0).disabled(disabled).aria_label(&name).aria_description(&description).response();
                         if !disabled {
                             page.tab_stop(&response);
                         }

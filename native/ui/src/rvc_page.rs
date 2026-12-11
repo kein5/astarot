@@ -576,7 +576,7 @@ impl RvcPage {
                     let label = voice_ui::SELECT_RVC_LABEL.to_string();
                     let description = voice_ui::SELECT_RVC_PENDING.to_string();
                     setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-                        let button = ui.button(voice_ui::SELECT_RVC.to_string()).small().primary().disabled(locked).response();
+                        let button = ui.button(voice_ui::SELECT_RVC.to_string()).small().primary().disabled(locked).aria_description(&description).response();
                         land(ui, page, rows::SELECT, &button, locked);
                         if button.clicked()
                             && !locked
@@ -645,7 +645,7 @@ impl RvcPage {
                     setting_row_with_focus(ui, theme, &label, None, |ui| {
                         ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
-                                let spec = TextSpec { id, name: &label, saved: &saved_path, width: None, disabled: locked, pending: saving };
+                                let spec = TextSpec { id, name: &label, description: None, saved: &saved_path, width: None, disabled: locked, pending: saving };
                                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                                 let words = if extension.is_some() { path_picker::CHOOSE_FILE } else { path_picker::CHOOSE_FOLDER }.to_string();
                                 let pick_off = locked || !dialogs.is_available() || dialogs.is_pending(&picker(name));
@@ -862,7 +862,7 @@ impl RvcPage {
         let (mut focused, mut submitted) = (false, false);
         setting_row_with_focus(ui, theme, &label, None, |ui| {
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                let spec = TextSpec { id, name: &label, saved: &shown, width: Some(120.0), disabled: locked, pending: saving };
+                let spec = TextSpec { id, name: &label, description: None, saved: &shown, width: Some(120.0), disabled: locked, pending: saving };
                 (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
                 said_under(ui, theme, None, self.texts.problem(id));
             });

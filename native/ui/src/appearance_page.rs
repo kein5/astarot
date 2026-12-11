@@ -228,7 +228,7 @@ impl AppearancePage {
                 }
                 // The screen keeps the language it started in: the saved one shows after a restart.
                 if saved != astarot_i18n::language() {
-                    let response = restart_offer(ui, theme, &tr!(restart_text::BADGE).to_string(), &tr!(restart_text::RESTART_NOW).to_string());
+                    let response = restart_offer(ui, theme, &tr!(restart_text::BADGE).to_string(), &tr!(restart_text::RESTART_NOW).to_string(), None);
                     page.tab_stop(&response);
                     restart = response.clicked();
                 }
