@@ -45,12 +45,12 @@ use astarot_speech_server::{Code as SpeechCode, Profile};
 use astarot_tts::Code as TtsCode;
 use astarot_tts::converted::{Chunks, ConversionSpeaker, ConvertedSpeechRouter, SpeakError};
 use astarot_tts::engines::EngineClient;
-use astarot_tts::in_app_voicevox::InAppVoicevox;
+use astarot_tts::in_app_voicevox::{InAppVoicevox, Placement};
 use astarot_tts::listener::{ListenerMonitor, ListenerMonitors, ProcessExit};
 use astarot_tts::message_hook::{TranscriptUpdate, TranslationTarget, chat_event, microphone_event, microphone_original_event};
 use astarot_tts::playback::{AudioRouter, FirstAudio, Frames, Monitor, OutputSink, SpeechRouter};
 use astarot_tts::scheduler::{BusOptions, MonitorRequest, Synthesizer};
-use astarot_tts::settings::{self as tts_settings, VoiceSettings};
+use astarot_tts::settings::{self as tts_settings, VoiceSettings, VoicevoxAsk};
 use astarot_tts::{AudioFrame, CancelToken, SpeechCppTts, SpeechError, TtsError, VoiceEventBus};
 use astarot_voice_conversion::direct::{ConvertedFactory, PassthroughFactory};
 use astarot_voice_conversion::runtime::{RuntimeSetup, SetupOptions, SetupRequest};
@@ -1958,9 +1958,11 @@ impl Core {
         });
         // A start that would be refused reads in no role, and loads nothing.
         let roles = Voice::roles_of(self, &settings, self.config().read(keys::ENABLE_TRANSLATION)).unwrap_or_default();
-        // Where in-app VOICEVOX's worker runs and what its start asked for (of the same worker),
-        // and the devices the speech accepted asks it for, read as one state.
-        let (placement, asked) = read_together(|| voice.voicevox.placement(), || voice.bus.voicevox_devices());
+        // Where in-app VOICEVOX's worker runs, what its start asked for and the voice model it
+        // loads (of the same worker), and what the speech accepted asks it for, read as one state.
+        let (placement, asked) = read_together(|| voice.voicevox.placement(), || voice.bus.voicevox_asks());
+        let (voicevox_other_model, voicevox_asked) =
+            voicevox_reads(placement.as_ref(), settings.engine_voice_id.parse().ok(), &asked, |style| voice.voicevox.model_of(style));
         VoiceBudget {
             tts_on: enabled || starting,
             // Text to speech that is on starts no server when the tab changes: only a start reads
@@ -1970,13 +1972,14 @@ impl Core {
             // it reads, and a proxy answer, in Japanese or English whatever they are.
             spoken_roles: if enabled { spoken_roles(roles, self.talk_proxy_open()) } else { Vec::new() },
             voicevox_on_gpu: matches!(settings.voicevox_device_on(voice.tts_platform()), astarot_tts::settings::Device::Gpu),
+            voicevox_other_model,
             voicevox_running: placement.map(|placement| resource_budget::VoicevoxWorker {
                 on_gpu: placement.runs == astarot_voicevox::protocol::Device::Gpu,
                 asked_gpu: placement.asked == astarot_voicevox::protocol::Device::Gpu,
             }),
-            // Chat queued in Japanese stays when the tab changes, with the device it was accepted
-            // with: the settings' change that would change it empties the queue.
-            voicevox_asked: asked.into_iter().map(|device| device == astarot_tts::settings::Device::Gpu).collect(),
+            // Chat queued in Japanese stays when the tab changes, with the device and the voice it
+            // was accepted with: the settings' change that would change them empties the queue.
+            voicevox_asked,
             rvc_on: conversion.is_some(),
             conversion,
         }
@@ -2569,6 +2572,31 @@ mod tests {
         assert_eq!(script((0..=last).map(Some).collect(), vec![vec![]; READ_TOGETHER_TRIES]), (Some(last), vec![]));
     }
 
+    // #1971: a read of a voice whose voice model is not the worker's starts the worker again, as
+    // `InAppVoicevox` compares the models; one whose files are missing starts nothing, and with no
+    // worker the model changes nothing.
+    #[test]
+    fn a_voice_of_another_voice_model_is_told_apart() {
+        use astarot_tts::settings::Device;
+        use resource_budget::VoicevoxRead;
+        let model_of = |style: u32| match style {
+            3 | 1 => Some(PathBuf::from("/models/0.vvm")),
+            10 => Some(PathBuf::from("/models/5.vvm")),
+            _ => None,
+        };
+        let worker = Placement { runs: Device::Cpu, asked: Device::Gpu, model: PathBuf::from("/models/0.vvm") };
+        let asked = [VoicevoxAsk { device: Device::Gpu, style: 1 }, VoicevoxAsk { device: Device::Gpu, style: 10 }, VoicevoxAsk { device: Device::Cpu, style: 99 }];
+        let reads = |gpu: bool, other_model: bool| VoicevoxRead { gpu, other_model };
+        assert_eq!(
+            voicevox_reads(Some(&worker), Some(3), &asked, model_of),
+            (false, vec![reads(true, false), reads(true, true), reads(false, false)]),
+            "another voice of the worker's model, a voice of another model, a voice without its files"
+        );
+        assert!(voicevox_reads(Some(&worker), Some(10), &[], model_of).0, "the saved voice of another model");
+        assert!(!voicevox_reads(Some(&worker), None, &[], model_of).0, "no saved voice");
+        assert_eq!(voicevox_reads(None, Some(10), &asked, model_of), (false, vec![reads(true, false), reads(true, false), reads(false, false)]), "no worker");
+    }
+
     // #1971: a proxy answer is spoken in Japanese or English whatever languages text to speech
     // reads in (`speak_proxy_answer`): while a proxy session is open, a message read now may be in
     // Japanese, which starts in-app VOICEVOX's worker. The test reads your language in English.
@@ -2620,6 +2648,24 @@ mod tests {
     }
 }
 
+/// What the speech accepted asks in-app VOICEVOX for, as the resource budget reads it (#1971), and
+/// whether the saved voice (`saved_style`) is of another voice model than the worker's that runs.
+/// `model_of` looks a voice's model up as a start does: a read whose model is not the worker's
+/// starts the worker again, and one whose files are missing starts nothing.
+fn voicevox_reads(
+    placement: Option<&Placement>,
+    saved_style: Option<u32>,
+    asked: &[VoicevoxAsk],
+    model_of: impl Fn(u32) -> Option<PathBuf>,
+) -> (bool, Vec<resource_budget::VoicevoxRead>) {
+    let other_model = |style: u32| placement.is_some_and(|placement| model_of(style).is_some_and(|model| model != placement.model));
+    let reads = asked
+        .iter()
+        .map(|ask| resource_budget::VoicevoxRead { gpu: ask.device == astarot_tts::settings::Device::Gpu, other_model: other_model(ask.style) })
+        .collect();
+    (saved_style.is_some_and(other_model), reads)
+}
+
 /// How many times [`read_together`] reads again while the worker changes between its reads.
 const READ_TOGETHER_TRIES: usize = 4;
 
@@ -2664,11 +2710,13 @@ pub(crate) struct VoiceBudget {
     pub spoken_roles: Vec<&'static str>,
     /// In-app VOICEVOX is saved to run on the GPU.
     pub voicevox_on_gpu: bool,
+    /// The saved voice is of another voice model than in-app VOICEVOX's worker that runs.
+    pub voicevox_other_model: bool,
     /// In-app VOICEVOX's worker, starting or ready.
     pub voicevox_running: Option<resource_budget::VoicevoxWorker>,
-    /// The devices in-app VOICEVOX is asked for (true: the GPU) by speech accepted and not ended
-    /// ([`astarot_tts::VoiceEventBus::voicevox_devices`]).
-    pub voicevox_asked: Vec<bool>,
+    /// What in-app VOICEVOX is asked for by speech accepted and not ended
+    /// ([`astarot_tts::VoiceEventBus::voicevox_asks`]).
+    pub voicevox_asked: Vec<resource_budget::VoicevoxRead>,
     pub rvc_on: bool,
     /// The conversion asked for, by the options its start took.
     pub conversion: Option<resource_budget::Conversion>,

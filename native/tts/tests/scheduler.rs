@@ -14,7 +14,7 @@ use astarot_tts::clock::monotonic_ns;
 use astarot_tts::converted::ConvertedRouter;
 use astarot_tts::playback::{FirstAudio, Frames, Monitor, OutputSink, SpeechRouter};
 use astarot_tts::scheduler::{BusOptions, ProviderFactory, Synthesizer};
-use astarot_tts::settings::{EngineVoice, Platform, SpeechRequest, VoiceSettings};
+use astarot_tts::settings::{EngineVoice, Platform, SpeechRequest, VoiceSettings, VoicevoxAsk};
 use astarot_tts::sync::Event;
 use astarot_tts::{AudioFrame, CancelToken, Source, SpeechError, SpeechMessageEvent, SynthesisOptions, TtsError, VoiceEventBus};
 
@@ -781,11 +781,12 @@ fn a_voicevox_character_whose_terms_forbid_conversion_plays_as_itself() {
     assert_eq!(run_in_app_conversion("10"), (1, 0, true), "the near-silence before the voice is dropped too");
 }
 
-// #1971: the resource budget counts the device in-app VOICEVOX is asked for by each message
-// queued or speaking, and by speech made apart from the queue: a change of tab leaves queued chat,
-// which replaces a worker asked for another device. A change of the settings empties the queue.
+// #1971: the resource budget counts the device and the voice in-app VOICEVOX is asked for by each
+// message queued or speaking, and by speech made apart from the queue: a change of tab leaves
+// queued chat, which replaces a worker asked for another device or voice model. A change of the
+// settings empties the queue.
 #[test]
-fn the_devices_in_app_voicevox_is_asked_for_are_known_until_the_speech_ends() {
+fn what_in_app_voicevox_is_asked_for_is_known_until_the_speech_ends() {
     let sink = Sink::default();
     let calls = Arc::new(AtomicUsize::new(0));
     let speaking = calls.clone();
@@ -796,32 +797,32 @@ fn the_devices_in_app_voicevox_is_asked_for_are_known_until_the_speech_ends() {
         Ok(frames(vec![1, 0]))
     });
     let settings = VoiceSettings { japanese_engine: "voicevox_core".into(), engine_voice_id: "3".into(), voicevox_core_device: "gpu".into(), ..original() };
-    let asked = settings.voicevox_device_on(Platform::current());
+    let asked = VoicevoxAsk { device: settings.voicevox_device_on(Platform::current()), style: 3 };
     let bus = bus(settings, &sink, |o| {
         o.engine_factory = Some(Arc::new(move |_: &str, _: &str| -> Result<Box<dyn Synthesizer>, TtsError> { Ok(Box::new(FnSynth(speak.clone()))) }));
     });
-    assert_eq!(bus.voicevox_devices(), []);
+    assert_eq!(bus.voicevox_asks(), []);
 
     assert!(bus.publish(chat("e1"), None, None));
     until2(|| calls.load(Ordering::SeqCst) == 1);
-    assert_eq!(bus.voicevox_devices(), [asked], "the message speaking");
+    assert_eq!(bus.voicevox_asks(), [asked], "the message speaking");
     assert!(bus.publish(chat("e2"), None, None));
     let english = SpeechMessageEvent { source_language: Some("English".into()), ..SpeechMessageEvent::new("e3", Source::Chat, "Hello") };
     assert!(bus.publish(english, None, None));
-    assert_eq!(bus.voicevox_devices(), [asked], "each device once; English is not read by in-app VOICEVOX");
+    assert_eq!(bus.voicevox_asks(), [asked], "each ask once; English is not read by in-app VOICEVOX");
     bus.cancel();
-    until2(|| bus.voicevox_devices().is_empty());
+    until2(|| bus.voicevox_asks().is_empty());
 
     // A saved phrase recorded: speech made apart from the queue.
     let token = CancelToken::new();
     thread::scope(|scope| {
         let apart = scope.spawn(|| bus.synthesize("こんにちは", Some("ja"), &token).map(|_| ()));
         until2(|| calls.load(Ordering::SeqCst) == 2);
-        assert_eq!(bus.voicevox_devices(), [asked], "speech made apart from the queue");
+        assert_eq!(bus.voicevox_asks(), [asked], "speech made apart from the queue");
         token.cancel();
         assert!(apart.join().unwrap().is_err());
     });
-    assert_eq!(bus.voicevox_devices(), []);
+    assert_eq!(bus.voicevox_asks(), []);
     close(&bus);
 }
 

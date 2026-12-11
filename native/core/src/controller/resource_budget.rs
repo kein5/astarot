@@ -399,6 +399,17 @@ pub struct VoicevoxWorker {
     pub asked_gpu: bool,
 }
 
+/// What a read asks in-app VOICEVOX for ([`Settings::voicevox_asked`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VoicevoxRead {
+    /// It asks for the GPU rather than the CPU.
+    pub gpu: bool,
+    /// It reads a voice of another voice model than the worker's that runs, which it starts again
+    /// for it (`InAppVoicevox::model_of`). False while no worker runs, and for a voice whose
+    /// files are missing: that read starts nothing.
+    pub other_model: bool,
+}
+
 impl Running {
     fn server(&self, profile: Profile) -> Option<&RunningServer> {
         self.servers.iter().find(|(each, _)| *each == profile).map(|(_, server)| server)
@@ -445,12 +456,14 @@ pub struct Settings<'a> {
     /// a worker not started yet runs, and where a start or the next message read in Japanese
     /// moves one asked for the other device.
     pub voicevox_on_gpu: bool,
-    /// The devices in-app VOICEVOX is asked for (true: the GPU) by the messages queued or
-    /// speaking and by speech made apart from the queue, each as it was accepted
-    /// (`VoiceEventBus::voicevox_devices`): a change of tab leaves them, and one asked for
-    /// another device than the worker's start replaces the worker. Counted while text to speech
-    /// is on.
-    pub voicevox_asked: &'a [bool],
+    /// The saved voice is of another voice model than in-app VOICEVOX's worker that runs: a start
+    /// or the next message read in Japanese starts the worker again ([`VoicevoxRead::other_model`]).
+    pub voicevox_other_model: bool,
+    /// What in-app VOICEVOX is asked for by the messages queued or speaking and by speech made
+    /// apart from the queue, each as it was accepted (`VoiceEventBus::voicevox_asks`): a change
+    /// of tab leaves them, and one asked for another device than the worker's start, or for a
+    /// voice of another voice model, replaces the worker. Counted while text to speech is on.
+    pub voicevox_asked: &'a [VoicevoxRead],
     pub direct: &'a DirectSettings,
     /// The conversion that runs, with the options its start took; None while none runs, when the
     /// saved settings say what a start converts.
@@ -526,24 +539,27 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
     // phrase being recorded is starting can be left after it): what it still holds counts as
     // nothing, as a switch that is off does.
     let messages = if settings.tts_on { settings.voicevox_asked } else { &[] };
-    let asked: Vec<bool> = in_app.then_some(settings.voicevox_on_gpu).into_iter().chain(messages.iter().copied()).collect();
+    let saved = VoicevoxRead { gpu: settings.voicevox_on_gpu, other_model: settings.voicevox_other_model };
+    let asked: Vec<VoicevoxRead> = in_app.then_some(saved).into_iter().chain(messages.iter().copied()).collect();
     match running.voicevox {
         Some(worker) if settings.tts_on || in_app => {
             tts = tts.and(voicevox(worker.on_gpu));
-            // A read asked for another device than the worker's start replaces the worker once it
-            // has ended it: that device counts too where it is another memory, so that nothing
-            // else takes that memory meanwhile.
-            let replaces = |gpu: bool| gpu != worker.asked_gpu && on_separate_gpu(gpu) != on_separate_gpu(worker.on_gpu);
-            if let Some(&gpu) = asked.iter().find(|&&gpu| replaces(gpu)) {
-                tts = tts.and(voicevox(gpu));
+            // A read asked for another device than the worker's start, or for a voice of another
+            // voice model, replaces the worker once it has ended it: the device it asks for counts
+            // too where it is another memory, so that nothing else takes that memory meanwhile.
+            let replaces = |read: &VoicevoxRead| {
+                (read.gpu != worker.asked_gpu || read.other_model) && on_separate_gpu(read.gpu) != on_separate_gpu(worker.on_gpu)
+            };
+            if let Some(read) = asked.iter().find(|read| replaces(read)) {
+                tts = tts.and(voicevox(read.gpu));
             }
         }
         Some(_) => {}
         // Without a worker, the next read starts one where it asks: each memory once.
         None => {
             for separate in [true, false] {
-                if let Some(&gpu) = asked.iter().find(|&&gpu| on_separate_gpu(gpu) == separate) {
-                    tts = tts.and(voicevox(gpu));
+                if let Some(read) = asked.iter().find(|read| on_separate_gpu(read.gpu) == separate) {
+                    tts = tts.and(voicevox(read.gpu));
                 }
             }
         }
@@ -741,6 +757,7 @@ impl Core {
             spoken_roles: &voice.spoken_roles,
             tts_on: voice.tts_on,
             voicevox_on_gpu: voice.voicevox_on_gpu,
+            voicevox_other_model: voice.voicevox_other_model,
             voicevox_asked: &voice.voicevox_asked,
             direct: &config.read(keys::DIRECT_VOICE_SETTINGS),
             conversion: voice.conversion.as_ref(),
@@ -922,6 +939,7 @@ mod tests {
             spoken_roles: &[],
             tts_on: false,
             voicevox_on_gpu: true,
+            voicevox_other_model: false,
             voicevox_asked: &[],
             direct: &direct,
             conversion: None,
@@ -999,6 +1017,7 @@ mod tests {
             spoken_roles: &[],
             tts_on: false,
             voicevox_on_gpu: true,
+            voicevox_other_model: false,
             voicevox_asked: &[],
             direct: &cuda,
             conversion: None,
@@ -1110,6 +1129,7 @@ mod tests {
                 spoken_roles: &[],
                 tts_on: false,
                 voicevox_on_gpu: false,
+                voicevox_other_model: false,
                 voicevox_asked: &[],
                 direct: &self.direct,
                 conversion: None,
@@ -1216,17 +1236,31 @@ mod tests {
         assert_eq!(spoken(&on_cpu, false, &["japanese"]), VOICEVOX_IN_APP.in_ram());
         assert_eq!(spoken(&on_cpu, true, &["japanese"]), VOICEVOX_IN_APP.in_ram().add(VOICEVOX_IN_APP), "the worker that runs, and where the next message moves it");
         assert_eq!(spoken(&on_cpu, true, &["multilingual"]), VOICEVOX_IN_APP.in_ram(), "a message in another language replaces nothing");
-        // A worker asked for the GPU that runs on the CPU is kept by a message on the GPU.
+        // A worker asked for the GPU that runs on the CPU is kept by a message on the GPU, unless
+        // the message reads a voice of another voice model: it starts the worker again on the GPU.
         assert_eq!(spoken(&worker(false, true), true, &["japanese"]), VOICEVOX_IN_APP.in_ram());
+        let other_voice = |running: &Running, tts_on: bool, roles: &'static [&'static str]| {
+            let (tts_roles, spoken_roles) = if tts_on { (&[][..], roles) } else { (roles, &[][..]) };
+            let settings = Settings { voice: &voicevox, voicevox_on_gpu: true, voicevox_other_model: true, tts_on, tts_roles, spoken_roles, ..saved.settings(running) };
+            loads(&settings, true)[4]
+        };
+        assert_eq!(other_voice(&worker(false, true), true, &["japanese"]), VOICEVOX_IN_APP.in_ram().add(VOICEVOX_IN_APP));
+        assert_eq!(other_voice(&worker(false, true), false, &["japanese"]), VOICEVOX_IN_APP.in_ram().add(VOICEVOX_IN_APP), "a start too");
+        assert_eq!(other_voice(&on_gpu, true, &["japanese"]), VOICEVOX_IN_APP, "the same memory: the worker is ended before");
+        assert_eq!(other_voice(&worker(false, true), true, &["multilingual"]), VOICEVOX_IN_APP.in_ram(), "no message read in Japanese");
         // Without a separate GPU both devices are the main memory: the worker counts once.
         let without_gpu = loads(&Settings { voice: &voicevox, voicevox_on_gpu: true, tts_on: true, tts_roles: &[], spoken_roles: &["japanese"], ..saved.settings(&on_cpu) }, false)[4];
         assert_eq!(without_gpu, VOICEVOX_IN_APP.in_ram());
         // On, after a change to a tab that does not read Japanese: chat accepted in Japanese
         // before still asks for the device it was accepted with, and replaces a worker asked for
         // another one, or starts one.
-        let queued = |running: &Running, asked: &'static [bool], gpu_present: bool| {
+        let queued_reads = |running: &Running, asked: &[VoicevoxRead], gpu_present: bool| {
             let settings = Settings { voice: &voicevox, voicevox_on_gpu: true, tts_on: true, tts_roles: &[], spoken_roles: &["multilingual"], voicevox_asked: asked, ..saved.settings(running) };
             loads(&settings, gpu_present)[4]
+        };
+        let queued = |running: &Running, asked: &[bool], gpu_present: bool| {
+            let reads: Vec<VoicevoxRead> = asked.iter().map(|&gpu| VoicevoxRead { gpu, other_model: false }).collect();
+            queued_reads(running, &reads, gpu_present)
         };
         assert_eq!(queued(&on_cpu, &[], true), VOICEVOX_IN_APP.in_ram(), "nothing in Japanese to read: the worker only");
         assert_eq!(queued(&on_cpu, &[true], true), VOICEVOX_IN_APP.in_ram().add(VOICEVOX_IN_APP), "the worker, and the GPU a queued message moves it to");
@@ -1235,9 +1269,14 @@ mod tests {
         assert_eq!(queued(&none, &[true], true), VOICEVOX_IN_APP, "no worker: the queued message starts one");
         assert_eq!(queued(&none, &[true, false], true), VOICEVOX_IN_APP.add(VOICEVOX_IN_APP.in_ram()), "each memory once");
         assert_eq!(queued(&on_cpu, &[true], false), VOICEVOX_IN_APP.in_ram(), "without a separate GPU: once");
+        // A queued message that reads a voice of another voice model starts the worker again.
+        let other_model = VoicevoxRead { gpu: true, other_model: true };
+        assert_eq!(queued_reads(&worker(false, true), &[other_model], true), VOICEVOX_IN_APP.in_ram().add(VOICEVOX_IN_APP), "the GPU it asks for again");
+        assert_eq!(queued_reads(&on_gpu, &[other_model], true), VOICEVOX_IN_APP, "the same memory: once");
+        assert_eq!(queued_reads(&worker(false, true), &[other_model], false), VOICEVOX_IN_APP.in_ram(), "without a separate GPU: once");
         // Off: turning it off empties the queue and ends the worker that runs; what a message
         // still reads meanwhile counts as nothing, as a switch that is off does.
-        let off = Settings { voice: &voicevox, tts_roles: &[], voicevox_asked: &[true], ..saved.settings(&on_cpu) };
+        let off = Settings { voice: &voicevox, tts_roles: &[], voicevox_asked: &[VoicevoxRead { gpu: true, other_model: true }], ..saved.settings(&on_cpu) };
         assert_eq!(loads(&off, true)[4], Load::default());
         assert_eq!(loads(&Settings { running: &none, ..off }, true)[4], Load::default(), "no worker: nothing to start");
     }

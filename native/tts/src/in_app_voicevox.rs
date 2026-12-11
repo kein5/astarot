@@ -118,13 +118,16 @@ impl Launcher for OwnedLauncher {
 }
 
 /// Where the worker that reads aloud computes ([`InAppVoicevox::placement`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placement {
     /// While it starts, the device its start asked for; once it is ready, where it says it runs.
     pub runs: Device,
     /// The device its start asked for, which may not be where it runs (a GPU it could not use):
     /// a message read on another device replaces the worker.
     pub asked: Device,
+    /// The voice model it loads: a message read with a voice of another one replaces the worker
+    /// ([`InAppVoicevox::model_of`]).
+    pub model: PathBuf,
 }
 
 /// What the worker that reads aloud is doing, for the status.
@@ -132,10 +135,11 @@ pub struct Placement {
 enum State {
     #[default]
     Stopped,
-    /// With the device the start asked for.
-    Starting(Device),
-    /// With the device its start asked for, and whether it says it runs on the GPU.
-    Ready { asked: Device, gpu: bool, synthesis: Synthesis, speed: f64 },
+    /// With the device the start asked for and the voice model it loads.
+    Starting { device: Device, model: PathBuf },
+    /// With the device its start asked for, whether it says it runs on the GPU, and the voice
+    /// model it loaded.
+    Ready { asked: Device, gpu: bool, synthesis: Synthesis, speed: f64, model: PathBuf },
     Failed(String),
 }
 
@@ -224,7 +228,7 @@ impl InAppVoicevox {
     pub fn status(&self) -> Value {
         match &*locked(&self.shared.state) {
             State::Stopped => json!({ "state": "stopped", "gpu": null, "synthesis": null, "speed": null, "error_code": null }),
-            State::Starting(_) => json!({ "state": "starting", "gpu": null, "synthesis": null, "speed": null, "error_code": null }),
+            State::Starting { .. } => json!({ "state": "starting", "gpu": null, "synthesis": null, "speed": null, "error_code": null }),
             State::Ready { gpu, synthesis, speed, .. } => {
                 json!({ "state": "ready", "gpu": gpu, "synthesis": synthesis.name(), "speed": (speed * 100.0).round() / 100.0, "error_code": null })
             }
@@ -238,10 +242,19 @@ impl InAppVoicevox {
     /// replaced only at the next message.
     pub fn placement(&self) -> Option<Placement> {
         match &*locked(&self.shared.state) {
-            State::Starting(device) => Some(Placement { runs: *device, asked: *device }),
-            State::Ready { asked, gpu, .. } => Some(Placement { runs: if *gpu { Device::Gpu } else { Device::Cpu }, asked: *asked }),
+            State::Starting { device, model } => Some(Placement { runs: *device, asked: *device, model: model.clone() }),
+            State::Ready { asked, gpu, model, .. } => {
+                Some(Placement { runs: if *gpu { Device::Gpu } else { Device::Cpu }, asked: *asked, model: model.clone() })
+            }
             State::Stopped | State::Failed(_) => None,
         }
+    }
+
+    /// The voice model a worker for `style` loads, looked up as a start looks it up now, or None
+    /// when a file it needs is missing: a read with it then fails before it ends or starts a
+    /// worker. The resource budget compares it with [`Placement::model`] (#1971).
+    pub fn model_of(&self, style: u32) -> Option<PathBuf> {
+        (self.shared.locate)(style).ok().map(|files| files.model)
     }
 
     /// Ends the worker, if one runs.
@@ -277,12 +290,12 @@ impl InAppVoicevox {
         if let Some(old) = locked(&shared.worker).take() {
             old.end();
         }
-        *locked(&shared.state) = State::Starting(device);
+        *locked(&shared.state) = State::Starting { device, model: files.model.clone() };
         let started = self.start(&files, device, style, cancelled);
         let mut state = locked(&shared.state);
         match started {
             Ok((worker, ready, speed)) => {
-                *state = State::Ready { asked: device, gpu: ready.gpu, synthesis: ready.synthesis, speed };
+                *state = State::Ready { asked: device, gpu: ready.gpu, synthesis: ready.synthesis, speed, model: files.model.clone() };
                 *locked(&shared.worker) = Some(worker.clone());
                 Ok(worker)
             }
@@ -651,8 +664,12 @@ mod tests {
         voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
         assert_eq!(launcher.launches().len(), 4, "the CPU route is measured again");
         *models.lock().unwrap() = "/models/b.vvm".into();
+        // The resource budget sees the voice model a read would load is not the worker's (#1971).
+        assert_eq!(voicevox.model_of(3), Some(PathBuf::from("/models/b.vvm")));
+        assert_eq!(voicevox.placement().map(|placement| placement.model), Some(PathBuf::from("/models/a.vvm")));
         voicevox.prepare(Device::Cpu, 3, &|| false).unwrap();
         assert_eq!(launcher.launches().len(), 6);
+        assert_eq!(voicevox.placement().map(|placement| placement.model), Some(PathBuf::from("/models/b.vvm")));
         assert!(launcher.stops.load(Ordering::SeqCst) >= 5, "each measurement and each replaced worker ended");
     }
 
@@ -662,7 +679,7 @@ mod tests {
     /// for tells whether a message on the saved device replaces it.
     #[test]
     fn the_placement_is_the_workers_own() {
-        let at = |runs: Device, asked: Device| Some(Placement { runs, asked });
+        let at = |runs: Device, asked: Device| Some(Placement { runs, asked, model: files().model });
         let launcher = FakeLauncher::new(2.0);
         let voicevox = engine(launcher.clone());
         assert_eq!(voicevox.placement(), None);
@@ -685,6 +702,8 @@ mod tests {
         let failed = engine(failing);
         assert!(failed.prepare(Device::Gpu, 3, &|| false).is_err());
         assert_eq!(failed.placement(), None, "a failed start runs nothing");
+        let missing = InAppVoicevox::new(FakeLauncher::new(2.0), Arc::new(|_| Err("voicevox_model_missing")));
+        assert_eq!(missing.model_of(3), None, "a read without its voice model starts nothing");
         // A worker asked for the GPU that runs on the CPU: a message on the GPU keeps it.
         let mut cpu_only = FakeLauncher::new(2.0);
         Arc::get_mut(&mut cpu_only).unwrap().cpu_only = true;
