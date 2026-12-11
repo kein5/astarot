@@ -40,7 +40,7 @@ In the tables, "projection" means the widget is drawn only through `to_cpui_them
 
 | Component | State | CPUI | Segal | Used by | Tauri | Notes |
 |---|---|---|---|---|---|---|
-| Button | Present | `button` | Projection, `danger_button`, `danger_theme` | Most pages | Yes | The danger look (red words on no fill) is `danger_button` or `danger_theme`: stop speech on the panel, stop all in the VR routes panel, removing a model of the user's own. CPUI's filled danger button is not used |
+| Button | Present | `button` | Projection, `danger_button`, `danger_theme`, `idle_danger_theme` | Most pages | Yes | The danger look (red words on no fill) is `danger_button` or `danger_theme`: stop speech on the panel, stop all in the VR routes panel, removing a model of the user's own. While a press would do nothing, the stops are drawn at half strength with `idle_danger_theme` (`DangerButton::idle`) and stay enabled, keeping the Tab order and the tooltip. CPUI's filled danger button is not used |
 | Input | Present | `text_input` | Projection | Panel, settings search, message format, user models | Yes | |
 | Textarea | Partial | `textarea` | Projection | None | Yes | No screen uses a multi-line field yet |
 | Checkbox | Present | `checkbox` | Projection | Model downloads, runtime setup, settings frame, translation | — | |
@@ -152,7 +152,7 @@ Segal は、ネイティブ UI で決めた二分割を保つ。対話する部�
 
 | 部品 | 状態 | CPUI | Segal | 使っている画面 | Tauri | 備考 |
 |---|---|---|---|---|---|---|
-| Button | ある | `button` | 投影、`danger_button`、`danger_theme` | ほとんどのページ | あり | danger の見た目（塗りのない赤い文字）は `danger_button` か `danger_theme` で描く。パネルの読み上げの停止、VR のルートのパネルのすべて停止、ユーザーモデルの削除が使う。CPUI の塗りつぶしの danger ボタンは使わない |
+| Button | ある | `button` | 投影、`danger_button`、`danger_theme`、`idle_danger_theme` | ほとんどのページ | あり | danger の見た目（塗りのない赤い文字）は `danger_button` か `danger_theme` で描く。パネルの読み上げの停止、VR のルートのパネルのすべて停止、ユーザーモデルの削除が使う。押しても何も起きない間、停止のボタンは `idle_danger_theme`（`DangerButton::idle`）で半分の強さに描き、使える状態のまま Tab の順番とツールチップを保つ。CPUI の塗りつぶしの danger ボタンは使わない |
 | Input | ある | `text_input` | 投影 | パネル、設定の検索、メッセージの書式、ユーザーモデル | あり | |
 | Textarea | 部分的 | `textarea` | 投影 | なし | あり | 複数行の入力欄を使う画面はまだ無い |
 | Checkbox | ある | `checkbox` | 投影 | モデルの取得、ランタイムの準備、設定の枠、翻訳 | — | |

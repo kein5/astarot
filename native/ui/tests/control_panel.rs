@@ -271,25 +271,42 @@ fn stop_asks_for_nothing_while_there_is_nothing_to_stop_and_says_when_it_can_be_
     assert_eq!(stage.take_asked(), [], "a press with nothing to stop asks for nothing");
 }
 
+/// How far the words of a button lean to red at their reddest: the failed color's red over its
+/// blue, nothing in white.
+fn reddest(stage: &Stage, button: Rect) -> i32 {
+    let words = Rect::new(button.x + 4.0, button.y + 4.0, button.w - 8.0, button.h - 8.0);
+    stage.pixels_in(words).iter().map(|[red, _, blue]| i32::from(*red) - i32::from(*blue)).max().expect("the words")
+}
+
 #[test]
 fn stop_is_red_words_on_no_fill_while_there_is_something_to_stop() {
     let _language = astarot_i18n::testing::use_language("en");
-    // How far the words lean to red: the failed color's red over its blue, nothing in white.
-    let reddest = |stage: &Stage, r: Rect| stage.pixels_in(r).iter().map(|[red, _, blue]| i32::from(*red) - i32::from(*blue)).max();
-    for (voice, name, red) in [(speaking(3), "Stop speech (3)", true), (VoiceState::default(), stop_name().leak() as &str, false)] {
+    let name = "Stop speech (3)";
+    let stage = Stage::new(speaking(3));
+    let p = stage.app.theme.palette;
+    let stop = stage.rect(Role::Button, name);
+    // `DESIGN.md` "Components": the danger button has no fill, only the outline's ground.
+    let body = Rect::new(stop.x + 3.0, stop.y + stop.h / 2.0 - 1.0, 2.0, 2.0);
+    assert!(stage.pixels_in(body).iter().all(|&px| px == channels(p.surface)), "{:?}", stage.pixels_in(body));
+    let lean = reddest(&stage, stop);
+    assert!(lean > 30, "the words are in the failed color ({lean})");
+}
+
+#[test]
+fn stop_is_red_words_at_half_strength_while_a_press_would_do_nothing() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let full = {
+        let stage = Stage::new(speaking(0));
+        reddest(&stage, stage.rect(Role::Button, &stop_name()))
+    };
+    let mut stopping = speaking(0);
+    assert!(stopping.press_stop(Instant::now()));
+    // `DESIGN.md` "Components": with nothing to stop it is the danger button at half strength,
+    // and so it is while a press is being answered.
+    for (what, voice) in [("nothing to stop", VoiceState::default()), ("stopping", stopping)] {
         let stage = Stage::new(voice);
-        let p = stage.app.theme.palette;
-        let stop = stage.rect(Role::Button, name);
-        // `DESIGN.md` "Components": the danger button has no fill, only the outline's ground.
-        let body = Rect::new(stop.x + 3.0, stop.y + stop.h / 2.0 - 1.0, 2.0, 2.0);
-        assert!(stage.pixels_in(body).iter().all(|&px| px == channels(p.surface)), "{name}: {:?}", stage.pixels_in(body));
-        let words = Rect::new(stop.x + 4.0, stop.y + 4.0, stop.w - 8.0, stop.h - 8.0);
-        let lean = reddest(&stage, words).expect("the words");
-        if red {
-            assert!(lean > 30, "{name}: the words are in the failed color ({lean})");
-        } else {
-            assert!(lean < 10, "{name}: the words stay plain while there is nothing to stop ({lean})");
-        }
+        let lean = reddest(&stage, stage.rect(Role::Button, &stop_name()));
+        assert!(lean > 10 && lean * 3 < full * 2, "{what}: the words lean to red at half strength ({lean}, {full} at full)");
     }
 }
 

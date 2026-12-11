@@ -503,7 +503,7 @@ impl UserModels {
                                         ui,
                                         theme,
                                         tr!(text::REMOVE_DO),
-                                        DangerButton { small: true, disabled: off, name: Some(&label) },
+                                        DangerButton { small: true, disabled: off, idle: false, name: Some(&label) },
                                     );
                                     if !off {
                                         page.tab_stop(&confirm);
