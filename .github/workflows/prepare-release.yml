@@ -54,7 +54,7 @@ jobs:
         run: |
           python -m tools.prepare_release --linux-run "$LINUX_RUN" --windows-run "$WINDOWS_RUN" \
             --commit "$CANDIDATE_COMMIT" --branch "$RELEASE_BRANCH" --output build/release-draft
-      # The in-app updater (issue #330) takes ASTAROT_setup.exe and the AppImage from this
+      # The in-app updater (issue #330) takes ASTAROT_setup.exe and the Linux AppImage and tar.gz from this
       # release, checked against the public key in src-tauri/tauri.conf.json. Sign exactly the
       # files verified above, then write latest.json from the signatures. Their copies under the
       # names up to 0.6.x (VRCT-VOX…, tools/release_candidate.py) are not signed: latest.json
@@ -87,7 +87,7 @@ jobs:
           fi
           version="$(python3 -c 'import json; print(json.load(open("package.json"))["version"])')"
           payload=build/release-draft/payload
-          for file in "$payload/ASTAROT_setup.exe" "$payload/ASTAROT-$version-linux-x64-release.AppImage"; do
+          for file in "$payload/ASTAROT_setup.exe" "$payload/ASTAROT-$version-linux-x64-release.AppImage" "$payload/ASTAROT-$version-linux-x64-release.tar.gz"; do
             # Bind each signature to this version: the app requires it (requireSignedVersion).
             node node_modules/@tauri-apps/cli/tauri.js signer sign --app-version "$version" "$file" < /dev/null
           done
