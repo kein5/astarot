@@ -23,6 +23,8 @@ Status: Accepted (2026-12-03, recorded in Issue #1792). Written after the 0.8.0 
 
 This ADR applies to the `kein5/astarot` repository. The premises at the time of writing are ASTAROT 0.8.0 on the Rust core layout (`rust-core`).
 
+> **Decision note** (2026-12-11, PR #2155, which switches the candidate and release builds to the CPUI app of ADR-021): The maintainers decided that the betas of 0.9.0 ship the CPUI app only. Its migration (ADR-021) has not ended, so these betas connect unfinished work to the screens their users see. The maintainers accepted this as an exception to D5 (section 2, item 4) for the betas of 0.9.0 only. The betas are for checking the CPUI app on real PCs before a stable release ships it. D5 itself does not change. The scope of the exception, and what decides whether the stable 0.9.0 ships the CPUI app, are in the decision note at the top of [ADR-021](adr-021-native-ui-on-cpui.md). The body below is kept as the record of the time it was written.
+
 ## 1. Context
 
 Up to 0.8.0, ASTAROT used a two-branch Git Flow model: `develop` was the default branch where daily pull requests merged and where beta pre-releases were built, while `main` held only published stable releases. Each stable release cut a `release/X.Y.Z` branch, merged it into `main` through a pull request, and then opened a back-merge pull request from `main` back into `develop`.
@@ -98,6 +100,8 @@ Related: Issue #1792（トランクベース開発への移行）、[ADR-016](ad
 Status: 採用（2026-12-03、Issue #1792に記録）。2026-12-05の0.8.0公開の後に作成。
 
 このADRは`kein5/astarot`リポジトリに適用します。書いた時点の前提は、Rust中核構成（`rust-core`）上のASTAROT 0.8.0です。
+
+> **決定の注記**（2026-12-11、PR #2155。候補とリリースのビルドをADR-021のCPUIのアプリに切り替える）：保守担当者は、0.9.0のベータをCPUIのアプリだけで出すと決めました。CPUIのアプリの移行（ADR-021）は終わっていないので、このベータは、未完成の作業を利用者の見る画面につなぎます。保守担当者は、これを0.9.0のベータだけのD5（2節の4）の例外として認めました。ベータは、正式版で出す前にCPUIのアプリを実機で確かめるためのものです。D5そのものは変えません。例外の範囲と、0.9.0の正式版でCPUIのアプリを出すかを何で決めるかは、[ADR-021](adr-021-native-ui-on-cpui.md#adr-021-デスクトップと-vr-の-ui-を-webview-の-react-から-cpui-による-rust-ネイティブへ移す日本語版)の冒頭の決定の注記にあります。以下の本文は、書いた時点の記録として残します。
 
 ## 1. Context（背景）
 
