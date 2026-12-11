@@ -1966,9 +1966,10 @@ impl Core {
             // While it is on, a message read now starts in-app VOICEVOX's worker.
             spoken_roles: if enabled { roles } else { Vec::new() },
             voicevox_on_gpu: matches!(settings.voicevox_device_on(voice.tts_platform()), astarot_tts::settings::Device::Gpu),
-            voicevox_running: voice.voicevox.placement().zip(voice.voicevox.asked()).map(|(runs, asked)| resource_budget::VoicevoxWorker {
-                on_gpu: runs == astarot_voicevox::protocol::Device::Gpu,
-                asked_gpu: asked == astarot_voicevox::protocol::Device::Gpu,
+            // Where it runs and what it was asked for, read together: of the same worker.
+            voicevox_running: voice.voicevox.placement().map(|placement| resource_budget::VoicevoxWorker {
+                on_gpu: placement.runs == astarot_voicevox::protocol::Device::Gpu,
+                asked_gpu: placement.asked == astarot_voicevox::protocol::Device::Gpu,
             }),
             rvc_on: conversion.is_some(),
             conversion,

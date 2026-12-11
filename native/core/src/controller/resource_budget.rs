@@ -383,7 +383,7 @@ pub struct Running {
     pub voicevox: Option<VoicevoxWorker>,
 }
 
-/// In-app VOICEVOX's worker, starting or ready (`InAppVoicevox::placement`, `asked`).
+/// In-app VOICEVOX's worker, starting or ready (`InAppVoicevox::placement`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VoicevoxWorker {
     /// It computes on the GPU.
