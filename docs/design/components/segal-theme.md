@@ -135,6 +135,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 - Stop speech on the panel, stop all in the VR UI's routes window, the removal of a model of the user's own and a destructive confirmation are red words on no fill.
 - Merged onto the scales: the dialog's ground (`#382745` to `#3f2f4e`), its edge (`#988ba5` to `#877a94`), the groove of a progress bar (`#463655` to `#4e3d5d`), the primary fill under the pointer (`#b897f7` to `#b797f8`), and the shadow (black to `#12081a`). The title bar's hairline, the settings list's stripes and its selected row, and the readouts' tints are roles instead of mixes. The separators on the model downloads, runtime setup and user models pages are the quiet hairline (`#4e3d5d`) instead of the field border.
 - A progress bar's value is the active state's color (`#b797f8`) instead of the primary fill. The Tauri app's bar is `--primary_500_color` (`#b08bf6`), which lies between the two.
+- `DESIGN.md` "Colors" records the colors merged onto the scales, the progress bar's value and the danger button under the pointer as where the CPUI screens differ from the Tauri app (decided on 2026-12-11).
 
 ## What CPUI does not let Segal set
 
@@ -284,6 +285,7 @@ The two neutral classes share the 60 and the 30 between them, and the accent sta
 - パネルの「読み上げを停止」、VR UI の経路のウィンドウの「すべて停止」、自分のモデルの削除、取り消せない操作の確認は、塗りのない赤い文字になりました。
 - 階調にまとめた色: ダイアログの地（`#382745` から `#3f2f4e`）、その縁（`#988ba5` から `#877a94`）、進捗バーの溝（`#463655` から `#4e3d5d`）、ポインターの下の主な塗り（`#b897f7` から `#b797f8`）、影（黒から `#12081a`）。タイトルバーの細い線、設定の一覧の縞と選んだ行、表示欄に敷く色は、混ぜた色をやめて役割を使います。モデルの取得、ランタイムの準備、ユーザーモデルのページの区切り線は、入力欄の枠線の色をやめて、控えめな細い線の色（`#4e3d5d`）になりました。
 - 進捗バーの値は、主な塗りではなく作業中の状態の色（`#b797f8`）になりました。Tauri 版のバーは `--primary_500_color`（`#b08bf6`）で、2つの間の色です。
+- 階調にまとめた色、進捗バーの値、ポインターの下の danger ボタンの塗りは、CPUI の画面が Tauri 版と違うところとして `DESIGN.md` の「Colors」に書きました（2026-12-11 の決定）。
 
 ## CPUI が Segal に決めさせない部分
 
