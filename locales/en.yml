@@ -4403,6 +4403,7 @@ cpui:
             # Why an install was refused, where the folder of the app is the cause.
             install_not_writable: "Could not install the update, because the folder ASTAROT is in cannot be written to. The current version keeps working. Get the new version from the releases page."
             install_holds_user_data: "Could not install the update, because ASTAROT's folder also holds your settings or data, which replacing the folder would remove. The current version keeps working. Get the new version from the releases page."
+            install_holds_other_files: "Could not install the update, because ASTAROT's folder holds files or folders that are not part of the new version, which replacing the folder would remove. The current version keeps working. Move them out of the folder and try again, or get the new version from the releases page."
             install_not_replaceable: "Could not install the update, because the drive ASTAROT's folder is on cannot replace a folder in one step, and a replacement stopped halfway could leave no ASTAROT. The current version keeps working. Get the new version from the releases page."
             # A notice at the start after an install that failed once the app had ended.
             not_installed: "Could not install the update. ASTAROT started again with the current version."

@@ -757,7 +757,7 @@ fn a_check_offers_the_newer_version_and_a_fetch_says_that_its_signature_holds() 
     // button, nothing is fetched: that version is offered, to be chosen again.
     let mut stage = Stage::on(PageId::Updater);
     let fetched = Arc::new(std::sync::Mutex::new(Vec::new()));
-    stage.app.updater = Arc::new(FakeUpdater { fetch: UpdateFetchResult::Changed { version: "9.9.10".into() }, fetched: Arc::clone(&fetched), ..FakeUpdater::installer() });
+    stage.app.updater = Arc::new(FakeUpdater { fetch: UpdateFetchResult::Changed { version: "9.9.10".into(), installable: true }, fetched: Arc::clone(&fetched), ..FakeUpdater::installer() });
     stage.click(Role::Button, "Check for updates");
     stage.until_idle();
     stage.click(Role::Button, "Download 9.9.9 and check its signature");
@@ -828,10 +828,14 @@ fn nothing_is_fetched_or_installed_while_a_change_of_the_channel_is_being_saved(
     assert!(installed.lock().unwrap().is_empty());
     assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Verified);
 
-    // Saved: the file is the channel's before, and is no offer of the channel chosen now.
+    // Saved: the file is the channel's before, and is no offer of the channel chosen now. The
+    // channel chosen now is checked.
     stage.app.updater_page.writes_for_test().answer_for_test(channel, None);
     stage.app.config.write(keys::SELECTED_RELEASE_CHANNEL, "beta".to_owned()).expect("saved");
     stage.frames(2);
+    assert!(stage.find(Role::Button, install).is_none());
+    stage.until_idle();
+    assert_eq!(*stage.app.updater_page.status(), UpdateStatus::Available);
     assert!(stage.find(Role::Button, install).is_none());
     assert!(installed.lock().unwrap().is_empty());
 }
@@ -871,6 +875,19 @@ fn a_release_without_a_file_this_copy_installs_is_offered_to_get_from_its_page()
     assert!(stage.says(by_hand));
     assert!(stage.find(Role::Button, fetch).is_none());
     assert!(!stage.says("Could not"));
+
+    // A fetch finds that another version is out, which has no file this copy installs: that
+    // version is offered, to get by hand.
+    let mut stage = Stage::on(PageId::Updater);
+    stage.app.updater = Arc::new(FakeUpdater { fetch: UpdateFetchResult::Changed { version: "9.9.10".into(), installable: false }, ..FakeUpdater::installer() });
+    stage.click(Role::Button, "Check for updates");
+    stage.until_idle();
+    stage.click(Role::Button, fetch);
+    stage.until_idle();
+    assert!(stage.says("Version 9.9.10 is available."));
+    assert!(stage.says(by_hand));
+    assert!(stage.find(Role::Button, "Download 9.9.10 and check its signature").is_none());
+    assert!(stage.find(Role::Button, "Release notes for 9.9.10").is_some());
 }
 
 #[test]
@@ -909,6 +926,7 @@ fn an_install_that_fails_says_why_and_the_running_version_stays() {
         ("update_install_holds_user_data", "also holds your settings or data", "Update to 9.9.9 and restart"),
         ("update_install_failed", "Could not install the update. The current version keeps working.", "Update to 9.9.9 and restart"),
         ("update_install_not_replaceable", "cannot replace a folder in one step", "Update to 9.9.9 and restart"),
+        ("update_install_holds_other_files", "holds files or folders that are not part of the new version", "Update to 9.9.9 and restart"),
         // The file is gone from where the page showed it: it is fetched again.
         ("update_fetched_file_gone", "The downloaded file is no longer there. Download it again.", "Download 9.9.9 and check its signature"),
         // A file changed after its fetch is fetched again.

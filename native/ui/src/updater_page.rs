@@ -63,7 +63,8 @@ pub struct Offered {
     /// Its release notes.
     pub notes_url: String,
     /// Whether this copy can fetch and install it from here: the release carries this app's own
-    /// file for it. One the core's check found is taken to be, until a fetch finds it is not.
+    /// file for it. The core's check says so too; an answer of the core's without it is taken
+    /// to be, until a fetch finds it is not.
     pub installable: bool,
 }
 
@@ -103,6 +104,7 @@ pub fn failure_key(reason: &str) -> Key {
         "update_install_failed" => app_update::errors::UPDATE_INSTALL_FAILED,
         "update_install_not_writable" => text::INSTALL_NOT_WRITABLE,
         "update_install_holds_user_data" => text::INSTALL_HOLDS_USER_DATA,
+        "update_install_holds_other_files" => text::INSTALL_HOLDS_OTHER_FILES,
         "update_install_not_replaceable" => text::INSTALL_NOT_REPLACEABLE,
         "update_not_checked" => app_update::errors::UPDATE_NOT_CHECKED,
         "update_fetched_file_gone" => text::FETCHED_FILE_GONE,
@@ -470,10 +472,10 @@ impl UpdaterPage {
                 self.status = UpdateStatus::Verified;
                 true
             }
-            UpdateFetchResult::Changed { version } => {
+            UpdateFetchResult::Changed { version, installable } => {
                 // Another version is out than the one on the button: it is offered instead,
                 // and the user chooses again. Nothing was fetched.
-                self.offered = Some(Offered::of(&version, None));
+                self.offered = Some(Offered { installable, ..Offered::of(&version, None) });
                 self.offered_on = Some(asked_on);
                 self.verified = None;
                 self.changed = true;
@@ -558,7 +560,8 @@ impl UpdaterPage {
             if self.verified.as_deref() == Some(version) {
                 return;
             }
-            self.offered = Some(Offered::of(version, None));
+            let installable = said.result.get("installable").and_then(Value::as_bool).unwrap_or(true);
+            self.offered = Some(Offered { installable, ..Offered::of(version, None) });
             self.offered_on = Some(asked_on);
             self.status = UpdateStatus::Available;
         }
@@ -835,6 +838,7 @@ mod tests {
         assert_eq!(failure_key("update_install_failed"), app_update::errors::UPDATE_INSTALL_FAILED);
         assert_eq!(failure_key("update_install_not_writable"), text::INSTALL_NOT_WRITABLE);
         assert_eq!(failure_key("update_install_holds_user_data"), text::INSTALL_HOLDS_USER_DATA);
+        assert_eq!(failure_key("update_install_holds_other_files"), text::INSTALL_HOLDS_OTHER_FILES);
         assert_eq!(failure_key("update_not_checked"), app_update::errors::UPDATE_NOT_CHECKED);
         assert_eq!(failure_key("update_fetched_file_gone"), text::FETCHED_FILE_GONE);
         assert_eq!(failure_key("update_install_not_replaceable"), text::INSTALL_NOT_REPLACEABLE);

@@ -52,8 +52,9 @@ pub enum UpdateFetchResult {
     /// There is nothing newer to fetch.
     UpToDate,
     /// What is out now is `version`, not the version that was asked for. Nothing was fetched:
-    /// the user is offered `version` and chooses again.
-    Changed { version: String },
+    /// the user is offered `version` and chooses again. `installable` as in
+    /// [`UpdateCheckResult::Available`].
+    Changed { version: String, installable: bool },
     /// The fetch was stopped before it ended. Nothing is kept.
     Cancelled,
     /// It could not be fetched, or its signature does not hold. Nothing is kept. `reason` is a

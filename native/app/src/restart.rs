@@ -50,6 +50,11 @@ pub fn acquire_attempts(restarted: bool) -> u32 {
 pub struct Relaunch {
     pub program: PathBuf,
     pub arguments: Vec<OsString>,
+    /// The folder this run started in, by its path, for the new run to start in. Taken at the
+    /// start: once an update has traded the app's folder for its new version, the folder this
+    /// process is in is the old version's, which goes at the next start, and a path relative to
+    /// it (in the arguments, or a settings folder such as `../data`) would lead elsewhere.
+    pub directory: Option<PathBuf>,
 }
 
 impl Relaunch {
@@ -66,13 +71,14 @@ impl Relaunch {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| executable.to_path_buf());
-        Self { program, arguments: arguments.into_iter().collect() }
+        Self { program, arguments: arguments.into_iter().collect(), directory: None }
     }
 
     /// The plan for this process.
     pub fn for_this_process() -> std::io::Result<Self> {
         let executable = std::env::current_exe()?;
-        Ok(Self::plan(&executable, std::env::var_os("APPIMAGE").as_deref(), std::env::args_os().skip(1)))
+        let plan = Self::plan(&executable, std::env::var_os("APPIMAGE").as_deref(), std::env::args_os().skip(1));
+        Ok(Self { directory: std::env::current_dir().ok(), ..plan })
     }
 
     /// The command of the new process. `update_not_installed` marks it as started after an
@@ -80,6 +86,11 @@ impl Relaunch {
     fn command(&self, update_not_installed: bool) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.arguments).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        // A folder that is not there any more cannot be started in: the new run starts in this
+        // one's, as any child does.
+        if let Some(directory) = self.directory.as_deref().filter(|directory| directory.is_dir()) {
+            command.current_dir(directory);
+        }
         // Under the AppImage the new run starts from the host's environment, as the first one
         // did: its own start sets the AppImage's values again.
         astarot_app_identity::appimage::restore_host_environment(&mut command);
@@ -136,7 +147,7 @@ mod tests {
 
     #[test]
     fn the_command_carries_the_program_and_arguments_and_no_console_streams() {
-        let plan = Relaunch { program: PathBuf::from("astarot-app"), arguments: os(&["a", "b"]) };
+        let plan = Relaunch { program: PathBuf::from("astarot-app"), arguments: os(&["a", "b"]), directory: None };
         let command = plan.command(false);
         assert_eq!(command.get_program(), OsStr::new("astarot-app"));
         assert_eq!(command.get_args().collect::<Vec<_>>(), [OsStr::new("a"), OsStr::new("b")]);
@@ -146,7 +157,7 @@ mod tests {
 
     #[test]
     fn only_a_restart_after_an_update_that_failed_says_so() {
-        let plan = Relaunch { program: PathBuf::from("astarot-app"), arguments: Vec::new() };
+        let plan = Relaunch { program: PathBuf::from("astarot-app"), arguments: Vec::new(), directory: None };
         let mark = |update_not_installed: bool| {
             let command = plan.command(update_not_installed);
             command.get_envs().find(|(name, _)| *name == OsStr::new(UPDATE_NOT_INSTALLED_ENV)).map(|(_, value)| value.map(OsStr::to_os_string))
@@ -165,7 +176,20 @@ mod tests {
     #[test]
     fn a_program_that_is_not_there_fails_to_start() {
         let dir = tempfile::tempdir().unwrap();
-        let plan = Relaunch { program: dir.path().join("missing-program"), arguments: Vec::new() };
+        let plan = Relaunch { program: dir.path().join("missing-program"), arguments: Vec::new(), directory: None };
         assert!(plan.start().is_err());
+    }
+
+    #[test]
+    fn the_new_run_starts_in_the_folder_this_one_started_in_by_its_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let started_in = dir.path().join("ASTAROT");
+        std::fs::create_dir(&started_in).unwrap();
+        let plan = Relaunch { program: PathBuf::from("astarot-app"), arguments: Vec::new(), directory: Some(started_in.clone()) };
+        // The path, whatever folder is there now: after a trade, the new version's.
+        assert_eq!(plan.command(false).get_current_dir(), Some(started_in.as_path()));
+        // A folder that is gone is not asked for.
+        std::fs::remove_dir(&started_in).unwrap();
+        assert_eq!(plan.command(false).get_current_dir(), None);
     }
 }

@@ -729,13 +729,17 @@ impl AppUpdater {
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return failed("update_check_failed"),
             }
         };
-        let offer = match offer {
-            Ok(Some(Found { offer, .. })) => offer,
+        let (offer, installable) = match offer {
+            Ok(Some(Found { offer, installable })) => (offer, installable),
             Ok(None) => return UpdateFetchResult::UpToDate,
             Err(reason) => return failed(reason),
         };
         if wanted.is_some_and(|asked| asked != offer.version.to_string()) {
-            return UpdateFetchResult::Changed { version: offer.version.to_string() };
+            return UpdateFetchResult::Changed { version: offer.version.to_string(), installable };
+        }
+        // Only this app's own file is fetched: the entry found is another app's.
+        if !installable {
+            return failed("update_not_installable");
         }
         // What an earlier fetch verified goes with its file, which this fetch removes.
         *lock(&self.verified) = None;
@@ -750,7 +754,8 @@ impl AppUpdater {
     }
 }
 
-/// Whether a manifest is read to learn of a version, or to fetch the file an install takes.
+/// Whether a manifest is read to learn of a version, or to fetch the file an install takes: a
+/// fetch of a release with no entry for this copy at all is `update_not_installable`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Look {
     Check,
@@ -766,18 +771,16 @@ struct Found {
 
 /// What the channel's manifest offers that is newer than `version`, or the fixed name of why
 /// nothing could be found out. `channel` is "stable" or "beta"; anything else means the running
-/// build's channel. A check reads the first entry it finds of [`InstallKind::check_targets`]; a
-/// fetch reads only the entry of the file this copy installs, and a release without one is
-/// `update_not_installable`.
+/// build's channel. Both a check and a fetch read the first entry they find of
+/// [`InstallKind::check_targets`], so that a fetch tells the version that is out even when it has
+/// no file this copy installs; the offer is installable only from this app's own entry. A
+/// fetch of a release with neither entry is `update_not_installable`.
 fn find_offer(fetch: &FetchManifest, install: &InstallKind, version: &str, channel: Option<&str>, stop: &Cancel, look: Look) -> Result<Option<Found>, &'static str> {
     if let Some(reason) = install.no_check_reason() {
         return Err(reason);
     }
     let own = install.own_target();
-    let targets = match look {
-        Look::Check => install.check_targets(),
-        Look::Fetch => own.into_iter().collect(),
-    };
+    let targets = install.check_targets();
     if targets.is_empty() {
         return Err("unsupported_install");
     }
@@ -891,6 +894,9 @@ pub enum InstallError {
     NotWritable,
     /// The tar.gz's folder holds the user's settings or data, which a replacement would take.
     HoldsUserData,
+    /// The tar.gz's folder holds, at its top, a name the new version does not have: something
+    /// the user put there, which a replacement would take away with the old version.
+    HoldsOtherFiles,
     /// The drive of the tar.gz's folder cannot trade two folders in one step: a replacement in
     /// two steps could leave no app where it was, if it stopped between them.
     NotReplaceable,
@@ -908,6 +914,7 @@ impl InstallError {
             Self::Signature => "update_signature_invalid",
             Self::NotWritable => "update_install_not_writable",
             Self::HoldsUserData => "update_install_holds_user_data",
+            Self::HoldsOtherFiles => "update_install_holds_other_files",
             Self::NotReplaceable => "update_install_not_replaceable",
             Self::Failed => "update_install_failed",
         }
@@ -1014,6 +1021,7 @@ impl AppUpdater {
                 let folder = self.place.app_folder().ok_or(Fault::new(InstallError::Unsupported, "app_folder_unknown"))?;
                 let executable = self.place.executable.as_deref().and_then(Path::file_name).ok_or(Fault::new(InstallError::Unsupported, "app_folder_unknown"))?;
                 let unpacked = unpack_archive(&verified.path, folder, executable, &check)?;
+                holds_only_the_apps(folder, &unpacked).inspect_err(|_| remove_staging_of(&unpacked))?;
                 Pending::SwapFolder { unpacked, folder: folder.to_path_buf() }
             }
             _ => return Err(Fault::new(InstallError::Unsupported, "install_kind")),
@@ -1051,8 +1059,9 @@ impl AppUpdater {
     /// Finishes the install the app restarts for, once the app has ended and its core has
     /// stopped. `arguments` are this run's, which the new run gets.
     ///
-    /// - The tar.gz's new folder and the old one trade places in one step. The old folder, now
-    ///   where the new one was unpacked, goes at the next start.
+    /// - The tar.gz's new folder and the old one trade places in one step, unless the old one
+    ///   holds at its top a name the new one does not have. The old folder, now where the new one
+    ///   was unpacked, goes at the next start.
     /// - The Windows installer is checked against its signature once more, and starts. It replaces
     ///   the app and starts it again itself. A copy changed or gone meanwhile does not start.
     ///
@@ -1063,7 +1072,11 @@ impl AppUpdater {
         let Some(pending) = lock(&self.pending).take() else { return Finish::Nothing };
         let finished = match pending {
             Pending::Restart => return Finish::Restart,
-            Pending::SwapFolder { unpacked, folder } => swap_folder(&unpacked, &folder).map(|()| Finish::Restart).inspect_err(|_| remove_staging_of(&unpacked)),
+            // What the user put in the folder while the app ran is looked for again.
+            Pending::SwapFolder { unpacked, folder } => holds_only_the_apps(&folder, &unpacked)
+                .and_then(|()| swap_folder(&unpacked, &folder))
+                .map(|()| Finish::Restart)
+                .inspect_err(|_| remove_staging_of(&unpacked)),
             Pending::RunInstaller { installer, signature, version } => {
                 let parameters = OsString::from(installer_parameters(arguments.iter().map(|argument| argument.to_string_lossy())));
                 let checked = self.signature_of(&signature).and_then(|(key, signature)| {
@@ -1137,28 +1150,69 @@ impl AppUpdater {
 /// Whether `kept`, a folder of the user's settings or data, is reached through the app's folder
 /// `app` (resolved): it is in it, or a name looked up on the way to it is one of the app's
 /// folder, such as a link in it that leads out of it. Either goes with the folder when it is
-/// replaced. A `..` that only passes through the folder does not.
+/// replaced. A `..` that only passes through the folder does not. Links are followed one at a
+/// time, so a link outside the folder that leads through one in it is seen too.
 fn reached_through(app: &Path, kept: &Path) -> bool {
     let Ok(kept) = std::path::absolute(kept) else { return true };
+    // The parts still to look up, the next one first. A link's target takes its place.
+    let mut ahead: std::collections::VecDeque<PathPart> = parts_of(&kept).into();
     let mut at = PathBuf::new();
-    for component in kept.components() {
-        match component {
-            Component::Prefix(_) | Component::RootDir => at.push(component),
-            Component::CurDir => {}
-            // `at` is resolved where it exists, so its parent is the one the system goes to.
-            Component::ParentDir => {
+    let mut links = 0;
+    while let Some(part) = ahead.pop_front() {
+        match part {
+            PathPart::Root(root) => at.push(root),
+            // `at` holds no link, so its parent is the one the system goes to.
+            PathPart::Parent => {
                 at.pop();
             }
-            Component::Normal(name) => {
+            PathPart::Name(name) => {
                 if at.starts_with(app) {
                     return true;
                 }
-                let next = at.join(name);
-                at = std::fs::canonicalize(&next).unwrap_or(next);
+                let next = at.join(&name);
+                match std::fs::read_link(&next) {
+                    Ok(target) => {
+                        // A link of a link is looked up as the system does, one at a time; a
+                        // chain the system would give up on is taken as one that reaches it.
+                        links += 1;
+                        if links > MAX_LINKS {
+                            return true;
+                        }
+                        if target.is_absolute() {
+                            at = PathBuf::new();
+                        }
+                        for part in parts_of(&target).into_iter().rev() {
+                            ahead.push_front(part);
+                        }
+                    }
+                    Err(_) => at = next,
+                }
             }
         }
     }
     at.starts_with(app)
+}
+
+/// The most links one lookup goes through, as Linux allows (`MAXSYMLINKS`).
+const MAX_LINKS: usize = 40;
+
+/// A part of a path, owned, for [`reached_through`].
+#[derive(Debug, Clone)]
+enum PathPart {
+    Root(OsString),
+    Parent,
+    Name(OsString),
+}
+
+fn parts_of(path: &Path) -> Vec<PathPart> {
+    path.components()
+        .filter_map(|component| match component {
+            Component::Prefix(_) | Component::RootDir => Some(PathPart::Root(component.as_os_str().to_owned())),
+            Component::CurDir => None,
+            Component::ParentDir => Some(PathPart::Parent),
+            Component::Normal(name) => Some(PathPart::Name(name.to_owned())),
+        })
+        .collect()
 }
 
 /// What an install checks a file against: the key, the file's signature, and the version the
@@ -1266,14 +1320,32 @@ fn new_folder_in(folder: &Path, prefix: &str, step: &'static str) -> Result<Path
     Err(Fault::new(InstallError::Failed, step))
 }
 
-/// Flushes a folder's entries to disk, where the folder can be opened for it.
-fn sync_folder(folder: &Path) {
-    #[cfg(unix)]
-    if let Ok(folder) = std::fs::File::open(folder) {
-        let _ = folder.sync_all();
+/// Writes a folder's entries to the disk. Only on Unix, where a folder can be opened for it.
+fn sync_folder(folder: &Path) -> std::io::Result<()> {
+    if cfg!(unix) { std::fs::File::open(folder)?.sync_all() } else { Ok(()) }
+}
+
+/// Writes all `folder` holds to the disk, every file and folder in it, and then the folder
+/// itself. A link is written with the folder it is in.
+fn sync_tree(folder: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            sync_tree(&entry.path())?;
+        } else if kind.is_file() {
+            std::fs::File::open(entry.path())?.sync_all()?;
+        }
     }
-    #[cfg(not(unix))]
-    let _ = folder;
+    sync_folder(folder)
+}
+
+/// Writes `folder` to the disk after a change that has been made already: a failure is told in
+/// the log, and the change stands.
+fn sync_after(folder: &Path, step: &'static str) {
+    if let Err(error) = sync_folder(folder) {
+        startup_log::report("update_sync_failed", &Fault::io(step)(error).cause());
+    }
 }
 
 // --- the Windows installer
@@ -1398,10 +1470,30 @@ fn made_by_an_update(name: &OsStr, prefix: &str, versioned: Versioned) -> bool {
 /// Removes the entries directly in `folder` that an update of this app made there: the files and
 /// folders named `prefix` and the rest of a name it gives ([`made_by_an_update`]). A link is
 /// removed, never followed.
+/// Whether `name`, one an update gives ([`made_by_an_update`]), is of a run that has ended. A
+/// run that still goes on may be in the middle of its install, also without the single-instance
+/// lock: a run given a settings folder of its own has none. Only Linux tells; elsewhere every
+/// run is taken to have ended (a Windows installer a run removed this way does not start, as its
+/// file is checked again: [`AppUpdater::finish_install`]). This run's own number is taken to
+/// have ended too: at the start nothing is this run's yet.
+fn left_by_an_ended_run(name: &OsStr) -> bool {
+    let process = name.to_str().and_then(|name| name.rsplit('-').nth(1)).and_then(|process| process.parse::<u32>().ok());
+    match process {
+        Some(process) if process != std::process::id() => !process_runs(process),
+        _ => true,
+    }
+}
+
+/// Whether a process numbered `process` runs, as far as this system tells.
+fn process_runs(process: u32) -> bool {
+    cfg!(target_os = "linux") && Path::new("/proc").join(process.to_string()).exists()
+}
+
 fn remove_named(folder: &Path, prefix: &str, versioned: Versioned) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
-        if !made_by_an_update(&entry.file_name(), prefix, versioned) {
+        let name = entry.file_name();
+        if !made_by_an_update(&name, prefix, versioned) || !left_by_an_ended_run(&name) {
             continue;
         }
         let path = entry.path();
@@ -1439,7 +1531,7 @@ fn replace_appimage(appimage: &Path, source: &Path, check: &Check<'_>) -> Result
     })();
     match replaced {
         Ok(()) => {
-            sync_folder(folder);
+            sync_after(folder, "appimage_folder_sync");
             Ok(())
         }
         Err(fault) => {
@@ -1456,7 +1548,8 @@ fn remove_appimage_leftovers(appimage: &Path) {
     let prefix = appimage_staged_prefix(name);
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     for entry in entries.flatten() {
-        let ours = made_by_an_update(&entry.file_name(), &prefix, Versioned::No);
+        let name = entry.file_name();
+        let ours = made_by_an_update(&name, &prefix, Versioned::No) && left_by_an_ended_run(&name);
         if ours && entry.file_type().is_ok_and(|kind| kind.is_file()) {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -1528,6 +1621,9 @@ fn unpack_archive(source: &Path, folder: &Path, executable: &OsStr, check: &Chec
         if !app.is_some_and(|app| app.is_file()) {
             return Err(Fault::new(InstallError::Failed, "archive_no_app"));
         }
+        // On the disk before the trade: a trade that outlives a power cut finds all of it.
+        sync_tree(&staging).map_err(Fault::io("archive_sync"))?;
+        sync_folder(parent).map_err(Fault::io("archive_sync"))?;
         Ok(root)
     })();
     if unpacked.is_err() {
@@ -1670,12 +1766,31 @@ fn plain_parts(path: &Path) -> Option<Vec<OsString>> {
 /// step of the system, so that at every moment, a stop or a power cut included, the folder holds
 /// one whole version, the old or the new. Afterwards the old version is where the new one was
 /// unpacked, and goes at the next start. A failure leaves both where they were.
+/// Fails when the app's `folder` holds, at its top, a name the new version at `unpacked` does not
+/// have. The app's own files are the executable and the folders beside it, as the tar.gz has
+/// them: something else there is the user's, and the trade would take it away with the old
+/// version. Inside the folders both have, all is the app's, and the new version's replaces it.
+fn holds_only_the_apps(folder: &Path, unpacked: &Path) -> Result<(), Fault> {
+    for entry in std::fs::read_dir(folder).map_err(Fault::io("app_folder_read"))? {
+        let name = entry.map_err(Fault::io("app_folder_read"))?.file_name();
+        if std::fs::symlink_metadata(unpacked.join(&name)).is_err() {
+            return Err(Fault::new(InstallError::HoldsOtherFiles, "app_folder_other_files"));
+        }
+    }
+    Ok(())
+}
+
 fn swap_folder(unpacked: &Path, folder: &Path) -> Result<(), Fault> {
     let parent = folder.parent().ok_or(Fault::new(InstallError::Failed, "app_folder_parent"))?;
     exchange_folders(unpacked, folder).map_err(|error| {
         if trading_unsupported(&error) { Fault::new(InstallError::NotReplaceable, "app_folder_exchange") } else { Fault::io("app_folder_exchange")(error) }
     })?;
-    sync_folder(parent);
+    // The new version was written to the disk before; this writes the trade. A failure here
+    // leaves the trade made: the new version runs, and the log tells it.
+    sync_after(parent, "app_folder_sync");
+    if let Some(staging) = unpacked.parent() {
+        sync_after(staging, "archive_folder_sync");
+    }
     Ok(())
 }
 
@@ -1795,9 +1910,9 @@ impl SoftwareUpdates for AppUpdater {
         match AppUpdater::check(self, Some(channel)) {
             // The channel that was asked goes with it: a screen takes an offer only for the
             // channel it shows now.
-            UpdateCheckResult::Available { version, .. } => {
+            UpdateCheckResult::Available { version, installable, .. } => {
                 let asked = semver::Version::parse(&self.version).map(|current| update_channel(Some(channel), &current)).unwrap_or("stable");
-                json!({ "is_update_available": true, "new_version": version, "channel": asked })
+                json!({ "is_update_available": true, "new_version": version, "channel": asked, "installable": installable })
             }
             UpdateCheckResult::UpToDate | UpdateCheckResult::Unavailable { .. } => no_update(),
         }
@@ -1863,7 +1978,7 @@ mod tests {
         assert_eq!(*asked.lock().unwrap(), [STABLE_MANIFEST]);
         assert_eq!(
             SoftwareUpdates::check(&updater, "stable"),
-            json!({ "is_update_available": true, "new_version": "0.9.0", "channel": "stable" })
+            json!({ "is_update_available": true, "new_version": "0.9.0", "channel": "stable", "installable": false })
         );
     }
 
@@ -2023,6 +2138,9 @@ mod tests {
         });
         (open, asked)
     }
+
+    /// A process number Linux never gives: above the largest it can (2^22).
+    const ENDED: u32 = 4_194_305;
 
     fn files_in(folder: &Path) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -2330,13 +2448,19 @@ mod tests {
                 UpdateCheckResult::Available { version: "9.9.9".into(), notes_url: Some("https://github.com/kein5/astarot/releases/tag/v9.9.9".into()), installable: false },
                 "{install:?}"
             );
-            // Its fetch reads only this app's own file, and there is none: nothing is downloaded.
+            // There is no file of this app's own to fetch: nothing is downloaded.
             if install == InstallKind::LinuxArchive && !updater.replaceable().is_ok() {
                 continue;
             }
             assert_eq!(
                 updater.fetch_update(UpdateChannel::Stable, "9.9.9", &quiet, &AtomicBool::new(false)),
                 UpdateFetchResult::Failed { reason: "update_not_installable".to_owned() },
+                "{install:?}"
+            );
+            // A fetch of the version before learns of the one out now, as one to get by hand.
+            assert_eq!(
+                updater.fetch_update(UpdateChannel::Stable, "9.9.8", &quiet, &AtomicBool::new(false)),
+                UpdateFetchResult::Changed { version: "9.9.9".into(), installable: false },
                 "{install:?}"
             );
             assert!(asked.lock().unwrap().is_empty(), "{install:?}");
@@ -2376,7 +2500,7 @@ mod tests {
 
         // Another version is out than the one offered: nothing is fetched, and it is told.
         let (updater, asked) = with(installer.clone(), "0.8.0");
-        assert_eq!(updater.fetch_update(UpdateChannel::Stable, "9.9.8", &quiet, &AtomicBool::new(false)), UpdateFetchResult::Changed { version: "9.9.9".to_owned() });
+        assert_eq!(updater.fetch_update(UpdateChannel::Stable, "9.9.8", &quiet, &AtomicBool::new(false)), UpdateFetchResult::Changed { version: "9.9.9".to_owned(), installable: true });
         assert!(asked.lock().unwrap().is_empty());
 
         // Nothing newer: nothing is fetched.
@@ -2726,7 +2850,7 @@ mod tests {
         std::fs::write(&appimage, b"\x7fELF old").unwrap();
         std::fs::set_permissions(&appimage, std::fs::Permissions::from_mode(0o750)).unwrap();
         // What a replacement of an earlier run left when it broke off.
-        std::fs::write(apps.join(".ASTAROT.AppImage.update-1-0"), b"half").unwrap();
+        std::fs::write(apps.join(format!(".ASTAROT.AppImage.update-{ENDED}-0")), b"half").unwrap();
         let place = InstallPlace { appimage: Some(appimage.clone()), ..InstallPlace::default() };
         let updates = folder.path().join("updates");
         let updater = fetched(InstallKind::AppImage, place, &release, "ASTAROT_9.9.9_amd64.AppImage", &updates);
@@ -2800,11 +2924,14 @@ mod tests {
         let apps = root.path().join("apps");
         // What installs of an earlier run left: a folder unpacked into, and the folders of a
         // check that two folders can trade places.
-        std::fs::create_dir(apps.join(".ASTAROT.update-1-0")).unwrap();
-        std::fs::create_dir(apps.join(".astarot-update-exchange-1-0")).unwrap();
+        std::fs::create_dir(apps.join(format!(".ASTAROT.update-{ENDED}-0"))).unwrap();
+        std::fs::create_dir(apps.join(format!(".astarot-update-exchange-{ENDED}-0"))).unwrap();
         // The user's own, named as the updater's start their names: they stay.
         std::fs::create_dir(apps.join(".ASTAROT.update-manual")).unwrap();
         std::fs::create_dir(apps.join(".ASTAROT.old-1-0")).unwrap();
+        // One of a run that still goes on (the first process never ends): it may be in the middle
+        // of its own install, and stays.
+        std::fs::create_dir(apps.join(".ASTAROT.update-1-0")).unwrap();
         let users = [".ASTAROT.old-1-0", ".ASTAROT.update-manual"];
         let updates = root.path().join("updates");
         let updater = fetched(InstallKind::LinuxArchive, place.clone(), &release, "ASTAROT-9.9.9-linux-x86_64.tar.gz", &updates);
@@ -2831,8 +2958,32 @@ mod tests {
         assert_eq!(std::fs::read(staging.join("ASTAROT").join("astarot-app")).unwrap(), b"\x7fELF old app\n");
         assert_eq!(std::fs::read(staging.join("ASTAROT").join("_internal/old-only")).unwrap(), b"old");
         next_start(InstallKind::LinuxArchive, place, &updates, root.path()).clean_up();
-        assert_eq!(files_in(&apps), [users[0], users[1], "ASTAROT"]);
+        assert_eq!(files_in(&apps), [users[0], ".ASTAROT.update-1-0", users[1], "ASTAROT"]);
         assert!(files_in(&updates).is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_of_the_users_at_the_top_of_the_folder_stops_the_trade() {
+        let release = release("archive");
+        let root = tempfile::tempdir().unwrap();
+        let (app, place) = archive_copy(root.path());
+        let apps = root.path().join("apps");
+        let updates = root.path().join("updates");
+        let updater = fetched(InstallKind::LinuxArchive, place, &release, "ASTAROT-9.9.9-linux-x86_64.tar.gz", &updates);
+        // Put there before the install: it is said at once, and nothing waits for the end.
+        std::fs::write(app.join("notes.txt"), b"mine").unwrap();
+        assert_eq!(updater.install_fetched("9.9.9"), Err(InstallError::HoldsOtherFiles));
+        assert_eq!(updater.finish_install(&[]), Finish::Nothing);
+        assert_eq!(files_in(&apps), ["ASTAROT"]);
+        // Put there while the app ran: there is no trade, and the folder is as it was.
+        std::fs::remove_file(app.join("notes.txt")).unwrap();
+        assert_eq!(updater.install_fetched("9.9.9"), Ok(()));
+        std::fs::create_dir(app.join("my-models")).unwrap();
+        assert_eq!(updater.finish_install(&[]), Finish::Failed { step: "app_folder_other_files" });
+        assert_eq!(std::fs::read(app.join("astarot-app")).unwrap(), b"\x7fELF old app\n");
+        assert!(app.join("my-models").is_dir());
+        assert_eq!(files_in(&apps), ["ASTAROT"]);
     }
 
     #[test]
@@ -2919,6 +3070,20 @@ mod tests {
         // A link out of it that leads into it.
         symlink(app.join("config"), root.join("config-link")).unwrap();
         assert!(reached_through(&app, &root.join("config-link")));
+        // A link outside it that leads through one in it, and out again.
+        symlink(app.join("data-link"), root.join("profile-link")).unwrap();
+        assert!(reached_through(&app, &root.join("profile-link")));
+        assert!(reached_through(&app, &root.join("profile-link").join("more")));
+        // A chain of links the system would give up on.
+        symlink(root.join("loop-b"), root.join("loop-a")).unwrap();
+        symlink(root.join("loop-a"), root.join("loop-b")).unwrap();
+        assert!(reached_through(&app, &root.join("loop-a")));
+        // Links that stay outside it, one of them relative.
+        symlink(&data, root.join("data-outside")).unwrap();
+        symlink(root.join("data-outside"), root.join("data-outside-again")).unwrap();
+        assert!(!reached_through(&app, &root.join("data-outside-again")));
+        symlink("../data", root.join("apps").join("data-beside")).unwrap();
+        assert!(!reached_through(&app, &root.join("apps").join("data-beside")));
         // Outside it, and through it only by `..`.
         assert!(!reached_through(&app, &data));
         assert!(!reached_through(&app, &app.join("..").join("..").join("data")));

@@ -129,8 +129,11 @@ impl Writes {
     }
 
     /// Takes a change of the row as sent and not yet answered, for a screen drawn without a core.
+    /// As [`Self::send`] does, it takes away the row's last refusal.
     #[doc(hidden)]
     pub fn hold_for_test(&mut self, id: &'static str) {
+        self.refusals.remove(id);
+        self.codes.remove(id);
         self.pending.push((id, RequestSlot::new()));
     }
 

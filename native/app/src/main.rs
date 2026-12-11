@@ -47,8 +47,9 @@ fn main() -> Result<(), cpui::Error> {
     }
 
     let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
-    // What a restart starts, read now: an update of the tar.gz moves this run's folder aside
-    // before the restart, and the executable would then be read where the old one went.
+    // What a restart starts, and the folder it starts in, read now: an update of the tar.gz moves
+    // this run's folder aside before the restart, and both would then be read where the old one
+    // went.
     let relaunch = Relaunch::for_this_process();
     // The folders, before anything reads them (the log below is in one of them): the Linux
     // packages' folders of 0.5.x move to their new names here, and the paths saved under a

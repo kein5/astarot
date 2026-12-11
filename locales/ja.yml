@@ -4389,6 +4389,7 @@ cpui:
             # Why an install was refused, where the folder of the app is the cause.
             install_not_writable: "ASTAROTのあるフォルダーに書き込めないため、更新を入れられませんでした。今の版はそのまま使えます。新しい版はリリースのページから入手してください。"
             install_holds_user_data: "ASTAROTのフォルダーには設定やデータも入っていて、フォルダーを置き換えるとそれも消えるため、更新を入れませんでした。今の版はそのまま使えます。新しい版はリリースのページから入手してください。"
+            install_holds_other_files: "ASTAROTのフォルダーに新しい版にないファイルやフォルダーがあり、フォルダーを置き換えるとそれも消えるため、更新を入れませんでした。今の版はそのまま使えます。それらをフォルダーの外に移してからもう一度試すか、新しい版をリリースのページから入手してください。"
             install_not_replaceable: "ASTAROTのフォルダーがあるドライブでは、フォルダーを一度に置き換えられず、途中で止まるとASTAROTがなくなるおそれがあるため、更新を入れませんでした。今の版はそのまま使えます。新しい版はリリースのページから入手してください。"
             # A notice at the start after an install that failed once the app had ended.
             not_installed: "更新を入れられませんでした。今の版のままASTAROTを起動し直しました。"
