@@ -379,8 +379,17 @@ pub struct Running {
     /// The latest start of this run that asked for `auto` computes on the CPU, as the next one
     /// would ([`astarot_speech_server::SpeechServers::auto_on_cpu`]).
     pub auto_on_cpu: bool,
-    /// In-app VOICEVOX's worker, starting or ready: whether it computes on the GPU.
-    pub voicevox: Option<bool>,
+    /// In-app VOICEVOX's worker, starting or ready.
+    pub voicevox: Option<VoicevoxWorker>,
+}
+
+/// In-app VOICEVOX's worker, starting or ready (`InAppVoicevox::placement`, `asked`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoicevoxWorker {
+    /// It computes on the GPU.
+    pub on_gpu: bool,
+    /// Its start asked for the GPU: a message read on the other device replaces it.
+    pub asked_gpu: bool,
 }
 
 impl Running {
@@ -421,7 +430,8 @@ pub struct Settings<'a> {
     /// count until they are released, whatever engine or server the settings name now.
     pub tts_on: bool,
     /// In-app VOICEVOX is saved to run on the GPU (DirectML, Windows) rather than the CPU: where
-    /// a worker not started yet runs.
+    /// a worker not started yet runs, and where a start or the next message read in Japanese
+    /// moves one asked for the other device.
     pub voicevox_on_gpu: bool,
     pub direct: &'a DirectSettings,
     /// The conversion that runs, with the options its start took; None while none runs, when the
@@ -485,12 +495,22 @@ pub fn predictions(settings: &Settings<'_>, gpu_present: bool) -> [Prediction; 6
             tts = tts.and(speech(profile, &saved.model, &saved.device, &TTS_LOADS));
         }
     }
+    let on_separate_gpu = |on_gpu: bool| on_gpu && gpu_present;
     let voicevox = |on_gpu: bool| {
-        let (placement, cpu) = if on_gpu && gpu_present { (Placement::Gpu, CpuLoad::Light) } else { (Placement::Ram, CpuLoad::Medium) };
+        let (placement, cpu) = if on_separate_gpu(on_gpu) { (Placement::Gpu, CpuLoad::Light) } else { (Placement::Ram, CpuLoad::Medium) };
         Prediction::of(Some(placed(VOICEVOX_IN_APP, placement)), cpu)
     };
     match running.voicevox {
-        Some(on_gpu) if in_app || settings.tts_on => tts = tts.and(voicevox(on_gpu)),
+        Some(worker) if in_app || settings.tts_on => {
+            tts = tts.and(voicevox(worker.on_gpu));
+            // A start, or a message read now in Japanese, replaces a worker asked for another
+            // device than the saved one, once it has ended it: the saved device counts too where
+            // it is another memory, so that nothing else takes that memory meanwhile.
+            let replaced = in_app && worker.asked_gpu != settings.voicevox_on_gpu;
+            if replaced && on_separate_gpu(worker.on_gpu) != on_separate_gpu(settings.voicevox_on_gpu) {
+                tts = tts.and(voicevox(settings.voicevox_on_gpu));
+            }
+        }
         None if in_app => tts = tts.and(voicevox(settings.voicevox_on_gpu)),
         _ => {}
     }
@@ -1079,7 +1099,8 @@ mod tests {
     }
 
     /// In-app VOICEVOX counts where its worker runs while it runs, and where it is saved to run
-    /// before (#1971): the worker is replaced only at the next message.
+    /// before (#1971): the worker is replaced only at the next message, or a start, which then
+    /// counts on the saved device too.
     #[test]
     fn in_app_voicevox_counts_where_its_worker_runs() {
         let saved = Saved::new();
@@ -1093,12 +1114,14 @@ mod tests {
         };
         assert_eq!(read(&none, false, false, &["japanese"]), VOICEVOX_IN_APP.in_ram(), "not started: as saved");
         assert_eq!(read(&none, true, false, &["japanese"]), VOICEVOX_IN_APP);
-        let on_gpu = Running { voicevox: Some(true), ..Running::default() };
+        let worker = |on_gpu: bool, asked_gpu: bool| Running { voicevox: Some(VoicevoxWorker { on_gpu, asked_gpu }), ..Running::default() };
+        let (on_gpu, on_cpu) = (worker(true, true), worker(false, false));
         assert_eq!(read(&on_gpu, false, true, &[]), VOICEVOX_IN_APP, "saved to the CPU since: still on the GPU");
-        let on_cpu = Running { voicevox: Some(false), ..Running::default() };
         assert_eq!(read(&on_cpu, true, true, &[]), VOICEVOX_IN_APP.in_ram());
-        // Off, a worker left running counts for a start that reads Japanese with it.
-        assert_eq!(read(&on_gpu, false, false, &["japanese"]), VOICEVOX_IN_APP);
+        // Off, a worker left running counts for a start that reads Japanese with it, and the
+        // start replaces one saved to another device since.
+        assert_eq!(read(&on_gpu, true, false, &["japanese"]), VOICEVOX_IN_APP);
+        assert_eq!(read(&on_gpu, false, false, &["japanese"]), VOICEVOX_IN_APP.add(VOICEVOX_IN_APP.in_ram()));
         assert_eq!(read(&on_gpu, false, false, &["multilingual"]), Load::default());
         // On, with no worker yet (the engine chosen since the start): the next message read in
         // Japanese starts it on the saved device, so it counts there; one read in another language
@@ -1106,7 +1129,16 @@ mod tests {
         assert_eq!(spoken(&none, true, &["japanese"]), VOICEVOX_IN_APP);
         assert_eq!(spoken(&none, false, &["japanese"]), VOICEVOX_IN_APP.in_ram());
         assert_eq!(spoken(&none, true, &["multilingual"]), Load::default());
-        assert_eq!(spoken(&on_cpu, true, &["japanese"]), VOICEVOX_IN_APP.in_ram(), "the worker that runs, until the next message replaces it");
+        // On, with a worker on the CPU and the GPU saved since: the worker that runs, and the GPU
+        // the next message read in Japanese moves it to.
+        assert_eq!(spoken(&on_cpu, false, &["japanese"]), VOICEVOX_IN_APP.in_ram());
+        assert_eq!(spoken(&on_cpu, true, &["japanese"]), VOICEVOX_IN_APP.in_ram().add(VOICEVOX_IN_APP), "the worker that runs, and where the next message moves it");
+        assert_eq!(spoken(&on_cpu, true, &["multilingual"]), VOICEVOX_IN_APP.in_ram(), "a message in another language replaces nothing");
+        // A worker asked for the GPU that runs on the CPU is kept by a message on the GPU.
+        assert_eq!(spoken(&worker(false, true), true, &["japanese"]), VOICEVOX_IN_APP.in_ram());
+        // Without a separate GPU both devices are the main memory: the worker counts once.
+        let without_gpu = loads(&Settings { voice: &voicevox, voicevox_on_gpu: true, tts_on: true, tts_roles: &[], spoken_roles: &["japanese"], ..saved.settings(&on_cpu) }, false)[4];
+        assert_eq!(without_gpu, VOICEVOX_IN_APP.in_ram());
     }
 
     /// The voice changer counts a conversion that runs by the device its start took, and one not

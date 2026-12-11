@@ -1966,7 +1966,10 @@ impl Core {
             // While it is on, a message read now starts in-app VOICEVOX's worker.
             spoken_roles: if enabled { roles } else { Vec::new() },
             voicevox_on_gpu: matches!(settings.voicevox_device_on(voice.tts_platform()), astarot_tts::settings::Device::Gpu),
-            voicevox_running: voice.voicevox.placement().map(|device| device == astarot_voicevox::protocol::Device::Gpu),
+            voicevox_running: voice.voicevox.placement().zip(voice.voicevox.asked()).map(|(runs, asked)| resource_budget::VoicevoxWorker {
+                on_gpu: runs == astarot_voicevox::protocol::Device::Gpu,
+                asked_gpu: asked == astarot_voicevox::protocol::Device::Gpu,
+            }),
             rvc_on: conversion.is_some(),
             conversion,
         }
@@ -2569,8 +2572,8 @@ pub(crate) struct VoiceBudget {
     pub spoken_roles: Vec<&'static str>,
     /// In-app VOICEVOX is saved to run on the GPU.
     pub voicevox_on_gpu: bool,
-    /// In-app VOICEVOX's worker, starting or ready: whether it runs on the GPU.
-    pub voicevox_running: Option<bool>,
+    /// In-app VOICEVOX's worker, starting or ready.
+    pub voicevox_running: Option<resource_budget::VoicevoxWorker>,
     pub rvc_on: bool,
     /// The conversion asked for, by the options its start took.
     pub conversion: Option<resource_budget::Conversion>,
