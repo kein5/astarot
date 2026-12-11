@@ -306,13 +306,23 @@ impl InAppVoicevox {
         if let Some(old) = locked(&shared.worker).take() {
             old.end();
         }
-        *locked(&shared.state) = State::Starting { device, model: files.model.clone() };
+        {
+            // Shown under the lock that a stop sets the state under: a stop that came since `stops`
+            // was read (as the voice was looked up, or another start ran) has left it stopped, and
+            // the start begins nothing. One that comes later finds it starting and stops it.
+            let mut state = locked(&shared.state);
+            if overtaken() {
+                return Err(SpeechError::new(Code::Cancelled));
+            }
+            *state = State::Starting { device, model: files.model.clone() };
+        }
         let started = self.start(&files, device, style, &|| overtaken() || cancelled());
         let mut current = locked(&shared.worker);
         let mut state = locked(&shared.state);
         if overtaken() {
             // A stop came while it started (text to speech went off, or another engine reads
-            // Japanese now): the stop has left the state stopped, and the worker does not stay.
+            // Japanese now): the stop has left the state stopped, after the start showed it
+            // starting, and the worker does not stay.
             drop((state, current));
             if let Ok((worker, ..)) = started {
                 worker.end();
@@ -770,6 +780,30 @@ mod tests {
             voicevox.prepare(Device::Gpu, 3, &|| false).unwrap();
             assert_eq!(voicevox.status()["state"], "ready", "{when}: the next start");
         }
+    }
+
+    /// A stop as a start looks up its voice, before the start shows a worker starting (#1971): the
+    /// start shows none and begins no process, so that nothing is counted for it.
+    #[test]
+    fn a_stop_before_it_starts_leaves_it_stopped() {
+        let launcher = FakeLauncher::new(2.0);
+        let this: Arc<std::sync::OnceLock<InAppVoicevox>> = Arc::new(std::sync::OnceLock::new());
+        let voicevox = InAppVoicevox::new(launcher.clone(), {
+            let (this, stopped) = (this.clone(), AtomicBool::new(false));
+            Arc::new(move |_style| {
+                if !stopped.swap(true, Ordering::SeqCst) {
+                    this.get().expect("set before the start").stop();
+                }
+                Ok(files())
+            })
+        });
+        assert!(this.set(voicevox.clone()).is_ok());
+        let error = voicevox.prepare(Device::Gpu, 3, &|| false).unwrap_err();
+        assert_eq!(error.code(), "cancelled");
+        assert_eq!((voicevox.status()["state"].as_str(), voicevox.placement()), (Some("stopped"), None));
+        assert!(launcher.launches().is_empty(), "no process begins");
+        voicevox.prepare(Device::Gpu, 3, &|| false).unwrap();
+        assert_eq!(voicevox.status()["state"], "ready", "the next start");
     }
 
     /// Checks that what waits for the worker's lock, held here as `current`, does not hold the
