@@ -2012,15 +2012,16 @@ impl Inventory {
             if target.as_os_str().as_encoded_bytes().contains(&b'\\') {
                 return Err(refused("archive_link"));
             }
-            // From the link's folder, as the release's check reads it (`posixpath.normpath`).
+            // Resolve from the link’s folder without crossing the root that will be moved.
             let mut resolved: Vec<OsString> = parts[..parts.len() - 1].to_vec();
             for component in target.components() {
                 match component {
                     Component::Normal(part) => resolved.push(part.to_os_string()),
                     Component::CurDir => {}
-                    Component::ParentDir => {
-                        resolved.pop().ok_or(refused("archive_link"))?;
+                    Component::ParentDir if resolved.len() > 1 => {
+                        resolved.pop();
                     }
+                    Component::ParentDir => return Err(refused("archive_link")),
                     Component::RootDir | Component::Prefix(_) => return Err(refused("archive_link")),
                 }
             }
@@ -3692,6 +3693,22 @@ mod tests {
         assert!(inventory.check_links_on_disk(&base).is_err());
         std::fs::create_dir(base.join("lib")).unwrap();
         assert!(inventory.check_links_on_disk(&base).is_ok());
+    }
+
+    #[test]
+    fn archive_links_stay_within_the_root_at_every_step() {
+        for (target, accepted) in [("../payload", true), ("../../bundle/payload", false)] {
+            let mut archive = tar::Builder::new(Vec::new());
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Symlink);
+            header.set_size(0);
+            header.set_mode(0o777);
+            archive.append_link(&mut header, "bundle/lib/link", target).unwrap();
+            let bytes = archive.into_inner().unwrap();
+            let mut archive = tar::Archive::new(bytes.as_slice());
+            let entry = archive.entries().unwrap().next().unwrap().unwrap();
+            assert_eq!(Inventory::default().take(&entry).is_ok(), accepted);
+        }
     }
 
     #[test]
