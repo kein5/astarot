@@ -882,12 +882,13 @@ FunctionEnd
 
 ; The WebView2 Runtime's version: $4 from HKLM, $5 from HKCU. Microsoft's detection reads a "pv"
 ; that is empty or "0.0.0.0" as no Runtime, so both come back empty then.
+; Edge Update keeps the machine-wide one in the 32-bit view of HKLM (under WOW6432Node on 64-bit
+; Windows). Read it through that view, not the WOW6432Node path, whatever view the caller has:
+; .onInit reads it before SetContext picks the 64-bit view, the WebView2 section after.
 Function ReadWebView2Versions
-  ${If} ${RunningX64}
-    ReadRegStr $4 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-  ${Else}
-    ReadRegStr $4 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-  ${EndIf}
+  SetRegView 32
+  ReadRegStr $4 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  SetRegView lastused
   ReadRegStr $5 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
   ${IfThen} $4 == "0.0.0.0" ${|} StrCpy $4 "" ${|}
   ${IfThen} $5 == "0.0.0.0" ${|} StrCpy $5 "" ${|}

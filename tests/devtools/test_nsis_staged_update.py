@@ -247,6 +247,12 @@ class NsisOneRunAtATimeTests(unittest.TestCase):
     def test_a_webview2_version_of_0_0_0_0_reads_as_no_runtime(self):
         # Microsoft's detection: a "pv" that is empty or "0.0.0.0" means the Runtime is not installed.
         read = self.code(block("Function", "ReadWebView2Versions"))
+        # Edge Update keeps the machine-wide version in the 32-bit view of HKLM. .onInit reads it
+        # before SetContext picks the 64-bit view, so the function picks the view itself and puts
+        # the caller's back, and does not name the WOW6432Node path, which depends on the view.
+        machine = 'ReadRegStr $4 HKLM "SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"'
+        self.assertEqual(read[:3], ["SetRegView 32", machine, "SetRegView lastused"])
+        self.assertNotIn("WOW6432Node", "\n".join(read))
         for register in ("$4", "$5"):
             self.assertIn(f'${{IfThen}} {register} == "0.0.0.0" ${{|}} StrCpy {register} "" ${{|}}', read)
         webview = self.code(block("Section", "WebView2"))
