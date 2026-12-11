@@ -20,9 +20,11 @@ struct Reviewed {
     offers: Vec<Offer>,
     id_prefixes: std::collections::BTreeMap<String, String>,
     tiers: Vec<(String, u64)>,
-    /// Recognizer name -> the offered recognizers measured more accurate on the same test set in
-    /// their pinned model cards, the most accurate first (#517). The app offers the first of them
-    /// that the PC can run in place of the name speech.cpp suggests.
+    /// Name -> the models measured more accurate, the most accurate first, which the app recommends
+    /// in place of the name, the first of them that the PC can run (#517). For a recognizer, the
+    /// offered recognizers measured more accurate on the same test set in their pinned model cards;
+    /// for a voice, the profiled voices whose speech speech.cpp's own measurements, at the bundled
+    /// version, heard with fewer mistakes (decided on 2026-12-11 in PR #2135).
     stronger: std::collections::BTreeMap<String, Vec<String>>,
     /// Language -> the offered recognizer recommended for the talk AI's proxy conversation, which
     /// hears the people around the user through Listening's recognition (decided on 2026-12-04,
@@ -100,7 +102,7 @@ fn tiers() -> &'static [(String, u64)] {
     &reviewed().tiers
 }
 
-/// The recognizers measured more accurate than `name`, the most accurate first ([`Reviewed::stronger`]).
+/// The models measured more accurate than `name`, the most accurate first ([`Reviewed::stronger`]).
 fn stronger(name: &str) -> &'static [String] {
     reviewed().stronger.get(name).map_or(&[], Vec::as_slice)
 }
@@ -214,6 +216,8 @@ pub fn model_profile(id: &str) -> Json {
             // The talk AI's recommendation too.
             let talk_ai: Vec<Json> = if file.kind == model.kind { talk_ai_languages(name).into_iter().map(Json::from).collect() } else { Vec::new() };
             return Object::new()
+                // speech.cpp's name, which `stronger` names: a voice has no `speech` to say it.
+                .with("name", name.as_str())
                 .with("summary", profile.summary.as_str())
                 .with("languages", words(&model.languages))
                 .with("recommended_for", start)
@@ -261,18 +265,36 @@ mod tests {
     use super::{asr_models, model_profile, offered, reviewed, speech_model, talk_ai_languages, type_slug};
     use crate::json::Json;
 
-    // #517: a model offered as more accurate is an offered recognizer that takes every language of
-    // the one it stands in for, so taking it loses no language; and the list names each once.
+    // The catalog's rows in its order, each with speech.cpp's name of its profile.
+    fn named_rows() -> Vec<(String, String, Option<String>)> {
+        super::super::catalog::catalog()
+            .into_iter()
+            .map(|row| {
+                let name = model_profile(&row.id).get("name").and_then(Json::as_str).map(str::to_string);
+                (row.id, row.target, name)
+            })
+            .collect()
+    }
+
+    // #517: a model offered as more accurate is one the catalog offers for the same use as the one
+    // it stands in for (a recognizer for a recognizer, a voice for a voice of the same speech
+    // server's profile, decided on 2026-12-11 in PR #2135) and takes every language of it, so taking
+    // it loses no language; and the list names each once.
     #[test]
-    fn a_stronger_recognizer_is_offered_and_takes_every_language_of_the_one_it_replaces() {
-        let model = |name: &str| offered().into_iter().map(|(_, model)| model).find(|model| model.name == name);
+    fn a_stronger_model_is_offered_for_the_same_use_and_takes_every_language_of_the_one_it_replaces() {
+        let rows = named_rows();
+        let target = |name: &str| rows.iter().find(|(_, _, named)| named.as_deref() == Some(name)).map(|(_, target, _)| target.clone());
+        let model = |name: &str| super::snapshot().models.iter().find(|model| model.name == name);
         assert!(!reviewed().stronger.is_empty());
         for (name, better) in &reviewed().stronger {
-            let base = model(name).unwrap_or_else(|| panic!("{name} is offered"));
+            let base = model(name).unwrap_or_else(|| panic!("{name} is in speech.cpp's catalog"));
+            let serves = target(name).unwrap_or_else(|| panic!("{name} is offered"));
             assert!(!better.is_empty(), "{name}");
             for (at, other) in better.iter().enumerate() {
                 assert!(other != name && !better[..at].contains(other), "{name}: {other} once, and not itself");
-                let other = model(other).unwrap_or_else(|| panic!("{other} is offered"));
+                assert_eq!(target(other).as_deref(), Some(serves.as_str()), "{other} is offered for what {name} does");
+                let other = model(other).unwrap_or_else(|| panic!("{other} is in speech.cpp's catalog"));
+                assert_eq!(other.task, base.task, "{} does what {name} does", other.name);
                 assert!(base.languages.iter().all(|code| other.languages.contains(code)), "{} takes every language of {name}", other.name);
             }
         }
@@ -280,7 +302,7 @@ mod tests {
 
     // The list goes with the file the name fetches first, as the recommendation does.
     #[test]
-    fn the_stronger_recognizers_are_on_the_file_the_name_fetches_first() {
+    fn the_stronger_models_are_on_the_file_the_name_fetches_first() {
         let words = |id: &str, key: &str| match model_profile(id).get(key) {
             Some(Json::Array(rows)) => rows.iter().map(|row| row.as_str().unwrap().to_string()).collect::<Vec<_>>(),
             other => panic!("{id}: {key} is {other:?}"),
@@ -290,6 +312,28 @@ mod tests {
         assert!(words("reazonspeech-v2-f16", "stronger").is_empty(), "not the file the name fetches first");
         assert!(words("qwen3-asr-17b-q8", "stronger").is_empty(), "none measured more accurate");
         assert!(words("silero-vad-v62", "stronger").is_empty());
+        // The Japanese voice (decided on 2026-12-11 in PR #2135).
+        assert_eq!(words("irodori-v41-f16", "stronger"), ["irodori-tts-v5-mf"]);
+        assert!(words("irodori-v41-q8", "stronger").is_empty(), "not the file the name fetches first");
+        assert!(words("irodori-v5-mf-q8", "stronger").is_empty());
+    }
+
+    // The screens find a name of `stronger` by the profile's `name`, in the first row that has it
+    // (src-ui/logics/setup/firstRunSetup.ts): that row is the file the name fetches first.
+    #[test]
+    fn the_first_row_of_a_profiled_name_is_the_file_it_fetches_first() {
+        let rows = named_rows();
+        for (name, profile) in super::profiles() {
+            let model = super::snapshot().models.iter().find(|model| &model.name == name).expect("a profiled name is in speech.cpp's catalog");
+            let fetched = match (&profile.ids, &profile.id) {
+                (Some(ids), _) => ids.get(&model.kind).cloned(),
+                (None, Some(id)) => Some(id.clone()),
+                (None, None) => Some(super::entry_id(name, &model.kind)),
+            };
+            let Some(fetched) = fetched else { continue };
+            let first = rows.iter().find(|(_, _, named)| named.as_deref() == Some(name.as_str())).map(|(id, _, _)| id.clone());
+            assert_eq!(first, Some(fetched), "{name}");
+        }
     }
 
     // The talk AI's recognizer (decided on 2026-12-04, PR #1800) is an offered recognizer that takes
@@ -381,6 +425,18 @@ mod tests {
         let profile = model_profile("irodori-v5-q8");
         assert_eq!(profile.get("summary").and_then(Json::as_str), Some("irodori_v5"));
         assert_eq!(profile.get("memory_bytes").cloned(), Some(Json::from(1_814_623_683_u64)));
+        assert_eq!(profile.get("recommended_for"), Some(&Json::Array(Vec::new())));
+        assert_eq!(profile.get("cpu").and_then(Json::as_str), Some("impractical"));
+    }
+
+    // Irodori-TTS v5 Small MF (speech.cpp 0.16.0), as v5: the profile of its own name, the memory
+    // speech.cpp measured on an Apple M5 (1.68 GiB) and no language it is recommended for.
+    #[test]
+    fn irodori_v5_mf_has_the_profile_of_its_name() {
+        let profile = model_profile("irodori-v5-mf-q8");
+        assert_eq!(profile.get("name").and_then(Json::as_str), Some("irodori-tts-v5-mf"));
+        assert_eq!(profile.get("summary").and_then(Json::as_str), Some("irodori_v5_mf"));
+        assert_eq!(profile.get("memory_bytes").cloned(), Some(Json::from(1_803_886_264_u64)));
         assert_eq!(profile.get("recommended_for"), Some(&Json::Array(Vec::new())));
         assert_eq!(profile.get("cpu").and_then(Json::as_str), Some("impractical"));
     }

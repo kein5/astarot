@@ -3,7 +3,8 @@
 // one feature prepares only that one. A step offers one file per model (the one speech.cpp fetches
 // for its name, or the one with a recommendation), the recommended model first.
 import { catalogFamilies, firstVariant, kindsOf, speechKinds } from "../voice/modelCatalog";
-import type { SetupCatalog, SetupEntry, SetupSources } from "./firstRunSetup.ts";
+import { recommendedListening, recommendedRecognizer, setupSources, strongestModel } from "./firstRunSetup.ts";
+import type { RecognizerFit, SetupCatalog, SetupEntry, SetupSources } from "./firstRunSetup.ts";
 import type { SwitchBlockId } from "../main/switchBlocks";
 
 // The choice that installs nothing for a feature.
@@ -25,15 +26,34 @@ export const modelChoices = (catalog: SetupCatalog, targets: readonly string[], 
     return [...picks.filter(entry => entry.id === recommended), ...picks.filter(entry => entry.id !== recommended)];
 };
 
-// The text-to-speech model recommended for the UI language: the Japanese one for Japanese, the
-// other languages' one otherwise, each the file its catalog row recommends for that language.
-export const recommendedSpeech = (catalog: SetupCatalog, language: unknown): SetupEntry | null => {
+// The speech server profile of the voice for the UI language: the Japanese one for Japanese, the
+// other languages' one otherwise.
+export const voiceProfileFor = (language: unknown): "japanese" | "multilingual" => primary(language) === "ja" ? "japanese" : "multilingual";
+
+// The text-to-speech model suggested for the UI language: of its profile's models, the file its
+// catalog row recommends for that language.
+export const suggestedSpeech = (catalog: SetupCatalog, language: unknown): SetupEntry | null => {
     const code = primary(language);
-    const target = code === "ja" ? "japanese" : "multilingual";
-    const rows = (catalog?.models ?? []).filter(entry => entry.target === target);
+    const rows = (catalog?.models ?? []).filter(entry => entry.target === voiceProfileFor(language));
     return rows.find(entry => entry.profile?.recommended_for?.includes(code))
         ?? rows.find(entry => (entry.profile?.recommended_for?.length ?? 0) > 0)
         ?? rows[0] ?? null;
+};
+
+// The text-to-speech model recommended for the UI language: in place of the one suggested, the
+// first voice measured more accurate that the PC runs (strongestModel; Irodori-TTS v5 Small MF in
+// place of v4.1 Small MF, decided on 2026-12-11 in PR #2135). One that takes more memory is
+// recommended only when the GPU of `pc`, the voice's speech server's, has room for it beside the
+// recognition models recommended for the uses chosen (`presets`, both inputs when not known), as
+// safe mode adds the memory of what runs together and keeps VRChat's share back
+// (native/core/src/controller/resource_budget.rs). The recognition models are those for the same
+// `pc`, and count wherever the recognition runs: a sum that may be too large, never too small.
+export const recommendedSpeech = (catalog: SetupCatalog, language: unknown, presets?: unknown, pc: RecognizerFit = {}): SetupEntry | null => {
+    const sources = setupSources(presets);
+    const asr = recommendedRecognizer(catalog, language, sources, pc);
+    const listening = sources.mic && sources.speaker ? recommendedListening(catalog, asr, pc) : null;
+    const beside = [asr, listening].filter((entry): entry is SetupEntry => !!entry);
+    return strongestModel(catalog, suggestedSpeech(catalog, language), pc, beside);
 };
 
 // The model a choice names, or null for "do not install" and for a choice the list no longer has.

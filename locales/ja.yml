@@ -2442,7 +2442,7 @@ voice_ui:
         tts_engine_synthesis_failed: "エンジンが声を作れませんでした。エンジンを起動し直してから、もう一度送ってください。"
         tts_engine_url_invalid: "エンジンのURLは http://127.0.0.1:ポート番号 の形で入れてください。"
         # #1998: Irodori-TTS v5 のために入れた声の説明かタグを、受け付けないモデルで使ったとき。
-        tts_voice_caption_unsupported: "この読み上げのモデルは声の説明を受け付けません。設定の「テキスト読み上げ（TTS）」の「詳細設定」で「声の説明」を空にするか、Irodori-TTS v5を使ってください。"
+        tts_voice_caption_unsupported: "この読み上げのモデルは声の説明を受け付けません。設定の「テキスト読み上げ（TTS）」の「詳細設定」で「声の説明」を空にするか、Irodori-TTS v5 Small（MFではないもの）を使ってください。"
         tts_tags_unsupported: "この読み上げのモデルはタグを読めず、タグをそのまま読み上げてしまいます。設定の「テキスト読み上げ（TTS）」の「詳細設定」で「文の前に付けるタグ」を空にするか、Irodori-TTS v5を使ってください。"
         # speech.cpp のために入れたシードか話し方の指示を、受け付けないモデルか範囲の外の値で使ったとき。
         tts_seed_unsupported: "この読み上げのモデルはシードを受け付けません。設定の「テキスト読み上げ（TTS）」の「詳細設定」で「シードの指定」を「ランダム／サーバー既定」にしてください。"
@@ -2759,6 +2759,7 @@ model_downloads:
     notice_irodori: "speech.cpp 0.9.0用の日本語TTSです。モデルとcodecはMIT、codecの基盤はApache-2.0です。提供元は無断の声の模倣・なりすましや、誤解を招く合成音声の生成を禁止しています。参照音声を使わなくても実在する声に偶然似る場合があります。モデルカードの条件を確認してください。"
     notice_irodori_large: "speech.cpp 0.10.0以降用の大型の日本語TTSです。文章を読むエンコーダーがGoogleのGemmaに由来するので、Gemmaの利用規約と禁止用途のポリシーに従います。codecはMITで、その基盤はApache-2.0です。提供元は無断の声の模倣やなりすまし、誤解を招く合成音声の生成を禁止しています。GPUメモリを4 GiB前後使い、最初の音が出るまで数秒かかります。モデルカードと利用規約を確認してください。"
     notice_irodori_v5: "speech.cpp 0.15.0以降用の日本語TTSです。モデルとcodecはMIT、codecの基盤はApache-2.0です。v4.1 MFより読み誤りが少ない一方で（speech.cppによる測定ではCER 2.2%と6.1%）、声が出るまでに時間がかかり、読み上げ中はGPUメモリを4 GiB近く使います。提供元は無断の声の模倣・なりすましや、誤解を招く合成音声の生成を禁止しています。参照音声を使わなくても実在する声に偶然似る場合があります。モデルカードの条件を確認してください。"
+    notice_irodori_v5_mf: "speech.cpp 0.16.0以降用の日本語TTSです。モデルとcodecはMIT、codecの基盤はApache-2.0です。v5 Smallを4ステップで読めるようにしたモデルで、v4.1 MFと同じくらい早く声が出て、タグも読めますが、声の説明は受け付けません。v5 Smallより少し読み誤りが多く（speech.cppによる測定ではCER 2.9〜3.7%と2.2%）、読み上げ中はGPUメモリを3 GiBほど使います。提供元は無断の声の模倣・なりすましや、誤解を招く合成音声の生成を禁止しています。参照音声を使わなくても実在する声に偶然似る場合があります。モデルカードの条件を確認してください。"
     notice_qwen: "speech.cpp 0.9.0用、9種類の話者を持つ多言語TTSです。Apache-2.0です。モデルと生成音声を適切に利用し、第三者の権利を尊重してください。"
     notice_rvc: "モデルカードでは作者本人の声で学習したRVC v2音声変換モデルと説明されています。CC BY 4.0の帰属表示が必要です：Voice model created by Saisho Utane — https://huggingface.co/Saisho-Utane — Used under the CC BY 4.0 license. 公開コンテンツやプロジェクトの説明にクレジットとライセンスへのリンクを記載し、変更した場合は明示してください。この実行環境での変換品質はまだ検証していません。"
     notice_ppocr: "チャット読み取り用の文字検出・認識モデルです。PaddleOCR（PaddlePaddle）提供、Apache-2.0です。お使いのPCのCPUで動き、画面の内容を送信することはありません。"
@@ -2803,6 +2804,7 @@ model_downloads:
         irodori_small: "日本語を読み上げます。MFより時間をかけて作るので、声が出るまで少し待ちます。GPUが必要です。"
         irodori_large: "日本語を読み上げる大型のモデルです。GPUのメモリを多く使い、声が出るまで数秒かかります。Gemmaの利用規約に従います。"
         irodori_v5: "新しい版のIrodoriです。日本語をより正確に読み上げますが、MFより声が出るまで待ち、GPUのメモリも多く使います。GPUが必要です。"
+        irodori_v5_mf: "新しい版のIrodoriを4ステップで読むモデルです。MFと同じくらい早く声が出て、タグも読めますが、声の説明は受け付けません。GPUが必要です。"
         qwen3_tts_06b: "英語や中国語など10言語を、用意された9人の声で読み上げます。このアプリでは日本語以外の文と、翻訳した文の読み上げに使います。GPUが必要です。"
         qwen3_tts_17b: "0.6Bと同じ言語と声で読み上げる、大きめのモデルです。GPUのメモリを多く使います。"
     asr_model: "認識モデル"
@@ -2893,6 +2895,7 @@ model_downloads:
     scope_tts_native_vulkan: "Linux（speech.cpp 0.9.0、Vulkan）で短い文を読み上げられることを確かめました。ほかのGPU、長い文、音質はまだ確かめていません。"
     scope_tts_http_vulkan: "Linux（speech.cpp 0.9.0、Vulkan）で、短い文の読み上げ、途中で止めること、サーバーの再起動を確かめました。音を出す先までの流れと、ほかのGPUはまだ確かめていません。"
     scope_tts_speechcpp_0150_vulkan: "Linux（speech.cpp 0.15.0、Vulkan）で、同梱のサーバーから日本語の20文を読み上げられることを確かめました。ほかのGPU、Windows、音質はまだ確かめていません。"
+    scope_tts_speechcpp_0160_vulkan: "Linux（speech.cpp 0.16.0、Vulkan）で、同梱のサーバーから日本語の20文を読み上げられることを確かめました。ほかのGPU、Windows、音質はまだ確かめていません。"
     scope_rvc_runtime: "Linux（AppImage）で、声を変換して流せることと、ミュート中は音を出さないことを確かめました。音質、Windows、ほかのGPUはまだ確かめていません。"
     gpu_unverified: "現在のGPUは検証したGPUと異なります。この推奨はメモリ容量に基づくものです。"
     tier_translation: "ローカル翻訳：GPUを選ばなければCPUで動きます"
@@ -2918,6 +2921,10 @@ recommended:
         # #517: measured more accurate than the model speech.cpp suggests, on its model card.
         accuracy: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なかったモデルです。"
         accuracy_gpu: "モデルカードの測定で、speech.cppがここで勧める{{model}}より誤りが少なく、お使いのGPUのメモリに収まるモデルです。"
+        # A voice in place of the one suggested for the language (decided on 2026-12-11, PR #2135):
+        # speech.cpp measured how many characters speech recognition heard wrong in each voice's speech.
+        voice_accuracy: "speech.cppの測定で、{{model}}より読み誤りが少なかった声です。"
+        voice_accuracy_gpu: "speech.cppの測定で{{model}}より読み誤りが少なく、勧める音声認識のモデルと一緒でもお使いのGPUのメモリに収まる声です。"
         # The recognizer recommended for the talk AI's proxy conversation (decided on 2026-12-04, PR #1800).
         talk_ai: "公開の音声と合成の音声での試験で、人の声に似た雑音には文を書かず、相づちは元のParakeet jaと同じくらい聞き取ったモデルです。"
         built_in: "組み込みのモデルです。ライセンス（MIT）はどの用途にも使え、CPUで動きます。"

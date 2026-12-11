@@ -8,12 +8,12 @@ destination) and agrees. The file comes straight from the pinned Hugging Face
 revision to the user's PC and is checked against its size and SHA-256.
 VRCT-VOX does not redistribute, modify or host any of them.
 
-The files, sizes and SHA-256 are speech.cpp 0.15.0's (the same as 0.11.0's
+The files, sizes and SHA-256 are speech.cpp 0.16.0's (the same as 0.11.0's
 for the names offered before) (`speech models --json`, copied by
 `tools/speechcpp_models.py` into `native/ops/data/speechcpp_models.json`). The
 revisions of those names are those of 0.11.0 and 0.11.2: 0.11.4 moved every
 name but `parakeet-tdt-0.6b-v3` to a revision that changes only the model card,
-0.15.0 names the same revisions as 0.11.4, and the tool keeps a pinned revision
+0.15.0 and 0.16.0 name the same revisions as 0.11.4, and the tool keeps a pinned revision
 while the name's files stay the same. This ledger records
 the license review, made on 2026-11-16 against the pinned revisions and the
 upstream model cards. `parakeet-tdt_ctc-0.6b-ja-dialogue`, which speech.cpp
@@ -84,12 +84,14 @@ chosen by default.
 The same terms apply: VRCT-VOX does not ship, redistribute, modify or host
 these files. They are pinned by hand in the model download catalog
 (`native/model-catalog/src/entries.rs`), to the file speech.cpp
-0.10.0, 0.11.0, 0.11.2, 0.11.4 and 0.15.0 fetch for each name (the revisions, sizes and SHA-256
-are the same in all five). The review was made on 2026-11-16 against the pinned revisions;
+0.10.0, 0.11.0, 0.11.2, 0.11.4, 0.15.0 and 0.16.0 fetch for each name (the revisions, sizes and SHA-256
+are the same in all six). The review was made on 2026-11-16 against the pinned revisions;
 the details are in `docs/internals/licensing.md`
 ("Additional speech.cpp TTS models"). `irodori-tts-v5`, which speech.cpp 0.15.0
 added, was reviewed on 2026-12-09 at the revision 0.15.0 names ("Cohere
-Transcribe 2.0 and Irodori-TTS v5" in the same file).
+Transcribe 2.0 and Irodori-TTS v5" in the same file), and `irodori-tts-v5-mf`,
+which 0.16.0 added, on 2026-12-11 at the revision 0.16.0 names ("Irodori-TTS v5
+Small MF").
 
 | speech.cpp name | GGUF repository @ pinned revision | License | Files offered |
 |---|---|---|---|
@@ -97,6 +99,7 @@ Transcribe 2.0 and Irodori-TTS v5" in the same file).
 | `irodori-tts` | [sakasegawa/Irodori-TTS-v4.1-Small-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v4.1-Small-GGUF/tree/66fe2cde1973fd44e7202fbe36df722103958188) @ `66fe2cde1973fd44e7202fbe36df722103958188` | MIT (model, codec) + Apache-2.0 (codec base) | F16 (default) |
 | `irodori-tts-large` | [sakasegawa/Irodori-TTS-v4-Large-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v4-Large-GGUF/tree/79cae5947a97e941c62912749e1387c8b35ec16b) @ `79cae5947a97e941c62912749e1387c8b35ec16b` | Gemma Terms of Use, with the Gemma Prohibited Use Policy + MIT + Apache-2.0 | Q8_0 (default) |
 | `irodori-tts-v5` | [sakasegawa/Irodori-TTS-v5-Small-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-GGUF/tree/2ee8d8a2446038ea34ef09d55f5c0ad51251af33) @ `2ee8d8a2446038ea34ef09d55f5c0ad51251af33`, converted from [Aratako/Irodori-TTS-v5-Small](https://huggingface.co/Aratako/Irodori-TTS-v5-Small) | MIT (model, codec) + Apache-2.0 (codec base) | Q8_0 (default) |
+| `irodori-tts-v5-mf` | [sakasegawa/Irodori-TTS-v5-Small-MF-GGUF](https://huggingface.co/sakasegawa/Irodori-TTS-v5-Small-MF-GGUF/tree/6b7f6db8ff613a2c176af66abca74abef3164246) @ `6b7f6db8ff613a2c176af66abca74abef3164246`, converted from [Aratako/Irodori-TTS-v5-Small-MF](https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MF) @ `add78d8687cf8b99808ca79adf2212e1c3ee2aa6` | MIT (model, codec) + Apache-2.0 (codec base) | Q8_0 (default) |
 | `qwen3-tts-0.6b` | [sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF](https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-0.6B-CustomVoice-GGUF/tree/fd9df9364613a92a86b4137074bc281204823033) @ `fd9df9364613a92a86b4137074bc281204823033` | Apache-2.0 | Q8_0 (default), Q5_K |
 | `qwen3-tts-1.7b` | [sakasegawa/Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF](https://huggingface.co/sakasegawa/Qwen3-TTS-12Hz-1.7B-CustomVoice-GGUF/tree/a72e6c6575d67652488cdffc1c863215a9899978) @ `a72e6c6575d67652488cdffc1c863215a9899978` | Apache-2.0 | Q8_0 (default) |
 

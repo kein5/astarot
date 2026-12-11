@@ -95,7 +95,7 @@ impl EngineCode {
 /// - [`Code::SpeechServerModelUnreadable`]: any other line, as a file that is not GGUF or is cut
 ///   short.
 ///
-/// These are the words of speech.cpp 0.11.4 and 0.15.0 (`src/common/model-file.cpp` and
+/// These are the words of speech.cpp 0.11.4, 0.15.0 and 0.16.0 (`src/common/model-file.cpp` and
 /// `src/api/speech.cpp`), and each ends its line. Only the end of the line is read: the path comes
 /// before speech.cpp's words in every `model_file` line, so a path that holds the same words does
 /// not change the code. A release that words them otherwise falls back to the last code, as every
@@ -184,6 +184,11 @@ mod tests {
         // tensor of a type a later release stores.
         assert_eq!(
             code("speech: model_file: /m/v5.gguf has layout 4 of irodori-tts, which speech.cpp 0.15.0 and later read; this is 0.11.4"),
+            Code::SpeechServerModelTooNew
+        );
+        // As 0.15.0 refuses Irodori-TTS v5-Small-MF, whose file is in layout 5, read from 0.16.0 on.
+        assert_eq!(
+            code("speech: model_file: /m/v5-mf.gguf has layout 5 of irodori-tts, which speech.cpp 0.16.0 and later read; this is 0.15.0"),
             Code::SpeechServerModelTooNew
         );
         assert_eq!(

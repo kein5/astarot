@@ -49,14 +49,25 @@ pub struct ModelOptions {
     /// The model takes a voice described in words (`voice_caption`, a string option).
     pub voice_caption: bool,
     /// The model reads tags written in the text (#1998). speech.cpp has no option for the tags
-    /// themselves; a model that reads them takes the scale of their guidance, `cfg_scale_tag`
-    /// (Irodori-TTS v5). A model that does not, such as Irodori-TTS v4, reads a tag aloud.
+    /// themselves: Irodori-TTS v5 of 40 steps takes the scale of their guidance, `cfg_scale_tag`,
+    /// and v5 Small MF (speech.cpp 0.16.0), which learned that guidance, takes no option of it, so
+    /// it is known by its family ([`reads_tags`]). A model that does not, such as Irodori-TTS v4,
+    /// reads a tag aloud.
     pub tags: bool,
     pub voices: Vec<Voice>,
 }
 
 /// The most voices read from one model.
 const MAX_VOICES: usize = 128;
+
+/// Whether the model information names Irodori-TTS v5, every file of which reads the tags written
+/// in the text (speech.cpp's `irodori-tts-v5` and `irodori-tts-v5-mf`). The files distilled with
+/// MeanFlow list none of the guidance's options, `cfg_scale_tag` among them, as 0.16.0 lists
+/// v5 Small MF; v4 is `irodori-tts` too, of another version.
+fn reads_tags(speech: &serde_json::Map<String, Value>) -> bool {
+    let text = |key: &str| speech.get(key).and_then(Value::as_str);
+    text("architecture") == Some("irodori-tts") && text("version") == Some("v5")
+}
 
 /// A short text of a voice: a string of at most `limit` characters without control characters.
 fn voice_text(value: Option<&Value>, limit: usize) -> Option<String> {
@@ -127,7 +138,7 @@ pub fn parse_options(document: &Value) -> Result<ModelOptions, &'static str> {
         let (Some(id), Some(options)) = (id, options) else {
             return Err("invalid_options");
         };
-        let mut result = ModelOptions { model: id.to_owned(), seed: None, instructions: false, voice_caption: false, tags: false, voices: voices(speech, options) };
+        let mut result = ModelOptions { model: id.to_owned(), seed: None, instructions: false, voice_caption: false, tags: reads_tags(speech), voices: voices(speech, options) };
         let mut seen = std::collections::HashSet::new();
         for option in options {
             let option = option.as_object().ok_or("invalid_option")?;
@@ -206,6 +217,30 @@ mod tests {
         assert_eq!((v4.instructions, v4.voice_caption, v4.tags), (true, false, false));
         // A voice caption of another type is not one.
         assert!(!parse_options(&card(json!([{"name": "voice_caption", "type": "int"}]))).unwrap().voice_caption);
+    }
+
+    #[test]
+    fn irodori_tts_v5_mf_reads_tags_and_takes_no_voice_caption() {
+        let listed = |speech: Value| parse_options(&json!({"data": [{"id": "m", "speech": speech}]})).unwrap();
+        // As speech.cpp 0.16.0 lists Irodori-TTS v5 Small MF (shortened): no option of the guidance's,
+        // and no voice caption, which it refuses with any voice.
+        let mf = listed(json!({"task": "synthesis", "architecture": "irodori-tts", "version": "v5", "finetune": "MF", "layout": 5,
+            "options": [
+                {"name": "voice", "type": "string", "required": true, "steers": true, "choices": ["none"]},
+                {"name": "steps", "type": "int", "required": false, "steers": true, "default": 4, "minimum": 1},
+                {"name": "instructions", "type": "string", "required": false, "steers": true, "default": ""},
+                {"name": "original_text", "type": "string", "required": false, "steers": true, "default": ""}
+            ]}));
+        assert_eq!((mf.instructions, mf.voice_caption, mf.tags), (true, false, true));
+        // Irodori-TTS v4.1 MF is of the same family and another version, and reads a tag aloud.
+        let v41 = listed(json!({"task": "synthesis", "architecture": "irodori-tts", "version": "v4.1", "finetune": "MF",
+            "options": [{"name": "instructions", "type": "string"}]}));
+        assert!(!v41.tags);
+        // The version alone, or a family named otherwise, is not Irodori-TTS v5.
+        for (architecture, version) in [(json!("qwen3-tts"), json!("v5")), (json!(null), json!("v5")), (json!("irodori-tts"), json!(5)), (json!("irodori-tts"), json!("v5.1"))] {
+            let other = listed(json!({"task": "synthesis", "architecture": architecture, "version": version, "options": []}));
+            assert!(!other.tags, "{architecture} {version}");
+        }
     }
 
     #[test]

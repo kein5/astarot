@@ -418,6 +418,37 @@ fn a_voice_caption_is_sent_as_its_own_member_and_a_tag_before_the_text() {
     assert_eq!(server.posts().last().unwrap().1, json!({"input": "次", "voice": "none", "language": "ja", "response_format": "pcm", "voice_caption": "低い声"}));
 }
 
+/// Irodori-TTS v5 Small MF's options as speech.cpp 0.16.0 lists them (shortened): instructions,
+/// and neither a voice caption nor any option of the guidance it learned. Its family and version say
+/// that it reads tags.
+fn v5_mf_card() -> Value {
+    json!({"data": [{"id": "Irodori-TTS-v5-Small-MF", "speech": {"task": "synthesis", "architecture": "irodori-tts", "version": "v5", "finetune": "MF",
+        "options": [
+            {"name": "seed", "type": "int", "minimum": 0, "maximum": MAX},
+            {"name": "instructions", "type": "string"},
+            {"name": "original_text", "type": "string"}
+    ]}}]})
+}
+
+#[test]
+fn irodori_tts_v5_mf_gets_a_tag_before_the_text_and_never_a_voice_caption() {
+    let (options, gets) = catalog(v5_mf_card());
+    let server = PcmServer::start(options);
+    let client = SpeechCppTts::new(&server.url).unwrap();
+    let options = SynthesisOptions { style_tag: "calm, measured narration".into(), instructions: "穏やかに".into(), ..none() };
+    collect(&client, "明日は晴れです。", &CancelToken::new(), &options).unwrap();
+    assert_eq!(
+        server.posts(),
+        vec![("/v1/audio/speech".to_string(), json!({"model": "Irodori-TTS-v5-Small-MF", "input": "[calm, measured narration]明日は晴れです。",
+            "voice": "none", "language": "ja", "response_format": "pcm", "instructions": "穏やかに"}))]
+    );
+    assert_eq!(*gets.lock().unwrap(), vec!["/v1/models"]);
+    // It refuses a voice caption with every voice (speech.cpp 0.16.0), so none is posted.
+    let error = collect(&client, "次", &CancelToken::new(), &SynthesisOptions { voice_caption: "低い声".into(), ..none() }).unwrap_err();
+    assert_eq!(error.code(), "tts_voice_caption_unsupported");
+    assert_eq!(server.posts().len(), 1);
+}
+
 #[test]
 fn unsupported_or_unknown_options_never_post() {
     for (document, options, code) in [

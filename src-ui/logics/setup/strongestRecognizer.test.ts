@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { recommendedListening, recommendedRecognizer, setupPlan, strongestRecognizer } from "./firstRunSetup.ts";
+import { recommendedListening, recommendedRecognizer, setupPlan, strongestModel } from "./firstRunSetup.ts";
 import type { RecognizerFit, SetupCatalog } from "./firstRunSetup.ts";
 import { CORE_ANSWERS } from "../test/coreAnswers.ts";
 import type { HardwareDevice, HardwareState } from "../voice/modelHardwareAdvice.ts";
@@ -59,8 +59,8 @@ test("Listening's own model is the strongest that fits beside Mic input's", () =
 
 test("a model with no stronger one, or a catalog without the list, is recommended as it is", () => {
     const qwen17 = catalog?.models?.find(entry => entry.id === "qwen3-asr-17b-q8") ?? null;
-    assert.equal(id(strongestRecognizer(catalog, qwen17, pcWith([cpu, gpu(48 * GiB)]))), "qwen3-asr-17b-q8");
-    assert.equal(strongestRecognizer(catalog, null), null);
+    assert.equal(id(strongestModel(catalog, qwen17, pcWith([cpu, gpu(48 * GiB)]))), "qwen3-asr-17b-q8");
+    assert.equal(strongestModel(catalog, null), null);
     // An older core's answer has no `stronger`: speech.cpp's suggestion stays.
     const older = { ...catalog, models: (catalog?.models ?? []).map(entry => entry.profile ? { ...entry, profile: { ...entry.profile, stronger: undefined } } : entry) };
     assert.equal(id(recommendedRecognizer(older, "ja", undefined, pcWith([cpu, gpu(24 * GiB)]))), "reazonspeech-v2-q8");
