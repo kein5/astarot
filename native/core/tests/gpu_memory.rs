@@ -17,6 +17,7 @@ fn gpu() -> Gpu {
         used: Some(3 << 30),
         app: AppUsage { speech: 1 << 30, conversion: 512 << 20, other: 256 << 20 },
         app_shared: Some(0),
+        integrated: false,
     }
 }
 
@@ -59,7 +60,7 @@ fn nothing_is_read_until_asked_and_a_slow_reading_holds_nothing_up() {
     let ready = until("the reading arrives", &ui, |a| a["state"] == "ready");
     assert_eq!(
         ready["gpus"],
-        json!([{ "name": "Test GPU", "total": 8u64 << 30, "used": 3u64 << 30, "app": { "speech": 1u64 << 30, "conversion": 512u64 << 20, "other": 256u64 << 20 }, "app_shared": 0 }])
+        json!([{ "name": "Test GPU", "total": 8u64 << 30, "used": 3u64 << 30, "app": { "speech": 1u64 << 30, "conversion": 512u64 << 20, "other": 256u64 << 20 }, "app_shared": 0, "integrated": false }])
     );
     // Asked again at once: the same reading, no second one.
     ui.ok("/get/data/gpu_memory", None);

@@ -192,7 +192,7 @@ test("the flow panel's map and the GPUs' memory are kept, and an unchanged one i
     s.receiveRoutes({ endpoint: "/get/data/io_flow", status: 200, result: { voice: flow.voice } });
     assert.equal(s.runtime.store.get(s.stores.Atom_IoFlow), kept);
 
-    const gpu = { name: "Test GPU", total: 8 * 1024 ** 3, used: 3 * 1024 ** 3, app: { speech: 1024 ** 3, conversion: 0, other: 0 }, app_shared: 0 };
+    const gpu = { name: "Test GPU", total: 8 * 1024 ** 3, used: 3 * 1024 ** 3, app: { speech: 1024 ** 3, conversion: 0, other: 0 }, app_shared: 0, integrated: false };
     s.receiveRoutes({ endpoint: "/get/data/gpu_memory", status: 200, result: { state: "ready", gpus: [gpu], age_ms: 300 } });
     const memory = s.runtime.store.get(s.stores.Atom_GpuMemory);
     assert.deepEqual(memory, { state: "ok", data: { state: "ready", gpus: [gpu], age_ms: 300 } });

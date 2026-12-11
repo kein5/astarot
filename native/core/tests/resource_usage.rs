@@ -18,13 +18,14 @@ const MIB: u64 = 1 << 20;
 /// An integrated GPU and an 8 GiB separate one, 3 GiB of it used, 1.75 GiB of that the app's.
 fn gpus(used: u64, speech: u64) -> Vec<Gpu> {
     vec![
-        Gpu { name: "Integrated".into(), total: Some(128 * MIB), used: Some(64 * MIB), app: AppUsage::default(), app_shared: Some(0) },
+        Gpu { name: "Integrated".into(), total: Some(128 * MIB), used: Some(64 * MIB), app: AppUsage::default(), app_shared: Some(0), integrated: true },
         Gpu {
             name: "Test GPU".into(),
             total: Some(8 * GIB),
             used: Some(used),
             app: AppUsage { speech, conversion: 512 * MIB, other: 256 * MIB },
             app_shared: Some(0),
+            integrated: false,
         },
     ]
 }
@@ -201,6 +202,37 @@ fn without_a_gpu_reading_the_main_memory_is_still_given() {
     assert!(answer["vram"].is_null(), "{answer}");
     assert_eq!(answer["ram"]["line"], json!(28 * GIB));
     assert_eq!(answer["level"], "within");
+    ui.stop();
+}
+
+#[test]
+fn a_pc_with_only_an_integrated_gpu_has_no_gpu_memory_whatever_its_size() {
+    // An APU whose firmware gives its GPU 2 GiB of the main memory, which the app uses. It works in
+    // the main memory: the readout gives no GPU memory, so no line of 0 is drawn for those 2 GiB.
+    let apu = Gpu {
+        name: "Granite Ridge [Radeon 610M]".into(),
+        total: Some(2 * GIB),
+        used: Some(187 * MIB),
+        app: AppUsage { speech: 0, conversion: 0, other: 163 * MIB },
+        app_shared: None,
+        integrated: true,
+    };
+    let ui = start(Arc::new(|| Ok(sample(Duration::ZERO))), Arc::new(move || Ok(vec![apu.clone()])));
+    ui.ready();
+    // One reading of the GPUs serves both answers: the flow panel's says when it has ended.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let gpus = loop {
+        let answer = ui.ok("/get/data/gpu_memory", None);
+        if answer["state"] == "ready" {
+            break answer;
+        }
+        assert!(Instant::now() < deadline, "the GPUs' reading: {answer}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(gpus["gpus"][0]["integrated"], true, "{gpus}");
+    let answer = until("the processes' reading", &ui, |a| a["state"] == "ready");
+    assert!(answer["vram"].is_null(), "{answer}");
+    assert_eq!(answer["level"], "within", "{answer}");
     ui.stop();
 }
 

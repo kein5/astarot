@@ -10,6 +10,11 @@
 //!   performance counters `GPU Adapter Memory` and `GPU Process Memory` (`Dedicated Usage`).
 //! - Linux: NVIDIA through `nvidia-smi`; other GPUs that report VRAM through the DRM driver
 //!   (`mem_info_vram_*` in sysfs, and `drm-memory-vram` in each process's fdinfo).
+//!
+//! Whether a GPU is integrated is what its driver reports where it reports it ([`Gpu::integrated`]):
+//! DXCore's `IsIntegrated` on Windows, amdgpu's APU sensor on Linux. An integrated GPU can hold
+//! gigabytes of the main memory as its own (an AMD APU set to 2 GiB in the firmware), so its size
+//! alone does not tell.
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -58,7 +63,8 @@ impl AppUsage {
 /// One GPU. `total` and `used` are the whole GPU's dedicated memory, `None` when the driver
 /// does not tell; `app` is this app's part of `used`. `app_shared` is the system memory the
 /// app's processes use through this GPU (Windows only, else `None`): an integrated GPU has
-/// little or no memory of its own and works there instead.
+/// little or no memory of its own and works there instead. `integrated` says whether the GPU is
+/// part of the processor, working in the main memory, as [`integrated`] decides it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Gpu {
     pub name: String,
@@ -66,6 +72,28 @@ pub struct Gpu {
     pub used: Option<u64>,
     pub app: AppUsage,
     pub app_shared: Option<u64>,
+    pub integrated: bool,
+}
+
+/// A GPU with less memory of its own than this, or with none known, counts as integrated when
+/// its driver does not say what it is. A separate GPU with less is not watched either
+/// ([`largest_separate`]).
+pub const INTEGRATED_BELOW: u64 = 1 << 30;
+
+/// Whether a GPU is integrated: as its driver reports it (`reported`), else by its own memory
+/// (`total`), less than [`INTEGRATED_BELOW`] or none known.
+pub fn integrated(reported: Option<bool>, total: Option<u64>) -> bool {
+    reported.unwrap_or_else(|| total.is_none_or(|total| total < INTEGRATED_BELOW))
+}
+
+/// The separate GPU with the most memory of its own: the GPU the resource readout shows and
+/// safe mode draws its line for, as the bundled servers choose it for `auto`. `None` when every
+/// GPU is integrated or of a size not known. A separate GPU with less than [`INTEGRATED_BELOW`]
+/// of its own is left out, as when the size alone told GPUs apart: safe mode counts a server's
+/// `auto` on the separate GPU until a start shows otherwise, and such a GPU's line is 0 after
+/// what is left for VRChat, so it would hold every switch whose model is measured.
+pub fn largest_separate(gpus: &[Gpu]) -> Option<&Gpu> {
+    gpus.iter().filter(|gpu| !gpu.integrated && gpu.total.is_some_and(|total| total >= INTEGRATED_BELOW)).max_by_key(|gpu| gpu.total)
 }
 
 /// Reads every GPU once. `Err` says why it could not: [`UNSUPPORTED`] where nothing can be read
@@ -223,6 +251,37 @@ mod tests {
             let reading = read_from(root);
             println!("{:?} in {:?}", reading, started.elapsed());
         }
+    }
+
+    fn gpu(name: &str, total: Option<u64>, integrated: bool) -> Gpu {
+        Gpu { name: name.into(), total, used: None, app: AppUsage::default(), app_shared: None, integrated }
+    }
+
+    #[test]
+    fn a_gpu_is_integrated_as_its_driver_says_else_by_its_memory() {
+        const GIB: u64 = 1 << 30;
+        // What the driver reports wins over the size, either way.
+        assert!(integrated(Some(true), Some(2 * GIB)), "an APU given 2 GiB in the firmware");
+        assert!(!integrated(Some(false), Some(512 << 20)), "a small separate GPU");
+        assert!(!integrated(Some(false), None));
+        // Without a report, less than 1 GiB of its own, or none known, is integrated.
+        assert!(integrated(None, Some(128 << 20)));
+        assert!(integrated(None, Some(GIB - 1)));
+        assert!(!integrated(None, Some(GIB)));
+        assert!(integrated(None, None));
+    }
+
+    #[test]
+    fn the_largest_separate_gpu_leaves_out_integrated_ones_whatever_their_size() {
+        const GIB: u64 = 1 << 30;
+        let gpus = [gpu("apu", Some(16 * GIB), true), gpu("small", Some(6 * GIB), false), gpu("big", Some(12 * GIB), false), gpu("unknown", None, false)];
+        assert_eq!(largest_separate(&gpus).map(|gpu| gpu.name.as_str()), Some("big"));
+        assert_eq!(largest_separate(&gpus[..1]), None, "an integrated GPU, however large, is never the one");
+        assert_eq!(largest_separate(&gpus[3..]), None, "nor is one whose size is not known");
+        // A separate GPU with less than 1 GiB of its own is left out, as when the size decided.
+        let tiny = [gpu("tiny", Some(512 << 20), false), gpu("edge", Some(GIB), false)];
+        assert_eq!(largest_separate(&tiny[..1]), None, "a separate GPU under 1 GiB is never the one");
+        assert_eq!(largest_separate(&tiny).map(|gpu| gpu.name.as_str()), Some("edge"), "1 GiB is enough");
     }
 
     #[test]

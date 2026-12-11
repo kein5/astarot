@@ -1,17 +1,22 @@
-//! Windows: the adapters from DXGI, their usage from the performance counters (PDH).
+//! Windows: the adapters from DXGI, their usage from the performance counters (PDH), and whether
+//! each is integrated from DXCore.
 
 use super::parse::{self, Luid};
 use super::{AppUsage, FAILED, Gpu, ProcessRow, Unread, app_processes};
 use std::collections::HashMap;
+use std::ffi::c_void;
+use std::sync::OnceLock;
 
-use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS};
+use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, LUID};
+use windows::Win32::Graphics::DXCore::{IDXCoreAdapter, IDXCoreAdapterFactory, IsIntegrated};
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIFactory1};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows::Win32::System::Performance::{
     PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_LARGE, PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
     PdhGetFormattedCounterArrayW, PdhOpenQueryW,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{GUID, HRESULT, Interface, PCWSTR, s, w};
 
 struct Adapter {
     luid: Luid,
@@ -39,6 +44,55 @@ fn adapters() -> Result<Vec<Adapter>, Unread> {
         found.push(Adapter { luid, name: name.trim().to_owned(), total: desc.DedicatedVideoMemory as u64 });
     }
     Ok(found)
+}
+
+/// `DXCoreCreateAdapterFactory`, as dxcore.h declares it.
+type CreateFactory = unsafe extern "system" fn(*const GUID, *mut *mut c_void) -> HRESULT;
+
+/// `DXCoreCreateAdapterFactory` from dxcore.dll, loaded once and kept. DXCore came with Windows 10
+/// version 2004: it is looked up rather than linked, so that the app still starts where it is
+/// missing, and its GPUs are then told by their size.
+fn create_factory() -> Option<CreateFactory> {
+    static CREATE: OnceLock<Option<CreateFactory>> = OnceLock::new();
+    *CREATE.get_or_init(|| {
+        let module = unsafe { LoadLibraryExW(w!("dxcore.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok()?;
+        let create = unsafe { GetProcAddress(module, s!("DXCoreCreateAdapterFactory")) }?;
+        // SAFETY: the export has the signature of `CreateFactory` (dxcore.h).
+        Some(unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, CreateFactory>(create) })
+    })
+}
+
+/// Whether each of `adapters` is integrated, by LUID, as DXCore reports it (`IsIntegrated`). DXGI
+/// does not report it, and an integrated GPU's dedicated memory can be gigabytes of the main
+/// memory that the firmware sets aside. An adapter DXCore does not know, or cannot answer for,
+/// is left out.
+fn integrated(adapters: &[Adapter]) -> HashMap<Luid, bool> {
+    let mut found = HashMap::new();
+    let Some(create) = create_factory() else { return found };
+    let mut raw = std::ptr::null_mut();
+    // SAFETY: `raw` receives an IDXCoreAdapterFactory, as the IID asks, or stays null.
+    if unsafe { create(&IDXCoreAdapterFactory::IID, &mut raw) }.is_err() || raw.is_null() {
+        return found;
+    }
+    // SAFETY: a factory DXCore created with one reference, which this value now owns.
+    let factory = unsafe { IDXCoreAdapterFactory::from_raw(raw) };
+    for adapter in adapters {
+        let luid = LUID { LowPart: adapter.luid.1, HighPart: adapter.luid.0 as i32 };
+        let Ok(dxcore) = (unsafe { factory.GetAdapterByLuid::<IDXCoreAdapter>(&luid) }) else { continue };
+        if !unsafe { dxcore.IsPropertySupported(IsIntegrated) } {
+            continue;
+        }
+        // A C++ `bool`: one byte. The size is asked for, so a wider value is read whole.
+        let mut value = [0u8; 8];
+        let Ok(size) = (unsafe { dxcore.GetPropertySize(IsIntegrated) }) else { continue };
+        if size == 0 || size > value.len() {
+            continue;
+        }
+        if unsafe { dxcore.GetProperty(IsIntegrated, size, value.as_mut_ptr().cast()) }.is_ok() {
+            found.insert(adapter.luid, value[..size].iter().any(|byte| *byte != 0));
+        }
+    }
+    found
 }
 
 /// Every process with its parent and executable.
@@ -141,14 +195,19 @@ pub(super) fn read(root: u32) -> Result<Vec<Gpu>, Unread> {
         }
     }
     drop(query);
+    let kinds = integrated(&adapters);
     Ok(adapters
         .into_iter()
-        .map(|adapter| Gpu {
-            name: adapter.name,
-            total: (adapter.total > 0).then_some(adapter.total),
-            used: used.get(&adapter.luid).copied(),
-            app: usage.remove(&adapter.luid).unwrap_or_default(),
-            app_shared: Some(shared.get(&adapter.luid).copied().unwrap_or(0)),
+        .map(|adapter| {
+            let total = (adapter.total > 0).then_some(adapter.total);
+            Gpu {
+                name: adapter.name,
+                total,
+                used: used.get(&adapter.luid).copied(),
+                app: usage.remove(&adapter.luid).unwrap_or_default(),
+                app_shared: Some(shared.get(&adapter.luid).copied().unwrap_or(0)),
+                integrated: super::integrated(kinds.get(&adapter.luid).copied(), total),
+            }
         })
         .collect())
 }
