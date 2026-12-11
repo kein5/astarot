@@ -904,6 +904,9 @@ Section WebView2
     ReadRegStr $4 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
   ${EndIf}
   ReadRegStr $5 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ; Microsoft's detection: a "pv" that is empty or "0.0.0.0" means the Runtime is not installed.
+  ${IfThen} $4 == "0.0.0.0" ${|} StrCpy $4 "" ${|}
+  ${IfThen} $5 == "0.0.0.0" ${|} StrCpy $5 "" ${|}
 
   StrCmp $4 "" 0 webview2_done
   StrCmp $5 "" 0 webview2_done

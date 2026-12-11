@@ -147,7 +147,7 @@ From 0.7.0 the release file names start with `ASTAROT`; up to 0.6.x they started
 
 The Windows installer checks the package of its own version against the SHA-256 built into it (`PACKAGE_SHA256`, which `tools/installer_package_hashes.py` writes; a release build stops without it). With `/VERSION=<version>` it installs the package of another version instead, and it checks that package only against the `.sha256` file published next to it in the same release (`src-tauri/nsis/template.nsi`). The app never passes `/VERSION`; a user gives it on the command line, for example to go back to an earlier version.
 
-The installer of the CPUI app (0.9.0-beta.1 on) does not install the WebView2 Runtime, which the Tauri app up to 0.8.x needs. When `/VERSION` names a version before 0.9.0-beta.1 and the Runtime is missing, it stops before it changes anything and asks the user to run that version's own installer, which installs the Runtime (`src-tauri/nsis/template.nsi`, section WebView2).
+The installer of the CPUI app (0.9.0-beta.1 on) does not install the WebView2 Runtime, which the Tauri app up to 0.8.x needs. When `/VERSION` names a version before 0.9.0-beta.1 and the Runtime is missing (its `pv` value in the registry is empty or `0.0.0.0`, as Microsoft's detection says), it stops before it changes anything and asks the user to run that version's own installer, which installs the Runtime (`src-tauri/nsis/template.nsi`, section WebView2).
 
 Whoever could replace the package on the release page could replace that `.sha256` file too, and the installer would not notice. What stops this after publishing is GitHub's immutable releases, which are turned on for this repository (#1018). Once a release is published, its assets cannot be changed or deleted and its tag cannot be moved; if the release is deleted, its tag cannot be used again, so `/VERSION` for that version stops at the missing `.sha256`. Every release published up to 0.7.0-beta.1 is immutable.
 
@@ -611,7 +611,7 @@ Windowsのsetupは、候補を作る際に`ASTAROT_setup.exe`へコピーしま�
 
 Windowsのインストーラーは、自分の版のパッケージを、組み込んだSHA-256（`PACKAGE_SHA256`。`tools/installer_package_hashes.py`が書き、リリースのビルドはこれがないと止まります）で照合します。`/VERSION=<版>`を付けると別の版のパッケージを入れ、そのパッケージは同じリリースに並べて公開した`.sha256`のファイルだけで照合します（`src-tauri/nsis/template.nsi`）。アプリは`/VERSION`を渡しません。利用者が前の版に戻すときなどに、コマンドラインで付けます。
 
-CPUIのアプリのインストーラー（0.9.0-beta.1から）は、0.8.xまでのTauriのアプリが使うWebView2ランタイムを入れません。`/VERSION`が0.9.0-beta.1より前の版を指し、ランタイムがないときは、何も変えないうちに止まり、ランタイムを入れるその版のインストーラーを実行するよう利用者に伝えます（`src-tauri/nsis/template.nsi`のWebView2のセクション）。
+CPUIのアプリのインストーラー（0.9.0-beta.1から）は、0.8.xまでのTauriのアプリが使うWebView2ランタイムを入れません。`/VERSION`が0.9.0-beta.1より前の版を指し、ランタイムがないとき（Microsoftの検出の方法のとおり、レジストリーの`pv`の値が空か`0.0.0.0`のとき）は、何も変えないうちに止まり、ランタイムを入れるその版のインストーラーを実行するよう利用者に伝えます（`src-tauri/nsis/template.nsi`のWebView2のセクション）。
 
 リリースのページのパッケージを差し替えられる人は、その`.sha256`も差し替えられ、インストーラーはそれに気づけません。公開したあとの差し替えを防いでいるのは、このリポジトリで有効にしているGitHubのimmutable releasesです（#1018）。公開したリリースの資産は変えることも消すこともできず、タグも動かせません。リリースを消しても同じタグは使い直せないので、その版への`/VERSION`は`.sha256`を取れずに止まります。0.7.0-beta.1までに公開したリリースは、どれもimmutableです。
 
