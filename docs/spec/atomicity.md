@@ -74,6 +74,8 @@ Saving a translation API key took the opposite order until #2125: the key was sa
 
 Deleting a translation key, saving the OpenAI-compatible URL with an empty key and choosing a model kept the old order until #2126: the setting was stored first, and the connection changed after it. They now change the connection first too. A delete drops the key's connection before it deletes the key, and the OpenAI-compatible URL saved with an empty key is saved in the same hold of `credential_lock`, after the connection is dropped. When the delete fails, the connection comes back (`drop_then_save` in `native/core/src/controller/translation.rs`). A model choice puts in the connection with the model before it stores the choice.
 
+Putting the connection in first leaves one more case. A translation reads the conversation history, then the connection, both outside `credential_lock`, so a save that changes where the messages go can run between the two reads, or put its connection in between them (#2131). The history of the generation before, which went to the destination before, would then go to the new connection. A connection that a save puts in is therefore marked as pending until the save has stored its settings, and then with the history generation they left, which stays the one before when the same value was saved again. A check of the saved settings marks the connection it puts in with the generation of that moment. A translation sends the history it read only to a connection marked with the generation its message was admitted under or an older one (`Live::since` in `native/core/src/controller/translation.rs`). This takes the form of AE-02: the mark is read together with the connection and compared before the history goes out.
+
 ### AR-06: Build answers and notices from what was committed
 
 Build a request's answer and the notices to the UI from the values the flow committed inside the lock. Do not answer success from a state read after the lock was let go.
@@ -118,7 +120,7 @@ A flow that meets one of these conditions need not keep AR-01 (AE-05 alone is an
 | ID | Condition | Example |
 |---|---|---|
 | AE-01 | There is one writer: one endpoint (whose requests run one at a time under its lock key) or one thread that owns the value writes it, and a comment next to the writer says so | The desktop caption settings (the calls of `store_object` in `routes.rs`) |
-| AE-02 | On a path that cannot hold a lock throughout, the generation or number read at the start is compared before each effect, and the work is dropped when it is old. The gap left between the comparison and the effect is listed, with what happens, in the ordering assumptions (RO) of [Realtime path: states and ordering](realtime-path.md) and in the risky orderings (RR) of its [risk record](../records/realtime-path-risks-2026-12-11.md#risky-orderings) | The outputs of the realtime path (RR-09, RR-15) |
+| AE-02 | On a path that cannot hold a lock throughout, the generation or number read at the start is compared before each effect, and the work is dropped when it is old. The gap left between the comparison and the effect is listed, with what happens, in the ordering assumptions (RO) of [Realtime path: states and ordering](realtime-path.md) and in the risky orderings (RR) of its [risk record](../records/realtime-path-risks-2026-12-11.md#risky-orderings) | The outputs of the realtime path (RR-09, RR-15), the conversation history a translation sends (#2131) |
 | AE-03 | Start-up writes the value before any request or thread that writes the same value can run. If a request that writes the same value can run before start-up ends (`OPEN`), this exception does not apply | Moving the hand reach position in `make_overlay`, moving `managed` in `Voice::new` |
 | AE-04 | A derived value used for display, which the next check puts right, and the code says what puts it right and when. This exception does not apply if any of these can happen while the old value stands: sending data outside, starting to send, bringing back a deleted key or secret, changing a choice the user saved, opening the microphone, downloading a model, changing an audio route, or answering success about a state that is not there | None (not used now). Allowed by option (a) of decision 4 in PR #2044 (2026-12-10) |
 | AE-05 | Only the order of AR-05 is not kept. The destination does not change across the signal, and only the result of work accepted on the old side stays slightly off. A decision record says to keep it, after weighing the work of aligning it against the size of the gap | None (not used now). Saving a translation API key (RW-03, RW-04 and the OpenAI-compatible case of RW-05) was the example from option (b) of decision 2 in PR #2019 until #2125 put it in the order of AR-05 (item 3 of decision set 288, 2026-12-11) |
@@ -214,6 +216,8 @@ PR #2019では、LM StudioとOllamaのURLの保存が翻訳の履歴の世代を
 
 翻訳のキーの削除、OpenAI互換のURLを空のキーと一緒に保存すること、モデルの選択は、#2126まで前の順番（設定を先に書き、そのあとで接続を変える）のままだった。これらも、接続を先に変える。削除は、キーを消す前に、そのキーの接続を外す。空のキーと一緒に保存するOpenAI互換のURLは、同じ`credential_lock`の中で、接続を外したあとに保存する。削除が失敗したときは、外した接続を戻す（`native/core/src/controller/translation.rs`の`drop_then_save`）。モデルの選択は、そのモデルの接続を入れてから、選択を保存する。
 
+接続を先に入れても、もう1つの場合が残る。翻訳は、会話の履歴を読み、そのあとで接続を読む。どちらも`credential_lock`の外で読むので、送り先を変える保存が2つの読み取りの間に入ることも、2つの読み取りの間に保存が接続を入れることもある（#2131）。そのときは、前の世代の履歴（前の送り先へ送った会話）が、新しい接続へ送られる。そこで、保存が入れる接続には、保存が設定を書き終えるまで「保留」の印を付け、書き終えたら、その設定が残した履歴の世代を印にする。同じ値を保存し直して世代が進まなかったときは、前の世代のままになる。保存された設定を確かめて入れる接続には、そのときの世代を印にする。翻訳は、読んだ履歴を、メッセージを受け付けた世代か、それより前の世代の印を持つ接続にだけ送る（`native/core/src/controller/translation.rs`の`Live::since`）。これはAE-02の形で、印は接続と一緒に読み、履歴を送る前に比べる。
+
 ### AR-06：答えと知らせは、確定した中身から作る
 
 要求の答えと画面への知らせは、その流れがロックの中で確定した値から作る。ロックを放したあとに読んだ状態をもとに、成功と答えない。
@@ -258,7 +262,7 @@ PR #2019へのCodeRabbitの所見は、`set_server_url`が新しい接続を入�
 | ID | 条件 | 例 |
 |---|---|---|
 | AE-01 | 書き手が1つだけである。1つのエンドポイント（その要求はロックキーで1つずつ動く）か、その値を持つ1つのスレッドだけが書く。書き手の横のコメントにそう書いてある | デスクトップ字幕の設定（`routes.rs`の`store_object`の呼び出し） |
-| AE-02 | ロックを持ち続けられない経路で、始めに読んだ世代や番号を、それぞれの効果の前に比べ、古ければ捨てる。比べてから効果までに残る幅を、[リアルタイム経路の状態と順序](realtime-path.md#リアルタイム経路の状態と順序日本語版)の順序の前提（RO）と、その[危うさの記録](../records/realtime-path-risks-2026-12-11.md#危うい順序)の危うい順序（RR）に、起きることと一緒に載せている | リアルタイム経路の出力（RR-09、RR-15） |
+| AE-02 | ロックを持ち続けられない経路で、始めに読んだ世代や番号を、それぞれの効果の前に比べ、古ければ捨てる。比べてから効果までに残る幅を、[リアルタイム経路の状態と順序](realtime-path.md#リアルタイム経路の状態と順序日本語版)の順序の前提（RO）と、その[危うさの記録](../records/realtime-path-risks-2026-12-11.md#危うい順序)の危うい順序（RR）に、起きることと一緒に載せている | リアルタイム経路の出力（RR-09、RR-15）、翻訳が送る会話の履歴（#2131） |
 | AE-03 | 起動の処理の中で、同じ値を書く要求もスレッドもまだ動けないうちに書く。同じ値を書く要求が開始前にも動ける（`OPEN`）なら、この例外にならない | `make_overlay`の手の届く位置への移し替え、`Voice::new`の`managed`の移し替え |
 | AE-04 | 表示に使う導かれた値で、次の確かめで正しい値に戻る。何がいつ戻すかをコードに書いてある。ただし、古い値の間に次のどれかが起きるなら、この例外にならない：データを外へ送る、送信を始める、消したキーや秘密を戻す、利用者が保存した選択を変える、マイクを開く、モデルを取る、音声の経路を変える、ない状態について成功と答える | なし（今は使っていない）。PR #2044の判断4の（a）で認められた（2026-12-10） |
 | AE-05 | AR-05の順番だけを満たさない。合図の値の前後で送り先が変わらず、古い側で受け付けた処理の結果がずれて残るだけである。そろえる手間とずれの大きさを比べて、そのままにすると判断の記録で決まっている | なし（今は使っていない）。翻訳のAPIキーの保存（RW-03、RW-04、RW-05のOpenAI互換）がPR #2019の判断2の（b）からの例だったが、#2125でAR-05の順番にそろえた（判断セット288の判断3、2026-12-11） |
