@@ -214,8 +214,16 @@ fn the_hub_tells_where_its_servers_run_and_where_auto_went_last() {
     std::fs::write(&model, b"GGUF\0\0\0\0").unwrap();
     let start = |profile: Profile, device: &str| {
         let settings = json!({"profiles": {profile.name(): {"model": model.to_str().unwrap(), "device": device}}});
-        hub.start(profile, start_options(&settings, profile).unwrap(), hub.profile_state(profile).generation).unwrap();
+        // A server that has stopped tells its end after its state says so: a start in its slot
+        // meanwhile is refused as stale or busy, and is made again on the generation read again.
         let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match hub.start(profile, start_options(&settings, profile).unwrap(), hub.profile_state(profile).generation) {
+                Ok(()) => break,
+                Err(Code::SpeechServerStaleStart | Code::SpeechServerBusy) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                Err(code) => panic!("the start of {profile:?} was refused: {code:?}"),
+            }
+        }
         while !matches!(hub.profile_state(profile).health.state, State::Ready | State::Failed) {
             assert!(Instant::now() < deadline, "the server did not settle");
             std::thread::sleep(Duration::from_millis(10));
