@@ -695,10 +695,10 @@ FunctionEnd
 !endif
 !if "${INSTALLWEBVIEW2MODE}" == "skip"
   !ifdef LANG_ENGLISH
-    LangString targetNeedsWebview2 ${LANG_ENGLISH} "${PRODUCTNAME} $TargetVersion needs the Microsoft Edge WebView2 Runtime, which this installer cannot install. Nothing was changed. Download the installer of $TargetVersion from its release page and run it instead."
+    LangString targetNeedsWebview2 ${LANG_ENGLISH} "${PRODUCTNAME} $TargetVersion needs the Microsoft Edge WebView2 Runtime, which this installer cannot install. Nothing was changed.$\n$\nInstall the WebView2 Runtime from https://developer.microsoft.com/microsoft-edge/webview2/ and run this installer again."
   !endif
   !ifdef LANG_JAPANESE
-    LangString targetNeedsWebview2 ${LANG_JAPANESE} "${PRODUCTNAME} $TargetVersionにはMicrosoft Edge WebView2ランタイムが要りますが、このインストーラーでは入れられません。何も変えていません。$TargetVersionのリリースのページからインストーラーを取得して、そちらを実行してください。"
+    LangString targetNeedsWebview2 ${LANG_JAPANESE} "${PRODUCTNAME} $TargetVersionにはMicrosoft Edge WebView2ランタイムが要りますが、このインストーラーでは入れられません。何も変えていません。$\n$\nhttps://developer.microsoft.com/microsoft-edge/webview2/ からWebView2ランタイムを入れてから、このインストーラーをもう一度実行してください。"
   !endif
 !endif
 
@@ -770,6 +770,10 @@ Function .onInit
   ${GetOptions} $CMDLINE "/VERSION=" $0
   IfErrors +2 0
     StrCpy $TargetVersion $0
+  !if "${INSTALLWEBVIEW2MODE}" == "skip"
+    ; Before the pages, the registry and an uninstall of the same version can change anything.
+    ${IfThen} $TargetVersion != "" ${|} Call StopIfTargetNeedsWebView2 ${|}
+  !endif
 
   ; Default the release channel page to whatever channel this very
   ; installer was itself built/published for (a setup.exe downloaded from
@@ -876,6 +880,49 @@ Function AnotherRunIsActive
   Quit
 FunctionEnd
 
+; The WebView2 Runtime's version: $4 from HKLM, $5 from HKCU. Microsoft's detection reads a "pv"
+; that is empty or "0.0.0.0" as no Runtime, so both come back empty then.
+Function ReadWebView2Versions
+  ${If} ${RunningX64}
+    ReadRegStr $4 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${Else}
+    ReadRegStr $4 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${EndIf}
+  ReadRegStr $5 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
+  ${IfThen} $4 == "0.0.0.0" ${|} StrCpy $4 "" ${|}
+  ${IfThen} $5 == "0.0.0.0" ${|} StrCpy $5 "" ${|}
+FunctionEnd
+
+!if "${INSTALLWEBVIEW2MODE}" == "skip"
+; The CPUI app (0.9.0 on) does not use WebView2, so this installer has no way to install it. A
+; version before it that /VERSION names is the Tauri app, which does not start without the Runtime.
+; Without one, say so and end with exit code 2, as AnotherRunIsActive does.
+Function StopIfTargetNeedsWebView2
+  nsis_tauri_utils::SemverCompare $TargetVersion "0.9.0-beta.1"
+  Pop $0
+  ${If} $0 <> -1
+    Return
+  ${EndIf}
+  Call ReadWebView2Versions
+  ${If} $4 != ""
+  ${OrIf} $5 != ""
+    Return
+  ${EndIf}
+  IfSilent 0 target_needs_webview2_message
+    System::Call 'kernel32::AttachConsole(i -1)i.r0'
+    ${If} $0 != 0
+      System::Call 'kernel32::GetStdHandle(i -11)i.r0'
+      FileWrite $0 "$(targetNeedsWebview2)$\n"
+    ${EndIf}
+    Goto target_needs_webview2_quit
+  target_needs_webview2_message:
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(targetNeedsWebview2)" /SD IDOK
+  target_needs_webview2_quit:
+  SetErrorLevel 2
+  Quit
+FunctionEnd
+!endif
+
 
 Section EarlyChecks
   ; Abort silent installer if downgrades is disabled
@@ -898,29 +945,9 @@ SectionEnd
 
 Section WebView2
   ; Check if Webview2 is already installed and skip this section
-  ${If} ${RunningX64}
-    ReadRegStr $4 HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-  ${Else}
-    ReadRegStr $4 HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-  ${EndIf}
-  ReadRegStr $5 HKCU "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" "pv"
-  ; Microsoft's detection: a "pv" that is empty or "0.0.0.0" means the Runtime is not installed.
-  ${IfThen} $4 == "0.0.0.0" ${|} StrCpy $4 "" ${|}
-  ${IfThen} $5 == "0.0.0.0" ${|} StrCpy $5 "" ${|}
-
+  Call ReadWebView2Versions
   StrCmp $4 "" 0 webview2_done
   StrCmp $5 "" 0 webview2_done
-
-  !if "${INSTALLWEBVIEW2MODE}" == "skip"
-    ; The CPUI app (0.9.0 on) does not use WebView2, so this installer has no way to install it.
-    ; A version before it that /VERSION names is the Tauri app, which does not start without the
-    ; Runtime: stop before anything is replaced, and send the user to that version's installer.
-    ${If} $TargetVersion != ""
-      nsis_tauri_utils::SemverCompare $TargetVersion "0.9.0-beta.1"
-      Pop $0
-      ${IfThen} $0 = -1 ${|} Abort "$(targetNeedsWebview2)" ${|}
-    ${EndIf}
-  !endif
 
   ; Webview2 install modes. The bootstrapper or installer goes into this run's own folder.
   CreateDirectory "$download_dir"
