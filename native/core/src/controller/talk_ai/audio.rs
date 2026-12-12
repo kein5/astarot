@@ -22,6 +22,7 @@ enum Destination {
 struct Playback {
     token: Arc<CancelToken>,
     generation: u64,
+    pending_interrupts: usize,
 }
 
 struct Chunk {
@@ -43,6 +44,14 @@ pub(super) struct Audio {
 }
 
 impl Audio {
+    fn playback_result(&self) -> Result<(), &'static str> {
+        if self.overrun.load(Ordering::Acquire) {
+            Err(UiErrorCode::TalkPlaybackOverrun.as_str())
+        } else {
+            Ok(())
+        }
+    }
+
     pub(super) fn sending(&self) -> bool {
         self.sending.load(Ordering::Acquire) && !self.stopped.load(Ordering::Acquire)
     }
@@ -64,12 +73,31 @@ impl Audio {
         playback.generation += 1;
     }
 
+    // An event already being delivered may still be waiting for the state
+    // lock. Reject it until the conversation processes this request.
+    fn begin_interrupt(self: &Arc<Self>) -> impl FnOnce() + Send + 'static + use<> {
+        self.playback.lock().unwrap().pending_interrupts += 1;
+        self.interrupt();
+        let pending = Arc::downgrade(self);
+        move || {
+            if let Some(audio) = pending.upgrade() {
+                audio.playback.lock().unwrap().pending_interrupts -= 1;
+            }
+        }
+    }
+
     pub(super) fn push(&self, item: String, bytes: Vec<u8>) {
         // The service can speak first, even while mute holds the first microphone block.
         if self.stopped.load(Ordering::Acquire) {
             return;
         }
-        let generation = self.playback.lock().unwrap().generation;
+        let generation = {
+            let playback = self.playback.lock().unwrap();
+            if playback.pending_interrupts != 0 {
+                return;
+            }
+            playback.generation
+        };
         if self
             .output
             .try_send(Chunk {
@@ -236,8 +264,7 @@ pub(super) fn control(core: &Core, data: &Value, end_turn: bool) -> Reply {
         // The user's turn is over: the avatar thinks until the answer plays (#977).
         state.cues.hear(super::avatar_cues::Happening::TurnEnded);
     } else {
-        audio.interrupt();
-        talk.interrupt();
+        talk.interrupt_then(audio.begin_interrupt());
         // The user stopped the answer: the avatar listens again, whether or not audio played.
         state.cues.hear(super::avatar_cues::Happening::Stopped);
     }
@@ -317,7 +344,10 @@ fn run(
     let mut output = Some(open_output(&app, &destination)?);
     drop(app);
     if audio.stopped.load(Ordering::Acquire) {
-        return Ok(());
+        if let Some(mut opened) = output.take() {
+            let _ = opened.close(false, &CancelToken::default());
+        }
+        return audio.playback_result();
     }
     let mic_fault = Arc::new(AtomicBool::new(false));
     let fault = Arc::clone(&mic_fault);
@@ -433,6 +463,9 @@ fn play(
             told_sending = true;
             tell_sending(core, audio);
         }
+        // Read the generation after the wait. An interrupt may have cancelled the
+        // old token and queued the first chunk of a new answer while we waited.
+        let received = chunks.recv_timeout(Duration::from_millis(20));
         let (token, generation) = {
             let playback = audio.playback.lock().unwrap();
             (Arc::clone(&playback.token), playback.generation)
@@ -442,8 +475,10 @@ fn play(
                 let _ = opened.close(false, &CancelToken::default());
             }
             current_generation = generation;
+            item.clear();
+            bytes = 0;
         }
-        let chunk = match chunks.recv_timeout(Duration::from_millis(20)) {
+        let chunk = match received {
             Ok(chunk) => chunk,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 audio.cues.idle_tick();
@@ -492,9 +527,52 @@ fn play(
             talk.played(&item, bytes / BYTES_PER_MS);
         }
     }
-    if audio.overrun.load(Ordering::Acquire) {
-        Err(UiErrorCode::TalkPlaybackOverrun.as_str())
-    } else {
-        Ok(())
+    audio.playback_result()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn waiting() -> (Arc<Audio>, mpsc::Receiver<Chunk>) {
+        let (output, chunks) = mpsc::sync_channel(1);
+        let audio = Arc::new(Audio {
+            stopped: AtomicBool::new(false),
+            sending: AtomicBool::new(false),
+            shares_output: false,
+            overrun: AtomicBool::new(false),
+            playback: Mutex::default(),
+            output,
+            cues: Arc::new(super::super::avatar_cues::Cues::new(1, Weak::new())),
+        });
+        (audio, chunks)
+    }
+
+    #[test]
+    fn old_audio_cannot_enter_the_queue_while_interrupts_wait_on_the_conversation_thread() {
+        let (audio, chunks) = waiting();
+        let old = audio.playback.lock().unwrap().token.clone();
+        let first = audio.begin_interrupt();
+        let second = audio.begin_interrupt();
+        assert!(old.is_set());
+        first();
+        audio.push("old".into(), vec![1]);
+        assert!(chunks.try_recv().is_err());
+        second();
+        audio.push("new".into(), vec![2]);
+        let chunk = chunks.try_recv().unwrap();
+        assert_eq!(chunk.item, "new");
+        let playback = audio.playback.lock().unwrap();
+        assert_eq!(chunk.generation, playback.generation);
+        assert!(!playback.token.is_set());
+    }
+
+    #[test]
+    fn overflow_before_the_microphone_opens_is_a_playback_failure() {
+        let (audio, _chunks) = waiting();
+        audio.push("first".into(), vec![1]);
+        audio.push("second".into(), vec![2]);
+        assert!(audio.stopped.load(Ordering::Acquire));
+        assert_eq!(audio.playback_result(), Err(UiErrorCode::TalkPlaybackOverrun.as_str()));
     }
 }

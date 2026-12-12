@@ -109,7 +109,7 @@ pub(crate) enum Media {
 
 pub(crate) enum Control {
     Played { item_id: String, ms: u64 },
-    Interrupt,
+    Interrupt(Box<dyn FnOnce() + Send>),
     EndTurn,
 }
 
@@ -163,7 +163,13 @@ impl Talk {
 
     /// Stops the answer: [`Event::StopPlayback`] follows when some of it was not heard yet.
     pub fn interrupt(&self) {
-        let _ = self.control.send(Control::Interrupt);
+        self.interrupt_then(|| {});
+    }
+
+    /// Run the callback on the conversation thread once all events preceding the
+    /// interruption have been handled, even if there was nothing left to cancel.
+    pub fn interrupt_then(&self, done: impl FnOnce() + Send + 'static) {
+        let _ = self.control.send(Control::Interrupt(Box::new(done)));
     }
 
     /// The user's turn ends: the service answers what it heard, when the app ends the turns
@@ -350,7 +356,12 @@ impl<S: Read + Write> Session<S> {
             }
             let input = match command {
                 Control::Played { item_id, ms } => Input::Played { item_id, ms },
-                Control::Interrupt => Input::Interrupt,
+                Control::Interrupt(done) => {
+                    let effects = self.conversation.step(Input::Interrupt);
+                    self.apply(effects, cancel, on_update)?;
+                    done();
+                    continue;
+                }
                 Control::EndTurn => {
                     // Forward the audio already queued when the app ended this turn.
                     self.take_media(media, cancel, on_update, MEDIA_QUEUE)?;
