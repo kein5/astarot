@@ -122,6 +122,7 @@ pub struct PanelContext<'a> {
 /// A saved phrase's button on the panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhraseButton {
+    pub waiting_for_logs: bool,
     pub slot: &'static str,
     /// Its words, on one line and cut ([`crate::saved_phrases_page::label_of`]).
     pub label: String,
@@ -135,6 +136,7 @@ pub struct MessageView<'a> {
     pub rules: SendRules,
     /// A message waits for the core's answer: no other is sent meanwhile.
     pub sending: bool,
+    pub waiting_for_logs: bool,
     /// Why the last message was not sent, in words.
     pub failure: Option<&'a str>,
 }
@@ -641,7 +643,9 @@ impl ControlPanel {
                     .text_size(theme.typography.description)
                     .text_color(theme.palette.secondary_text);
             }
-            if let Some(failure) = message.failure {
+            if message.waiting_for_logs {
+                status_readout(ui, theme, ReadoutTone::Info, &astarot_i18n::keys::cpui::LOG_FOLDER_PENDING.to_string());
+            } else if let Some(failure) = message.failure {
                 status_readout(ui, theme, ReadoutTone::Failed, failure);
             }
             // The field keeps its identity, and with it the keyboard, when a notice comes or
@@ -674,7 +678,7 @@ impl ControlPanel {
                     actions.push(PanelAction::MessageLeft);
                 }
                 self.message_focused = focused;
-                let can_send = cx.ready && !message.sending && !draft.trim().is_empty();
+                let can_send = cx.ready && !message.waiting_for_logs && !message.sending && !draft.trim().is_empty();
                 if message.rules.show_button {
                     let button = ui.with_theme(crate::message_box::send_theme(ui.theme()), |ui| ui
                         .button(tr!(studio::SEND_MESSAGE))
@@ -719,18 +723,19 @@ impl ControlPanel {
                         // Keyed by its slot: a slot that comes or goes before it does not move the
                         // keyboard to another phrase.
                         ui.key(phrase.slot, |ui| {
+                            let enabled = cx.ready && !phrase.waiting_for_logs;
                             let button = ui
                                 .button(format!("{number}  {}", phrase.label))
                                 .small()
                                 .outline()
                                 .w_fill()
-                                .disabled(!cx.ready)
+                                .disabled(!enabled)
                                 .aria_label(&name)
                                 .response();
-                            if cx.ready {
+                            if enabled {
                                 self.stops.add(&button);
                             }
-                            if button.clicked() && cx.ready {
+                            if button.clicked() && enabled {
                                 actions.push(PanelAction::SendPhrase(phrase.slot));
                             }
                         });

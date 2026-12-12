@@ -1017,25 +1017,49 @@ fn where_osc_is_sent_is_typed_checked_and_saved_on_the_advanced_page() {
     assert!(run.link.shutdown(TIMEOUT));
 }
 
-#[test]
-fn closing_with_the_log_folder_still_focused_saves_it_without_another_frame() {
+fn close_with_log_folder(path: &str, saved: bool) {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
     run.ready();
     let mut stage = stage_on(&run, PageId::AdvancedSettings);
     let folder = "Conversation log destination";
     stage.frames_until("the field takes typing", |stage| !stage.node(Role::TextInput, folder).is_disabled());
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().to_string_lossy().into_owned();
     stage.click(Role::TextInput, folder);
     clear_field(&mut stage, folder);
-    stage.type_text(&path);
+    stage.type_text(path);
     let config = run.link.backend().core().config();
     assert_eq!(config.read(keys::CONVERSATION_LOG_DIRECTORY), None);
     stage.app.advanced.left_at_exit(config, Some(&run.link), TIMEOUT);
-    assert_eq!(config.read(keys::CONVERSATION_LOG_DIRECTORY).as_deref(), Some(path.as_str()));
+    let until = Instant::now() + TIMEOUT;
+    while stage.app.advanced.poll_folder_at_exit(config, &run.link, until) {
+        assert!(Instant::now() < until, "the core should answer the folder change");
+        std::thread::yield_now();
+    }
+    let marker = config.path().with_file_name("config.json.log-folder-check-interrupted");
+    assert_eq!(marker.is_file(), !saved);
+    assert_eq!(config.read(keys::CONVERSATION_LOG_DIRECTORY).as_deref(), saved.then_some(path));
     assert!(!stage.app.advanced.log_folder_is_pending());
     assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn closing_with_the_log_folder_still_focused_saves_it_without_another_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    close_with_log_folder(&dir.path().to_string_lossy(), true);
+}
+
+#[test]
+fn a_missing_log_folder_at_exit_leaves_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    close_with_log_folder(&dir.path().join("missing").to_string_lossy(), false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_log_folder_the_core_refuses_at_exit_leaves_a_notice() {
+    // procfs passes the UI directory check but cannot hold the core's write probe.
+    assert!(std::path::Path::new("/proc/self").is_dir());
+    close_with_log_folder("/proc/self", false);
 }
 
 #[test]

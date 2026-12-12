@@ -651,7 +651,7 @@ fn the_switches_fit_narrow_and_scaled_panels_in_both_languages() {
 
 fn with_message(rules: SendRules) -> Stage {
     let mut stage = Stage::new(VoiceState::default());
-    stage.app.message = Some(MessageView { rules, sending: false, failure: None });
+    stage.app.message = Some(MessageView { waiting_for_logs: false, rules, sending: false, failure: None });
     stage.frames(3);
     stage
 }
@@ -687,6 +687,25 @@ fn enter_and_the_button_both_ask_to_send_what_is_typed() {
 }
 
 #[test]
+fn a_pending_log_destination_keeps_the_draft_and_blocks_sending() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_message(SendRules::default());
+    stage.app.message.as_mut().unwrap().waiting_for_logs = true;
+    stage.frames(3);
+    type_in(&mut stage, "draft");
+    stage.take_asked();
+    stage.key(Key::Enter);
+    assert!(stage.node(Role::Button, &send_name()).is_disabled());
+    assert_eq!(stage.app.draft, "draft");
+    assert!(stage.take_asked().is_empty());
+    stage.app.message.as_mut().unwrap().waiting_for_logs = false;
+    stage.frames(3);
+    assert!(stage.take_asked().is_empty());
+    stage.key(Key::Enter);
+    assert_eq!(stage.take_asked(), [PanelAction::SendMessage]);
+}
+
+#[test]
 fn enter_does_not_send_where_the_settings_leave_sending_to_the_button() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = with_message(SendRules { enter_sends: false, ..SendRules::default() });
@@ -709,7 +728,7 @@ fn a_hidden_button_leaves_enter_and_no_second_message_goes_while_one_is_on_its_w
     assert_eq!(stage.take_asked(), [PanelAction::SendMessage]);
 
     // The host says a message is on its way: Enter and the button send no other.
-    stage.app.message = Some(MessageView { rules: SendRules::default(), sending: true, failure: None });
+    stage.app.message = Some(MessageView { waiting_for_logs: false, rules: SendRules::default(), sending: true, failure: None });
     stage.frames(3);
     assert!(stage.node(Role::Button, &send_name()).is_disabled());
     stage.key(Key::Enter);
@@ -750,7 +769,7 @@ fn leaving_the_box_is_told_and_escape_in_the_box_does_not_close_the_panel() {
 #[test]
 fn a_message_that_was_not_sent_is_said_above_the_box() {
     let mut stage = with_message(SendRules::default());
-    stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: Some("not sent, in words") });
+    stage.app.message = Some(MessageView { waiting_for_logs: false, rules: SendRules::default(), sending: false, failure: Some("not sent, in words") });
     stage.frames(3);
     assert!(stage.says("not sent, in words"));
 }
@@ -761,7 +780,7 @@ fn the_message_box_fits_narrow_and_scaled_panels_and_is_reached_by_tab() {
         let _language = astarot_i18n::testing::use_language("ja");
         let mut stage = Stage::sized(VoiceState::default(), width, height, scaling);
         stage.app.switches = six();
-        stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: None });
+        stage.app.message = Some(MessageView { waiting_for_logs: false, rules: SendRules::default(), sending: false, failure: None });
         for empty in ["", "  "] {
             stage.app.draft = empty.into();
             stage.frames(3);
@@ -784,7 +803,7 @@ fn tab_goes_round_a_low_panel_from_its_last_control_to_its_first_and_back() {
     // Low enough that the first and the last control are never in view together.
     let mut stage = Stage::sized(VoiceState::default(), 340.0, 240.0, 100);
     stage.app.switches = six();
-    stage.app.message = Some(MessageView { rules: SendRules::default(), sending: false, failure: None });
+    stage.app.message = Some(MessageView { waiting_for_logs: false, rules: SendRules::default(), sending: false, failure: None });
     stage.frames(3);
     let (first, last) = (stop_name(), companion::QUIT.to_string());
     stage.tab_to(Role::Button, &last);
@@ -1047,8 +1066,8 @@ fn the_saved_phrases_are_buttons_named_by_what_a_press_sends() {
         // None while there is none: the panel has no heading for them.
         assert!(stage.find(Role::Group, &companion::SAVED_PHRASES.to_string()).is_none());
         stage.app.phrases = vec![
-            PhraseButton { slot: "saved_phrase_1", label: "よろしくお願いします".into(), audio: false },
-            PhraseButton { slot: "saved_phrase_3", label: "ありがとう".into(), audio: true },
+            PhraseButton { waiting_for_logs: false, slot: "saved_phrase_1", label: "よろしくお願いします".into(), audio: false },
+            PhraseButton { waiting_for_logs: false, slot: "saved_phrase_3", label: "ありがとう".into(), audio: true },
         ];
         stage.frames(3);
         assert!(stage.find(Role::Group, &companion::SAVED_PHRASES.to_string()).is_some(), "{language}");
@@ -1061,6 +1080,10 @@ fn the_saved_phrases_are_buttons_named_by_what_a_press_sends() {
         stage.tab_to(Role::Button, &first);
         stage.key(Key::Enter);
         assert!(stage.take_asked().contains(&PanelAction::SendPhrase("saved_phrase_1")), "{language}");
+        stage.app.phrases[0].waiting_for_logs = true;
+        stage.frames(3);
+        assert!(stage.node(Role::Button, &first).is_disabled());
+        assert!(!stage.node(Role::Button, &third).is_disabled());
         // Before the core is ready nothing is sent.
         stage.app.ready = false;
         stage.frames(3);
@@ -1072,7 +1095,7 @@ fn eight_phrases_scroll_with_the_switches_and_the_foot_stays_in_reach() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::sized(VoiceState::default(), 340.0, 420.0, 100);
     stage.app.phrases = (1..=8)
-        .map(|number| PhraseButton { slot: ["saved_phrase_1", "saved_phrase_2", "saved_phrase_3", "saved_phrase_4", "saved_phrase_5", "saved_phrase_6", "saved_phrase_7", "saved_phrase_8"][number - 1], label: format!("Phrase {number}"), audio: false })
+        .map(|number| PhraseButton { waiting_for_logs: false, slot: ["saved_phrase_1", "saved_phrase_2", "saved_phrase_3", "saved_phrase_4", "saved_phrase_5", "saved_phrase_6", "saved_phrase_7", "saved_phrase_8"][number - 1], label: format!("Phrase {number}"), audio: false })
         .collect();
     stage.frames(3);
     // The foot is inside the window, under the phrases.
@@ -1086,7 +1109,7 @@ fn eight_phrases_scroll_with_the_switches_and_the_foot_stays_in_reach() {
 fn the_keyboard_stays_on_its_phrase_when_one_before_it_goes() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::sized(VoiceState::default(), 340.0, 700.0, 100);
-    let phrase = |slot: &'static str, label: &str| PhraseButton { slot, label: label.into(), audio: false };
+    let phrase = |slot: &'static str, label: &str| PhraseButton { waiting_for_logs: false, slot, label: label.into(), audio: false };
     stage.app.phrases = vec![phrase("saved_phrase_1", "One"), phrase("saved_phrase_2", "Two"), phrase("saved_phrase_3", "Three")];
     stage.frames(3);
     let two = astarot_i18n::tr!(companion::SAVED_PHRASE_SEND, number = 2, text = "Two").to_string();
@@ -1119,7 +1142,7 @@ fn default_panel_size_shows_all_six_switches_without_clipping() {
             switches: six(),
             explained: None,
             switch_refusal: None,
-            message: Some(MessageView { rules: SendRules::default(), sending: false, failure: None }),
+            message: Some(MessageView { waiting_for_logs: false, rules: SendRules::default(), sending: false, failure: None }),
             quick: None,
             languages: None,
             flow: None,

@@ -4391,7 +4391,8 @@ resource_forecast:
 # The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
 cpui:
-    log_folder_interrupted: "The log folder check was interrupted. Choose the folder again in Advanced settings."
+    log_folder_interrupted: "The log folder change could not be confirmed. Check the folder in Advanced settings."
+    log_folder_pending: "Wait for the log folder change before sending."
     usage_help: "Your choices filter Settings. The control panel keeps all six switches. Search finds hidden settings too."
     usage_button: "Used for: {{names}}. Choose which settings to show"
     rvc_group: "Voice conversion and output"

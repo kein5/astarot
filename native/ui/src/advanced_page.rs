@@ -268,14 +268,14 @@ impl AdvancedPage {
                 was_ready: ready,
                 gpu: std::mem::take(&mut self.gpu),
                 folder_waker: self.folder_waker.take(),
-                folder_interrupted: self.folder_interrupted || self.folder_check.is_some(),
+                folder_interrupted: self.folder_interrupted || self.log_folder_is_pending(),
                 ..Self::default()
             };
         }
     }
 
     fn remember_interruption(&self, config_path: &std::path::Path, until: Instant) {
-        if self.folder_check.is_some() || self.folder_interrupted {
+        if self.log_folder_is_pending() || self.folder_interrupted {
             // The UI is closing. Report the failure without logging either path.
             write_notice(interruption_marker(config_path), until, |kind| {
                 use std::io::Write;
@@ -304,15 +304,15 @@ impl AdvancedPage {
         // whichever page is shown then.
         self.take_folder_check(link);
         if self.open_when_saved {
-            self.take_log_answer(link);
             self.writes.poll(link);
         }
+        self.take_log_answer(link);
         let gpu = self.gpu.waits_for_core().then(|| self.gpu.poll(link, now)).flatten();
         self.next_poll(gpu)
     }
 
     fn next_poll(&self, gpu: Option<Duration>) -> Option<Duration> {
-        let folder = self.folder_check.as_ref().map(|_| Duration::from_millis(50));
+        let folder = self.log_folder_is_pending().then_some(Duration::from_millis(50));
         gpu.into_iter().chain(folder).min()
     }
 
@@ -325,6 +325,10 @@ impl AdvancedPage {
     /// Whether the change of the folder of the message logs waits for the core's answer.
     pub fn log_folder_is_pending(&self) -> bool {
         self.folder_check.is_some() || self.log_write.is_pending()
+    }
+
+    pub(crate) fn holds_messages(&self, auto_save: bool) -> bool {
+        self.log_folder_is_pending() && (auto_save || self.writes.is_pending(rows::LOGGER))
     }
 
     /// Once a frame while the page is shown: takes the answers and what a picker chose, and
@@ -381,6 +385,7 @@ impl AdvancedPage {
         match result {
             Ok(path) => self.save_log_folder(Some(link), Some(path)),
             Err(code) => {
+                self.folder_interrupted = true;
                 self.open_when_saved = false;
                 self.texts.set_problem(rows::LOG_FOLDER, Some(log_folder_words(code)));
             }
@@ -393,6 +398,7 @@ impl AdvancedPage {
     fn take_log_answer(&mut self, link: &CoreLink) {
         let Some(reply) = self.log_write.poll(link) else { return };
         let taken = reply.outcome.as_ref().is_ok_and(|answer| answer.get("error_code").and_then(Value::as_str).is_none());
+        self.folder_interrupted = !taken;
         if std::mem::take(&mut self.open_when_saved) && taken {
             self.opened = None;
             self.writes.send(link, OPEN_LOG_FOLDER, &endpoint::run("open_filepath_logs"), None);
@@ -424,6 +430,7 @@ impl AdvancedPage {
     /// change that is on its way.
     pub fn left_at_exit(&mut self, config: &Config, link: Option<&CoreLink>, wait: Duration) {
         let until = Instant::now() + wait;
+        self.open_when_saved = false;
         self.left(config, link);
         let Some(link) = link else {
             self.remember_interruption(&config.path(), until);
@@ -432,7 +439,7 @@ impl AdvancedPage {
         loop {
             self.writes.poll(link);
             self.take_folder_check(link);
-            self.log_write.poll(link);
+            self.take_log_answer(link);
             let waits = self.writes.has_pending() || self.log_folder_is_pending() || self.servers.waits(link);
             let remaining = until.saturating_duration_since(Instant::now());
             if !waits || remaining.is_zero() {
@@ -442,19 +449,19 @@ impl AdvancedPage {
         }
     }
 
-    /// Give a result received on the last poll the same queue drain as other settings.
-    /// Only an unsent change needs a notice. Charge its I/O to the queue drain budget.
-    pub(crate) fn finish_folder_at_exit(&mut self, config: &Config, link: &CoreLink, until: Instant) {
+    /// Submit a result that arrived during the final poll, then wait for its reply
+    /// alongside the other queued settings. No window remains to show a refusal.
+    pub fn poll_folder_at_exit(&mut self, config: &Config, link: &CoreLink, until: Instant) -> bool {
         self.take_folder_check(link);
         if self.folder_check.take().is_some() {
             self.folder_interrupted = true;
         }
+        self.take_log_answer(link);
+        if self.log_write.is_pending() && Instant::now() < until {
+            return true;
+        }
         self.remember_interruption(&config.path(), until.min(Instant::now() + Duration::from_millis(100)));
-    }
-
-    pub(crate) fn waits_for_folder_save(&mut self, link: &CoreLink) -> bool {
-        self.log_write.poll(link);
-        self.log_write.is_pending()
+        false
     }
 
     /// Checks a text that was typed into the field `id`, and sends it or says why it is not sent.
@@ -514,6 +521,7 @@ impl AdvancedPage {
                 "log_directory_missing"
             }
         };
+        self.folder_interrupted = true;
         // Said under the field until it is typed over or Escape puts the saved folder back.
         self.texts.set_problem(rows::LOG_FOLDER, Some(log_folder_words(problem)));
         FolderCommit::NotSent
@@ -594,8 +602,13 @@ impl AdvancedPage {
                         });
                         // What was typed and not sent, before what the core said.
                         let interrupted = self.folder_interrupted.then(|| astarot_i18n::keys::cpui::LOG_FOLDER_INTERRUPTED.to_string());
-                        let problem = self.texts.problem(rows::LOG_FOLDER).or(interrupted.as_deref()).or(self.log_problem.as_deref()).or(self.writes.refusal(OPEN_LOG_FOLDER));
+                        let problem = self.texts.problem(rows::LOG_FOLDER).or(self.log_problem.as_deref()).or(interrupted.as_deref()).or(self.writes.refusal(OPEN_LOG_FOLDER));
                         said_under(ui, theme, None, problem);
+                        // A visible row already explains the failure. If the app closes before
+                        // drawing it, the next start must carry the warning instead.
+                        if self.texts.problem(rows::LOG_FOLDER).is_some() || self.log_problem.is_some() {
+                            self.folder_interrupted = false;
+                        }
                         said_opened(ui, OPEN_LOG_FOLDER);
                     });
                     focused
@@ -917,6 +930,9 @@ mod tests {
         let (_tx, rx) = std::sync::mpsc::channel();
         let page = AdvancedPage { folder_check: Some(rx), ..AdvancedPage::default() };
         assert!(page.log_folder_is_pending());
+        assert!(page.holds_messages(true));
+        assert!(!page.holds_messages(false));
+        assert!(!AdvancedPage::default().holds_messages(true));
         assert_eq!(page.next_poll(None), Some(Duration::from_millis(50)));
         assert_eq!(page.next_poll(Some(Duration::ZERO)), Some(Duration::ZERO));
     }

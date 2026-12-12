@@ -922,11 +922,16 @@ impl SettingsApp {
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
                 let until = Instant::now() + EXIT_QUEUED_SAVE_WAIT;
-                self.advanced.finish_folder_at_exit(&self.config, link, until);
-                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.saved_phrases.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link) || self.advanced.waits_for_folder_save(link))
-                    && Instant::now() < until
-                {
-                    std::thread::sleep(Duration::from_millis(5));
+                let mut folder_done = false;
+                loop {
+                    if !folder_done {
+                        folder_done = !self.advanced.poll_folder_at_exit(&self.config, link, until);
+                    }
+                    let others = self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.saved_phrases.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link);
+                    if folder_done && (!others || Instant::now() >= until) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5).min(until.saturating_duration_since(Instant::now())));
                 }
             }
         }
@@ -2314,7 +2319,17 @@ impl SettingsApp {
             "open_quick_chat" => CommandEffect::OpenQuickChat,
             // A saved phrase's key: the phrase is sent as typed text, or its audio plays.
             phrase if crate::saved_phrases_page::slot_number(phrase).is_some() => {
-                if let Some(link) = self.core_link.clone() {
+                if self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE))
+                    && !crate::saved_phrases_page::slot_of(&self.config.read_json(keys::SAVED_PHRASES), phrase).text.trim().is_empty()
+                {
+                    self.notices.add(Notice {
+                        tone: NoticeTone::Warning,
+                        text: astarot_i18n::keys::cpui::LOG_FOLDER_PENDING.to_string(),
+                        key: "log_folder_pending".into(),
+                        sticky: false,
+                        replaces: None,
+                    });
+                } else if let Some(link) = self.core_link.clone() {
                     self.phrase_sender.send(&self.config, &link, phrase, &mut self.notices);
                 }
                 CommandEffect::None
@@ -2680,6 +2695,9 @@ impl SettingsApp {
             // The window says so until the core is ready, and sees when it is.
             ui.request_repaint_after(Duration::from_millis(250));
             QuickChatState::NotReady
+        } else if self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE)) {
+            ui.request_repaint_after(Duration::from_millis(50));
+            QuickChatState::WaitingForLogs
         } else if let Some(failure) = failure.as_deref() {
             QuickChatState::Refused(failure)
         } else {
@@ -2766,7 +2784,11 @@ impl SettingsApp {
         // Both rules as the core has them now: another screen may have changed them since.
         let rules = SendRules::from_settings(&self.config.read(keys::SEND_MESSAGE_BUTTON_TYPE), self.config.read(keys::AUTO_CLEAR_MESSAGE_BOX));
         let failure = self.message.failure().map(str::to_owned);
-        let message = link.as_ref().map(|_| MessageView { rules, sending: self.message.is_sending(), failure: failure.as_deref() });
+        let waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
+        if waiting_for_logs {
+            ui.request_repaint_after(Duration::from_millis(50));
+        }
+        let message = link.as_ref().map(|_| MessageView { rules, waiting_for_logs, sending: self.message.is_sending(), failure: failure.as_deref() });
         let quick = link.as_ref().map(|link| {
             self.quick.poll(link);
             self.quick.view(link, realtime_snap.as_ref())
@@ -2794,7 +2816,7 @@ impl SettingsApp {
                 .iter()
                 .zip(crate::saved_phrases_page::slots(&self.config))
                 .filter(|(_, slot)| !slot.text.trim().is_empty() || slot.audio.is_some())
-                .map(|(id, slot)| crate::panel::PhraseButton { slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
+                .map(|(id, slot)| crate::panel::PhraseButton { waiting_for_logs: waiting_for_logs && !slot.text.trim().is_empty(), slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
                 .collect()
         } else {
             Vec::new()
