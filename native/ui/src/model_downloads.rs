@@ -416,6 +416,8 @@ impl RowAction {
 /// A check or download whose ready job will be applied automatically once verified.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PendingApply {
+    /// The user chose an installed model, possibly requiring a local check.
+    explicit: bool,
     id: String,
     target: String,
     speaker: bool,
@@ -891,7 +893,7 @@ impl ModelDownloads {
         if let Some(cv) = companion.take_if(|cv| cv.asr_settled) {
             self.followups.push_front(Followup { companion: Some(cv), pending: None });
         }
-        if pending.is_some() || companion.is_some() {
+        if self.paused.is_none() && (pending.is_some() || companion.is_some()) {
             self.paused = Some(PausedSelection { replacements: BTreeSet::new(), refreshed: false, pending, companion });
         }
         if self.refusal.is_none() {
@@ -903,7 +905,7 @@ impl ModelDownloads {
     }
 
     fn resume_selection(&mut self) {
-        // Progress alone cannot tell whether a newer download or direct apply was accepted.
+        // Progress alone cannot tell whether a newer download or apply was accepted.
         if let Some(paused) = &mut self.paused {
             paused.replacements.retain(|id| {
                 self.applying.iter().any(|apply| apply.request_id == *id)
@@ -1030,6 +1032,7 @@ impl ModelDownloads {
         if self.jobs.get(&id).is_some_and(|job| job.job_id == job_id && job.phase == "ready") {
             // Core checks the original empty field again under the settings lock.
             self.pending_apply = Some(PendingApply {
+                explicit: false,
                 id, target, speaker: false, retry_if_busy: false,
                 job_id: Some(job_id), expected,
             });
@@ -1125,6 +1128,7 @@ impl ModelDownloads {
                             self.fetch.send(link, "start_model_download", &req, now);
                         }
                         self.pending_apply = Some(PendingApply {
+                            explicit: false,
                             id: cv.vad_id.clone(),
                             target: "vad".to_owned(),
                             retry_if_busy: true,
@@ -1265,8 +1269,8 @@ impl ModelDownloads {
         }
     }
 
-    fn send_apply(&mut self, link: &CoreLink, pending: PendingApply, job_id: &str, now: Instant) -> RequestId {
-        let PendingApply { id, target, expected, speaker, retry_if_busy, .. } = pending;
+    fn send_apply(&mut self, link: &CoreLink, pending: PendingApply, job_id: &str, now: Instant) {
+        let PendingApply { explicit, id, target, expected, speaker, retry_if_busy, .. } = pending;
         let (id, target) = (id.as_str(), target.as_str());
         self.superseded_starts.remove(id);
         let mut req = json!({ "id": id, "job_id": job_id, "expected": expected });
@@ -1279,12 +1283,18 @@ impl ModelDownloads {
         let mut slot = RequestSlot::default();
         let request_id = slot.send(link, &endpoint::run("apply_model_download"), Some(&req));
         let companion = self.companion_vad.take_if(|cv| cv.after_model == id && cv.job_id.as_deref() == Some(job_id));
-        self.applying.push(ApplyRequest {
+        self.track_apply(explicit, ApplyRequest {
             id: id.to_owned(), job_id: job_id.to_owned(),
             destination: if speaker { "asr_listening" } else { target }.to_owned(),
             request_id, slot, sent: now, expired: false, retry_if_busy, companion, expected,
         });
-        request_id
+    }
+
+    fn track_apply(&mut self, explicit: bool, apply: ApplyRequest) {
+        if explicit && let Some(paused) = &mut self.paused {
+            paused.replacements.insert(apply.request_id);
+        }
+        self.applying.push(apply);
     }
 
     /// Uses a downloaded or verified model: applies it directly if its job is already `ready`, or
@@ -1296,13 +1306,10 @@ impl ModelDownloads {
         }
         let Some(model) = self.models.iter().find(|model| model.id == id).cloned() else { return false };
         let Some(expected) = expected_of(config, &model.target, speaker) else { return false };
-        let pa = PendingApply { id: id.to_owned(), target: model.target, speaker, retry_if_busy: false, job_id: None, expected };
+        let pa = PendingApply { explicit: true, id: id.to_owned(), target: model.target, speaker, retry_if_busy: false, job_id: None, expected };
         if let Some(job) = self.jobs.get(id).filter(|job| job.phase == "ready").cloned() {
             self.refusal = None;
-            let request = self.send_apply(link, pa, &job.job_id, now);
-            if let Some(paused) = &mut self.paused {
-                paused.replacements.insert(request);
-            }
+            self.send_apply(link, pa, &job.job_id, now);
             return true;
         }
         let req = json!({ "id": id, "catalog_version": self.catalog_version });
@@ -1418,8 +1425,10 @@ impl ModelDownloads {
     }
 
     /// Starting a request already cleared its previous error. Keep unrelated notices.
-    fn accepted(&mut self) {
-        self.paused = None;
+    fn accepted(&mut self, request: RequestId) {
+        // Only a reviewed download replaces the selection at acceptance.
+        // A local check still has to pass and its apply must succeed.
+        self.accept_replacement(request);
         self.start_error = None;
     }
 
@@ -1559,6 +1568,7 @@ impl ModelDownloads {
         self.review = None;
         if let Some(expected) = auto_apply {
             self.pending_apply = Some(PendingApply {
+                explicit: false,
                 id: model.id.clone(),
                 target: model.target.clone(),
                 retry_if_busy: matches!(model.target.as_str(), "asr" | "vad"),
@@ -2189,7 +2199,7 @@ mod tests {
         let state = json!({"jobs":{"voice":{"job_id":"job","phase":"applied"}}});
         downloads.refusal = Some(Refusal::Unconfirmed(RequestId::for_test(4)));
         downloads.finish_apply(apply(1), &state);
-        downloads.accepted();
+        downloads.accepted(RequestId::for_test(99));
         assert!(downloads.refusal().is_some(), "a later check is still unconfirmed");
         downloads.refusal = Some(Refusal::Unconfirmed(RequestId::for_test(3)));
         downloads.finish_apply(apply(2), &state);
@@ -2261,6 +2271,7 @@ mod tests {
             let late = LateStart {
                 request: RequestId::for_test(1), slot: RequestSlot::default(),
                 model: "vad".into(), pending: Some(PendingApply {
+                    explicit: false,
                     id: "vad".into(), target: "vad".into(), speaker: false, retry_if_busy: true, job_id: None, expected: json!({"model":""}),
                 }),
                 companion: Some(CompanionVad {
@@ -2457,6 +2468,7 @@ mod tests {
     #[test]
     fn a_late_download_replaces_a_paused_selection_only_when_accepted() {
         let choice = |id: &str, job: Option<&str>| PendingApply {
+            explicit: false,
             id: id.into(), target: id.into(), speaker: false, retry_if_busy: false,
             job_id: job.map(str::to_owned), expected: json!({"model":""}),
         };
@@ -2492,6 +2504,7 @@ mod tests {
     #[test]
     fn fresh_progress_restores_only_the_reviewed_job_and_its_consent() {
         let pending = PendingApply {
+            explicit: false,
             id: "asr".into(), target: "asr".into(), speaker: false, retry_if_busy: false,
             job_id: Some("first".into()), expected: json!({"model":"  "}),
         };
@@ -2500,15 +2513,32 @@ mod tests {
             vad_id: "vad".into(), check_only: false, attempts: 0,
             catalog_version: "v1".into(), job_id: Some("first".into()),
         };
+        // Accepting a local check is not a successful model switch.
+        let mut list = ModelDownloads::default();
+        list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"downloading"}}}));
+        list.pending_apply = Some(pending.clone());
+        list.companion_vad = Some(companion.clone());
+        list.abandon_stalled_progress();
+        list.pending_apply = Some(PendingApply { explicit: true, id: "other".into(), job_id: None, ..pending.clone() });
+        list.accepted(RequestId::for_test(6));
+        list.apply_state(&json!({"jobs":{
+            "asr":{"job_id":"first","phase":"ready"}, "other":{"job_id":"second","phase":"failed"}
+        }}));
+        list.resume_selection();
+        assert_eq!(list.pending_apply.take().unwrap().id, "other");
+        list.resume_selection();
+        assert_eq!(list.pending_apply, Some(pending.clone()));
+        assert_eq!(list.companion_vad, Some(companion.clone()));
+
         for committed in [false, true] {
             let mut list = ModelDownloads::default();
             list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"downloading"}}}));
             list.pending_apply = Some(pending.clone());
             list.companion_vad = Some(companion.clone());
             list.abandon_stalled_progress();
+            list.accepted(RequestId::for_test(6));
             let request_id = RequestId::for_test(7);
-            list.paused.as_mut().unwrap().replacements.insert(request_id);
-            list.applying.push(ApplyRequest {
+            list.track_apply(true, ApplyRequest {
                 expected: json!({"model":""}),
                 id: "other".into(), job_id: "second".into(), request_id, slot: RequestSlot::default(),
                 sent: Instant::now(), expired: true, retry_if_busy: false, companion: None, destination: "asr".into(),
@@ -2534,7 +2564,9 @@ mod tests {
             list.pending_apply = Some(pending.clone());
             list.abandon_stalled_progress();
             if replaced {
-                list.accepted();
+                let request = RequestId::for_test(8);
+                list.paused.as_mut().unwrap().replacements.insert(request);
+                list.accepted(request);
             } else {
                 list.refused("download_busy".into());
             }
@@ -2666,6 +2698,7 @@ mod tests {
         let mut downloads = ModelDownloads::default();
         downloads.apply_state(&json!({"jobs":{"asr":{"job_id":"a","phase":"downloading"}}}));
         downloads.pending_apply = Some(PendingApply {
+            explicit: false,
             id: "asr".into(), target: "asr".into(), speaker: false, retry_if_busy: true,
             job_id: Some("a".into()), expected: json!({"model":""}),
         });
@@ -2699,6 +2732,7 @@ mod tests {
         let mut downloads = ModelDownloads::default();
         downloads.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"downloading"}}}));
         downloads.pending_apply = Some(PendingApply {
+            explicit: false,
             id: "asr".into(), target: "asr".into(), speaker: false, retry_if_busy: true,
             job_id: Some("first".into()), expected: json!({"model":""}),
         });
@@ -2723,6 +2757,7 @@ mod tests {
         let mut downloads = ModelDownloads::default();
         downloads.apply_state(&json!({"jobs":{"vad":{"job_id":"v","phase":"downloading"}}}));
         downloads.pending_apply = Some(PendingApply {
+            explicit: false,
             id: "vad".into(), target: "vad".into(), speaker: false, retry_if_busy: true,
             job_id: Some("v".into()), expected: json!({"model":""}),
         });
@@ -2796,7 +2831,7 @@ mod tests {
             downloads.refused("download_busy".into());
             assert_eq!(downloads.needs_retry_read(now), attempts < 3);
             if attempts == 1 {
-                downloads.accepted();
+                downloads.accepted(RequestId::for_test(99));
                 assert!(downloads.refusal().is_none());
             } else if attempts == 2 {
                 assert!(matches!(downloads.refusal, Some(Refusal::Unconfirmed(id)) if id == other));
@@ -2820,6 +2855,7 @@ mod tests {
             let late = LateStart {
                 request, slot: RequestSlot::default(), model: "recognizer".into(),
                 pending: Some(PendingApply {
+                    explicit: false,
                     id: "recognizer".into(), target: "asr".into(), speaker: false, retry_if_busy: false,
                     job_id: None, expected: json!({"model":""}),
                 }),

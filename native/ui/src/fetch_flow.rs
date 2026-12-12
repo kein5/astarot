@@ -28,7 +28,7 @@ pub(crate) struct Answers {
     /// The states to take, oldest first: only those newer than every state taken before.
     pub states: Vec<Value>,
     /// The start or the stop was answered and accepted.
-    pub accepted: bool,
+    pub accepted: Option<RequestId>,
     pub late_results: Vec<(RequestId, Option<String>)>,
     /// The start or the stop was refused: the core's code, or none where it gave none.
     pub refused: Option<Option<String>>,
@@ -168,7 +168,7 @@ impl Fetch {
                     self.accepted_job = self.requested_model.take().and_then(|id| {
                         state.get("jobs")?.get(id)?.get("job_id")?.as_str().map(str::to_owned)
                     });
-                    answers.accepted = true;
+                    answers.accepted = Some(reply.id);
                     states.push(state);
                 }
                 Err(error) => {
@@ -322,7 +322,7 @@ pub(crate) trait Fetched: Default {
     /// The start or the stop was refused, or is unconfirmed ([`UNCONFIRMED`]).
     fn refused(&mut self, code: String);
     /// The start or the stop was accepted: it is no longer unconfirmed.
-    fn accepted(&mut self);
+    fn accepted(&mut self, request: RequestId);
     fn open_review(&mut self, ui: &mut Ui<'_>, id: &str);
     fn start_reviewed(&mut self, link: &CoreLink, now: Instant) -> bool;
     fn cancel(&mut self, link: &CoreLink, id: &str, now: Instant) -> bool;
@@ -357,8 +357,8 @@ macro_rules! fetched {
             fn refused(&mut self, code: String) {
                 <$list>::refused(self, code);
             }
-            fn accepted(&mut self) {
-                <$list>::accepted(self);
+            fn accepted(&mut self, request: $crate::core_link::RequestId) {
+                <$list>::accepted(self, request);
             }
             fn open_review(&mut self, ui: &mut cpui::Ui<'_>, id: &str) {
                 <$list>::open_review(self, ui, id);
@@ -423,8 +423,8 @@ pub(crate) fn poll_while<T: Fetched>(
         list.refused(code.unwrap_or_else(|| T::FAILED.to_owned()));
     } else if answers.unconfirmed {
         list.refused(UNCONFIRMED.to_owned());
-    } else if answers.accepted {
-        list.accepted();
+    } else if let Some(request) = answers.accepted {
+        list.accepted(request);
     }
     let busy = keep_reading(list);
     list.fetch().ask(link, now, T::CATALOG, T::STATE, busy)
