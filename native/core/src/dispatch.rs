@@ -364,7 +364,10 @@ impl Dispatcher {
         let Some(route) = endpoint.and_then(|e| self.routes.get(e)) else {
             return Reply::status(404, "Invalid endpoint");
         };
-        if route.wait_for_init && !self.is_open() {
+        // Applying paths is available during startup. Changing the engine
+        // requires the same initialized state as the explicit engine setter.
+        let selects_engine = endpoint == Some("/run/apply_model_download") && data["select_if_empty"] == true;
+        if (route.wait_for_init || selects_engine) && !self.is_open() {
             return Reply::status(423, "Locked endpoint");
         }
         let handler = Arc::clone(&route.handler);

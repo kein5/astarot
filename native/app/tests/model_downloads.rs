@@ -106,14 +106,18 @@ impl Run {
     }
 
     fn with_services(services: Services, bundled: bool) -> Self {
+        Self::with_hooks(services, bundled, Hooks::default())
+    }
+
+    fn with_hooks(services: Services, bundled: bool, hooks: Hooks) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut settings = json!({ "OSC_QUERY": false, "SELECTED_TRANSCRIPTION_ENGINE": null, "CHECK_SOFTWARE_UPDATES": false });
         if bundled { settings["REALTIME_ASR_SETTINGS"] = json!({"server":"bundled"}); }
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
-        Self::open(dir, services)
+        Self::open(dir, services, hooks)
     }
 
-    fn open(dir: tempfile::TempDir, services: Services) -> Self {
+    fn open(dir: tempfile::TempDir, services: Services, hooks: Hooks) -> Self {
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
             state_dir: dir.path().to_path_buf(),
@@ -126,7 +130,7 @@ impl Run {
         });
         options.watchdog = None;
         options.services = services;
-        let link = CoreLink::start(options, Hooks::default());
+        let link = CoreLink::start(options, hooks);
         assert!(link.backend().wait_ready(Duration::from_secs(60)), "the core did not finish its start-up");
         let run = Self { link, dir };
         eventually("the link hears that the core is ready", || run.link.is_ready());
@@ -629,11 +633,27 @@ fn a_changed_recognizer_keeps_the_cloud_engine_and_still_gets_the_reviewed_vad()
     assert!(run.link.shutdown(TIMEOUT));
 }
 
-#[test]
-fn a_late_check_refreshes_the_catalog_without_applying_the_voice() {
-    let run = speech_run();
+fn hold_reply(endpoint: &'static str, occurrence: usize) -> (Run, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}, mpsc};
+    let count = AtomicUsize::new(0);
+    let (notify, held) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let run = Run::with_hooks(speech_services(), true, Hooks {
+        line: Some(Arc::new(move |line| {
+            if line.contains(endpoint) && count.fetch_add(1, Ordering::SeqCst) + 1 == occurrence {
+                let _ = notify.send(());
+                let _ = wait.lock().unwrap().recv_timeout(TIMEOUT);
+            }
+        })),
+        ..Hooks::default()
+    });
+    (run, held, release)
+}
+
+fn check_voice_again(run: &Run) -> ModelDownloads {
     let config = run.link.backend().core().config();
-    let mut downloads = read_catalog(&run);
+    let mut downloads = read_catalog(run);
     let id = "test-japanese";
     downloads.review_for_test(id, None);
     downloads.tick_for_test(true, &[]);
@@ -648,12 +668,39 @@ fn a_late_check_refreshes_the_catalog_without_applying_the_voice() {
         downloads.job(id).is_some_and(|job| job.phase == "applied")
     });
     assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
-    eventually("a late reply only updates the job", || {
+    downloads
+}
+
+#[test]
+fn a_check_that_answers_after_timeout_refreshes_the_job_without_applying() {
+    let (run, held, release) = hold_reply("/run/check_model_download", 1);
+    let config = run.link.backend().core().config();
+    let mut downloads = check_voice_again(&run);
+    held.recv_timeout(TIMEOUT).unwrap();
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    release.send(()).unwrap();
+    eventually("the late check updates the job", || {
         downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
-        !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "ready")
+        !downloads.is_busy() && downloads.job("test-japanese").is_some_and(|job| job.phase == "ready")
     });
     assert!(downloads.refusal().is_some());
     assert_eq!(run.received().iter().filter(|line| line.contains("apply_model_download")).count(), 1);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn a_queued_check_reply_still_applies_the_voice_when_the_next_frame_is_late() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let id = "test-japanese";
+    let mut downloads = check_voice_again(&run);
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    eventually("the queued reply authorizes a second apply", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "applied")
+    });
+    assert!(downloads.refusal().is_none());
+    assert_eq!(run.received().iter().filter(|line| line.contains("apply_model_download")).count(), 2);
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -664,10 +711,10 @@ fn committed_asr_before_reply(run: &Run) -> ModelDownloads {
     downloads.tick_for_test(true, &[]);
     assert!(downloads.start_reviewed(&run.link, Instant::now()));
     // A state read can show ready before the start reply authorizes the apply.
-    // Stop polling as soon as the core receives it, leaving its reply unread.
-    eventually("the core received the ASR apply", || {
+    // Stop polling as soon as the UI sends it, leaving its reply unread.
+    eventually("the UI sent the ASR apply", || {
         downloads.poll_with(&run.link, Some(config), Instant::now());
-        run.received().iter().any(|line| line.contains("apply_model_download"))
+        downloads.is_applying("test-asr")
     });
     eventually("ASR is saved before the UI reads its reply", || {
         config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().is_some_and(|path| path.ends_with("asr.gguf"))
@@ -775,7 +822,7 @@ fn each_recognition_input_keeps_its_catalog_choice_after_restart() {
         assert!(run.link.shutdown(TIMEOUT));
         drop(run.link);
 
-        let reopened = Run::open(run.dir, speech_services());
+        let reopened = Run::open(run.dir, speech_services(), Hooks::default());
         let saved = reopened.link.backend().core().config();
         assert_eq!(saved.get("SPEECH_SERVER_SETTINGS"), expected);
         let catalog = read_catalog(&reopened);
@@ -783,4 +830,25 @@ fn each_recognition_input_keeps_its_catalog_choice_after_restart() {
         assert_eq!(catalog.status_of(model, Some(saved)), status);
         assert!(reopened.link.shutdown(TIMEOUT));
     }
+}
+
+#[test]
+fn a_late_companion_start_follows_its_own_reviewed_vad_job() {
+    let (run, held, release) = hold_reply("/run/start_model_download", 2);
+    let config = run.link.backend().core().config();
+    let mut downloads = committed_asr_before_reply(&run);
+    eventually("the VAD reply is held", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        held.try_recv().is_ok()
+    });
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    release.send(()).unwrap();
+    assert!(downloads.refusal().is_some());
+    eventually("the original VAD request reaches applied", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+    });
+    assert!(downloads.refusal().is_none());
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+    assert!(run.link.shutdown(TIMEOUT));
 }

@@ -500,9 +500,6 @@ impl TranscriptionPage {
                 if let Some(refusal) = self.downloads.refusal() {
                     status_readout(ui, theme, ReadoutTone::Failed, &refusal);
                 }
-                if let Some(error) = self.downloads.companion_error() {
-                    status_readout(ui, theme, ReadoutTone::Warning, &error);
-                }
                 self.downloads.use_devices(config);
                 let mut action = RowAction::default();
                 if self.downloads.models().is_empty() {
