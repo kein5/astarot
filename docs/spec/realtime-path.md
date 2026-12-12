@@ -163,7 +163,7 @@ stateDiagram-v2
 |---|---|---|
 | `Off` | `requested` false, no live owner | No session. A start stamped with the current generation may begin. |
 | `Waiting` | `awaiting` records the generation before the settings lock and adds the server once selected | Switching off cancels a start even while it waits for the settings lock. The switch waits up to 125 s for its bundled server, polling every 50 ms. The wait ends early when the generation moves on or the run ends. |
-| `Placing` | Inside `start_realtime_session` | The start advances the generation and sets `requested` before it waits up to 3 s for the previous owner to finish. For a bundled server, the start locks the settings before stopping the recorder and checks the selected profile and model. If either has changed, only the pending start is cancelled. The recorder stays on and its accepted results can still be delivered. Otherwise the start holds the lock until it places the new owner. For an external server, the start skips this check and takes no settings lock. The start checks the ticket again under the state lock before placing the new owner. |
+| `Placing` | Inside `start_realtime_session` | For Mic input, `cancel_mic_voice` cancels queued and active speech from that source just before the start advances the generation. The start advances the generation and sets `requested` before it waits up to 3 s for the previous owner to finish. For a bundled server, the start locks the settings before stopping the recorder and checks the selected profile and model. If either has changed, the start is cancelled. The recorder stays on and can still deliver results it already accepted, but cancelled speech does not resume. Otherwise the start holds the lock until it places the new owner. For an external server, the start skips this check and takes no settings lock. The start checks the ticket again under the state lock before placing the new owner. |
 | `Running` | `requested` true, the owner's session neither stopping, closed nor failed | Captions and finals flow. A change of the Device page's choice restarts the session with `restarting` set, so the switch stays on. |
 | `Ended` | `requested` still true, the owner's session closed or failed | The session ended without a stop. The switch shows off with the reason; `requested` stays true until an invalidation. |
 
@@ -505,7 +505,7 @@ stateDiagram-v2
 |---|---|---|
 | `Off` | `requested`がfalseで、動いている持ち主がない | セッションはない。いまの世代を押した開始は始められる。 |
 | `Waiting` | `awaiting`に設定ロックを待つ前に世代を記録し、サーバーを選んだら追記する | 設定ロックを待つ間も、スイッチを切ると開始を取り消す。スイッチは同梱サーバーを最大125秒待ち、50 msごとに確かめる。世代が進むか実行が終わると、早めに待ちを終える。 |
-| `Placing` | `start_realtime_session`の中 | 開始時に世代を進めて`requested`を立て、前の持ち主が終わるまで最大3秒待つ。同梱サーバーを使うときは、従来の録音を止める前に設定をロックし、選択したプロファイルとモデルを照合する。どちらかが変わっていたら開始だけを取り消す。従来の録音は続き、すでに受け付けた結果も引き続き届けられる。どちらも変わっていなければ、新しい持ち主を置くまでロックを保つ。外部サーバーを使うときはこの照合を省き、設定をロックしない。状態をロックしてチケットを読み直し、新しい持ち主を置く。 |
+| `Placing` | `start_realtime_session`の中 | マイク入力では、世代を進める直前に`cancel_mic_voice`がマイク入力の読み上げのうち、待機中と再生中のものを取り消す。開始時に世代を進めて`requested`を立て、前の持ち主が終わるまで最大3秒待つ。同梱サーバーを使うときは、従来の録音を止める前に設定をロックし、選択したプロファイルとモデルを照合する。どちらかが変わっていたら開始を取り消す。従来の録音は続き、すでに受け付けた結果も引き続き届けられるが、取り消した読み上げは再開しない。どちらも変わっていなければ、新しい持ち主を置くまでロックを保つ。外部サーバーを使うときはこの照合を省き、設定をロックしない。状態をロックしてチケットを読み直し、新しい持ち主を置く。 |
 | `Running` | `requested`がtrueで、持ち主のセッションが`stopping`、`closed`、`failed`のどれでもない | 字幕と確定結果が流れる。デバイスのページの選択が変わると、`restarting`を立ててセッションを起動し直すので、スイッチはオンのままである。 |
 | `Ended` | `requested`はtrueのまま、持ち主のセッションが`closed`か`failed` | 停止なしにセッションが終わった。スイッチは理由とともにオフを示し、`requested`は無効化があるまでtrueのままである。 |
 
