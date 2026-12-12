@@ -14,7 +14,7 @@ see [AppImage build and acceptance](appimage.md). The CI builds both formats.
 
 For the 0.9.0 beta, the `astarot` in the candidate is the CPUI app (`native/app`, the Cargo package
 `astarot-app`). `--app cpui`, the default, builds it with `--features pipewire` and
-`ASTAROT_LINUX_BUNDLE=1`, which keeps the settings in `$XDG_CONFIG_HOME/astarot` and the data in
+`ASTAROT_LINUX_BUNDLE=1`, which sets `state_dir` to `$XDG_CONFIG_HOME/astarot` and `data_dir` to
 `$XDG_DATA_HOME/astarot`. `--app tauri` builds the Tauri app that the packages carried up to
 0.8.x, and the manifest records which app a candidate carries (`app`). The CI also passes
 `--include-cpui-fonts`, which puts the bundled Noto Sans JP in `_internal/fonts`. The CPUI app
@@ -153,13 +153,15 @@ ELF dependencies. This is a portable directory layout, **not** an AppImage or a
 promise of compatibility with all distributions. A build made on CachyOS may
 require newer glibc than the Ubuntu CI build; consult its manifest.
 
-Packaged Linux settings/logs go to `$XDG_CONFIG_HOME/astarot` (default `~/.config/astarot`), and
-weights and other writable data to `$XDG_DATA_HOME/astarot` (default `~/.local/share/astarot`).
+Linux packages keep settings and logs in `state_dir` (`$XDG_CONFIG_HOME/astarot`, by default
+`~/.config/astarot`). The app saves models it downloads in `state_dir/downloaded_models`,
+beside `config.json`. It keeps other data such as `telemetry_state.json` in `data_dir`
+(`$XDG_DATA_HOME/astarot`, by default `~/.local/share/astarot`).
 Up to 0.5.x both were named `vrct-vox`; the first start of 0.6.0 moves them and leaves links with
 the old names ([the move](../spec/data-and-persistence.md#moving-the-storage-folders-on-linux)). The app keeps no
 cache directory. `ASTAROT_CONFIG_DIR` and `ASTAROT_DATA_DIR` (or `VRCT_CONFIG_DIR` and
 `VRCT_DATA_DIR`) override those directories, and a directory named that way is never moved.
-Since 0.5.0 the Rust core does not read `HF_HOME` (models are stored under the settings and data directories above; [Data and persistence](../spec/data-and-persistence.md)). Existing development/Windows paths are unchanged.
+Since 0.5.0 the Rust core does not read `HF_HOME`. See [Data and persistence](../spec/data-and-persistence.md). Existing development/Windows paths are unchanged.
 
 Managed audio still needs the explicit PipeWire setup in `local-setup-linux.md`.
 The package carries the template at `_internal/config/pipewire/90-astarot-managed.conf`;
@@ -236,7 +238,7 @@ These are the gates that still apply; the first releases have been published.
 
 `tools/build_linux.py`はx86_64の候補をビルドします。候補は`astarot`アプリ（0.6.xまでは`vrct-vox`）とその`_internal`フォルダーです。`astarot`アプリはRustのバックエンドの中核（`native/core`）を自分のプロセスの中で動かします。`_internal`には固定したspeech.cpp 0.16.0の2つのビルド（Vulkan版は`build/speechcpp`、CPU版は`build/speechcpp-cpu`）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、Cで書いた音声と取り込みのヘルパー、SudachiDict、ONNX Runtime、OpenVR、PipeWireのテンプレート、ライセンスの文書が入ります（`tools/app_resources.py`がこれらを列挙しています）。0.5.0からはPythonの実行環境を固めることも同梱することもありません。既定の出力は`tar.gz`、SHA-256のファイル、JSONのファイルの一覧です。`astarot`と`_internal`は一緒に置いてください。中核は実行ファイルの隣の`_internal`からspeech.cppとヘルパーを探します。検査済みのAppImageも作るときは、`--appimage --download-appimage-tools`を足します（[AppImageのビルドと受け入れ試験](appimage.md)）。CIは両方の形式をビルドします。
 
-0.9.0ベータでは候補の`astarot`はCPUIのアプリ（`native/app`、Cargoのパッケージ`astarot-app`）です。既定の`--app cpui`は、`--features pipewire`と`ASTAROT_LINUX_BUNDLE=1`で組みます。`ASTAROT_LINUX_BUNDLE=1`は、設定を`$XDG_CONFIG_HOME/astarot`に、データを`$XDG_DATA_HOME/astarot`に置かせます。`--app tauri`は、0.8.xまでの配布物に入っていたTauriのアプリを組みます。候補がどちらのアプリかは、マニフェストの`app`に記録します。CIは`--include-cpui-fonts`も渡し、同梱のNoto Sans JPを`_internal/fonts`に入れます。CPUIのアプリはウィンドウをCPUで描き、GTKもWebKitGTKも使いません。glibcのほかにリンクするのはlibpipewireで、Wayland、X11、xkbcommon、fontconfig、EGL、Vulkanのライブラリは実行時に読み込みます。そのため、CPUIのアプリのAppImageはlinuxdeployのGTKのプラグインを使わずに組みます。
+0.9.0ベータでは候補の`astarot`はCPUIのアプリ（`native/app`、Cargoのパッケージ`astarot-app`）です。既定の`--app cpui`は、`--features pipewire`と`ASTAROT_LINUX_BUNDLE=1`で組みます。`ASTAROT_LINUX_BUNDLE=1`は、`state_dir`を`$XDG_CONFIG_HOME/astarot`に、`data_dir`を`$XDG_DATA_HOME/astarot`に設定します。`--app tauri`は、0.8.xまでの配布物に入っていたTauriのアプリを組みます。候補がどちらのアプリかは、マニフェストの`app`に記録します。CIは`--include-cpui-fonts`も渡し、同梱のNoto Sans JPを`_internal/fonts`に入れます。CPUIのアプリはウィンドウをCPUで描き、GTKもWebKitGTKも使いません。glibcのほかにリンクするのはlibpipewireで、Wayland、X11、xkbcommon、fontconfig、EGL、Vulkanのライブラリは実行時に読み込みます。そのため、CPUIのアプリのAppImageはlinuxdeployのGTKのプラグインを使わずに組みます。
 
 CIは続けて、同じ候補のフォルダーから`.deb`と`.rpm`を作ります。コマンドは`python3 tools/linux_packages.py --candidate build/linux/candidate/ASTAROT --output-dir build/linux/artifacts`です（`dpkg-deb`と`rpmbuild`が要ります）。パッケージの名前は`astarot`です。パッケージは変更していないファイルを`/opt/astarot`の下に入れ、コマンド`/usr/bin/astarot`、デスクトップエントリ（`astarot.desktop`）、アイコン（`astarot.png`）、ライセンスの通知文書を足します。また、パッケージマネージャーで入れたことをアプリが見分けられるように、`/opt/astarot/package-manager`（`deb`か`rpm`）を書きます。0.6.xまでのパッケージの名前は`vrct-vox`で、`/opt/vrct-vox`の下に入っていました。新しいパッケージは古いパッケージを置き換えます。debは`vrct-vox`に対してconflicts、replaces、providesを宣言し、rpmはobsoletesとprovidesを宣言するので、新しいファイルを入れると古いパッケージは削除されます。0.6.xまでのコマンド`/usr/bin/vrct-vox`は、0.7.xの間は同じ実行ファイルを起動します（`tools/linux_packages.py`の`LEGACY_COMMAND_UNTIL`）。CIは先に古いパッケージの代わりになるもの（`tools/ci/legacy_linux_packages.py`）を入れ、それが置き換わることを確かめます。パッケージにはglibc（マニフェストに記録したいちばん新しい版）とlibpipewireが要ります。CPUIのアプリでは、実行時に読み込む画面のライブラリ（Waylandのクライアント、xkbcommon、X11とxcb、Xcursor、Xi、fontconfig。`tools/linux_packages.py`の`DISPLAY`）も要り、EGLを推奨の依存にします。EGLが要るのは、SteamVRのミラーからのチャット読み取りだけです。Tauriのアプリでは、代わりにGTK 3とWebKitGTK 4.1が要ります。Vulkanローダー（`libvulkan1`、`vulkan-loader`）、MesaのVulkanドライバー、PipeWireのツールは推奨の依存です。speech.cppのVulkan版はローダーをシステムから読み込み、同じパッケージのCPU版はローダーがなくても動くからです（[中核の統合](core-integration.md)の決定48）。`tools/ci/check_linux_package.sh`は各パッケージを推奨パッケージなしで、クリーンなUbuntu 24.04、Debian 13、Fedora 44のいずれかのコンテナに入れます。そして、GUIの実行ファイルのライブラリが解決できること（CPUIのアプリでは、実行時に読み込むライブラリが入っていることも）、CPU版がVulkanなしで起動すること、ローダーを入れるとVulkan版が起動すること、削除で何も残らないことを確かめます。この検査はGUIを開かないので、GUIの中にあるバックエンドの中核は代わりにtar.gzとAppImageの受け入れ試験で確かめます。
 
@@ -290,7 +292,7 @@ tar -xzf ASTAROT-<version>-linux-x64-release.tar.gz
 
 アーカイブを展開すると、`ASTAROT`（0.6.xまでは`VRCT-VOX`）ができます。フォルダー全体をまとめて置いておく必要があります。WebKitGTK 4.1、GTK3、OpenSSL、PipeWireとそのツール、GPUを選ぶときのVulkanローダー、そのほかのシステムのELFの依存は、ホストが用意します。これは持ち運べるフォルダーの構成で、AppImageでも、すべてのディストリビューションで動く約束でも**ありません**。CachyOSで作ったビルドはUbuntuのCIのビルドより新しいglibcを求めることがあります。そのビルドのマニフェストを確かめてください。
 
-配布版のLinuxでは設定とログを`$XDG_CONFIG_HOME/astarot`（既定は`~/.config/astarot`）に、重みとそのほかの書き込むデータを`$XDG_DATA_HOME/astarot`（既定は`~/.local/share/astarot`）に置きます。0.5.xまではどちらも`vrct-vox`という名前でした。0.6.0の最初の起動でこれらを移し、古い名前でリンクを残します（[保存先の移動](../spec/data-and-persistence.md#linuxの保存先の移動)）。アプリはキャッシュのフォルダーを持ちません。`ASTAROT_CONFIG_DIR`と`ASTAROT_DATA_DIR`（または`VRCT_CONFIG_DIR`と`VRCT_DATA_DIR`）は、これらのフォルダーを別の場所に変えます。この方法で指定したフォルダーは移しません。0.5.0以降のRust中核は`HF_HOME`を読みません（モデルは上の設定・データ用フォルダー配下に保存します。[データと保存](../spec/data-and-persistence.md)）。開発用とWindowsの既存のパスは変わりません。
+Linuxの配布版では、設定とログを`state_dir`（`$XDG_CONFIG_HOME/astarot`、既定は`~/.config/astarot`）に置きます。アプリで取得したモデルは、`config.json`と同じ場所にある`state_dir/downloaded_models`に保存します。`telemetry_state.json`などは`data_dir`（`$XDG_DATA_HOME/astarot`、既定は`~/.local/share/astarot`）に保存します。0.5.xまではどちらも`vrct-vox`という名前でした。0.6.0の最初の起動でこれらを移し、古い名前でリンクを残します（[保存先の移動](../spec/data-and-persistence.md#linuxの保存先の移動)）。アプリはキャッシュのフォルダーを持ちません。`ASTAROT_CONFIG_DIR`と`ASTAROT_DATA_DIR`（または`VRCT_CONFIG_DIR`と`VRCT_DATA_DIR`）は、これらのフォルダーを別の場所に変えます。この方法で指定したフォルダーは移しません。0.5.0以降のRust中核は`HF_HOME`を読みません（[データと保存](../spec/data-and-persistence.md)）。開発用とWindowsの既存のパスは変わりません。
 
 管理対象の音声には引き続き`local-setup-linux.md`にあるPipeWireの明示の準備が要ります。パッケージは`_internal/config/pipewire/90-astarot-managed.conf`にテンプレートを持っていますが、それをインストールすることも利用者の音声のサービスを再起動することもしません。アプリが所有する音声のワーカーには、対応するPipeWireの実行環境に加えてLinux 6.9以降（PIDFD_THREAD）が要ります。利用者のRVCのモデルはこれまでどおり外にあるものを選びます。Seed-VCのアダプターとそのPythonの準備用のファイルは、もう同梱しません。
 
