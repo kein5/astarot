@@ -615,3 +615,35 @@ fn listening_checks_the_server_it_would_use_at_resume() {
         run.ui.stop();
     }
 }
+
+#[test]
+fn a_refused_resume_does_not_need_a_default_microphone() {
+    let run = Run::start("asr_mic", "");
+    run.ui.ok("/set/disable/transcription_send", Some(json!({"reason":"settings_pause"})));
+    run.ui.ok("/run/stop_speech_server", Some(json!({"profile":"asr"})));
+    run._capture.set_default(Source::Mic, None);
+    assert_eq!(run.ui.ok(MIC, Some(json!({"reason":"settings_resume"}))), false);
+    assert!(!run.ran("asr_mic"));
+    run.ui.stop();
+}
+
+#[test]
+fn changing_listenings_model_while_the_shared_server_loads_cancels_the_resume() {
+    let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+    run.ui.ok("/set/disable/transcription_receive", Some(json!({"reason":"settings_pause"})));
+    let mark = run.ui.send(LISTENING, Some(json!({"reason":"settings_resume"})));
+    common::net::eventually("the shared server starts loading", || run.ran("asr_gate"));
+    let mut settings = run.ui.ok("/get/data/speech_server_settings", None);
+    settings.as_object_mut().unwrap().remove("profile_order");
+    let model = run.models.path().join("listening.gguf");
+    std::fs::copy(run.models.path().join("asr_gate.gguf"), &model).unwrap();
+    settings["profiles"]["asr"]["listening_model"] = json!(model.canonicalize().unwrap());
+    run.ui.ok("/set/data/speech_server_settings", Some(settings));
+    let answer = run.ui.wait_from(mark, "the old start is stale", |line| line["endpoint"] == LISTENING);
+    assert_eq!(answer["result"]["details"]["reason"], "realtime_stale_start", "{answer}");
+    common::net::eventually("the shared server stops", || down(&run.state()["asr"]));
+    assert!(!run.ran("listening"));
+    run.turn_on(LISTENING);
+    assert!(run.ran("listening"));
+    run.ui.stop();
+}

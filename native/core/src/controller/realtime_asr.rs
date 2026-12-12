@@ -82,6 +82,17 @@ struct Owner {
     endpoint: String,
 }
 
+#[derive(PartialEq, Eq)]
+struct AsrSelection {
+    profile: Profile,
+    model: String,
+}
+
+struct Prepared {
+    options: Options,
+    bundled: Option<AsrSelection>,
+}
+
 struct State {
     settings: RealtimeAsrSettings,
     generation: [u64; 2],
@@ -93,9 +104,9 @@ struct State {
     /// The bundled server each source's session uses, and its run, with the source's
     /// generation: Mic input's, or Listening's own (#1242).
     server_runs: [Option<(u64, Profile, u64)>; 2],
-    /// The bundled server a source's switch waits for, with the generation of its start, from
-    /// the wait until the start ends: the switch says how far the server has come (#1393).
-    awaiting: [Option<(u64, Profile)>; 2],
+    /// OFF can cancel preparation before the settings lock yields a profile. Only
+    /// report the model's loading stage once the switch knows its server (#1393).
+    awaiting: [Option<(u64, Option<Profile>)>; 2],
     errors: [Option<String>; 2],
     closed: bool,
     /// Stopped while Settings is open (`_realtime_settings_paused`).
@@ -223,6 +234,7 @@ impl Realtime {
 /// Moves a source's generation on: a start of an older one is stale, and its model list
 /// request ends.
 fn advance(state: &mut State, i: usize) -> u64 {
+    state.awaiting[i] = None;
     state.generation[i] += 1;
     std::mem::take(&mut state.cancels[i]).cancel();
     state.generation[i]
@@ -549,7 +561,7 @@ impl Core {
             health["error_code"] = error;
             // A switch that waits for its server, until its session takes over (#1393).
             health["server_stage"] = Value::Null;
-            if let Some((_, profile)) = state.awaiting[i].filter(|(generation, _)| state.owners[i].is_none() && *generation == state.generation[i]) {
+            if let Some((_, Some(profile))) = state.awaiting[i].filter(|(generation, _)| state.owners[i].is_none() && *generation == state.generation[i]) {
                 awaiting.push((source, profile));
             }
             result.insert(source.as_str().into(), health);
@@ -571,10 +583,11 @@ impl Core {
             "/set/disable/transcription_send" | "/set/disable/transcription_receive" => {
                 // Cancel the wait at receipt. The queued handler still performs the stop
                 // in order with other requests for this switch.
-                let i = index(if endpoint.ends_with("_send") { Source::Mic } else { Source::Speaker });
+                let source = if endpoint.ends_with("_send") { Source::Mic } else { Source::Speaker };
+                let i = index(source);
                 let mut state = self.realtime().state();
                 if state.awaiting[i].is_some_and(|(generation, _)| generation == state.generation[i]) {
-                    advance(&mut state, i);
+                    self.invalidate_locked(&mut state, source);
                 }
                 return;
             }
@@ -857,23 +870,47 @@ impl Core {
         }
     }
 
+    fn finish_server_wait(&self, source: Source, expected: u64) {
+        let mut state = self.realtime().state();
+        let waiting = &mut state.awaiting[index(source)];
+        if waiting.is_some_and(|(generation, _)| generation == expected) {
+            *waiting = None;
+        }
+    }
+
     fn realtime_start_current(&self, source: Source, expected: u64) -> bool {
         let state = self.realtime().state();
         !state.closed && state.generation[index(source)] == expected
     }
 
-    fn select_asr_server(&self, source: Source, blocked: [bool; 2]) -> Option<(Profile, MutexGuard<'_, ()>)> {
+    fn asr_selection(&self, source: Source) -> AsrSelection {
+        let settings = self.config().read(keys::SPEECH_SERVER_SETTINGS);
+        let asr = settings.profile(Profile::Asr);
+        if source == Source::Speaker && asr.listening_apart() {
+            AsrSelection { profile: Profile::AsrListening, model: asr.listening_model.clone() }
+        } else {
+            AsrSelection { profile: Profile::Asr, model: asr.model.clone() }
+        }
+    }
+
+    fn select_asr_server(&self, source: Source, blocked: [bool; 2]) -> Option<(AsrSelection, MutexGuard<'_, ()>)> {
         let guard = self.speech_servers().settings_guard();
-        let profile = self.recognition_profile(source);
-        (!blocked[server_slot(profile)]).then_some((profile, guard))
+        let choice = self.asr_selection(source);
+        (!blocked[server_slot(choice.profile)]).then_some((choice, guard))
     }
 
     /// `_awaitAsrServer`: starts the bundled server of the source's switch (`profile`) and waits
     /// until it is ready.
-    fn await_asr_server(&self, source: Source, profile: Profile, expected: u64, settings: MutexGuard<'_, ()>) -> Option<String> {
-        // Said on the switch until its start ends ([`Core::enable_realtime_toggle`], #1393).
-        self.realtime().state().awaiting[index(source)] = Some((expected, profile));
-        self.ensure_asr_server(profile, &|| self.realtime_start_current(source, expected), settings)
+    fn await_asr_server(&self, source: Source, choice: &AsrSelection, expected: u64, settings: MutexGuard<'_, ()>) -> Option<String> {
+        {
+            let mut state = self.realtime().state();
+            if state.closed || state.generation[index(source)] != expected {
+                return Some(UiErrorCode::RealtimeStaleStart.as_str().into());
+            }
+            state.awaiting[index(source)] = Some((expected, Some(choice.profile)));
+        }
+        let current = || self.realtime_start_current(source, expected) && self.asr_selection(source) == *choice;
+        self.ensure_asr_server(choice.profile, &current, settings)
     }
 
     /// Starts the bundled ASR server `profile` when it is not up and waits until it is ready,
@@ -1042,10 +1079,10 @@ impl Core {
     /// session. The list is asked for here, where a stop of the source ends it, before the
     /// session is placed; the session does not ask again (decision 81).
     /// A resume that would start a server stopped in Settings returns `Ok(None)`.
-    fn prepare_realtime(&self, source: Source, expected: u64, starter: Starter, blocked: [bool; 2]) -> Result<Option<(Options, Profile)>, Refusal> {
+    fn prepare_realtime(&self, source: Source, expected: u64, starter: Starter, blocked: [bool; 2]) -> Result<Option<Prepared>, Refusal> {
         let i = index(source);
         let settings = {
-            let state = self.realtime().state();
+            let mut state = self.realtime().state();
             if state.closed || state.generation[i] != expected {
                 return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
             }
@@ -1053,8 +1090,22 @@ impl Core {
             if starter == Starter::Page && state.requested[i] && running {
                 return Err(UiErrorCode::RealtimeAlreadyStarted.as_str().into());
             }
+            if starter == Starter::Switch && state.settings.bundled() {
+                state.awaiting[i] = Some((expected, None));
+            }
             state.settings.clone()
         };
+        // Refusal is an ordinary OFF even if the device disappeared during the pause.
+        // Recheck after lookup in case a save changed the selected profile meanwhile.
+        if settings.bundled() && blocked.contains(&true) {
+            let refused = self.select_asr_server(source, blocked).is_none();
+            if !self.realtime_start_current(source, expected) {
+                return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
+            }
+            if refused {
+                return Ok(None);
+            }
+        }
         let platform = (self.services().transcription.capture)(self.config().environment());
         // Fail before loading a model for a missing device.
         let endpoint = self.capture_endpoint(input(&settings, source), source, platform.as_ref())?;
@@ -1071,17 +1122,17 @@ impl Core {
         let bundled = settings.bundled();
         // Select the profile after device lookup, under the same lock as the launch
         // options. Registration releases the lock before the wait for model loading.
-        let (base_url, profile) = if bundled {
-            let Some((profile, guard)) = self.select_asr_server(source, blocked) else { return Ok(None) };
+        let (base_url, selection) = if bundled {
+            let Some((choice, guard)) = self.select_asr_server(source, blocked) else { return Ok(None) };
             if starter == Starter::Switch
-                && let Some(code) = self.await_asr_server(source, profile, expected, guard)
+                && let Some(code) = self.await_asr_server(source, &choice, expected, guard)
             {
                 return Err(code.into());
             }
-            let url = self.speech_servers().hub().binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?;
-            (url, profile)
+            let url = self.speech_servers().hub().binding(choice.profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?;
+            (url, Some(choice))
         } else {
-            (settings.base_url.clone(), self.recognition_profile(source))
+            (settings.base_url.clone(), None)
         };
         let Some(base) = speechcpp::local_url(&base_url) else {
             return Err(if starter == Starter::Page { UiErrorCode::RealtimeBaseUrlInvalid.as_str() } else { UiErrorCode::RealtimeModelsUnavailable.as_str() }.into());
@@ -1127,7 +1178,7 @@ impl Core {
             limits: limits.session,
             diagnostics: Some(self.transcription().diagnostics.clone()),
         };
-        Ok(Some((options, profile)))
+        Ok(Some(Prepared { options, bundled: selection }))
     }
 
     /// `_enableRealtimeToggle`. `losses`: how many times mute sync had been lost when the ON came.
@@ -1172,12 +1223,7 @@ impl Core {
                 Err(refusal) => Err(refusal),
             };
             self.realtime().toggle().starting -= 1;
-            {
-                let mut state = self.realtime().state();
-                if state.awaiting[i].is_some_and(|(generation, _)| generation == expected) {
-                    state.awaiting[i] = None;
-                }
-            }
+            self.finish_server_wait(source, expected);
             self.release_asr_server();
             if let Ok(None) = started {
                 return ok(json!(self.publish_realtime_toggle_shown(source, None)));
@@ -1289,11 +1335,13 @@ impl Core {
         };
         let refused = expected.and_then(|expected| {
             let starter = if self.realtime_toggles() { Starter::Switch } else { Starter::Page };
-            match self.prepare_realtime(source, expected, starter, [false; 2]) {
+            let result = match self.prepare_realtime(source, expected, starter, [false; 2]) {
                 Ok(None) => None,
                 Ok(Some(options)) => self.start_realtime_session(source, expected, options, microphone).err().map(Refusal::from),
                 Err(refusal) => Some(refusal),
-            }
+            };
+            self.finish_server_wait(source, expected);
+            result
         });
         // The outcome is told as the mark is lifted, under the same lock. The session this one
         // replaced ends on a thread of its own at about the same time, and a start that fails at
@@ -1356,9 +1404,9 @@ impl Core {
     /// `_startRealtime` with the options [`Self::prepare_realtime`] checked: `Err` is the code
     /// of the 409 (or 400) answer. `microphone` is the start's word that Talk AI did not hold
     /// the microphone: read again where the session is placed ([`super::microphone`]).
-    fn start_realtime_session(self: &Arc<Self>, source: Source, expected: u64, prepared: (Options, Profile), microphone: &Ticket<'_>) -> Result<(), String> {
+    fn start_realtime_session(self: &Arc<Self>, source: Source, expected: u64, prepared: Prepared, microphone: &Ticket<'_>) -> Result<(), String> {
         let i = index(source);
-        let (prepared, profile) = prepared;
+        let Prepared { options: prepared, bundled } = prepared;
         let lifecycle = self.audio_devices().lock_source(source);
         let precheck = |state: &State| -> Result<(), String> {
             if state.closed || expected != state.generation[i] {
@@ -1378,6 +1426,9 @@ impl Core {
         };
         let platform = (self.services().transcription.capture)(self.config().environment());
         let looked_up = self.capture_endpoint(&settings, source, platform.as_ref())?;
+        if bundled.as_ref().is_some_and(|choice| self.asr_selection(source) != *choice) {
+            return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
+        }
         let (generation, options, endpoint, detect, language) = {
             let mut state = self.realtime().state();
             precheck(&state)?;
@@ -1390,7 +1441,8 @@ impl Core {
             }
             let mut options = prepared;
             let mut server_run = None;
-            if state.settings.bundled() {
+            if let Some(choice) = &bundled {
+                let profile = choice.profile;
                 let hub = self.speech_servers().hub();
                 let run = hub.current_run(profile);
                 options.base_url = hub.binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?;
@@ -1413,7 +1465,11 @@ impl Core {
                 // goes before it turns stale.
                 self.cancel_mic_voice();
             }
+            let waiting = state.awaiting[i].is_some_and(|(run, _)| run == expected);
             let generation = advance(&mut state, i);
+            if waiting {
+                state.awaiting[i] = Some((generation, None));
+            }
             state.requested[i] = true;
             state.server_runs[i] = server_run.map(|(profile, run)| (generation, profile, run));
             state.errors[i] = None;
@@ -1454,6 +1510,12 @@ impl Core {
         let device = platform.endpoints(source).ok()
             .and_then(|listed| listed.into_iter().find(|(listed, _)| listed.name == endpoint.name).map(|(_, label)| label))
             .unwrap_or_else(|| endpoint.name.clone());
+        // A save can finish during model loading, survey or owner cleanup. Check
+        // the effective model again and exclude a save until the owner is placed.
+        let registration = bundled.as_ref().map(|_| self.speech_servers().settings_guard());
+        if bundled.as_ref().is_some_and(|choice| self.asr_selection(source) != *choice) {
+            return Err(fail_start(UiErrorCode::RealtimeStaleStart.as_str()));
+        }
         let mut state = self.realtime().state();
         if state.closed || state.generation[i] != generation {
             return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
@@ -1485,7 +1547,9 @@ impl Core {
         let delivery = self.realtime_delivery(source, generation, &session, detect, language, hint);
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
         state.owners[i] = Some(Owner { id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });
+        state.awaiting[i] = None;
         drop(state);
+        drop(registration);
         drop(lifecycle);
         if session.start().is_err() || delivery.start().is_err() {
             // A stop that came once the lock was let go stopped both first, and they refuse to
@@ -2245,6 +2309,33 @@ mod tests {
     }
 
     #[test]
+    fn off_cancels_a_resume_waiting_for_the_settings_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let expected = {
+            let mut state = core.realtime().state();
+            state.settings.server = RealtimeServer::Bundled;
+            state.generation[index(Source::Mic)]
+        };
+        let held = core.speech_servers().settings_guard();
+        let start = std::thread::spawn({
+            let core = core.clone();
+            move || core.prepare_realtime(Source::Mic, expected, Starter::Switch, [false, true]).err()
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while core.speech_servers().settings_waiting() == 0 {
+            assert!(Instant::now() < deadline && !start.is_finished());
+            std::thread::yield_now();
+        }
+        core.stamp_realtime("/set/disable/transcription_send", &mut Value::Null);
+        let cancelled = !core.realtime_start_current(Source::Mic, expected);
+        drop(held);
+        assert!(cancelled);
+        assert_eq!(start.join().unwrap().unwrap().code, UiErrorCode::RealtimeStaleStart.as_str());
+        assert_eq!(core.speech_servers().state()["asr"]["generation"], 0);
+    }
+
+    #[test]
     fn listening_rechecks_the_stopped_server_after_a_concurrent_model_save() {
         let dir = tempfile::tempdir().unwrap();
         let core = core(dir.path());
@@ -2266,7 +2357,7 @@ mod tests {
         core.config().write(keys::SPEECH_SERVER_SETTINGS, settings).unwrap();
         drop(held);
         assert!(resume.join().unwrap());
-        assert_eq!(core.select_asr_server(Source::Speaker, [true, false]).unwrap().0, Profile::AsrListening);
+        assert_eq!(core.select_asr_server(Source::Speaker, [true, false]).unwrap().0.profile, Profile::AsrListening);
     }
 
     /// A core that is made and never started, with its settings in `dir`.
