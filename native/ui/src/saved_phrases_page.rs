@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::{hotkeys as hotkeys_text, saved_phrases as text};
+use astarot_i18n::keys::cpui::settings::saved_phrases as own_text;
 use astarot_i18n::keys::path_picker;
 use astarot_i18n::{Key, tr};
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, FileFilter, HotkeyService, PickKind, PickRequest};
@@ -405,8 +406,8 @@ impl SavedPhrasesPage {
         let saved = slots(config);
         page.section(ui, sections::SAVED_PHRASES, |ui, page| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
-                ui.text(text::LEAD.to_string()).text_color(theme.palette.text);
-                ui.text(tr!(text::LEAD_DETAILS, max = CHATBOX_MAX_LENGTH, seconds = AUDIO_MAX_SECONDS))
+                ui.text(own_text::LEAD.to_string()).text_color(theme.palette.text);
+                ui.text(tr!(own_text::LEAD_DETAILS, max = CHATBOX_MAX_LENGTH, seconds = AUDIO_MAX_SECONDS))
                     .text_size(theme.typography.description)
                     .text_color(theme.palette.description_text);
                 status_readout(ui, theme, ReadoutTone::Info, &hotkeys_text::DISABLED_NOTICE.to_string());

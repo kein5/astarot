@@ -25,7 +25,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
-use astarot_i18n::keys::model_downloads as text;
+use astarot_i18n::keys::{model_catalog, model_downloads as text};
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::{FontWeight, Ui};
@@ -702,7 +702,8 @@ impl ModelDownloads {
                 if job.is_some_and(Job::is_active) {
                     let cancelling = job.is_some_and(|job| job.phase == "cancelling");
                     let off = link.is_none() || cancelling;
-                    let stop = ui.button(tr!(text::CANCEL)).small().outline().disabled(off).response();
+                    let label = tr!(text::CANCEL_NAMED, name = &model.name).to_string();
+                    let stop = ui.button(tr!(text::CANCEL)).small().outline().disabled(off).aria_label(&label).response();
                     if !off {
                         stops(&stop);
                     }
@@ -711,7 +712,8 @@ impl ModelDownloads {
                     }
                 } else if !self.downloaded.contains(&model.id) {
                     // Opens the review only: nothing is downloaded before its Start.
-                    let open = ui.button(tr!(text::REVIEW)).small().outline().disabled(busy).response();
+                    let label = tr!(model_catalog::REVIEW_NAMED, name = &model.name).to_string();
+                    let open = ui.button(tr!(text::REVIEW)).small().outline().disabled(busy).aria_label(&label).response();
                     if !busy {
                         stops(&open);
                     }
