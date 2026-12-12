@@ -1401,6 +1401,39 @@ impl Core {
         result
     }
 
+    /// Check the model before touching the recorder and keep it stable through owner
+    /// placement. A superseded start owns no results yet. The recorder's accepted
+    /// transcripts keep their publication guards, including translations in flight.
+    fn begin_realtime_handoff(&self, source: Source, generation: u64, bundled: Option<&AsrSelection>) -> Result<Option<MutexGuard<'_, ()>>, String> {
+        let registration = bundled.map(|_| self.speech_servers().settings_guard());
+        let changed = bundled.is_some_and(|choice| self.asr_selection(source) != *choice);
+        let i = index(source);
+        let mut state = self.realtime().state();
+        if state.closed || !state.requested[i] || state.generation[i] != generation {
+            return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
+        }
+        if changed {
+            advance(&mut state, i);
+            state.requested[i] = false;
+            state.server_runs[i] = None;
+            return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
+        }
+        drop(state);
+        // The recorder stops: realtime takes the source.
+        let (transcript_key, energy_key) = flags(source);
+        let _ = self.config().write_json(transcript_key, json!(false));
+        let _ = self.config().write_json(energy_key, json!(false));
+        self.run(200, &format!("/set/disable/check_{}_threshold", source.as_str()), json!(false));
+        if !self.transcription().stop_legacy(source) {
+            return Err(UiErrorCode::RealtimeLegacyStopFailed.as_str().into());
+        }
+        if !self.realtime_toggles() {
+            self.run(200, &format!("/set/disable/transcription_{}", direction(source)), json!(false));
+        }
+
+        Ok(registration)
+    }
+
     /// `_startRealtime` with the options [`Self::prepare_realtime`] checked: `Err` is the code
     /// of the 409 (or 400) answer. `microphone` is the start's word that Talk AI did not hold
     /// the microphone: read again where the session is placed ([`super::microphone`]).
@@ -1487,35 +1520,16 @@ impl Core {
         if !self.drain_realtime(source) {
             return Err(fail_start(UiErrorCode::RealtimePreviousOwnerBusy.as_str()));
         }
-        {
-            let state = self.realtime().state();
-            if state.closed || !state.requested[i] || state.generation[i] != generation {
-                return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
-            }
-        }
-        // The recorder stops: realtime takes the source.
-        let (transcript_key, energy_key) = flags(source);
-        let _ = self.config().write_json(transcript_key, json!(false));
-        let _ = self.config().write_json(energy_key, json!(false));
-        self.run(200, &format!("/set/disable/check_{}_threshold", source.as_str()), json!(false));
-        if !self.transcription().stop_legacy(source) {
-            return Err(fail_start(UiErrorCode::RealtimeLegacyStopFailed.as_str()));
-        }
-        if !self.realtime_toggles() {
-            self.run(200, &format!("/set/disable/transcription_{}", direction(source)), json!(false));
-        }
-
         // Read once, at the start and outside the state's lock: the list names the device the way
         // the settings show it.
         let device = platform.endpoints(source).ok()
             .and_then(|listed| listed.into_iter().find(|(listed, _)| listed.name == endpoint.name).map(|(_, label)| label))
             .unwrap_or_else(|| endpoint.name.clone());
-        // A save can finish during model loading, survey or owner cleanup. Check
-        // the effective model again and exclude a save until the owner is placed.
-        let registration = bundled.as_ref().map(|_| self.speech_servers().settings_guard());
-        if bundled.as_ref().is_some_and(|choice| self.asr_selection(source) != *choice) {
-            return Err(fail_start(UiErrorCode::RealtimeStaleStart.as_str()));
-        }
+        let registration = match self.begin_realtime_handoff(source, generation, bundled.as_ref()) {
+            Ok(guard) => guard,
+            Err(code) if code == UiErrorCode::RealtimeStaleStart.as_str() => return Err(code),
+            Err(code) => return Err(fail_start(&code)),
+        };
         let mut state = self.realtime().state();
         if state.closed || state.generation[i] != generation {
             return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
@@ -2306,6 +2320,46 @@ mod tests {
         let ticket = core.microphone.recognition(Source::Mic).unwrap();
         core.restart_realtime(Source::Mic, &ticket);
         assert!(!core.realtime().toggle().shown[0]);
+    }
+
+    #[test]
+    fn a_model_change_before_handoff_keeps_the_recorder_and_its_pending_translations() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let source = Source::Mic;
+        let i = index(source);
+        core.config().write(keys::ENABLE_TRANSCRIPTION_SEND, true).unwrap();
+        let accepted = core.transcription().publication_guard(source);
+        let choice = core.asr_selection(source);
+        let generation = {
+            let mut state = core.realtime().state();
+            let generation = advance(&mut state, i);
+            state.requested[i] = true;
+            state.server_runs[i] = Some((generation, choice.profile, 1));
+            generation
+        };
+        let mut settings = core.config().read(keys::SPEECH_SERVER_SETTINGS);
+        *settings.file_mut(Profile::Asr, "model").unwrap() = "/models/other.gguf".into();
+        core.config().write(keys::SPEECH_SERVER_SETTINGS, settings).unwrap();
+        assert_eq!(core.begin_realtime_handoff(source, generation, Some(&choice)).unwrap_err(), UiErrorCode::RealtimeStaleStart.as_str());
+        assert!(core.config().read(keys::ENABLE_TRANSCRIPTION_SEND));
+        assert!(accepted());
+        let state = core.realtime().state();
+        assert!(!state.requested[i]);
+        assert!(state.server_runs[i].is_none());
+        assert_ne!(state.generation[i], generation);
+        drop(state);
+
+        // A retry using the saved model can take over without revoking the result.
+        let retry = {
+            let mut state = core.realtime().state();
+            state.requested[i] = true;
+            advance(&mut state, i)
+        };
+        let current = core.asr_selection(source);
+        let _registration = core.begin_realtime_handoff(source, retry, Some(&current)).unwrap();
+        assert!(!core.config().read(keys::ENABLE_TRANSCRIPTION_SEND));
+        assert!(accepted());
     }
 
     #[test]

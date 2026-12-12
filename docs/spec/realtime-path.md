@@ -163,7 +163,7 @@ stateDiagram-v2
 |---|---|---|
 | `Off` | `requested` false, no live owner | No session. A start stamped with the current generation may begin. |
 | `Waiting` | `awaiting` records the generation before the settings lock and adds the server once selected | Switching off cancels a start even while it waits for the settings lock. The switch waits up to 125 s for its bundled server, polling every 50 ms. The wait ends early when the generation moves on or the run ends. |
-| `Placing` | Inside `start_realtime_session` | The start advances the generation and sets `requested` before it waits up to 3 s for the previous owner to finish. It checks the ticket again under the state lock before placing the new owner. |
+| `Placing` | Inside `start_realtime_session` | The start advances the generation and sets `requested` before it waits up to 3 s for the previous owner to finish. Before stopping the recorder, it checks the bundled model under the settings lock and holds that lock until it places the new owner. A model change cancels only the pending start. The recorder stays on and its accepted results can still be delivered. The start checks the ticket again under the state lock before placing the new owner. |
 | `Running` | `requested` true, the owner's session neither stopping, closed nor failed | Captions and finals flow. A change of the Device page's choice restarts the session with `restarting` set, so the switch stays on. |
 | `Ended` | `requested` still true, the owner's session closed or failed | The session ended without a stop. The switch shows off with the reason; `requested` stays true until an invalidation. |
 
@@ -505,7 +505,7 @@ stateDiagram-v2
 |---|---|---|
 | `Off` | `requested`がfalseで、動いている持ち主がない | セッションはない。いまの世代を押した開始は始められる。 |
 | `Waiting` | `awaiting`に設定ロックを待つ前に世代を記録し、サーバーを選んだら追記する | 設定ロックを待つ間も、スイッチを切ると開始を取り消す。スイッチは同梱サーバーを最大125秒待ち、50 msごとに確かめる。世代が進むか実行が終わると、早めに待ちを終える。 |
-| `Placing` | `start_realtime_session`の中 | 開始時に世代を進めて`requested`を立て、前の持ち主が終わるまで最大3秒待つ。状態をロックしてチケットを読み直し、新しい持ち主を置く。 |
+| `Placing` | `start_realtime_session`の中 | 開始時に世代を進めて`requested`を立て、前の持ち主が終わるまで最大3秒待つ。従来の録音を止める前に設定をロックして同梱モデルを照合し、新しい持ち主を置くまでロックを保つ。モデルが変わっていたら開始だけを取り消す。従来の録音は続き、受付済みの結果も引き続き届けられる。状態をロックしてチケットを読み直し、新しい持ち主を置く。 |
 | `Running` | `requested`がtrueで、持ち主のセッションが`stopping`、`closed`、`failed`のどれでもない | 字幕と確定結果が流れる。デバイスのページの選択が変わると、`restarting`を立ててセッションを起動し直すので、スイッチはオンのままである。 |
 | `Ended` | `requested`はtrueのまま、持ち主のセッションが`closed`か`failed` | 停止なしにセッションが終わった。スイッチは理由とともにオフを示し、`requested`は無効化があるまでtrueのままである。 |
 
