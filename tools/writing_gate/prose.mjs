@@ -86,7 +86,11 @@ export const markdownProse = (source, { mdx = false } = {}) => {
         if (EXEMPT_ANY.test(marker)) {
             problems.push({
                 line: number,
-                message: "a writing-exempt marker needs a reason: <!-- writing-exempt: why -->",
+                message:
+                    "Invalid writing-exempt marker. Reviewers need to know why the check skips text. " +
+                    "Use <!-- writing-exempt: bad example --> for one line, or wrap a block in " +
+                    "<!-- writing-exempt-start: bad examples --> and <!-- writing-exempt-end --> " +
+                    "(docs/development.md#checking-prose-docswriting).",
             });
             continue;
         }
@@ -115,7 +119,14 @@ export const markdownProse = (source, { mdx = false } = {}) => {
         if (!text.trim()) continue;
         prose.push({ line: number, text, heading: /^\s*#{1,6}\s/.test(raw) });
     }
-    if (exempt) problems.push({ line: lines.length, message: "writing-exempt-start has no writing-exempt-end" });
+    if (exempt)
+        problems.push({
+            line: lines.length,
+            message:
+                "Unclosed writing-exempt-start. The check skips the rest of the document. " +
+                "Add <!-- writing-exempt-end --> on its own line after the last exempt line " +
+                "(docs/development.md#checking-prose-docswriting).",
+        });
     return { prose, problems };
 };
 

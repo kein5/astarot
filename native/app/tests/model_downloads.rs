@@ -1253,3 +1253,29 @@ fn a_reviewed_diarization_model_applies_only_if_its_setting_is_unchanged() {
         assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["diarization_model"], alias);
     }
 }
+
+#[test]
+fn a_missing_voice_is_removed_from_the_choices_after_the_check_is_refused() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    let id = "test-japanese";
+    assert!(downloads.prepare_review(id, Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    eventually("the voice has been applied", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "applied")
+    });
+    let model = downloads.downloaded_models("japanese")[0].clone();
+    std::fs::remove_file(downloads.downloaded_path(id, "model").unwrap()).unwrap();
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    // Consume the rejection before another periodic progress read is due.
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    let now = Instant::now();
+    eventually("the refusal refreshes the inventory without reopening the page", || {
+        downloads.poll_with(&run.link, Some(config), now);
+        downloads.refusal().is_some() && downloads.downloaded_models("japanese").is_empty()
+    });
+    assert_eq!(downloads.status_of(&model, Some(config)), astarot_ui::model_downloads::ModelStatus::NotDownloaded);
+}
