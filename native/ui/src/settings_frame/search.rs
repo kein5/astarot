@@ -1700,7 +1700,7 @@ mod tests {
         assert_eq!(found("フォント", "ja"), ["display.font", "advanced.obs_browser_source_font_size", "advanced.obs_browser_source_font_color"]);
         // By its description, and by the words of its choices.
         assert_eq!(found("文字と余白", "ja"), ["display.scaling"]);
-        assert_eq!(found("Chatbox 送信", "ja"), ["voice_route.outputs"]);
+        assert_eq!(found("チャットボックスに送信", "ja"), ["voice_route.outputs"]);
         // Full-width letters find half-width ones, whatever their case.
         assert_eq!(found("ｕｉ", "ja"), found("UI", "ja"));
         assert!(found("ｕｉ", "ja").contains(&"display.scaling"));

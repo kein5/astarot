@@ -141,7 +141,7 @@ voice:
     off: "Off / silent send"
     original: "Original text"
     translated: "Translated text"
-    target_slot: "Translation slot"
+    target_slot: "Translation to read aloud"
     output_device: "Output device"
     select_output: "Select an output"
     disconnected: "Disconnected"
@@ -2607,6 +2607,9 @@ voice_setup_errors:
     managed_setup_manual_config_legacy: "A PipeWire configuration you placed for an earlier version (90-vrct-managed.conf) makes the virtual microphone under its old name. Replace it with 90-astarot-managed.conf from this version. If you remove it instead, ASTAROT prepares the microphone itself."
 
 vc_runtime:
+    loading_list: "Loading available runtimes…"
+    catalog_error: "Could not load the runtime list."
+    catalog_empty: "No runtimes available."
     title: "{{name}} runtime"
     # Where it is one of a pair of builds for different GPUs (#945): whether it fits the user's GPU.
     fit_fits: "For your GPU"
@@ -2698,6 +2701,9 @@ vc_runtime:
     phase_verifying_voicevox: "Checking that it loads"
 
 model_downloads:
+    catalog_error: "Could not load the model list."
+    catalog_empty: "No models available."
+    catalog_retry: "Retry"
     hardware_title: "GPU and memory"
     exact_bytes: "{{bytes}} bytes"
     title: "Download a default model"
@@ -4385,6 +4391,22 @@ resource_forecast:
 # The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
 cpui:
+    log_folder_interrupted: "The log folder change could not be confirmed. Check the folder in Advanced settings."
+    log_folder_capture_pending: "Wait for the log folder change before starting capture."
+    log_folder_pending: "Wait for the log folder change before sending."
+    usage_help: "Your choices filter Settings. The control panel keeps all six switches. Search finds hidden settings too."
+    usage_button: "Used for: {{names}}. Choose which settings to show"
+    rvc_group: "Voice conversion and output"
+    phrase_details: "How saved phrases work"
+    tts_group: "What to read aloud"
+    ocr_group: "Chat bubble text"
+    update_group: "Installed version and updates"
+    open_page: "Open {{page}}"
+    more_models: "Show more models"
+    panel_window: "ASTAROT Control Panel"
+    chat_window: "ASTAROT Quick Chat"
+    slot_unset: "Not set"
+    select_named: "Select {{name}}"
     # The settings screen (native/ui/src/settings.rs).
     settings:
         heading: "Settings"
@@ -4417,7 +4439,7 @@ cpui:
         # The Voice changer (RVC) page (native/ui/src/rvc_page.rs): where its runtime and models
         # are fetched.
         rvc:
-            setup_pointer: "The runtime and the voice models are fetched on the Advanced settings page, after you check their license and size."
+            setup_pointer: "Download the runtime and voice model in Advanced settings, then choose them here."
         # The About page (native/ui/src/about_page.rs).
         about:
             copy_link: "Copy the address"
@@ -4632,7 +4654,8 @@ cpui:
     # itself: each feature's page asks for the consent.
     first_run:
         prepare_heading: "What to prepare"
-        prepare_lead: "Models are downloaded on each feature's page, after you check their license and size. Nothing starts until you press a button there."
+        rvc_setup: "Download the runtime and voice model in Advanced settings, then choose them in Voice changer."
+        prepare_lead: "Check the license and size before downloading each model. For Voice changer, open Advanced settings."
         language_later: "The screen changes to this language after ASTAROT restarts."
         done_hint: "You can open First-run setup again on the Speech recognition page while speech recognition is not set up."
     # The Quick Chat window (native/ui/src/quick_chat.rs).

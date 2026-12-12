@@ -24,7 +24,7 @@
 
 use std::time::{Duration, Instant};
 
-use astarot_core::config::Config;
+use astarot_core::config::{Config, TARGET_SLOTS, TabSlots, keys};
 use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::config_page::tts as page_text;
 use astarot_i18n::keys::cpui::settings::tts as own_text;
@@ -327,7 +327,7 @@ impl TtsPage {
         let mut change: Option<Value> = None;
 
         page.section(ui, sections::TTS_MAIN, |ui, page| {
-            setting_group(ui, theme, &tr!(page_text::tts_settings::LABEL).to_string(), |ui| {
+            setting_group(ui, theme, &astarot_i18n::keys::cpui::TTS_GROUP.to_string(), |ui| {
                 describe(ui, theme, &own_text::DESCRIPTION.to_string());
                 let modes = [("off", voice::OFF), ("original", voice::ORIGINAL), ("translated", voice::TRANSLATED)].map(|(id, name)| (id.to_owned(), name.to_string()));
                 let mode = of("mode");
@@ -336,7 +336,9 @@ impl TtsPage {
                 }
                 // The slot matters only while something translated is read.
                 let translated = of("mode") == "translated" || of("mic_mode") == "translated";
-                let slots: Vec<(String, String)> = ["1", "2", "3"].iter().map(|slot| (slot.to_string(), slot.to_string())).collect();
+                let tab = config.read(keys::SELECTED_TAB_NO);
+                let targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+                let slots = translation_slots(targets.tab(&tab));
                 let slot = of("target_slot");
                 if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { id: rows::TARGET_SLOT, label: voice::TARGET_SLOT, description: None, value: &slot, options: &slots, disabled: off || !translated, refusal: None }) {
                     change = Some(json!({ "target_slot": chosen }));
@@ -964,6 +966,20 @@ fn voice_code_words(code: &str) -> String {
     }
 }
 
+/// Keep the saved slot numbers stable when the current preset changes.
+fn translation_slots(targets: &TabSlots) -> Vec<(String, String)> {
+    TARGET_SLOTS.into_iter().map(|slot| {
+        let name = match targets.get(slot).filter(|target| target.enable) {
+            Some(target) => crate::language_settings::Language {
+                language: target.language.clone(),
+                country: target.country.clone(),
+            }.label(),
+            None => astarot_i18n::keys::cpui::SLOT_UNSET.to_string(),
+        };
+        (slot.to_owned(), format!("{slot} · {name}"))
+    }).collect()
+}
+
 /// A line under a group's heading that says what the group is for.
 fn describe(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str) {
     ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
@@ -1043,5 +1059,19 @@ mod tests {
         assert_eq!(options[0], (String::new(), "Select an output".to_owned()));
         assert_eq!(options[1], ("speakers".to_owned(), "Speakers".to_owned()));
         assert_eq!(options[2], ("gone".to_owned(), "Disconnected: gone".to_owned()));
+    }
+
+    #[test]
+    fn tts_uses_saved_enable_flags_without_renumbering_slots() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let mut targets = astarot_core::config::TargetLanguages::default();
+        let tab = targets.tab_mut("1").unwrap();
+        assert_eq!(translation_slots(tab)[0].1, "1 · English (United States)");
+        tab.get_mut("1").unwrap().enable = false;
+        tab.get_mut("3").unwrap().enable = true;
+        let slots = translation_slots(tab);
+        assert_eq!(slots[0], ("1".into(), "1 · Not set".into()));
+        assert_eq!(slots[1], ("2".into(), "2 · Not set".into()));
+        assert_eq!(slots[2], ("3".into(), "3 · English (United States)".into()));
     }
 }

@@ -335,6 +335,7 @@ const SHOWN_AGAIN: Duration = Duration::from_secs(1);
 /// The model downloads over a [`CoreLink`]: the catalog, the state, the review and its start.
 #[derive(Default)]
 pub struct ModelDownloads {
+    more_pages: usize,
     catalog_version: String,
     models: Vec<CatalogModel>,
     jobs: HashMap<String, Job>,
@@ -615,7 +616,7 @@ impl ModelDownloads {
         stops: &mut dyn FnMut(&cpui::Response),
     ) {
         if self.models.is_empty() {
-            ui.text(tr!(text::LOADING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            self.fetch.show_missing(ui, theme, link.is_some_and(CoreLink::is_ready), stops, [text::LOADING, text::CATALOG_ERROR, text::CATALOG_EMPTY]);
             return;
         }
         ui.text(tr!(text::HELP)).text_size(theme.typography.description).text_color(theme.palette.description_text);
@@ -661,6 +662,10 @@ impl ModelDownloads {
         only: Option<&[String]>,
     ) -> (Option<String>, Option<String>) {
         if self.models.is_empty() {
+            if self.fetch.catalog_answered() {
+                self.fetch.show_missing(ui, theme, link.is_some_and(CoreLink::is_ready), stops, [text::LOADING, text::CATALOG_ERROR, text::CATALOG_EMPTY]);
+                return Default::default();
+            }
             ui.text(tr!(text::LOADING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
             return (None, None);
         }
@@ -675,7 +680,13 @@ impl ModelDownloads {
         {
             status_readout(ui, theme, ReadoutTone::Info, &tr!(text::errors::DOWNLOAD_BUSY).to_string());
         }
-        for model in self.models.iter().filter(|model| only.is_none_or(|ids| ids.contains(&model.id))) {
+        // Limit the full Advanced list. Always keep an active job and its Cancel button visible.
+        const PAGE: usize = 12;
+        let limit = if only.is_none() { PAGE * (1 + self.more_pages) } else { self.models.len() };
+        let visible = self.models.iter().take(limit).filter(|model| only.is_none_or(|ids| ids.contains(&model.id)));
+        let active = self.jobs.iter().filter(|(_, job)| job.is_active())
+            .filter_map(|(id, _)| self.models.iter().skip(limit).find(|model| &model.id == id));
+        for model in visible.chain(active) {
             let job = self.jobs.get(&model.id);
             let warning = self.warning_of(model);
             warned |= warning.is_some();
@@ -723,6 +734,14 @@ impl ModelDownloads {
                 }
             });
             separator(ui, theme);
+        }
+        if limit < self.models.len() {
+            let more = ui.button(astarot_i18n::keys::cpui::MORE_MODELS.to_string()).outline().response();
+            stops(&more);
+            if more.clicked() {
+                self.more_pages += 1;
+                ui.request_repaint();
+            }
         }
         // A page's own list that warns has the way to measure again too: one who changed the
         // GPU need not go to the advanced page for it.
