@@ -413,14 +413,14 @@ main_page:
         translation_model: "翻訳モデルをまだ取得していません。設定の「翻訳」で取得するか、「翻訳エンジン」でほかのエンジンを選んでください。"
         translation_unavailable: "選んでいる翻訳モデルは、まだダウンロードできません。「翻訳エンジン」でほかのエンジンを選んでください。"
         translation_downloading: "翻訳モデルを取得しています。取得が終わるとオンにできます。"
-        asr_models: "ローカルの音声認識に使うモデルがまだありません。初期設定で、おすすめのモデルとその大きさを確かめ、同意すると取得します。"
+        asr_models: "ローカルの音声認識に使うモデルがまだ設定されていません。設定の「音声認識（ASR）」→「お使いのPCで動かす（speech.cpp）」で音声認識モデルとSilero VADを取得して適用してください。"
         ocr_models: "チャット読み取りの認識モデルをまだ取得していません。設定の「チャット読み取り（OCR）」→「認識モデル」で取得してください。"
         ocr_language: "チャット読み取りは、選んでいる言語に対応していません。設定の「チャット読み取り（OCR）」で言語を変えてください。"
         tts_source: "読み上げる内容が選ばれていません。設定の「テキスト読み上げ（TTS）」で「読み上げ」か「マイクのリアルタイム字幕の読み上げ」をオフ以外にしてください。"
         # #1314 (M-2): text to speech names everything it misses at once.
         tts_output_device: "読み上げの出力デバイスが選ばれていません。設定の「テキスト読み上げ（TTS）」で「出力デバイス」を選んでください。"
         tts_missing: "読み上げには{{items}}が足りません。設定の「テキスト読み上げ（TTS）」でそろえてください。"
-        tts_model: "読み上げに使うモデルがまだありません。設定の「テキスト読み上げ（TTS）」の「モデルとサーバー」で取得してください。"
+        tts_model: "読み上げに使うモデルがまだ設定されていません。設定の「テキスト読み上げ（TTS）」→「お使いのPCで動かす（speech.cpp）」で取得して適用してください。"
         rvc_model: "変換に使うモデルと実行環境が設定されていません。設定の「ボイスチェンジャー（RVC）」→「モデルと実行環境」で設定してください。"
         rvc_output_device: "変換した声の出力先が選ばれていません。設定の「テキスト読み上げ（TTS）」で「出力デバイス」を選んでください。"
         rvc_route: "音声経路が「管理対象の仮想マイク」になっていません。設定の「デバイス」→「音声経路」で選んでください。"
@@ -2056,7 +2056,7 @@ realtime:
 source_models:
   title: "入力ごとの音声認識モデル"
   mic: "マイク入力のモデル"
-  help: "お使いのPCにある音声認識モデルから選びます。ほかのモデルは、下の「モデルとサーバー」のカタログで取得します。"
+  help: "取得済みのモデルから選びます。ほかのモデルは下の一覧から取得できます。"
   none_on_pc: "お使いのPCには、まだ音声認識モデルがありません。"
   running: "ASRサーバーが動いている間はモデルを変えられません。マイク入力と聞き取りをオフにすると止まります。"
   unset: "未設定"
@@ -2782,6 +2782,8 @@ model_downloads:
     notice_silero: "speech.cpp 0.8.0以降用の、言語を問わず発話区間を検出するVADモデルです。Silero Team提供、sakasegawa変換、MITです。"
     asr_requirements: "同梱ASRサーバーにはVADのモデルも要ります。VADのモデルがまだなければ、音声認識のモデルと一緒に取ります。取得が終わっただけでは認識を始めません。"
     # A recognition model's review that takes the VAD with it (#1266).
+    check_vad: "Silero VAD は取得済みです。ファイルを照合して音声認識に使う設定にします。"
+    apply_after_download: "検証が終わると、このモデルを使う設定になります。サーバーは起動しません。"
     with_vad: "同梱ASRサーバーにはVADのモデルも要るので、一緒に取ります。"
     # #517: 認識モデルと一緒に取るVADを始められなかった。理由は model_downloads.errors の文。
     with_vad_failed: "VADのモデルは一緒に取得できませんでした。{{reason}}「{{section}}」のカードから取得してください。"
@@ -3023,13 +3025,16 @@ model_catalog:
     use_for:
         label: "{{name}}を使う入力"
         mic: "マイク入力に使う"
+        mic_named: "マイク入力に使う（{{name}}）"
         speaker: "聞き取りに使う"
+        speaker_named: "聞き取りに使う（{{name}}）"
     # A model already on the PC is used from its card, with no review in between (#1263).
     use: "このモデルを使う"
     # A card pressed anywhere names its model after its button's words, in the button's
     # accessible name (#1228, #1254).
     use_named: "このモデルを使う（{{name}}）"
     review_named: "取得内容を確認（{{name}}）"
+    cancel_named: "ダウンロードを取消（{{name}}）"
     use_hint: "お使いのPCに取得済みです。使うときはファイルを確かめて適用し、何もダウンロードしません。"
     # #517: the files of a model on your PC are checked on the user's press alone, for a file
     # damaged without its size changing. Nothing is downloaded, changed or applied.
@@ -4529,12 +4534,25 @@ cpui:
             # used now.
             engine_not_chosen: "このエンジンはいま使えないので、前のエンジンを選んだままです。"
             # What the engine row says on this screen: only what can be done on it.
-            engine_desc: "APIのエンジンは、下でAPIキーを登録すると選べます。「ローカル（speech.cpp）」は、下で取得したモデルを使い、お使いのPCで音声を認識します。"
-            # What the local group says on this screen: only the downloads it offers.
-            local_desc: "音声はお使いのPCの外に出ません。下の一覧からモデルを取得します。"
+            engine_desc: "APIのエンジンは、下でAPIキーを登録すると選べます。「ローカル（speech.cpp）」は、下の「お使いのPCで動かす（speech.cpp）」で選んだモデルを使い、お使いのPCで音声を認識します。"
+            # What the local group says on this screen: downloading and choosing models for speech.cpp.
+            local_desc: "音声はお使いのPCの外に出ません。下で音声認識モデルとSilero VADを取得し、使うモデルを選びます。"
+            # Top-of-page notice while local speech recognition still misses its model or Silero VAD.
+            server: "音声認識サーバー"
+            server_help: "下のモデルを使うには同梱サーバーを選びます。サーバーを変えると、マイク入力と聞き取りの字幕が止まります。"
+            setup_needs_both: "ローカルの音声認識を使うには、音声認識モデルと発話区間検出（Silero VAD）が必要です。下の「お使いのPCで動かす（speech.cpp）」で取得して適用するか、APIのエンジンを選んでください。"
+            setup_needs_model: "音声認識モデルがまだ設定されていません。下の「お使いのPCで動かす（speech.cpp）」で選ぶか、取得して適用してください。"
+            setup_needs_vad: "発話区間検出（Silero VAD）がまだ設定されていません。下の「お使いのPCで動かす（speech.cpp）」で選ぶか、取得して適用してください。"
+            # Inline note under the input model selectors while Silero VAD is not yet set.
+            vad_missing_note: "発話区間検出（Silero VAD）がまだ設定されていません。ローカルの音声認識を使うには、下の「発話区間の検出（VAD）」から取得して適用してください。"
             # A record timeout longer than the phrase timeout is refused, so it is not sent.
             record_after_phrase: "1回の録音の長さの上限は、発話を区切るまでの待ち時間より長くできません。先に上限を短くするか、待ち時間を長くしてください。"
         tts:
+            # The model chosen for a bundled speech.cpp TTS profile.
+            japanese_model: "日本語のモデル"
+            multilingual_model: "日本語以外のモデル"
+            model_desc: "下の「お使いのPCで動かす（speech.cpp）」で取得したモデルから選びます。"
+            model_none: "取得済みのモデルがありません。下の「お使いのPCで動かす（speech.cpp）」から取得してください。"
             # The state of a bundled speech.cpp server, after the server's name.
             server_state: "{{server}}：{{state}}"
             # An installed engine is checked only when the user asks: opening the page reaches no

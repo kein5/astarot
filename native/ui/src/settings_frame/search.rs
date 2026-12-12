@@ -11,7 +11,7 @@
 
 use astarot_i18n::keys::config_page::common::compute_device as compute_text;
 use astarot_i18n::keys::cpui::settings as text;
-use astarot_i18n::keys::{app_update, config_page, fork_distribution, main_page, model_downloads, quick_chat, speech_servers, telemetry_contents, user_models, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
+use astarot_i18n::keys::{app_update, config_page, fork_distribution, main_page, model_catalog, model_downloads, quick_chat, realtime, source_models, speech_servers, telemetry_contents, user_models, vc_runtime, virtual_mic, voice, voice_ui, vr_panel};
 use astarot_i18n::{DEFAULT_LANGUAGE, Key};
 use unicode_normalization::UnicodeNormalization;
 
@@ -417,15 +417,32 @@ pub const SETTINGS: &[SettingEntry] = &[
         Some(text::transcription::ENGINE_DESC),
         &[config_page::transcription::SECTION_LABEL_TRANSCRIPTION_ENGINES, config_page::transcription::select_transcription_engine::engines::SPEECHCPP],
     ),
+    entry("transcription.server", PageId::Transcription, sections::TRANSCRIPTION_LOCAL, text::transcription::SERVER, Some(text::transcription::SERVER_HELP), &[]),
+    entry(
+        "transcription.mic_model",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_LOCAL,
+        source_models::MIC,
+        Some(source_models::HELP),
+        &[config_page::transcription::speechcpp_section::LABEL],
+    ),
+    entry(
+        "transcription.listening_model",
+        PageId::Transcription,
+        sections::TRANSCRIPTION_LOCAL,
+        realtime::LISTENING_MODEL,
+        Some(realtime::LISTENING_MODEL_HELP),
+        &[realtime::LISTENING_SAME, config_page::transcription::speechcpp_section::LABEL],
+    ),
     SettingEntry {
-        names: &["speech.cpp"],
+        names: &["speech.cpp", "Silero VAD", "VAD"],
         ..entry(
             "transcription.downloads",
             PageId::Transcription,
             sections::TRANSCRIPTION_LOCAL,
             config_page::transcription::speechcpp_section::LABEL,
             Some(text::transcription::LOCAL_DESC),
-            &[model_downloads::HELP],
+            &[model_downloads::HELP, model_catalog::group::VAD, model_catalog::group::ASR, model_catalog::group::DIARIZATION],
         )
     },
     entry("transcription.groq_whisper_auth_key", PageId::Transcription, sections::TRANSCRIPTION_API, config_page::transcription::groq_whisper_auth_key::LABEL, None, &[config_page::transcription::cloud_section::LABEL]),
@@ -827,8 +844,27 @@ pub const SETTINGS: &[SettingEntry] = &[
     SettingEntry { names: &["VOICEVOX", "COEIROINK", "AivisSpeech", "SHAREVOX"], ..entry("tts.engine", PageId::Tts, sections::TTS_ENGINE, voice_ui::engine::LABEL, Some(voice_ui::engine::DESCRIPTION_SPEECHCPP), &[voice_ui::engine::SPEECHCPP, speech_servers::JAPANESE]) },
     entry("tts.multilingual_server", PageId::Tts, sections::TTS_ENGINE, speech_servers::MULTILINGUAL_SELECTION, None, &[speech_servers::MULTILINGUAL, speech_servers::BUNDLED, speech_servers::EXTERNAL]),
     entry("tts.multilingual_voice", PageId::Tts, sections::TTS_ENGINE, voice::MULTILINGUAL_VOICE, Some(voice_ui::VOICE_LIST_HINT), &[speech_servers::MULTILINGUAL]),
+    entry(
+        "tts.japanese_model",
+        PageId::Tts,
+        sections::TTS_ENGINE,
+        text::tts::JAPANESE_MODEL,
+        Some(text::tts::MODEL_DESC),
+        &[speech_servers::JAPANESE, config_page::tts::local_section::LABEL],
+    ),
+    entry(
+        "tts.multilingual_model",
+        PageId::Tts,
+        sections::TTS_ENGINE,
+        text::tts::MULTILINGUAL_MODEL,
+        Some(text::tts::MODEL_DESC),
+        &[speech_servers::MULTILINGUAL, config_page::tts::local_section::LABEL],
+    ),
     entry("tts.start_at_launch", PageId::Tts, sections::TTS_LOCAL, speech_servers::START_AT_LAUNCH, Some(speech_servers::START_AT_LAUNCH_HELP), &[config_page::tts::local_section::LABEL]),
-    entry("tts.downloads", PageId::Tts, sections::TTS_LOCAL, config_page::tts::local_section::LABEL, Some(config_page::tts::local_section::DESC), &[speech_servers::SETUP_TITLE]),
+    SettingEntry {
+        names: &["speech.cpp"],
+        ..entry("tts.downloads", PageId::Tts, sections::TTS_LOCAL, config_page::tts::local_section::LABEL, Some(config_page::tts::local_section::DESC), &[speech_servers::SETUP_TITLE, model_catalog::group::JAPANESE, model_catalog::group::MULTILINGUAL])
+    },
     SettingEntry { advanced: true, ..entry("tts.monitor", PageId::Tts, sections::TTS_MONITOR, voice::MONITOR, Some(voice::MONITOR_HINT), &[voice_ui::MONITOR_HEADING]) },
     SettingEntry { advanced: true, ..entry("tts.monitor_device", PageId::Tts, sections::TTS_MONITOR, voice::MONITOR_DEVICE, None, &[voice_ui::MONITOR_HEADING, voice::MONITOR_DEFAULT]) },
     SettingEntry { advanced: true, ..entry("tts.monitor_volume", PageId::Tts, sections::TTS_MONITOR, voice::MONITOR_VOLUME, None, &[voice_ui::MONITOR_HEADING]) },

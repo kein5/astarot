@@ -3036,21 +3036,27 @@ impl SettingsApp {
             status_readout(ui, theme, ReadoutTone::Warning, &notice);
         }
 
-        // The way back into the first-run setup, while speech recognition is not set up: the
-        // shipping app's line on its first screen. It is the primary button while the setup is
-        // still suggested.
+        // What speech recognition still needs on this PC, pointing straight to the model section
+        // below. If first-run setup is still suggested, keep a quiet button to reopen it.
         if page.id() == PageId::Transcription
             && self.core_link.as_ref().is_some_and(|link| link.is_ready())
-            && matches!(first_run::recognition_of(&self.config), first_run::Recognition::NeedsSetup { .. })
+            && let first_run::Recognition::NeedsSetup { model, vad } = first_run::recognition_of(&self.config)
         {
-            let suggested = self.first_run.is_suggested();
+            let guidance = match (model, vad) {
+                (true, true) => text::transcription::SETUP_NEEDS_BOTH,
+                (true, false) => text::transcription::SETUP_NEEDS_MODEL,
+                (false, true) => text::transcription::SETUP_NEEDS_VAD,
+                (false, false) => text::transcription::SETUP_NEEDS_BOTH,
+            };
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                ui.text(tr!(studio::SETUP_FIRST_RUN)).text_size(theme.typography.description);
-                let words = tr!(studio::SETUP_FIRST_RUN_OPEN).to_string();
-                let button = if suggested { ui.button(&words).primary().response() } else { ui.button(&words).outline().response() };
-                page.tab_stop(&button);
-                if button.clicked() {
-                    self.first_run.open();
+                status_readout(ui, theme, ReadoutTone::Warning, &guidance.to_string());
+                if self.first_run.is_suggested() {
+                    let words = tr!(studio::SETUP_FIRST_RUN_OPEN).to_string();
+                    let button = ui.button(&words).outline().response();
+                    page.tab_stop(&button);
+                    if button.clicked() {
+                        self.first_run.open();
+                    }
                 }
             });
         }
@@ -3298,8 +3304,14 @@ impl SettingsApp {
             }
             self.transcription_page.show(ui, theme, page, &self.config, link.as_deref(), self.platform.urls.as_ref(), now);
         } else {
-            // Another page is shown: a key or an address that was typed is saved.
+            // Another page is shown: a key or an address that was typed is saved, and any
+            // in-flight download/apply workflow keeps progressing in the background.
             self.transcription_page.left(&self.config, self.core_link.as_deref());
+            if let Some(link) = self.core_link.clone()
+                && let Some(wait) = self.transcription_page.poll_background(&link, &self.config, Instant::now())
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
         }
 
         // Set by the "restart now" button of a row whose change waits for a restart.
@@ -3692,7 +3704,7 @@ impl SettingsApp {
             if self.hidden_in_tray || self.window_minimized() {
                 self.tts_page.left(&self.config, link.as_deref());
             } else if let Some(link) = &link
-                && let Some(wait) = self.tts_page.poll(link, now)
+                && let Some(wait) = self.tts_page.poll(link, &self.config, now)
             {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
@@ -3718,8 +3730,14 @@ impl SettingsApp {
                 self.page_to_open = Some(open);
             }
         } else {
-            // Another page is shown: a voice name or an address that was typed is saved.
+            // Another page is shown: a voice name or an address that was typed is saved, and any
+            // in-flight download/apply workflow keeps progressing.
             self.tts_page.left(&self.config, self.core_link.as_deref());
+            if let Some(link) = self.core_link.clone()
+                && let Some(wait) = self.tts_page.poll_background(&link, &self.config, Instant::now())
+            {
+                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+            }
         }
 
         // The advanced page starts with the message logs and where the settings are kept.
@@ -3782,12 +3800,12 @@ impl SettingsApp {
                     let now = Instant::now();
                     let link = self.core_link.clone();
                     if let Some(link) = &link
-                        && let Some(wait) = self.downloads.poll(link, now)
+                        && let Some(wait) = self.downloads.poll_with(link, Some(&self.config), now)
                     {
                         ui.request_repaint_after(wait.max(Duration::from_millis(16)));
                     }
                     self.downloads.use_devices(&self.config);
-                    self.downloads.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
+                    self.downloads.show_with_config(ui, theme, Some(&self.config), link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
                 });
             });
             // The models of one's own: registered under a name, used next to the catalog's.
@@ -3816,6 +3834,19 @@ impl SettingsApp {
                     self.runtimes.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
                 });
             });
+        } else if !self.downloads.has_workflow() {
+            // A feature page may download another model before this catalog reopens.
+            self.downloads.read_state_again();
+        } else if let Some(link) = self.core_link.clone()
+            && let Some(wait) = self.downloads.poll_with(&link, Some(&self.config), Instant::now())
+        {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        }
+
+        if let Some(link) = self.core_link.as_deref()
+            && let Some((_, target)) = self.downloads.take_applied()
+        {
+            self.transcription_page.applied(link, &self.config, &target);
         }
 
         // The Experimental features page: each feature's switch, and the avatar link's parts

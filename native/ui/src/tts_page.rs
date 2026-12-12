@@ -28,7 +28,7 @@ use astarot_core::config::Config;
 use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::config_page::tts as page_text;
 use astarot_i18n::keys::cpui::settings::tts as own_text;
-use astarot_i18n::keys::{model_downloads as download_text, speech_servers, voice, voice_ui};
+use astarot_i18n::keys::{model_downloads as download_text, realtime as realtime_text, source_models, speech_servers, voice, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::Ui;
@@ -36,7 +36,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus,
 use serde_json::{Map, Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
-use crate::model_downloads::ModelDownloads;
+use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::setting_rows::{ChoiceRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, land, page_pointer, refusal_words, said_under, slider_row, switch_row, text_field};
 use crate::settings_frame::{PageId, PageUi, sections};
 
@@ -47,8 +47,10 @@ pub mod rows {
     pub const OUTPUT_DEVICE: &str = "tts.output_device";
     pub const ENGINE: &str = "tts.engine";
     pub const JAPANESE_SERVER: &str = "tts.japanese_server";
+    pub const JAPANESE_MODEL: &str = "tts.japanese_model";
     pub const JAPANESE_VOICE: &str = "tts.japanese_voice";
     pub const MULTILINGUAL_SERVER: &str = "tts.multilingual_server";
+    pub const MULTILINGUAL_MODEL: &str = "tts.multilingual_model";
     pub const MULTILINGUAL_VOICE: &str = "tts.multilingual_voice";
     pub const ENGINE_URL: &str = "tts.engine_url";
     pub const ENGINE_VOICE: &str = "tts.engine_voice";
@@ -154,12 +156,14 @@ pub fn output_required(voice: &Value) -> bool {
 }
 
 /// The page over a [`CoreLink`].
-#[derive(Default)]
 pub struct TtsPage {
     writes: Writes,
     texts: Texts,
     sliders: Sliders,
     downloads: ModelDownloads,
+    /// Which catalog groups under "On your PC (speech.cpp)" are unfolded.
+    japanese_open: bool,
+    multilingual_open: bool,
     /// The change of the settings on its way, and why the last one was refused.
     voice_write: RequestSlot,
     voice_refusal: Option<String>,
@@ -181,11 +185,43 @@ pub struct TtsPage {
     checks_sent: u64,
     /// Whether the page's reads were sent since it was shown.
     asked: bool,
-    /// What the rows of the download list answered in this frame, for the review after them.
-    pressed: (Option<String>, Option<String>),
+    /// What the rows of the download list answered in this frame, for the review/apply after them.
+    pressed: RowAction,
+    /// The last instant passed to [`Self::poll`], used for apply requests sent from `show_engines`.
+    last_now: Option<Instant>,
     /// A link that could not be opened, said with its address.
     link_failed: Option<String>,
     was_ready: bool,
+}
+
+impl Default for TtsPage {
+    fn default() -> Self {
+        Self {
+            writes: Writes::default(),
+            texts: Texts::default(),
+            sliders: Sliders::default(),
+            downloads: ModelDownloads::default(),
+            japanese_open: true,
+            multilingual_open: true,
+            voice_write: RequestSlot::default(),
+            voice_refusal: None,
+            devices: RequestSlot::default(),
+            device_list: None,
+            device_error: None,
+            servers: RequestSlot::default(),
+            server_state: None,
+            engine_check: RequestSlot::default(),
+            engine_result: None,
+            engine_checked: None,
+            check_after_save: None,
+            checks_sent: 0,
+            asked: false,
+            pressed: RowAction::default(),
+            last_now: None,
+            link_failed: None,
+            was_ready: false,
+        }
+    }
 }
 
 impl TtsPage {
@@ -196,6 +232,15 @@ impl TtsPage {
     /// The downloads of the page's models.
     pub fn downloads_mut(&mut self) -> &mut ModelDownloads {
         &mut self.downloads
+    }
+
+    /// Continues driving an in-flight download or apply step even while the user views another page.
+    pub fn poll_background(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
+        if !link.is_ready() || !self.downloads.has_workflow() {
+            return None;
+        }
+        self.last_now = Some(now);
+        self.downloads.poll_with(link, Some(config), now)
     }
 
     /// Whether a change of the settings waits for the core's answer.
@@ -219,7 +264,7 @@ impl TtsPage {
 
     /// Once a frame while the page is shown: sends the page's reads once it is shown, and takes
     /// the answers. Returns how long until the next look.
-    pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
+    pub fn poll(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
         let ready = link.is_ready();
         if ready != self.was_ready {
             *self = Self { was_ready: ready, ..Self::default() };
@@ -227,6 +272,7 @@ impl TtsPage {
         if !ready {
             return None;
         }
+        self.last_now = Some(now);
         if !self.asked {
             self.asked = true;
             self.read_devices(link);
@@ -261,7 +307,7 @@ impl TtsPage {
         if let Some(reply) = self.engine_check.poll(link) {
             self.engine_result = Some(reply.outcome.unwrap_or_else(|error| json!({ "connected": false, "error_code": error.error_code().unwrap_or_default() })));
         }
-        let wait = self.downloads.poll(link, now);
+        let wait = self.downloads.poll_with(link, Some(config), now);
         let waiting = self.voice_write.is_pending() || self.devices.is_pending() || self.servers.is_pending() || self.engine_check.is_pending();
         match (wait, waiting) {
             (Some(wait), _) => Some(wait),
@@ -392,13 +438,13 @@ impl TtsPage {
                 }
                 // The Japanese server of speech.cpp matters only while speech.cpp reads Japanese.
                 if engine == SPEECHCPP {
-                    if let Some(fields) = self.show_server(ui, theme, page, &voice, off, Role::Japanese) {
+                    if let Some(fields) = self.show_server(ui, theme, page, config, link, &voice, off, Role::Japanese) {
                         change = Some(fields);
                     }
                 }
             });
             setting_group(ui, theme, &tr!(speech_servers::MULTILINGUAL).to_string(), |ui| {
-                if let Some(fields) = self.show_server(ui, theme, page, &voice, off, Role::Multilingual) {
+                if let Some(fields) = self.show_server(ui, theme, page, config, link, &voice, off, Role::Multilingual) {
                     change = Some(fields);
                 }
             });
@@ -450,8 +496,9 @@ impl TtsPage {
         (chosen != saved && !disabled).then(|| json!({ "output_device": chosen }))
     }
 
-    /// The server of a role of speech.cpp, and its voice. Answers the change.
-    fn show_server(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, voice: &Value, off: bool, role: Role) -> Option<Value> {
+    /// The server of a role of speech.cpp, its model (when bundled), and its voice. Answers the change.
+    #[allow(clippy::too_many_arguments)]
+    fn show_server(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, voice: &Value, off: bool, role: Role) -> Option<Value> {
         let of = |name: &str| voice.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let server = if of(role.server_field()) == "external" { "external" } else { "bundled" }.to_owned();
         let servers = [("bundled", speech_servers::BUNDLED), ("external", speech_servers::EXTERNAL)].map(|(id, name)| (id.to_owned(), name.to_string()));
@@ -459,6 +506,10 @@ impl TtsPage {
         let row = ChoiceRow { id: role.server_row(), label: role.server_label(), description: None, value: &server, options: &servers, disabled: off, refusal: None };
         if let Some(chosen) = choice_row(ui, theme, page, row) {
             change = Some(json!({ (role.server_field()): chosen }));
+        }
+        // When using the bundled server, let the user choose among downloaded catalog models for this profile.
+        if server == "bundled" {
+            self.show_profile_model(ui, theme, page, config, link, role);
         }
         // The voice: a name the server's model knows, or none for no reference recording.
         let saved = of(role.voice_field());
@@ -531,13 +582,18 @@ impl TtsPage {
                 let row = SwitchRow { id: rows::START_AT_LAUNCH, label: speech_servers::START_AT_LAUNCH, description: Some(speech_servers::START_AT_LAUNCH_HELP), on, name: "start_speech_servers_at_launch", blocked: None };
                 switch_row(ui, theme, page, &mut self.writes, link, row);
                 describe(ui, theme, &download_text::HELP.to_string());
-                // Nothing is downloaded from here: each row opens its review.
-                let ids: Vec<String> = self.downloads.models().iter().filter(|model| model.target == "japanese" || model.target == "multilingual").map(|model| model.id.clone()).collect();
                 if let Some(refusal) = self.downloads.refusal() {
                     status_readout(ui, theme, ReadoutTone::Failed, &refusal);
                 }
                 self.downloads.use_devices(config);
-                self.pressed = self.downloads.show_rows(ui, theme, link, &mut |control| page.tab_stop(control), Some(&ids));
+                let mut action = RowAction::default();
+                if self.downloads.models().is_empty() {
+                    ui.text(tr!(download_text::LOADING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                } else {
+                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "japanese", &mut self.japanese_open));
+                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "multilingual", &mut self.multilingual_open));
+                }
+                self.pressed.merge(action);
             });
         });
 
@@ -586,8 +642,56 @@ impl TtsPage {
             ui.request_repaint();
         }
         let pressed = std::mem::take(&mut self.pressed);
-        self.downloads.after_rows(ui, theme, link, urls, now, pressed);
+        self.downloads.after_rows(ui, theme, Some(config), link, urls, now, pressed);
         go_to
+    }
+
+    /// The downloaded speech.cpp model chosen for a bundled TTS profile (`japanese` or
+    /// `multilingual`), applied through `/run/check_model_download` and `/run/apply_model_download`.
+    fn show_profile_model(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, role: Role) {
+        let target = role.profile();
+        let saved_path = config
+            .get("SPEECH_SERVER_SETTINGS")
+            .get("profiles")
+            .and_then(|profiles| profiles.get(target))
+            .and_then(|profile| profile.get("model"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        let downloaded: Vec<(String, String)> = self.downloads.downloaded_models(target).into_iter().map(|model| (model.id.clone(), model.name.clone())).collect();
+        let matched = self.downloads.find_by_path(target, &saved_path).map(|model| model.id.clone());
+        let mut options: Vec<(String, String)> = Vec::new();
+        let value = if let Some(id) = matched {
+            id
+        } else if saved_path.is_empty() {
+            options.push((String::new(), source_models::UNSET.to_string()));
+            String::new()
+        } else {
+            options.push((saved_path.clone(), realtime_text::LISTENING_OWN_FILE.to_string()));
+            saved_path.clone()
+        };
+        options.extend(downloaded.iter().cloned());
+        let ready = link.is_some_and(CoreLink::is_ready);
+        let disabled = !ready || self.downloads.is_busy() || downloaded.is_empty();
+        let description = if downloaded.is_empty() && !self.downloads.models().is_empty() { own_text::MODEL_NONE } else { own_text::MODEL_DESC };
+        let row = ChoiceRow {
+            id: role.model_row(),
+            label: role.model_label(),
+            description: Some(description),
+            value: &value,
+            options: &options,
+            disabled,
+            refusal: None,
+        };
+        if let Some(chosen) = choice_row(ui, theme, page, row)
+            && downloaded.iter().any(|(id, _)| *id == chosen)
+            && let Some(link) = link
+        {
+            let now = self.last_now.unwrap_or_else(Instant::now);
+            self.downloads.use_model(link, &chosen, false, config, now);
+            ui.request_repaint();
+        }
     }
 
     /// An installed engine: its pages, its address with the button that checks it, what the
@@ -863,6 +967,18 @@ impl Role {
         match self {
             Role::Japanese => speech_servers::JAPANESE_SELECTION,
             Role::Multilingual => speech_servers::MULTILINGUAL_SELECTION,
+        }
+    }
+    fn model_row(self) -> &'static str {
+        match self {
+            Role::Japanese => rows::JAPANESE_MODEL,
+            Role::Multilingual => rows::MULTILINGUAL_MODEL,
+        }
+    }
+    fn model_label(self) -> Key {
+        match self {
+            Role::Japanese => own_text::JAPANESE_MODEL,
+            Role::Multilingual => own_text::MULTILINGUAL_MODEL,
         }
     }
     fn voice_field(self) -> &'static str {

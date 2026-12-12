@@ -41,6 +41,8 @@ Errors reach the UI by 4 paths.
 
 ### How the screens save
 
+In the native app, choose a downloaded speech.cpp model for Mic input or Listening in Speech recognition (ASR), or for Japanese or multilingual speech in Text to speech (TTS). Choosing a model checks its files and saves it for the next server start. The catalog marks the models in use. To use local recognition, choose the bundled server and set both a recognition model and Silero VAD. When the VAD path is empty, the recognition download review includes Silero VAD. The first download fills empty recognition and VAD paths. Applying a recognition or VAD model selects speech.cpp if no engine is selected. It leaves other engines and external servers selected and starts no recording.
+
 | Kind of control | When it is saved | Examples |
 |---|---|---|
 | Switches, radio buttons, selects, sliders | `/set/data/…` is sent when it is operated | Opacity, the UI language, the translation engine |
@@ -339,6 +341,8 @@ Appearance, interaction, keyboard operation, focus indicators, contrast, narrow 
 ## 設定の保存
 
 ### 画面での保存のしかた
+
+ネイティブ版では、「音声認識（ASR）」でマイク入力と聞き取りに、「読み上げ（TTS）」で日本語と多言語の読み上げに、取得済みの speech.cpp モデルを選べる。選ぶとファイルを照合して設定に保存し、次にサーバーを起動するときに使う。カタログには使用中のモデルを示す。ローカルの音声認識には、同梱サーバーを選び、音声認識モデルと Silero VAD を設定する。VAD のパスが空なら、音声認識モデルの取得前に Silero VAD も一緒に確認する。初回の取得で音声認識と VAD の空のパスを埋める。音声認識モデルか VAD を適用したとき、エンジンが未選択なら speech.cpp を選ぶ。選択済みのほかのエンジンや外部サーバーはそのままで、録音は始めない。
 
 | 操作の種類 | 保存のタイミング | 例 |
 |---|---|---|

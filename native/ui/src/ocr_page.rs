@@ -31,7 +31,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus,
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
-use crate::model_downloads::ModelDownloads;
+use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::setting_rows::{
     ChoiceRow, SliderRow, SliderSpec, Sliders, SwitchRow, TextRow, Texts, Writes, choice_row, land, said_under, slider_field, slider_row, switch_row, text_row,
 };
@@ -422,11 +422,7 @@ impl OcrPage {
     #[allow(clippy::too_many_arguments)]
     pub fn show(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, urls: &dyn UrlOpener, now: Instant) {
         let ready = link.is_some_and(CoreLink::is_ready);
-        let mut pressed: (Option<String>, Option<String>) = (None, None);
-        let mut take = |found: (Option<String>, Option<String>)| {
-            pressed.0 = pressed.0.take().or(found.0);
-            pressed.1 = pressed.1.take().or(found.1);
-        };
+        let mut pressed = RowAction::default();
 
         page.section(ui, sections::OCR_STATUS, |ui, page| {
             setting_group(ui, theme, &tr!(text::SECTION_TITLE).to_string(), |ui| {
@@ -449,7 +445,7 @@ impl OcrPage {
                             if let Some(refusal) = self.downloads.refusal() {
                                 status_readout(ui, theme, ReadoutTone::Failed, &refusal);
                             }
-                            take(self.downloads.show_rows(ui, theme, link, &mut |control| page.tab_stop(control), Some(ids)));
+                            pressed.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(ids)));
                         }
                     }
                 });
@@ -460,7 +456,7 @@ impl OcrPage {
             page.section(ui, sections::OCR_DETECTION, |ui, page| {
                 setting_group(ui, theme, &tr!(text::DETECTION).to_string(), |ui| {
                     if let Some(found) = self.show_detector(ui, theme, page, config, link) {
-                        take(found);
+                        pressed.merge(found);
                     }
                     let vr = self.capture.as_ref().is_some_and(|capture| texts_of(capture, "available_sources").iter().any(|source| source == "vr"));
                     if vr {
@@ -527,7 +523,7 @@ impl OcrPage {
             }
         }
 
-        self.downloads.after_rows(ui, theme, link, urls, now, pressed);
+        self.downloads.after_rows(ui, theme, Some(config), link, urls, now, pressed);
     }
 
     /// What chat reading does, and "Check again".
@@ -587,7 +583,7 @@ impl OcrPage {
         page: &mut PageUi<'_>,
         config: &Config,
         link: Option<&CoreLink>,
-    ) -> Option<(Option<String>, Option<String>)> {
+    ) -> Option<RowAction> {
         let readiness = self.readiness.clone()?;
         let model = readiness.get("detector_model").and_then(Value::as_str).filter(|model| !model.is_empty())?.to_owned();
         let installed = readiness.get("detector_installed").and_then(Value::as_bool) == Some(true);
@@ -613,7 +609,7 @@ impl OcrPage {
         status_readout(ui, theme, tone, &status);
         ui.text(tr!(text::detector::MODELS_TITLE)).font_weight(cpui::FontWeight::SEMIBOLD);
         ui.text(tr!(text::detector::OPTIONAL)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-        Some(self.downloads.show_rows(ui, theme, link, &mut |control| page.tab_stop(control), Some(&[model])))
+        Some(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), Some(&[model])))
     }
 
     /// A reading area: of the window, or of the headset's view.

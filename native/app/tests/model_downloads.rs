@@ -102,8 +102,13 @@ struct Run {
 
 impl Run {
     fn start() -> Self {
+        Self::with_services(services(), false)
+    }
+
+    fn with_services(services: Services, bundled: bool) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
-        let settings = json!({ "OSC_QUERY": false, "SELECTED_TRANSCRIPTION_ENGINE": null, "CHECK_SOFTWARE_UPDATES": false });
+        let mut settings = json!({ "OSC_QUERY": false, "SELECTED_TRANSCRIPTION_ENGINE": null, "CHECK_SOFTWARE_UPDATES": false });
+        if bundled { settings["REALTIME_ASR_SETTINGS"] = json!({"server":"bundled"}); }
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
@@ -116,7 +121,7 @@ impl Run {
             websocket_token: None,
         });
         options.watchdog = None;
-        options.services = services();
+        options.services = services;
         let link = CoreLink::start(options, Hooks::default());
         assert!(link.backend().wait_ready(Duration::from_secs(60)), "the core did not finish its start-up");
         let run = Self { link, dir };
@@ -374,4 +379,149 @@ fn a_model_of_ones_own_is_registered_used_and_removed_and_its_file_stays() {
     let received = run.received();
     assert!(!received.iter().any(|endpoint| endpoint.contains("start_model_download")), "{received:?}");
     assert!(run.link.shutdown(TIMEOUT));
+}
+/// The real download manager verifies a 64-byte fixture. No model or network is needed.
+fn speech_run() -> Run {
+    use astarot_ops::downloads::catalog::{Artifact, Model};
+    use astarot_ops::downloads::transport::{Body, Transport};
+    use astarot_ops::downloads::{Downloads, Options};
+    let mut services = services();
+    services.ops.model_downloads = Arc::new(|root| {
+        let entries = ["asr", "vad", "japanese", "multilingual"].map(|target| Model {
+            id: format!("test-{target}"),
+            target: target.into(),
+            name: format!("Test {target}"),
+            provider: "Test".into(),
+            repo: "test/models".into(),
+            revision: "0123456789abcdef0123456789abcdef01234567".into(),
+            license: "MIT".into(),
+            licenses: vec!["https://example.invalid/LICENSE".into()],
+            notice: if target == "vad" { "silero" } else { "test" }.into(),
+            artifacts: vec![Artifact {
+                filename: format!("{target}.gguf"),
+                size: 64,
+                sha256: "b5b15e9ef45baba45ea245a6986c481a123459e7d328ec8723b1f555d3584bbe".into(),
+                role: "model".into(),
+                remote: None,
+            }],
+        });
+        let transport: Arc<dyn Transport> = Arc::new(|_: &str| {
+            let bytes = [b"GGUF".as_slice(), &[b'x'; 60]].concat();
+            Ok(Box::new(std::io::Cursor::new(bytes)) as Box<dyn Body>)
+        });
+        Downloads::with(root, entries.to_vec(), transport, Options { reserve_bytes: 0, free_space: Arc::new(|_| Ok(1 << 40)) })
+    });
+    Run::with_services(services, true)
+}
+
+#[test]
+fn choosing_downloaded_speech_models_updates_the_saved_profiles_and_unblocks_both_inputs() {
+    use astarot_ui::model_downloads::ModelStatus;
+    use astarot_ui::transcription_page::TranscriptionPage;
+    let run = speech_run();
+    let core = run.link.backend().core();
+    let config = core.config();
+    let mut catalog = read_catalog(&run);
+    for id in ["test-asr", "test-vad", "test-japanese", "test-multilingual"] {
+        catalog.review_for_test(id, None);
+        catalog.tick_for_test(true, &[]);
+        assert!(catalog.start_reviewed(&run.link, Instant::now()));
+        eventually("the download is verified", || {
+            catalog.poll(&run.link, Instant::now());
+            !catalog.is_busy()
+        });
+        assert_eq!(catalog.job(id).unwrap().phase, "ready");
+    }
+    let mut page = TranscriptionPage::new();
+    let poll = |page: &mut TranscriptionPage| {
+        page.poll(&run.link, config, Instant::now());
+        !page.downloads_mut().is_busy()
+    };
+    eventually("the page knows the files", || poll(&mut page) && !page.downloads_mut().downloaded_models("asr").is_empty());
+    for (id, speaker) in [("test-asr", false), ("test-vad", false), ("test-asr", true), ("test-japanese", false), ("test-multilingual", false)] {
+        assert!(page.downloads_mut().use_model(&run.link, id, speaker, config, Instant::now()));
+        eventually("the model is applied", || poll(&mut page));
+        let downloads = page.downloads_mut();
+        let model = downloads.models().iter().find(|m| m.id == id).unwrap();
+        assert!(downloads.status_of(model, Some(config)).is_in_use(), "{id} {:?}", downloads.refusal());
+        if id == "test-asr" && !speaker {
+            eventually("speech.cpp was selected", || config.transcription().engine.as_deref() == Some("SpeechCpp"));
+            assert_eq!(core.feature_readiness()["transcription_send"]["reason"], "asr_models");
+        }
+    }
+    config.save_now();
+    let saved: Value = serde_json::from_slice(&std::fs::read(run.dir.path().join("config.json")).unwrap()).unwrap();
+    assert_eq!(saved["SELECTED_TRANSCRIPTION_ENGINE"], "SpeechCpp");
+    let profiles = &saved["SPEECH_SERVER_SETTINGS"]["profiles"];
+    assert_eq!(profiles, &config.get("SPEECH_SERVER_SETTINGS")["profiles"]);
+    for (profile, field, file) in [("asr", "model", "asr"), ("asr", "listening_model", "asr"), ("asr", "vad_model", "vad"), ("japanese", "model", "japanese"), ("multilingual", "model", "multilingual")] {
+        assert!(profiles[profile][field].as_str().unwrap().ends_with(&format!("{file}.gguf")));
+    }
+    for input in ["transcription_send", "transcription_receive"] {
+        assert_eq!(core.feature_readiness()[input]["ready"], true);
+    }
+    let downloads = page.downloads_mut();
+    assert_eq!(downloads.status_of(downloads.downloaded_models("asr")[0], Some(config)), ModelStatus::InUseBoth);
+    let received = run.received();
+    assert_eq!(received.iter().filter(|line| line.contains("start_model_download")).count(), 4);
+    assert!(received.iter().any(|line| line.contains("check_model_download")));
+}
+
+#[test]
+fn the_first_recognition_review_covers_vad_and_finishes_after_leaving_the_page() {
+    use astarot_ui::transcription_page::TranscriptionPage;
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut page = TranscriptionPage::new();
+    eventually("the page has a catalog", || {
+        page.poll(&run.link, config, Instant::now());
+        !page.downloads_mut().models().is_empty()
+    });
+    let downloads = page.downloads_mut();
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    assert!(!downloads.start_reviewed(&run.link, Instant::now()));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    page.left(config, Some(&run.link));
+    eventually("both jobs apply in the background", || {
+        page.poll_background(&run.link, config, Instant::now());
+        !page.downloads_mut().has_workflow()
+    });
+    for id in ["test-asr", "test-vad"] {
+        assert_eq!(page.downloads_mut().job(id).unwrap().phase, "applied");
+    }
+    assert_eq!(config.transcription().engine.as_deref(), Some("SpeechCpp"));
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+}
+
+#[test]
+fn checking_a_downloaded_voice_does_not_replace_a_choice_made_while_it_was_checked() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    let id = "test-japanese";
+    downloads.review_for_test(id, None);
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    let settle = |downloads: &mut ModelDownloads| {
+        eventually("the voice request ends", || {
+            downloads.poll_with(&run.link, Some(config), Instant::now());
+            !downloads.is_busy()
+        });
+    };
+    settle(&mut downloads);
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    settle(&mut downloads);
+    assert_eq!(downloads.job(id).unwrap().phase, "applied");
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["japanese"]["model"] = json!("another.gguf");
+        next
+    });
+    settle(&mut downloads);
+    assert!(downloads.refusal().is_some());
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["japanese"]["model"], "another.gguf");
+    let model = downloads.downloaded_models("japanese")[0];
+    assert!(!downloads.status_of(model, Some(config)).is_in_use());
 }

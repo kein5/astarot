@@ -47,6 +47,10 @@ pub(crate) struct Fetch {
     /// The start or the stop on its way, and when it was sent.
     request: RequestSlot,
     request_sent: Option<Instant>,
+    // Only the command reply identifies the job we asked for. A newer state read
+    // may already show another job for the same model.
+    accepted_job: Option<String>,
+    requested_model: Option<String>,
     was_ready: bool,
 }
 
@@ -88,6 +92,9 @@ impl Fetch {
             self.request_sent = None;
             match reply.outcome {
                 Ok(state) => {
+                    self.accepted_job = self.requested_model.take().and_then(|id| {
+                        state.get("jobs")?.get(id)?.get("job_id")?.as_str().map(str::to_owned)
+                    });
                     answers.accepted = true;
                     states.push(state);
                 }
@@ -138,8 +145,14 @@ impl Fetch {
 
     /// Sends a start or a stop (`/run/<name>`).
     pub fn send(&mut self, link: &CoreLink, name: &str, request: &Value, now: Instant) {
+        self.accepted_job = None;
+        self.requested_model = request.get("id").and_then(Value::as_str).map(str::to_owned);
         self.request.send(link, &endpoint::run(name), Some(request));
         self.request_sent = Some(now);
+    }
+
+    pub fn accepted_job(&self) -> Option<&str> {
+        self.accepted_job.as_deref()
     }
 
     /// Stops the job `job_id` of `id` (`/run/<name>`).

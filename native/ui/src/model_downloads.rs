@@ -1,13 +1,15 @@
-//! Downloading a model: the review that shows what it is and asks for consent, and the download
-//! it starts.
+//! Downloading and applying a model: the review that shows what it is and asks for consent,
+//! the download it starts, and applying a downloaded model to the settings.
 //!
 //! A model is downloaded only after its license and size were shown and the user agreed
 //! (`AGENTS.md`, "User actions and consent"; `docs/internals/model-downloads.md`). The rules are
-//! the shipping app's (`catalogCard.tsx`, `ModelDownloads.tsx`, `modelRestrictions.ts`):
+//! the shipping app's (`catalogCard.tsx`, `ModelDownloads.tsx`, `modelRestrictions.ts`,
+//! `downloadWorkflow.ts`):
 //!
 //! - The review lists each file with its license and size, what the license restricts, what
 //!   the download connects to, and in a fold the provider, the pages, where it is saved and
-//!   each file's exact size.
+//!   each file's exact size. Downloading a speech recognition model while no VAD model is set
+//!   reviews Silero VAD under the same consent and fetches it afterwards.
 //! - It starts only once the consent is ticked, and one more box for each restriction of the
 //!   license. A restriction this screen has no words for can never be acknowledged, so such a
 //!   model cannot be downloaded here.
@@ -18,14 +20,14 @@
 //!   catalog and the state.
 //! - A download can be cancelled while it runs. One that failed says why, and is started
 //!   again through a new review.
-//!
-//! A downloaded model is verified and kept. Choosing it for a feature is the feature's page's
-//! step and is not done here.
+//! - A model already on this PC is verified (`/run/check_model_download`) and applied
+//!   (`/run/apply_model_download`) without asking for consent again or reaching the network.
+//!   Applying checks the saved setting against `expected` and refuses while the target runs.
 
 use std::collections::{BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
-use astarot_i18n::keys::model_downloads as text;
+use astarot_i18n::keys::{model_catalog, model_downloads as text};
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::{FontWeight, Ui};
@@ -36,7 +38,7 @@ use astarot_core::config::Config;
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::model_hardware::{self, Hardware, Needs, Reason, Warning};
-use crate::fetch_flow::{self, Fetch, UNCONFIRMED, review_buttons, review_in};
+use crate::fetch_flow::{self, Fetch, review_buttons, review_in};
 pub use crate::fetch_flow::{POLL_EVERY, REQUEST_WAIT};
 
 /// The restrictions the review has words for (`model_downloads.restriction.<kind>`).
@@ -258,17 +260,24 @@ pub struct Job {
     pub phase: String,
     pub received_bytes: u64,
     pub total_bytes: u64,
+    pub paths: HashMap<String, String>,
     pub error_code: Option<String>,
 }
 
 impl Job {
     fn parse(value: &Value) -> Option<Self> {
+        let paths = value
+            .get("paths")
+            .and_then(Value::as_object)
+            .map(|map| map.iter().filter_map(|(role, path)| Some((role.clone(), path.as_str()?.to_owned()))).collect())
+            .unwrap_or_default();
         Some(Self {
             job_id: value.get("job_id")?.as_str()?.to_owned(),
             action: text_of(value, "action"),
             phase: text_of(value, "phase"),
             received_bytes: value.get("received_bytes").and_then(Value::as_u64).unwrap_or(0),
             total_bytes: value.get("total_bytes").and_then(Value::as_u64).unwrap_or(0),
+            paths,
             error_code: value.get("error_code").and_then(Value::as_str).filter(|code| !code.is_empty()).map(str::to_owned),
         })
     }
@@ -315,6 +324,119 @@ pub fn error_words(code: &str) -> String {
         .map_or_else(|| code.to_owned(), |key| key.to_string())
 }
 
+/// What a catalog model's row shows: running, unreadable, verified but not applied, in use,
+/// downloaded, or not downloaded yet (`modelCatalog.ts` `downloadStatus`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelStatus {
+    Working,
+    Unreadable,
+    Ready,
+    InUse,
+    InUseMic,
+    InUseSpeaker,
+    InUseBoth,
+    Downloaded,
+    NotDownloaded,
+}
+
+impl ModelStatus {
+    pub fn is_in_use(self) -> bool {
+        matches!(self, Self::InUse | Self::InUseMic | Self::InUseSpeaker | Self::InUseBoth)
+    }
+
+    pub fn is_obtained(self) -> bool {
+        matches!(self, Self::Ready | Self::InUse | Self::InUseMic | Self::InUseSpeaker | Self::InUseBoth | Self::Downloaded)
+    }
+
+    fn key(self) -> Option<Key> {
+        use model_catalog::status;
+        match self {
+            Self::Working => Some(status::WORKING),
+            Self::Unreadable => Some(status::UNREADABLE),
+            Self::Ready => Some(status::DOWNLOADED),
+            Self::InUse => Some(status::IN_USE),
+            Self::InUseMic => Some(status::IN_USE_MIC),
+            Self::InUseSpeaker => Some(status::IN_USE_SPEAKER),
+            Self::InUseBoth => Some(status::IN_USE_BOTH),
+            Self::Downloaded => Some(status::DOWNLOADED),
+            Self::NotDownloaded => None,
+        }
+    }
+
+    fn tone(self) -> ReadoutTone {
+        match self {
+            Self::InUse | Self::InUseMic | Self::InUseSpeaker | Self::InUseBoth => ReadoutTone::Active,
+            Self::Unreadable => ReadoutTone::Warning,
+            _ => ReadoutTone::Info,
+        }
+    }
+}
+
+/// What the settings currently hold for a target, sent as `expected` in `/run/apply_model_download`.
+/// `speaker` is true when applying an `asr` model for Listening (`listening_model`).
+/// Returns `None` for targets that have no apply step (`ocr`, `voicevox`, unknown targets).
+pub fn expected_of(config: &Config, target: &str, speaker: bool) -> Option<Value> {
+    if speaker {
+        let saved = config.get("SPEECH_SERVER_SETTINGS");
+        let path = saved["profiles"]["asr"]["listening_model"].as_str()?;
+        return (target == "asr").then(|| json!({ "model": path }));
+    }
+    crate::user_models::expected_of(config, target)
+}
+
+/// Whether `SPEECH_SERVER_SETTINGS.profiles.asr.<field>` is currently empty.
+fn asr_field_empty(config: &Config, field: &str) -> bool {
+    config
+        .get("SPEECH_SERVER_SETTINGS")
+        .get("profiles")
+        .and_then(|profiles| profiles.get("asr"))
+        .and_then(|asr| asr.get(field))
+        .and_then(Value::as_str)
+        .is_none_or(|path| path.trim().is_empty())
+}
+
+/// What the rows of a catalog asked for in this frame.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RowAction {
+    pub review: Option<String>,
+    pub cancel: Option<String>,
+    /// `(model_id, speaker)`: apply a downloaded or verified model (`speaker == true` sets
+    /// Listening's own recognition model).
+    pub apply: Option<(String, bool)>,
+}
+
+impl RowAction {
+    pub fn merge(&mut self, other: Self) {
+        self.review = self.review.take().or(other.review);
+        self.cancel = self.cancel.take().or(other.cancel);
+        self.apply = self.apply.take().or(other.apply);
+    }
+}
+
+/// A check or download whose ready job will be applied automatically once verified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingApply {
+    id: String,
+    target: String,
+    speaker: bool,
+    /// The job id bound once the core accepts the check/download; None while the request is in flight.
+    job_id: Option<String>,
+    expected: Value,
+}
+
+/// A Silero VAD model reviewed alongside an ASR model to be checked or downloaded and applied once
+/// the ASR model's download finishes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CompanionVad {
+    after_model: String,
+    vad_id: String,
+    // A review that offered only a local check cannot authorize a later download.
+    check_only: bool,
+    attempts: u8,
+    catalog_version: String,
+    job_id: Option<String>,
+}
+
 /// The review that is open: the model, the catalog version it was opened with, and what is
 /// ticked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -323,6 +445,10 @@ pub(crate) struct Review {
     catalog_version: String,
     consent: bool,
     acknowledged: BTreeSet<String>,
+    /// Whether this download should auto-apply once verified.
+    auto_apply: Option<Value>,
+    /// A Silero VAD model reviewed under the same consent when downloading an ASR model with no VAD set.
+    companion_vad: Option<CompanionVad>,
     /// A link that could not be opened, shown to be copied.
     link_error: Option<String>,
 }
@@ -332,19 +458,39 @@ const REVIEW_DIALOG: &str = "model-download-review";
 /// A gap between two looks this long means the list was not shown in between.
 const SHOWN_AGAIN: Duration = Duration::from_secs(1);
 
-/// The model downloads over a [`CoreLink`]: the catalog, the state, the review and its start.
+/// The model downloads over a [`CoreLink`]: the catalog, the state, the review, its start, and
+/// applying downloaded models.
 #[derive(Default)]
 pub struct ModelDownloads {
     catalog_version: String,
     models: Vec<CatalogModel>,
     jobs: HashMap<String, Job>,
-    downloaded: BTreeSet<String>,
-    /// The reads, and the start or the cancel on its way.
+    /// Verified models on this PC: `id -> { role: path }`.
+    downloaded: HashMap<String, HashMap<String, String>>,
+    /// Models whose files a speech server could not read in this run.
+    unreadable: BTreeSet<String>,
+    /// The reads, and the start, check, apply or cancel on its way.
     fetch: Fetch,
+    // Cancellation must not discard the apply reply while the core rechecks a file.
+    cancellation: RequestSlot,
     review: Option<Review>,
     breakdown_open: bool,
-    /// What the core refused of the last start or cancel, by its code.
+    /// What the core refused of the last start, check, apply or cancel, by its code.
     refusal: Option<String>,
+    /// A check or download waiting to be applied once its job reaches `ready`.
+    pending_apply: Option<PendingApply>,
+    /// An `/run/apply_model_download` request currently in flight: `(id, target)`.
+    applying: Option<(String, String)>,
+    /// The last model that finished applying successfully: `(id, target)`.
+    last_applied: Option<(String, String)>,
+    /// A companion Silero VAD waiting to start after an ASR download settles.
+    companion_vad: Option<CompanionVad>,
+    /// A companion VAD whose start or check request is currently in flight.
+    starting_companion: Option<CompanionVad>,
+    /// After a busy refusal, only a fresh read can allow another attempt.
+    retry_read: RequestSlot,
+    /// Why a companion VAD could not be started: `(after_model, error_code)`.
+    companion_error: Option<(String, String)>,
     /// What the hardware probe measured, and its reads.
     hardware: Hardware,
     hardware_read: RequestSlot,
@@ -380,12 +526,49 @@ impl ModelDownloads {
 
     /// Whether the model's files are on this PC.
     pub fn is_downloaded(&self, id: &str) -> bool {
-        self.downloaded.contains(id)
+        self.downloaded.contains_key(id)
     }
 
-    /// Whether a start or a cancel waits for its answer, or a download runs.
+    /// The path of a downloaded file by role, from `downloaded` or a verified job's paths.
+    pub fn downloaded_path(&self, id: &str, role: &str) -> Option<&str> {
+        self.downloaded
+            .get(id)
+            .and_then(|paths| paths.get(role))
+            .map(String::as_str)
+            .or_else(|| self.jobs.get(id).filter(|job| job.phase == "ready").and_then(|job| job.paths.get(role)).map(String::as_str))
+    }
+
+    /// The catalog models of `target` whose files are on this PC and not marked unreadable.
+    pub fn downloaded_models(&self, target: &str) -> Vec<&CatalogModel> {
+        self.models
+            .iter()
+            .filter(|model| model.target == target && self.downloaded_path(&model.id, "model").is_some() && !self.unreadable.contains(&model.id))
+            .collect()
+    }
+
+    /// Finds the catalog model of `target` whose downloaded model file matches `path`.
+    pub fn find_by_path(&self, target: &str, path: &str) -> Option<&CatalogModel> {
+        let path = path.trim();
+        if path.is_empty() {
+            return None;
+        }
+        self.downloaded_models(target).into_iter().find(|model| self.downloaded_path(&model.id, "model") == Some(path))
+    }
+
+    /// Whether a start, check, apply or cancel waits for its answer, or a download/check runs.
     pub fn is_busy(&self) -> bool {
-        self.fetch.is_pending() || self.jobs.values().any(Job::is_active)
+        self.fetch.is_pending() || self.cancellation.is_pending() || self.jobs.values().any(Job::is_active) || self.pending_apply.is_some() || self.applying.is_some() || self.starting_companion.is_some()
+    }
+
+    /// Whether a download, check, apply or companion VAD step is still in progress and should keep
+    /// being polled even while the user views another page.
+    pub fn has_workflow(&self) -> bool {
+        self.is_busy() || self.companion_vad.is_some()
+    }
+
+    /// Takes the last `(model_id, target)` that finished applying successfully.
+    pub fn take_applied(&mut self) -> Option<(String, String)> {
+        self.last_applied.take()
     }
 
     /// The model whose review is open.
@@ -393,23 +576,249 @@ impl ModelDownloads {
         self.review.as_ref().map(|review| review.model.as_str())
     }
 
-    /// What the core refused of the last start or cancel, in words.
+    /// What the core refused of the last start, check, apply or cancel, in words.
     pub fn refusal(&self) -> Option<String> {
         self.refusal.as_deref().map(error_words)
     }
 
+    /// Why a companion Silero VAD could not be started, in words.
+    pub fn companion_error(&self) -> Option<String> {
+        let (_, code) = self.companion_error.as_ref()?;
+        Some(tr!(text::WITH_VAD_FAILED, reason = error_words(code), section = model_catalog::group::VAD.to_string()).to_string())
+    }
+
+    /// What a model's row shows now, comparing downloaded files against `config`.
+    pub fn status_of(&self, model: &CatalogModel, config: Option<&Config>) -> ModelStatus {
+        let job = self.jobs.get(&model.id);
+        if job.is_some_and(Job::is_active) {
+            return ModelStatus::Working;
+        }
+        if self.unreadable.contains(&model.id) {
+            return ModelStatus::Unreadable;
+        }
+        let ready = job.is_some_and(|job| job.phase == "ready")
+            && matches!(model.target.as_str(), "asr" | "vad" | "japanese" | "multilingual");
+        let has_files = self.downloaded.contains_key(&model.id);
+        if !has_files && !ready {
+            return ModelStatus::NotDownloaded;
+        }
+        if let Some(config) = config {
+            if model.target == "asr" {
+                let model_path = self.downloaded_path(&model.id, "model").unwrap_or_default();
+                if !model_path.is_empty() {
+                    let asr = &config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"];
+                    let mic = asr.get("model").and_then(Value::as_str).unwrap_or_default().trim();
+                    let listening = asr.get("listening_model").and_then(Value::as_str).unwrap_or_default().trim();
+                    let effective_listening = if listening.is_empty() { mic } else { listening };
+                    let used_mic = !mic.is_empty() && mic == model_path;
+                    let used_speaker = !effective_listening.is_empty() && effective_listening == model_path;
+                    return match (used_mic, used_speaker) {
+                        (true, true) => ModelStatus::InUseBoth,
+                        (true, false) => ModelStatus::InUseMic,
+                        (false, true) => ModelStatus::InUseSpeaker,
+                        (false, false) if ready => ModelStatus::Ready,
+                        (false, false) => ModelStatus::Downloaded,
+                    };
+                }
+            } else if let Some(expected) = expected_of(config, &model.target, false) {
+                let saved_model = expected.get("model").and_then(Value::as_str).unwrap_or_default();
+                let downloaded_model = self.downloaded_path(&model.id, "model").unwrap_or_default();
+                let index_matches = expected
+                    .get("index")
+                    .and_then(Value::as_str)
+                    .is_none_or(|saved_index| saved_index == self.downloaded_path(&model.id, "index").unwrap_or_default());
+                if !saved_model.is_empty() && saved_model == downloaded_model && index_matches {
+                    return ModelStatus::InUse;
+                }
+            }
+        }
+        if ready { ModelStatus::Ready } else { ModelStatus::Downloaded }
+    }
+
     /// Once a frame while the list is shown: reads what is due and takes the answers
-    /// ([`fetch_flow::poll`]). Starts nothing.
+    /// ([`fetch_flow::poll`]). Starts nothing by itself.
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
+        self.poll_with(link, None, now)
+    }
+
+    /// Polls catalog/state/hardware and advances any user-initiated apply or companion VAD step.
+    pub fn poll_with(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) -> Option<Duration> {
         let wait = fetch_flow::poll(self, link, now);
         if !link.is_ready() {
             return wait;
         }
-        let probing = self.poll_hardware(link, now);
-        match (wait, probing) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
+        if let Some(reply) = self.cancellation.poll(link) {
+            match reply.outcome {
+                Ok(state) if self.fetch.is_newer(&state) => self.apply_state(&state),
+                Ok(_) => {}
+                Err(error) => self.refused(error.error_code().unwrap_or("download_failed").to_owned()),
+            }
         }
+        let workflow_wait = self.advance_workflow(link, config, now);
+        let probing = self.poll_hardware(link, now);
+        [wait, workflow_wait, probing].into_iter().flatten().min()
+    }
+
+    /// Advances check-then-apply, download-then-apply and companion Silero VAD steps.
+    fn advance_workflow(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) -> Option<Duration> {
+        // 1. Track an in-flight `/run/apply_model_download` request.
+        if !self.fetch.is_pending()
+            && let Some((id, target)) = self.applying.take()
+            && self.jobs.get(&id).is_some_and(|job| job.phase == "applied" && self.fetch.accepted_job() == Some(&job.job_id))
+        {
+            self.last_applied = Some((id, target));
+        }
+
+        // 2. Track an in-flight companion VAD start/check request.
+        if let Some(reply) = self.retry_read.poll(link)
+            && let Some(cv) = self.starting_companion.take()
+        {
+            if let Ok(state) = reply.outcome {
+                if self.fetch.is_newer(&state) {
+                    self.apply_state(&state);
+                }
+                self.companion_vad = Some(cv);
+            } else {
+                self.companion_error = Some((cv.after_model, "download_busy".into()));
+            }
+        }
+        if !self.fetch.is_pending() && !self.retry_read.is_pending()
+            && let Some(cv) = self.starting_companion.take()
+            && let Some(code) = self.refusal.take()
+        {
+            self.pending_apply = None;
+            if code == "download_busy" && cv.attempts < 3 {
+                self.retry_read.send(link, &endpoint::get_data("model_download_state"), None);
+                self.starting_companion = Some(cv);
+            } else {
+                self.companion_error = Some((cv.after_model, code));
+            }
+        }
+
+        if let Some(cv) = &mut self.companion_vad
+            && cv.job_id.is_none() && !self.fetch.is_pending()
+        {
+            cv.job_id = self.fetch.accepted_job().map(str::to_owned);
+            if cv.job_id.is_none() || self.refusal.is_some() {
+                self.companion_vad = None;
+            }
+        }
+
+        // 3. Advance a pending check or download waiting to apply once its job reaches `ready`.
+        if let Some(mut pa) = self.pending_apply.take() {
+            let job = self.jobs.get(&pa.id).cloned();
+            if pa.job_id.is_none() {
+                if self.fetch.is_pending() {
+                    self.pending_apply = Some(pa);
+                    return Some(POLL_EVERY);
+                }
+                if self.refusal.is_some() {
+                    // The start or check request itself was refused.
+                    return None;
+                }
+                pa.job_id = self.fetch.accepted_job().map(str::to_owned);
+            }
+            let bound = pa.job_id.as_deref();
+            match job.as_ref() {
+                Some(job) if Some(job.job_id.as_str()) == bound => {
+                    if job.is_active() {
+                        self.pending_apply = Some(pa);
+                        return Some(POLL_EVERY);
+                    }
+                    if job.phase == "ready" {
+                        if self.fetch.is_pending() {
+                            self.pending_apply = Some(pa);
+                            return Some(POLL_EVERY);
+                        }
+                        self.send_apply(link, &pa.id, &pa.target, &job.job_id, pa.expected, pa.speaker, now);
+                        return Some(POLL_EVERY);
+                    }
+                    // Failed, cancelled or already applied: stop waiting.
+                }
+                _ => {
+                    // Superseded or gone: stop waiting.
+                }
+            }
+        }
+
+        // 4. After an ASR download finishes (and its apply, if any, settles), fetch and apply the
+        // companion Silero VAD reviewed under the same consent.
+        if self.pending_apply.is_none()
+            && self.applying.is_none()
+            && self.starting_companion.is_none()
+            && !self.fetch.is_pending()
+            && !self.jobs.values().any(Job::is_active)
+            && let Some(mut cv) = self.companion_vad.clone()
+        {
+            match self.jobs.get(&cv.after_model).filter(|job| Some(&job.job_id) == cv.job_id.as_ref()) {
+                Some(job) if job.phase == "ready" || job.phase == "applied" => {
+                    self.companion_vad = None;
+                    let still_missing = config.is_none_or(|config| asr_field_empty(config, "vad_model"));
+                    if still_missing {
+                        if cv.check_only || (self.is_downloaded(&cv.vad_id) && !self.unreadable.contains(&cv.vad_id)) {
+                            let req = json!({ "id": cv.vad_id, "catalog_version": cv.catalog_version });
+                            self.refusal = None;
+                            self.fetch.send(link, "check_model_download", &req, now);
+                        } else {
+                            let req = json!({ "id": cv.vad_id, "consent": true, "catalog_version": cv.catalog_version });
+                            self.refusal = None;
+                            self.fetch.send(link, "start_model_download", &req, now);
+                        }
+                        self.pending_apply = Some(PendingApply {
+                            id: cv.vad_id.clone(),
+                            target: "vad".to_owned(),
+                            speaker: false,
+                            job_id: None,
+                            expected: json!({"model": ""}),
+                        });
+                        cv.attempts += 1;
+                        self.starting_companion = Some(cv);
+                        return Some(POLL_EVERY);
+                    }
+                }
+                Some(job) if job.phase == "failed" || job.phase == "cancelled" => {
+                    self.companion_vad = None;
+                }
+                None => {
+                    self.companion_vad = None;
+                }
+                _ => return Some(POLL_EVERY),
+            }
+        }
+
+        self.has_workflow().then_some(POLL_EVERY)
+    }
+
+    fn send_apply(&mut self, link: &CoreLink, id: &str, target: &str, job_id: &str, expected: Value, speaker: bool, now: Instant) {
+        let mut req = json!({ "id": id, "job_id": job_id, "expected": expected });
+        if speaker {
+            req["source"] = json!("speaker");
+        }
+        self.refusal = None;
+        self.fetch.send(link, "apply_model_download", &req, now);
+        self.applying = Some((id.to_owned(), target.to_owned()));
+    }
+
+    /// Uses a downloaded or verified model: applies it directly if its job is already `ready`, or
+    /// checks its files first (`/run/check_model_download`) and applies once verified. Never
+    /// downloads from the network or asks for consent again.
+    pub fn use_model(&mut self, link: &CoreLink, id: &str, speaker: bool, config: &Config, now: Instant) -> bool {
+        if self.is_busy() || !link.is_ready() || self.unreadable.contains(id) {
+            return false;
+        }
+        let Some(model) = self.models.iter().find(|model| model.id == id).cloned() else { return false };
+        let Some(expected) = expected_of(config, &model.target, speaker) else { return false };
+        self.companion_error = None;
+        if let Some(job) = self.jobs.get(id).filter(|job| job.phase == "ready").cloned() {
+            self.send_apply(link, id, &model.target, &job.job_id, expected, speaker, now);
+            return true;
+        }
+        if !self.is_downloaded(id) { return false; }
+        let req = json!({ "id": id, "catalog_version": self.catalog_version });
+        self.refusal = None;
+        self.fetch.send(link, "check_model_download", &req, now);
+        self.pending_apply = Some(PendingApply { id: id.to_owned(), target: model.target, speaker, job_id: None, expected });
+        true
     }
 
     /// Reads what the hardware probe measured: once, and again while it probes. A probe that
@@ -503,16 +912,18 @@ impl ModelDownloads {
         self.fetch.read_state_again();
     }
 
-    /// The start or the cancel was refused, or is unconfirmed.
+    /// The start, check, apply or cancel was refused, or is unconfirmed.
     fn refused(&mut self, code: String) {
+        if code == fetch_flow::UNCONFIRMED && self.applying.is_none() {
+            self.pending_apply = None;
+            self.companion_vad = None;
+        }
         self.refusal = Some(code);
     }
 
-    /// The start or the cancel was accepted: it is no longer unconfirmed.
+    /// The start, check, apply or cancel was accepted: clear any earlier refusal.
     fn accepted(&mut self) {
-        if self.refusal.as_deref() == Some(UNCONFIRMED) {
-            self.refusal = None;
-        }
+        self.refusal = None;
     }
 
     fn take_catalog(&mut self, catalog: &Value) {
@@ -530,45 +941,116 @@ impl ModelDownloads {
             self.jobs = jobs.iter().filter_map(|(id, job)| Some((id.clone(), Job::parse(job)?))).collect();
         }
         if let Some(downloaded) = state.get("downloaded").and_then(Value::as_object) {
-            self.downloaded = downloaded.keys().cloned().collect();
+            self.downloaded = downloaded
+                .iter()
+                .filter_map(|(id, roles)| {
+                    let map: HashMap<String, String> = roles
+                        .as_object()?
+                        .iter()
+                        .filter_map(|(role, path)| Some((role.clone(), path.as_str()?.to_owned())))
+                        .collect();
+                    Some((id.clone(), map))
+                })
+                .collect();
+        }
+        if let Some(unreadable) = state.get("unreadable").and_then(Value::as_array) {
+            self.unreadable = unreadable.iter().filter_map(Value::as_str).map(str::to_owned).collect();
         }
     }
 
     /// Opens the review of a model, with nothing ticked.
     pub fn open_review(&mut self, ui: &mut Ui<'_>, id: &str) {
-        if !self.models.iter().any(|model| model.id == id) {
-            return;
+        self.open_review_for(ui, id, None);
+    }
+
+    /// Opens the review of a model, with nothing ticked, noting whether the download should
+    /// auto-apply once verified and whether Silero VAD comes with an ASR model under the same consent.
+    pub fn open_review_for(&mut self, ui: &mut Ui<'_>, id: &str, config: Option<&Config>) {
+        if self.prepare_review(id, config) {
+            ui.open_dialog(REVIEW_DIALOG);
         }
+    }
+
+    /// Prepares the same review for the screen and the running-core tests.
+    pub fn prepare_review(&mut self, id: &str, config: Option<&Config>) -> bool {
+        let Some(model) = self.models.iter().find(|model| model.id == id) else { return false };
+        // Only fill empty ASR slots. Downloading another model never replaces a choice.
+        let auto_apply = config.and_then(|config| {
+            let expected = expected_of(config, &model.target, false)?;
+            (matches!(model.target.as_str(), "asr" | "vad") && expected["model"] == "").then_some(expected)
+        });
+        let companion_vad = if model.target == "asr" && config.is_some_and(|config| asr_field_empty(config, "vad_model")) {
+            self.models.iter()
+                .find(|entry| entry.target == "vad" && entry.notice == "silero" && entry.restrictions.is_empty())
+                .map(|entry| CompanionVad {
+                    after_model: id.to_owned(),
+                    vad_id: entry.id.clone(),
+                    attempts: 0,
+                    check_only: self.is_downloaded(&entry.id) && !self.unreadable.contains(&entry.id),
+                    catalog_version: self.catalog_version.clone(),
+                    job_id: None,
+                })
+        } else {
+            None
+        };
         self.review = Some(Review {
             model: id.to_owned(),
             catalog_version: self.catalog_version.clone(),
             consent: false,
             acknowledged: BTreeSet::new(),
+            auto_apply,
+            companion_vad,
             link_error: None,
         });
         self.breakdown_open = false;
         self.refusal = None;
-        ui.open_dialog(REVIEW_DIALOG);
+        self.companion_error = None;
+        true
     }
 
     /// The review's Start: sends the download's start with the consent given in the review.
     /// True when it was sent, which is only with the consent and every restriction ticked.
     pub fn start_reviewed(&mut self, link: &CoreLink, now: Instant) -> bool {
         let Some(review) = self.review.as_ref() else { return false };
-        let Some(model) = self.models.iter().find(|model| model.id == review.model) else { return false };
-        if self.is_busy() || !link.is_ready() || !can_start(model, review.consent, &review.acknowledged) {
+        let Some(model) = self.models.iter().find(|model| model.id == review.model).cloned() else { return false };
+        if self.is_busy() || !link.is_ready() || !can_start(&model, review.consent, &review.acknowledged) {
             return false;
         }
-        let request = start_request(model, &review.catalog_version, &review.acknowledged);
+        let request = start_request(&model, &review.catalog_version, &review.acknowledged);
+        let auto_apply = review.auto_apply.clone();
+        let companion_vad = review.companion_vad.clone();
+        self.refusal = None;
+        self.companion_error = None;
         self.fetch.send(link, "start_model_download", &request, now);
         self.review = None;
+        if let Some(expected) = auto_apply {
+            self.pending_apply = Some(PendingApply {
+                id: model.id.clone(),
+                target: model.target.clone(),
+                speaker: false,
+                job_id: None,
+                expected,
+            });
+        }
+        self.companion_vad = companion_vad;
         true
     }
 
     /// Cancels the download of a model that runs.
     pub fn cancel(&mut self, link: &CoreLink, id: &str, now: Instant) -> bool {
         let Some(job) = self.jobs.get(id).filter(|job| job.is_active() && job.phase != "cancelling") else { return false };
-        self.fetch.cancel(link, "cancel_model_download", id, &job.job_id, now);
+        if self.pending_apply.as_ref().is_some_and(|pa| pa.id == id) {
+            self.pending_apply = None;
+        }
+        if self.companion_vad.as_ref().is_some_and(|cv| cv.after_model == id || cv.vad_id == id) {
+            self.companion_vad = None;
+        }
+        if self.fetch.is_pending() {
+            if self.cancellation.is_pending() { return false; }
+            self.cancellation.send(link, &endpoint::run("cancel_model_download"), Some(&json!({"id":id,"job_id":job.job_id})));
+        } else {
+            self.fetch.cancel(link, "cancel_model_download", id, &job.job_id, now);
+        }
         true
     }
 
@@ -596,19 +1078,34 @@ impl ModelDownloads {
             catalog_version: catalog_version.map_or_else(|| self.catalog_version.clone(), str::to_owned),
             consent: false,
             acknowledged: BTreeSet::new(),
+            auto_apply: None,
+            companion_vad: None,
             link_error: None,
         });
     }
 
     /// Draws the list of models: each with its license and size, what its download is doing,
-    /// and the button that opens its review or cancels its download. Draws the review while one
-    /// is open. `link` carries a press to the core; without one the list only shows.
-    /// `stops` is told of each row's button that can be pressed: its host makes them stops of Tab,
-    /// so that Tab also reaches the rows that have scrolled out of view.
+    /// its downloaded/in-use status, and the buttons to review, cancel or apply it.
     pub fn show(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
+        link: Option<&CoreLink>,
+        urls: &dyn UrlOpener,
+        now: Instant,
+        stops: &mut dyn FnMut(&cpui::Response),
+    ) {
+        self.show_with_config(ui, theme, None, link, urls, now, stops);
+    }
+
+    /// Draws the list of models with `config` so rows distinguish "Downloaded" from "In use" and
+    /// offer direct apply actions.
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_with_config(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        config: Option<&Config>,
         link: Option<&CoreLink>,
         urls: &dyn UrlOpener,
         now: Instant,
@@ -622,9 +1119,12 @@ impl ModelDownloads {
         if let Some(refusal) = self.refusal() {
             status_readout(ui, theme, ReadoutTone::Failed, &refusal);
         }
+        if let Some(error) = self.companion_error() {
+            status_readout(ui, theme, ReadoutTone::Warning, &error);
+        }
         self.show_hardware_refresh(ui, theme, link, stops);
-        let pressed = self.show_rows(ui, theme, link, stops, None);
-        self.after_rows(ui, theme, link, urls, now, pressed);
+        let pressed = self.show_rows(ui, theme, config, link, stops, None);
+        self.after_rows(ui, theme, config, link, urls, now, pressed);
     }
 
     /// The button that has the probe the warnings read measure the PC again, on the user's press,
@@ -648,25 +1148,64 @@ impl ModelDownloads {
         });
     }
 
+    /// Draws one target's models inside a fold headed by the target's group name and its
+    /// total/downloaded counts (`model_catalog.group.<target>`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn show_group(
+        &mut self,
+        ui: &mut Ui<'_>,
+        theme: &SegalTheme,
+        config: Option<&Config>,
+        link: Option<&CoreLink>,
+        stops: &mut dyn FnMut(&cpui::Response),
+        target: &str,
+        open: &mut bool,
+    ) -> RowAction {
+        let ids: Vec<String> = self.models.iter().filter(|model| model.target == target).map(|model| model.id.clone()).collect();
+        if ids.is_empty() {
+            return RowAction::default();
+        }
+        let obtained = self
+            .models
+            .iter()
+            .filter(|model| model.target == target && self.status_of(model, config).is_obtained())
+            .count();
+        let group = Key::find(&format!("model_catalog.group.{target}")).map_or_else(|| target.to_owned(), |key| key.to_string());
+        let readout = tr!(model_catalog::GROUP_READOUT, count = ids.len(), obtained = obtained).to_string();
+        let heading = format!("{group} ({readout})");
+        let help = Key::find(&format!("model_catalog.group_help.{target}")).map(|key| key.to_string());
+        let mut action = RowAction::default();
+        ui.key(("model-group", target), |ui| {
+            fold(ui, theme, &heading, open, |ui| {
+                ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                    if let Some(help) = &help {
+                        ui.text(help).w_fill().text_size(theme.typography.description).text_color(theme.palette.description_text);
+                    }
+                    action = self.show_rows(ui, theme, config, link, stops, Some(&ids));
+                });
+            });
+        });
+        action
+    }
+
     /// Draws the rows of the models whose ids are in `only`, or of every model: what a page that
     /// needs some of the models shows of them. Draws no review: the page calls
-    /// [`Self::after_rows`] once a frame with what its rows answered, after all of them. Answers
-    /// the model whose review was asked for and the one whose download is to be cancelled.
+    /// [`Self::after_rows`] once a frame with what its rows answered, after all of them.
     pub fn show_rows(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
+        config: Option<&Config>,
         link: Option<&CoreLink>,
         stops: &mut dyn FnMut(&cpui::Response),
         only: Option<&[String]>,
-    ) -> (Option<String>, Option<String>) {
+    ) -> RowAction {
         if self.models.is_empty() {
             ui.text(tr!(text::LOADING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
-            return (None, None);
+            return RowAction::default();
         }
         let busy = self.is_busy();
-        let mut review = None;
-        let mut cancel = None;
+        let mut action = RowAction::default();
         let mut warned = false;
         // The core downloads one model at a time: a download of a model not listed here keeps
         // these waiting, and that is said, as its own row is not shown.
@@ -677,8 +1216,12 @@ impl ModelDownloads {
         }
         for model in self.models.iter().filter(|model| only.is_none_or(|ids| ids.contains(&model.id))) {
             let job = self.jobs.get(&model.id);
+            let status = self.status_of(model, config);
             let warning = self.warning_of(model);
             warned |= warning.is_some();
+            let files_changed = job.is_some_and(|job| {
+                job.phase == "failed" && matches!(job.error_code.as_deref(), Some("model_files_changed" | "model_not_downloaded"))
+            });
             let style = cpui::Style::column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.small);
             ui.container(style).children(|ui| {
                 ui.text(&model.name).font_weight(FontWeight::SEMIBOLD);
@@ -687,36 +1230,102 @@ impl ModelDownloads {
                 if let Some(warning) = &warning {
                     show_warning(ui, theme, warning);
                 }
-                if let Some(job) = job {
-                    status_readout(ui, theme, job.tone(), &job.words());
-                    if job.is_active() && job.phase != "cancelling" {
-                        let fraction = (job.total_bytes > 0).then(|| job.received_bytes as f64 / job.total_bytes as f64);
-                        progress(ui, theme, ReadoutTone::Info, &tr!(text::PROGRESS).to_string(), fraction);
+                match status {
+                    ModelStatus::Working => {
+                        if let Some(job) = job {
+                            status_readout(ui, theme, job.tone(), &job.words());
+                            if job.is_active() && job.phase != "cancelling" {
+                                let fraction = (job.total_bytes > 0).then(|| job.received_bytes as f64 / job.total_bytes as f64);
+                                progress(ui, theme, ReadoutTone::Info, &tr!(text::PROGRESS).to_string(), fraction);
+                            }
+                        }
                     }
-                    if let Some(error) = job.error_words() {
-                        status_readout(ui, theme, ReadoutTone::Failed, &error);
+                    ModelStatus::Unreadable => {
+                        if let Some(key) = status.key() {
+                            status_readout(ui, theme, status.tone(), &key.to_string());
+                        }
+                        ui.text(tr!(model_catalog::UNREADABLE)).w_fill().text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                     }
-                } else if self.downloaded.contains(&model.id) {
-                    status_readout(ui, theme, ReadoutTone::Active, &tr!(text::PHASE_READY).to_string());
+                    ModelStatus::NotDownloaded => {
+                        if let Some(job) = job {
+                            status_readout(ui, theme, job.tone(), &job.words());
+                            if let Some(error) = job.error_words() {
+                                status_readout(ui, theme, ReadoutTone::Failed, &error);
+                            }
+                        }
+                    }
+                    _ => {
+                        if let Some(key) = status.key() {
+                            status_readout(ui, theme, status.tone(), &key.to_string());
+                        }
+                        if let Some(job) = job.filter(|job| job.phase == "failed") {
+                            if let Some(error) = job.error_words() {
+                                status_readout(ui, theme, ReadoutTone::Failed, &error);
+                            }
+                        }
+                    }
                 }
-                if job.is_some_and(Job::is_active) {
+                if status == ModelStatus::Working {
                     let cancelling = job.is_some_and(|job| job.phase == "cancelling");
-                    let off = link.is_none() || cancelling;
-                    let stop = ui.button(tr!(text::CANCEL)).small().outline().disabled(off).response();
+                    let off = link.is_none() || cancelling || self.cancellation.is_pending();
+                    let label = tr!(model_catalog::CANCEL_NAMED, name = &model.name).to_string();
+                    let stop = ui.button(tr!(text::CANCEL)).small().outline().disabled(off).aria_label(&label).response();
                     if !off {
                         stops(&stop);
                     }
                     if stop.clicked() {
-                        cancel = Some(model.id.clone());
+                        action.cancel = Some(model.id.clone());
                     }
-                } else if !self.downloaded.contains(&model.id) {
+                } else if matches!(status, ModelStatus::NotDownloaded | ModelStatus::Unreadable) || files_changed {
                     // Opens the review only: nothing is downloaded before its Start.
-                    let open = ui.button(tr!(text::REVIEW)).small().outline().disabled(busy).response();
+                    let label = tr!(model_catalog::REVIEW_NAMED, name = &model.name).to_string();
+                    let open = ui.button(tr!(text::REVIEW)).small().outline().disabled(busy).aria_label(&label).response();
                     if !busy {
                         stops(&open);
                     }
                     if open.clicked() {
-                        review = Some(model.id.clone());
+                        action.review = Some(model.id.clone());
+                    }
+                } else if config.is_some() {
+                    let can_apply = link.is_some_and(CoreLink::is_ready) && !busy;
+                    if model.target == "asr" {
+                        let need_mic = !matches!(status, ModelStatus::InUseMic | ModelStatus::InUseBoth);
+                        let need_speaker = !matches!(status, ModelStatus::InUseSpeaker | ModelStatus::InUseBoth);
+                        if need_mic || need_speaker {
+                            ui.row().gap(theme.spacing.small).children(|ui| {
+                                if need_mic {
+                                    let label = tr!(model_catalog::use_for::MIC_NAMED, name = &model.name).to_string();
+                                    let button = ui.button(tr!(model_catalog::use_for::MIC)).small().primary().disabled(!can_apply).aria_label(&label).response();
+                                    if can_apply {
+                                        stops(&button);
+                                    }
+                                    if button.clicked() && can_apply {
+                                        action.apply = Some((model.id.clone(), false));
+                                    }
+                                }
+                                if need_speaker {
+                                    let label = tr!(model_catalog::use_for::SPEAKER_NAMED, name = &model.name).to_string();
+                                    let button = ui.button(tr!(model_catalog::use_for::SPEAKER)).small().outline().disabled(!can_apply).aria_label(&label).response();
+                                    if can_apply {
+                                        stops(&button);
+                                    }
+                                    if button.clicked() && can_apply {
+                                        action.apply = Some((model.id.clone(), true));
+                                    }
+                                }
+                            });
+                        }
+                    } else if !status.is_in_use()
+                        && matches!(model.target.as_str(), "vad" | "japanese" | "multilingual")
+                    {
+                        let label = tr!(model_catalog::USE_NAMED, name = &model.name).to_string();
+                        let button = ui.button(tr!(model_catalog::USE)).small().primary().disabled(!can_apply).aria_label(&label).response();
+                        if can_apply {
+                            stops(&button);
+                        }
+                        if button.clicked() && can_apply {
+                            action.apply = Some((model.id.clone(), false));
+                        }
                     }
                 }
             });
@@ -727,21 +1336,32 @@ impl ModelDownloads {
         if only.is_some() && warned {
             self.show_hardware_refresh(ui, theme, link, stops);
         }
-        (review, cancel)
+        action
     }
 
-    /// What follows the rows of a frame: opens the review a row asked for, sends the cancel a row
-    /// asked for, and draws the review while one is open. Once a frame, after every row.
+    /// What follows the rows of a frame: opens the review, sends a cancel or apply a row asked
+    /// for, and draws the review while one is open. Once a frame, after every row.
+    #[allow(clippy::too_many_arguments)]
     pub fn after_rows(
         &mut self,
         ui: &mut Ui<'_>,
         theme: &SegalTheme,
+        config: Option<&Config>,
         link: Option<&CoreLink>,
         urls: &dyn UrlOpener,
         now: Instant,
-        pressed: (Option<String>, Option<String>),
+        pressed: RowAction,
     ) {
-        fetch_flow::after_rows(self, ui, theme, link, urls, now, pressed);
+        if let Some(id) = pressed.review {
+            self.open_review_for(ui, &id, config);
+        }
+        if let (Some(id), Some(link)) = (pressed.cancel, link) {
+            self.cancel(link, &id, now);
+        }
+        if let (Some((id, speaker)), Some(link), Some(config)) = (pressed.apply, link, config) {
+            self.use_model(link, &id, speaker, config, now);
+        }
+        self.show_review(ui, theme, link, urls, now);
     }
 
     /// The review of the model being reviewed, while its dialog is open.
@@ -751,6 +1371,10 @@ impl ModelDownloads {
             ui.close_dialog(REVIEW_DIALOG);
             return;
         };
+        let companion = review
+            .companion_vad
+            .as_ref()
+            .and_then(|cv| self.models.iter().find(|entry| entry.id == cv.vad_id).cloned());
         let busy = self.is_busy();
         let warning = self.warning_of(&model);
         let mut breakdown_open = self.breakdown_open;
@@ -759,6 +1383,18 @@ impl ModelDownloads {
         dialog(ui, theme, REVIEW_DIALOG, &title, |ui| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                 ui.text(model.summary());
+                if review.auto_apply.is_some() {
+                    ui.text(tr!(text::APPLY_AFTER_DOWNLOAD)).text_size(theme.typography.description);
+                }
+                if let Some(companion) = &companion {
+                    ui.text(companion.summary());
+                    let note = if review.companion_vad.as_ref().is_some_and(|cv| cv.check_only) {
+                        text::CHECK_VAD
+                    } else {
+                        text::WITH_VAD
+                    };
+                    ui.text(note.to_string()).text_size(theme.typography.description);
+                }
                 // Only a guide: the download can still be agreed to and started.
                 if let Some(warning) = &warning {
                     show_warning(ui, theme, warning);
@@ -778,21 +1414,27 @@ impl ModelDownloads {
                 ui.text(connection.to_string()).text_size(theme.typography.description);
 
                 let breakdown = tr!(text::BREAKDOWN).to_string();
+                let listed: Vec<&CatalogModel> = std::iter::once(&model).chain(companion.as_ref()).collect();
                 fold(ui, theme, &breakdown, &mut breakdown_open, |ui| {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        if !model.provider.is_empty() {
-                            ui.text(tr!(text::PROVIDER, provider = &model.provider)).text_size(theme.typography.description);
-                        }
-                        ui.text(tr!(text::SOURCE)).text_size(theme.typography.description);
-                        links(ui, urls, &model.sources, &mut review.link_error);
-                        ui.text(tr!(text::LICENSE_LINKS)).text_size(theme.typography.description);
-                        links(ui, urls, &model.licenses, &mut review.link_error);
-                        ui.text(tr!(text::DESTINATION)).text_size(theme.typography.description);
-                        ui.text(&model.destination).mono().text_size(theme.typography.description).selectable();
-                        for (filename, size) in &model.artifacts {
-                            let exact = tr!(text::EXACT_BYTES, bytes = grouped(*size)).to_string();
-                            let line = format!("{filename} · {exact} ({})", file_size(*size));
-                            ui.text(line).mono().text_size(theme.typography.description);
+                        for entry in &listed {
+                            if companion.is_some() {
+                                ui.text(&entry.name).font_weight(FontWeight::SEMIBOLD).text_size(theme.typography.description);
+                            }
+                            if !entry.provider.is_empty() {
+                                ui.text(tr!(text::PROVIDER, provider = &entry.provider)).text_size(theme.typography.description);
+                            }
+                            ui.text(tr!(text::SOURCE)).text_size(theme.typography.description);
+                            links(ui, urls, &entry.sources, &mut review.link_error);
+                            ui.text(tr!(text::LICENSE_LINKS)).text_size(theme.typography.description);
+                            links(ui, urls, &entry.licenses, &mut review.link_error);
+                            ui.text(tr!(text::DESTINATION)).text_size(theme.typography.description);
+                            ui.text(&entry.destination).mono().text_size(theme.typography.description).selectable();
+                            for (filename, size) in &entry.artifacts {
+                                let exact = tr!(text::EXACT_BYTES, bytes = grouped(*size)).to_string();
+                                let line = format!("{filename} · {exact} ({})", file_size(*size));
+                                ui.text(line).mono().text_size(theme.typography.description);
+                            }
                         }
                         ui.text(tr!(text::NO_START)).text_size(theme.typography.description);
                     });

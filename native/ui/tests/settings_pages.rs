@@ -1498,10 +1498,10 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
     assert!(stage.says("PP-OCRv6 small"));
     assert!(!stage.says("NLLB-200"));
     assert!(!stage.says("Chatbox detector"), "the detector is under More settings");
-    assert_eq!(stage.labels(Role::Button).iter().filter(|label| *label == "Review download").count(), 1);
+    assert_eq!(stage.labels(Role::Button).iter().filter(|label| label.starts_with("Review download")).count(), 1);
 
     // The review only opens: nothing is downloaded before its consent.
-    stage.click(Role::Button, "Review download");
+    stage.click(Role::Button, "Review download (PP-OCRv6 small)");
     assert!(stage.says("PP-OCRv6 small · Apache-2.0"));
     assert!(stage.node(Role::Button, "Agree and download").is_disabled());
     stage.click(Role::Button, "Back");
@@ -1514,7 +1514,8 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
     assert!(detector.is_disabled());
     assert!(stage.says("Not downloaded. Chat reading works without it"));
     assert!(stage.says("Chatbox detector") && stage.says("MIT · "), "its model, with its license and size");
-    assert_eq!(stage.labels(Role::Button).iter().filter(|label| *label == "Review download").count(), 2);
+    assert!(stage.find(Role::Button, "Review download (Chatbox detector)").is_some());
+    assert_eq!(stage.labels(Role::Button).iter().filter(|label| label.starts_with("Review download")).count(), 2);
     // Both reading areas, since the headset can be read: whole, so neither can be put back.
     assert!(stage.says("On Windows, chat reading switches automatically"));
     assert_eq!(stage.node(Role::Slider, "Desktop window reading area: Left (%)").value(), Some("0%"));
@@ -1624,13 +1625,19 @@ fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
         &serde_json::json!({
             "catalog_version": "v1",
             "models": [
+                { "id": "silero", "name": "Silero VAD", "target": "vad", "total_bytes": 1000, "license": "MIT" },
                 { "id": "whisper-small-q8", "name": "Whisper small", "target": "asr", "total_bytes": 260_000_000u64, "license": "MIT" },
                 { "id": "ppocrv6-small", "name": "PP-OCRv6 small", "target": "ocr", "total_bytes": 20_000_000u64, "license": "Apache-2.0" },
             ],
         }),
-        &serde_json::json!({}),
+        &serde_json::json!({"downloaded":{"whisper-small-q8":{"model":"asr.gguf"}}}),
     );
     stage.frames(2);
+    assert!(stage.says("Silero VAD"));
+    assert!(stage.find(Role::Button, "Review download (Silero VAD)").is_some());
+    assert!(stage.find(Role::Button, "Use for Mic input (Whisper small)").is_some());
+    assert!(stage.find(Role::Button, "Use for Listening (Whisper small)").is_some());
+    assert!(stage.find(Role::ComboBox, "Mic input's model").is_some());
     assert!(stage.says("Whisper small"));
     assert!(!stage.says("PP-OCRv6 small"));
 
@@ -1669,6 +1676,8 @@ fn the_tts_page_shows_what_is_saved_and_reaches_no_engine_by_being_shown() {
     assert_eq!(stage.node(Role::ComboBox, "Japanese server").value(), Some("Bundled server"));
     assert_eq!(stage.node(Role::TextInput, "Japanese voice name").value().unwrap_or_default(), "", "no reference recording is an empty field");
     assert_eq!(stage.node(Role::TextInput, "Multilingual voice name").value(), Some("ryan"));
+    assert!(stage.find(Role::ComboBox, "Japanese model").is_some());
+    assert!(stage.find(Role::ComboBox, "Multilingual model").is_some());
     assert!(stage.says("Japanese TTS: State not confirmed"));
     assert!(stage.says("Multilingual TTS: State not confirmed"));
     assert!(stage.find(Role::TextInput, "Engine URL").is_none(), "nothing is run apart");
