@@ -699,7 +699,9 @@ fn a_check_that_answers_after_timeout_refreshes_the_job_without_applying() {
         downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
         !downloads.is_busy() && downloads.job("test-japanese").is_some_and(|job| job.phase == "ready")
     });
-    assert!(downloads.refusal().is_some());
+    let message = astarot_ui::model_downloads::error_words("model_check_timeout");
+    assert_ne!(message, "model_check_timeout");
+    assert_eq!(downloads.refusal(), Some(message));
     assert_eq!(run.received().iter().filter(|line| line.contains("apply_model_download")).count(), 1);
 }
 
