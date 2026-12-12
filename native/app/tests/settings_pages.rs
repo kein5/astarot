@@ -2437,3 +2437,26 @@ fn the_recognition_server_can_be_changed_by_keyboard_without_starting_a_download
     });
     assert!(run.read("model_download_state")["jobs"].as_object().is_none_or(serde_json::Map::is_empty));
 }
+
+#[test]
+fn listening_can_clear_a_whitespace_only_override_with_the_keyboard() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let config = run.link.backend().core().config();
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["listening_model"] = serde_json::json!(" ");
+        next
+    });
+    let path = || config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["listening_model"].clone();
+    assert_eq!(path(), " ");
+    let mut stage = stage_on(&run, PageId::Transcription);
+    assert!(stage.app.frame.open_setting("transcription.listening_model"));
+    stage.frames_until("Listening's model has focus", |stage| {
+        stage.focused() == Some((Role::ComboBox, "Listening's model".to_owned()))
+    });
+    stage.key(Key::Up);
+    stage.frames_until("Listening shares the mic model", |_| path() == "");
+    assert!(run.link.shutdown(TIMEOUT));
+}

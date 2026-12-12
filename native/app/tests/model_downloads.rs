@@ -537,6 +537,7 @@ fn check_background_vad(saved_path: &str) {
     let config = run.link.backend().core().config();
     config.update("SPEECH_SERVER_SETTINGS", |saved| {
         let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!(saved_path);
         next["profiles"]["asr"]["vad_model"] = json!(saved_path);
         next
     });
@@ -559,6 +560,8 @@ fn check_background_vad(saved_path: &str) {
     for id in ["test-asr", "test-vad"] {
         assert_eq!(page.downloads_mut().job(id).unwrap().phase, "applied");
     }
+    let mic = page.downloads_mut().downloaded_path("test-asr", "model").unwrap();
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"], mic);
     let path = page.downloads_mut().downloaded_path("test-vad", "model").unwrap();
     assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["vad_model"], path);
     assert_eq!(config.transcription().engine.as_deref(), Some("SpeechCpp"));

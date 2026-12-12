@@ -503,7 +503,7 @@ impl TranscriptionPage {
                 self.downloads.use_devices(config);
                 let mut action = RowAction::default();
                 if self.downloads.models().is_empty() {
-                    ui.text(tr!(download_text::LOADING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                    action.merge(self.downloads.show_rows(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), None));
                 } else {
                     // Silero VAD sits first so it is always visible without scrolling past the
                     // recognition model list; diarization is optional and folded by default.
@@ -619,7 +619,7 @@ impl TranscriptionPage {
         let asr = &speech["profiles"]["asr"];
         let mic_path = asr.get("model").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
         let saved_listening = asr.get("listening_model").and_then(Value::as_str).unwrap_or_default();
-        let listening_path = saved_listening.trim().to_owned();
+        let listening_path = saved_listening.to_owned();
         let vad_path = asr.get("vad_model").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
         let downloaded: Vec<(String, String)> = self.downloads.downloaded_models("asr").into_iter().map(|model| (model.id.clone(), model.name.clone())).collect();
         let mic_match = self.downloads.find_by_path("asr", &mic_path).map(|model| (model.id.clone(), model.name.clone()));

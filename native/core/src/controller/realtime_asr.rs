@@ -951,7 +951,8 @@ impl Core {
         if up(&row) {
             return Ok((row["generation"].as_u64().unwrap_or(0), false));
         }
-        // Listening's own model is there whenever its server is the one to start.
+        // A save must either finish before this read or see the registered Listening server.
+        let _settings = (profile == Profile::AsrListening).then(|| self.speech_servers().settings_guard());
         let settings = self.config().read(keys::SPEECH_SERVER_SETTINGS);
         let asr = settings.profile(Profile::Asr);
         if profile == Profile::Asr && asr.model.trim().is_empty() {

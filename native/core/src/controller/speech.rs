@@ -520,6 +520,8 @@ fn start(core: &Core, start: Option<SpeechServerStart>) -> Reply {
     let Some(SpeechServerStart { profile, generation }) = start else {
         return refused(400, UiErrorCode::SpeechServerRequestInvalid.as_str());
     };
+    // Serialize the Listening model read and hub registration with clearing the override.
+    let _settings = (profile == Profile::AsrListening).then(|| core.speech.settings_guard());
     // The files are checked before the hub is asked; the hub checks the generation after it,
     // so a Stop that came meanwhile is not undone.
     let options = match core.speech.start_options(core, profile) {
@@ -649,6 +651,34 @@ mod tests {
 
         save.join().unwrap();
         assert_eq!(told.of("/get/data/vad_available").last(), Some(&json!(core.vad_available())), "the UI is told what the save left");
+    }
+
+    #[test]
+    fn listening_starts_wait_for_the_settings_save_before_reading_the_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Arc::new(Told::default()));
+        for launch in [false, true] {
+            let held = core.speech.settings_guard();
+            let worker = std::thread::spawn({
+                let core = Arc::clone(&core);
+                move || {
+                    let profile = Profile::AsrListening;
+                    if launch {
+                        assert!(core.start_asr_server_at_launch(profile).is_err());
+                    } else {
+                        let _ = start(&core, Some(SpeechServerStart { profile, generation: 0 }));
+                    }
+                }
+            });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while core.speech.settings_waiting() == 0 {
+                assert!(!worker.is_finished(), "Listening read the empty settings before the save finished");
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            drop(held);
+            worker.join().unwrap();
+        }
     }
 
     #[test]
