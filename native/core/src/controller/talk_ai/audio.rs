@@ -65,7 +65,8 @@ impl Audio {
     }
 
     pub(super) fn push(&self, item: String, bytes: Vec<u8>) {
-        if !self.sending() {
+        // The service can speak first, even while mute holds the first microphone block.
+        if self.stopped.load(Ordering::Acquire) {
             return;
         }
         let generation = self.playback.lock().unwrap().generation;
