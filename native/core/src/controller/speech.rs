@@ -196,6 +196,11 @@ impl SpeechServers {
         !matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed)
     }
 
+    pub(super) fn file_in_use(&self, profile: Profile, field: &str) -> bool {
+        self.is_running(profile)
+            || (profile == Profile::Asr && matches!(field, "vad_model" | "diarization_model") && self.is_running(Profile::AsrListening))
+    }
+
     /// The options a start of `profile` would use, with its files checked. Every start comes here
     /// first (a switch, the launch, an audition, Settings' Start): a file the check refuses is
     /// marked when it is a catalog download, so that its card offers to get it again (#517).
@@ -242,7 +247,7 @@ impl SpeechServers {
         path: &str,
     ) -> Result<(), &'static str> {
         let _settings = self.settings_guard();
-        if self.is_running(profile) {
+        if self.file_in_use(profile, field) {
             return Err(UiErrorCode::ModelTargetBusy.as_str());
         }
         let mut settings = core.config().read(SETTINGS_KEY);
@@ -513,6 +518,7 @@ fn start(core: &Core, start: Option<SpeechServerStart>) -> Reply {
     };
     // The files are checked before the hub is asked; the hub checks the generation after it,
     // so a Stop that came meanwhile is not undone.
+    let _settings = core.speech.settings_guard();
     let options = match core.speech.start_options(core, profile) {
         Ok(options) => options,
         Err(code) => return refused(400, code.as_str()),
