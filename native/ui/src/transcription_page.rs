@@ -623,7 +623,7 @@ impl TranscriptionPage {
         let downloaded: Vec<(String, String)> = self.downloads.downloaded_models("asr").into_iter().map(|model| (model.id.clone(), model.name.clone())).collect();
         let mic_match = self.downloads.find_by_path("asr", &mic_path).map(|model| (model.id.clone(), model.name.clone()));
         let listening_match = self.downloads.find_by_path("asr", &listening_path).map(|model| (model.id.clone(), model.name.clone()));
-        let busy = self.downloads.is_busy();
+        let busy = self.downloads.is_busy() || link.is_some_and(|link| link.backend().core().recognition_models_busy());
 
         // Mic input's model: unset, own file (if saved outside catalog), and downloaded catalog models.
         let mut mic_options: Vec<(String, String)> = Vec::new();

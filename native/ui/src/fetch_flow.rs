@@ -29,6 +29,7 @@ pub(crate) struct Answers {
     pub states: Vec<Value>,
     /// The start or the stop was answered and accepted.
     pub accepted: bool,
+    pub late_results: Vec<(RequestId, Option<String>)>,
     /// The start or the stop was refused: the core's code, or none where it gave none.
     pub refused: Option<Option<String>>,
     /// The start or the stop has just waited [`REQUEST_WAIT`] without an answer.
@@ -42,6 +43,9 @@ pub(crate) struct Fetch {
     catalog_asked: bool,
     state_read: RequestSlot,
     state_asked: Option<Instant>,
+    // Refresh requests can reset state_asked without extending an in-flight read.
+    state_sent: Option<Instant>,
+    missed_reads: u8,
     /// The newest state taken, by the core's number for it.
     observation: Option<u128>,
     /// The start or the stop on its way, and when it was sent.
@@ -114,16 +118,28 @@ impl Fetch {
             answers.catalog = reply.outcome.ok();
         }
         let mut states = Vec::new();
-        if let Some(reply) = self.state_read.poll(link)
-            && let Ok(state) = reply.outcome
-        {
-            states.push(state);
+        if let Some(reply) = self.state_read.poll(link) {
+            self.state_sent = None;
+            match reply.outcome {
+                Ok(state) => {
+                    self.missed_reads = 0;
+                    states.push(state);
+                }
+                Err(_) => self.missed_state(),
+            }
+        } else {
+            self.expire_state(now);
         }
         self.late.retain_mut(|slot| {
-            if let Some(reply) = slot.poll(link)
-                && let Ok(state) = reply.outcome
-            {
-                states.push(state);
+            if let Some(reply) = slot.poll(link) {
+                let error = match reply.outcome {
+                    Ok(state) => {
+                        states.push(state);
+                        None
+                    }
+                    Err(error) => Some(error.error_code().unwrap_or("download_failed").to_owned()),
+                };
+                answers.late_results.push((reply.id, error));
             }
             slot.is_pending()
         });
@@ -152,6 +168,27 @@ impl Fetch {
         answers
     }
 
+    fn expire_state(&mut self, now: Instant) {
+        if self.state_sent.is_some_and(|sent| now.saturating_duration_since(sent) >= REQUEST_WAIT) {
+            self.state_read.cancel();
+            self.missed_state();
+        }
+    }
+
+    fn missed_state(&mut self) {
+        self.state_sent = None;
+        self.missed_reads = self.missed_reads.saturating_add(1);
+        if self.missed_reads == 1 {
+            self.read_state_again();
+        }
+    }
+
+    pub fn progress_unavailable(&mut self) -> bool {
+        if self.missed_reads < 2 { return false; }
+        self.missed_reads = 0;
+        true
+    }
+
     /// Reads the catalog once, and the state at first and then while `busy`. Returns how long
     /// until the next read is due, or none while nothing runs.
     pub fn ask(&mut self, link: &CoreLink, now: Instant, catalog: &str, state: &str, busy: bool) -> Option<Duration> {
@@ -162,6 +199,7 @@ impl Fetch {
         let due = self.state_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY);
         if (self.state_asked.is_none() || busy) && due && !self.state_read.is_pending() {
             self.state_asked = Some(now);
+            self.state_sent = Some(now);
             self.state_read.send(link, &endpoint::get_data(state), None);
         }
         // A read on its way is not sent again: its answer wakes the screen, so until then no
@@ -171,7 +209,8 @@ impl Fetch {
         } else {
             self.state_asked.map_or(Duration::ZERO, |asked| (asked + POLL_EVERY).saturating_duration_since(now))
         };
-        busy.then_some(wait)
+        let timeout = self.state_sent.map(|sent| REQUEST_WAIT.saturating_sub(now.saturating_duration_since(sent)));
+        if busy { Some(wait.min(timeout.unwrap_or(wait))) } else { timeout }
     }
 
     /// Reads the state again at the next look: a screen that is shown again may have missed a
@@ -416,5 +455,19 @@ mod tests {
         assert!(fetch.is_newer(&state("6")));
         assert!(fetch.is_newer(&json!({})), "a state without a number is taken");
         assert!(!fetch.is_newer(&state("5")));
+    }
+
+    #[test]
+    fn a_missing_progress_reply_allows_one_new_read_then_reports_failure() {
+        let now = Instant::now();
+        let mut fetch = Fetch { state_sent: Some(now), state_asked: Some(now), ..Fetch::default() };
+        fetch.expire_state(now + REQUEST_WAIT);
+        assert!(fetch.state_asked.is_none());
+        assert!(!fetch.progress_unavailable());
+        fetch.state_sent = Some(now + REQUEST_WAIT);
+        fetch.read_state_again();
+        fetch.expire_state(now + REQUEST_WAIT * 2);
+        assert!(fetch.progress_unavailable());
+        assert!(!fetch.progress_unavailable());
     }
 }
