@@ -366,7 +366,7 @@ impl Core {
 
     /// The model picker may only fill an empty choice. A cloud engine saved during
     /// verification must neither be replaced nor have its session stopped.
-    pub(crate) fn select_local_engine_if_empty(&self) {
+    pub(crate) fn select_local_engine_if_empty(&self) -> bool {
         let _engine = self.transcription_engine_lock.lock().unwrap();
         let previous_realtime = self.realtime_toggles();
         let saved = self.config().write_json_when(keys::SELECTED_TRANSCRIPTION_ENGINE, |current| {
@@ -375,6 +375,7 @@ impl Core {
         if let Ok(Some(_)) = saved {
             self.transcription_engine_changed(Value::Null, previous_realtime);
         }
+        saved.is_ok()
     }
 
     fn transcription_engine_changed(&self, previous: Value, previous_realtime: bool) {

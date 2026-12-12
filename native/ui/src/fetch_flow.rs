@@ -47,6 +47,7 @@ pub(crate) struct Fetch {
     /// The start or the stop on its way, and when it was sent.
     request: RequestSlot,
     request_sent: Option<(Instant, RequestId)>,
+    download_start: bool,
     // Late replies refresh the list but cannot authorize an automatic apply.
     late: Vec<RequestSlot>,
     // Only the command reply identifies the job we asked for. A newer state read
@@ -77,9 +78,9 @@ impl Fetch {
         Some(id)
     }
 
-    /// Follow only the just-expired companion request, independently of later commands.
-    pub fn take_expired_companion(&mut self) -> Option<RequestSlot> {
-        self.late.pop()
+    /// Only a consented download start may resume after a timeout.
+    pub fn take_expired_download(&mut self) -> Option<RequestSlot> {
+        if self.download_start { self.late.pop() } else { None }
     }
 
     pub fn remaining(&self, now: Instant) -> Option<Duration> {
@@ -181,6 +182,7 @@ impl Fetch {
 
     /// Sends a start or a stop (`/run/<name>`).
     pub fn send(&mut self, link: &CoreLink, name: &str, request: &Value, now: Instant) {
+        self.download_start = name == "start_model_download";
         self.accepted_job = None;
         self.requested_model = request.get("id").and_then(Value::as_str).map(str::to_owned);
         let id = self.request.send(link, &endpoint::run(name), Some(request));

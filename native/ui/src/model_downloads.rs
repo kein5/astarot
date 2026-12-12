@@ -438,6 +438,14 @@ struct CompanionVad {
     job_id: Option<String>,
 }
 
+// A previously consented download, distinct from a local file check.
+struct LateStart {
+    request: RequestId,
+    slot: RequestSlot,
+    pending: PendingApply,
+    companion: Option<CompanionVad>,
+}
+
 enum Refusal {
     Code(String),
     // The same model and job can be retried before an earlier reply arrives.
@@ -523,7 +531,8 @@ pub struct ModelDownloads {
     /// After a busy refusal, only a fresh read can allow another attempt.
     retry_read: RequestSlot,
     retry_sent: Option<Instant>,
-    late_vad: Option<(RequestId, RequestSlot, PendingApply, CompanionVad)>,
+    late_start: Option<LateStart>,
+    engine_selection_failed: bool,
     /// Why a companion VAD could not be started: `(after_model, error_code)`.
     companion_error: Option<(String, String)>,
     /// What the hardware probe measured, and its reads.
@@ -612,7 +621,7 @@ impl ModelDownloads {
     /// being polled even while the user views another page.
     pub fn has_workflow(&self) -> bool {
         self.is_busy() || self.companion_vad.is_some() || !self.applying.is_empty()
-            || self.late_vad.is_some() || self.fetch.awaiting_late_reply() || self.cancellation.awaiting_late_reply()
+            || self.late_start.is_some() || self.fetch.awaiting_late_reply() || self.cancellation.awaiting_late_reply()
     }
 
     /// Whether the apply was sent and its reply has yet to be consumed.
@@ -627,6 +636,9 @@ impl ModelDownloads {
 
     /// What the core refused of the last start, check, apply or cancel, in words.
     pub fn refusal(&self) -> Option<String> {
+        if self.engine_selection_failed && self.refusal.is_none() {
+            return Some(error_words("engine_selection_failed"));
+        }
         self.refusal.as_ref().map(|notice| match notice {
             Refusal::Code(code) => error_words(code),
             Refusal::Unconfirmed(_) => error_words(fetch_flow::UNCONFIRMED),
@@ -702,12 +714,12 @@ impl ModelDownloads {
     pub fn poll_with(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) -> Option<Duration> {
         let interrupted = self.interrupted || (!link.is_ready() && self.has_workflow());
         if let Some(id) = self.fetch.expire_model_command(now, |id| link.is_pending(id)) {
-            if self.pending_apply.is_some() && self.starting_companion.as_ref().is_some_and(|cv| !cv.check_only)
-                && let Some(slot) = self.fetch.take_expired_companion()
+            if self.pending_apply.is_some()
+                && let Some(slot) = self.fetch.take_expired_download()
                 && let Some(pending) = self.pending_apply.take()
-                && let Some(cv) = self.starting_companion.take()
             {
-                self.late_vad = Some((id, slot, pending, cv));
+                let companion = if pending.target == "asr" { self.companion_vad.take() } else { self.starting_companion.take() };
+                self.late_start = Some(LateStart { request: id, slot, pending, companion });
             } else {
                 self.start_error = Some(fetch_flow::UNCONFIRMED.into());
             }
@@ -742,6 +754,9 @@ impl ModelDownloads {
         if self.companion_error.is_some() && config.is_some_and(|c| !asr_field_empty(c, "vad_model")) {
             self.companion_error = None;
         }
+        if self.engine_selection_failed && config.is_some_and(|c| c.transcription().engine.is_some()) {
+            self.engine_selection_failed = false;
+        }
         let probing = self.poll_hardware(link, now);
         let retry_wait = self.retry_sent.map(|sent| REQUEST_WAIT.saturating_sub(now.saturating_duration_since(sent)));
         [wait, workflow_wait, probing, retry_wait, self.fetch.remaining(now), self.cancellation.remaining(now)].into_iter().flatten().min()
@@ -757,42 +772,80 @@ impl ModelDownloads {
         }
     }
 
-    // A companion start was already consented to. Only its own reply can
-    // identify the VAD job, even if the ASR job has since been replaced.
-    fn poll_late_vad(&mut self, link: &CoreLink, config: Option<&Config>) {
+    // A late start may resume only the reviewed download identified by its
+    // own reply. Never bind consent to the latest job from a state read.
+    fn poll_late_start(&mut self, link: &CoreLink, config: Option<&Config>) {
         if self.pending_apply.is_some() || self.starting_companion.is_some() || self.fetch.is_pending() || self.applying.iter().any(|a| !a.expired) {
             return;
         }
-        let Some((id, mut slot, mut pending, cv)) = self.late_vad.take() else { return };
-        let Some(reply) = slot.poll(link) else {
-            if slot.is_pending() {
-                self.late_vad = Some((id, slot, pending, cv));
+        let Some(mut late) = self.late_start.take() else { return };
+        let Some(reply) = late.slot.poll(link) else {
+            if late.slot.is_pending() {
+                self.late_start = Some(late);
             }
             return;
         };
-        if matches!(self.refusal, Some(Refusal::Unconfirmed(request)) if request == id) {
+        self.finish_late_start(late, reply.outcome.map_err(|e| e.error_code().unwrap_or("download_failed").to_owned()), config);
+    }
+
+    fn finish_late_start(&mut self, late: LateStart, outcome: Result<Value, String>, config: Option<&Config>) {
+        let own_notice = matches!(self.refusal, Some(Refusal::Unconfirmed(request)) if request == late.request);
+        if own_notice {
             self.refusal = None;
         }
-        let state = match reply.outcome {
+        let state = match outcome {
             Ok(state) => state,
-            Err(error) => {
-                self.companion_error = Some((cv.after_model, error.error_code().unwrap_or("download_failed").into()));
+            Err(code) => {
+                if let Some(cv) = late.companion.filter(|cv| cv.vad_id == late.pending.id) {
+                    // Reuse the same fresh-state read, deadline and attempt count.
+                    self.starting_companion = Some(cv);
+                    self.start_error = Some(code);
+                } else if own_notice {
+                    self.refusal = Some(Refusal::Code(code));
+                }
                 return;
             }
         };
+        let mut pending = late.pending;
         pending.job_id = state["jobs"][&pending.id]["job_id"].as_str().map(str::to_owned);
         if self.fetch.is_newer(&state) {
             self.apply_state(&state);
         }
-        if pending.job_id.is_some() && config.is_some_and(|c| asr_field_empty(c, "vad_model")) {
-            self.pending_apply = Some(pending);
+        if pending.job_id.is_none() || !self.jobs.get(&pending.id).is_some_and(|job| Some(&job.job_id) == pending.job_id.as_ref()) {
+            return;
         }
+        if pending.target == "asr" {
+            if let Some(mut cv) = late.companion {
+                cv.job_id = pending.job_id.clone();
+                self.companion_vad = Some(cv);
+            }
+        } else if !config.is_some_and(|c| asr_field_empty(c, "vad_model")) {
+            return;
+        }
+        self.pending_apply = Some(pending);
+    }
+
+    /// Both timely and delayed VAD refusals use the same attempt budget.
+    fn needs_retry_read(&mut self, now: Instant) -> bool {
+        if !self.fetch.is_pending() && !self.retry_read.is_pending()
+            && let Some(cv) = self.starting_companion.take()
+            && let Some(code) = self.start_error.take()
+        {
+            self.pending_apply = None;
+            if code == "download_busy" && cv.attempts < 3 {
+                self.retry_sent = Some(now);
+                self.starting_companion = Some(cv);
+                return true;
+            }
+            self.companion_error = Some((cv.after_model, code));
+        }
+        false
     }
 
     /// Advances check-then-apply, download-then-apply and companion Silero VAD steps.
     fn advance_workflow(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) -> Option<Duration> {
         self.poll_applies(link, now);
-        self.poll_late_vad(link, config);
+        self.poll_late_start(link, config);
 
         // Track an in-flight companion VAD start/check request.
         if let Some(reply) = self.retry_read.poll(link)
@@ -809,18 +862,8 @@ impl ModelDownloads {
             }
         }
         self.expire_retry(now);
-        if !self.fetch.is_pending() && !self.retry_read.is_pending()
-            && let Some(cv) = self.starting_companion.take()
-            && let Some(code) = self.start_error.take()
-        {
-            self.pending_apply = None;
-            if code == "download_busy" && cv.attempts < 3 {
-                self.retry_sent = Some(now);
-                self.retry_read.send(link, &endpoint::get_data("model_download_state"), None);
-                self.starting_companion = Some(cv);
-            } else {
-                self.companion_error = Some((cv.after_model, code));
-            }
+        if self.needs_retry_read(now) {
+            self.retry_read.send(link, &endpoint::get_data("model_download_state"), None);
         }
 
         if let Some(cv) = &mut self.companion_vad
@@ -959,6 +1002,9 @@ impl ModelDownloads {
         // A later state read can supersede the job, but cannot undo this commit.
         let job = &state["jobs"][&apply.id];
         if job["job_id"] == apply.job_id && job["phase"] == "applied" {
+            if state["engine_selection_failed"] == true {
+                self.engine_selection_failed = true;
+            }
             self.resume_companion(apply.companion);
             if matches!(self.refusal, Some(Refusal::Unconfirmed(id)) if id == apply.request_id) {
                 self.refusal = None;
@@ -1220,6 +1266,9 @@ impl ModelDownloads {
                 expected,
             });
         }
+        if matches!(model.target.as_str(), "asr" | "vad") {
+            self.late_start = None;
+        }
         self.companion_vad = companion_vad;
         true
     }
@@ -1228,7 +1277,7 @@ impl ModelDownloads {
     pub fn cancel(&mut self, link: &CoreLink, id: &str, now: Instant) -> bool {
         let Some(job) = self.jobs.get(id).filter(|job| job.is_active() && job.phase != "cancelling") else { return false };
         if self.cancellation.is_pending() { return false; }
-        self.late_vad.take_if(|(_, _, pending, _)| pending.id == id);
+        self.late_start.take_if(|late| late.pending.id == id);
         if self.pending_apply.as_ref().is_some_and(|pa| pa.id == id) {
             self.pending_apply = None;
         }
@@ -1762,6 +1811,33 @@ mod tests {
         assert!(downloads.refusal().is_some(), "another attempt on the same job is still unconfirmed");
         downloads.finish_apply(apply(3), &state);
         assert!(downloads.refusal().is_none());
+    }
+
+    #[test]
+    fn delayed_busy_replies_retry_the_reviewed_vad_only_up_to_the_third_attempt() {
+        let now = Instant::now();
+        for attempts in 1..=3 {
+            let mut downloads = ModelDownloads::default();
+            let late = LateStart {
+                request: RequestId::for_test(1), slot: RequestSlot::default(),
+                pending: PendingApply {
+                    id: "vad".into(), target: "vad".into(), speaker: false, job_id: None, expected: json!({"model":""}),
+                },
+                companion: Some(CompanionVad {
+                    after_model: "asr".into(), asr_settled: true, vad_id: "vad".into(),
+                    check_only: false, attempts, catalog_version: "v1".into(), job_id: Some("a".into()),
+                }),
+            };
+            downloads.finish_late_start(late, Err("download_busy".into()), None);
+            assert_eq!(downloads.needs_retry_read(now), attempts < 3);
+            if attempts < 3 {
+                assert_eq!(downloads.retry_sent, Some(now));
+                assert_eq!(downloads.starting_companion.unwrap().attempts, attempts);
+            } else {
+                assert!(!downloads.is_busy());
+                assert_eq!(downloads.companion_error, Some(("asr".into(), "download_busy".into())));
+            }
+        }
     }
 
     #[test]

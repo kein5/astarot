@@ -359,8 +359,14 @@ pub(crate) fn add(b: &mut Builder<'_>) {
             select = data["select_if_empty"] == true && matches!(entry.target.as_str(), "asr" | "vad");
             core.apply_model_paths(&entry.target, &entry.id, paths, expected, listening)
         });
-        if result.is_ok() && select {
-            core.select_local_engine_if_empty();
+        if let Ok(state) = &result
+            && select && !core.select_local_engine_if_empty()
+        {
+            // The path has committed. Report the remaining step without inviting
+            // another apply of a job that is already complete.
+            let mut state = to_value(state.clone());
+            state["engine_selection_failed"] = json!(true);
+            return ok(state);
         }
         answer(result, UiErrorCode::DownloadApplyFailed.as_str())
     });
