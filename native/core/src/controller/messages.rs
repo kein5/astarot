@@ -989,12 +989,24 @@ impl Core {
                     let text = format_message(&snapshot.format_parts, sent, original);
                     // Read again as it is sent, as sending to VRChat is: a route turned off while
                     // the message was translated does not send it.
+                    let switched_off = std::cell::Cell::new(false);
                     let chatbox_current = || {
-                        current()
-                            && self.config().read(gate)
-                            && route.is_none_or(|id| self.config().read(keys::ROUTE_SWITCHES).get(id).on)
+                        if !current() {
+                            return false;
+                        }
+                        let enabled = self.config().read(gate)
+                            && route.is_none_or(|id| self.config().read(keys::ROUTE_SWITCHES).get(id).on);
+                        if !enabled {
+                            switched_off.set(true);
+                        }
+                        enabled
                     };
-                    let send = || self.messages().chatbox.lock().unwrap().send(sequence, || self.chatbox_send(&text, &chatbox_current));
+                    let send = || self.messages().chatbox.lock().unwrap().send(sequence, || {
+                        if !chatbox_current() {
+                            return Ok(false);
+                        }
+                        self.chatbox_send(&text, &chatbox_current)
+                    });
                     // A realtime final that reached the chatbox is delivered even if it expires
                     // after (`output_progress`, decision 15).
                     let sent = match output {
@@ -1013,6 +1025,12 @@ impl Core {
                     }
                     match sent {
                         Ok(Chatbox::Sent) => {}
+                        Ok(Chatbox::Withheld) if switched_off.get() => {
+                            // Same outcome as a route disabled before the first check.
+                            if spec.format == "SEND" {
+                                payload.insert("delivery_reason".into(), json!("vrchat_off"));
+                            }
+                        }
                         Ok(skipped) => {
                             // A message the order skips is one the user would not otherwise know
                             // was not sent (RR-10, #1999): the log says so, without the text, and a
@@ -1029,8 +1047,6 @@ impl Core {
 
                             if spec.realtime && spec.kind == "mic" {
                                 payload.insert("delivery_outcome".into(), json!("not_delivered"));
-                                // A disabled OSC route also withholds a message. Delivery checks
-                                // the actual publication guard when settling the row.
                             }
                         }
                         Err(_) => self.output_failed("osc", spec, id.as_ref(), &current, &mut failures),
@@ -1618,6 +1634,28 @@ mod tests {
         assert_eq!((REALTIME_SPEAKER.chatbox, REALTIME_MIC.chatbox), (None, Some(keys::SEND_MESSAGE_TO_VRC)));
         let readings = [SPEAKER, MIC, REALTIME_MIC].map(|spec| spec.readings_by_own_language);
         assert_eq!(readings, [false, true, false]);
+    }
+
+    #[test]
+    fn turning_off_vrchat_after_admission_keeps_the_same_reason_as_turning_it_off_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = super::super::test_support::core(dir.path(), super::super::Services::default());
+        let _ = super::super::routes(&core);
+        core.config().write(keys::SEND_MESSAGE_TO_VRC, true).unwrap();
+        let admitted = core.admit_message(&REALTIME_MIC, None, true);
+        let switched = std::cell::Cell::new(false);
+        let result = core.process_realtime(
+            &REALTIME_MIC, "hello", "id".into(), Arc::new(|| true), admitted, None, 0,
+            Voices { session: "session".into(), speakers: vec![], voiced_ms: None, hint: String::new() },
+            &|send| {
+                switched.set(true);
+                core.config().write(keys::SEND_MESSAGE_TO_VRC, false).unwrap();
+                send()
+            },
+        ).unwrap();
+        assert!(switched.get());
+        assert_eq!(result["delivery_reason"], "vrchat_off");
+        assert!(result["delivery_outcome"].is_null());
     }
 
     #[test]
