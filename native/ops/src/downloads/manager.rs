@@ -132,6 +132,9 @@ struct Worker {
 struct State {
     closed: bool,
     jobs: Vec<(String, Job)>,
+    // A ready job can be retried after a repair. Remember failed file checks
+    // across UI resets independently of speech server failures (#517).
+    damaged: std::collections::BTreeSet<String>,
     worker: Option<Worker>,
     apply_done: Option<Arc<Flag>>,
     response: Option<Aborter>,
@@ -365,7 +368,7 @@ impl Downloads {
     }
 
     /// `{observation_id, jobs: {id: {job_id, action, phase, received_bytes, total_bytes, paths,
-    /// error_code}}, downloaded: {id: {role: path}}}`. A start, a check, a verification, a cancel and
+    /// error_code}}, downloaded: {id: {role: path}}, unreadable: [id]}`. A start, a check, a verification, a cancel and
     /// an apply answer the same.
     pub fn state(&self) -> Json {
         self.inner.answer(&self.inner.state.lock().unwrap())
@@ -589,10 +592,16 @@ impl Downloads {
             let destination = inner.destination(&entry);
             directory(&destination)?;
             for artifact in &entry.artifacts {
-                inner.verify(&destination.join(&artifact.filename), artifact.size, &artifact.sha256, &cancel)?;
+                inner.verify(&destination.join(&artifact.filename), artifact.size, &artifact.sha256, &cancel)
+                    .inspect_err(|stop| {
+                        if matches!(stop, Stop::Failed(error) if is_damage(error)) {
+                            inner.state.lock().unwrap().damaged.insert(id.to_owned());
+                        }
+                    })?;
             }
             let mut state = inner.state.lock().unwrap();
             inner.checkpoint(&cancel)?;
+            state.damaged.remove(id);
             let job = state.checked_job(id, job_id)?;
             if job.phase != "verifying" {
                 return Err(Error::Code("download_not_ready").into());
@@ -695,9 +704,14 @@ impl Inner {
     fn answer(&self, state: &State) -> Json {
         let Json::Object(mut answer) = state.to_json() else { unreachable!("the state is an object") };
         answer.insert("downloaded", self.downloaded());
-        // On the PC, and still listed in `downloaded`, but a speech server cannot use it (#517).
-        let unreadable = self.unreadable.lock().unwrap().ids.iter().map(|(id, _)| Json::from(id.as_str())).collect::<Vec<_>>();
-        answer.insert("unreadable", unreadable);
+        // A size match in `downloaded` alone cannot clear a failed hash check.
+        let mut unreadable = self.unreadable.lock().unwrap().ids.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+        for id in &state.damaged {
+            if !unreadable.contains(id) {
+                unreadable.push(id.clone());
+            }
+        }
+        answer.insert("unreadable", unreadable.into_iter().map(Json::from).collect::<Vec<_>>());
         Json::Object(answer)
     }
 
@@ -838,7 +852,10 @@ impl Inner {
             match checked {
                 Ok(()) => {}
                 // A check only says so: getting them again is a download, with its consent.
-                Err(Stop::Failed(error)) if is_damage(&error) && !fetch => return Err(Error::Code("model_files_changed").into()),
+                Err(Stop::Failed(error)) if is_damage(&error) && !fetch => {
+                    self.state.lock().unwrap().damaged.insert(entry.id.clone());
+                    return Err(Error::Code("model_files_changed").into());
+                }
                 // Files this app published that are now damaged or missing are moved out of the
                 // way and downloaded again; anything it does not recognize stays, and fails.
                 Err(Stop::Failed(error)) if is_damage(&error) => {
@@ -924,6 +941,7 @@ impl Inner {
         // Its files are verified again: a server's failure to use them no longer stands. When the
         // files were kept, a failure found after the job was asked for is newer than what it
         // verified (a check or a verification does not try the server), and it stays.
+        state.damaged.remove(&entry.id);
         self.unreadable.lock().unwrap().clear(&entry.id, (!replaced).then_some(asked));
         if let Some(job) = state.job(&entry.id).filter(|j| j.job_id == job_id) {
             job.received_bytes = job.total_bytes;
