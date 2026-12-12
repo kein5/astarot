@@ -1102,6 +1102,8 @@ impl Overlay {
             return;
         }
         state.intro = intro;
+        // A static page can have identical bytes when the launcher stops being masked.
+        state.panel_last_raw = None;
         if intro != Intro::Playing {
             self.end_intro_flight(state);
         }

@@ -32,6 +32,17 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use crate::config::keys;
 
+/// A recognized channel takes precedence. Otherwise any nonempty SemVer prerelease
+/// identifier selects beta, and a version without one selects stable (#466).
+pub fn update_channel(named: Option<&str>, prerelease: &str) -> &'static str {
+    match named {
+        Some("beta") => "beta",
+        Some("stable") => "stable",
+        _ if prerelease.is_empty() => "stable",
+        _ => "beta",
+    }
+}
+
 /// What became of an update (`SETUP_LAUNCHED`, `SETUP_DOWNLOAD_FAILED`, `SETUP_VERIFY_FAILED`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UpdateOutcome {
