@@ -143,7 +143,16 @@ impl Core {
             let same_model = entry["model"] == "" || entry["model"] == model;
             item.insert("origin".into(), json!("user"));
             // The store did not take the key: held until the app closes, and tried again.
-            let in_memory = config.secret_in_memory(&key_entry(entry["id"].as_str().unwrap_or_default()));
+            let id = entry["id"].as_str().unwrap_or_default();
+            let slot = key_entry(id);
+            let in_memory = config.secret_in_memory(&slot);
+            // Recover a verified write whose second step (the catalog file) failed.
+            if !in_memory && entry["has_key"] == false && matches!(config.secret(&slot), Ok(Some(_))) {
+                item.insert("has_key".into(), json!(true));
+                if self.translation_catalog().set_key(id, true).is_err() {
+                    self.step("Could not record the stored key in the translation catalog");
+                }
+            }
             item.insert("key_in_memory".into(), json!(in_memory));
             // What the OpenAI-compatible engine points at now.
             item.insert("in_use".into(), json!(keyed && entry["url"] == url.as_str() && same_model));
@@ -243,8 +252,11 @@ impl Core {
         if let Some(key) = &key {
             let (catalog, marked) = (Arc::clone(catalog), id.clone());
             // Recorded for the next start, once the store holds the key (now or later this run).
+            let log = Arc::clone(&self.log);
             let on_stored = Box::new(move || {
-                let _ = catalog.set_key(&marked, true);
+                if catalog.set_key(&marked, true).is_err() {
+                    log.step("Could not record the stored key in the translation catalog", None);
+                }
             });
             if self.config().keep_secret(&key_entry(&id), key, on_stored) == Kept::InMemory {
                 self.step("Translation catalog: the key store did not take an API entry's key; it is held in memory for this run");
