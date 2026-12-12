@@ -1,8 +1,8 @@
 {
-  "updated_at": "2026-12-12T19:03:42Z",
-  "commit": "e66a2de9222a8aa3f3e6f24ca208f426ab5a5bc2",
-  "workflow_run_id": 49012320179,
-  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/49012320179",
+  "updated_at": "2026-12-12T19:18:41Z",
+  "commit": "476e59b0c3617549a109c8785b90decb968e21a0",
+  "workflow_run_id": 49013546398,
+  "workflow_run_url": "https://github.com/kein5/astarot/actions/runs/49013546398",
   "ui": {
     "lines": {
       "covered": 20168,
@@ -13,44 +13,52 @@
       "passed": true,
       "files": 224,
       "tests": 2402,
-      "failed": 0
+      "failed": 0,
+      "skipped": 0
     },
     "integration": {
       "passed": true,
       "files": 253,
-      "tests": 2179,
-      "failed": 0
+      "tests": 2181,
+      "failed": 0,
+      "skipped": 0
     },
     "other": {
       "passed": true,
       "files": 2,
       "tests": 58,
-      "failed": 0
+      "failed": 0,
+      "skipped": 0
     }
   },
   "rust_coverage": {
-    "covered": 110916,
-    "count": 129201,
-    "pct": 85.85,
-    "measured_crates": 30
+    "covered": 111496,
+    "count": 129786,
+    "pct": 85.91,
+    "measured_crates": 30,
+    "target_crates": 30,
+    "tests_failed_crates": 0
   },
   "status": {
     "jobs": {
       "crates (windows-latest)": "success",
-      "core-integration (windows-latest)": "success",
-      "rust-coverage": "success",
-      "headless (ubuntu-latest)": "success",
       "integration (windows-latest)": "success",
+      "headless (ubuntu-latest)": "success",
+      "integration (ubuntu-latest)": "success",
+      "core-integration (windows-latest)": "failure",
+      "rust-coverage": "success",
       "headless (windows-latest)": "success",
       "core-integration (ubuntu-latest)": "success",
-      "integration (ubuntu-latest)": "success",
       "crates (ubuntu-latest)": "success"
     },
     "src_tauri_passed": true,
-    "reasons": [],
-    "unit_passed": true,
-    "integration_passed": true,
-    "tauri_sha": "e66a2de9222a8aa3f3e6f24ca208f426ab5a5bc2",
+    "reasons": [
+      "core-integration (windows-latest): failure",
+      "integration tests failed"
+    ],
+    "unit_passed": null,
+    "integration_passed": false,
+    "tauri_sha": "476e59b0c3617549a109c8785b90decb968e21a0",
     "tauri_same_sha": true
   }
 }
