@@ -6,7 +6,7 @@
 adaptive
 
 ## Product purpose
-A desktop communication application with a Rust backend (up to 0.4.x the backend was a bundled Python program). It combines chat translation, transcription, text-to-speech and optional voice conversion for VRChat. Stable 0.8.x releases use React 19 in Tauri's desktop WebView. Starting with the 0.9.0 beta, beta packages contain only the native CPUI app. The desktop and VR UI is moving to native Rust on CPUI ([ADR-021](docs/adr/adr-021-native-ui-on-cpui.md)).
+A desktop communication application with a Rust backend (up to 0.4.x the backend was a bundled Python program). It combines chat translation, transcription, text-to-speech and optional voice conversion for VRChat. Stable 0.8.x releases use React 19 in Tauri's desktop WebView. The [0.9.0-beta.1 release](https://github.com/kein5/astarot/releases/tag/v0.9.0-beta.1) ships only the native CPUI app. The desktop and VR UI is moving to native Rust on CPUI ([ADR-021](docs/adr/adr-021-native-ui-on-cpui.md)).
 
 In the CPUI beta, users type messages in the control panel or Quick Chat. Choosing what to use filters Settings and leaves all six panel switches in place. Users can stop speech and mute output from the panel.
 
@@ -33,7 +33,7 @@ Keyboard access, visible focus, readable contrast, reduced motion, long Japanese
 adaptive
 
 ## 製品の目的
-Rustのバックエンドを持つ、デスクトップで会話に使うアプリです（0.4.xまでは、同梱したPythonのプログラムがバックエンドでした）。VRChat向けに、チャットの翻訳、音声認識、テキスト読み上げ、任意で使う声質変換をまとめています。安定版の0.8.xでは、TauriのWebViewでReact 19の画面を表示します。0.9.0のベータから、ベータ版のパッケージにはCPUIのアプリだけが入ります。デスクトップとVRのUIは、CPUIによるRustネイティブへ移している途中です（[ADR-021](docs/adr/adr-021-native-ui-on-cpui.md)）。
+Rustのバックエンドを持つ、デスクトップで会話に使うアプリです（0.4.xまでは、同梱したPythonのプログラムがバックエンドでした）。VRChat向けに、チャットの翻訳、音声認識、テキスト読み上げ、任意で使う声質変換をまとめています。安定版の0.8.xでは、TauriのWebViewでReact 19の画面を表示します。[0.9.0-beta.1](https://github.com/kein5/astarot/releases/tag/v0.9.0-beta.1)の配布物にはCPUIのアプリだけが入っています。デスクトップとVRのUIは、CPUIによるRustネイティブへ移している途中です（[ADR-021](docs/adr/adr-021-native-ui-on-cpui.md)）。
 
 CPUIのベータ版では、パネルかチャット入力の小窓でメッセージを入力します。用途に合わせて設定項目を絞っても、パネルには6個のスイッチが残ります。パネルから読み上げを止めたり音声出力をミュートしたりできます。
 
