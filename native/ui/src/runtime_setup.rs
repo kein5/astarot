@@ -207,6 +207,12 @@ impl RuntimeSetup {
         self.fetch.is_pending() || self.jobs.values().any(Job::is_active)
     }
 
+    /// Whether a runtime fetched during this run waits for ASTAROT to start again before it can
+    /// take effect.
+    pub fn waits_for_restart(&self) -> bool {
+        self.jobs.values().any(|job| job.phase == "restart_required")
+    }
+
     /// The runtime whose review is open.
     pub fn reviewed(&self) -> Option<&str> {
         self.review.as_ref().map(|review| review.runtime.as_str())

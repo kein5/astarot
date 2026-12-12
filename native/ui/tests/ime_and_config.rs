@@ -360,9 +360,9 @@ fn layout_keeps_usable_body_height_at_400x300_200_percent_and_860x640_100_percen
         "860x640 body_rect.h too small: {:?}",
         normal_layout.body_rect
     );
-    assert!(
-        normal_layout.footer_rect.y + normal_layout.footer_rect.h <= 640.5,
-        "860x640 footer overflows viewport: {:?}",
+    assert_eq!(
+        normal_layout.footer_rect.h, 0.0,
+        "860x640 diagnostic footer stays hidden without errors or developer tools: {:?}",
         normal_layout.footer_rect
     );
 
@@ -393,7 +393,7 @@ fn layout_keeps_usable_body_height_at_400x300_200_percent_and_860x640_100_percen
         "400x300 @ 200% body scroll must not collapse: {:?}",
         min_layout.body_rect
     );
-    assert!(min_layout.footer_rect.h > 0.0);
+    assert_eq!(min_layout.footer_rect.h, 0.0);
     assert_eq!(config.read(keys::UI_SCALING), 225);
 
     config.close();
@@ -1199,7 +1199,9 @@ fn settings_screen_shows_the_developer_tools_only_when_asked() {
     assert!(!buttons.iter().any(|name| name == "今すぐ保存" || name == "コアから再読み込み" || name == "選択"), "{buttons:?}");
     assert!(!has(&texts, "コア設定一覧"));
     assert!(!has(&texts, "AUTH_KEYS ="), "no saved value is listed");
-    assert!(has(&texts, "設定を読み込みました"), "the status line stays");
+    assert!(!has(&texts, "設定を読み込みました"), "diagnostic footer stays hidden without developer tools or errors");
+    assert!(buttons.iter().any(|name| name == "読み上げを停止"), "top bar stop stays visible: {buttons:?}");
+    assert!(has(&texts, "このページの変更はすぐに反映されます"), "top bar immediate-apply notice stays visible");
 
     let (buttons, texts) = said(true);
     for name in ["今すぐ保存", "コアから再読み込み", "選択"] {
@@ -1419,14 +1421,18 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
     assert!(frame_at(&mut ctx, &mut target, &mut app, 0).drawn);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 16);
 
-    // The translation page; the descriptions of the appearance page are checked at the end.
+    // The top bar shows the immediate-apply notice directly (DESIGN.md), while row descriptions
+    // stay out of sight in tooltips.
+    let nodes = ctx.accessibility().nodes;
+    assert!(
+        nodes.iter().any(|(_, n)| n.value() == Some("このページの変更はすぐに反映されます")),
+        "top bar immediate-apply notice should be visible"
+    );
     let hidden_descriptions = [
-        "このページの変更はすぐに反映されます",
         "LLM で翻訳するときに添える指示",
         "翻訳の処理に使うデバイス",
         "選んだデバイスで使える処理タイプ",
     ];
-    let nodes = ctx.accessibility().nodes;
     for desc in hidden_descriptions {
         assert!(
             !nodes
@@ -1468,15 +1474,15 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
 
     assert_eq!(tooltip_text(&mut ctx), None, "no tooltip should be open initially");
 
-    // Keyboard focus path: Tab 1 focuses section_header's info mark; past the search, the uses
-    // and the menu, Tab focuses the first setting control (TextInput), then the compute-device
-    // Select.
+    // Keyboard focus path: Tab 1 focuses the top bar's Stop speech button (revealing its tooltip);
+    // past the search, the uses and the menu, Tab focuses the first setting control (TextInput),
+    // then the compute-device Select.
     ctx.input.push_key(Key::Tab);
     let _ = frame_at(&mut ctx, &mut target, &mut app, 20);
     assert_eq!(
         tooltip_text(&mut ctx).as_deref(),
-        Some("このページの変更はすぐに反映されます"),
-        "focusing section_header info mark must reveal subtitle tooltip"
+        Some("いま止めるものはありません。読み上げている間や、読み上げを待っている間に押せます。"),
+        "focusing top bar stop button must reveal its scope tooltip"
     );
     let _ = tab_to(&mut ctx, &mut target, &mut app, "追加の指示");
     assert_eq!(
@@ -1519,15 +1525,6 @@ fn settings_screen_moves_inline_descriptions_to_tooltips() {
         Some("翻訳の処理に使うデバイス")
     );
     maybe_dump_ppm("tooltip_01_hover_compute_device", &target);
-
-    // Moving to the page heading shows the section_header subtitle in a tooltip.
-    ctx.input.pointer = Some(label_center(&astarot_ui::settings::PAGE_HEADING.to_string()));
-    let _ = frame_at(&mut ctx, &mut target, &mut app, 1276);
-    let _ = frame_at(&mut ctx, &mut target, &mut app, 1292);
-    assert_eq!(
-        tooltip_text(&mut ctx).as_deref(),
-        Some("このページの変更はすぐに反映されます")
-    );
 
     // The appearance page keeps its descriptions out of sight in the same way.
     ctx.input.pointer = None;
@@ -1692,4 +1689,54 @@ fn the_controls_of_a_row_with_a_description_carry_it() {
     assert!(focused_rows >= 10, "only {focused_rows} focused controls opened their row's tooltip");
 
     config.close();
+}
+
+#[test]
+fn settings_top_bar_shows_stop_mute_and_applies_now_and_hides_diagnostic_footer_without_errors() {
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = open_temp_config(dir.path());
+    let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+
+    // At 870x654: Stop speech, short Mute, and "Changes on this page apply at once" are visible;
+    // diagnostic footer stays hidden.
+    let mut target = Offscreen::new(870.0, 654.0, 1.0).expect("870x654");
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    let _ = ctx.frame(&mut target, &mut app);
+    let _ = ctx.frame(&mut target, &mut app);
+    let nodes = ctx.accessibility().nodes;
+    assert!(nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("読み上げを停止")));
+    assert!(nodes.iter().any(|(_, n)| n.role() == Role::Button && n.label() == Some("ASTAROTの音声出力をミュート")));
+    assert!(nodes.iter().any(|(_, n)| n.value() == Some("このページの変更はすぐに反映されます")));
+    assert!(!nodes.iter().any(|(_, n)| n.value().is_some_and(|v| v.contains("設定を読み込みました"))));
+
+    // On About without pending restarts, the immediate-apply notice is omitted.
+    open_page(&mut ctx, &mut target, &mut app, PageId::AboutVrct);
+    let nodes = ctx.accessibility().nodes;
+    assert!(!nodes.iter().any(|(_, n)| n.value() == Some("このページの変更はすぐに反映されます")));
+
+    // Attempting to open the hidden Talk AI stub page falls back to the default page.
+    app.settings_frame_mut().open_page(PageId::TalkAi);
+    let _ = ctx.frame(&mut target, &mut app);
+    let _ = ctx.frame(&mut target, &mut app);
+    assert_eq!(app.settings_frame().page(), PageId::Translation);
+
+    // When a save/load error exists, the footer appears with the failure readout.
+    let err_dir = tempfile::tempdir().expect("err tempdir");
+    std::fs::create_dir(err_dir.path().join("config.json")).expect("blocking dir");
+    let err_config = open_temp_config(err_dir.path());
+    let mut err_app = SettingsApp::new(Arc::clone(&err_config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+        .with_close_config_on_exit(false)
+        .with_bench_disabled();
+    let mut err_ctx = Context::new(err_app.theme().to_cpui_theme());
+    let _ = err_ctx.frame(&mut target, &mut err_app);
+    let _ = err_ctx.frame(&mut target, &mut err_app);
+    assert!(err_app.last_layout().expect("settled error layout").footer_rect.h > 0.0);
+
+    config.close();
+    err_config.close();
 }

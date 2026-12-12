@@ -5,8 +5,7 @@
 //! The rules are the shipping app's (`Appearance.tsx`, `ThemePicker.tsx`, `themes.ts`,
 //! `OverlayFontFamily.tsx`):
 //!
-//! - The language is one of the two the app is written in. This app takes its language when it
-//!   starts, so a change is offered with a restart.
+//! - The language is one of the two the app is written in and switches at once without a restart.
 //! - The theme is one of the presets or the user's own two colors. Choosing a preset keeps the
 //!   user's colors for later. A color is sent only as `#` and six hex digits, in lower case; a
 //!   preset this version does not know shows as the default one.
@@ -19,14 +18,13 @@
 
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::companion::LIST_SEPARATOR;
-use astarot_i18n::keys::config_page::common::restart_offer as restart_text;
 use astarot_i18n::keys::config_page::vr::overlay_font_family as font_text;
 use astarot_i18n::keys::config_page::{appearance as text, others};
 use astarot_i18n::keys::cpui::settings::appearance as own_text;
 use astarot_i18n::{Key, tr};
 use cpui::Ui;
 use segal_cpui::themes::{CUSTOM_PRESET, DEFAULT_PRESET, PRESETS};
-use segal_cpui::{ReadoutTone, SegalTheme, restart_offer, setting_group, status_readout};
+use segal_cpui::{ReadoutTone, SegalTheme, setting_group, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
@@ -198,16 +196,19 @@ impl AppearancePage {
         }
     }
 
-    /// Draws the language and the theme. Answers whether "Restart now" was pressed.
+    /// Draws the language and the theme. Returns whether a restart was requested.
     pub fn show_look(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) -> bool {
         let ready = link.is_some_and(CoreLink::is_ready);
-        let mut restart = false;
+        let restart = false;
         page.section(ui, sections::APPEARANCE_LOOK, |ui, page| {
             setting_group(ui, theme, &tr!(text::SECTION_LABEL_DISPLAY).to_string(), |ui| {
-                // The language of the screen.
+                // The language of the screen switches immediately without restarting.
                 let saved: String = config.read(keys::UI_LANGUAGE);
                 let options: Vec<(String, String)> = LANGUAGES.iter().map(|(id, name)| ((*id).to_owned(), (*name).to_owned())).collect();
                 let refusal = self.writes.refusal(rows::LANGUAGE).map(str::to_owned);
+                if refusal.is_some() && saved != astarot_i18n::language() {
+                    astarot_i18n::switch_language(ui, &saved);
+                }
                 let chosen = choice_row(
                     ui,
                     theme,
@@ -224,13 +225,7 @@ impl AppearancePage {
                 );
                 if let (Some(language), Some(link)) = (chosen, link) {
                     self.writes.send(link, rows::LANGUAGE, &endpoint::set_data("ui_language"), Some(&json!(language)));
-                    ui.request_repaint();
-                }
-                // The screen keeps the language it started in: the saved one shows after a restart.
-                if saved != astarot_i18n::language() {
-                    let response = restart_offer(ui, theme, &tr!(restart_text::BADGE).to_string(), &tr!(restart_text::RESTART_NOW).to_string(), None);
-                    page.tab_stop(&response);
-                    restart = response.clicked();
+                    astarot_i18n::switch_language(ui, &language);
                 }
 
                 // The theme: a preset, or the user's own two colors.

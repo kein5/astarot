@@ -1380,13 +1380,12 @@ fn the_appearance_page_shows_the_language_the_theme_and_how_messages_are_sent() 
     let restart_now = astarot_i18n::keys::config_page::common::restart_offer::RESTART_NOW.to_string();
     assert!(stage.find(Role::Button, &restart_now).is_none(), "the screen is in the saved language");
 
-    // Another language saved: it shows after a restart, which is offered and not made.
+    // Another language saved: switches at once with no restart offer.
     stage.app.config.write(keys::UI_LANGUAGE, "ja".to_string()).expect("saved");
     stage.frames(3);
     assert_eq!(stage.node(Role::ComboBox, "UI language").value(), Some("日本語"));
+    assert!(stage.find(Role::Button, &restart_now).is_none(), "language switches without a restart");
     assert!(!stage.app.restart);
-    stage.click(Role::Button, &restart_now);
-    assert!(stage.app.restart);
 
     // The user's own theme: its two colors, as they are saved.
     stage.app.config.write(keys::THEME, serde_json::json!({ "preset": "custom", "custom": { "base": "#14203a", "accent": "#6ea8fe" } })).expect("saved");

@@ -85,10 +85,13 @@ pub struct PageSpec {
     /// The experimental feature the page exists with: off, the page is in neither the menu nor
     /// the settings.
     pub feature: Option<&'static str>,
+    /// Unimplemented stub page kept in the catalog for future work but hidden from navigation and
+    /// search in the shipping CPUI app.
+    pub hidden: bool,
 }
 
 const fn page(id: PageId, group: PageGroup, always: bool) -> PageSpec {
-    PageSpec { id, group, always, tucked: false, feature: None }
+    PageSpec { id, group, always, tucked: false, feature: None, hidden: false }
 }
 
 /// Every page, in the menu's order (`SETTINGS_PAGES` of the Tauri UI's catalog).
@@ -97,7 +100,7 @@ pub const PAGES: [PageSpec; 16] = [
     page(PageId::Transcription, PageGroup::Conversation, false),
     page(PageId::Vrchat, PageGroup::Conversation, false),
     page(PageId::Vr, PageGroup::Conversation, false),
-    page(PageId::TalkAi, PageGroup::Conversation, true),
+    PageSpec { hidden: true, ..page(PageId::TalkAi, PageGroup::Conversation, true) },
     PageSpec { feature: Some("saved_phrases"), ..page(PageId::SavedPhrases, PageGroup::Conversation, true) },
     page(PageId::Tts, PageGroup::VoiceAndReading, false),
     page(PageId::Rvc, PageGroup::VoiceAndReading, false),

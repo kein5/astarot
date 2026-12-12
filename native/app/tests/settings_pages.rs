@@ -1417,22 +1417,25 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     assert_eq!(theme_of(&stage)["preset"], "custom");
     assert_eq!(theme_of(&stage)["custom"]["base"], own["base"]);
 
-    // The language: saved, and offered with a restart, since the screen keeps the one it has.
+    // The language: saved and applied immediately without requiring a restart.
     stage.frames_until("the rows are free again", |stage| !stage.node(Role::ComboBox, "UI language").is_disabled());
     stage.tab_to(Role::ComboBox, "UI language");
     stage.key(Key::Down);
     stage.frames_until("the core saves the language", |stage| stage.app.config().read(keys::UI_LANGUAGE) == "ja");
+    assert_eq!(astarot_i18n::language(), "ja", "UI language switches immediately");
+    stage.frames_until("Japanese labels appear immediately", |stage| stage.find(Role::Button, "詳細設定").is_some());
     let restart_now = astarot_i18n::keys::config_page::common::restart_offer::RESTART_NOW.to_string();
-    stage.frames_until("a restart is offered", |stage| stage.find(Role::Button, &restart_now).is_some());
+    assert!(stage.find(Role::Button, &restart_now).is_none(), "no restart offer for UI language");
 
     // Behind "More settings": how the message box sends, and the reading aids.
-    stage.click(Role::Button, "More settings");
-    let send = "Send message button";
-    stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, send).is_disabled());
-    stage.tab_to(Role::ComboBox, send);
+    stage.click(Role::Button, "詳細設定");
+    let send = astarot_i18n::keys::config_page::appearance::send_message_button_type::LABEL.to_string();
+    stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, &send).is_disabled());
+    stage.tab_to(Role::ComboBox, &send);
     stage.key(Key::Down);
     stage.frames_until("the core saves how it sends", |stage| stage.app.config().read(keys::SEND_MESSAGE_BUTTON_TYPE) == "show_and_disable_enter_key");
-    stage.tab_to(Role::Switch, "Show hiragana");
+    let hiragana = astarot_i18n::keys::config_page::others::convert_message_to_hiragana::LABEL.to_string();
+    stage.tab_to(Role::Switch, &hiragana);
     stage.key(Key::Space);
     stage.frames_until("the core saves the reading aid", |stage| stage.app.config().read(keys::CONVERT_MESSAGE_TO_HIRAGANA));
     assert!(!stage.app.config().read(keys::CONVERT_MESSAGE_TO_ROMAJI));

@@ -317,10 +317,15 @@ impl SettingsFrame {
                 usage.surfaced.push(*page);
             }
         }
-        // A page that went away with its experimental feature gives way to the page with the
-        // feature's switch.
+        // A page that is unavailable (an unimplemented stub or an experimental feature that was
+        // turned off) gives way to Experimental Features when gated by a feature, or the default
+        // page otherwise.
         if !usage.has_page(self.page) {
-            self.open_page(PageId::ExperimentalFeatures);
+            self.open_page(if self.page.spec().feature.is_some() {
+                PageId::ExperimentalFeatures
+            } else {
+                PageId::default()
+            });
         }
         if self.reveal.is_some_and(|reveal| {
             cx.absent_sections.contains(&reveal.entry.section) || !usage.has_page(reveal.entry.page)
@@ -440,7 +445,9 @@ impl SettingsFrame {
         }
 
         let absent = cx.absent_sections;
-        let results = search::search(&self.query, astarot_i18n::language(), |entry| !absent.contains(&entry.section));
+        let results = search::search(&self.query, astarot_i18n::language(), |entry| {
+            !entry.page.spec().hidden && !absent.contains(&entry.section)
+        });
         if focused {
             let pressed = |key: Key| ui.input().keys.contains(&key);
             let count = results.len();
