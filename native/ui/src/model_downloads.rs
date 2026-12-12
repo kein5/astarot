@@ -663,6 +663,9 @@ impl ModelDownloads {
         }
         match &self.refusal {
             Some(Refusal::Code(code)) => messages.push(error_words(code)),
+            Some(Refusal::Unconfirmed(id)) if self.applying.iter().any(|apply| apply.request_id == *id) => {
+                messages.push(error_words("model_apply_unconfirmed"));
+            }
             Some(Refusal::Unconfirmed(id)) if !self.late_starts.iter().any(|late| late.request == *id) => {
                 messages.push(error_words(fetch_flow::UNCONFIRMED));
             }
@@ -742,7 +745,6 @@ impl ModelDownloads {
 
     /// Polls catalog/state/hardware and advances any user-initiated apply or companion VAD step.
     pub fn poll_with(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) -> Option<Duration> {
-        let interrupted = self.interrupted || (!link.is_ready() && (self.has_workflow() || self.review.is_some()));
         if let Some(id) = self.fetch.expire_model_command(now, |id| link.is_pending(id)) {
             // Even when the mic already has a path, the review may still
             // authorize a companion VAD after this specific ASR job.
@@ -765,12 +767,12 @@ impl ModelDownloads {
         let cancel_expired = self.cancellation.expire_model_command(now, |id| link.is_pending(id));
         let wait = fetch_flow::poll_while(self, link, now, |list| {
             list.is_busy() || list.jobs.values().any(Job::is_active)
-        });
+        }, Self::reset_for_link);
         if !link.is_ready() {
-            self.interrupted = interrupted;
+            fetch_flow::sync_ready(self, false, Self::reset_for_link);
             return wait;
         }
-        if interrupted {
+        if self.interrupted {
             self.interrupted = false;
             self.refusal = Some(Refusal::Code("model_selection_interrupted".into()));
         }
@@ -1978,6 +1980,10 @@ mod tests {
         assert!(downloads.is_busy());
         assert!(!downloads.applying[0].expire(now + REQUEST_WAIT - Duration::from_millis(1)));
         assert!(downloads.applying[0].expire(now + REQUEST_WAIT));
+        downloads.refusal = Some(Refusal::Unconfirmed(RequestId::for_test(1)));
+        let warning = error_words("model_apply_unconfirmed");
+        assert_ne!(warning, "model_apply_unconfirmed");
+        assert_eq!(downloads.refusal(), Some(warning));
         assert!(!downloads.is_busy());
         assert!(downloads.has_workflow());
         assert!(downloads.companion_vad.is_none());
@@ -2070,8 +2076,10 @@ mod tests {
         assert!(!downloads.has_workflow());
         assert_ne!(error_words("model_selection_interrupted"), "model_selection_interrupted");
         let mut reviewing = ModelDownloads::default();
+        fetch_flow::sync_ready(&mut reviewing, true, ModelDownloads::reset_for_link);
         reviewing.review_for_test("asr", None);
-        reviewing.reset_for_link();
+        fetch_flow::sync_ready(&mut reviewing, false, ModelDownloads::reset_for_link);
+        fetch_flow::sync_ready(&mut reviewing, true, ModelDownloads::reset_for_link);
         assert!(reviewing.interrupted);
         assert!(reviewing.reviewed().is_none());
     }

@@ -366,16 +366,23 @@ pub(crate) use fetched;
 /// runs, and takes the answers. Starts nothing. A core that came or went starts the list anew.
 /// Returns how long until the next read is due, or none while nothing runs.
 pub(crate) fn poll<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant) -> Option<Duration> {
-    poll_while(list, link, now, T::is_busy)
+    poll_while(list, link, now, T::is_busy, |list| *list = T::default())
+}
+
+/// Capture interrupted work at the same transition that clears the list.
+pub(crate) fn sync_ready<T: Fetched>(list: &mut T, ready: bool, reset: impl FnOnce(&mut T)) {
+    if ready != list.fetch().was_ready {
+        reset(list);
+        list.fetch().was_ready = ready;
+    }
 }
 
 /// Reading progress can outlive the timeout that releases a page's controls.
-pub(crate) fn poll_while<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant, keep_reading: impl FnOnce(&T) -> bool) -> Option<Duration> {
+pub(crate) fn poll_while<T: Fetched>(
+    list: &mut T, link: &CoreLink, now: Instant, keep_reading: impl FnOnce(&T) -> bool, reset: impl FnOnce(&mut T),
+) -> Option<Duration> {
     let ready = link.is_ready();
-    if ready != list.fetch().was_ready {
-        *list = T::default();
-        list.fetch().was_ready = ready;
-    }
+    sync_ready(list, ready, reset);
     if !ready {
         return None;
     }
