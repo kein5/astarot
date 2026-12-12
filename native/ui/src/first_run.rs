@@ -226,8 +226,6 @@ pub struct FirstRun {
     end: RequestSlot,
     stop_auto_open: RequestSlot,
     language: RequestSlot,
-    /// Previous UI language to restore if the core refuses `ui_language`.
-    language_revert: Option<String>,
     /// The display settings "Next" turns on in the core: the captions in VR, the desktop
     /// captions' look.
     vr_captions: RequestSlot,
@@ -312,15 +310,7 @@ impl FirstRun {
             self.pending = value.as_bool().or(self.pending);
         }
         let _ = self.stop_auto_open.poll(link);
-        if let Some(reply) = self.language.poll(link) {
-            if reply.outcome.is_err() {
-                if let Some(previous) = self.language_revert.take() {
-                    astarot_i18n::set_language(&previous);
-                }
-            } else {
-                self.language_revert = None;
-            }
-        }
+        let _ = self.language.poll(link);
         let _ = self.vr_captions.poll(link);
         let _ = self.desktop_look.poll(link);
         if !self.asked {
@@ -410,9 +400,7 @@ impl FirstRun {
         if language != saved
             && let Some(link) = link
         {
-            self.language_revert = Some(saved.clone());
             self.language.send(link, &endpoint::set_data("ui_language"), Some(&json!(language)));
-            astarot_i18n::switch_language(ui, &language);
         }
 
         // Where the app is used.

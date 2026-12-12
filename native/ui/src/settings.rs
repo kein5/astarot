@@ -162,6 +162,16 @@ struct ConfigRow {
     display: String,
 }
 
+/// Apply only a change the core saved. Both language selectors can lose their pending
+/// requests when the core stops, and neither should have to undo a preview in that case.
+pub fn apply_saved_language(ui: &mut Ui<'_>, config: &Config, applied: &mut String) {
+    let saved: String = config.read(keys::UI_LANGUAGE);
+    if saved != *applied {
+        *applied = saved;
+        astarot_i18n::switch_language(ui, applied);
+    }
+}
+
 /// CPUI application hosting the representative ASTAROT Settings screen.
 pub struct SettingsApp {
     config: Arc<Config>,
@@ -1580,6 +1590,12 @@ impl App for SettingsApp {
         let voice_state = self.voice.state().clone();
         let config_path_text = self.config.path().display().to_string();
         let page_heading = PAGE_HEADING.to_string();
+        // The top bar follows a setup even after the user leaves Advanced.
+        if let Some(link) = &self.core_link
+            && let Some(wait) = self.runtimes.poll(link, Instant::now())
+        {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        }
         let waits_for_restart = self.font_waits_for_restart()
             || self.compute_device_waits_for_restart()
             || self.runtimes.waits_for_restart();
@@ -1921,12 +1937,7 @@ impl App for SettingsApp {
             ui.set_theme(self.theme.to_cpui_theme());
             ui.request_repaint();
         }
-        // A UI language saved since the last frame takes effect at once without a restart.
-        let saved_language: String = self.config.read(keys::UI_LANGUAGE);
-        if saved_language != self.applied_language {
-            self.applied_language = saved_language;
-            astarot_i18n::switch_language(ui, &self.applied_language);
-        }
+        apply_saved_language(ui, &self.config, &mut self.applied_language);
 
         if let Some(prev_unified) = self.prev_unified_scroll
             && prev_unified == use_unified_scroll
@@ -3864,13 +3875,6 @@ impl SettingsApp {
             // holds: the list only reads, and a setup starts from its review alone.
             page.section(ui, sections::RUNTIME_SETUP, |ui, page| {
                 setting_group(ui, theme, &tr!(runtime_text::WARNING_TITLE).to_string(), |ui| {
-                    let now = Instant::now();
-                    let link = self.core_link.clone();
-                    if let Some(link) = &link
-                        && let Some(wait) = self.runtimes.poll(link, now)
-                    {
-                        ui.request_repaint_after(wait.max(Duration::from_millis(16)));
-                    }
                     self.runtimes.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
                 });
             });

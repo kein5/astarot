@@ -34,6 +34,7 @@ use support::{Run, Stage, TIMEOUT, eventually};
 
 /// Hosts the frame of the settings over a running core, as the settings window does.
 struct Host {
+    applied_language: String,
     frame: SettingsFrame,
     link: Arc<CoreLink>,
     theme: SegalTheme,
@@ -119,6 +120,7 @@ impl Host {
 
 impl App for Host {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        let before = astarot_i18n::language();
         let theme = self.theme;
         let (width, _) = ui.window_size();
         let link = Arc::clone(&self.link);
@@ -258,6 +260,8 @@ impl App for Host {
                 }
             });
         });
+        assert_eq!(astarot_i18n::language(), before, "a selector must not preview an unconfirmed language");
+        astarot_ui::settings::apply_saved_language(ui, config, &mut self.applied_language);
         self.frame = frame;
     }
 }
@@ -272,7 +276,8 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
+    let applied_language = config.read(keys::UI_LANGUAGE);
+    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -1421,7 +1426,9 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     stage.frames_until("the rows are free again", |stage| !stage.node(Role::ComboBox, "UI language").is_disabled());
     stage.tab_to(Role::ComboBox, "UI language");
     stage.key(Key::Down);
-    stage.frames_until("the core saves the language", |stage| stage.app.config().read(keys::UI_LANGUAGE) == "ja");
+    stage.frames_until("the saved language reaches the screen", |stage| {
+        stage.app.config().read(keys::UI_LANGUAGE) == "ja" && stage.app.applied_language == "ja"
+    });
     assert_eq!(astarot_i18n::language(), "ja", "UI language switches immediately");
     stage.frames_until("Japanese labels appear immediately", |stage| stage.find(Role::Button, "詳細設定").is_some());
     let restart_now = astarot_i18n::keys::config_page::common::restart_offer::RESTART_NOW.to_string();

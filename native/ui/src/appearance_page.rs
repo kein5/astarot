@@ -206,9 +206,6 @@ impl AppearancePage {
                 let saved: String = config.read(keys::UI_LANGUAGE);
                 let options: Vec<(String, String)> = LANGUAGES.iter().map(|(id, name)| ((*id).to_owned(), (*name).to_owned())).collect();
                 let refusal = self.writes.refusal(rows::LANGUAGE).map(str::to_owned);
-                if refusal.is_some() && saved != astarot_i18n::language() {
-                    astarot_i18n::switch_language(ui, &saved);
-                }
                 let chosen = choice_row(
                     ui,
                     theme,
@@ -225,7 +222,6 @@ impl AppearancePage {
                 );
                 if let (Some(language), Some(link)) = (chosen, link) {
                     self.writes.send(link, rows::LANGUAGE, &endpoint::set_data("ui_language"), Some(&json!(language)));
-                    astarot_i18n::switch_language(ui, &language);
                 }
 
                 // The theme: a preset, or the user's own two colors.

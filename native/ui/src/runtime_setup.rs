@@ -227,7 +227,7 @@ impl RuntimeSetup {
         })
     }
 
-    /// Once a frame while the list is shown: reads what is due and takes the answers
+    /// Once a frame for the settings top bar and the list: reads what is due and takes the answers
     /// ([`fetch_flow::poll`]). Starts nothing.
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
         fetch_flow::poll(self, link, now)
@@ -486,6 +486,18 @@ mod tests {
         assert_eq!(error_words("vc_runtime_libraries_failed", "voicevox"), "VOICEVOX CORE, its ONNX Runtime or the dictionary could not be fetched, or they do not match the pinned versions. Check your network and free space.");
         assert_eq!(error_words("vc_runtime_space", "voicevox"), "Not enough free space. Free some on the destination drive and start again.");
         assert_eq!(error_words("unheard_of", "rvc"), "unheard_of");
+    }
+
+    #[test]
+    fn a_finished_setup_can_still_require_a_restart() {
+        let mut setup = RuntimeSetup::new();
+        for (id, phase) in [(1, "libraries"), (2, "restart_required"), (3, "ready")] {
+            setup.set_for_test(&catalog(), &json!({
+                "observation_id": id.to_string(),
+                "jobs": { "onnxruntime-directml": { "job_id": "j", "phase": phase } }
+            }));
+            assert_eq!(setup.waits_for_restart(), phase == "restart_required", "{phase}");
+        }
     }
 
     #[test]
