@@ -29,7 +29,6 @@ getrandom = "=0.4.3"
 # Local times in file names and the conversation log (src/local_time.rs). The newest release that
 # had been out for 14 days (2026-11-21, #879; docs/development.md); chrono is unmaintained.
 jiff = { workspace = true }
-semver = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 # The backend answered with Python dicts, whose keys keep their order; the UI shows some of
 # them in that order (the translation weights, the initialization snapshot). See README.md.

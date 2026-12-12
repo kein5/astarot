@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, Runtime, Url, WebviewWindow};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
-use astarot_core::controller::updates::{SoftwareUpdates, UpdateOutcome, channel_of, no_update, update_channel};
+use astarot_core::controller::updates::{SoftwareUpdates, UpdateOutcome, no_update, update_channel};
 use astarot_error_codes::{Detail, DiagnosticCause};
 
 use crate::code::{Code, report};
@@ -649,7 +649,7 @@ pub fn app_update_info<R: Runtime>(window: WebviewWindow<R>, app: AppHandle<R>) 
     Ok(UpdateInfo {
         kind: kind.name(),
         mode: kind.mode(),
-        channel: channel_of(version),
+        channel: update_channel(None, &version.pre),
         current_version: version.to_string(),
         package_manager: match kind {
             InstallKind::PackageManager(name) => Some(name),
@@ -679,7 +679,7 @@ pub async fn app_update_check<R: Runtime>(
         return Err(Code::UpdateUnsupported);
     };
     // The update channel the settings name (#466); the build's without one.
-    let channel = update_channel(channel.as_deref(), &app.package_info().version);
+    let channel = update_channel(channel.as_deref(), &app.package_info().version.pre);
     state.pending.lock().map_err(|_| Code::UpdateCheckFailed)?.ask(channel);
     let _busy = acquire(&state)?;
     let update = check_latest(&app, &state, target, channel).await?;
@@ -799,7 +799,7 @@ impl<R: Runtime> SoftwareUpdates for CoreUpdates<R> {
             return no_update();
         };
         let state = self.app.state::<AppUpdateState>();
-        let channel = update_channel(Some(channel), &self.app.package_info().version);
+        let channel = update_channel(Some(channel), &self.app.package_info().version.pre);
         let result = tauri::async_runtime::block_on(check_latest(&self.app, &state, target, channel));
         update_info(result.as_ref().map(|update| update.as_ref().map(|update| update.version.as_str())).map_err(|code| *code))
     }
@@ -808,7 +808,7 @@ impl<R: Runtime> SoftwareUpdates for CoreUpdates<R> {
         if install_kind(&self.app).checking_target().is_none() {
             return Vec::new();
         }
-        let channel = update_channel(Some(channel), &self.app.package_info().version);
+        let channel = update_channel(Some(channel), &self.app.package_info().version.pre);
         match tauri::async_runtime::block_on(fetch_releases()) {
             Ok(releases) => list_releases(&releases, channel)
                 .into_iter()
@@ -823,7 +823,7 @@ impl<R: Runtime> SoftwareUpdates for CoreUpdates<R> {
 
     /// Both update endpoints install the one package, as the update page does (#288).
     fn install(&self, target_version: Option<&str>, channel: &str) -> UpdateOutcome {
-        let channel = update_channel(Some(channel), &self.app.package_info().version);
+        let channel = update_channel(Some(channel), &self.app.package_info().version.pre);
         match tauri::async_runtime::block_on(self.install_async(target_version, channel)) {
             Ok(()) => {
                 // Linux: the AppImage is replaced. The restart ends the app through its normal
@@ -1207,13 +1207,12 @@ mod tests {
     fn a_beta_version_is_on_the_beta_channel() {
         let beta = semver::Version::parse("0.4.0-beta.1").unwrap();
         let stable = semver::Version::parse("0.4.0").unwrap();
-        assert_eq!(channel_of(&beta), "beta");
-        assert_eq!(channel_of(&stable), "stable");
+        assert_eq!(update_channel(None, &stable.pre), "stable");
         // #466: the channel the settings name, the build's without one or for an unknown one.
-        assert_eq!(update_channel(Some("beta"), &stable), "beta");
-        assert_eq!(update_channel(Some("stable"), &beta), "stable");
-        assert_eq!(update_channel(None, &beta), "beta");
-        assert_eq!(update_channel(Some("nightly"), &stable), "stable");
+        assert_eq!(update_channel(Some("beta"), &stable.pre), "beta");
+        assert_eq!(update_channel(Some("stable"), &beta.pre), "stable");
+        assert_eq!(update_channel(None, &beta.pre), "beta");
+        assert_eq!(update_channel(Some("nightly"), &stable.pre), "stable");
     }
 
     #[test]

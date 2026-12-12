@@ -60,7 +60,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use astarot_core::controller::updates::{SoftwareUpdates, UpdateOutcome, no_update};
-pub use astarot_core::controller::updates::{channel_of, update_channel};
 use astarot_error_codes::{Detail, DiagnosticCause};
 use astarot_ops::downloads::transport::{Cancel, open_public_through_system_proxy_until};
 use astarot_platform::{
@@ -92,6 +91,16 @@ const RELEASE_PAGE: &str = "https://github.com/kein5/astarot/releases/tag/v";
 /// A `latest.json` is a few hundred bytes. More than this is not one.
 const LARGEST_MANIFEST: usize = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The running build's channel before any override.
+pub fn channel_of(version: &semver::Version) -> &'static str {
+    update_channel(None, version)
+}
+
+/// Selects the update channel using the running build's prerelease identifier.
+pub fn update_channel(named: Option<&str>, version: &semver::Version) -> &'static str {
+    astarot_core::controller::updates::update_channel(named, &version.pre)
+}
 
 /// How this copy of the app was installed, which decides what an update can do.
 #[derive(Debug, Clone, PartialEq, Eq)]

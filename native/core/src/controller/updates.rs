@@ -32,19 +32,14 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use crate::config::keys;
 
-/// Any prerelease identifier selects the beta channel. A version without one selects stable.
-/// This fallback applies when the caller supplies no recognized channel (#466).
-pub fn channel_of(version: &semver::Version) -> &'static str {
-    if version.pre.is_empty() { "stable" } else { "beta" }
-}
-
-/// The update channel: the one named (`SELECTED_RELEASE_CHANNEL`), or the build's when none or
-/// an unknown one is named.
-pub fn update_channel(named: Option<&str>, version: &semver::Version) -> &'static str {
+/// A recognized channel takes precedence. Otherwise any nonempty SemVer prerelease
+/// identifier selects beta, and a version without one selects stable (#466).
+pub fn update_channel(named: Option<&str>, prerelease: &str) -> &'static str {
     match named {
         Some("beta") => "beta",
         Some("stable") => "stable",
-        _ => channel_of(version),
+        _ if prerelease.is_empty() => "stable",
+        _ => "beta",
     }
 }
 
