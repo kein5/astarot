@@ -78,6 +78,14 @@ fn an_entry_keeps_its_key_in_the_store_and_points_the_custom_whisper_server_at_i
     let store = ui.backend.core().config().secret_store();
     assert_eq!(store.read(&format!("TRANSCRIPTION_CATALOG/{id}")).unwrap().as_deref(), Some(KEY));
     assert_eq!(in_vault(&vault, temp.path(), &id).as_deref(), Some(KEY));
+    // Simulate a catalog write lost after the vault accepted the key.
+    let path = temp.path().join("transcription_catalog.json");
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+    let mut stale = read();
+    stale["entries"][0]["key"] = json!(false);
+    std::fs::write(&path, serde_json::to_vec(&stale).unwrap()).unwrap();
+    ui.ok("/get/data/transcription_catalog", None);
+    assert_eq!(read()["entries"][0]["key"], true);
     for file in ["transcription_catalog.json", FILE_NAME] {
         let text = std::fs::read_to_string(temp.path().join(file)).unwrap();
         assert!(!text.contains(KEY), "the key stays out of {file}");

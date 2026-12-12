@@ -937,6 +937,7 @@ impl Voice {
                 astarot_speech_server::State::Stopping => return Err(SpeechCode::SpeechServerBusy.as_str()),
                 _ => {}
             }
+            let _settings = core.speech_servers().settings_guard();
             let options = core.speech_servers().start_options(core, profile(role)).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { UiErrorCode::SpeechServerStartFailed.as_str() })?;
             let mut owner = self.owner.lock().unwrap();
             // OFF takes this lock too: it either cancels first or sees ownership.
@@ -1028,6 +1029,7 @@ impl Voice {
             return Ok(None);
         }
         let role = server.name();
+        let _settings = core.speech_servers().settings_guard();
         let options = core.speech_servers().start_options(core, server).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { UiErrorCode::SpeechServerStartFailed.as_str() })?;
         let hub = core.speech_servers().hub();
         let mut owner = self.owner.lock().unwrap();
@@ -1624,6 +1626,7 @@ impl Voice {
         let hub = core.speech_servers().hub();
         let row = || hub.state().into_iter().find(|(p, _)| *p == server).map(|(_, s)| s).expect("every profile");
         let startable = |state: astarot_speech_server::State| matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed);
+        let _settings = core.speech_servers().settings_guard();
         let start_options = || core.speech_servers().start_options(core, server).map_err(|code| if code == SpeechCode::SpeechServerModelInvalid { code.as_str() } else { UiErrorCode::SpeechServerStartFailed.as_str() });
         let mut options = if startable(row().health.state) { Some(start_options()?) } else { None };
         // The switch's ON and the launch start servers under this lock too: read the server again.
@@ -1646,6 +1649,7 @@ impl Voice {
                 (current.generation + 1, false, true)
             }
         };
+        drop(_settings);
         let lease = held.then(|| {
             owner.leases += 1;
             let lease = owner.leases;

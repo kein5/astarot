@@ -140,7 +140,7 @@ stateDiagram-v2
 
 ### A realtime recognition source
 
-Realtime recognition keeps each source's state in `realtime_asr::State`, under one mutex. The fields that matter here are `generation`, `requested`, `owners` (the session and its delivery), `server_runs` (the bundled server run the session uses) and `awaiting` (the server a switch waits for). A separate `Toggle` mutex holds what the switch shows, `restarting`, the holds on the bundled servers and the count of starts in flight. A session itself goes `idle`, `starting`, `ready`, `stopping` and `closed`, or `failed`, and it is used once.
+Realtime recognition keeps each source's state in `realtime_asr::State`, under one mutex. The fields that matter here are `generation`, `requested`, `owners` (the session and its delivery), `server_runs` (the bundled server run the session uses) and `awaiting` (the pending start and its server, once selected). A separate `Toggle` mutex holds what the switch shows, `restarting`, the holds on the bundled servers and the count of starts in flight. A session itself goes `idle`, `starting`, `ready`, `stopping` and `closed`, or `failed`, and it is used once.
 
 ```mermaid
 stateDiagram-v2
@@ -162,8 +162,8 @@ stateDiagram-v2
 | State | Fields | What holds |
 |---|---|---|
 | `Off` | `requested` false, no live owner | No session. A start stamped with the current generation may begin. |
-| `Waiting` | `awaiting` holds the server and the generation | The switch waits up to 125 s for its bundled server, polling every 50 ms. The wait ends early when the generation moves on or the run ends. |
-| `Placing` | Inside `start_realtime_session` | The start drains the previous owner (up to 3 s), moves the generation on, sets `requested`, and places the new owner under the state lock after reading its ticket again. |
+| `Waiting` | `awaiting` records the generation before the settings lock and adds the server once selected | Switching off cancels a start even while it waits for the settings lock. The switch waits up to 125 s for its bundled server, polling every 50 ms. The wait ends early when the generation moves on or the run ends. |
+| `Placing` | Inside `start_realtime_session` | For Mic input, `cancel_mic_voice` cancels queued and active speech from that source just before the start advances the generation. The start advances the generation and sets `requested` before it waits up to 3 s for the previous owner to finish. For a bundled server, the start locks the settings before stopping the recorder and checks the selected profile and model. If either has changed, the start is cancelled. The recorder stays on and can still deliver results it already accepted, but cancelled speech does not resume. Otherwise the start holds the lock until it places the new owner. For an external server, the start skips this check and takes no settings lock. The start checks the ticket again under the state lock before placing the new owner. |
 | `Running` | `requested` true, the owner's session neither stopping, closed nor failed | Captions and finals flow. A change of the Device page's choice restarts the session with `restarting` set, so the switch stays on. |
 | `Ended` | `requested` still true, the owner's session closed or failed | The session ended without a stop. The switch shows off with the reason; `requested` stays true until an invalidation. |
 
@@ -176,6 +176,8 @@ stateDiagram-v2
 | `Placing` | The previous owner does not end within 3 s | `Off` | The start fails with `realtime_previous_owner_busy`, revokes the epoch and invalidates the source. |
 | `Running` | A stop, Talk AI's claim, a settings change for the source, or the end of its bundled server's run | `Off` | The same invalidation. A server end acts only on sessions bound to that run (`asr_server_ended`). The bundled server is released once no switch start, session or recorder VAD uses it. |
 | `Running` | The session fails or ends by itself | `Ended` | `realtime_ended` tells the switch, with the reason, through `tell_realtime_toggle`. |
+
+With VRChat mute sync on, realtime microphone capture sends silence during mute. Both mute and unmute invalidate the connection and its unfinished utterances, even if the first result arrives after unmute. The new connection starts with an empty audio buffer. After unmute, the microphone sends silence until the first block below the noise floor so that the tail of a continuing utterance stays out. This wait also applies when unmute precedes the first connection. On reconnect the core queues removal of unfinished overlay captions behind finals already waiting to be drawn. It announces the new namespace to the UI before its first caption. Listening keeps its connection.
 
 ### Talk AI's audio
 
@@ -206,7 +208,7 @@ stateDiagram-v2
 | `Idle` | No session, or a session the app stopped (`Closed::Stopped`) | `/get/data/talk_ai_status` answers `phase: "idle"`. |
 | `Connecting` | `phase` `connecting` | The `talk-ai` thread connects and sends the settings. |
 | `Ready` | `phase` `ready`, `audio` `None` | `/run/talk_ai_status` told the UI. The microphone is still speech recognition's. |
-| `AudioPlaced` | `audio` placed, `sending` false | Talk AI holds the microphone and recognition on it has stopped. The `talk-ai-audio` thread opens the output, then the microphone. The answer's audio is dropped (`Audio::push`), and `/set/data/talk_ai_interrupt` and `talk_ai_end_turn` answer `talk_not_ready`. |
+| `AudioPlaced` | `audio` placed, `sending` false | Talk AI holds the microphone and recognition on it has stopped. The `talk-ai-audio` thread opens the output, then the microphone. An answer can already play while the microphone is muted. `/set/data/talk_ai_interrupt` can stop that answer. Only `talk_ai_end_turn` still answers `talk_not_ready`. |
 | `Sending` | `sending` true, `stopped` false | The microphone's audio goes to the service and the answer plays. |
 | `Failed` | `phase` `failed` with an error code | The audio, the screen or the service failed, or the service closed the connection. The media stop and the microphone is let go. |
 
@@ -219,6 +221,8 @@ stateDiagram-v2
 | Any open state | `/set/disable/talk_ai`, a change of its settings, a screen stop or the end of the run | `Idle` | `Session::stop` cancels the talk and calls `stop_media`, which sets `stopped`, drops the microphone's lease at once and stops the screen. |
 | Any open state | A failure of the audio thread or the screen | `Failed` | `fail` stops the media and sets the error code. |
 | Any open state | The service closes the connection or it is lost (`Closed::Failed`) | `Failed` | `on_update` stops the media and sets the phase and the error code. `Closed::Stopped`, which comes after a stop by the app, gives `idle`. |
+
+Interrupt cancels the playback token at once. Until the conversation thread handles the request, the player rejects incoming audio from the old answer. After each wait for audio, the player checks the generation and uses its current token. A full playback queue also counts as a failure while the output device is opening.
 
 #### The order of the audio start
 
@@ -238,7 +242,7 @@ No enum holds a message's state: the state is where `process_message_stamped` (`
 
 1. It arrives. A typed chat runs on a dispatcher worker, with the voice generation stamped on receipt. A recorder transcript runs on its transcription thread. A realtime final runs on `realtime-finals`, after `realtime-captions` admitted it on arrival. OCR runs on its own thread.
 2. A microphone message is refused while VRChat holds the microphone back (`mic_held_back`). Any message is refused when `current()` is false: the run is ending, or the guard of its delivery epoch or generation no longer holds.
-3. It is admitted: an immutable `Snapshot` of the settings, taken under the language lock, and a chatbox number from `ChatboxOrder`. A realtime final was admitted when it arrived.
+3. It is admitted: an immutable `Snapshot` of the settings, taken under the language lock, and a chatbox number from `Messages::admitted`. A realtime final was admitted when it arrived.
 4. It may end without outputs: the word filter takes it, it waits in the message box to be checked (#1622), or it repeats the previous line. Its chatbox number is spent.
 5. When the voice reads the original, the original goes to the speech queue before translation.
 6. It is translated, one thread for each target slot, joined in slot order.
@@ -261,7 +265,7 @@ The core keeps late work from acting on newer state mostly with numbers that mov
 | Server slot generation | `SpeechServers` (`native/speech-server/src/servers.rs`) | Each start, stop, end and close of a profile's server | A start or a stop that names a generation | A late stop or end acting on a newer server ([Bundled server lifecycle](reference/state-machines.md#bundled-server-lifecycle)) |
 | Microphone epoch | `MicrophoneArbiter` | Each Talk AI claim | `Ticket::current` | A recognition start in flight keeping the microphone after Talk AI took it |
 | Voice generation | The speech bus's epoch and each source's epoch (`native/tts/src/scheduler.rs`) | A stop, a mute, TTS turned on or off, the end of the run, `cancel_mic_voice` | Before speech plays. Typed chat has it stamped on receipt (`_voice_generation`); a realtime final takes it on arrival | Speech of a request from before a stop playing after it |
-| Chatbox order | `ChatboxOrder { admitted, sent }` | `admitted` at each admission; `sent` only when a send went out | Under the same mutex as the send | An older message reaching the chatbox after a newer one |
+| Chatbox order | `Messages::admitted`, `ChatboxOrder::sent` | `admitted` at each admission; `sent` only when a send went out | Under the same mutex as the send | An older message reaching the chatbox after a newer one |
 | Talk AI playback generation | `Audio::playback` | `interrupt` | `push` and `play` | Audio of an answer that was cut playing |
 | History generation | `history_generation` in the settings | A change of the translation's destination | The translation history, and before a request goes out, the mark of the connection it goes to (`Live::since`, #2131) | History of another destination going with a request |
 
@@ -277,7 +281,7 @@ The core keeps late work from acting on newer state mostly with numbers that mov
 | Realtime toggle | `Realtime::toggle` (plain mutex) | Handlers, the follow thread, `VadUser`, the launch thread, the server end | The same |
 | Session and delivery queues | Mutexes and condvars in `native/transcription/src/realtime/` | The session thread, `realtime-captions` | `realtime-captions`, `realtime-finals` |
 | Microphone arbiter | Mutex, taken last | Talk AI's claim, the lease's drop | Recognition starts |
-| Chatbox order | `Messages::chatbox` mutex, held across the send | The admitting threads and the sending threads | The same |
+| Chatbox order | Atomic counter at admission and `Messages::chatbox` mutex during send | Admission increments the counter without waiting for OSC | Senders compare and send under the mutex |
 | Language and engine settings | `Core::language_lock` (`OrderedMutex`, level `Language`) | Language, tab and engine setters; `fall_back_to_local`; the recognition engine's language fallback (`fallback_unsupported_transcription_languages`) | `Snapshot::capture` |
 | VRChat mute | `Adapters` mute mutex | The OSC receive and query threads | `mic_held_back`, in each message's `current()` |
 | Speech bus | Mutex in the scheduler | Message threads; stops and mutes | The speech worker |
@@ -305,9 +309,9 @@ Each row is an order that the code relies on. "Enforced by" says what keeps it; 
 | RO-10 | The recorder and realtime recognition hand a source over under the source's lock: realtime recognition is invalidated and drained before a recorder starts, and the recorder stops before realtime recognition places its session. | `transcription.rs`, `start_realtime_session` | The source's lock | `realtime_recognition_taking_the_microphone_over_keeps_what_the_recorder_heard` |
 | RO-11 | A realtime start acts only while the generation stamped on receipt is current. A stop moves it on and ends the start's model list request. | `realtime_asr.rs` | The generation under the state lock, and `Cancel` | `a_stop_ends_a_start_that_waits_for_the_model_list` (`native/core/tests/realtime_asr.rs`) |
 | RO-12 | A new session is placed only after the previous owner's threads ended, `realtime_ended` included. | `drain_realtime` | A wait of 3 s; after it, `realtime_previous_owner_busy` | `a_switch_turned_off_and_on_while_the_server_does_not_answer_starts_again` |
-| RO-13 | The switch hears a restart's outcome, not the old session's end: `restarting` is set before the invalidation and is lifted with the outcome told, under the toggle lock (#1702). | The restart in `realtime_asr.rs` | The toggle lock | `the_captions_listen_to_the_device_pages_microphone_unless_overridden`, `a_switch_turned_off_during_a_restart_goes_off_without_a_reason` |
-| RO-14 | A bundled ASR server is not stopped while a switch start or restart is in flight, or while a recorder's VAD uses it. A server's end acts only on the sessions bound to that run. | `release_asr_server`, `asr_server_ended` | `starting` and `vad_users` under the toggle lock; the run number | `native/core/tests/transcription_vad.rs`; the launch takeover test in `realtime_servers.rs` |
-| RO-15 | For each realtime item, the final row comes before `translated`, which comes before `outcome`, and each item is settled once. | `delivery.rs` | The reader thread's order and the `pending` set | `native/transcription/tests/realtime_delivery.rs` |
+| RO-13 | The switch hears a restart's outcome, not the old session's end: `restarting` is set before the invalidation and is lifted with the outcome told, under the toggle lock (#1702). The switch also reports a stop that won the race before invalidation. | The restart in `realtime_asr.rs` | The toggle lock | `the_captions_listen_to_the_device_pages_microphone_unless_overridden`, `a_switch_turned_off_during_a_restart_goes_off_without_a_reason` |
+| RO-14 | A bundled ASR server is not stopped while a switch start or restart is in flight, or while a recorder's VAD uses it. A server's end acts only on the sessions bound to that run. An explicit stop blocks resume only for paused sources that use that profile at resume, even if no run exists. The core checks for a blocked resume before looking up the device. The same settings lock covers the profile choice, the stop check and registration of the server run. Before installing the session, the core checks the profile and model again under that lock and cancels the start if either changed. | `release_asr_server`, `asr_server_ended` | `starting` and `vad_users` under the toggle lock; the run number | `native/core/tests/transcription_vad.rs`; the launch takeover test in `realtime_servers.rs` |
+| RO-15 | For each realtime item, the final row comes before `translated`, which comes before `outcome`, and each item is settled once. The server must not reuse IDs or replay old events within a connection. The client remembers the last 512 event IDs and 256 retired item IDs. It cannot detect a replay after both IDs leave that history. | `delivery.rs` | The reader thread's order and the `pending` set | `native/transcription/tests/realtime_delivery.rs` |
 | RO-16 | A realtime final takes its settings, its chatbox number and its voice generation when it arrives, on the reader thread, before it waits for translation. The word filter decides on arrival only while each microphone line is checked before it is sent (`MIC_CONFIRM_BEFORE_SEND`, #1622, in `mic_line_check`); otherwise the filter is read when `realtime-finals` processes the final, so a filter changed while it waits applies to it. | `realtime_delivery` | The arrival order on one thread | `a_final_keeps_the_languages_it_arrived_with_while_it_waits_to_be_translated`, `a_chat_typed_while_a_final_waits_is_not_replaced_by_that_final_in_the_chatbox` |
 | RO-17 | A message's settings are fixed when it is admitted. Its output switches and routes are read again right before each output, except the overlay's speaker and OCR caption routes, which come from the snapshot, and a queued realtime small-log picture (RR-14). The chatbox of the microphone and of typed chat, which have route switches (`mic_chatbox`, `chat_chatbox`), goes out only when its route was on at admission (`snapshot.route_on`) and is still on at the send: a route turned on during translation does not send that message. Listening's chatbox has no route switch (`chatbox_route` gives `None`). | `Snapshot::capture`, `process_message_stamped` | The language lock and a copy; a read at each output | The realtime and message tests above |
 | RO-18 | An older message never reaches the chatbox after a newer one went out. The comparison and the send happen under one mutex, and only a send that went out moves the order on. A message skipped this way is written to `process.log` without its text, and a row of the user's own says so (#1999). | `ChatboxOrder` | The numbers | `only_a_message_that_went_out_moves_the_chatbox_order_on` (unit test in `messages.rs`); `a_microphone_line_that_loses_its_chatbox_turn_says_so_on_its_row_and_in_the_log` and `a_typed_message_that_loses_its_chatbox_turn_says_so_in_its_answer_and_in_the_log` (`native/core/tests/messages.rs`) |
@@ -478,7 +482,7 @@ stateDiagram-v2
 
 ### リアルタイムの音声認識の入力元
 
-リアルタイムの音声認識は、入力元ごとの状態を`realtime_asr::State`に持ち、1つのミューテックスで守る。ここで大事なフィールドは、`generation`、`requested`、`owners`（セッションとその配送）、`server_runs`（セッションが使う同梱サーバーの実行）、`awaiting`（スイッチが待っているサーバー）である。別の`Toggle`のミューテックスが、スイッチの表示、`restarting`、同梱サーバーの保持、処理中の開始の数を持つ。セッションそのものは`idle`、`starting`、`ready`、`stopping`、`closed`、または`failed`と進み、1回だけ使う。
+リアルタイムの音声認識は、入力元ごとの状態を`realtime_asr::State`に持ち、1つのミューテックスで守る。ここで大事なフィールドは、`generation`、`requested`、`owners`（セッションとその配送）、`server_runs`（セッションが使う同梱サーバーの実行）、`awaiting`（開始を待つ世代と、選択後のサーバー）である。別の`Toggle`のミューテックスが、スイッチの表示、`restarting`、同梱サーバーの保持、処理中の開始の数を持つ。セッションそのものは`idle`、`starting`、`ready`、`stopping`、`closed`、または`failed`と進み、1回だけ使う。
 
 ```mermaid
 stateDiagram-v2
@@ -500,8 +504,8 @@ stateDiagram-v2
 | 状態 | フィールド | 成り立つこと |
 |---|---|---|
 | `Off` | `requested`がfalseで、動いている持ち主がない | セッションはない。いまの世代を押した開始は始められる。 |
-| `Waiting` | `awaiting`がサーバーと世代を持つ | スイッチは同梱サーバーを最大125秒待ち、50 msごとに確かめる。世代が進むか実行が終わると、早めに待ちを終える。 |
-| `Placing` | `start_realtime_session`の中 | 開始は前の持ち主の終わりを最大3秒待ち、世代を進め、`requested`を立てる。チケットを読み直してから、状態のロックの下で新しい持ち主を置く。 |
+| `Waiting` | `awaiting`に設定ロックを待つ前に世代を記録し、サーバーを選んだら追記する | 設定ロックを待つ間も、スイッチを切ると開始を取り消す。スイッチは同梱サーバーを最大125秒待ち、50 msごとに確かめる。世代が進むか実行が終わると、早めに待ちを終える。 |
+| `Placing` | `start_realtime_session`の中 | マイク入力では、世代を進める直前に`cancel_mic_voice`がマイク入力の読み上げのうち、待機中と再生中のものを取り消す。開始時に世代を進めて`requested`を立て、前の持ち主が終わるまで最大3秒待つ。同梱サーバーを使うときは、従来の録音を止める前に設定をロックし、選択したプロファイルとモデルを照合する。どちらかが変わっていたら開始を取り消す。従来の録音は続き、すでに受け付けた結果も引き続き届けられるが、取り消した読み上げは再開しない。どちらも変わっていなければ、新しい持ち主を置くまでロックを保つ。外部サーバーを使うときはこの照合を省き、設定をロックしない。状態をロックしてチケットを読み直し、新しい持ち主を置く。 |
 | `Running` | `requested`がtrueで、持ち主のセッションが`stopping`、`closed`、`failed`のどれでもない | 字幕と確定結果が流れる。デバイスのページの選択が変わると、`restarting`を立ててセッションを起動し直すので、スイッチはオンのままである。 |
 | `Ended` | `requested`はtrueのまま、持ち主のセッションが`closed`か`failed` | 停止なしにセッションが終わった。スイッチは理由とともにオフを示し、`requested`は無効化があるまでtrueのままである。 |
 
@@ -514,6 +518,8 @@ stateDiagram-v2
 | `Placing` | 前の持ち主が3秒以内に終わらない | `Off` | 開始は`realtime_previous_owner_busy`で失敗し、配送世代を取り消し、その入力元を無効にする。 |
 | `Running` | 停止、おしゃべりAIの取得、その入力元の設定の変更、同梱サーバーの実行の終わり | `Off` | 同じ無効化をする。サーバーの終わりは、その実行に結びついたセッションにだけ効く（`asr_server_ended`）。スイッチの開始、セッション、従来の録音のVADのどれも使わなくなったら、同梱サーバーを手放す。 |
 | `Running` | セッションが失敗するか、自分で終わる | `Ended` | `realtime_ended`が`tell_realtime_toggle`を通して、理由とともにスイッチに知らせる。 |
+
+VRChatのミュート同期がオンのとき、リアルタイム認識はミュート中のマイク音声を無音にして送る。ミュートの開始時と解除時に接続を切り替え、処理中の発話を破棄する。解除後に初めて結果が届いても使わない。新しい接続には前の音声を持ち越さない。解除直後に続いている発話の末尾を送らないよう、音量が無音判定のしきい値を下回る最初のブロックまで無音を送る。最初の接続より先にミュートを解除した場合も同じように無音を待つ。再接続時には、描画待ちの確定字幕のあとに、前の接続の途中字幕をオーバーレイから消す処理を並べる。新しい接続の識別子は最初の字幕より先に画面に知らせる。聞き取りの接続は維持する。
 
 ### おしゃべりAIの音声
 
@@ -544,7 +550,7 @@ stateDiagram-v2
 | `Idle` | セッションがないか、アプリが止めたセッション（`Closed::Stopped`） | `/get/data/talk_ai_status`は`phase: "idle"`で答える。 |
 | `Connecting` | `phase`が`connecting` | `talk-ai`スレッドがつなぎ、設定を送る。 |
 | `Ready` | `phase`が`ready`で、`audio`が`None` | `/run/talk_ai_status`でUIに知らせた。マイクはまだ音声認識のものである。 |
-| `AudioPlaced` | `audio`を置き、`sending`がfalse | おしゃべりAIがマイクを持ち、マイクの認識は止まった。`talk-ai-audio`スレッドが出力を開き、続いてマイクを開く。答えの音声は捨て（`Audio::push`）、`/set/data/talk_ai_interrupt`と`talk_ai_end_turn`は`talk_not_ready`で答える。 |
+| `AudioPlaced` | `audio`を置き、`sending`がfalse | おしゃべりAIがマイクを持ち、マイクの認識は止まった。`talk-ai-audio`スレッドが出力を開き、続いてマイクを開く。マイクがミュート中でも答えの音声を再生できる。`/set/data/talk_ai_interrupt`でその答えを止められる。`talk_ai_end_turn`は引き続き`talk_not_ready`で答える。 |
 | `Sending` | `sending`がtrueで、`stopped`がfalse | マイクの音声がサービスへ行き、答えを再生する。 |
 | `Failed` | `phase`が`failed`で、エラーのコードがある | 音声、画面、サービスのどれかが失敗したか、サービスが接続を閉じた。メディアは止まり、マイクを手放す。 |
 
@@ -557,6 +563,8 @@ stateDiagram-v2
 | 開いているどの状態でも | `/set/disable/talk_ai`、その設定の変更、画面の停止、実行の終わり | `Idle` | `Session::stop`が会話を取り消して`stop_media`を呼ぶ。`stop_media`は`stopped`を立て、すぐにマイクのリースを捨て、画面を止める。 |
 | 開いているどの状態でも | 音声のスレッドか画面の失敗 | `Failed` | `fail`がメディアを止め、エラーのコードを設定する。 |
 | 開いているどの状態でも | サービスが接続を閉じたか、接続が切れた（`Closed::Failed`） | `Failed` | `on_update`がメディアを止め、phaseとエラーのコードを設定する。アプリが止めたあとに来る`Closed::Stopped`は`idle`にする。 |
+
+割り込みを受けると、すぐに再生用のトークンを取り消す。会話のスレッドが割り込みを処理するまで、前の応答の音声は受け付けない。音声を待つたびに、待ったあとで世代を確かめ、その世代のトークンで再生する。出力機器を開いている途中でも、再生キューに音声が入りきらなければ失敗とする。
 
 #### 音声の開始の順序
 
@@ -576,7 +584,7 @@ stateDiagram-v2
 
 1. 届く。入力したチャットは処理ワーカーで動き、受信のときに声の世代を押してある。従来の録音の結果は、その文字起こしのスレッドで動く。リアルタイムの確定結果は、`realtime-captions`が届いたときに受け付けたあと、`realtime-finals`で動く。OCRは専用のスレッドで動く。
 2. VRChatがマイクを止めている間（`mic_held_back`）、マイクのメッセージは断る。`current()`がfalseなら、どのメッセージも断る。実行が終わるところか、配送世代か世代のガードがもう成り立たないときである。
-3. 受け付ける。言語のロックの下で取った設定の変えられない`Snapshot`と、`ChatboxOrder`からのチャットボックスの番号を持つ。リアルタイムの確定結果は、届いたときに受け付けてある。
+3. 受け付ける。言語のロックの下で取った設定の変えられない`Snapshot`と、`Messages::admitted`からのチャットボックスの番号を持つ。リアルタイムの確定結果は、届いたときに受け付けてある。
 4. 出力なしで終わることがある。言葉のフィルターが止めたとき、メッセージボックスで確認を待つとき（#1622）、前の行の繰り返しのときである。チャットボックスの番号は使い切る。
 5. 声が原文を読むときは、翻訳の前に原文を読み上げの待ち行列に入れる。
 6. 翻訳する。翻訳先の枠ごとに1つのスレッドを使い、枠の順にjoinする。
@@ -599,7 +607,7 @@ stateDiagram-v2
 | サーバーの枠の世代 | `SpeechServers`（`native/speech-server/src/servers.rs`） | プロファイルのサーバーの開始、停止、終わり、閉じるたび | 世代を名指しする開始と停止 | 遅れた停止や終わりが、新しいサーバーに効くこと（[同梱サーバーのライフサイクル](reference/state-machines.md#同梱サーバーのライフサイクル)） |
 | マイクのエポック | `MicrophoneArbiter` | おしゃべりAIの取得のたび | `Ticket::current` | 処理中の認識の開始が、おしゃべりAIが取ったあともマイクを持ち続けること |
 | 声の世代 | 読み上げのバスのエポックと、入力元ごとのエポック（`native/tts/src/scheduler.rs`） | 停止、ミュート、TTSのオンオフ、実行の終わり、`cancel_mic_voice` | 読み上げの再生の前。入力したチャットは受信のときに押してあり（`_voice_generation`）、リアルタイムの確定結果は届いたときに取る | 停止の前の要求の読み上げが、停止のあとで再生されること |
-| チャットボックスの順番 | `ChatboxOrder { admitted, sent }` | `admitted`は受け付けのたび。`sent`は送信が出たときだけ | 送信と同じミューテックスの下 | 古いメッセージが、新しいもののあとでチャットボックスに届くこと |
+| チャットボックスの順番 | `Messages::admitted`, `ChatboxOrder::sent` | `admitted`は受け付けのたび。`sent`は送信が出たときだけ | 送信と同じミューテックスの下 | 古いメッセージが、新しいもののあとでチャットボックスに届くこと |
 | おしゃべりAIの再生の世代 | `Audio::playback` | `interrupt` | `push`と`play` | 切った答えの音声が再生されること |
 | 履歴の世代 | 設定の`history_generation` | 翻訳の送り先の変更 | 翻訳の履歴と、要求を送る前に、送る接続の印（`Live::since`、#2131） | ほかの送り先の履歴が要求と一緒に行くこと |
 
@@ -615,7 +623,7 @@ stateDiagram-v2
 | リアルタイムのスイッチ | `Realtime::toggle`（ふつうのミューテックス） | ハンドラー、追従のスレッド、`VadUser`、起動のスレッド、サーバーの終わり | 同じもの |
 | セッションと配送の待ち行列 | `native/transcription/src/realtime/`のミューテックスと条件変数 | セッションのスレッド、`realtime-captions` | `realtime-captions`、`realtime-finals` |
 | マイクのarbiter | ミューテックス。最後に取る | おしゃべりAIの取得、リースを捨てるとき | 認識の開始 |
-| チャットボックスの順番 | `Messages::chatbox`のミューテックス。送信の間ずっと持つ | 受け付けるスレッドと送るスレッド | 同じもの |
+| チャットボックスの順番 | 受け付けるときはアトミックなカウンター、送信時は`Messages::chatbox`のミューテックス | 受け付けるときはOSCの送信を待たずに番号を進める | 送信時はロックの下で比較して送る |
 | 言語とエンジンの設定 | `Core::language_lock`（`OrderedMutex`、段は`Language`） | 言語、タブ、エンジンの設定、`fall_back_to_local`、音声認識エンジンに合わせた言語の置き換え（`fallback_unsupported_transcription_languages`） | `Snapshot::capture` |
 | VRChatのミュート | `Adapters`のミュートのミューテックス | OSCの受信と問い合わせのスレッド | 各メッセージの`current()`の中の`mic_held_back` |
 | 読み上げのバス | スケジューラーのミューテックス | メッセージのスレッド、停止とミュート | 読み上げのワーカー |
@@ -643,9 +651,9 @@ stateDiagram-v2
 | RO-10 | 従来の録音とリアルタイムの音声認識は、入力元のロックの下で入力元を受け渡す。従来の録音を始める前にリアルタイムの音声認識を無効にして終わりを待ち、リアルタイムの音声認識がセッションを置く前に従来の録音を止める。 | `transcription.rs`、`start_realtime_session` | 入力元のロック | `realtime_recognition_taking_the_microphone_over_keeps_what_the_recorder_heard` |
 | RO-11 | リアルタイムの開始は、受信のときに押した世代がいまのものである間だけ効く。停止は世代を進め、開始のモデルの一覧の要求を終える。 | `realtime_asr.rs` | 状態のロックの下の世代と、`Cancel` | `a_stop_ends_a_start_that_waits_for_the_model_list`（`native/core/tests/realtime_asr.rs`） |
 | RO-12 | 新しいセッションは、前の持ち主のスレッドが（`realtime_ended`も含めて）終わってから置く。 | `drain_realtime` | 3秒の待ち。過ぎると`realtime_previous_owner_busy` | `a_switch_turned_off_and_on_while_the_server_does_not_answer_starts_again` |
-| RO-13 | スイッチは、古いセッションの終わりではなく、起動し直しの結果を聞く。`restarting`は無効化の前に立て、スイッチのロックの下で結果を知らせると同時に下ろす（#1702）。 | `realtime_asr.rs`の起動し直し | スイッチのロック | `the_captions_listen_to_the_device_pages_microphone_unless_overridden`、`a_switch_turned_off_during_a_restart_goes_off_without_a_reason` |
-| RO-14 | 同梱のASRサーバーは、スイッチの開始や起動し直しの途中と、従来の録音のVADが使っている間は止めない。サーバーの終わりは、その実行に結びついたセッションにだけ効く。 | `release_asr_server`、`asr_server_ended` | スイッチのロックの下の`starting`と`vad_users`、実行の番号 | `native/core/tests/transcription_vad.rs`、`realtime_servers.rs`の起動の引き継ぎの試験 |
-| RO-15 | リアルタイムの項目ごとに、確定の行が`translated`より先、`translated`が`outcome`より先に来て、各項目は1回だけ確定する。 | `delivery.rs` | 読むスレッドの並びと`pending`の集合 | `native/transcription/tests/realtime_delivery.rs` |
+| RO-13 | スイッチは、古いセッションの終わりではなく、起動し直しの結果を聞く。`restarting`は無効化の前に立て、スイッチのロックの下で結果を知らせると同時に下ろす（#1702）。無効化の直前に停止が先に済んだときも、スイッチに停止を知らせる。 | `realtime_asr.rs`の起動し直し | スイッチのロック | `the_captions_listen_to_the_device_pages_microphone_unless_overridden`、`a_switch_turned_off_during_a_restart_goes_off_without_a_reason` |
+| RO-14 | 同梱のASRサーバーは、スイッチの開始や起動し直しの途中と、従来の録音のVADが使っている間は止めない。サーバーの終わりは、その実行に結びついたセッションにだけ効く。明示的に停止したときは、実行の有無にかかわらず、再開時の設定でそのプロファイルを使う入力元に限って一時停止からの再開を断る。デバイスを探す前に再開できるかを判定する。プロファイルの選択、停止記録との照合、サーバーの実行の登録を同じ設定ロックの下で行う。セッションの確定前に同じロックの下でプロファイルとモデルを再確認し、どちらかが変わっていたら開始を取り消す。 | `release_asr_server`、`asr_server_ended` | スイッチのロックの下の`starting`と`vad_users`、実行の番号 | `native/core/tests/transcription_vad.rs`、`realtime_servers.rs`の起動の引き継ぎの試験 |
+| RO-15 | リアルタイムの項目ごとに、確定の行が`translated`より先、`translated`が`outcome`より先に来て、各項目は1回だけ確定する。サーバーは同じ接続でIDを再利用せず、古いイベントを再送しないこと。クライアントは直近のイベント512件と終了した項目256件のIDを覚えている。両方のIDが履歴から外れると再送を見分けられない。 | `delivery.rs` | 読むスレッドの並びと`pending`の集合 | `native/transcription/tests/realtime_delivery.rs` |
 | RO-16 | リアルタイムの確定結果は、翻訳を待つ前に、届いたときに読むスレッドの上で、設定、チャットボックスの番号、声の世代を取る。言葉のフィルターが届いたときに判断するのは、マイクの行を送る前に1行ずつ確かめる間（`MIC_CONFIRM_BEFORE_SEND`、#1622、`mic_line_check`）だけである。それ以外では、`realtime-finals`が確定結果を処理するときにフィルターを読むので、待つ間に変えたフィルターがその確定結果に効く。 | `realtime_delivery` | 1つのスレッドの上の届いた順 | `a_final_keeps_the_languages_it_arrived_with_while_it_waits_to_be_translated`、`a_chat_typed_while_a_final_waits_is_not_replaced_by_that_final_in_the_chatbox` |
 | RO-17 | メッセージの設定は受け付けたときに固定する。出力のスイッチと経路は、各出力の直前に読み直す。例外は、スナップショットから読むオーバーレイの聞き取りとOCRの字幕の経路と、待ち行列にあるリアルタイムの小さいログの絵である（RR-14）。経路のスイッチを持つマイクと入力したチャットのチャットボックス（`mic_chatbox`、`chat_chatbox`）へ送るのは、経路が受け付けたときにオンで（`snapshot.route_on`）、送るときにもオンのときだけである。翻訳の間にオンにした経路では、そのメッセージは送らない。聞き取りのチャットボックスには経路のスイッチがない（`chatbox_route`は`None`を返す）。 | `Snapshot::capture`、`process_message_stamped` | 言語のロックと写し、各出力での読み直し | 上のリアルタイムとメッセージの試験 |
 | RO-18 | 新しいメッセージが出たあとで、古いメッセージがチャットボックスに届くことはない。比較と送信は1つのミューテックスの下で行い、出た送信だけが順番を進める。こうして飛ばしたメッセージは、文を含めずに`process.log`に書き、利用者の自分の行にはそう示す（#1999）。 | `ChatboxOrder` | 番号 | `only_a_message_that_went_out_moves_the_chatbox_order_on`（`messages.rs`の単体試験）、`a_microphone_line_that_loses_its_chatbox_turn_says_so_on_its_row_and_in_the_log`と`a_typed_message_that_loses_its_chatbox_turn_says_so_in_its_answer_and_in_the_log`（`native/core/tests/messages.rs`） |

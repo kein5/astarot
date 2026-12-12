@@ -184,7 +184,7 @@ impl Core {
                 // be turned on are read under it too, so that a wait for a save does not leave
                 // them as they were before the save.
                 let _settings = self.speech_servers().settings_guard();
-                let running = astarot_speech_server::settings::Profile::from_name(server).is_ok_and(|p| self.speech_servers().is_running(p));
+                let running = astarot_speech_server::settings::Profile::from_name(server).is_ok_and(|p| self.speech_servers().file_in_use(p, field));
                 // Realtime recognition listening on the bundled server keeps its model in use.
                 let recognizing = profile == "asr" && self.realtime_uses_bundled_server();
                 if running || recognizing || !(self.services().ops.model_target_idle)(profile) || !self.voice_target_idle(profile) {

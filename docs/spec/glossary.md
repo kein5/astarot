@@ -34,7 +34,7 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | Saved phrases | An experimental feature: eight slots, each sent from its hotkey or the hexagram overlay's control panel (#445). A slot's text is sent as typed text. A slot may have audio, a WAV file that plays instead of reading the text aloud, and a slot with audio and no text only plays it (#1746) | `SAVED_PHRASES`, `saved_phrase_1` to `saved_phrase_8`, `saved_phrases/` |
 | Proxy conversation | An experimental feature of Talk AI: while a session is open, the talk AI answers people around the user who call the user by name, through the user's speech into the virtual microphone (#980, #1563) | `talk_ai_proxy`, `TALK_AI_PROXY_*`, `controller/talk_ai/proxy.rs`, `native/talk-ai/src/proxy/` |
 | OSCQuery | The mechanism for finding VRChat's OSC receiver. VRC mic mute sync uses it | `native/adapters/src/osc/` (`tinyoscquery` up to 0.5) |
-| VRC mic mute sync | The feature that does not send microphone recognition results while you are muted in VRChat | `vrc_mic_mute_sync` |
+| VRC mic mute sync | The feature that excludes speech recorded during VRChat mute even when recognition finishes after unmute | `vrc_mic_mute_sync` |
 | Mic input word filter | The feature that does not send recognition results containing words you listed | `mic_word_filter` |
 
 ---
@@ -73,5 +73,5 @@ Words used in the specification and the code. Names shown on screen follow `loca
 | 定型文 | 実験的機能。8つの枠で、それぞれを、ホットキーか六芒星のオーバーレイのコントロールパネルから送る（#445）。枠の文は入力と同じように送る。枠には音声を付けられ、読み上げの代わりにそのWAVファイルを流す。文がなく音声だけの枠は、音声だけを流す（#1746） | `SAVED_PHRASES`、`saved_phrase_1`〜`saved_phrase_8`、`saved_phrases/` |
 | 代理会話 | おしゃべりAIの実験的機能。セッションが開いている間、利用者の名前を呼んだ周りの人に、おしゃべりAIが利用者の読み上げで仮想マイクへ答える（#980、#1563） | `talk_ai_proxy`、`TALK_AI_PROXY_*`、`controller/talk_ai/proxy.rs`、`native/talk-ai/src/proxy/` |
 | OSCQuery | VRChatのOSCの受け口を探す仕組み。VRCマイクミュート同期に使う | `native/adapters/src/osc/`（0.5までは`tinyoscquery`） |
-| VRCマイクミュート同期 | VRChatでミュートしている間、マイクの認識結果を送らない機能 | `vrc_mic_mute_sync` |
+| VRCマイクミュート同期 | VRChatでミュート中に録ったマイク音声の認識結果を、解除後に届いても送らない機能 | `vrc_mic_mute_sync` |
 | ワードフィルター | 指定した語を含む認識結果を送らない機能 | `mic_word_filter` |
