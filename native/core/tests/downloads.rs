@@ -792,3 +792,40 @@ fn a_model_on_the_pc_is_verified_on_request_and_nothing_is_applied() {
     assert_eq!(failure(&ui.request("/run/verify_model_download", Some(consent("voice-ja")))), (400, "download_request_invalid"));
     ui.stop();
 }
+
+#[test]
+fn listening_alone_keeps_the_shared_vad_in_use() {
+    let world = World::default();
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let p = dir.path().join(format!("{name}.gguf"));
+        std::fs::write(&p, b"GGUF\0\0\0\0\0\0\0\0").unwrap();
+        p
+    };
+    let old = file("vad");
+    let saved = json!({"SPEECH_SERVER_SETTINGS":{"version":1,"profiles":{"asr":{"model":file("asr_mic"),"listening_model":file("asr_listening"),"vad_model":old}}}});
+    let services = world.services().with(|s| {
+        s.speech_server_launch = Arc::new(move |_| {
+            astarot_speech_server::server::Launch::fixed(env!("CARGO_BIN_EXE_fake-speech-core"))
+        })
+    });
+    let ui = Ui::with(Setup {
+        saved: Some(saved),
+        services,
+        ..Setup::default()
+    });
+    ui.ready();
+    let job = download(&ui, "vad-x");
+    ui.ok(
+        "/run/start_speech_server",
+        Some(json!({"profile":"asr_listening","generation":0})),
+    );
+    let state = || ui.ok("/get/data/speech_server_state", None);
+    common::net::eventually("listening ready", || {
+        state()["asr_listening"]["state"] == "ready"
+    });
+    let result = apply(&ui, "vad-x", &job, json!({ "model": old }));
+    assert_eq!(failure(&result), (409, "model_target_busy"));
+    assert_eq!(speech_settings(&ui)["profiles"]["asr"]["vad_model"], json!(old));
+    ui.stop();
+}

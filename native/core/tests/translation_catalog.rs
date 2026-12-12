@@ -112,6 +112,14 @@ fn an_api_entry_keeps_its_key_in_the_store_and_switches_the_compatible_engine() 
     assert_eq!(store.read(&format!("TRANSLATION_CATALOG/{id}")).unwrap().as_deref(), Some("lan-key"));
     // In the OS store under this settings folder's id, and in no file.
     assert_eq!(in_vault(&vault, temp.path(), &id).as_deref(), Some("lan-key"));
+    // Simulate a catalog write lost after the vault accepted the key.
+    let path = temp.path().join("translation_catalog.json");
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&path).unwrap()).unwrap();
+    let mut stale = read();
+    stale["entries"][0]["key"] = json!(false);
+    std::fs::write(&path, serde_json::to_vec(&stale).unwrap()).unwrap();
+    ui.ok("/get/data/translation_catalog", None);
+    assert_eq!(read()["entries"][0]["key"], true);
     for file in ["translation_catalog.json", FILE_NAME] {
         let text = std::fs::read_to_string(temp.path().join(file)).unwrap();
         assert!(!text.contains("lan-key"), "the key stays out of {file}");

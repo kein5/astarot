@@ -72,6 +72,7 @@ test.describe("a main switch that waits for its server", () => {
         const statusReads = new Set([
             "/get/data/realtime_asr_state", "/get/data/voice_status",
             "/get/data/voice_route", "/get/data/direct_voice_state",
+            "/get/data/resource_usage", "/get/data/resource_forecast",
         ]);
         await recordSent(page);
         await mic.click();

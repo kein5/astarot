@@ -399,6 +399,8 @@ fn the_virtual_microphone_check_plays_the_tone_through_the_cable() {
     fake.set_cables(Some(CableSetup { amplitude: 0, ..cables() }));
     assert_eq!(ui.ok("/run/virtual_mic_test", Some(json!({ "playback": playback })))["heard"], false, "a muted cable passes nothing");
     assert_eq!(ui.ok("/run/virtual_mic_test", Some(json!({ "playback": playback })))["peak_dbfs"], Value::Null);
+    fake.set_cables(Some(CableSetup { close_fails: true, ..cables() }));
+    assert_eq!(conflict(Some(json!({ "playback": playback }))), "virtual_mic_playback_unavailable");
     fake.set_cables(Some(CableSetup { output_fails: true, ..cables() }));
     assert_eq!(conflict(Some(json!({ "playback": playback }))), "virtual_mic_playback_unavailable");
     fake.set_cables(Some(CableSetup { input_fails: true, ..cables() }));

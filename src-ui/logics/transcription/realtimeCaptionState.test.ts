@@ -86,6 +86,28 @@ test("outcomes cannot create rows or settle another caption identity or a partia
     assert.equal(captions.applyRealtimeCaption(pruned, event, { mic: owner }), pruned);
 });
 
+test("a late poll cannot restore a previous connection in the same generation", () => {
+    const previous = { mic: { ...owner, connection_revision: 1 } };
+    const mic = { ...owner, namespace: "replacement", connection_revision: 2 };
+    const current = captions.mergeRealtimeState(previous, { mic });
+    assert.equal(current.mic?.namespace, mic.namespace);
+    assert.equal(captions.mergeRealtimeState(current, previous), current);
+    assert.equal(captions.mergeRealtimeState(current, { mic: owner }), current);
+    const next = captions.mergeRealtimeState(current, { mic: { ...owner, generation: 5 } });
+    assert.equal(next.mic?.generation, 5);
+});
+
+test("release after reconnect ends polling without admitting an old idle poll while running", () => {
+    const running = { mic: { ...owner, connection_revision: 2 } };
+    const idle = { mic: { generation: owner.generation, requested: false, state: "idle", namespace: null } };
+    assert.equal(captions.mergeRealtimeState(running, idle), running);
+    const stopping = captions.mergeRealtimeState(running, { mic: { ...running.mic, state: "stopping", requested: false } });
+    const released = captions.mergeRealtimeState(stopping, idle);
+    assert.deepEqual(released, idle);
+    assert.equal(captions.mergeRealtimeState(released, stopping), released);
+    assert.equal(captions.mergeRealtimeState(released, running), released);
+});
+
 test("equal realtime rows retain state; generations and namespaces still publish", () => {
     const state = { mic: owner, speaker: { ...owner, namespace: "speaker" } };
     assert.equal(captions.mergeRealtimeState(state, { mic: { ...owner } }), state);

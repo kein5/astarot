@@ -48,6 +48,7 @@ pub struct CableSetup {
     /// The level the recording end passes on (0: the cable is muted).
     pub amplitude: i16,
     pub output_fails: bool,
+    pub close_fails: bool,
     pub input_fails: bool,
     /// Each read takes this long.
     pub read_delay: Duration,
@@ -235,13 +236,18 @@ impl FakeAudio {
     }
 }
 
-struct Tone;
+struct Tone(std::thread::ThreadId, bool);
 
 impl Output for Tone {
     fn write(&mut self, _: &[u8], token: &dyn PlaybackToken) -> Result<(), Error> {
+        assert_eq!(self.0, std::thread::current().id());
         token.check()
     }
     fn close(&mut self, _: bool, _: &dyn PlaybackToken) -> Result<(), Error> {
+        assert_eq!(self.0, std::thread::current().id());
+        if self.1 {
+            return Err(Error::new(astarot_audio_routing::Code::OutputDisconnected));
+        }
         Ok(())
     }
 }
@@ -272,7 +278,7 @@ impl CableDevices for FakeAudio {
         if self.setup().output_fails {
             return Err(Error::new(astarot_audio_routing::Code::EndpointMissing));
         }
-        Ok(Box::new(Tone))
+        Ok(Box::new(Tone(std::thread::current().id(), self.setup().close_fails)))
     }
 
     fn open_input(&self, _: &str) -> Result<Box<dyn LevelInput>, Error> {

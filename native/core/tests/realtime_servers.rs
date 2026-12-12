@@ -567,3 +567,84 @@ fn the_run_ends_at_once_while_a_switch_and_talk_ai_take_the_microphone() {
         run.ui.stop();
     }
 }
+
+#[test]
+fn a_normal_off_cancels_the_bundled_server_wait() {
+    let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+    run.ui.send(MIC, None);
+    common::net::eventually("the switch waits for its server", || run.ran("asr_gate"));
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false);
+    common::net::eventually("the server stops", || down(&run.state()["asr"]));
+    run.ui.stop();
+}
+
+#[test]
+fn stopping_listening_does_not_refuse_a_separate_microphone_resume() {
+    for stop in [false, true] {
+        let run = Run::start("asr_mic", "asr_speaker");
+        run.ui.ok(
+            "/set/disable/transcription_send",
+            Some(json!({"reason":"settings_pause"})),
+        );
+        if stop {
+            run.ui.ok(
+                "/run/stop_speech_server",
+                Some(json!({"profile":"asr_listening"})),
+            );
+        }
+        let _ = run
+            .ui
+            .request(MIC, Some(json!({"reason":"settings_resume"})));
+        let ran = run.ran("asr_mic");
+        run.ui.stop();
+        assert!(ran);
+    }
+}
+
+#[test]
+fn listening_checks_the_server_it_would_use_at_resume() {
+    for stopped in ["asr", "asr_listening"] {
+        let run = Run::start("asr_mic", "asr_speaker");
+        run.ui.ok("/set/disable/transcription_receive", Some(json!({"reason":"settings_pause"})));
+        run.ui.ok("/run/stop_speech_server", Some(json!({"profile": stopped})));
+        let mut settings = run.ui.ok("/get/data/speech_server_settings", None);
+        settings.as_object_mut().unwrap().remove("profile_order");
+        settings["profiles"]["asr"]["listening_model"] = json!("");
+        run.ui.ok("/set/data/speech_server_settings", Some(settings));
+        run.ui.request(LISTENING, Some(json!({"reason":"settings_resume"})));
+        assert_eq!(run.ran("asr_mic"), stopped != "asr");
+        run.ui.stop();
+    }
+}
+
+#[test]
+fn a_refused_resume_does_not_need_a_default_microphone() {
+    let run = Run::start("asr_mic", "");
+    run.ui.ok("/set/disable/transcription_send", Some(json!({"reason":"settings_pause"})));
+    run.ui.ok("/run/stop_speech_server", Some(json!({"profile":"asr"})));
+    run._capture.set_default(Source::Mic, None);
+    assert_eq!(run.ui.ok(MIC, Some(json!({"reason":"settings_resume"}))), false);
+    assert!(!run.ran("asr_mic"));
+    run.ui.stop();
+}
+
+#[test]
+fn changing_listenings_model_while_the_shared_server_loads_cancels_the_resume() {
+    let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+    run.ui.ok("/set/disable/transcription_receive", Some(json!({"reason":"settings_pause"})));
+    let mark = run.ui.send(LISTENING, Some(json!({"reason":"settings_resume"})));
+    common::net::eventually("the shared server starts loading", || run.ran("asr_gate"));
+    let mut settings = run.ui.ok("/get/data/speech_server_settings", None);
+    settings.as_object_mut().unwrap().remove("profile_order");
+    let model = run.models.path().join("listening.gguf");
+    std::fs::copy(run.models.path().join("asr_gate.gguf"), &model).unwrap();
+    settings["profiles"]["asr"]["listening_model"] = json!(model.canonicalize().unwrap());
+    run.ui.ok("/set/data/speech_server_settings", Some(settings));
+    let answer = run.ui.wait_from(mark, "the old start is stale", |line| line["endpoint"] == LISTENING);
+    assert_eq!(answer["result"]["details"]["reason"], "realtime_stale_start", "{answer}");
+    common::net::eventually("the shared server stops", || down(&run.state()["asr"]));
+    assert!(!run.ran("listening"));
+    run.turn_on(LISTENING);
+    assert!(run.ran("listening"));
+    run.ui.stop();
+}

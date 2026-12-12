@@ -53,6 +53,37 @@ fn until(predicate: impl Fn() -> bool) -> bool {
 }
 
 #[test]
+fn the_output_worker_opens_writes_closes_and_drops_the_device() {
+    struct Device(std::sync::mpsc::Sender<std::thread::ThreadId>);
+    impl Output for Device {
+        fn write(&mut self, _: &[u8], _: &dyn PlaybackToken) -> Result<()> {
+            self.0.send(std::thread::current().id()).unwrap();
+            Ok(())
+        }
+        fn close(&mut self, _: bool, _: &dyn PlaybackToken) -> Result<()> {
+            self.0.send(std::thread::current().id()).unwrap();
+            Ok(())
+        }
+    }
+    impl Drop for Device {
+        fn drop(&mut self) {
+            let _ = self.0.send(std::thread::current().id());
+        }
+    }
+    let (send, receive) = std::sync::mpsc::channel();
+    let mut output = QueuedOutput::spawn(move || {
+        send.send(std::thread::current().id()).unwrap();
+        Ok(Box::new(Device(send)))
+    }, Arc::new(monotonic)).unwrap();
+    let token = CancelToken::default();
+    output.write(&[0], &token).unwrap();
+    output.close(false, &token).unwrap();
+    let owner = receive.recv().unwrap();
+    assert_ne!(owner, std::thread::current().id());
+    assert_eq!(receive.iter().collect::<Vec<_>>(), vec![owner; 3]);
+}
+
+#[test]
 fn queued_output_never_blocks_the_caller_and_keeps_the_newest() {
     let gate = Arc::new(Event::new());
     let (sink, written, _) = recording(Some(gate.clone()), false);
@@ -76,9 +107,36 @@ fn a_write_stuck_in_the_driver_is_left_alone_at_close() {
     let token = CancelToken::default();
     output.write(&[0, 0], &token).unwrap();
     assert!(until(|| output.queued() == 0));
-    output.close(true, &token).unwrap();
+    assert_eq!(output.close(true, &token).unwrap_err(), Error::new(Code::VcOutputFailed));
     assert!(!closed.load(Ordering::SeqCst));
     gate.set();
+    assert!(until(|| closed.load(Ordering::SeqCst)));
+}
+
+#[test]
+fn cancelling_during_drain_reaches_the_worker_and_returns_the_device_error() {
+    struct Draining(Arc<Event>);
+    impl Output for Draining {
+        fn write(&mut self, _: &[u8], _: &dyn PlaybackToken) -> Result<()> {
+            Ok(())
+        }
+        fn close(&mut self, drain: bool, token: &dyn PlaybackToken) -> Result<()> {
+            assert!(drain);
+            self.0.set();
+            assert!(token.wait(Duration::from_secs(2)));
+            Err(Error::new(Code::OutputDisconnected))
+        }
+    }
+    let started = Arc::new(Event::new());
+    let mut output = QueuedOutput::with(Box::new(Draining(started.clone())), Arc::new(monotonic)).unwrap();
+    let token = CancelToken::default();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            assert!(started.wait(Duration::from_secs(2)));
+            token.cancel();
+        });
+        assert_eq!(output.close(true, &token).unwrap_err(), Error::new(Code::OutputDisconnected));
+    });
 }
 
 #[test]
@@ -198,7 +256,9 @@ fn bridge_reports_a_missing_output() {
 #[test]
 fn bridge_rides_out_a_short_stall_and_keeps_the_newest_audio() {
     let devices = Arc::new(Devices { outputs: vec![], output: Mutex::new(None) });
+    let before = monotonic();
     let bridge = WindowsBridge::new("out", devices, Arc::new(Failures::default()));
+    assert!(*lock(&bridge.shared.written) >= before);
     for value in 0..(BRIDGE_QUEUE as u8 + 3) {
         assert!(bridge.offer_audio(&[value]));
     }
