@@ -98,7 +98,7 @@ Audio quieter than about -56 dBFS (an RMS of 50 over each 20 ms block, a sixth o
 
 A microphone utterance whose sound did not last 0.3 s as loud as the microphone threshold (`MIC_THRESHOLD`, the "Mic sensitivity" slider, 300 by default) is not sent (#1516). The sound lasts from the first 20 ms block as loud as the threshold to the last, pauses included, as the energy listener counts a phrase's sound before it drops one shorter than 0.3 s (`phrase_threshold`). Its final is shown, and settled as `not_delivered` with the reason `quiet` ("Not sent: too quiet") without being translated or output. Only an utterance that the server placed in the audio (`audio_start_ms` of `input_audio_buffer.speech_started`, `audio_end_ms` of `speech_stopped`, which the bundled speech.cpp sends) can be judged this way; one without them is processed as before. Listening is not judged: its captions are shown, translated and output as before. Only proxy conversation (#1561) uses the length of a listening utterance's sound, counted the same way against the listening threshold (`SPEAKER_THRESHOLD`, 300 by default): it does not take a final whose sound lasted less than 200 ms (#1822). A listening final that the server did not place reaches it without a length, as before.
 
-For an active session, `/get/data/realtime_asr_state` reports `connection_revision` for each source. Within one generation the UI ignores a lower revision, so a delayed reply cannot restore the namespace of a previous connection.
+For an active session, `/get/data/realtime_asr_state` reports `connection_revision` for each source. Within one generation the UI ignores a lower revision, so a delayed reply cannot restore the namespace of a previous connection. After a stop, the owner is released and the source returns to `idle` without a revision. The UI accepts that transition and stops polling.
 
 While a session runs, each source of `/get/data/realtime_asr_state` also carries `level`: the RMS of the loudest block sent in the last 500 ms, on the scale of the threshold meter (after the silence floor above), and `null` while the session is not running (#1516). The screens read the state every 500 ms while a source runs, and Mic input draws the level as a small meter under its name.
 
@@ -703,7 +703,7 @@ VAD は、リアルタイム字幕と同じ speech.cpp のサーバーの Silero
 
 マイクの発話のうち、マイクのしきい値（`MIC_THRESHOLD`。「マイクの感度」のスライダーで、既定は300）以上の音が0.3秒続かなかったものは送らない（#1516）。音の長さは、しきい値以上の最初の20ミリ秒の区切りから最後の区切りまでで、間の小さな部分も含める。エネルギーの聞き取りが句の音を数え、0.3秒より短い句を捨てる（`phrase_threshold`）のと同じ数え方である。その確定した文は表示し、翻訳も出力もせずに、理由`quiet`（「声が小さかったため送信しませんでした」）の`not_delivered`として決着させる。こう判断できるのは、サーバーが発話の位置を音声の中で示したもの（`input_audio_buffer.speech_started`の`audio_start_ms`と`speech_stopped`の`audio_end_ms`。同梱の speech.cpp は送る）だけで、示さないものはこれまでどおり処理する。聞き取りは判断しない。聞き取りの字幕は、これまでどおり表示し、翻訳し、出力する。聞き取りの発話の音の長さを使うのは代理会話（#1561）だけで、同じ数え方で聞き取りのしきい値（`SPEAKER_THRESHOLD`。既定は300）と比べ、音が200ミリ秒続かなかった確定した文を受け取らない（#1822）。サーバーが位置を示さない聞き取りの確定した文は、これまでどおり長さなしで代理会話に届く。
 
-セッションが動いている間、`/get/data/realtime_asr_state`は音源ごとに接続の順序を示す`connection_revision`を返す。同じ世代では、画面は現在より小さい番号を無視する。遅れて届いた応答で前の接続の識別子に戻るのを防ぐためである。
+セッションが動いている間、`/get/data/realtime_asr_state`は音源ごとに接続の順序を示す`connection_revision`を返す。同じ世代では、画面は現在より小さい番号を無視する。遅れて届いた応答で前の接続の識別子に戻るのを防ぐためである。停止後に所有者が解放されると、番号のない`idle`が届く。画面はこの遷移を受け付け、定期的な問い合わせを終える。
 
 セッションが動いている間、`/get/data/realtime_asr_state`の音源ごとに`level`も付ける。直近500ミリ秒に送った区切りのうち最も大きいものの RMS で、しきい値のメーターと同じ尺度（上の無音の下限を当てたあと）である。セッションが動いていない間は`null`にする（#1516）。画面は音源が動いている間、状態を500ミリ秒ごとに読み、マイク入力のスイッチの名前の下に小さなメーターとして描く。
 

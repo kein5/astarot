@@ -128,15 +128,20 @@ export const mergeRealtimeState = (current: RealtimeSessions, incoming: Partial<
         if (!Number.isSafeInteger(next?.generation) || next.generation < 0) continue;
         if (next.generation === previous?.generation) {
             // A poll started before reconnect can arrive after the replacement notification.
-            if ((next.connection_revision ?? 0) < (previous.connection_revision ?? 0)) continue;
-            if ((["stopping", "closed", "failed"] as readonly unknown[]).includes(previous.state) && next.requested) continue;
+            const ended = (["stopping", "closed", "failed"] as readonly unknown[]).includes(previous.state);
+            // Placement advances the source generation. An old owner's poll cannot
+            // reopen a released session while that generation stays the same.
+            if (previous.state === "idle" && previous.requested === false && next.connection_revision != null) continue;
+            const released = ended && next.state === "idle" && next.requested === false && next.connection_revision == null;
+            if (!released && (next.connection_revision ?? 0) < (previous.connection_revision ?? 0)) continue;
+            if (ended && next.requested) continue;
             if (previous.state === "ready" && next.state === "starting") continue;
         }
         if (!previous || next.generation >= previous.generation) {
             // A delayed starting snapshot may omit a namespace learned from a
             // newer caption in the same generation; do not forget its identity.
             const row = { ...next, namespace: next.namespace ??
-                (next.generation === previous?.generation ? previous.namespace : null) };
+                (next.state !== "idle" && next.generation === previous?.generation ? previous.namespace : null) };
             if (!sameValue(previous, row)) {
                 if (result === current) result = { ...current };
                 result[source] = row;
