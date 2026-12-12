@@ -1364,9 +1364,16 @@ fn enter_does_not_open_another_setting_when_the_selected_result_disappears() {
     assert!(stage.find(Role::Status, "Start or stop speech recognition").is_some());
     // Now the host removes the voice section before the user presses Enter.
     stage.app.absent_sections = vec![sections::VOICE_ROUTE];
+    stage.frames(2);
     stage.key(Key::Enter);
     assert_eq!(stage.frame().page(), PageId::Translation, "must not open a different setting on stale selection");
     assert!(stage.frame().revealed_setting().is_none());
+    assert_eq!(stage.frame().query(), "start");
+    let remaining = stage.labels(Role::ListBoxOption);
+    stage.key(Key::Down);
+    assert!(stage.find(Role::Status, &remaining[0]).is_some(), "{remaining:?}");
+    stage.key(Key::Enter);
+    assert_eq!(stage.frame().query(), "");
 }
 
 #[test]
