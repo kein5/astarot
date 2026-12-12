@@ -441,6 +441,13 @@ struct CompanionVad {
     job_id: Option<String>,
 }
 
+// A progress timeout releases the controls, but does not revoke an accepted selection.
+struct PausedSelection {
+    refreshed: bool,
+    pending: Option<PendingApply>,
+    companion: Option<CompanionVad>,
+}
+
 // A previously consented download, distinct from a local file check.
 struct LateStart {
     request: RequestId,
@@ -519,6 +526,7 @@ pub struct ModelDownloads {
     cancellation: Fetch,
     cancelling_job: Option<(String, String)>,
     released_job: Option<(String, String)>,
+    paused: Option<PausedSelection>,
     late_failure: Option<(String, String)>,
     latest_apply: HashMap<String, RequestId>,
     start_error: Option<String>,
@@ -644,7 +652,7 @@ impl ModelDownloads {
     /// Whether a download, check, apply or companion VAD step is still in progress and should keep
     /// being polled even while the user views another page.
     pub fn has_workflow(&self) -> bool {
-        self.is_busy() || self.queued_followup() || !self.applying.is_empty()
+        self.is_busy() || self.paused.is_some() || self.queued_followup() || !self.applying.is_empty()
             || !self.late_starts.is_empty() || self.fetch.awaiting_late_reply() || self.cancellation.awaiting_late_reply()
     }
 
@@ -823,15 +831,29 @@ impl ModelDownloads {
         if let Some((id, job)) = self.jobs.iter().find(|(_, job)| job.is_active()) {
             self.released_job = Some((id.clone(), job.job_id.clone()));
         }
-        if self.pending_apply.as_ref().is_some_and(|pa| pa.job_id.is_some()) {
-            self.pending_apply = None;
-        }
-        if let Some(cv) = self.companion_vad.take_if(|cv| cv.job_id.is_some())
-            && cv.asr_settled
-        {
+        let pending = self.pending_apply.take_if(|pa| pa.job_id.is_some());
+        let mut companion = self.companion_vad.take_if(|cv| cv.job_id.is_some());
+        if let Some(cv) = companion.take_if(|cv| cv.asr_settled) {
             self.followups.push_front(cv);
         }
+        if pending.is_some() || companion.is_some() {
+            self.paused = Some(PausedSelection { refreshed: false, pending, companion });
+        }
         self.refusal = Some(Refusal::Code("model_progress_unavailable".into()));
+    }
+
+    fn resume_selection(&mut self) {
+        if self.released_job.is_some() || self.fetch.is_pending() || self.cancellation.is_pending()
+            || self.pending_apply.is_some() || self.companion_vad.is_some() || self.starting_companion.is_some()
+        {
+            return;
+        }
+        let Some(paused) = self.paused.take_if(|p| p.refreshed) else { return };
+        let current = |id: &str, key: Option<&str>| self.jobs.get(id).is_some_and(|job| {
+            Some(job.job_id.as_str()) == key && matches!(job.phase.as_str(), "queued" | "downloading" | "verifying" | "ready")
+        });
+        self.pending_apply = paused.pending.filter(|pa| current(&pa.id, pa.job_id.as_deref()));
+        self.companion_vad = paused.companion.filter(|cv| current(&cv.after_model, cv.job_id.as_deref()));
     }
 
     fn expire_retry(&mut self, now: Instant) {
@@ -952,6 +974,7 @@ impl ModelDownloads {
     /// Advances check-then-apply, download-then-apply and companion Silero VAD steps.
     fn advance_workflow(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) -> Option<Duration> {
         self.poll_applies(link, now);
+        self.resume_selection();
         self.poll_late_start(link, config);
 
         // Track an in-flight companion VAD start/check request.
@@ -1063,7 +1086,8 @@ impl ModelDownloads {
             .min().unwrap_or(POLL_EVERY);
         let queued = self.late_starts.iter().any(|late| !link.is_pending(late.request));
         let tracking = self.fetch.should_read_progress(self.jobs.values().any(Job::is_active));
-        (queued || self.is_busy() || tracking).then_some(deadline.min(POLL_EVERY))
+        let resume = self.paused.as_ref().is_some_and(|p| p.refreshed) && self.released_job.is_none();
+        (queued || resume || self.is_busy() || tracking).then_some(deadline.min(POLL_EVERY))
     }
 
     fn poll_applies(&mut self, link: &CoreLink, now: Instant) {
@@ -1211,6 +1235,7 @@ impl ModelDownloads {
         let pa = PendingApply { id: id.to_owned(), target: model.target, speaker, retry_vad: false, job_id: None, expected };
         if let Some(job) = self.jobs.get(id).filter(|job| job.phase == "ready").cloned() {
             self.refusal = None;
+            self.paused = None;
             self.send_apply(link, pa, &job.job_id, now);
             return true;
         }
@@ -1325,6 +1350,7 @@ impl ModelDownloads {
 
     /// Starting a request already cleared its previous error. Keep unrelated notices.
     fn accepted(&mut self) {
+        self.paused = None;
         self.start_error = None;
     }
 
@@ -1340,6 +1366,9 @@ impl ModelDownloads {
 
     fn apply_state(&mut self, state: &Value) {
         if let Some(jobs) = state.get("jobs").and_then(Value::as_object) {
+            if let Some(paused) = &mut self.paused {
+                paused.refreshed = true;
+            }
             // Only an accepted observation with a job snapshot restores the busy state.
             if self.released_job.take().is_some()
                 && matches!(&self.refusal, Some(Refusal::Code(code)) if code == "model_progress_unavailable")
@@ -1471,6 +1500,10 @@ impl ModelDownloads {
     pub fn cancel(&mut self, link: &CoreLink, id: &str, now: Instant) -> bool {
         let Some(job_id) = self.cancellable_job(id).map(|job| job.job_id.clone()) else { return false };
         if self.cancellation.is_pending() { return false; }
+        self.paused.take_if(|selection| {
+            selection.pending.as_ref().is_some_and(|pa| pa.id == id)
+                || selection.companion.as_ref().is_some_and(|cv| cv.after_model == id || cv.vad_id == id)
+        });
         self.late_starts.retain(|late| late.model != id);
         self.followups.retain(|cv| cv.vad_id != id);
         self.vad_retries.retain(|(model, _, _)| model != id);
@@ -2251,6 +2284,54 @@ mod tests {
         assert!(downloads.late_failure.is_none());
         downloads.record_late_failure("voice", retry, "model_target_busy");
         assert_eq!(downloads.late_failure, Some(("voice".into(), "model_target_busy".into())));
+    }
+
+    #[test]
+    fn fresh_progress_restores_only_the_reviewed_job_and_its_consent() {
+        let pending = PendingApply {
+            id: "asr".into(), target: "asr".into(), speaker: false, retry_vad: false,
+            job_id: Some("first".into()), expected: json!({"model":"  "}),
+        };
+        let companion = CompanionVad {
+            after_model: "asr".into(), asr_settled: false, asr_retried: false, expected_mic: "  ".into(),
+            vad_id: "vad".into(), check_only: false, attempts: 0,
+            catalog_version: "v1".into(), job_id: Some("first".into()),
+        };
+        for replaced in [false, true] {
+            let mut list = ModelDownloads::default();
+            list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"verifying"}}}));
+            list.pending_apply = Some(pending.clone());
+            list.abandon_stalled_progress();
+            if replaced {
+                list.accepted();
+            } else {
+                list.refused("download_busy".into());
+            }
+            list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"ready"}}}));
+            list.resume_selection();
+            assert_eq!(list.pending_apply, (!replaced).then(|| pending.clone()));
+        }
+        for (job, phase, restore) in [
+            ("first", "ready", true), ("first", "downloading", true), ("second", "ready", false),
+            ("first", "cancelled", false), ("first", "failed", false),
+        ] {
+            // A configured mic leaves only the reviewed VAD step to resume.
+            for apply in [Some(pending.clone()), None] {
+                let mut list = ModelDownloads::default();
+                list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"downloading"}}}));
+                list.pending_apply = apply.clone();
+                list.companion_vad = Some(companion.clone());
+                list.abandon_stalled_progress();
+                assert!(!list.is_busy());
+                assert!(list.cancellable_job("asr").is_some());
+                list.resume_selection();
+                assert!(list.pending_apply.is_none() && list.companion_vad.is_none());
+                list.apply_state(&json!({"jobs":{"asr":{"job_id":job,"phase":phase}}}));
+                list.resume_selection();
+                assert_eq!(list.pending_apply, if restore { apply } else { None });
+                assert_eq!(list.companion_vad, restore.then(|| companion.clone()));
+            }
+        }
     }
 
     #[test]
