@@ -1092,3 +1092,115 @@ fn the_keyboard_stays_on_its_phrase_when_one_before_it_goes() {
     stage.key(Key::Enter);
     assert_eq!(stage.take_asked(), [PanelAction::SendPhrase("saved_phrase_2")]);
 }
+
+#[test]
+fn default_panel_size_shows_all_six_switches_without_clipping() {
+    use astarot_ui::settings::CONTROL_PANEL_SIZE;
+    use segal_cpui::FontConfig;
+
+    let (width, height) = CONTROL_PANEL_SIZE;
+    let font_set = FontConfig::default().to_cpui_font_set();
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut app = Host {
+            panel: ControlPanel::new(),
+            theme,
+            ready: true,
+            ended: false,
+            startup_step: None,
+            voice: VoiceState::default(),
+            switches: six(),
+            explained: None,
+            switch_refusal: None,
+            message: Some(MessageView { rules: SendRules::default(), sending: false, failure: None }),
+            quick: None,
+            languages: None,
+            flow: None,
+            phrases: Vec::new(),
+            draft: String::new(),
+            asked: Vec::new(),
+        };
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::with_fonts(width, height, 1.0, &font_set).expect("offscreen");
+        let start = Instant::now();
+        for i in 1..=4u64 {
+            ctx.input.time = Some(start + Duration::from_millis(i * 16));
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let nodes = ctx.accessibility().nodes;
+        let bounds_of = |role: Role, label: &str| {
+            nodes
+                .iter()
+                .find(|(_, n)| n.role() == role && n.label() == Some(label))
+                .and_then(|(_, n)| n.bounds())
+                .unwrap_or_else(|| panic!("{language}: missing {role:?} {label}"))
+        };
+        let message = bounds_of(Role::TextInput, &astarot_i18n::keys::quick_chat::MESSAGE.to_string());
+        for feature in Feature::ALL {
+            let sw = bounds_of(Role::Switch, &name(feature));
+            assert!(
+                sw.y0 >= 0.0 && sw.y1 <= message.y0 - 4.0,
+                "{language}: {feature:?} switch {sw:?} clipped or overlaps message box {message:?} at {width}x{height}"
+            );
+        }
+        // Also check the fresh-install case where switches show their "Needs setup" line.
+        app.switches = Feature::ALL
+            .iter()
+            .map(|&feature| SwitchView {
+                feature,
+                on: false,
+                pending: false,
+                starting: false,
+                waiting: false,
+                block: Some(Block { reason: "ocr_models".into(), action: Some("ocr_models".into()), missing: Vec::new(), budget: None }),
+                status: None,
+                level: None,
+            })
+            .collect();
+        for i in 5..=8u64 {
+            ctx.input.time = Some(start + Duration::from_millis(i * 16));
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let nodes = ctx.accessibility().nodes;
+        let bounds_of = |role: Role, label: &str| {
+            nodes
+                .iter()
+                .find(|(_, n)| n.role() == role && n.label() == Some(label))
+                .and_then(|(_, n)| n.bounds())
+                .unwrap_or_else(|| panic!("{language}: missing {role:?} {label}"))
+        };
+        let message = bounds_of(Role::TextInput, &astarot_i18n::keys::quick_chat::MESSAGE.to_string());
+        let blocked_label = |feature: Feature| {
+            let base = name(feature);
+            let needs = companion::UNAVAILABLE.to_string();
+            let separator = companion::LIST_SEPARATOR.to_string();
+            [base.as_str(), needs.as_str()].join(&separator)
+        };
+        for feature in Feature::ALL {
+            let sw = bounds_of(Role::Switch, &blocked_label(feature));
+            assert!(
+                sw.y0 >= 0.0 && sw.y1 <= message.y0 - 4.0,
+                "{language} (all blocked): {feature:?} switch {sw:?} clipped or overlaps message box {message:?} at {width}x{height}"
+            );
+        }
+    }
+}
+
+#[test]
+fn toast_stays_below_stop_and_mute_controls() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let now = Instant::now();
+    let mut voice = speaking(0);
+    assert!(voice.press_stop(now));
+    voice.stop_answered(&json!({ "active": false, "queued": 0 }), now);
+    let stage = Stage::sized(voice, 340.0, 520.0, 100);
+    let stop = stage.rect(Role::Button, &stop_name());
+    let announce = voice_ui::TOPBAR_STOPPED_ANNOUNCE.to_string();
+    let toast = stage.rect(Role::Status, &announce);
+    assert!(
+        toast.y >= stop.y + stop.h,
+        "toast {toast:?} should appear below stop button {stop:?}"
+    );
+}

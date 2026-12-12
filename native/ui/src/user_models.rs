@@ -528,8 +528,9 @@ impl UserModels {
                                             apply = Some((model.id.clone(), expected.clone()));
                                         }
                                     }
+                                    let label = tr!(text::REMOVE_NAMED, name = &model.name).to_string();
                                     let off = !ready || busy;
-                                    let button = ui.button(tr!(text::REMOVE)).small().outline().disabled(off).response();
+                                    let button = ui.button(tr!(text::REMOVE)).small().outline().disabled(off).aria_label(&label).response();
                                     if !off {
                                         page.tab_stop(&button);
                                     }

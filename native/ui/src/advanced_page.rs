@@ -32,15 +32,16 @@ use astarot_i18n::keys::config_page::advanced_settings as text;
 use astarot_i18n::keys::config_page::notifications::OPENED_FOLDER;
 use astarot_i18n::keys::config_page::others::auto_export_message_logs as log_text;
 use astarot_i18n::keys::config_page::vrchat::osc_pointer;
+use astarot_i18n::keys::cpui::settings::advanced as own_text;
 use astarot_i18n::tr;
 use astarot_platform::{DialogKey, DialogOutcome, DialogService, PickKind, PickRequest, UrlOpener};
 use cpui::Ui;
-use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus, status_readout};
+use segal_cpui::{ReadoutTone, RowDescription, SegalTheme, setting_group, setting_row_with_focus, status_readout};
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::gpu_report::GpuReport;
-use crate::setting_rows::{SwitchRow, TextRow, TextSpec, Texts, Writes, land, said_under, switch_row, text_field, text_row};
+use crate::setting_rows::{ChoiceRow, SwitchRow, TextRow, TextSpec, Texts, Writes, choice_row, land, path_text_field, said_under, switch_row, text_row};
 use crate::settings_frame::{PageUi, sections};
 use crate::stream_servers::StreamServers;
 
@@ -406,9 +407,9 @@ impl AdvancedPage {
                 setting_row_with_focus(ui, theme, &label, None, |ui| {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                         let spec = TextSpec { id: rows::LOG_FOLDER, name: &label, description: None, saved: &saved_folder, width: None, disabled: !ready, pending: log_pending };
-                        (focused, submitted) = text_field(ui, page, &mut self.texts, spec);
+                        (focused, submitted) = path_text_field(ui, page, &mut self.texts, spec);
                         let disabled = !ready || log_pending;
-                        ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
+                        ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
                             // Each button says what it does; its name adds what it does it to.
                             let mut button = |ui: &mut Ui<'_>, words: String, disabled: bool| {
                                 let said = [label.as_str(), words.as_str()].join(": ");
@@ -446,7 +447,7 @@ impl AdvancedPage {
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
                         if !config_path.is_empty() {
                             // i18n-exempt: a path of this PC
-                            ui.text(&config_path).mono().text_size(theme.typography.description).selectable();
+                            ui.text(&config_path).mono().w_fill().text_size(theme.typography.description).truncate().tooltip(&config_path).selectable();
                         }
                         let disabled = !ready || self.writes.is_pending(rows::CONFIG_FILE);
                         let response = ui.button(tr!(text::open_config_filepath::OPEN_FOLDER)).small().outline().disabled(disabled).response();
@@ -565,30 +566,37 @@ impl AdvancedPage {
             setting_group(ui, theme, &tr!(text::SECTION_LABEL_RVC).to_string(), |ui| {
                 let label = text::rvc_block_ms::LABEL.to_string();
                 let description = text::rvc_block_ms::DESC.to_string();
+                let options: Vec<(String, String)> = rvc_block_lengths().into_iter().map(|length| (length.to_string(), rvc_block_words(length))).collect();
+                let saved_str = saved_block.to_string();
+                let mut chosen = saved_str.clone();
+                let disabled = !ready || self.writes.is_pending(rows::RVC_BLOCK);
                 setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
                     let mut focused = false;
                     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        // A button that lists the lengths under it, the saved one checked. A
-                        // select says nothing when its own choice is chosen again, and
-                        // "Automatic" chosen again is a request of its own.
-                        let disabled = !ready || self.writes.is_pending(rows::RVC_BLOCK);
-                        let shown = rvc_block_words(saved_block);
-                        let said = [label.as_str(), shown.as_str()].join(": ");
-                        let field = ui.button(&shown).small().outline().disabled(disabled).aria_label(&said).aria_description(&description).response();
-                        land(ui, page, rows::RVC_BLOCK, &field, disabled);
-                        focused = field.focused();
-                        ui.dropdown_menu(&field).children(|ui| {
-                            for length in rvc_block_lengths() {
-                                let item = ui.menu_item(&rvc_block_words(length)).checked(length == saved_block).response();
-                                if item.clicked() && !disabled {
-                                    block_chosen = Some(length);
-                                }
+                        let response = ui.select(&mut chosen, options.as_slice()).w_fill().disabled(disabled).aria_label(&label).row_description(Some(&description)).response();
+                        land(ui, page, rows::RVC_BLOCK, &response, disabled);
+                        focused |= response.focused();
+                        if saved_block == RVC_BLOCK_AUTO {
+                            // A select reports only changes to another choice; offer an explicit
+                            // action to re-time the GPU when Automatic is already selected.
+                            let words = own_text::RVC_BLOCK_REMEASURE.to_string();
+                            let said = [label.as_str(), words.as_str()].join(": ");
+                            let remeasure = ui.button(&words).small().outline().disabled(disabled).aria_label(&said).row_description(Some(&description)).response();
+                            if !disabled {
+                                page.tab_stop(&remeasure);
                             }
-                        });
+                            focused |= remeasure.focused();
+                            if remeasure.clicked() && !disabled {
+                                block_chosen = Some(RVC_BLOCK_AUTO);
+                            }
+                        }
                         said_under(ui, theme, None, self.writes.refusal(rows::RVC_BLOCK));
                     });
                     focused
                 });
+                if chosen != saved_str && !disabled {
+                    block_chosen = chosen.parse::<i64>().ok();
+                }
             });
         });
 
@@ -611,29 +619,24 @@ impl AdvancedPage {
                         blocked: None,
                     },
                 );
-                let label = text::resource_budget_deduction::LABEL.to_string();
-                let description = text::resource_budget_deduction::DESC.to_string();
-                setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-                    let mut focused = false;
-                    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
-                        let disabled = !ready || self.writes.is_pending(rows::BUDGET_DEDUCTION);
-                        let shown = budget_deduction_words(saved_deduction);
-                        let said = [label.as_str(), shown.as_str()].join(": ");
-                        let field = ui.button(&shown).small().outline().disabled(disabled).aria_label(&said).aria_description(&description).response();
-                        land(ui, page, rows::BUDGET_DEDUCTION, &field, disabled);
-                        focused = field.focused();
-                        ui.dropdown_menu(&field).children(|ui| {
-                            for gib in BUDGET_DEDUCTIONS_GIB {
-                                let item = ui.menu_item(&budget_deduction_words(gib)).checked(gib == saved_deduction).response();
-                                if item.clicked() && !disabled {
-                                    deduction_chosen = Some(gib);
-                                }
-                            }
-                        });
-                        said_under(ui, theme, None, self.writes.refusal(rows::BUDGET_DEDUCTION));
-                    });
-                    focused
-                });
+                let options: Vec<(String, String)> = BUDGET_DEDUCTIONS_GIB.iter().map(|&gib| (gib.to_string(), budget_deduction_words(gib))).collect();
+                let saved_str = saved_deduction.to_string();
+                if let Some(chosen) = choice_row(
+                    ui,
+                    theme,
+                    page,
+                    ChoiceRow {
+                        id: rows::BUDGET_DEDUCTION,
+                        label: text::resource_budget_deduction::LABEL,
+                        description: Some(text::resource_budget_deduction::DESC),
+                        value: &saved_str,
+                        options: &options,
+                        disabled: !ready || self.writes.is_pending(rows::BUDGET_DEDUCTION),
+                        refusal: self.writes.refusal(rows::BUDGET_DEDUCTION),
+                    },
+                ) {
+                    deduction_chosen = chosen.parse::<i64>().ok();
+                }
             });
         });
 
