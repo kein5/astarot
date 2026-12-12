@@ -107,10 +107,36 @@ fn a_write_stuck_in_the_driver_is_left_alone_at_close() {
     let token = CancelToken::default();
     output.write(&[0, 0], &token).unwrap();
     assert!(until(|| output.queued() == 0));
-    output.close(true, &token).unwrap();
+    assert_eq!(output.close(true, &token).unwrap_err(), Error::new(Code::VcOutputFailed));
     assert!(!closed.load(Ordering::SeqCst));
     gate.set();
     assert!(until(|| closed.load(Ordering::SeqCst)));
+}
+
+#[test]
+fn cancelling_during_drain_reaches_the_worker_and_returns_the_device_error() {
+    struct Draining(Arc<Event>);
+    impl Output for Draining {
+        fn write(&mut self, _: &[u8], _: &dyn PlaybackToken) -> Result<()> {
+            Ok(())
+        }
+        fn close(&mut self, drain: bool, token: &dyn PlaybackToken) -> Result<()> {
+            assert!(drain);
+            self.0.set();
+            assert!(token.wait(Duration::from_secs(2)));
+            Err(Error::new(Code::OutputDisconnected))
+        }
+    }
+    let started = Arc::new(Event::new());
+    let mut output = QueuedOutput::with(Box::new(Draining(started.clone())), Arc::new(monotonic)).unwrap();
+    let token = CancelToken::default();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            assert!(started.wait(Duration::from_secs(2)));
+            token.cancel();
+        });
+        assert_eq!(output.close(true, &token).unwrap_err(), Error::new(Code::OutputDisconnected));
+    });
 }
 
 #[test]

@@ -172,6 +172,7 @@ struct QueueState {
     failed: std::sync::atomic::AtomicBool,
     written: Mutex<f64>,
     drain: std::sync::atomic::AtomicBool,
+    drain_token: CancelToken,
     closed: Mutex<Option<Result<()>>>,
 }
 
@@ -205,6 +206,7 @@ impl QueuedOutput {
             failed: std::sync::atomic::AtomicBool::new(false),
             written: Mutex::new(0.0),
             drain: std::sync::atomic::AtomicBool::new(false),
+            drain_token: CancelToken::default(),
             closed: Mutex::new(None),
         });
         let (worker_state, worker_clock) = (state.clone(), clock.clone());
@@ -229,7 +231,7 @@ impl QueuedOutput {
                 *lock(&worker_state.written) = worker_clock();
             }
             let drain = worker_state.drain.load(std::sync::atomic::Ordering::Acquire);
-            let result = output.close(drain, &CancelToken::default());
+            let result = output.close(drain, &worker_state.drain_token);
             *lock(&worker_state.closed) = Some(result);
         })
         .map_err(|_| Error::new(Code::VcOutputFailed))?;
@@ -248,6 +250,7 @@ impl QueuedOutput {
 
 impl Drop for QueuedOutput {
     fn drop(&mut self) {
+        self.state.drain_token.cancel();
         self.state.token.cancel();
         self.state.queue.force(None);
     }
@@ -272,11 +275,21 @@ impl Output for QueuedOutput {
         self.state.drain.store(drain && !token.is_set(), std::sync::atomic::Ordering::Release);
         self.state.token.cancel();
         self.state.queue.force(None);
-        // A write stuck in the driver would hang this close; leave it alone.
-        if !self.worker.join(Duration::from_secs(1)) {
-            return Ok(());
+        // The caller lends us its token only until close returns. Forward cancellation
+        // while the worker drains, and cancel the drain if we must leave the driver behind.
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while self.worker.is_alive() {
+            if token.is_set() {
+                self.state.drain_token.cancel();
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                self.state.drain_token.cancel();
+                return Err(Error::new(Code::VcOutputFailed));
+            }
+            self.worker.join(left.min(Duration::from_millis(5)));
         }
-        lock(&self.state.closed).take().unwrap_or(Ok(()))
+        lock(&self.state.closed).clone().unwrap_or_else(|| Err(Error::new(Code::VcOutputFailed)))
     }
 }
 
