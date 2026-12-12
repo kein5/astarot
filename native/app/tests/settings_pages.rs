@@ -1697,6 +1697,12 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     stage.frames(5);
     assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
 
+    // The Quick Chat default participates in the same conflict check.
+    stage.click(Role::Button, mute_row);
+    press_keys(&mut stage, 'q', true, true, false);
+    assert!(stage.says("The hotkey (Ctrl + Shift + Q) for \"Mute or unmute ASTAROT's audio output\" cannot be registered because it is already in use elsewhere."));
+    assert_eq!(saved_hotkey(&stage, "toggle_voice_mute"), serde_json::Value::Null);
+
     // Keys another program holds are refused the same way.
     stage.click(Role::Button, "Mute or unmute ASTAROT's audio output: Not set");
     press_keys(&mut stage, 'q', true, false, true);
@@ -1728,7 +1734,9 @@ fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page
     stage.app.keys.forget();
     stage.app.frame.open_page(PageId::Translation);
     // The keys are bound again once the core has answered the change: that takes real time.
-    stage.frames_until("the saved keys are bound again", |stage| stage.app.keys.calls() == ["unregister_all", "register toggle_translation F7"]);
+    stage.frames_until("the saved keys are bound again", |stage| {
+        stage.app.keys.calls() == ["unregister_all", "register open_quick_chat Ctrl+Shift+Q", "register toggle_translation F7"]
+    });
     // Shown again, the page drops them again, once.
     stage.app.keys.forget();
     stage.app.frame.open_page(PageId::Hotkeys);
