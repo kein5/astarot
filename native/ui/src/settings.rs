@@ -22,14 +22,14 @@ use astarot_i18n::keys::vc_runtime as runtime_text;
 use astarot_i18n::keys::{common_error, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{
-    AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayVoice, WindowRect,
+    AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayLabels, TrayVoice, WindowRect,
 };
-use cpui::{Align, App, AppControl, Appearance, Rect, Response, Ui, Waker, Window};
+use cpui::{Align, App, AppControl, Appearance, FontWeight, Rect, Response, Style, Ui, Waker, Window};
 use segal_cpui::{
     FontConfig, FontStrategy, PRESET_JAPANESE_FAMILIES, PackagedFont, ReadoutTone, SegalTheme, SwitchOptions,
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
-    TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, packaged_font, scaled_switch, section_header,
-    setting_group, setting_row_with_focus, setting_row_with_lead, lead_description,
+    TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, danger_theme, group, idle_danger_theme,
+    packaged_font, scaled_switch, setting_group, setting_row_with_focus, setting_row_with_lead, lead_description,
     ToastPlacement, ToastTone, dialog, focus_when_shown, place_toasts, restart_offer, sidebar_compact_width, sidebar_width, status_readout, toast, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
@@ -68,7 +68,7 @@ use crate::settings_frame::{FrameContext, PageId, PageUi, SettingsFrame, section
 use crate::virtual_mic::{GuideAction, VirtualMic};
 use crate::telemetry::Telemetry;
 use crate::first_run::{self, FirstRun};
-use crate::voice_controls::{POLL_EVERY, VoiceControls};
+use crate::voice_controls::{POLL_EVERY, STOPPED_FOR, StopPhase, VoiceControls, VoiceState};
 
 /// How long the end of the app waits for the core to answer what was typed last.
 const EXIT_SAVE_WAIT: Duration = Duration::from_secs(2);
@@ -160,6 +160,36 @@ pub struct SettingsSnapshot {
 struct ConfigRow {
     key: String,
     display: String,
+}
+
+/// The tray menu's words in the UI language, as the Tauri app's tray menu has them:
+/// `companion.menu_main`, `companion.menu_settings`, `companion.menu_panel` and
+/// `companion.menu_quit` of the locale files, and for the two voice items the names of the
+/// controls they press (`voice_ui.topbar_stop`, `voice_ui.mute_row`).
+pub fn tray_labels() -> TrayLabels {
+    use astarot_i18n::keys::{companion, voice_ui};
+    TrayLabels {
+        open_main: companion::MENU_MAIN.to_string(),
+        open_settings: companion::MENU_SETTINGS.to_string(),
+        open_panel: companion::MENU_PANEL.to_string(),
+        stop_speech: voice_ui::TOPBAR_STOP.to_string(),
+        mute: voice_ui::MUTE_ROW.to_string(),
+        mic_on: companion::MENU_START.to_string(),
+        mic_off: companion::MENU_STOP.to_string(),
+        quit: companion::MENU_QUIT.to_string(),
+    }
+}
+
+/// Apply only a change the core saved. Both language selectors can lose their pending
+/// requests when the core stops, and neither should have to undo a preview in that case.
+pub fn apply_saved_language(ui: &mut Ui<'_>, config: &Config, applied: &mut String) -> bool {
+    let saved: String = config.read(keys::UI_LANGUAGE);
+    if saved == *applied {
+        return false;
+    }
+    *applied = saved;
+    astarot_i18n::switch_language(ui, applied);
+    true
 }
 
 /// CPUI application hosting the representative ASTAROT Settings screen.
@@ -328,6 +358,10 @@ pub struct SettingsApp {
     appearance: AppearancePage,
     /// The saved theme the screen is drawn with: another one saved is taken at the next frame.
     applied_theme: Value,
+    /// The saved UI language last applied: another one saved switches the screen at once.
+    applied_language: String,
+    /// The last stop announced from the settings top bar (`VoiceState::stops`).
+    stop_announced: Option<u64>,
     /// The control panel's language settings.
     languages: LanguageSettings,
     io_flow: IoFlow,
@@ -517,6 +551,8 @@ impl SettingsApp {
             }));
         }
 
+        let applied_language = config.read(keys::UI_LANGUAGE);
+
         let mut app = Self {
             config,
             platform,
@@ -637,6 +673,8 @@ impl SettingsApp {
             page_to_open: None,
             appearance: AppearancePage::new(),
             applied_theme,
+            applied_language,
+            stop_announced: None,
             languages: LanguageSettings::new(),
             io_flow: IoFlow::new(),
             startup_failure_shown: false,
@@ -1586,17 +1624,29 @@ impl App for SettingsApp {
         let mut realtime_actions = RealtimeActions::default();
 
         let theme = self.theme;
+        let voice_wait = self.read_voice();
+        let voice_ended = self.core_link.as_ref().is_some_and(|link| link.exit_code().is_some());
+        if let Some(wait) = voice_wait.filter(|_| !voice_ended) {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        }
+        let voice_ready = self.core_link.as_deref().is_some_and(CoreLink::is_ready);
+        let voice_state = self.voice.state().clone();
         let config_path_text = self.config.path().display().to_string();
         let page_heading = PAGE_HEADING.to_string();
-        // While a change waits for a restart, the heading's note says so (`DESIGN.md`).
-        let heading_description = if self.font_waits_for_restart() || self.compute_device_waits_for_restart() {
-            tr!(voice_ui::APPLIES_AFTER_RESTART).to_string()
-        } else {
-            tr!(voice_ui::APPLIES_NOW).to_string()
-        };
+        // The top bar follows a setup even after the user leaves Advanced.
+        if let Some(link) = &self.core_link
+            && let Some(wait) = self.runtimes.poll(link, Instant::now())
+        {
+            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
+        }
+        let waits_for_restart = self.font_waits_for_restart()
+            || self.compute_device_waits_for_restart()
+            || self.runtimes.waits_for_restart();
         let settings_file = tr!(text::developer::SETTINGS_FILE, path = config_path_text).to_string();
         let mut clicked_save = false;
         let mut clicked_reload = false;
+        let mut stop_speech_clicked = false;
+        let mut toggle_mute_clicked = false;
         let mut foreground_changed = false;
         let mut auto_clear_changed = false;
         let mut show_resend_changed = false;
@@ -1611,6 +1661,10 @@ impl App for SettingsApp {
         let developer_tools = self.shows_developer_tools();
         let scaling_display = format_scaling_label(self.ui_scaling, theme.ui_scaling_percent);
         let (status_tone, status_message) = self.effective_status();
+        let show_footer = developer_tools
+            || self.active_save_failure.is_some()
+            || self.last_error.is_some()
+            || matches!(status_tone, ReadoutTone::Warning | ReadoutTone::Failed);
 
         // Switch to a single unified root scroll container whenever vertical room is tight relative
         // to the active UI scale (for example 400×300 at any 40..=200% scale, or high scaling on
@@ -1703,20 +1757,34 @@ impl App for SettingsApp {
             kept_pages,
         };
 
+        let wide_mute = win_w > 1100.0 * scale_factor;
+        let current_page = frame.page();
+        let mut stop_announced = self.stop_announced;
+
+        let mut actions = |ui: &mut Ui<'_>| {
+            render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
+        };
         let mut content = |ui: &mut Ui<'_>| {
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
+                // CPUI skips offscreen controls in Tab order. Keep the two voice actions
+                // in view while the heading, notice and settings scroll together.
+                ui.row().w_fill().px(12.0).py(6.0).bg(theme.palette.canvas).children(&mut actions);
                 ui.scroll()
                     .fill()
                     .p(12.0)
                     .gap(6.0)
                     .bg(theme.palette.canvas)
                     .children(|ui| {
-                        section_header(
+                        render_settings_top_bar(
                             ui,
                             &theme,
                             &page_heading,
-                            Some(&heading_description),
+                            current_page,
+                            waits_for_restart,
+                            &voice_state,
+                            &mut stop_announced,
+                            |_| {},
                         );
                         if developer_tools {
                             ui.text(&settings_file)
@@ -1746,22 +1814,24 @@ impl App for SettingsApp {
                         );
                         });
 
-                        let (_, f_resp) =
-                            ui.column().w_fill().gap(6.0).children_with_response(|ui| {
-                                render_footer_bar(
-                                    ui,
-                                    &theme,
-                                    self.save_count,
-                                    &scaling_display,
-                                    row_count,
-                                    developer_tools,
-                                    status_tone,
-                                    &status_message,
-                                    &mut clicked_save,
-                                    &mut clicked_reload,
-                                );
-                            });
-                        footer_rect = f_resp.rect();
+                        if show_footer {
+                            let (_, f_resp) =
+                                ui.column().w_fill().gap(6.0).children_with_response(|ui| {
+                                    render_footer_bar(
+                                        ui,
+                                        &theme,
+                                        self.save_count,
+                                        &scaling_display,
+                                        row_count,
+                                        developer_tools,
+                                        status_tone,
+                                        &status_message,
+                                        &mut clicked_save,
+                                        &mut clicked_reload,
+                                    );
+                                });
+                            footer_rect = f_resp.rect();
+                        }
                     });
             });
             body_rect = body_resp.rect();
@@ -1772,11 +1842,15 @@ impl App for SettingsApp {
                 .gap(6.0)
                 .bg(theme.palette.canvas)
                 .children(|ui| {
-                    section_header(
+                    render_settings_top_bar(
                         ui,
                         &theme,
                         &page_heading,
-                        Some(&heading_description),
+                        current_page,
+                        waits_for_restart,
+                        &voice_state,
+                        &mut stop_announced,
+                        &mut actions,
                     );
 
                     let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
@@ -1813,21 +1887,23 @@ impl App for SettingsApp {
                     });
                     body_rect = body_resp.rect();
 
-                    let (_, f_resp) = ui.column().w_fill().gap(6.0).children_with_response(|ui| {
-                        render_footer_bar(
-                            ui,
-                            &theme,
-                            self.save_count,
-                            &scaling_display,
-                            row_count,
-                            developer_tools,
-                            status_tone,
-                            &status_message,
-                            &mut clicked_save,
-                            &mut clicked_reload,
-                        );
-                    });
-                    footer_rect = f_resp.rect();
+                    if show_footer {
+                        let (_, f_resp) = ui.column().w_fill().gap(6.0).children_with_response(|ui| {
+                            render_footer_bar(
+                                ui,
+                                &theme,
+                                self.save_count,
+                                &scaling_display,
+                                row_count,
+                                developer_tools,
+                                status_tone,
+                                &status_message,
+                                &mut clicked_save,
+                                &mut clicked_reload,
+                            );
+                        });
+                        footer_rect = f_resp.rect();
+                    }
                 });
         }
         };
@@ -1873,6 +1949,18 @@ impl App for SettingsApp {
         };
         self.title_bar = title_bar;
         self.frame = frame;
+        self.stop_announced = stop_announced;
+        if stop_speech_clicked {
+            if let Some(link) = self.core_link.clone() {
+                self.voice.press_stop(&link, Instant::now());
+                self.read_voice();
+            }
+            ui.request_repaint();
+        }
+        if toggle_mute_clicked {
+            self.apply_command(AppCommand::ToggleMute);
+            ui.request_repaint();
+        }
         let frame_layout = self.frame.layout();
         let rail_width = if frame_layout.menu.w > 0.0 {
             frame_layout.menu.x + frame_layout.menu.w
@@ -1900,6 +1988,15 @@ impl App for SettingsApp {
             self.applied_theme = appearance.theme;
             ui.set_theme(self.theme.to_cpui_theme());
             ui.request_repaint();
+        }
+        if apply_saved_language(ui, &self.config, &mut self.applied_language) {
+            self.platform.tray.set_labels(tray_labels());
+            // Only the option labels are cached. Reloading all settings would discard edits.
+            self.font_options = build_font_options(&self.font_family, &self.font_config.strategy);
+            self.compute_device_options = compute_device_options(&self.compute_devices);
+            if let Some(device) = self.compute_devices.iter().find(|device| compute_device_key(device) == self.selected_compute_device_key) {
+                self.compute_type_options = build_compute_type_options(&device.compute_types, &self.compute_type);
+            }
         }
 
         if let Some(prev_unified) = self.prev_unified_scroll
@@ -3865,13 +3962,6 @@ impl SettingsApp {
             // holds: the list only reads, and a setup starts from its review alone.
             page.section(ui, sections::RUNTIME_SETUP, |ui, page| {
                 setting_group(ui, theme, &tr!(runtime_text::WARNING_TITLE).to_string(), |ui| {
-                    let now = Instant::now();
-                    let link = self.core_link.clone();
-                    if let Some(link) = &link
-                        && let Some(wait) = self.runtimes.poll(link, now)
-                    {
-                        ui.request_repaint_after(wait.max(Duration::from_millis(16)));
-                    }
                     self.runtimes.show(ui, theme, link.as_deref(), self.platform.urls.as_ref(), now, &mut |control| page.tab_stop(control));
                 });
             });
@@ -3988,6 +4078,121 @@ fn restart_offer_row(ui: &mut Ui<'_>, theme: &SegalTheme, description: &str, cli
         *clicked = true;
     }
     response.focused()
+}
+
+fn render_voice_actions(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    voice_ready: bool,
+    voice: &VoiceState,
+    wide_mute: bool,
+    stop_speech_clicked: &mut bool,
+    toggle_mute_clicked: &mut bool,
+) {
+    let group_name = voice_ui::STOP_ACTIONS.to_string();
+    let group_style = Style::row().flex_wrap().gap(theme.spacing.small).items_center();
+    group(ui, group_style, &group_name, |ui| {
+        let can_stop = voice_ready && voice.can_stop();
+        let stop_scope = voice.stop_scope().to_string();
+        let idle = !voice.stop_offered();
+        let scoped = if can_stop {
+            danger_theme(&ui.theme(), theme)
+        } else {
+            idle_danger_theme(&ui.theme(), theme)
+        };
+        let stop = ui.with_theme(scoped, |ui| {
+            ui.button(voice.stop_words())
+                .small()
+                .outline()
+                .aria_label(voice.stop_name())
+                .when(idle, |button| button.aria_value(&stop_scope))
+                .tooltip(&stop_scope)
+                .response()
+        });
+        if stop.clicked() && can_stop {
+            *stop_speech_clicked = true;
+        }
+
+        let mute_name = voice_ui::MUTE_ROW.to_string();
+        let mute_scope = voice.mute_scope().to_string();
+        let mut pressed = voice.muted();
+        let words = match (wide_mute, voice.muted()) {
+            (true, true) => format!("{mute_name} · {}", voice_ui::TOPBAR_MUTED),
+            (true, false) => mute_name.clone(),
+            (false, true) => voice_ui::TOPBAR_MUTED.to_string(),
+            (false, false) => voice_ui::MUTE_SHORT.to_string(),
+        };
+        let mute = ui
+            .toggle(&mut pressed, words)
+            .small()
+            .outline()
+            .disabled(!voice_ready || voice.resume_blocked())
+            .aria_label(&mute_name)
+            .tooltip(&mute_scope)
+            .response();
+        if mute.changed() {
+            *toggle_mute_clicked = true;
+        }
+    });
+}
+
+/// The settings window's top bar (`DESIGN.md`): Stop speech, Mute, and the immediate-apply or
+/// restart-pending notice beside the page heading.
+#[allow(clippy::too_many_arguments)]
+fn render_settings_top_bar(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    page_heading: &str,
+    current_page: PageId,
+    waits_for_restart: bool,
+    voice: &VoiceState,
+    stop_announced: &mut Option<u64>,
+    actions: impl FnOnce(&mut Ui<'_>),
+) {
+    ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+        ui.row()
+            .w_fill()
+            .flex_wrap()
+            .gap(theme.spacing.small)
+            .items_center()
+            .children(|ui| {
+                ui.heading(page_heading)
+                    .text_size(theme.typography.heading)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.palette.text);
+
+                actions(ui);
+
+                // Every settings page except About says changes apply at once; while a change waits
+                // for a restart, every page says so instead (`DESIGN.md`).
+                if waits_for_restart || current_page != PageId::AboutVrct {
+                    let notice = if waits_for_restart {
+                        tr!(voice_ui::APPLIES_AFTER_RESTART).to_string()
+                    } else {
+                        tr!(voice_ui::APPLIES_NOW).to_string()
+                    };
+                    let color = if waits_for_restart {
+                        theme.palette.state_warning
+                    } else {
+                        theme.palette.secondary_text
+                    };
+                    ui.text(&notice)
+                        .text_size(theme.typography.description)
+                        .text_color(color)
+                        .aria_label(&notice);
+                }
+            });
+
+        if voice.stop_phase() == StopPhase::Stopped && *stop_announced != Some(voice.stops()) {
+            *stop_announced = Some(voice.stops());
+            toast(ui, ToastTone::Info, tr!(voice_ui::TOPBAR_STOPPED_ANNOUNCE))
+                .key(("settings-voice-stop", voice.stops()))
+                .duration(STOPPED_FOR);
+        }
+        if let Some(refusal) = voice.refusal() {
+            status_readout(ui, theme, ReadoutTone::Failed, &refusal.words());
+        }
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4406,9 +4611,7 @@ mod tests {
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
 
-    #[test]
-    fn auto_mic_select_uses_auto_choice_so_saved_device_can_still_be_pinned() {
-        let _language = astarot_i18n::testing::use_language("ja");
+    fn settings_for_test() -> (tempfile::TempDir, SettingsApp) {
         let dir = tempfile::tempdir().unwrap();
         let env = Environment {
             version: "0.8.0-ui-test".to_string(),
@@ -4421,9 +4624,34 @@ mod tests {
             websocket_token: None,
         };
         let config = Config::open_with(env, MemoryStore::new());
-        let mut app = SettingsApp::new(config, Platform::noop("0.8.0-ui-test", false), FontConfig::default())
+        let app = SettingsApp::new(config, Platform::noop("0.8.0-ui-test", false), FontConfig::default())
             .with_close_config_on_exit(false)
             .with_bench_disabled();
+        (dir, app)
+    }
+
+    #[test]
+    fn a_language_change_translates_cached_choices_without_reloading_edits() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let (_dir, mut app) = settings_for_test();
+        app.compute_devices[0].restart_required = true;
+        app.llm_instructions = "draft".to_string();
+        app.font_family = "My font".to_string();
+        let mut ctx = cpui::Context::new(app.theme.to_cpui_theme());
+        let mut target = cpui::Offscreen::new(900.0, 800.0, 1.0).unwrap();
+        app.config.write(keys::UI_LANGUAGE, "ja".to_string()).unwrap();
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(app.font_options.iter().any(|(_, label)| label == "My font（現在の設定）"));
+        assert!(app.compute_device_options[0].1.contains("再起動後"));
+        assert_eq!(app.compute_type_options[0].1, "自動");
+        assert_eq!(app.llm_instructions, "draft");
+        assert_eq!(app.font_family, "My font");
+    }
+
+    #[test]
+    fn auto_mic_select_uses_auto_choice_so_saved_device_can_still_be_pinned() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let (_dir, mut app) = settings_for_test();
 
         // Auto mic select is ON while saved SELECTED_MIC_DEVICE_ID is already Mic B (and OS default
         // is Mic A). The dropdown must display Auto so picking Mic B registers as a selection change.

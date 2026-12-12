@@ -1075,14 +1075,6 @@ pub const SETTINGS: &[SettingEntry] = &[
         &[config_page::experimental_features::SECTION_LABEL],
     ),
     entry(
-        "experimental_features.talk_ai_proxy",
-        PageId::ExperimentalFeatures,
-        sections::EXPERIMENTAL_FEATURES,
-        config_page::experimental_features::items::talk_ai_proxy::LABEL,
-        Some(config_page::experimental_features::items::talk_ai_proxy::DESC),
-        &[config_page::experimental_features::SECTION_LABEL],
-    ),
-    entry(
         "experimental_features.avatar_parameters",
         PageId::ExperimentalFeatures,
         sections::EXPERIMENTAL_FEATURES,

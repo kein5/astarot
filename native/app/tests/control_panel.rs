@@ -20,7 +20,7 @@ use astarot_core::Options;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::Services;
-use astarot_platform::{AppCommand, HotkeyId, Platform, TrayService, TrayState, TrayVoice};
+use astarot_platform::{AppCommand, HotkeyId, Platform, TrayLabels, TrayService, TrayState, TrayVoice};
 use astarot_ui::core_link::{CoreLink, Hooks, endpoint};
 use astarot_ui::message_box::{MessageBox, SendRules};
 use astarot_ui::settings::CommandEffect;
@@ -167,6 +167,7 @@ fn poll_until(what: &str, voice: &mut VoiceControls, link: &CoreLink, mut condit
 /// A tray that keeps what its menu was told of the voice.
 #[derive(Default)]
 struct RecordingTray {
+    labels: Mutex<Vec<TrayLabels>>,
     told: Mutex<Vec<Option<TrayVoice>>>,
 }
 
@@ -177,6 +178,9 @@ impl TrayService for RecordingTray {
     fn set_state(&self, _: TrayState) {}
     fn set_tooltip(&self, _: &str) {}
     fn set_visible(&self, _: bool) {}
+    fn set_labels(&self, labels: TrayLabels) {
+        self.labels.lock().unwrap().push(labels);
+    }
     fn set_voice(&self, voice: Option<TrayVoice>) {
         self.told.lock().unwrap().push(voice);
     }
@@ -269,6 +273,71 @@ fn app_on(run: &Run, tray: &Arc<RecordingTray>) -> SettingsApp {
         .with_close_config_on_exit(false)
         .with_bench_disabled()
         .with_core_link(Arc::clone(&run.link))
+}
+
+#[test]
+fn tab_reaches_stop_and_mute_after_scrolling_a_short_settings_window() {
+    for (language, scaling) in [("ja", 100), ("ja", 200), ("en", 200)] {
+        check_scrolled_voice_actions(language, scaling);
+    }
+}
+
+fn check_scrolled_voice_actions(language: &str, scaling: i64) {
+    use astarot_i18n::keys::voice_ui;
+    let _language = astarot_i18n::testing::use_language(language);
+    let run = Run::start();
+    run.ready();
+    run.link.backend().core().config().write(astarot_core::config::keys::UI_SCALING, scaling).unwrap();
+    let mut app = app_on(&run, &Arc::new(RecordingTray::default()));
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = cpui::Offscreen::new(400.0, 300.0, 1.0).unwrap();
+    for _ in 0..4 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    let top = app.settings_frame().layout().page.y;
+    ctx.input.pointer = Some((200.0, 250.0));
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.scroll = 600.0;
+    for _ in 0..4 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    assert!(app.settings_frame().layout().page.y < top - 100.0, "top={top}, now={:?}", app.settings_frame().layout());
+    for (back, label) in [(false, voice_ui::TOPBAR_STOP), (false, voice_ui::MUTE_ROW), (true, voice_ui::TOPBAR_STOP)] {
+        ctx.input.shift = back;
+        ctx.input.push_key(cpui::Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+        let tree = ctx.accessibility();
+        let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, node)| node);
+        assert_eq!(focused.and_then(|node| node.label()), Some(label.to_string().as_str()));
+        let bounds = focused.unwrap().bounds().unwrap();
+        assert!(bounds.x0 >= 0.0 && bounds.x1 <= 400.0 && bounds.y0 >= 0.0 && bounds.y1 <= 300.0, "{language} {scaling}%: {bounds:?}");
+    }
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn the_tray_menu_follows_each_saved_language_change_once() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let tray = Arc::new(RecordingTray::default());
+    let mut app = app_on(&run, &tray);
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    let mut target = cpui::Offscreen::new(900.0, 800.0, 1.0).unwrap();
+    let config = run.link.backend().core().config();
+    let english = astarot_app::tray::default_labels();
+    for language in ["ja", "en"] {
+        config.write(astarot_core::config::keys::UI_LANGUAGE, language.to_string()).unwrap();
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    let labels = tray.labels.lock().unwrap();
+    assert_eq!(labels.len(), 2);
+    assert_eq!(labels[0].stop_speech, "読み上げを停止");
+    assert_ne!(labels[0].mute, english.mute);
+    assert_eq!(labels[1], english);
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]

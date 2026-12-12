@@ -239,6 +239,32 @@ fn a_consent_given_for_another_catalog_is_refused_by_the_core_and_nothing_is_dow
 
 // ------------------------------------------------------------------------- the runtimes
 
+#[test]
+fn the_settings_top_bar_polls_runtimes_outside_advanced_without_starting_setup() {
+    use astarot_ui::settings_frame::PageId;
+
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    let mut app = astarot_ui::SettingsApp::new(
+        Arc::clone(run.link.backend().core().config()),
+        astarot_platform::Platform::noop("0.8.0-cpui-test", true),
+        segal_cpui::FontConfig::default(),
+    )
+    .with_close_config_on_exit(false)
+    .with_bench_disabled()
+    .with_core_link(Arc::clone(&run.link));
+    app.settings_frame_mut().open_page(PageId::Appearance);
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    let mut target = cpui::Offscreen::new(900.0, 800.0, 1.0).expect("offscreen");
+    let _ = ctx.frame(&mut target, &mut app);
+    assert_eq!(app.settings_frame().page(), PageId::Appearance);
+    let received = run.received();
+    // The first poll asks for both catalog and state. The core omits state reads from its log.
+    assert!(received.iter().any(|endpoint| endpoint.contains("vc_runtime_catalog")), "{received:?}");
+    assert!(!received.iter().any(|endpoint| endpoint.contains("start_vc_runtime_setup")), "{received:?}");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
 fn read_runtimes(run: &Run) -> RuntimeSetup {
     let mut runtimes = RuntimeSetup::new();
     eventually("the runtimes' catalog is read", || {
