@@ -21,7 +21,7 @@ use crate::protocol::input::{
 };
 use serde_json::{Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use astarot_audio_routing::graph::{Endpoint, SourceId};
 use astarot_audio_routing::identity::Device;
@@ -401,7 +401,7 @@ impl Core {
             if ready {
                 self.take_launch_server(profile, row["generation"].as_u64().unwrap_or(0));
             }
-            if !ready && let Some(code) = self.ensure_asr_server(profile, &|| !self.realtime().state().closed) {
+            if !ready && let Some(code) = self.ensure_asr_server(profile, &|| !self.realtime().state().closed, self.speech_servers().settings_guard()) {
                 return Err(code);
             }
             self.speech_servers().hub().binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?
@@ -862,12 +862,18 @@ impl Core {
         !state.closed && state.generation[index(source)] == expected
     }
 
+    fn select_asr_server(&self, source: Source, blocked: [bool; 2]) -> Option<(Profile, MutexGuard<'_, ()>)> {
+        let guard = self.speech_servers().settings_guard();
+        let profile = self.recognition_profile(source);
+        (!blocked[server_slot(profile)]).then_some((profile, guard))
+    }
+
     /// `_awaitAsrServer`: starts the bundled server of the source's switch (`profile`) and waits
     /// until it is ready.
-    fn await_asr_server(&self, source: Source, profile: Profile, expected: u64) -> Option<String> {
+    fn await_asr_server(&self, source: Source, profile: Profile, expected: u64, settings: MutexGuard<'_, ()>) -> Option<String> {
         // Said on the switch until its start ends ([`Core::enable_realtime_toggle`], #1393).
         self.realtime().state().awaiting[index(source)] = Some((expected, profile));
-        self.ensure_asr_server(profile, &|| self.realtime_start_current(source, expected))
+        self.ensure_asr_server(profile, &|| self.realtime_start_current(source, expected), settings)
     }
 
     /// Starts the bundled ASR server `profile` when it is not up and waits until it is ready,
@@ -884,13 +890,13 @@ impl Core {
     /// wait for a switch whose server still loads its model. (The wait no longer holds the talk
     /// lock: Talk AI and the recognition share the microphone through [`super::microphone`],
     /// #1344.)
-    fn ensure_asr_server(&self, profile: Profile, current: &dyn Fn() -> bool) -> Option<String> {
+    fn ensure_asr_server(&self, profile: Profile, current: &dyn Fn() -> bool, settings: MutexGuard<'_, ()>) -> Option<String> {
         let current = || current() && !self.shutdown_requested();
         if !current() {
             return Some(UiErrorCode::RealtimeStaleStart.as_str().into());
         }
         let name = profile.name();
-        let run = match self.start_asr_server(profile, AsrHold::Switch) {
+        let run = match self.start_asr_server(profile, AsrHold::Switch, settings) {
             Ok((run, true)) => run,
             Ok((run, false)) => {
                 self.take_launch_server(profile, run);
@@ -933,7 +939,7 @@ impl Core {
     /// Starts the bundled ASR server `profile` when it is not up, held as `hold` says, and
     /// returns the run to wait for and whether this call started it. A run that is up already
     /// (or preparing) is returned as it is.
-    fn start_asr_server(&self, profile: Profile, hold: fn(u64) -> AsrHold) -> Result<(u64, bool), String> {
+    fn start_asr_server(&self, profile: Profile, hold: fn(u64) -> AsrHold, _settings: MutexGuard<'_, ()>) -> Result<(u64, bool), String> {
         let name = profile.name();
         let row = self.speech_servers().state()[name].clone();
         if row["state"] == "stopping" {
@@ -943,7 +949,6 @@ impl Core {
         if up(&row) {
             return Ok((row["generation"].as_u64().unwrap_or(0), false));
         }
-        let _settings = self.speech_servers().settings_guard();
         // Listening's own model is there whenever its server is the one to start.
         let settings = self.config().read(keys::SPEECH_SERVER_SETTINGS);
         let asr = settings.profile(Profile::Asr);
@@ -1003,7 +1008,7 @@ impl Core {
     /// Starts the bundled ASR server `profile` at launch, held until a switch takes it over
     /// (#1154). `Ok(None)`: it was up already, and is left to whoever started it.
     pub(crate) fn start_asr_server_at_launch(&self, profile: Profile) -> Result<Option<u64>, String> {
-        self.start_asr_server(profile, AsrHold::Launch).map(|(run, started)| started.then_some(run))
+        self.start_asr_server(profile, AsrHold::Launch, self.speech_servers().settings_guard()).map(|(run, started)| started.then_some(run))
     }
 
     /// The endpoint a source's captions open. While the source follows the Device page (#1510),
@@ -1036,7 +1041,8 @@ impl Core {
     /// start against the settings and the server, and lists the server's models for the
     /// session. The list is asked for here, where a stop of the source ends it, before the
     /// session is placed; the session does not ask again (decision 81).
-    fn prepare_realtime(&self, source: Source, expected: u64, starter: Starter, profile: Profile) -> Result<(Options, Profile), Refusal> {
+    /// A resume that would start a server stopped in Settings returns `Ok(None)`.
+    fn prepare_realtime(&self, source: Source, expected: u64, starter: Starter, blocked: [bool; 2]) -> Result<Option<(Options, Profile)>, Refusal> {
         let i = index(source);
         let settings = {
             let state = self.realtime().state();
@@ -1063,16 +1069,19 @@ impl Core {
             return Err(UiErrorCode::RealtimeStaleStart.as_str().into());
         }
         let bundled = settings.bundled();
-        // Each switch starts the server it uses (#1242): Listening's own, or Mic input's.
-        let base_url = if bundled {
+        // Select the profile after device lookup, under the same lock as the launch
+        // options. Registration releases the lock before the wait for model loading.
+        let (base_url, profile) = if bundled {
+            let Some((profile, guard)) = self.select_asr_server(source, blocked) else { return Ok(None) };
             if starter == Starter::Switch
-                && let Some(code) = self.await_asr_server(source, profile, expected)
+                && let Some(code) = self.await_asr_server(source, profile, expected, guard)
             {
                 return Err(code.into());
             }
-            self.speech_servers().hub().binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?
+            let url = self.speech_servers().hub().binding(profile).map_err(|_| UiErrorCode::SpeechServerNotReady.to_string())?;
+            (url, profile)
         } else {
-            settings.base_url.clone()
+            (settings.base_url.clone(), self.recognition_profile(source))
         };
         let Some(base) = speechcpp::local_url(&base_url) else {
             return Err(if starter == Starter::Page { UiErrorCode::RealtimeBaseUrlInvalid.as_str() } else { UiErrorCode::RealtimeModelsUnavailable.as_str() }.into());
@@ -1118,7 +1127,7 @@ impl Core {
             limits: limits.session,
             diagnostics: Some(self.transcription().diagnostics.clone()),
         };
-        Ok((options, profile))
+        Ok(Some((options, profile)))
     }
 
     /// `_enableRealtimeToggle`. `losses`: how many times mute sync had been lost when the ON came.
@@ -1131,17 +1140,13 @@ impl Core {
     pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, on: TranscriptionOn, losses: u64, microphone: &Ticket<'_>) -> Reply {
         let i = index(source);
         let declined = self.transcription().resume_declined(source, on.settings_resume, losses);
-        // Use the same profile for the resume decision, server startup and placement.
-        let profile = self.recognition_profile(source);
-        let dependency = server_slot(profile);
-        let refused_resume = {
+        let blocked = {
             let mut state = self.realtime().state();
-            let refused = declined || (on.settings_resume && state.settings.bundled() && state.refused[i][dependency]);
             state.paused[i] = false;
-            state.refused[i] = [false; 2];
-            refused
+            let stopped = std::mem::take(&mut state.refused[i]);
+            if on.settings_resume { stopped } else { [false; 2] }
         };
-        if refused_resume {
+        if declined {
             return ok(json!(self.publish_realtime_toggle_shown(source, None)));
         }
         let (expected, active) = {
@@ -1161,9 +1166,10 @@ impl Core {
         let turned_on = !active;
         if !active {
             self.realtime().toggle().starting += 1;
-            let refused = match self.prepare_realtime(source, expected, Starter::Switch, profile) {
-                Ok(options) => self.start_realtime_session(source, expected, options, microphone).err().map(Refusal::from),
-                Err(refusal) => Some(refusal),
+            let started = match self.prepare_realtime(source, expected, Starter::Switch, blocked) {
+                Ok(Some(options)) => self.start_realtime_session(source, expected, options, microphone).map(Some).map_err(Refusal::from),
+                Ok(None) => Ok(None),
+                Err(refusal) => Err(refusal),
             };
             self.realtime().toggle().starting -= 1;
             {
@@ -1173,7 +1179,10 @@ impl Core {
                 }
             }
             self.release_asr_server();
-            if let Some(refusal) = refused {
+            if let Ok(None) = started {
+                return ok(json!(self.publish_realtime_toggle_shown(source, None)));
+            }
+            if let Err(refusal) = started {
                 self.publish_realtime_toggle(source, None);
                 // Talk AI took the microphone during the start (its stop of the recognition may
                 // have ended a wait first): answered as a start that came while it held it.
@@ -1280,8 +1289,9 @@ impl Core {
         };
         let refused = expected.and_then(|expected| {
             let starter = if self.realtime_toggles() { Starter::Switch } else { Starter::Page };
-            match self.prepare_realtime(source, expected, starter, self.recognition_profile(source)) {
-                Ok(options) => self.start_realtime_session(source, expected, options, microphone).err().map(Refusal::from),
+            match self.prepare_realtime(source, expected, starter, [false; 2]) {
+                Ok(None) => None,
+                Ok(Some(options)) => self.start_realtime_session(source, expected, options, microphone).err().map(Refusal::from),
                 Err(refusal) => Some(refusal),
             }
         });
@@ -1323,8 +1333,9 @@ impl Core {
         // loss of mute sync after this read stops the session, and Settings' resume stays declined.
         let losses = self.transcription().mute_sync_losses();
         let started = self
-            .prepare_realtime(source, expected, Starter::Page, self.recognition_profile(source))
+            .prepare_realtime(source, expected, Starter::Page, [false; 2])
             .map_err(|refusal| refusal.code)
+            .and_then(|options| options.ok_or_else(|| UiErrorCode::RealtimeStaleStart.to_string()))
             .and_then(|options| self.start_realtime_session(source, expected, options, &microphone));
         let result = match started {
             Ok(()) => {
@@ -2231,6 +2242,31 @@ mod tests {
         let ticket = core.microphone.recognition(Source::Mic).unwrap();
         core.restart_realtime(Source::Mic, &ticket);
         assert!(!core.realtime().toggle().shown[0]);
+    }
+
+    #[test]
+    fn listening_rechecks_the_stopped_server_after_a_concurrent_model_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let held = core.speech_servers().settings_guard();
+        let mut settings = core.config().read(keys::SPEECH_SERVER_SETTINGS);
+        *settings.file_mut(Profile::Asr, "model").unwrap() = "/models/mic.gguf".into();
+        core.config().write(keys::SPEECH_SERVER_SETTINGS, settings.clone()).unwrap();
+        assert_eq!(core.recognition_profile(Source::Speaker), Profile::Asr);
+        let resume = std::thread::spawn({
+            let core = core.clone();
+            move || core.select_asr_server(Source::Speaker, [false, true]).is_none()
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while core.speech_servers().settings_waiting() == 0 {
+            assert!(Instant::now() < deadline && !resume.is_finished());
+            std::thread::yield_now();
+        }
+        *settings.file_mut(Profile::Asr, "listening_model").unwrap() = "/models/listening.gguf".into();
+        core.config().write(keys::SPEECH_SERVER_SETTINGS, settings).unwrap();
+        drop(held);
+        assert!(resume.join().unwrap());
+        assert_eq!(core.select_asr_server(Source::Speaker, [true, false]).unwrap().0, Profile::AsrListening);
     }
 
     /// A core that is made and never started, with its settings in `dir`.
