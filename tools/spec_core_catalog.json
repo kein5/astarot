@@ -4689,7 +4689,11 @@
       "key": "HOTKEYS",
       "kind": "immediate",
       "default": {
-        "open_quick_chat": null,
+        "open_quick_chat": [
+          "Ctrl",
+          "Shift",
+          "Q"
+        ],
         "toggle_vrct_visibility": null,
         "toggle_translation": null,
         "toggle_transcription_send": null,

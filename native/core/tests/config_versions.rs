@@ -35,6 +35,45 @@ fn owner_only(path: &Path) {
     let _ = path;
 }
 
+// CT-13: only a missing table gets the Quick Chat shortcut.
+#[test]
+fn quick_chat_default_passes_validation_and_survives_partial_updates() {
+    for saved in [None, Some(json!({ "UI_LANGUAGE": "en" }))] {
+        let dir = tempfile::tempdir().unwrap();
+        if let Some(saved) = saved {
+            std::fs::write(dir.path().join("config.json"), saved.to_string()).unwrap();
+        }
+        let config = Config::open_with(environment(dir.path()), MemoryStore::new());
+        let keys = config.get("HOTKEYS");
+        assert_eq!(keys["open_quick_chat"], json!(["Ctrl", "Shift", "Q"]));
+        assert!(keys.as_object().unwrap().iter().all(|(id, value)| id == "open_quick_chat" || value.is_null()));
+        assert_eq!(config.set("HOTKEYS", keys.clone()).unwrap(), keys);
+        config.set("HOTKEYS", json!({ "stop_voice": ["F2"] })).unwrap();
+        assert_eq!(config.get("HOTKEYS")["open_quick_chat"], keys["open_quick_chat"]);
+    }
+}
+
+#[test]
+fn saved_hotkeys_keep_the_users_bindings_and_unassigned_actions() {
+    for saved in [
+        json!({}),
+        json!({ "open_quick_chat": null }),
+        json!({ "open_quick_chat": ["Alt", "Q"] }),
+        json!({ "toggle_translation": ["Ctrl", "Shift", "Q"] }),
+        json!({ "toggle_translation": ["Shift", "Ctrl", "Q"] }),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("config.json"), json!({ "HOTKEYS": saved }).to_string()).unwrap();
+        for _ in 0..2 {
+            let config = Config::open_with(environment(dir.path()), MemoryStore::new());
+            let keys = config.get("HOTKEYS");
+            for action in ["open_quick_chat", "toggle_translation"] {
+                assert_eq!(keys.get(action), Some(&saved[action]), "{saved}");
+            }
+        }
+    }
+}
+
 // CT-04 (docs/spec/contracts.md): an unknown key is not used and is written back.
 #[test]
 fn a_setting_this_version_does_not_know_is_written_back_as_it_was() {

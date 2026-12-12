@@ -2571,7 +2571,7 @@ quick_chat:
     hint: "Shift+Enter: new line · Esc: close"
     hint_enter_newline: "Enter: new line · Esc: close"
     open: "Open input window"
-    shortcut_hint: "Choose a shortcut for the input window. No key is assigned by default. Esc closes it and keeps your draft."
+    shortcut_hint: "Choose a shortcut for the input window. Esc closes it and keeps your draft."
     clear_shortcut: "Clear shortcut: {{action}}"
     wayland_portal: "On native Wayland, shortcuts are registered with the desktop's GlobalShortcuts portal. The first time, the desktop asks for confirmation when you close Settings. On KDE, the key set here is also applied to the desktop."
     portal_failed: "The shortcuts could not be registered with the desktop ({{code}}). You can open the quick chat with the button."

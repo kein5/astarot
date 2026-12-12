@@ -539,7 +539,10 @@ fn hotkeys_default() -> Value {
             .iter()
             .chain(TALK_AI_HOTKEYS.iter())
             .chain(SAVED_PHRASE_IDS.iter())
-            .map(|id| (id.to_string(), Value::Null))
+            .map(|&id| {
+                let keys = if id == "open_quick_chat" { json!(["Ctrl", "Shift", "Q"]) } else { Value::Null };
+                (id.to_string(), keys)
+            })
             .collect(),
     )
 }
