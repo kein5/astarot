@@ -437,7 +437,7 @@ impl Session {
         self.inner.status.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `{source, state, namespace, error_code, capture_waiting, level}`. `level` is the RMS of
+    /// `{source, state, namespace, connection_revision, error_code, capture_waiting, level}`. `level` is the RMS of
     /// the loudest block sent in the last 500 ms while the session runs, else null (#1516).
     pub fn health(&self) -> Value {
         let status = self.status().clone();
@@ -445,6 +445,7 @@ impl Session {
             "source": self.inner.source.as_str(),
             "state": status.state,
             "namespace": status.namespace,
+            "connection_revision": status.boundary,
             "error_code": status.error.map(Code::as_str),
             "capture_waiting": capture_waiting(self.inner.source, status.opening.map(|since| since.elapsed())),
             "level": (status.state == "ready").then(|| self.level()),

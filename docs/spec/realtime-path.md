@@ -177,7 +177,7 @@ stateDiagram-v2
 | `Running` | A stop, Talk AI's claim, a settings change for the source, or the end of its bundled server's run | `Off` | The same invalidation. A server end acts only on sessions bound to that run (`asr_server_ended`). The bundled server is released once no switch start, session or recorder VAD uses it. |
 | `Running` | The session fails or ends by itself | `Ended` | `realtime_ended` tells the switch, with the reason, through `tell_realtime_toggle`. |
 
-With VRChat mute sync on, realtime microphone capture sends silence during mute. Both mute and unmute invalidate the connection and its unfinished utterances, even if the first result arrives after unmute. The new connection starts with an empty audio buffer. After unmute, the microphone sends silence until the first block below the noise floor so that the tail of a continuing utterance stays out. This wait also applies when unmute precedes the first connection. On reconnect the core clears unfinished overlay captions from the previous connection and announces the new namespace to the UI before its first caption. Listening keeps its connection.
+With VRChat mute sync on, realtime microphone capture sends silence during mute. Both mute and unmute invalidate the connection and its unfinished utterances, even if the first result arrives after unmute. The new connection starts with an empty audio buffer. After unmute, the microphone sends silence until the first block below the noise floor so that the tail of a continuing utterance stays out. This wait also applies when unmute precedes the first connection. On reconnect the core queues removal of unfinished overlay captions behind finals already waiting to be drawn. It announces the new namespace to the UI before its first caption. Listening keeps its connection.
 
 ### Talk AI's audio
 
@@ -221,6 +221,8 @@ stateDiagram-v2
 | Any open state | `/set/disable/talk_ai`, a change of its settings, a screen stop or the end of the run | `Idle` | `Session::stop` cancels the talk and calls `stop_media`, which sets `stopped`, drops the microphone's lease at once and stops the screen. |
 | Any open state | A failure of the audio thread or the screen | `Failed` | `fail` stops the media and sets the error code. |
 | Any open state | The service closes the connection or it is lost (`Closed::Failed`) | `Failed` | `on_update` stops the media and sets the phase and the error code. `Closed::Stopped`, which comes after a stop by the app, gives `idle`. |
+
+Interrupt cancels the playback token at once. Until the conversation thread handles the request, the player rejects incoming audio from the old answer. After each wait for audio, the player checks the generation and uses its current token. A full playback queue also counts as a failure while the output device is opening.
 
 #### The order of the audio start
 
@@ -517,7 +519,7 @@ stateDiagram-v2
 | `Running` | 停止、おしゃべりAIの取得、その入力元の設定の変更、同梱サーバーの実行の終わり | `Off` | 同じ無効化をする。サーバーの終わりは、その実行に結びついたセッションにだけ効く（`asr_server_ended`）。スイッチの開始、セッション、従来の録音のVADのどれも使わなくなったら、同梱サーバーを手放す。 |
 | `Running` | セッションが失敗するか、自分で終わる | `Ended` | `realtime_ended`が`tell_realtime_toggle`を通して、理由とともにスイッチに知らせる。 |
 
-VRChatのミュート同期がオンのとき、リアルタイム認識はミュート中のマイク音声を無音にして送る。ミュートの開始時と解除時に接続を切り替え、処理中の発話を破棄する。解除後に初めて結果が届いても使わない。新しい接続には前の音声を持ち越さない。解除直後に続いている発話の末尾を送らないよう、音量が無音判定のしきい値を下回る最初のブロックまで無音を送る。最初の接続より先にミュートを解除した場合も同じように無音を待つ。再接続時には前の接続の途中字幕をオーバーレイから消し、新しい接続の識別子を最初の字幕より先に画面に知らせる。聞き取りの接続は維持する。
+VRChatのミュート同期がオンのとき、リアルタイム認識はミュート中のマイク音声を無音にして送る。ミュートの開始時と解除時に接続を切り替え、処理中の発話を破棄する。解除後に初めて結果が届いても使わない。新しい接続には前の音声を持ち越さない。解除直後に続いている発話の末尾を送らないよう、音量が無音判定のしきい値を下回る最初のブロックまで無音を送る。最初の接続より先にミュートを解除した場合も同じように無音を待つ。再接続時には、描画待ちの確定字幕のあとに、前の接続の途中字幕をオーバーレイから消す処理を並べる。新しい接続の識別子は最初の字幕より先に画面に知らせる。聞き取りの接続は維持する。
 
 ### おしゃべりAIの音声
 
@@ -561,6 +563,8 @@ stateDiagram-v2
 | 開いているどの状態でも | `/set/disable/talk_ai`、その設定の変更、画面の停止、実行の終わり | `Idle` | `Session::stop`が会話を取り消して`stop_media`を呼ぶ。`stop_media`は`stopped`を立て、すぐにマイクのリースを捨て、画面を止める。 |
 | 開いているどの状態でも | 音声のスレッドか画面の失敗 | `Failed` | `fail`がメディアを止め、エラーのコードを設定する。 |
 | 開いているどの状態でも | サービスが接続を閉じたか、接続が切れた（`Closed::Failed`） | `Failed` | `on_update`がメディアを止め、phaseとエラーのコードを設定する。アプリが止めたあとに来る`Closed::Stopped`は`idle`にする。 |
+
+割り込みを受けると、すぐに再生用のトークンを取り消す。会話のスレッドが割り込みを処理するまで、前の応答の音声は受け付けない。音声を待つたびに、待ったあとで世代を確かめ、その世代のトークンで再生する。出力機器を開いている途中でも、再生キューに音声が入りきらなければ失敗とする。
 
 #### 音声の開始の順序
 

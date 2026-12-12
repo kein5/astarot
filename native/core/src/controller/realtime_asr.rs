@@ -1036,7 +1036,7 @@ impl Core {
     /// start against the settings and the server, and lists the server's models for the
     /// session. The list is asked for here, where a stop of the source ends it, before the
     /// session is placed; the session does not ask again (decision 81).
-    fn prepare_realtime(&self, source: Source, expected: u64, starter: Starter) -> Result<Options, Refusal> {
+    fn prepare_realtime(&self, source: Source, expected: u64, starter: Starter, profile: Profile) -> Result<(Options, Profile), Refusal> {
         let i = index(source);
         let settings = {
             let state = self.realtime().state();
@@ -1064,7 +1064,6 @@ impl Core {
         }
         let bundled = settings.bundled();
         // Each switch starts the server it uses (#1242): Listening's own, or Mic input's.
-        let profile = self.recognition_profile(source);
         let base_url = if bundled {
             if starter == Starter::Switch
                 && let Some(code) = self.await_asr_server(source, profile, expected)
@@ -1108,7 +1107,7 @@ impl Core {
             let code = if language == "auto" { Code::RealtimeLanguageAutoUnsupported } else { Code::RealtimeLanguageUnsupported };
             return Err(Refusal { code: code.to_string(), languages: Some(chosen.languages.clone()) });
         }
-        Ok(Options {
+        let options = Options {
             base_url,
             model: chosen,
             language,
@@ -1118,7 +1117,8 @@ impl Core {
             diarizes,
             limits: limits.session,
             diagnostics: Some(self.transcription().diagnostics.clone()),
-        })
+        };
+        Ok((options, profile))
     }
 
     /// `_enableRealtimeToggle`. `losses`: how many times mute sync had been lost when the ON came.
@@ -1131,7 +1131,9 @@ impl Core {
     pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, on: TranscriptionOn, losses: u64, microphone: &Ticket<'_>) -> Reply {
         let i = index(source);
         let declined = self.transcription().resume_declined(source, on.settings_resume, losses);
-        let dependency = server_slot(self.recognition_profile(source));
+        // Use the same profile for the resume decision, server startup and placement.
+        let profile = self.recognition_profile(source);
+        let dependency = server_slot(profile);
         let refused_resume = {
             let mut state = self.realtime().state();
             let refused = declined || (on.settings_resume && state.settings.bundled() && state.refused[i][dependency]);
@@ -1159,7 +1161,7 @@ impl Core {
         let turned_on = !active;
         if !active {
             self.realtime().toggle().starting += 1;
-            let refused = match self.prepare_realtime(source, expected, Starter::Switch) {
+            let refused = match self.prepare_realtime(source, expected, Starter::Switch, profile) {
                 Ok(options) => self.start_realtime_session(source, expected, options, microphone).err().map(Refusal::from),
                 Err(refusal) => Some(refusal),
             };
@@ -1278,7 +1280,7 @@ impl Core {
         };
         let refused = expected.and_then(|expected| {
             let starter = if self.realtime_toggles() { Starter::Switch } else { Starter::Page };
-            match self.prepare_realtime(source, expected, starter) {
+            match self.prepare_realtime(source, expected, starter, self.recognition_profile(source)) {
                 Ok(options) => self.start_realtime_session(source, expected, options, microphone).err().map(Refusal::from),
                 Err(refusal) => Some(refusal),
             }
@@ -1321,7 +1323,7 @@ impl Core {
         // loss of mute sync after this read stops the session, and Settings' resume stays declined.
         let losses = self.transcription().mute_sync_losses();
         let started = self
-            .prepare_realtime(source, expected, Starter::Page)
+            .prepare_realtime(source, expected, Starter::Page, self.recognition_profile(source))
             .map_err(|refusal| refusal.code)
             .and_then(|options| self.start_realtime_session(source, expected, options, &microphone));
         let result = match started {
@@ -1343,10 +1345,9 @@ impl Core {
     /// `_startRealtime` with the options [`Self::prepare_realtime`] checked: `Err` is the code
     /// of the 409 (or 400) answer. `microphone` is the start's word that Talk AI did not hold
     /// the microphone: read again where the session is placed ([`super::microphone`]).
-    fn start_realtime_session(self: &Arc<Self>, source: Source, expected: u64, prepared: Options, microphone: &Ticket<'_>) -> Result<(), String> {
+    fn start_realtime_session(self: &Arc<Self>, source: Source, expected: u64, prepared: (Options, Profile), microphone: &Ticket<'_>) -> Result<(), String> {
         let i = index(source);
-        // The bundled server the start was prepared on (#1242), read before any lock is taken.
-        let profile = self.recognition_profile(source);
+        let (prepared, profile) = prepared;
         let lifecycle = self.audio_devices().lock_source(source);
         let precheck = |state: &State| -> Result<(), String> {
             if state.closed || expected != state.generation[i] {
@@ -1458,7 +1459,13 @@ impl Core {
         let weak = Arc::downgrade(self);
         let replaced = move |old: &str| {
             let Some(core) = weak.upgrade() else { return };
-            core.discard_overlay_captions(source.as_str(), old);
+            let namespace = old.to_owned();
+            let overlay = weak.clone();
+            core.draw_after_captions(Box::new(move || {
+                if let Some(core) = overlay.upgrade() {
+                    core.discard_overlay_captions(source.as_str(), &namespace);
+                }
+            }));
             // The UI rejects captions from a different namespace in the same generation.
             // Announce the replacement before reading any events from that connection.
             core.run(200, "/get/data/realtime_asr_state", core.realtime_state());
