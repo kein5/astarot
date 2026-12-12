@@ -81,7 +81,7 @@ impl Fetch {
     // Runtime installation keeps its own existing wait policy.
     pub fn expire_model_command(&mut self, now: Instant, pending: impl FnOnce(RequestId) -> bool) -> Option<RequestId> {
         let (sent, id) = self.request_sent?;
-        // A reply already queued before this frame belongs to the regular path.
+        // Queued checks are classified by their receipt time in take().
         if now.saturating_duration_since(sent) < REQUEST_WAIT || !pending(id) {
             return None;
         }
@@ -153,9 +153,17 @@ impl Fetch {
             }
             slot.is_pending()
         });
-        if let Some(reply) = self.request.poll(link) {
-            self.request_sent = None;
+        if let Some((received, reply)) = self.request.poll_timed(link) {
+            let sent = self.request_sent.take();
             match reply.outcome {
+                Ok(state) if reply.endpoint == "/run/check_model_download"
+                    && sent.is_some_and(|(at, _)| received.saturating_duration_since(at) >= REQUEST_WAIT) =>
+                {
+                    // A late check can update the catalog, but cannot authorize a save.
+                    self.requested_model = None;
+                    answers.refused = Some(Some("model_check_timeout".into()));
+                    states.push(state);
+                }
                 Ok(state) => {
                     self.accepted_job = self.requested_model.take().and_then(|id| {
                         state.get("jobs")?.get(id)?.get("job_id")?.as_str().map(str::to_owned)

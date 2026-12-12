@@ -2435,6 +2435,9 @@ fn the_recognition_server_can_be_changed_by_keyboard_without_starting_a_download
     stage.frames_until("the core saves the new server", |stage| {
         stage.app.config().read(keys::REALTIME_ASR_SETTINGS).bundled() != was_bundled
     });
+    let received = run.received();
+    assert!(received.iter().any(|line| line.contains("/set/data/realtime_asr_settings")), "{received:?}");
+    assert!(!received.iter().any(|line| line.contains("start_model_download")), "{received:?}");
     assert!(run.read("model_download_state")["jobs"].as_object().is_none_or(serde_json::Map::is_empty));
 }
 

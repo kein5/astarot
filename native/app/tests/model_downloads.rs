@@ -730,7 +730,7 @@ fn hold_reply(endpoint: &'static str, occurrence: usize) -> (Run, std::sync::mps
     (run, held, release)
 }
 
-fn check_voice_again(run: &Run) -> ModelDownloads {
+fn check_voice_again(run: &Run, elapsed: Duration) -> ModelDownloads {
     let config = run.link.backend().core().config();
     let mut downloads = read_catalog(run);
     let id = "test-japanese";
@@ -746,7 +746,7 @@ fn check_voice_again(run: &Run) -> ModelDownloads {
         downloads.poll_with(&run.link, Some(config), Instant::now());
         !downloads.is_applying(id) && !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "applied")
     });
-    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now() - elapsed));
     downloads
 }
 
@@ -768,7 +768,7 @@ fn a_check_that_answers_after_timeout_refreshes_the_job_without_applying() {
         ..Hooks::default()
     });
     let config = run.link.backend().core().config();
-    let mut downloads = check_voice_again(&run);
+    let mut downloads = check_voice_again(&run, Duration::ZERO);
     held.recv_timeout(TIMEOUT).unwrap();
     let original = downloads.job("test-japanese").unwrap().job_id.clone();
     downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
@@ -793,11 +793,27 @@ fn a_check_that_answers_after_timeout_refreshes_the_job_without_applying() {
 }
 
 #[test]
+fn a_check_received_after_the_deadline_but_before_the_next_frame_needs_reselection() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = check_voice_again(&run, Duration::from_secs(11));
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    eventually("the late check finishes", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.job("test-japanese").is_some_and(|job| job.action == "check" && !job.is_active())
+    });
+    assert_eq!(downloads.job("test-japanese").unwrap().phase, "ready");
+    assert_eq!(downloads.refusal(), Some(astarot_ui::model_downloads::error_words("model_check_timeout")));
+    assert_eq!(run.received().iter().filter(|line| line.contains("apply_model_download")).count(), 1);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn a_queued_check_reply_still_applies_the_voice_when_the_next_frame_is_late() {
     let run = speech_run();
     let config = run.link.backend().core().config();
     let id = "test-japanese";
-    let mut downloads = check_voice_again(&run);
+    let mut downloads = check_voice_again(&run, Duration::ZERO);
     assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
     eventually("the queued reply authorizes a second apply", || {
         downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
@@ -849,15 +865,32 @@ fn a_newer_catalog_job_does_not_cancel_vad_after_the_original_asr_commit() {
     let run = speech_run();
     let config = run.link.backend().core().config();
     let mut downloads = committed_asr_before_reply(&run);
-    downloads.set_for_test(&json!({}), &json!({
-        "observation_id": u128::MAX.to_string(),
-        "jobs":{"test-asr":{"job_id":"replacement","phase":"ready"}}
-    }));
-    eventually("the original consent starts the VAD download", || {
-        downloads.poll_with(&run.link, Some(config), Instant::now());
-        run.received().iter().filter(|line| line.contains("start_model_download")).count() == 2
+    let original = downloads.job("test-asr").unwrap().job_id.clone();
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    // A second screen checks the same model before the first reads its apply reply.
+    let request = |endpoint: &str, data: Option<&Value>| {
+        let id = run.link.request(endpoint, data);
+        assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+        run.link.take_reply(id).unwrap().outcome.unwrap()
+    };
+    let catalog = request("/get/data/model_download_catalog", None);
+    let check = request("/run/check_model_download", Some(&json!({
+        "id":"test-asr", "catalog_version":catalog["catalog_version"]
+    })));
+    let replacement = check["jobs"]["test-asr"]["job_id"].as_str().unwrap();
+    assert_ne!(replacement, original);
+    eventually("the second check finishes", || {
+        let state = request("/get/data/model_download_state", None);
+        downloads.set_for_test(&catalog, &state);
+        state["jobs"]["test-asr"]["phase"] == "ready"
     });
-    assert_eq!(downloads.job("test-asr").unwrap().job_id, "replacement");
+    eventually("the original consent applies VAD without replacing the newer ASR job", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        assert_eq!(downloads.job("test-asr").unwrap().job_id, replacement);
+        downloads.job("test-vad").is_some_and(|job| job.phase == "applied") && !downloads.is_applying("test-vad")
+    });
+    let vad = downloads.downloaded_path("test-vad", "model").unwrap();
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["vad_model"], vad);
     assert!(run.link.shutdown(TIMEOUT));
 }
 

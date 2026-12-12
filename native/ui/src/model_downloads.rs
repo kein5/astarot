@@ -621,7 +621,6 @@ impl ModelDownloads {
 
     /// Finds the catalog model of `target` whose downloaded model file matches `path`.
     pub fn find_by_path(&self, target: &str, path: &str) -> Option<&CatalogModel> {
-        let path = path.trim();
         if path.is_empty() {
             return None;
         }
@@ -2039,6 +2038,15 @@ mod tests {
 
     fn ticked(kinds: &[&str]) -> BTreeSet<String> {
         kinds.iter().map(|kind| (*kind).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_saved_path_with_trailing_spaces_is_not_the_downloaded_file() {
+        let mut downloads = ModelDownloads::default();
+        downloads.set_for_test(&json!({"models":[{"id":"asr","name":"ASR","target":"asr","total_bytes":1,"license":"MIT"}]}),
+            &json!({"downloaded":{"asr":{"model":"/models/asr.gguf"}}}));
+        assert_eq!(downloads.find_by_path("asr", "/models/asr.gguf").unwrap().id, "asr");
+        assert!(downloads.find_by_path("asr", "/models/asr.gguf ").is_none());
     }
 
     #[test]

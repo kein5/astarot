@@ -589,7 +589,12 @@ impl TranscriptionPage {
             self.link_failed = urls.open(url).is_err().then(|| url.to_owned());
             ui.request_repaint();
         }
-        let pressed = std::mem::take(&mut self.pressed);
+        let mut pressed = std::mem::take(&mut self.pressed);
+        if let Some((id, _)) = pressed.apply.take_if(|(_, speaker)| *speaker)
+            && let Some(link) = link
+        {
+            self.choose_listening_model(link, &id, config, now);
+        }
         self.downloads.after_rows(ui, theme, Some(config), link, urls, now, pressed);
     }
 
@@ -717,7 +722,7 @@ impl TranscriptionPage {
                     })),
                 );
             } else if !servers_busy && downloaded.iter().any(|(id, _)| *id == chosen) {
-                self.downloads.use_model(link, &chosen, true, config, now);
+                self.choose_listening_model(link, &chosen, config, now);
             }
             ui.request_repaint();
         }
@@ -730,6 +735,12 @@ impl TranscriptionPage {
         }
         if vad_path.is_empty() {
             status_readout(ui, theme, ReadoutTone::Warning, &own_text::VAD_MISSING_NOTE.to_string());
+        }
+    }
+
+    fn choose_listening_model(&mut self, link: &CoreLink, id: &str, config: &Config, now: Instant) {
+        if self.downloads.use_model(link, id, true, config, now) {
+            self.writes.clear_refusal(rows::LISTENING_MODEL);
         }
     }
 

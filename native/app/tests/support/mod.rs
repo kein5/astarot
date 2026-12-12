@@ -200,6 +200,18 @@ impl Run {
         assert!(self.link.backend().dispatcher().wait_idle(TIMEOUT));
     }
 
+    /// The endpoints received by the core, including requests that were refused.
+    pub fn received(&self) -> Vec<String> {
+        assert!(self.link.backend().dispatcher().wait_idle(TIMEOUT));
+        assert!(self.link.backend().core().log().flush(TIMEOUT));
+        let log = std::fs::read_to_string(self.dir.as_ref().unwrap().path().join("logs/process.log")).unwrap();
+        log.lines()
+            .filter_map(|line| serde_json::from_str::<Value>(&line[line.find('{')?..]).ok())
+            .filter(|record| record["data"].get("receive_data").is_some())
+            .map(|record| record["log"].as_str().expect("a received endpoint").to_owned())
+            .collect()
+    }
+
     /// The answer to a read of `name`, waited for.
     pub fn read(&self, name: &str) -> Value {
         let id = self.link.request(&endpoint::get_data(name), None);
