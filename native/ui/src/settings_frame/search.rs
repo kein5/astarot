@@ -1035,7 +1035,7 @@ pub const SETTINGS: &[SettingEntry] = &[
         PageId::ExperimentalFeatures,
         sections::EXPERIMENTAL_FEATURES,
         config_page::experimental_features::items::saved_phrases::LABEL,
-        Some(config_page::experimental_features::items::saved_phrases::DESC),
+        Some(text::experimental_features::SAVED_PHRASES_DESC),
         &[config_page::experimental_features::SECTION_LABEL],
     ),
     entry(
@@ -1437,7 +1437,7 @@ pub const SETTINGS: &[SettingEntry] = &[
     },
     // Chat reading (OCR): its status, its language and its models first; where and how often it
     // reads under the page's "More settings".
-    entry("ocr.status", PageId::Ocr, sections::OCR_STATUS, config_page::ocr::SECTION_TITLE, Some(config_page::ocr::SECTION_DESC), &[config_page::ocr::models::REFRESH]),
+    entry("ocr.status", PageId::Ocr, sections::OCR_STATUS, config_page::ocr::SECTION_TITLE, Some(text::ocr::SECTION_DESC), &[config_page::ocr::models::REFRESH]),
     entry(
         "ocr.source_language",
         PageId::Ocr,

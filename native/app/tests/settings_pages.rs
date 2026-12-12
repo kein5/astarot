@@ -1121,18 +1121,56 @@ fn the_block_length_is_chosen_from_its_list_and_the_gpu_check_starts_on_a_press(
     run.ready();
     let mut stage = stage_on(&run, PageId::AdvancedSettings);
     let item = |stage: &Stage<Host>, name: &str| {
-        [Role::MenuItem, Role::MenuItemCheckBox, Role::MenuItemRadio].into_iter().find(|role| stage.find(*role, name).is_some()).unwrap_or_else(|| panic!("no menu item {name}"))
+        [Role::ListBoxOption, Role::MenuItem, Role::MenuItemCheckBox, Role::MenuItemRadio]
+            .into_iter()
+            .find(|role| stage.find(*role, name).is_some())
+            .unwrap_or_else(|| panic!("no option {name}"))
     };
 
-    // The lengths are listed under a button that says the saved one.
-    let automatic = "Conversion block length: Automatic";
-    stage.frames_until("the row takes a press", |stage| !stage.node(Role::Button, automatic).is_disabled());
+    let has_item = |stage: &Stage<Host>, name: &str| {
+        [Role::ListBoxOption, Role::MenuItem, Role::MenuItemCheckBox, Role::MenuItemRadio]
+            .into_iter()
+            .any(|role| stage.find(role, name).is_some())
+    };
+
+    // The lengths are listed in a Select control; Escape closes its popup and returns focus.
+    let block_label = "Conversion block length";
+    stage.frames_until("the row takes a press", |stage| !stage.node(Role::ComboBox, block_label).is_disabled());
     assert_eq!(stage.app.config().read(keys::RVC_BLOCK_MS), 0);
-    stage.click(Role::Button, automatic);
+    assert_eq!(stage.node(Role::ComboBox, block_label).value(), Some("Automatic"));
+    // Opening the popup and pressing Escape closes it without changing the value.
+    stage.click(Role::ComboBox, block_label);
+    assert!(has_item(&stage, "40 ms"), "select popup should list 40 ms");
+    stage.key(Key::Escape);
+    stage.frames(3);
+    assert!(!has_item(&stage, "40 ms"), "Escape closes the block-length select popup");
+    assert_eq!(stage.focused(), Some((Role::ComboBox, block_label.to_owned())));
+    // Choosing another length saves it.
+    stage.click(Role::ComboBox, block_label);
     let role = item(&stage, "40 ms");
     stage.click(role, "40 ms");
     stage.frames_until("the core saves the length", |stage| stage.app.config().read(keys::RVC_BLOCK_MS) == 40);
-    stage.frames_until("the button says it", |stage| stage.find(Role::Button, "Conversion block length: 40 ms").is_some_and(|button| !button.is_disabled()));
+    stage.frames_until("the select says it", |stage| {
+        stage.find(Role::ComboBox, block_label).is_some_and(|combo| combo.value() == Some("40 ms") && !combo.is_disabled())
+    });
+
+    // Safe mode memory deduction also uses a Select control that closes on Escape.
+    let budget_label = "Memory to leave for VRChat and the rest of the PC";
+    stage.frames_until("the budget select takes a press", |stage| !stage.node(Role::ComboBox, budget_label).is_disabled());
+    assert_eq!(stage.node(Role::ComboBox, budget_label).value(), Some("4 GB"));
+    stage.click(Role::ComboBox, budget_label);
+    assert!(has_item(&stage, "2 GB"), "select popup should list 2 GB");
+    stage.key(Key::Escape);
+    stage.frames(3);
+    assert!(!has_item(&stage, "2 GB"), "Escape closes the safe-mode budget select popup");
+    assert_eq!(stage.focused(), Some((Role::ComboBox, budget_label.to_owned())));
+    stage.click(Role::ComboBox, budget_label);
+    let role = item(&stage, "2 GB");
+    stage.click(role, "2 GB");
+    stage.frames_until("the core saves the budget deduction", |stage| stage.app.config().read(keys::RESOURCE_BUDGET_DEDUCTION_GIB) == 2);
+    stage.frames_until("the budget select says it", |stage| {
+        stage.find(Role::ComboBox, budget_label).is_some_and(|combo| combo.value() == Some("2 GB") && !combo.is_disabled())
+    });
 
     // Nothing asked for the state of the GPU check but once, and no check runs before a press.
     assert!(stage.says("Run the check"));

@@ -20,6 +20,7 @@
 use astarot_core::config::{Config, keys};
 use astarot_i18n::keys::config_page::experimental_features as text;
 use astarot_i18n::keys::config_page::experimental_features::items::avatar_parameters as avatar_text;
+use astarot_i18n::keys::cpui::settings::experimental_features as own_text;
 use astarot_i18n::Key;
 use cpui::Ui;
 use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, lead_description, scaled_switch, setting_group, setting_row_with_focus, setting_row_with_lead, status_readout};
@@ -32,7 +33,7 @@ use crate::settings_frame::{PageId, PageUi, sections};
 /// The features, in the order the core lists them, with their words: the switch's name, what it
 /// does, and what turning it on changes beyond it.
 pub const FEATURES: [(&str, Key, Key, Key); 3] = [
-    ("saved_phrases", text::items::saved_phrases::LABEL, text::items::saved_phrases::DESC, text::items::saved_phrases::LEAD),
+    ("saved_phrases", text::items::saved_phrases::LABEL, own_text::SAVED_PHRASES_DESC, text::items::saved_phrases::LEAD),
     ("talk_ai_proxy", text::items::talk_ai_proxy::LABEL, text::items::talk_ai_proxy::DESC, text::items::talk_ai_proxy::LEAD),
     ("avatar_parameters", avatar_text::LABEL, avatar_text::DESC, avatar_text::LEAD),
 ];

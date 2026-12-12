@@ -424,13 +424,13 @@ impl FirstRun {
         let everything = picked.as_deref().is_none_or(|picked| picked.contains(&Purpose::All));
         let mut toggled: Option<Purpose> = None;
         ui.text(tr!(text::uses::PURPOSES)).text_size(small).text_color(quiet);
-        ui.column().gap(theme.spacing.xsmall).children(|ui| {
+        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
             for purpose in Purpose::ALL.into_iter().filter(|purpose| *purpose != Purpose::All) {
                 let mut checked = !everything && picked.as_deref().is_some_and(|picked| picked.contains(&purpose));
                 // The last use picked stays: something is always picked.
                 let last = checked && picked.as_deref().is_some_and(|picked| picked.len() == 1);
                 let words = format!("{} — {}", purpose.label(), purpose.description());
-                let response = ui.checkbox(&mut checked, &words).disabled(last).response();
+                let response = wrapped_checkbox(ui, theme, &mut checked, &words, last);
                 if !last {
                     self.stops.add(&response);
                 }
@@ -439,7 +439,8 @@ impl FirstRun {
                 }
             }
             let mut all = everything;
-            let response = ui.checkbox(&mut all, tr!(text::uses::EVERYTHING)).response();
+            let all_words = tr!(text::uses::EVERYTHING).to_string();
+            let response = wrapped_checkbox(ui, theme, &mut all, &all_words, false);
             self.stops.add(&response);
             if response.changed() {
                 toggled = Some(Purpose::All);
@@ -472,7 +473,7 @@ impl FirstRun {
                 })
                 .collect();
             let words = tr!(text::uses::DISPLAY_DEFAULTS, items = items.join(&separator)).to_string();
-            let response = ui.checkbox(&mut self.display_ticked, &words).response();
+            let response = wrapped_checkbox(ui, theme, &mut self.display_ticked, &words, false);
             self.stops.add(&response);
         }
 
@@ -517,6 +518,8 @@ impl FirstRun {
         let focus = focus_of(picked.as_deref());
         let recognition = recognition_of(config);
 
+        let mut first_focus: Option<cpui::Response> = None;
+
         // What was found: read only.
         ui.text(tr!(text::found::HEADING)).text_size(theme.typography.subheading);
         if focus.mic {
@@ -538,6 +541,7 @@ impl FirstRun {
             if !cable {
                 let guide = ui.button(tr!(text::found::VIRTUAL_MIC_OPEN)).outline().response();
                 self.stops.add(&guide);
+                first_focus.get_or_insert(guide);
                 if guide.clicked() {
                     outcome.open_virtual_mic_guide = true;
                 }
@@ -573,6 +577,7 @@ impl FirstRun {
                 };
                 let button = ui.button(&words).outline().response();
                 stops.add(&button);
+                first_focus.get_or_insert(button);
                 if button.clicked() {
                     outcome.open_page = Some(page);
                 }
@@ -599,12 +604,12 @@ impl FirstRun {
         ui.flow().w_fill().gap(theme.spacing.small).children(|ui| {
             let later = ui.button(tr!(text::LATER)).outline().response();
             self.stops.add(&later);
+            first_focus.get_or_insert(later);
             if later.clicked() {
                 *close = true;
             }
             let done = ui.button(tr!(text::DONE)).primary().response();
             self.stops.add(&done);
-            focus_when_shown(ui, &done);
             if done.clicked() {
                 // Ends the suggestion; nothing is turned on.
                 if let Some(link) = link.filter(|link| link.is_ready()) {
@@ -613,7 +618,38 @@ impl FirstRun {
                 *close = true;
             }
         });
+        // Focus the first control near the top of the step rather than Done at the foot, so
+        // CPUI does not scroll "What was found" out of view when the step opens.
+        if let Some(first) = first_focus {
+            focus_when_shown(ui, &first);
+        }
     }
+}
+
+/// A checkbox whose label wraps inside its container instead of overflowing the dialog's edge.
+/// Clicking anywhere on the label toggles the checkbox and moves keyboard focus to it.
+fn wrapped_checkbox(ui: &mut Ui<'_>, theme: &SegalTheme, checked: &mut bool, words: &str, disabled: bool) -> cpui::Response {
+    let (mut response, target) = ui
+        .row()
+        .w_fill()
+        .gap(theme.spacing.small)
+        .items_start()
+        .disabled(disabled)
+        .children_with_response(|ui| {
+            let response = ui.checkbox(checked, "").aria_label(words).disabled(disabled).response();
+            let color = if disabled { theme.palette.description_text } else { theme.palette.text };
+            ui.text(words).w_fill().text_color(color);
+            response
+        });
+    let let_go = target.released() || response.released();
+    let across = let_go && !response.clicked() && (target.hovered() || response.hovered());
+    if (target.clicked() || across) && !disabled {
+        *checked = !*checked;
+        response.mark_changed();
+        ui.focus(&response);
+        ui.request_repaint();
+    }
+    response
 }
 
 #[cfg(test)]

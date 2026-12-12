@@ -605,11 +605,22 @@ pub struct TextSpec<'a> {
 /// Draws a text field. Answers whether it has the keyboard and whether Enter was pressed in it;
 /// its host then asks [`Texts::settle`] for the text to save.
 pub fn text_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spec: TextSpec<'_>) -> (bool, bool) {
-    text_field_with(ui, page, texts, spec, false)
+    text_field_opts(ui, page, texts, spec, false, false)
+}
+
+/// [`text_field`], for a filesystem path: monospace face so backslashes stay backslashes in
+/// Japanese fonts (`DESIGN.md`), and a tooltip showing the full path when it is clipped inside the
+/// input box.
+pub fn path_text_field(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spec: TextSpec<'_>) -> (bool, bool) {
+    text_field_opts(ui, page, texts, spec, false, true)
 }
 
 /// [`text_field`], that hides what is typed when `secret`: a key or a password.
 pub fn text_field_with(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spec: TextSpec<'_>, secret: bool) -> (bool, bool) {
+    text_field_opts(ui, page, texts, spec, secret, false)
+}
+
+fn text_field_opts(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts, spec: TextSpec<'_>, secret: bool, path: bool) -> (bool, bool) {
     let field = texts.fields.entry(spec.id).or_default();
     // What is typed is not replaced under the keyboard, nor what was sent while it waits. Once
     // what was sent is answered, the field shows what the core kept.
@@ -627,6 +638,12 @@ pub fn text_field_with(ui: &mut Ui<'_>, page: &mut PageUi<'_>, texts: &mut Texts
     let mut input = ui.text_input(&mut field.text).disabled(disabled).aria_label(spec.name).row_description(spec.description);
     if secret {
         input = input.password();
+    }
+    if path {
+        input = input.mono();
+        if !before.is_empty() {
+            input = input.tooltip(&before);
+        }
     }
     let response = match spec.width {
         Some(width) => input.w(width).response(),
@@ -733,7 +750,7 @@ pub fn key_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, texts
             // Where the key typed next goes, while it is not the address saved.
             if let Some(url) = row.pair_url {
                 let words = tr!(key_text::KEY_WITH_URL, url = url).to_string();
-                ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.danger);
+                ui.text(words).w_fill().text_size(theme.typography.description).text_color(theme.palette.state_failed);
             }
             let spec = TextSpec { id: row.id, name: &label, description: row.description, saved: "", width: None, disabled: !ready, pending };
             (focused, submitted) = text_field_with(ui, page, texts, spec, true);
