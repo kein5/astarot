@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, Runtime, Url, WebviewWindow};
 use tauri_plugin_updater::{Update, Updater, UpdaterExt};
-use astarot_core::controller::updates::{SoftwareUpdates, UpdateOutcome, no_update};
+use astarot_core::controller::updates::{SoftwareUpdates, UpdateOutcome, channel_of, no_update, update_channel};
 use astarot_error_codes::{Detail, DiagnosticCause};
 
 use crate::code::{Code, report};
@@ -152,22 +152,6 @@ fn directory_is_writable(directory: &Path) -> bool {
             true
         }
         Err(_) => false,
-    }
-}
-
-/// Any prerelease identifier puts the running build on the beta channel. All other builds use
-/// the stable channel. This is the update channel until the user chooses one (#466).
-pub fn channel_of(version: &semver::Version) -> &'static str {
-    if version.pre.is_empty() { "stable" } else { "beta" }
-}
-
-/// The update channel: the one named (`SELECTED_RELEASE_CHANNEL`, the user's choice or else the
-/// build's), or the build's when none or an unknown one is named (#466).
-pub fn update_channel(named: Option<&str>, version: &semver::Version) -> &'static str {
-    match named {
-        Some("beta") => "beta",
-        Some("stable") => "stable",
-        _ => channel_of(version),
     }
 }
 

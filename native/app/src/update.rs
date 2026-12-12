@@ -60,6 +60,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use astarot_core::controller::updates::{SoftwareUpdates, UpdateOutcome, no_update};
+pub use astarot_core::controller::updates::{channel_of, update_channel};
 use astarot_error_codes::{Detail, DiagnosticCause};
 use astarot_ops::downloads::transport::{Cancel, open_public_through_system_proxy_until};
 use astarot_platform::{
@@ -239,22 +240,6 @@ fn directory_is_writable(directory: &Path) -> bool {
             true
         }
         Err(_) => false,
-    }
-}
-
-/// Any prerelease identifier selects the beta channel. A version without one selects stable.
-/// This fallback applies when the caller supplies no recognized channel (#466).
-pub fn channel_of(version: &semver::Version) -> &'static str {
-    if version.pre.is_empty() { "stable" } else { "beta" }
-}
-
-/// The update channel: the one named (`SELECTED_RELEASE_CHANNEL`), or the build's when none or
-/// an unknown one is named.
-pub fn update_channel(named: Option<&str>, version: &semver::Version) -> &'static str {
-    match named {
-        Some("beta") => "beta",
-        Some("stable") => "stable",
-        _ => channel_of(version),
     }
 }
 
@@ -2322,6 +2307,8 @@ mod tests {
     fn the_channel_named_is_asked_and_otherwise_the_builds_own() {
         assert_eq!(channel_of(&version("0.8.0")), "stable");
         assert_eq!(channel_of(&version("0.9.0-beta.1")), "beta");
+        assert_eq!(update_channel(None, &version("0.9.0-preview.1")), "beta");
+        assert_eq!(update_channel(None, &version("0.9.0+build.1")), "stable");
         assert_eq!(update_channel(Some("beta"), &version("0.8.0")), "beta");
         assert_eq!(update_channel(Some("stable"), &version("0.9.0-beta.1")), "stable");
         assert_eq!(update_channel(Some("nightly"), &version("0.9.0-beta.1")), "beta");

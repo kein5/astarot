@@ -440,6 +440,7 @@ dependencies = [
  "libc",
  "proptest",
  "rcgen",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
