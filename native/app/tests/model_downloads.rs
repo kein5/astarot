@@ -473,6 +473,7 @@ fn choosing_downloaded_speech_models_updates_the_saved_profiles_and_unblocks_bot
     let received = run.received();
     assert_eq!(received.iter().filter(|line| line.contains("start_model_download")).count(), 5);
     assert!(received.iter().any(|line| line.contains("check_model_download")));
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -500,6 +501,7 @@ fn the_first_recognition_review_covers_vad_and_finishes_after_leaving_the_page()
     }
     assert_eq!(config.transcription().engine.as_deref(), Some("SpeechCpp"));
     assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -532,6 +534,7 @@ fn checking_a_downloaded_voice_does_not_replace_a_choice_made_while_it_was_check
     assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["japanese"]["model"], "another.gguf");
     let model = downloads.downloaded_models("japanese")[0];
     assert!(!downloads.status_of(model, Some(config)).is_in_use());
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -566,6 +569,7 @@ fn same_size_damage_at_apply_offers_a_fresh_review_and_recovers_after_consent() 
     assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
     settle(&mut downloads);
     assert_eq!(downloads.status_of(&model, Some(config)), ModelStatus::InUse);
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -597,6 +601,7 @@ fn a_voice_checked_in_the_background_is_applied_without_drawing_the_tts_page() {
     let job = page.downloads_mut().job(id).unwrap();
     assert_ne!(job.job_id, initial);
     assert_eq!(job.phase, "applied");
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -621,6 +626,7 @@ fn a_changed_recognizer_keeps_the_cloud_engine_and_still_gets_the_reviewed_vad()
     assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"], "other.gguf");
     assert_eq!(config.transcription().engine.as_deref(), Some("OpenAI_Whisper"));
     assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -648,6 +654,7 @@ fn a_late_check_refreshes_the_catalog_without_applying_the_voice() {
     });
     assert!(downloads.refusal().is_some());
     assert_eq!(run.received().iter().filter(|line| line.contains("apply_model_download")).count(), 1);
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 fn committed_asr_before_reply(run: &Run) -> ModelDownloads {
@@ -656,9 +663,11 @@ fn committed_asr_before_reply(run: &Run) -> ModelDownloads {
     assert!(downloads.prepare_review("test-asr", Some(config)));
     downloads.tick_for_test(true, &[]);
     assert!(downloads.start_reviewed(&run.link, Instant::now()));
-    eventually("the ASR apply was sent", || {
+    // A state read can show ready before the start reply authorizes the apply.
+    // Stop polling as soon as the core receives it, leaving its reply unread.
+    eventually("the core received the ASR apply", || {
         downloads.poll_with(&run.link, Some(config), Instant::now());
-        downloads.job("test-asr").is_some_and(|job| job.phase == "ready")
+        run.received().iter().any(|line| line.contains("apply_model_download"))
     });
     eventually("ASR is saved before the UI reads its reply", || {
         config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().is_some_and(|path| path.ends_with("asr.gguf"))
@@ -681,6 +690,7 @@ fn a_cancel_that_arrives_after_the_asr_commit_keeps_the_reviewed_vad() {
         downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
     });
     assert_eq!(downloads.job("test-asr").unwrap().phase, "applied");
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -697,6 +707,7 @@ fn a_newer_catalog_job_does_not_cancel_vad_after_the_original_asr_commit() {
         run.received().iter().filter(|line| line.contains("start_model_download")).count() == 2
     });
     assert_eq!(downloads.job("test-asr").unwrap().job_id, "replacement");
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
