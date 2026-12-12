@@ -2129,17 +2129,22 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
 fn a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are_saved() {
     let _language = astarot_i18n::testing::use_language("en");
     use astarot_i18n::keys::config_page::experimental_features::items::avatar_parameters as avatar;
-    let run = Run::start();
+    let run = Run::start_with(|settings, _| {
+        settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "talk_ai_proxy": true });
+    });
     run.ready();
     let mut stage = stage_on(&run, PageId::ExperimentalFeatures);
     let features = |stage: &Stage<Host>| stage.app.config().read_json(keys::EXPERIMENTAL_FEATURES);
 
-    // The avatar link's switch, with the keyboard: only that feature is turned on.
+    let hidden = astarot_i18n::keys::config_page::experimental_features::items::talk_ai_proxy::LABEL.to_string();
+    assert!(stage.find(Role::Switch, &hidden).is_none());
+    // Turning on the avatar link leaves the hidden setting alone.
     let link_switch = avatar::LABEL.to_string();
     stage.tab_to(Role::Switch, &link_switch);
     stage.key(Key::Space);
     stage.frames_until("the core saves the feature", |stage| features(stage)["avatar_parameters"] == serde_json::json!(true));
     assert_eq!(features(&stage)["saved_phrases"], serde_json::json!(false));
+    assert_eq!(features(&stage)["talk_ai_proxy"], serde_json::json!(true));
     stage.frames_until("its parts show", |stage| stage.find(Role::Switch, &avatar::controls::LABEL.to_string()).is_some());
 
     // A part turned off: saved, and its names go.

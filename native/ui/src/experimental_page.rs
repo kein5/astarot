@@ -4,7 +4,7 @@
 //! The rules are the shipping app's (`ExperimentalFeatures.tsx`, `AvatarParameters.tsx`,
 //! `experimentalFeatures.ts`, `avatarParameters.ts`):
 //!
-//! - One switch for each feature the core knows (`EXPERIMENTAL_FEATURE_IDS`), saved one at a time
+//! - One switch for each feature shown in CPUI, saved one at a time
 //!   with `/set/data/experimental_features` (`{id: on}`). What turning a feature on changes beyond
 //!   it is said in a sentence under the feature's name, where it is read before the switch is
 //!   pressed, and what the feature does is the hint after that sentence.
@@ -30,11 +30,10 @@ use crate::core_link::{CoreLink, endpoint};
 use crate::setting_rows::{TextRow, Texts, Writes, land, page_pointer, said_under, text_row};
 use crate::settings_frame::{PageId, PageUi, sections};
 
-/// The features, in the order the core lists them, with their words: the switch's name, what it
-/// does, and what turning it on changes beyond it.
-pub const FEATURES: [(&str, Key, Key, Key); 3] = [
+/// Features shown in CPUI, in core order. The core keeps the Talk AI proxy setting while
+/// the Talk AI page and its switch are hidden.
+pub const FEATURES: [(&str, Key, Key, Key); 2] = [
     ("saved_phrases", text::items::saved_phrases::LABEL, own_text::SAVED_PHRASES_DESC, text::items::saved_phrases::LEAD),
-    ("talk_ai_proxy", text::items::talk_ai_proxy::LABEL, text::items::talk_ai_proxy::DESC, text::items::talk_ai_proxy::LEAD),
     ("avatar_parameters", avatar_text::LABEL, avatar_text::DESC, avatar_text::LEAD),
 ];
 
@@ -382,9 +381,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_features_are_the_cores() {
+    fn only_the_talk_ai_proxy_is_hidden_from_the_cores_features() {
         let ids: Vec<&str> = FEATURES.iter().map(|(id, ..)| *id).collect();
-        assert_eq!(ids, astarot_core::config::schema::EXPERIMENTAL_FEATURE_IDS);
+        let core_ids = astarot_core::config::schema::EXPERIMENTAL_FEATURE_IDS;
+        assert!(core_ids.contains(&"talk_ai_proxy"));
+        assert_eq!(ids, core_ids.iter().copied().filter(|id| *id != "talk_ai_proxy").collect::<Vec<_>>());
         let parts: Vec<&str> = AVATAR_DEFAULT_NAMES.iter().map(|(part, _)| *part).collect();
         let core: Vec<&str> = astarot_core::config::schema::AVATAR_PARAMETER_NAMES.iter().map(|(part, _)| *part).collect();
         assert_eq!(parts, core);

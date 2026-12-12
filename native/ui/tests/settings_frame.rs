@@ -1685,9 +1685,8 @@ fn the_experimental_features_and_the_check_at_start_keep_their_sentence_on_scree
     use astarot_i18n::keys::app_update;
     use astarot_i18n::keys::config_page::experimental_features::items;
     use astarot_i18n::keys::cpui::settings::experimental_features as cpui_experimental;
-    let rows: [LeadRow; 4] = [
+    let rows: [LeadRow; 3] = [
         ("experimental_features.saved_phrases", items::saved_phrases::LABEL, items::saved_phrases::LEAD, cpui_experimental::SAVED_PHRASES_DESC),
-        ("experimental_features.talk_ai_proxy", items::talk_ai_proxy::LABEL, items::talk_ai_proxy::LEAD, items::talk_ai_proxy::DESC),
         ("experimental_features.avatar_parameters", items::avatar_parameters::LABEL, items::avatar_parameters::LEAD, items::avatar_parameters::DESC),
         ("updater.check_at_start", app_update::CHECK_AT_START, app_update::CHECK_AT_START_LEAD, app_update::CHECK_AT_START_DESC),
     ];

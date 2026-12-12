@@ -1786,15 +1786,16 @@ fn the_models_of_ones_own_are_listed_with_their_files_and_the_form_names_the_fil
 // ------------------------------------------------------------------------- the Experimental page
 
 #[test]
-fn every_feature_is_off_until_turned_on_and_says_what_turning_it_on_changes() {
+fn every_visible_feature_is_off_until_turned_on_and_says_what_turning_it_on_changes() {
     for language in ["ja", "en"] {
         let _language = astarot_i18n::testing::use_language(language);
         use astarot_i18n::keys::config_page::experimental_features as text;
         let stage = Stage::on(PageId::ExperimentalFeatures);
         assert!(stage.says(&text::NOTICE.to_string()), "{language}");
+        assert!(stage.find(Role::Switch, &text::items::talk_ai_proxy::LABEL.to_string()).is_none());
+        assert!(!stage.says(&text::items::talk_ai_proxy::LEAD.to_string()));
         for (label, lead) in [
             (text::items::saved_phrases::LABEL, text::items::saved_phrases::LEAD),
-            (text::items::talk_ai_proxy::LABEL, text::items::talk_ai_proxy::LEAD),
             (text::items::avatar_parameters::LABEL, text::items::avatar_parameters::LEAD),
         ] {
             let switch = stage.node(Role::Switch, &label.to_string());
@@ -1835,9 +1836,9 @@ fn the_features_turned_on_show_their_page_and_the_avatar_links_parts_and_names()
 }
 
 #[test]
-fn the_search_finds_each_feature_on_the_experimental_page() {
+fn the_search_finds_only_visible_features_on_the_experimental_page() {
     let ids: Vec<&str> = SETTINGS.iter().filter(|entry| entry.page == PageId::ExperimentalFeatures).map(|entry| entry.id).collect();
-    assert_eq!(ids, ["experimental_features.saved_phrases", "experimental_features.talk_ai_proxy", "experimental_features.avatar_parameters"]);
+    assert_eq!(ids, ["experimental_features.saved_phrases", "experimental_features.avatar_parameters"]);
 }
 // ------------------------------------------------------------------------- the Voice changer page
 
