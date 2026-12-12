@@ -650,11 +650,9 @@ fn a_late_check_refreshes_the_catalog_without_applying_the_voice() {
     assert_eq!(run.received().iter().filter(|line| line.contains("apply_model_download")).count(), 1);
 }
 
-#[test]
-fn a_newer_catalog_job_does_not_cancel_vad_after_the_original_asr_commit() {
-    let run = speech_run();
+fn committed_asr_before_reply(run: &Run) -> ModelDownloads {
     let config = run.link.backend().core().config();
-    let mut downloads = read_catalog(&run);
+    let mut downloads = read_catalog(run);
     assert!(downloads.prepare_review("test-asr", Some(config)));
     downloads.tick_for_test(true, &[]);
     assert!(downloads.start_reviewed(&run.link, Instant::now()));
@@ -665,6 +663,31 @@ fn a_newer_catalog_job_does_not_cancel_vad_after_the_original_asr_commit() {
     eventually("ASR is saved before the UI reads its reply", || {
         config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().is_some_and(|path| path.ends_with("asr.gguf"))
     });
+    downloads
+}
+
+#[test]
+fn a_cancel_that_arrives_after_the_asr_commit_keeps_the_reviewed_vad() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = committed_asr_before_reply(&run);
+    let job = downloads.job("test-asr").unwrap().job_id.clone();
+    downloads.set_for_test(&json!({}), &json!({
+        "jobs":{"test-asr":{"job_id":job,"phase":"verifying"}}
+    }));
+    assert!(downloads.cancel(&run.link, "test-asr", Instant::now()));
+    eventually("the confirmed apply starts the reviewed VAD despite the late cancel", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+    });
+    assert_eq!(downloads.job("test-asr").unwrap().phase, "applied");
+}
+
+#[test]
+fn a_newer_catalog_job_does_not_cancel_vad_after_the_original_asr_commit() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = committed_asr_before_reply(&run);
     downloads.set_for_test(&json!({}), &json!({
         "observation_id": u128::MAX.to_string(),
         "jobs":{"test-asr":{"job_id":"replacement","phase":"ready"}}

@@ -105,7 +105,7 @@ Decide in this order:
 | Layer | Examples | What it keeps | What it does not cover |
 |---|---|---|---|
 | Request lock keys (`canonical_lock_key` in `dispatch.rs`) | `/lock/credential/<provider>`, `/lock/obs_websocket_lifecycle`, `/lock/set/<name>`, the endpoint itself | Requests with the same key run one at a time, in the order they came | Requests with other keys, threads that are not requests, work during start-up |
-| The core's ordered locks (`OrderedMutex`) | `credential_lock`, `language_lock`, `vr_window_lock`, `talk_ai` | Writes from any thread are ordered | Cannot be held while waiting (AR-02) |
+| The core's ordered locks (`OrderedMutex`) | `credential_lock`, `transcription_engine_lock`, `language_lock`, `vr_window_lock`, `talk_ai` | Writes from any thread are ordered | Cannot be held while waiting (AR-02) |
 | A part's locks | `settings_lock` of reading aloud, of the speech servers and of realtime recognition, the realtime state, the mute lock, `log` of the conversation log, `control` of chat reading, `apply_lock` of model downloads | That part's state and settings | Writers outside the part |
 | The settings' lock (inside `Config`) | `set_from`, `update`, `write_json_from`, `set_many`, merging inside a check | Reading and writing one setting (several with `set_many`) | State outside the settings (sessions, connections) |
 
@@ -247,7 +247,7 @@ PR #2019へのCodeRabbitの所見は、`set_server_url`が新しい接続を入�
 | 層 | 例 | 守るもの | 足りないところ |
 |---|---|---|---|
 | 要求のロックキー（`dispatch.rs`の`canonical_lock_key`） | `/lock/credential/<provider>`、`/lock/obs_websocket_lifecycle`、`/lock/set/<name>`、エンドポイントそのもの | 同じキーの要求を、届いた順に1つずつ動かす | ほかのキーの要求、要求でないスレッド、起動中の処理 |
-| 中核の順序付きロック（`OrderedMutex`） | `credential_lock`、`language_lock`、`vr_window_lock`、`talk_ai` | どのスレッドからの書き込みも並べる | 持ったまま待てない（AR-02） |
+| 中核の順序付きロック（`OrderedMutex`） | `credential_lock`、`transcription_engine_lock`、`language_lock`、`vr_window_lock`、`talk_ai` | どのスレッドからの書き込みも並べる | 持ったまま待てない（AR-02） |
 | 部品のロック | 読み上げの`settings_lock`、音声認識サーバーの`settings_lock`、リアルタイムの音声認識の`settings_lock`と状態、ミュートのロック、会話ログの`log`、チャット読み取りの`control`、モデルの取得の`apply_lock` | その部品の状態と設定 | 部品の外の書き手 |
 | 設定のロック（`Config`の内部） | `set_from`、`update`、`write_json_from`、`set_many`、検査の中での合わせ | 1つの設定の読み書き（`set_many`は複数） | 設定の外の状態（セッション、接続） |
 

@@ -204,6 +204,8 @@ pub struct Core {
     opening: Mutex<()>,
     /// Held while the parts stop; true once they have ([`Core::shutdown`]).
     shut_down: OrderedMutex<bool>,
+    /// Serializes engine selection through route cleanup and language fallback.
+    transcription_engine_lock: OrderedMutex<()>,
     /// The language and engine settings change together under this lock.
     pub(crate) language_lock: OrderedMutex<()>,
     /// A key, its URL and its models change together under this lock (`config.credential_lock`).
@@ -282,6 +284,7 @@ impl Core {
             shutdown_requested: AtomicBool::new(false),
             opening: Mutex::new(()),
             shut_down: OrderedMutex::at(Level::Shutdown),
+            transcription_engine_lock: OrderedMutex::at(Level::TranscriptionEngine),
             language_lock: OrderedMutex::at(Level::Language),
             credential_lock: OrderedMutex::at(Level::Credentials),
             vr_window_lock: OrderedMutex::at(Level::VrWindows),

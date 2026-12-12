@@ -12,7 +12,7 @@ use cpui::Ui;
 use segal_cpui::{SegalTheme, focus_when_shown};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestId, RequestSlot, endpoint};
 
 /// How often the state is read while something runs or a request waits.
 pub const POLL_EVERY: Duration = Duration::from_millis(750);
@@ -46,7 +46,7 @@ pub(crate) struct Fetch {
     observation: Option<u128>,
     /// The start or the stop on its way, and when it was sent.
     request: RequestSlot,
-    request_sent: Option<Instant>,
+    request_sent: Option<(Instant, RequestId)>,
     // Late replies refresh the list but cannot authorize an automatic apply.
     late: Vec<RequestSlot>,
     // Only the command reply identifies the job we asked for. A newer state read
@@ -64,19 +64,20 @@ impl Fetch {
 
     // A model command must be acknowledged in time to authorize follow-up work.
     // Runtime installation keeps its own existing wait policy.
-    pub fn expire_model_command(&mut self, now: Instant) -> bool {
-        if self.request_sent.is_none_or(|sent| now.saturating_duration_since(sent) < REQUEST_WAIT) {
-            return false;
+    pub fn expire_model_command(&mut self, now: Instant) -> Option<RequestId> {
+        let (sent, id) = self.request_sent?;
+        if now.saturating_duration_since(sent) < REQUEST_WAIT {
+            return None;
         }
         self.request_sent = None;
         self.requested_model = None;
         self.late.push(std::mem::take(&mut self.request));
         self.read_state_again();
-        true
+        Some(id)
     }
 
     pub fn remaining(&self, now: Instant) -> Option<Duration> {
-        self.request_sent.map(|sent| REQUEST_WAIT.saturating_sub(now.saturating_duration_since(sent)))
+        self.request_sent.map(|(sent, _)| REQUEST_WAIT.saturating_sub(now.saturating_duration_since(sent)))
     }
 
     pub fn awaiting_late_reply(&self) -> bool {
@@ -137,7 +138,7 @@ impl Fetch {
             }
         }
         answers.states = states.into_iter().filter(|state| self.is_newer(state)).collect();
-        if self.request_sent.is_some_and(|sent| now.saturating_duration_since(sent) >= REQUEST_WAIT) {
+        if self.request_sent.is_some_and(|(sent, _)| now.saturating_duration_since(sent) >= REQUEST_WAIT) {
             self.request_sent = None;
             answers.unconfirmed = true;
         }
@@ -176,8 +177,8 @@ impl Fetch {
     pub fn send(&mut self, link: &CoreLink, name: &str, request: &Value, now: Instant) {
         self.accepted_job = None;
         self.requested_model = request.get("id").and_then(Value::as_str).map(str::to_owned);
-        self.request.send(link, &endpoint::run(name), Some(request));
-        self.request_sent = Some(now);
+        let id = self.request.send(link, &endpoint::run(name), Some(request));
+        self.request_sent = Some((now, id));
     }
 
     pub fn accepted_job(&self) -> Option<&str> {
@@ -385,14 +386,14 @@ mod tests {
     #[test]
     fn a_cancel_and_a_check_have_independent_deadlines() {
         let now = Instant::now();
-        let mut check = Fetch { request_sent: Some(now), requested_model: Some("voice".into()), ..Fetch::default() };
-        let mut cancel = Fetch { request_sent: Some(now + Duration::from_secs(2)), ..Fetch::default() };
-        assert!(check.expire_model_command(now + REQUEST_WAIT));
-        assert!(!cancel.expire_model_command(now + REQUEST_WAIT));
+        let mut check = Fetch { request_sent: Some((now, RequestId::for_test(1))), requested_model: Some("voice".into()), ..Fetch::default() };
+        let mut cancel = Fetch { request_sent: Some((now + Duration::from_secs(2), RequestId::for_test(2))), ..Fetch::default() };
+        assert_eq!(check.expire_model_command(now + REQUEST_WAIT), Some(RequestId::for_test(1)));
+        assert!(cancel.expire_model_command(now + REQUEST_WAIT).is_none());
         assert!(check.requested_model.is_none());
         assert!(check.awaiting_late_reply());
-        assert!(cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(2)));
-        assert!(!cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(3)));
+        assert_eq!(cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(2)), Some(RequestId::for_test(2)));
+        assert!(cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(3)).is_none());
     }
 
     #[test]

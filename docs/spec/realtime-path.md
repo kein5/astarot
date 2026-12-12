@@ -278,6 +278,7 @@ The core keeps late work from acting on newer state mostly with numbers that mov
 | Session and delivery queues | Mutexes and condvars in `native/transcription/src/realtime/` | The session thread, `realtime-captions` | `realtime-captions`, `realtime-finals` |
 | Microphone arbiter | Mutex, taken last | Talk AI's claim, the lease's drop | Recognition starts |
 | Chatbox order | `Messages::chatbox` mutex, held across the send | The admitting threads and the sending threads | The same |
+| Recognition engine changes | `Core::transcription_engine_lock` (level `TranscriptionEngine`, after credentials and before languages) | Manual and automatic selection through route cleanup and language fallback | Both selectors read the previous engine under this lock |
 | Language and engine settings | `Core::language_lock` (`OrderedMutex`, level `Language`) | Language, tab and engine setters; `fall_back_to_local`; the recognition engine's language fallback (`fallback_unsupported_transcription_languages`) | `Snapshot::capture` |
 | VRChat mute | `Adapters` mute mutex | The OSC receive and query threads | `mic_held_back`, in each message's `current()` |
 | Speech bus | Mutex in the scheduler | Message threads; stops and mutes | The speech worker |
@@ -616,6 +617,7 @@ stateDiagram-v2
 | セッションと配送の待ち行列 | `native/transcription/src/realtime/`のミューテックスと条件変数 | セッションのスレッド、`realtime-captions` | `realtime-captions`、`realtime-finals` |
 | マイクのarbiter | ミューテックス。最後に取る | おしゃべりAIの取得、リースを捨てるとき | 認識の開始 |
 | チャットボックスの順番 | `Messages::chatbox`のミューテックス。送信の間ずっと持つ | 受け付けるスレッドと送るスレッド | 同じもの |
+| 音声認識エンジンの変更 | `Core::transcription_engine_lock`（段は認証情報の後、言語の前の `TranscriptionEngine`） | 手動選択と自動選択から、旧経路の停止と言語の調整まで | どちらの選択でもこのロックの中で変更前のエンジンを読む |
 | 言語とエンジンの設定 | `Core::language_lock`（`OrderedMutex`、段は`Language`） | 言語、タブ、エンジンの設定、`fall_back_to_local`、音声認識エンジンに合わせた言語の置き換え（`fallback_unsupported_transcription_languages`） | `Snapshot::capture` |
 | VRChatのミュート | `Adapters`のミュートのミューテックス | OSCの受信と問い合わせのスレッド | 各メッセージの`current()`の中の`mic_held_back` |
 | 読み上げのバス | スケジューラーのミューテックス | メッセージのスレッド、停止とミュート | 読み上げのワーカー |
