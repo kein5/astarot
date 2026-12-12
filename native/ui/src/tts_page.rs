@@ -236,7 +236,7 @@ impl TtsPage {
 
     /// Continues driving an in-flight download or apply step even while the user views another page.
     pub fn poll_background(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
-        if !link.is_ready() || !self.downloads.has_workflow() {
+        if !self.downloads.has_workflow() {
             return None;
         }
         self.last_now = Some(now);
@@ -267,7 +267,8 @@ impl TtsPage {
     pub fn poll(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
         let ready = link.is_ready();
         if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+            self.downloads.reset_for_link();
+            *self = Self { was_ready: ready, downloads: std::mem::take(&mut self.downloads), ..Self::default() };
         }
         if !ready {
             return None;

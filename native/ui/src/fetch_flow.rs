@@ -47,6 +47,8 @@ pub(crate) struct Fetch {
     /// The start or the stop on its way, and when it was sent.
     request: RequestSlot,
     request_sent: Option<Instant>,
+    // Late replies refresh the list but cannot authorize an automatic apply.
+    late: Vec<RequestSlot>,
     // Only the command reply identifies the job we asked for. A newer state read
     // may already show another job for the same model.
     accepted_job: Option<String>,
@@ -58,6 +60,27 @@ impl Fetch {
     /// Whether a start or a stop waits for its answer.
     pub fn is_pending(&self) -> bool {
         self.request.is_pending()
+    }
+
+    // A model command must be acknowledged in time to authorize follow-up work.
+    // Runtime installation keeps its own existing wait policy.
+    pub fn expire_model_command(&mut self, now: Instant) -> bool {
+        if self.request_sent.is_none_or(|sent| now.saturating_duration_since(sent) < REQUEST_WAIT) {
+            return false;
+        }
+        self.request_sent = None;
+        self.requested_model = None;
+        self.late.push(std::mem::take(&mut self.request));
+        self.read_state_again();
+        true
+    }
+
+    pub fn remaining(&self, now: Instant) -> Option<Duration> {
+        self.request_sent.map(|sent| REQUEST_WAIT.saturating_sub(now.saturating_duration_since(sent)))
+    }
+
+    pub fn awaiting_late_reply(&self) -> bool {
+        !self.late.is_empty()
     }
 
     /// Whether `state` is newer than every state taken before, by the core's number for it. A
@@ -88,6 +111,14 @@ impl Fetch {
         {
             states.push(state);
         }
+        self.late.retain_mut(|slot| {
+            if let Some(reply) = slot.poll(link)
+                && let Ok(state) = reply.outcome
+            {
+                states.push(state);
+            }
+            slot.is_pending()
+        });
         if let Some(reply) = self.request.poll(link) {
             self.request_sent = None;
             match reply.outcome {
@@ -106,8 +137,6 @@ impl Fetch {
             }
         }
         answers.states = states.into_iter().filter(|state| self.is_newer(state)).collect();
-        // Said once. The request is still waited for: the core may yet start the work, and its
-        // answer then brings the job. Meanwhile the state is read on.
         if self.request_sent.is_some_and(|sent| now.saturating_duration_since(sent) >= REQUEST_WAIT) {
             self.request_sent = None;
             answers.unconfirmed = true;
@@ -352,6 +381,19 @@ pub(crate) fn review_buttons(ui: &mut Ui<'_>, gap: f32, back: &str, start: &str,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cancel_and_a_check_have_independent_deadlines() {
+        let now = Instant::now();
+        let mut check = Fetch { request_sent: Some(now), requested_model: Some("voice".into()), ..Fetch::default() };
+        let mut cancel = Fetch { request_sent: Some(now + Duration::from_secs(2)), ..Fetch::default() };
+        assert!(check.expire_model_command(now + REQUEST_WAIT));
+        assert!(!cancel.expire_model_command(now + REQUEST_WAIT));
+        assert!(check.requested_model.is_none());
+        assert!(check.awaiting_late_reply());
+        assert!(cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(2)));
+        assert!(!cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(3)));
+    }
 
     #[test]
     fn an_older_state_is_not_taken_after_a_newer_one() {

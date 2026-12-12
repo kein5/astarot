@@ -429,6 +429,7 @@ struct PendingApply {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CompanionVad {
     after_model: String,
+    asr_settled: bool,
     vad_id: String,
     // A review that offered only a local check cannot authorize a later download.
     check_only: bool,
@@ -441,7 +442,6 @@ struct CompanionVad {
 // reply and the VAD consent tied to that request, independent of later jobs.
 struct ApplyRequest {
     id: String,
-    target: String,
     job_id: String,
     slot: RequestSlot,
     sent: Instant,
@@ -494,7 +494,12 @@ pub struct ModelDownloads {
     /// The reads, and the start, check, apply or cancel on its way.
     fetch: Fetch,
     // Cancellation must not discard the apply reply while the core rechecks a file.
-    cancellation: RequestSlot,
+    cancellation: Fetch,
+    cancelling_job: Option<(String, String)>,
+    released_job: Option<(String, String)>,
+    late_failure: Option<(String, String)>,
+    start_error: Option<String>,
+    interrupted: bool,
     review: Option<Review>,
     breakdown_open: bool,
     /// What the core refused of the last start, check, apply or cancel, by its code.
@@ -504,8 +509,6 @@ pub struct ModelDownloads {
     applying: Vec<ApplyRequest>,
     // A same-size file can fail verification even when the catalog still lists it.
     damaged: HashMap<String, String>,
-    /// The last model that finished applying successfully: `(id, target)`.
-    last_applied: Option<(String, String)>,
     /// A companion Silero VAD waiting to start after an ASR download settles.
     companion_vad: Option<CompanionVad>,
     /// A companion VAD whose start or check request is currently in flight.
@@ -589,20 +592,18 @@ impl ModelDownloads {
         self.fetch.is_pending() || self.cancellation.is_pending() || self.pending_apply.is_some()
             || self.applying.iter().any(|apply| !apply.expired)
             || self.starting_companion.is_some()
-            || self.jobs.iter().any(|(id, job)| job.is_active() && !self.applying.iter().any(|apply| {
-                apply.expired && apply.id == *id && apply.job_id == job.job_id
-            }))
+            || self.jobs.iter().any(|(id, job)| {
+                job.is_active()
+                    && !self.released_job.as_ref().is_some_and(|(model, key)| model == id && *key == job.job_id)
+                    && !self.applying.iter().any(|apply| apply.expired && apply.id == *id && apply.job_id == job.job_id)
+            })
     }
 
     /// Whether a download, check, apply or companion VAD step is still in progress and should keep
     /// being polled even while the user views another page.
     pub fn has_workflow(&self) -> bool {
         self.is_busy() || self.companion_vad.is_some() || !self.applying.is_empty()
-    }
-
-    /// Takes the last `(model_id, target)` that finished applying successfully.
-    pub fn take_applied(&mut self) -> Option<(String, String)> {
-        self.last_applied.take()
+            || self.fetch.awaiting_late_reply() || self.cancellation.awaiting_late_reply()
     }
 
     /// The model whose review is open.
@@ -669,6 +670,11 @@ impl ModelDownloads {
         if ready { ModelStatus::Ready } else { ModelStatus::Downloaded }
     }
 
+    pub(crate) fn reset_for_link(&mut self) {
+        let interrupted = self.interrupted || self.has_workflow();
+        *self = Self { interrupted, ..Self::default() };
+    }
+
     /// Once a frame while the list is shown: reads what is due and takes the answers
     /// ([`fetch_flow::poll`]). Starts nothing by itself.
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
@@ -677,22 +683,38 @@ impl ModelDownloads {
 
     /// Polls catalog/state/hardware and advances any user-initiated apply or companion VAD step.
     pub fn poll_with(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) -> Option<Duration> {
+        let interrupted = self.interrupted || (!link.is_ready() && self.has_workflow());
+        if self.fetch.expire_model_command(now) {
+            self.refused(fetch_flow::UNCONFIRMED.into());
+        }
+        let cancel_expired = self.cancellation.expire_model_command(now);
         let wait = fetch_flow::poll_while(self, link, now, |list| {
             list.is_busy() || list.jobs.values().any(Job::is_active)
         });
         if !link.is_ready() {
+            self.interrupted = interrupted;
             return wait;
         }
-        if let Some(reply) = self.cancellation.poll(link) {
-            match reply.outcome {
-                Ok(state) if self.fetch.is_newer(&state) => self.apply_state(&state),
-                Ok(_) => {}
-                Err(error) => self.refused(error.error_code().unwrap_or("download_failed").to_owned()),
+        if interrupted {
+            self.interrupted = false;
+            self.refusal = Some("model_selection_interrupted".into());
+        }
+        let cancel = self.cancellation.take(link, now);
+        for state in cancel.states {
+            if self.fetch.is_newer(&state) {
+                self.apply_state(&state);
             }
+        }
+        if cancel_expired {
+            self.released_job = self.cancelling_job.take();
+            self.refusal = Some(fetch_flow::UNCONFIRMED.into());
+            self.fetch.read_state_again();
+        } else if let Some(code) = cancel.refused {
+            self.refusal = Some(code.unwrap_or_else(|| "download_failed".into()));
         }
         let workflow_wait = self.advance_workflow(link, config, now);
         let probing = self.poll_hardware(link, now);
-        [wait, workflow_wait, probing].into_iter().flatten().min()
+        [wait, workflow_wait, probing, self.fetch.remaining(now), self.cancellation.remaining(now)].into_iter().flatten().min()
     }
 
     /// Advances check-then-apply, download-then-apply and companion Silero VAD steps.
@@ -714,7 +736,7 @@ impl ModelDownloads {
         }
         if !self.fetch.is_pending() && !self.retry_read.is_pending()
             && let Some(cv) = self.starting_companion.take()
-            && let Some(code) = self.refusal.take()
+            && let Some(code) = self.start_error.take()
         {
             self.pending_apply = None;
             if code == "download_busy" && cv.attempts < 3 {
@@ -729,7 +751,7 @@ impl ModelDownloads {
             && cv.job_id.is_none() && !self.fetch.is_pending()
         {
             cv.job_id = self.fetch.accepted_job().map(str::to_owned);
-            if cv.job_id.is_none() || self.refusal.is_some() {
+            if cv.job_id.is_none() {
                 self.companion_vad = None;
             }
         }
@@ -741,10 +763,6 @@ impl ModelDownloads {
                 if self.fetch.is_pending() {
                     self.pending_apply = Some(pa);
                     return Some(POLL_EVERY);
-                }
-                if self.refusal.is_some() {
-                    // The start or check request itself was refused.
-                    return None;
                 }
                 pa.job_id = self.fetch.accepted_job().map(str::to_owned);
             }
@@ -781,7 +799,7 @@ impl ModelDownloads {
             && let Some(mut cv) = self.companion_vad.clone()
         {
             match self.jobs.get(&cv.after_model).filter(|job| Some(&job.job_id) == cv.job_id.as_ref()) {
-                Some(job) if job.phase == "ready" || job.phase == "applied" => {
+                job if cv.asr_settled || job.is_some_and(|job| matches!(job.phase.as_str(), "ready" | "applied")) => {
                     self.companion_vad = None;
                     let still_missing = config.is_none_or(|config| asr_field_empty(config, "vad_model"));
                     if still_missing {
@@ -832,15 +850,22 @@ impl ModelDownloads {
                     Err(error) => {
                         let code = error.error_code().unwrap_or("download_apply_failed");
                         if matches!(code, "hash_mismatch" | "size_mismatch" | "model_files_changed" | "model_not_downloaded") {
-                            self.damaged.insert(apply.id, apply.job_id);
+                            self.damaged.insert(apply.id.clone(), apply.job_id);
                         }
-                        self.refused(code.to_owned());
+                        if code == "settings_changed" {
+                            self.resume_companion(apply.companion);
+                        }
+                        if apply.expired {
+                            self.late_failure = Some((apply.id, code.to_owned()));
+                        } else {
+                            self.refusal = Some(code.to_owned());
+                        }
                         self.fetch.read_state_again();
                     }
                 }
             } else if apply.slot.is_pending() {
                 if apply.expire(now) {
-                    self.refused(fetch_flow::UNCONFIRMED.to_owned());
+                    self.refusal = Some(fetch_flow::UNCONFIRMED.to_owned());
                     self.fetch.read_state_again();
                 }
                 self.applying.push(apply);
@@ -848,16 +873,20 @@ impl ModelDownloads {
         }
     }
 
+    fn resume_companion(&mut self, companion: Option<CompanionVad>) {
+        if let Some(mut cv) = companion {
+            cv.asr_settled = true;
+            self.companion_vad.get_or_insert(cv);
+        }
+    }
+
     fn finish_apply(&mut self, apply: ApplyRequest, state: &Value) {
         // A later state read can supersede the job, but cannot undo this commit.
         let job = &state["jobs"][&apply.id];
         if job["job_id"] == apply.job_id && job["phase"] == "applied" {
-            self.last_applied = Some((apply.id, apply.target));
+            self.resume_companion(apply.companion);
             if self.refusal.as_deref() == Some(fetch_flow::UNCONFIRMED) {
                 self.refusal = None;
-            }
-            if self.companion_vad.is_none() {
-                self.companion_vad = apply.companion;
             }
         }
         if self.fetch.is_newer(state) {
@@ -866,7 +895,11 @@ impl ModelDownloads {
     }
 
     fn send_apply(&mut self, link: &CoreLink, id: &str, target: &str, job_id: &str, expected: Value, speaker: bool, now: Instant) {
+        self.late_failure.take_if(|(model, _)| model == id);
         let mut req = json!({ "id": id, "job_id": job_id, "expected": expected });
+        if matches!(target, "asr" | "vad") {
+            req["select_if_empty"] = json!(true);
+        }
         if speaker {
             req["source"] = json!("speaker");
         }
@@ -875,7 +908,7 @@ impl ModelDownloads {
         slot.send(link, &endpoint::run("apply_model_download"), Some(&req));
         let companion = self.companion_vad.take_if(|cv| cv.after_model == id && cv.job_id.as_deref() == Some(job_id));
         self.applying.push(ApplyRequest {
-            id: id.to_owned(), target: target.to_owned(), job_id: job_id.to_owned(),
+            id: id.to_owned(), job_id: job_id.to_owned(),
             slot, sent: now, expired: false, companion,
         });
     }
@@ -995,11 +1028,13 @@ impl ModelDownloads {
 
     /// The start, check, apply or cancel was refused, or is unconfirmed.
     fn refused(&mut self, code: String) {
+        self.start_error = Some(code.clone());
         self.refusal = Some(code);
     }
 
     /// The start, check, apply or cancel was accepted: clear any earlier refusal.
     fn accepted(&mut self) {
+        self.start_error = None;
         self.refusal = None;
     }
 
@@ -1061,6 +1096,7 @@ impl ModelDownloads {
                 .find(|entry| entry.target == "vad" && entry.notice == "silero" && entry.restrictions.is_empty())
                 .map(|entry| CompanionVad {
                     after_model: id.to_owned(),
+                    asr_settled: false,
                     vad_id: entry.id.clone(),
                     attempts: 0,
                     check_only: self.is_downloaded(&entry.id) && !self.unusable(&entry.id),
@@ -1098,6 +1134,7 @@ impl ModelDownloads {
         let companion_vad = review.companion_vad.clone();
         self.refusal = None;
         self.companion_error = None;
+        self.late_failure.take_if(|(id, _)| id == &model.id);
         self.fetch.send(link, "start_model_download", &request, now);
         self.review = None;
         if let Some(expected) = auto_apply {
@@ -1125,12 +1162,9 @@ impl ModelDownloads {
         for apply in &mut self.applying {
             if apply.id == id && apply.job_id == job.job_id { apply.companion = None; }
         }
-        if self.fetch.is_pending() {
-            if self.cancellation.is_pending() { return false; }
-            self.cancellation.send(link, &endpoint::run("cancel_model_download"), Some(&json!({"id":id,"job_id":job.job_id})));
-        } else {
-            self.fetch.cancel(link, "cancel_model_download", id, &job.job_id, now);
-        }
+        if self.cancellation.is_pending() { return false; }
+        self.cancelling_job = Some((id.to_owned(), job.job_id.clone()));
+        self.cancellation.cancel(link, "cancel_model_download", id, &job.job_id, now);
         true
     }
 
@@ -1305,6 +1339,9 @@ impl ModelDownloads {
             let style = cpui::Style::column().w_fill().gap(theme.spacing.xsmall).py(theme.spacing.small);
             ui.container(style).children(|ui| {
                 ui.text(&model.name).font_weight(FontWeight::SEMIBOLD);
+                if let Some((_, code)) = self.late_failure.as_ref().filter(|(id, _)| id == &model.id) {
+                    status_readout(ui, theme, ReadoutTone::Failed, &error_words(code));
+                }
                 let facts = [model.license.clone(), file_size(model.total_bytes)].join(" · ");
                 ui.text(facts).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
                 if let Some(warning) = &warning {
@@ -1608,9 +1645,9 @@ mod tests {
             "observation_id":"20", "jobs":{"a":{"job_id":"first","phase":"verifying"}}
         }));
         downloads.applying.push(ApplyRequest {
-            id: "a".into(), target: "asr".into(), job_id: "first".into(), slot: RequestSlot::default(),
+            id: "a".into(), job_id: "first".into(), slot: RequestSlot::default(),
             sent: now, expired: false, companion: Some(CompanionVad {
-                after_model: "a".into(), vad_id: "silero".into(), check_only: false, attempts: 0,
+                asr_settled: false, after_model: "a".into(), vad_id: "silero".into(), check_only: false, attempts: 0,
                 catalog_version: "v1".into(), job_id: Some("first".into()),
             }),
         });
@@ -1627,9 +1664,21 @@ mod tests {
         downloads.finish_apply(apply, &json!({
             "observation_id":"21", "jobs":{"a":{"job_id":"first","phase":"applied"}}
         }));
-        assert_eq!(downloads.take_applied(), Some(("a".into(), "asr".into())));
+        assert!(downloads.companion_vad.as_ref().unwrap().asr_settled);
         assert_eq!(downloads.job("a").unwrap().job_id, "second");
         assert_eq!(downloads.companion_vad.unwrap().job_id.as_deref(), Some("first"));
+    }
+
+    #[test]
+    fn a_disconnect_reports_interrupted_work_without_reusing_consent() {
+        let mut downloads = ModelDownloads::default();
+        downloads.set_for_test(&json!({}), &json!({"jobs":{"asr":{"job_id":"a","phase":"verifying"}}}));
+        assert!(downloads.has_workflow());
+        downloads.reset_for_link();
+        downloads.reset_for_link();
+        assert!(downloads.interrupted);
+        assert!(!downloads.has_workflow());
+        assert_ne!(error_words("model_selection_interrupted"), "model_selection_interrupted");
     }
 
     #[test]

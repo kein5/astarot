@@ -360,7 +360,23 @@ impl Core {
         if let Some(requested) = requested {
             let _ = config.write_json(keys::SELECTED_TRANSCRIPTION_ENGINE, requested);
         }
-        let current = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
+        self.transcription_engine_changed(previous, previous_realtime);
+    }
+
+    /// The model picker may only fill an empty choice. A cloud engine saved during
+    /// verification must neither be replaced nor have its session stopped.
+    pub(crate) fn select_local_engine_if_empty(&self) {
+        let previous_realtime = self.realtime_toggles();
+        let saved = self.config().write_json_when(keys::SELECTED_TRANSCRIPTION_ENGINE, |current| {
+            current.is_null().then(|| json!(crate::languages::LOCAL_SPEECH_ENGINE))
+        });
+        if let Ok(Some(_)) = saved {
+            self.transcription_engine_changed(Value::Null, previous_realtime);
+        }
+    }
+
+    fn transcription_engine_changed(&self, previous: Value, previous_realtime: bool) {
+        let current = self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
         // What listens through the engine that is no longer selected stops (#394). Python
         // stopped it only when the route changed; the recorder also kept its old engine.
         if self.realtime_toggles() != previous_realtime || (current != previous && !previous_realtime) {

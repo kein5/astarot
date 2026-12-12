@@ -2867,6 +2867,7 @@ model_downloads:
         downloads_closed: "The ASTAROT engine is shutting down. Downloading is unavailable."
         download_apply_failed: "The model path could not be saved. Check file access and retry."
         backend_unavailable: "Can't reach the ASTAROT engine. No download has been confirmed."
+        model_selection_interrupted: "The connection was lost. Check which models are in use and select any missing ones again."
         request_unconfirmed: "This is taking longer than expected. Wait for it to finish, or cancel if the model is still being verified."
 
     headroom: "Memory headroom"

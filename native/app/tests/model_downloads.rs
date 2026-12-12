@@ -590,3 +590,80 @@ fn a_voice_checked_in_the_background_is_applied_without_drawing_the_tts_page() {
     assert_ne!(job.job_id, initial);
     assert_eq!(job.phase, "applied");
 }
+
+#[test]
+fn a_changed_recognizer_keeps_the_cloud_engine_and_still_gets_the_reviewed_vad() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    config.set("SELECTED_TRANSCRIPTION_ENGINE", json!("OpenAI_Whisper")).unwrap();
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!("other.gguf");
+        next
+    });
+    eventually("the consented VAD is applied independently", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+    });
+    assert_eq!(downloads.job("test-asr").unwrap().phase, "ready");
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"], "other.gguf");
+    assert_eq!(config.transcription().engine.as_deref(), Some("OpenAI_Whisper"));
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+}
+
+#[test]
+fn a_late_check_refreshes_the_catalog_without_applying_the_voice() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    let id = "test-japanese";
+    downloads.review_for_test(id, None);
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    eventually("the voice is downloaded", || {
+        downloads.poll(&run.link, Instant::now());
+        !downloads.is_busy()
+    });
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    eventually("the first apply finishes", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.job(id).is_some_and(|job| job.phase == "applied")
+    });
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    eventually("a late reply only updates the job", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "ready")
+    });
+    assert!(downloads.refusal().is_some());
+    assert_eq!(run.received().iter().filter(|line| line.contains("apply_model_download")).count(), 1);
+}
+
+#[test]
+fn a_newer_catalog_job_does_not_cancel_vad_after_the_original_asr_commit() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    eventually("the ASR apply was sent", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.job("test-asr").is_some_and(|job| job.phase == "ready")
+    });
+    eventually("ASR is saved before the UI reads its reply", || {
+        config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().is_some_and(|path| path.ends_with("asr.gguf"))
+    });
+    downloads.set_for_test(&json!({}), &json!({
+        "observation_id": u128::MAX.to_string(),
+        "jobs":{"test-asr":{"job_id":"replacement","phase":"ready"}}
+    }));
+    eventually("the original consent starts the VAD download", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        run.received().iter().filter(|line| line.contains("start_model_download")).count() == 2
+    });
+    assert_eq!(downloads.job("test-asr").unwrap().job_id, "replacement");
+}

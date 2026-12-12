@@ -2211,9 +2211,6 @@ impl App for SettingsApp {
             let catalog = if self.downloads.has_workflow() {
                 self.downloads.poll_with(&link, Some(&self.config), now)
             } else { None };
-            if let Some((_, target)) = self.downloads.take_applied() {
-                self.transcription_page.applied(&link, &self.config, &target);
-            }
             if let Some(wait) = [recognition, speech, catalog].into_iter().flatten().min() {
                 if self.model_wake.is_none() {
                     self.model_wake = model_timer(app.waker());
@@ -3881,12 +3878,6 @@ impl SettingsApp {
         } else if !self.downloads.has_workflow() {
             // A feature page may download another model before this catalog reopens.
             self.downloads.read_state_again();
-        }
-
-        if let Some(link) = self.core_link.as_deref()
-            && let Some((_, target)) = self.downloads.take_applied()
-        {
-            self.transcription_page.applied(link, &self.config, &target);
         }
 
         // The Experimental features page: each feature's switch, and the avatar link's parts

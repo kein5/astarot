@@ -359,26 +359,10 @@ impl TranscriptionPage {
     /// Continues driving an in-flight download, apply or companion Silero VAD step even while the
     /// user is viewing another page.
     pub fn poll_background(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
-        if !link.is_ready() || !self.downloads.has_workflow() {
+        if !self.downloads.has_workflow() {
             return None;
         }
-        let wait = self.downloads.poll_with(link, Some(config), now);
-        if let Some((_, target)) = self.downloads.take_applied() {
-            self.applied(link, config, &target);
-        }
-        wait
-    }
-
-    /// Applying a speech.cpp recognition or VAD model while no engine is selected yet selects
-    /// `SpeechCpp` so the switches reflect readiness immediately (`SourceModels.tsx`).
-    pub(crate) fn applied(&mut self, link: &CoreLink, config: &Config, target: &str) {
-        if matches!(target, "asr" | "vad")
-            && config.transcription().engine.is_none()
-            && self.writes.send(link, rows::ENGINE, &endpoint::set_data("selected_transcription_engine"), Some(&json!(LOCAL_ENGINE)))
-        {
-            self.engine_asked = Some(LOCAL_ENGINE.to_owned());
-            self.engine_not_chosen = false;
-        }
+        self.downloads.poll_with(link, Some(config), now)
     }
 
     /// Once a frame while the page is shown: takes the answers, and the download catalog's.
@@ -386,7 +370,8 @@ impl TranscriptionPage {
     pub fn poll(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
         let ready = link.is_ready();
         if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+            self.downloads.reset_for_link();
+            *self = Self { was_ready: ready, downloads: std::mem::take(&mut self.downloads), ..Self::default() };
         }
         if !ready {
             return None;
@@ -423,9 +408,6 @@ impl TranscriptionPage {
             self.engine_not_chosen = self.writes.refusal(rows::ENGINE).is_none() && config.transcription().engine.as_deref() != Some(asked.as_str());
         }
         let wait = self.downloads.poll_with(link, Some(config), now);
-        if let Some((_, target)) = self.downloads.take_applied() {
-            self.applied(link, config, &target);
-        }
         let waiting = [rows::ENGINE, rows::MIC_WORD_FILTER, rows::LISTENING_MODEL, rows::SERVER].iter().any(|row| self.writes.is_pending(row));
         match (wait, waiting) {
             (Some(wait), _) => Some(wait),
