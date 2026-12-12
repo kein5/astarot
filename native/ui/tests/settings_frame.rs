@@ -1163,10 +1163,9 @@ fn png(width: u32, height: u32, pixels: &[u32]) -> Vec<u8> {
 /// `fonts/NotoSansJP[wght].ttf` alone (no system font behind it), so the pictures are the same on
 /// every PC.
 #[test]
+#[ignore = "requires ASTAROT_CPUI_FRAME_SHOTS_DIR"]
 fn the_frame_is_drawn_for_a_look() {
-    let Ok(folder) = std::env::var("ASTAROT_CPUI_FRAME_SHOTS_DIR") else {
-        return;
-    };
+    let folder = std::env::var("ASTAROT_CPUI_FRAME_SHOTS_DIR").expect("set ASTAROT_CPUI_FRAME_SHOTS_DIR");
     let folder = PathBuf::from(folder);
     std::fs::create_dir_all(&folder).expect("the folder for the pictures");
     let font = repo_root().join("fonts").join("NotoSansJP[wght].ttf");
