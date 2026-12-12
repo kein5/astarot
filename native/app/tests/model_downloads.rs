@@ -786,3 +786,41 @@ fn a_late_companion_start_follows_its_own_reviewed_vad_job() {
     assert!(downloads.refusal().is_none());
     assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
 }
+
+#[test]
+fn a_late_first_download_still_applies_the_reviewed_asr_and_vad_pair() {
+    let (run, held, release) = hold_reply("/run/start_model_download", 1);
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    held.recv_timeout(TIMEOUT).unwrap();
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    release.send(()).unwrap();
+    assert!(downloads.refusal().is_some());
+    eventually("the accepted ASR start keeps its VAD consent", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        ["test-asr", "test-vad"].iter().all(|id| downloads.job(id).is_some_and(|job| job.phase == "applied"))
+    });
+    assert!(downloads.refusal().is_none());
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+}
+
+#[test]
+fn a_refused_engine_choice_reports_the_remaining_step_after_saving_the_model() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    config.put("SELECTABLE_TRANSCRIPTION_ENGINE_LIST", json!(["Deepgram"]));
+    assert!(downloads.prepare_review("test-vad", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    eventually("the path is committed and the engine failure is visible", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.refusal().is_some()
+    });
+    assert_eq!(downloads.job("test-vad").unwrap().phase, "applied");
+    assert_eq!(config.transcription().engine, None);
+    assert_eq!(downloads.refusal(), Some(astarot_i18n::keys::model_downloads::errors::ENGINE_SELECTION_FAILED.to_string()));
+}
