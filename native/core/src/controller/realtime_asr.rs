@@ -466,7 +466,7 @@ impl Core {
     }
 
     pub(crate) fn realtime_requested(&self, source: Source) -> bool {
-        self.realtime().state().requested[index(source)]
+        self.realtime_session_on(source)
     }
 
     /// Whether a source's realtime session counts as its switch on for the memories (#1971): asked
@@ -489,7 +489,7 @@ impl Core {
     /// conversation keeps its session meanwhile (#1563).
     pub(crate) fn realtime_listening(&self, source: Source) -> bool {
         let state = self.realtime().state();
-        state.requested[index(source)] || state.paused[index(source)]
+        Self::realtime_active(&state, source) || state.paused[index(source)]
     }
 
     /// The endpoint a source's realtime recognition records, by name, as a start finds it
@@ -498,7 +498,7 @@ impl Core {
     pub(crate) fn realtime_endpoint(&self, source: Source) -> Option<String> {
         let settings = {
             let state = self.realtime().state();
-            if !state.requested[index(source)] {
+            if !Self::realtime_active(&state, source) {
                 return None;
             }
             input(&state.settings, source).clone()
@@ -510,7 +510,7 @@ impl Core {
     /// Whether a source listens on the bundled server (a download may not replace its model).
     pub(crate) fn realtime_uses_bundled_server(&self) -> bool {
         let state = self.realtime().state();
-        state.settings.bundled() && state.requested.iter().any(|r| *r)
+        state.settings.bundled() && [Source::Mic, Source::Speaker].into_iter().any(|source| Self::realtime_active(&state, source))
     }
 
     /// `_invalidateRealtimeLocked`.
@@ -568,6 +568,16 @@ impl Core {
     /// [`mainloop.py`]: https://github.com/kein5/astarot/blob/v0.5.2/src-python/mainloop.py
     pub(crate) fn stamp_realtime(&self, endpoint: &str, data: &mut Value) {
         let source = match endpoint {
+            "/set/disable/transcription_send" | "/set/disable/transcription_receive" => {
+                // Cancel the wait at receipt. The queued handler still performs the stop
+                // in order with other requests for this switch.
+                let i = index(if endpoint.ends_with("_send") { Source::Mic } else { Source::Speaker });
+                let mut state = self.realtime().state();
+                if state.awaiting[i].is_some_and(|(generation, _)| generation == state.generation[i]) {
+                    advance(&mut state, i);
+                }
+                return;
+            }
             "/set/enable/transcription_send" => Some(Source::Mic),
             "/set/enable/transcription_receive" => Some(Source::Speaker),
             "/run/start_realtime_asr" => {
@@ -748,13 +758,14 @@ impl Core {
 
     /// `_refuseResumeAfterAsrStop`: Settings stopped the bundled server; closing Settings
     /// does not start it again.
-    fn refuse_resume_after_asr_stop(&self) {
+    fn refuse_resume_after_asr_stop(&self, profile: Profile) {
+        let profiles = [Source::Mic, Source::Speaker].map(|source| self.recognition_profile(source));
         let mut state = self.realtime().state();
         if !state.settings.bundled() {
             return;
         }
-        for i in 0..2 {
-            state.refused[i] |= state.paused[i];
+        for (i, dependency) in profiles.into_iter().enumerate() {
+            state.refused[i] |= state.paused[i] && dependency == profile;
         }
     }
 
@@ -936,6 +947,7 @@ impl Core {
         if up(&row) {
             return Ok((row["generation"].as_u64().unwrap_or(0), false));
         }
+        let _settings = self.speech_servers().settings_guard();
         // Listening's own model is there whenever its server is the one to start.
         let settings = self.config().read(keys::SPEECH_SERVER_SETTINGS);
         let asr = settings.profile(Profile::Asr);
@@ -1202,7 +1214,24 @@ impl Core {
     /// PR #1671). Told under the devices' lock, so it looks on a thread of its own.
     pub(crate) fn device_choice_changed(self: &Arc<Self>, source: Source) {
         let core = Arc::clone(self);
-        let _ = std::thread::Builder::new().name("astarot-realtime-follow".into()).spawn(move || core.follow_device_choice(source));
+        if std::thread::Builder::new().name("astarot-realtime-follow".into()).spawn(move || core.follow_device_choice(source)).is_err() {
+            self.device_follow_failed(source);
+        }
+    }
+
+    fn device_follow_failed(&self, source: Source) {
+        self.step("[asr] could not start the device change worker");
+        // The selection has already been saved. Do not keep recording a different input.
+        let mut state = self.realtime().state();
+        let i = index(source);
+        if state.closed || !input(&state.settings, source).follow_devices || !Self::realtime_active(&state, source) {
+            return;
+        }
+        let code = Code::RealtimeStartFailed.as_str().to_string();
+        self.invalidate_locked(&mut state, source);
+        state.errors[i] = Some(code.clone());
+        drop(state);
+        self.publish_realtime_toggle(source, Some(code));
     }
 
     fn follow_device_choice(self: &Arc<Self>, source: Source) {
@@ -1270,9 +1299,7 @@ impl Core {
             let mut toggle = self.realtime().toggle();
             toggle.starting -= 1;
             toggle.restarting[i] = false;
-            if expected.is_some() {
-                self.tell_realtime_toggle(&mut toggle, toggles, source, reason);
-            }
+            self.tell_realtime_toggle(&mut toggle, toggles, source, reason);
         }
         self.release_asr_server();
     }
@@ -1412,7 +1439,6 @@ impl Core {
         if !self.realtime_toggles() {
             self.run(200, &format!("/set/disable/transcription_{}", direction(source)), json!(false));
         }
-        drop(lifecycle);
 
         // Read once, at the start and outside the state's lock: the list names the device the way
         // the settings show it.
@@ -1431,11 +1457,13 @@ impl Core {
         }
         let recorded = endpoint.name.clone();
         let hint = given_hint(&options);
-        let session = Session::new(source, options, endpoint, platform);
+        let boundary = if source == Source::Mic { self.transcription().mic_boundary.clone() } else { Arc::default() };
+        let session = Session::with_boundary(source, options, endpoint, platform, boundary);
         let delivery = self.realtime_delivery(source, generation, &session, detect, language, hint);
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
         state.owners[i] = Some(Owner { id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });
         drop(state);
+        drop(lifecycle);
         if session.start().is_err() || delivery.start().is_err() {
             // A stop that came once the lock was let go stopped both first, and they refuse to
             // start (RR-05, #1999): the start went stale, and the owner, which runs nothing,
@@ -1478,7 +1506,9 @@ impl Core {
                     Some(core) => {
                         let guard = core.transcription().publication_guard(source);
                         let held = Arc::downgrade(core);
-                        Arc::new(move || guard() && !(source == Source::Mic && held.upgrade().is_some_and(|c| c.mic_held_back())))
+                        let connection = session.clone();
+                        let namespace = update.namespace.clone();
+                        Arc::new(move || guard() && connection.is_current(&namespace) && !(source == Source::Mic && held.upgrade().is_some_and(|c| c.mic_held_back())))
                     }
                     None => Arc::new(|| false),
                 };
@@ -1602,10 +1632,6 @@ impl Core {
         session: &Session,
         snapshot: &Snapshot,
     ) -> bool {
-        // Speech on the microphone is the user stepping in on proxy conversation (#1563).
-        if source == Source::Mic && payload["state"] == "partial" {
-            self.proxy_user_spoke();
-        }
         let mut shown_payload = payload.clone();
         shown_payload["generation"] = json!(generation);
         if payload["state"] == "outcome" {
@@ -1616,6 +1642,9 @@ impl Core {
         let valid = || current() && admitted();
         if !valid() {
             return false;
+        }
+        if source == Source::Mic && payload["state"] == "partial" {
+            self.proxy_user_spoke();
         }
         // The other party's subtitles follow their route's switch (#1077). While it is off, a
         // partial is not drawn, and any other update of the utterance discards it, so that a
@@ -1631,6 +1660,7 @@ impl Core {
             let message = caption_message(source, &payload, snapshot);
             let partial_of = (state == "partial").then(|| (source.as_str().to_string(), namespace.clone(), item.clone()));
             let (weak, session) = (Arc::downgrade(self), session.clone());
+            let (current, admitted) = (current.clone(), admitted.clone());
             self.queue_overlay_caption(super::overlay::CaptionJob {
                 partial_of,
                 draw: Box::new(move || {
@@ -1666,6 +1696,9 @@ impl Core {
                 }),
             });
         }
+        if !valid() {
+            return false;
+        }
         self.run(200, "/run/realtime_caption", shown_payload);
         true
     }
@@ -1674,7 +1707,7 @@ impl Core {
     /// #1242): sessions that used that run stop; a crash is told on the switch.
     pub(crate) fn asr_server_ended(self: &Arc<Self>, profile: Profile, run: Option<u64>, stopped: bool) {
         if stopped {
-            self.refuse_resume_after_asr_stop();
+            self.refuse_resume_after_asr_stop(profile);
         }
         let Some(run) = run else { return };
         let affected: Vec<Source> = {
@@ -1901,6 +1934,9 @@ mod tests {
         assert!(session.close(std::time::Duration::from_secs(3)));
         assert!(core.realtime().state().requested[0]);
         assert_eq!(on()[1], false, "a session that has ended");
+        assert!(!core.realtime_listening(Source::Mic));
+        assert!(!core.realtime_requested(Source::Mic));
+        assert!(!core.realtime_uses_bundled_server());
         core.stop_realtime(Some(RealtimeSource(Source::Mic)));
     }
 
@@ -2161,6 +2197,28 @@ mod tests {
         fn answer(&self, _: u16, _: Option<&str>, _: &Value) {}
         fn received(&self, _: &str, _: &Value) {}
         fn note(&self, _: &str) {}
+    }
+
+    #[test]
+    fn a_failed_device_worker_stops_the_source_that_would_keep_the_old_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let _session = place_session(&core, Source::Mic);
+        assert!(input(&core.realtime().state().settings, Source::Mic).follow_devices);
+        core.device_follow_failed(Source::Mic);
+        assert!(!core.realtime_session_on(Source::Mic));
+        assert_eq!(core.realtime().state().errors[0].as_deref(), Some(Code::RealtimeStartFailed.as_str()));
+    }
+
+    #[test]
+    fn a_restart_reports_a_stop_even_when_it_finds_no_active_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        // Stop won before the restart checked the state. Its notice was suppressed.
+        core.realtime().toggle().shown[0] = true;
+        let ticket = core.microphone.recognition(Source::Mic).unwrap();
+        core.restart_realtime(Source::Mic, &ticket);
+        assert!(!core.realtime().toggle().shown[0]);
     }
 
     /// A core that is made and never started, with its settings in `dir`.

@@ -771,7 +771,45 @@ fn a_realtime_session_that_fails_while_its_final_is_translated_drops_it() {
     assert!(rows.iter().all(|r| r["state"] != "translated" && r["outcome"] != "delivered"), "{rows:?}");
     assert!(run.chatbox_text(Duration::from_millis(300)).is_none(), "the chat box got it");
     assert!(!run.conversation_log().contains("こんにちは"), "the conversation log got it");
+    assert_eq!(run.ui.ok("/set/enable/check_mic_threshold", None), true);
     run.ui.stop();
+}
+
+#[test]
+fn muted_realtime_audio_never_reaches_the_server_even_when_the_answer_waits_for_unmute() {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    for resume in [false, true] {
+        let run = start(Platform::Linux, json!({}));
+        run.ui.ok("/set/data/realtime_asr_settings", Some(realtime(&run.asr)));
+        run.mute_sync();
+        run.capture.set_format(Source::Mic, 16000, 1);
+        run.asr.behaviour.realtime_after.store(20, SeqCst);
+        run.asr.behaviour.realtime_hears_sound.store(true, SeqCst);
+        run.vrchat_mutes(true);
+        assert_eq!(run.ui.ok("/set/enable/transcription_send", None), true);
+        eventually("audio flowing", || run.asr.appends.load(SeqCst) >= 25);
+        let gate = run.asr.behaviour.realtime_announced.lock().unwrap();
+        let before = run.asr.appends.load(SeqCst);
+        run.capture.hear(Source::Mic, &[speech(500)]);
+        // The fake stops reading at its first announcement. Silence must pass that point.
+        eventually("all muted blocks passed as silence", || run.asr.appends.load(SeqCst) >= before + 35);
+        if resume {
+            let osc = run.osc.last();
+            let asked = osc.mute_queries.load(SeqCst);
+            run.vrchat_mutes(false);
+            eventually("unmute confirmed", || osc.mute_queries.load(SeqCst) > asked);
+            eventually("fresh capture", || run.capture.opened().len() >= 2);
+        }
+        drop(gate);
+        assert!(run.chatbox_text(Duration::from_millis(500)).is_none());
+        assert!(run.asr.behaviour.realtime_announced.lock().unwrap().is_empty());
+        if resume {
+            run.capture.hear(Source::Mic, &[speech(500)]);
+            assert!(run.chatbox_text(Duration::from_secs(5)).is_some());
+        }
+        run.ui.stop();
+    }
 }
 
 #[test]
@@ -846,7 +884,7 @@ fn a_vrchat_mute_while_a_realtime_final_is_translated_drops_it() {
     std::thread::sleep(Duration::from_millis(500));
     let item = &first["result"]["item_id"];
     let rows: Vec<Value> =
-        run.ui.on(mark, "/run/realtime_caption").into_iter().map(|l| l["result"].clone()).filter(|r| &r["item_id"] == item).collect();
+        run.ui.on(mark, "/run/realtime_caption").into_iter().map(|l| l["result"].clone()).filter(|r| &r["item_id"] == item && r["namespace"] == first["result"]["namespace"]).collect();
     assert!(rows.iter().all(|r| r["state"] != "translated" && r["outcome"] != "delivered"), "{rows:?}");
     let mut sent = Vec::new();
     while let Some(text) = run.chatbox_text(Duration::from_millis(300)) {

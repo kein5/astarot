@@ -566,3 +566,36 @@ fn the_run_ends_at_once_while_a_switch_and_talk_ai_take_the_microphone() {
         run.ui.stop();
     }
 }
+
+#[test]
+fn a_normal_off_cancels_the_bundled_server_wait() {
+    let run = Run::with_start_timeout("asr_gate", "", Duration::from_secs(120));
+    run.ui.send(MIC, None);
+    common::net::eventually("the switch waits for its server", || run.ran("asr_gate"));
+    assert_eq!(run.ui.ok("/set/disable/transcription_send", None), false);
+    common::net::eventually("the server stops", || down(&run.state()["asr"]));
+    run.ui.stop();
+}
+
+#[test]
+fn stopping_listening_does_not_refuse_a_separate_microphone_resume() {
+    for stop in [false, true] {
+        let run = Run::start("asr_mic", "asr_speaker");
+        run.ui.ok(
+            "/set/disable/transcription_send",
+            Some(json!({"reason":"settings_pause"})),
+        );
+        if stop {
+            run.ui.ok(
+                "/run/stop_speech_server",
+                Some(json!({"profile":"asr_listening"})),
+            );
+        }
+        let _ = run
+            .ui
+            .request(MIC, Some(json!({"reason":"settings_resume"})));
+        let ran = run.ran("asr_mic");
+        run.ui.stop();
+        assert!(ran);
+    }
+}
