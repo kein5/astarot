@@ -44,7 +44,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" -- |
+          git diff --no-renames --name-only -z "$BASE_SHA...$HEAD_SHA" -- | {
+            # Keep all paths in one annotation, even when more than ten files change.
+            files=""
             while IFS= read -r -d '' path; do
               case "$path" in
                 tools/writing_gate/baseline.json|tools/writing_gate/exceptions.yml|\
@@ -54,10 +56,14 @@ jobs:
                 .config/nextest.toml|tests/voice/pytest.ini|pytest.ini|tests/integration/playwright.config.ts|\
                 vitest.config.js|vitest.mutator.config.js|mutator.config.mjs|mutator.accepted.json|\
                 biome.json|pyproject.toml|lychee.toml|hk.pkl|cog.toml)
-                  echo "::warning file=$path,title=Check settings changed::Review $path for new exclusions or weaker checks. Explain any change in coverage in the PR description."
+                  files="${files:+$files, }$path"
                   ;;
               esac
             done
+            if [[ -n "$files" ]]; then
+              echo "::warning title=Check settings changed::Review these files for new exclusions or weaker checks. Explain any change in coverage in the PR description. Files: $files"
+            fi
+          }
       - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: 2026.11.8
