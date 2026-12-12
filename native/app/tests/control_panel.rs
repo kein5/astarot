@@ -105,14 +105,20 @@ struct Run {
 
 impl Run {
     fn start() -> Self {
+        Self::start_with(|_, _, _| {})
+    }
+
+    fn start_with(configure: impl FnOnce(&std::path::Path, &mut Value, &mut Services)) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         // Nothing a test sends leaves the process: no message goes to a VRChat that may run here.
-        let settings = json!({
+        let mut settings = json!({
             "OSC_QUERY": false,
             "SELECTED_TRANSCRIPTION_ENGINE": null,
             "CHECK_SOFTWARE_UPDATES": false,
             "SEND_MESSAGE_TO_VRC": false,
         });
+        let mut services = services();
+        configure(dir.path(), &mut settings, &mut services);
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
@@ -125,7 +131,7 @@ impl Run {
             websocket_token: None,
         });
         options.watchdog = None;
-        options.services = services();
+        options.services = services;
         let link = CoreLink::start(options, Hooks::default());
         Self { link, _dir: dir }
     }
@@ -430,6 +436,44 @@ fn drawing_the_switches_turns_nothing_on_and_a_blocked_press_sends_nothing() {
     assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
     assert_eq!(switches.explained(), None);
 
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn safe_mode_stops_a_listening_press_before_the_model_starts() {
+    use astarot_core::controller::resource_budget::Machine;
+    const MIB: u64 = 1 << 20;
+    let run = Run::start_with(|dir, settings, services| {
+        // Leave 512 MiB after the default 4 GiB deduction. Only the paths are needed for the forecast.
+        services.machine_memory = Arc::new(|| Machine { gpu: Some(4608 * MIB), ram: Some(16384 * MIB) });
+        let models = dir.join("downloaded_models");
+        settings["SELECTED_TRANSCRIPTION_ENGINE"] = json!("SpeechCpp");
+        settings["REALTIME_ASR_SETTINGS"] = json!({ "server": "bundled" });
+        settings["SPEECH_SERVER_SETTINGS"] = json!({ "version": 1, "profiles": { "asr": {
+            "model": models.join("qwen3-asr-06b-q8/rev/Qwen3-ASR-0.6B-Q8_0.gguf"),
+            "vad_model": models.join("silero-vad-v62/rev/v.gguf")
+        } } });
+    });
+    run.ready();
+    let link = &run.link;
+    let mut switches = FeatureSwitches::new();
+    let view = |s: &FeatureSwitches| s.view(Feature::Listening, &NO_INPUTS, Instant::now());
+    switches_until("safe mode holds Listening", &mut switches, link, |s| s.is_known() && view(s).block.is_some());
+    let block = view(&switches).block.unwrap();
+    assert_eq!(block.reason, "resource_budget");
+    let budget = block.budget.unwrap();
+    assert!(budget.vram);
+    assert_eq!((budget.predicted_bytes, budget.limit_bytes), (1007 * MIB, 512 * MIB));
+
+    assert!(!switches.press(Feature::Listening, link, None, &NO_INPUTS, Instant::now()));
+    assert_eq!(switches.explained(), Some(Feature::Listening));
+    assert!(!view(&switches).pending);
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert!(!received(&run).contains(&endpoint::set_enabled("transcription_receive", true)));
+
+    link.request("/set/disable/safe_mode", None);
+    switches_until("safe mode releases Listening", &mut switches, link, |s| view(s).block.is_none());
+    assert!(!view(&switches).on);
     assert!(link.shutdown(TIMEOUT));
 }
 
