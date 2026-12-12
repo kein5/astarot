@@ -860,7 +860,14 @@ impl ModelDownloads {
         [wait, workflow_wait, probing, retry_wait, self.fetch.remaining(now), self.cancellation.remaining(now)].into_iter().flatten().min()
     }
 
+    fn accept_replacement(&mut self, id: RequestId) {
+        self.paused.take_if(|p| p.replacements.contains(&id));
+    }
+
     fn finish_late_command(&mut self, id: RequestId, error: Option<String>) {
+        if error.is_none() {
+            self.accept_replacement(id);
+        }
         if matches!(self.refusal, Some(Refusal::Unconfirmed(request)) if request == id) {
             self.refusal = error.map(Refusal::Code);
         }
@@ -884,9 +891,13 @@ impl ModelDownloads {
     }
 
     fn resume_selection(&mut self) {
-        // A timed-out direct apply can still commit. Its reply wakes the app.
+        // Progress alone cannot tell whether a newer download or direct apply was accepted.
         if let Some(paused) = &mut self.paused {
-            paused.replacements.retain(|id| self.applying.iter().any(|apply| apply.request_id == *id));
+            paused.replacements.retain(|id| {
+                self.applying.iter().any(|apply| apply.request_id == *id)
+                    || self.late_starts.iter().any(|start| start.request == *id)
+                    || self.fetch.tracks_request(*id)
+            });
             if !paused.replacements.is_empty() {
                 return;
             }
@@ -952,6 +963,7 @@ impl ModelDownloads {
                 return;
             }
         };
+        self.accept_replacement(late.request);
         let job_id = state["jobs"][&late.model]["job_id"].as_str().map(str::to_owned);
         if self.fetch.is_newer(&state) {
             self.apply_state(&state);
@@ -1225,7 +1237,7 @@ impl ModelDownloads {
         // A later state read can supersede the job, but cannot undo this commit.
         let job = &state["jobs"][&apply.id];
         if job["job_id"] == apply.job_id && job["phase"] == "applied" {
-            self.paused.take_if(|p| p.replacements.contains(&apply.request_id));
+            self.accept_replacement(apply.request_id);
             self.record_apply_result(&apply, None);
             self.superseded_starts.remove(&apply.id);
             if state["engine_selection_failed"] == true {
@@ -1520,7 +1532,10 @@ impl ModelDownloads {
         let companion_vad = review.companion_vad.clone();
         self.refusal = None;
         self.superseded_starts.remove(&model.id);
-        self.fetch.send(link, "start_model_download", &request, now);
+        let request_id = self.fetch.send(link, "start_model_download", &request, now);
+        if let Some(paused) = &mut self.paused {
+            paused.replacements.insert(request_id);
+        }
         self.review = None;
         if let Some(expected) = auto_apply {
             self.pending_apply = Some(PendingApply {
@@ -2417,6 +2432,41 @@ mod tests {
         downloads.refusal = Some(Refusal::Unconfirmed(id));
         downloads.finish_late_command(id, None);
         assert!(downloads.refusal.is_none());
+    }
+
+    #[test]
+    fn a_late_download_replaces_a_paused_selection_only_when_accepted() {
+        let choice = |id: &str, job: Option<&str>| PendingApply {
+            id: id.into(), target: id.into(), speaker: false, retry_if_busy: false,
+            job_id: job.map(str::to_owned), expected: json!({"model":""}),
+        };
+        for accepted in [true, false] {
+            let mut list = ModelDownloads::default();
+            list.pending_apply = Some(choice("japanese", Some("first")));
+            list.abandon_stalled_progress();
+            let request = RequestId::for_test(2);
+            list.paused.as_mut().unwrap().replacements.insert(request);
+            list.finish_late_command(RequestId::for_test(1), None);
+            assert!(list.paused.is_some(), "an unrelated reply cannot replace the selection");
+            list.late_starts.push(LateStart {
+                request, slot: RequestSlot::default(), model: "multilingual".into(),
+                pending: Some(choice("multilingual", None)), companion: None,
+            });
+            let state = json!({"jobs":{
+                "japanese":{"job_id":"first","phase":"ready"},
+                "multilingual":{"job_id":"second","phase":"ready"}
+            }});
+            list.apply_state(&state);
+            list.resume_selection();
+            assert!(list.pending_apply.is_none(), "wait for the start reply before resuming");
+            let late = list.late_starts.pop().unwrap();
+            list.finish_late_start(late, if accepted { Ok(state) } else { Err("download_busy".into()) }, None);
+            if accepted {
+                assert_eq!(list.pending_apply.take(), Some(choice("multilingual", Some("second"))));
+            }
+            list.resume_selection();
+            assert_eq!(list.pending_apply, (!accepted).then(|| choice("japanese", Some("first"))));
+        }
     }
 
     #[test]

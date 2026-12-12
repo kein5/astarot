@@ -63,7 +63,7 @@ pub(crate) struct Fetch {
     request_sent: Option<(Instant, RequestId)>,
     download_start: bool,
     // Late replies refresh the list but cannot authorize an automatic apply.
-    late: Vec<RequestSlot>,
+    late: Vec<(RequestId, RequestSlot)>,
     // Only the command reply identifies the job we asked for. A newer state read
     // may already show another job for the same model.
     accepted_job: Option<String>,
@@ -87,14 +87,14 @@ impl Fetch {
         }
         self.request_sent = None;
         self.requested_model = None;
-        self.late.push(std::mem::take(&mut self.request));
+        self.late.push((id, std::mem::take(&mut self.request)));
         self.read_state_again();
         Some(id)
     }
 
     /// Only a consented download start may resume after a timeout.
     pub fn take_expired_download(&mut self) -> Option<RequestSlot> {
-        if self.download_start { self.late.pop() } else { None }
+        if self.download_start { self.late.pop().map(|(_, slot)| slot) } else { None }
     }
 
     pub fn remaining(&self, now: Instant) -> Option<Duration> {
@@ -140,7 +140,7 @@ impl Fetch {
         } else {
             self.expire_state(now);
         }
-        self.late.retain_mut(|slot| {
+        self.late.retain_mut(|(_, slot)| {
             if let Some(reply) = slot.poll(link) {
                 let error = match reply.outcome {
                     Ok(state) => {
@@ -279,12 +279,18 @@ impl Fetch {
     }
 
     /// Sends a start or a stop (`/run/<name>`).
-    pub fn send(&mut self, link: &CoreLink, name: &str, request: &Value, now: Instant) {
+    pub fn send(&mut self, link: &CoreLink, name: &str, request: &Value, now: Instant) -> RequestId {
         self.download_start = name == "start_model_download";
         self.accepted_job = None;
         self.requested_model = request.get("id").and_then(Value::as_str).map(str::to_owned);
         let id = self.request.send(link, &endpoint::run(name), Some(request));
         self.request_sent = Some((now, id));
+        id
+    }
+
+    pub fn tracks_request(&self, id: RequestId) -> bool {
+        self.request_sent.is_some_and(|(_, request)| request == id)
+            || self.late.iter().any(|(request, _)| *request == id)
     }
 
     pub fn accepted_job(&self) -> Option<&str> {
@@ -512,6 +518,8 @@ mod tests {
         assert!(cancel.expire_model_command(now + REQUEST_WAIT, |_| true).is_none());
         assert!(check.requested_model.is_none());
         assert!(check.awaiting_late_reply());
+        assert!(check.tracks_request(RequestId::for_test(1)));
+        assert!(!check.tracks_request(RequestId::for_test(2)));
         assert_eq!(cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(2), |_| true), Some(RequestId::for_test(2)));
         assert!(cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(3), |_| true).is_none());
     }
