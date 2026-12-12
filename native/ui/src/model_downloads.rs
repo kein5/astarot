@@ -430,6 +430,7 @@ struct PendingApply {
 struct CompanionVad {
     after_model: String,
     asr_settled: bool,
+    asr_retried: bool,
     vad_id: String,
     // A review that offered only a local check cannot authorize a later download.
     check_only: bool,
@@ -637,16 +638,22 @@ impl ModelDownloads {
 
     /// What the core refused of the last start, check, apply or cancel, in words.
     pub fn refusal(&self) -> Option<String> {
-        if self.engine_selection_failed && self.refusal.is_none() {
-            return Some(error_words("engine_selection_failed"));
+        let mut messages = Vec::new();
+        if self.engine_selection_failed {
+            messages.push(error_words("engine_selection_failed"));
         }
-        if self.refusal.is_none() && !self.late_starts.is_empty() {
-            return Some(error_words(fetch_flow::UNCONFIRMED));
+        match &self.refusal {
+            Some(Refusal::Code(code)) => messages.push(error_words(code)),
+            Some(Refusal::Unconfirmed(id)) if !self.late_starts.iter().any(|late| late.request == *id) => {
+                messages.push(error_words(fetch_flow::UNCONFIRMED));
+            }
+            _ => {}
         }
-        self.refusal.as_ref().map(|notice| match notice {
-            Refusal::Code(code) => error_words(code),
-            Refusal::Unconfirmed(_) => error_words(fetch_flow::UNCONFIRMED),
-        })
+        for late in &self.late_starts {
+            let name = self.models.iter().find(|model| model.id == late.model).map_or(&late.model, |model| &model.name);
+            messages.push(tr!(text::WAITING_FOR_START, name = name).to_string());
+        }
+        (!messages.is_empty()).then(|| messages.join("\n"))
     }
 
     /// Why a companion Silero VAD could not be started, in words.
@@ -780,11 +787,15 @@ impl ModelDownloads {
     }
 
     fn abandon_stalled_progress(&mut self) {
-        self.jobs.retain(|_, job| !job.is_active());
+        // The core runs one job at a time. Keep its identity and the cancel
+        // action even when progress can no longer hold up other controls.
+        if let Some((id, job)) = self.jobs.iter().find(|(_, job)| job.is_active()) {
+            self.released_job = Some((id.clone(), job.job_id.clone()));
+        }
         if self.pending_apply.as_ref().is_some_and(|pa| pa.job_id.is_some()) {
             self.pending_apply = None;
         }
-        if self.companion_vad.as_ref().is_some_and(|cv| cv.job_id.is_some() && !cv.asr_settled) {
+        if self.companion_vad.as_ref().is_some_and(|cv| cv.job_id.is_some()) {
             self.companion_vad = None;
         }
         self.refusal = Some(Refusal::Code("model_progress_unavailable".into()));
@@ -875,6 +886,22 @@ impl ModelDownloads {
         false
     }
 
+    fn resume_after_busy(&mut self, cv: CompanionVad) {
+        // The first recognition download only fills an empty mic path.
+        // Reuse that condition and the original job, even if settings changed.
+        if cv.asr_retried && cv.attempts == 0 {
+            if !self.jobs.get(&cv.after_model).is_some_and(|job| Some(&job.job_id) == cv.job_id.as_ref() && job.phase == "ready") {
+                self.refusal = Some(Refusal::Code("stale_job".into()));
+                return;
+            }
+            self.pending_apply = Some(PendingApply {
+                id: cv.after_model.clone(), target: "asr".into(), speaker: false,
+                job_id: cv.job_id.clone(), expected: json!({"model": ""}),
+            });
+        }
+        self.companion_vad = Some(cv);
+    }
+
     /// Advances check-then-apply, download-then-apply and companion Silero VAD steps.
     fn advance_workflow(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) -> Option<Duration> {
         self.poll_applies(link, now);
@@ -889,7 +916,7 @@ impl ModelDownloads {
                 if self.fetch.is_newer(&state) {
                     self.apply_state(&state);
                 }
-                self.companion_vad = Some(cv);
+                self.resume_after_busy(cv);
             } else {
                 self.companion_error = Some((cv.after_model, "download_busy".into()));
             }
@@ -926,7 +953,7 @@ impl ModelDownloads {
                         return Some(POLL_EVERY);
                     }
                     if job.phase == "ready" {
-                        if self.fetch.is_pending() {
+                        if self.fetch.is_pending() || self.jobs.values().any(Job::is_active) {
                             self.pending_apply = Some(pa);
                             return Some(POLL_EVERY);
                         }
@@ -1003,6 +1030,15 @@ impl ModelDownloads {
                         let code = error.error_code().unwrap_or("download_apply_failed");
                         if matches!(code, "hash_mismatch" | "size_mismatch" | "model_files_changed" | "model_not_downloaded") {
                             self.damaged.insert(apply.id.clone(), apply.job_id);
+                        }
+                        if code == "download_busy" && !apply.expired
+                            && let Some(mut cv) = apply.companion.take_if(|cv| !cv.asr_retried)
+                        {
+                            cv.asr_retried = true;
+                            self.starting_companion = Some(cv);
+                            self.retry_sent = Some(now);
+                            self.retry_read.send(link, &endpoint::get_data("model_download_state"), None);
+                            continue;
                         }
                         if code == "settings_changed" {
                             self.resume_companion(apply.companion);
@@ -1264,7 +1300,7 @@ impl ModelDownloads {
                 .find(|entry| entry.target == "vad" && entry.notice == "silero" && entry.restrictions.is_empty())
                 .map(|entry| CompanionVad {
                     after_model: id.to_owned(),
-                    asr_settled: false,
+                    asr_settled: false, asr_retried: false,
                     vad_id: entry.id.clone(),
                     attempts: 0,
                     check_only: self.is_downloaded(&entry.id) && !self.unusable(&entry.id),
@@ -1318,9 +1354,13 @@ impl ModelDownloads {
         true
     }
 
+    fn cancellable_job(&self, id: &str) -> Option<&Job> {
+        self.jobs.get(id).filter(|job| job.is_active() && job.phase != "cancelling")
+    }
+
     /// Cancels the download of a model that runs.
     pub fn cancel(&mut self, link: &CoreLink, id: &str, now: Instant) -> bool {
-        let Some(job) = self.jobs.get(id).filter(|job| job.is_active() && job.phase != "cancelling") else { return false };
+        let Some(job_id) = self.cancellable_job(id).map(|job| job.job_id.clone()) else { return false };
         if self.cancellation.is_pending() { return false; }
         self.late_starts.retain(|late| late.model != id);
         if self.pending_apply.as_ref().is_some_and(|pa| pa.id == id) {
@@ -1331,8 +1371,8 @@ impl ModelDownloads {
         }
         // The core can have committed before the cancellation arrived. Only
         // the apply reply tells whether its reviewed VAD may proceed.
-        self.cancelling_job = Some((id.to_owned(), job.job_id.clone()));
-        self.cancellation.cancel(link, "cancel_model_download", id, &job.job_id, now);
+        self.cancelling_job = Some((id.to_owned(), job_id.clone()));
+        self.cancellation.cancel(link, "cancel_model_download", id, &job_id, now);
         true
     }
 
@@ -1825,7 +1865,7 @@ mod tests {
         downloads.applying.push(ApplyRequest {
             request_id: RequestId::for_test(1), id: "a".into(), job_id: "first".into(), slot: RequestSlot::default(),
             sent: now, expired: false, companion: Some(CompanionVad {
-                asr_settled: false, after_model: "a".into(), vad_id: "silero".into(), check_only: false, attempts: 0,
+                asr_settled: false, asr_retried: false, after_model: "a".into(), vad_id: "silero".into(), check_only: false, attempts: 0,
                 catalog_version: "v1".into(), job_id: Some("first".into()),
             }),
         });
@@ -1877,7 +1917,7 @@ mod tests {
                     id: "vad".into(), target: "vad".into(), speaker: false, job_id: None, expected: json!({"model":""}),
                 }),
                 companion: Some(CompanionVad {
-                    after_model: "asr".into(), asr_settled: true, vad_id: "vad".into(),
+                    after_model: "asr".into(), asr_settled: true, asr_retried: false, vad_id: "vad".into(),
                     check_only: false, attempts, catalog_version: "v1".into(), job_id: Some("a".into()),
                 }),
             };
@@ -1899,7 +1939,7 @@ mod tests {
         let mut downloads = ModelDownloads {
             retry_sent: Some(now),
             starting_companion: Some(CompanionVad {
-                after_model: "asr".into(), asr_settled: true, vad_id: "vad".into(),
+                after_model: "asr".into(), asr_settled: true, asr_retried: false, vad_id: "vad".into(),
                 check_only: false, attempts: 1, catalog_version: "v1".into(), job_id: Some("a".into()),
             }),
             ..ModelDownloads::default()
@@ -2058,5 +2098,53 @@ mod tests {
         downloads.refusal = Some(Refusal::Unconfirmed(id));
         downloads.finish_late_cancel(id, None);
         assert!(downloads.refusal.is_none());
+    }
+
+    #[test]
+    fn losing_progress_releases_controls_but_keeps_the_cancellable_job() {
+        let mut downloads = ModelDownloads::default();
+        let state = |id| json!({"jobs":{"voice":{"job_id":id,"phase":"downloading"}}});
+        downloads.apply_state(&state("first"));
+        assert!(downloads.is_busy());
+        downloads.abandon_stalled_progress();
+        assert!(!downloads.is_busy());
+        let job = downloads.cancellable_job("voice").unwrap();
+        assert!(job.is_active());
+        assert_eq!(job.job_id, "first");
+        downloads.apply_state(&state("second"));
+        assert!(downloads.is_busy());
+    }
+
+    #[test]
+    fn retrying_the_first_apply_preserves_the_original_job_and_empty_mic_condition() {
+        let mut downloads = ModelDownloads::default();
+        let cv = CompanionVad {
+            after_model: "asr".into(), asr_settled: false, asr_retried: true, vad_id: "vad".into(),
+            check_only: false, attempts: 0, catalog_version: "v1".into(), job_id: Some("original".into()),
+        };
+        let state = |id| json!({"jobs":{"asr":{"job_id":id,"phase":"ready"}}});
+        downloads.apply_state(&state("other"));
+        downloads.resume_after_busy(cv.clone());
+        assert!(downloads.pending_apply.is_none() && downloads.companion_vad.is_none());
+        downloads.apply_state(&state("original"));
+        downloads.resume_after_busy(cv.clone());
+        let pending = downloads.pending_apply.unwrap();
+        assert_eq!(pending.job_id, cv.job_id);
+        assert_eq!(pending.expected, json!({"model":""}));
+        assert_eq!(downloads.companion_vad, Some(cv));
+    }
+
+    #[test]
+    fn a_refusal_does_not_hide_a_download_still_waiting_for_confirmation() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let mut downloads = ModelDownloads::default();
+        downloads.late_starts.push(LateStart {
+            model: "test-voice".into(), request: RequestId::for_test(1), slot: RequestSlot::default(),
+            pending: None, companion: None,
+        });
+        downloads.refused("download_busy".into());
+        let notice = downloads.refusal().unwrap();
+        assert!(notice.contains("test-voice"), "{notice}");
+        assert!(notice.contains(&error_words("download_busy")));
     }
 }
