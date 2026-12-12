@@ -1018,6 +1018,27 @@ fn where_osc_is_sent_is_typed_checked_and_saved_on_the_advanced_page() {
 }
 
 #[test]
+fn closing_with_the_log_folder_still_focused_saves_it_without_another_frame() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::AdvancedSettings);
+    let folder = "Conversation log destination";
+    stage.frames_until("the field takes typing", |stage| !stage.node(Role::TextInput, folder).is_disabled());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_string_lossy().into_owned();
+    stage.click(Role::TextInput, folder);
+    clear_field(&mut stage, folder);
+    stage.type_text(&path);
+    let config = run.link.backend().core().config();
+    assert_eq!(config.read(keys::CONVERSATION_LOG_DIRECTORY), None);
+    stage.app.advanced.left_at_exit(config, Some(&run.link), TIMEOUT);
+    assert_eq!(config.read(keys::CONVERSATION_LOG_DIRECTORY).as_deref(), Some(path.as_str()));
+    assert!(!stage.app.advanced.log_folder_is_pending());
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();

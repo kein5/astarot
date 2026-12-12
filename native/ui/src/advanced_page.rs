@@ -202,7 +202,7 @@ fn create_marker(path: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-/// A stalled settings share must not hold up core shutdown.
+/// Neither a stalled settings share nor a full stderr pipe may hold up core shutdown.
 fn write_before(until: Instant, write: impl FnOnce() -> std::io::Result<()> + Send + 'static) -> std::io::Result<()> {
     use std::io::ErrorKind;
     use std::sync::mpsc::RecvTimeoutError;
@@ -214,6 +214,16 @@ fn write_before(until: Instant, write: impl FnOnce() -> std::io::Result<()> + Se
         Ok(result) => result,
         Err(RecvTimeoutError::Timeout) => Err(ErrorKind::TimedOut.into()),
         Err(RecvTimeoutError::Disconnected) => Err(ErrorKind::BrokenPipe.into()),
+    }
+}
+
+fn write_notice(
+    marker: std::path::PathBuf,
+    until: Instant,
+    report: impl FnOnce(std::io::ErrorKind) -> std::io::Result<()> + Send + 'static,
+) {
+    if let Err(error) = write_before(until, move || create_marker(&marker)) {
+        let _ = write_before(until, move || report(error.kind()));
     }
 }
 
@@ -266,12 +276,11 @@ impl AdvancedPage {
 
     fn remember_interruption(&self, config_path: &std::path::Path, until: Instant) {
         if self.folder_check.is_some() || self.folder_interrupted {
-            let marker = interruption_marker(config_path);
-            if let Err(error) = write_before(until, move || create_marker(&marker)) {
-                // The UI is closing. Report the failure without logging either path.
+            // The UI is closing. Report the failure without logging either path.
+            write_notice(interruption_marker(config_path), until, |kind| {
                 use std::io::Write;
-                let _ = writeln!(std::io::stderr(), "Could not confirm log folder interruption notice: {}", error.kind());
-            }
+                writeln!(std::io::stderr(), "Could not confirm log folder interruption notice: {kind}")
+            });
         }
     }
 
@@ -420,27 +429,32 @@ impl AdvancedPage {
             self.remember_interruption(&config.path(), until);
             return;
         };
-        // Reserve part of the same budget for recording a check that never answers.
-        let check_until = until - (wait / 2).min(Duration::from_millis(100));
-        let mut attempted_notice = false;
         loop {
             self.writes.poll(link);
             self.take_folder_check(link);
             self.log_write.poll(link);
             let waits = self.writes.has_pending() || self.log_folder_is_pending() || self.servers.waits(link);
-            let now = Instant::now();
-            if !attempted_notice && (!waits || now >= check_until) {
-                self.remember_interruption(&config.path(), until);
-                attempted_notice = true;
-                // Never submit a late result after recording that the change was interrupted.
-                self.folder_check = None;
-            }
             let remaining = until.saturating_duration_since(Instant::now());
-            if !waits || now >= until {
+            if !waits || remaining.is_zero() {
                 return;
             }
             std::thread::sleep(Duration::from_millis(5).min(remaining));
         }
+    }
+
+    /// Give a result received on the last poll the same queue drain as other settings.
+    /// Only an unsent change needs a notice. Charge its I/O to the queue drain budget.
+    pub(crate) fn finish_folder_at_exit(&mut self, config: &Config, link: &CoreLink, until: Instant) {
+        self.take_folder_check(link);
+        if self.folder_check.take().is_some() {
+            self.folder_interrupted = true;
+        }
+        self.remember_interruption(&config.path(), until.min(Instant::now() + Duration::from_millis(100)));
+    }
+
+    pub(crate) fn waits_for_folder_save(&mut self, link: &CoreLink) -> bool {
+        self.log_write.poll(link);
+        self.log_write.is_pending()
     }
 
     /// Checks a text that was typed into the field `id`, and sends it or says why it is not sent.
@@ -879,6 +893,23 @@ mod tests {
         assert_eq!(result.unwrap_err().kind(), ErrorKind::TimedOut);
         let error = write_before(Instant::now() + Duration::from_secs(2), || Err(ErrorKind::PermissionDenied.into()));
         assert_eq!(error.unwrap_err().kind(), ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn a_blocked_diagnostic_cannot_extend_the_marker_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing/notice");
+        let (release, blocked) = std::sync::mpsc::channel();
+        let (done, finished) = std::sync::mpsc::channel();
+        write_notice(missing, Instant::now() + Duration::from_millis(50), move |kind| {
+            let released = blocked.recv_timeout(Duration::from_secs(5)).is_ok();
+            done.send((kind, released)).unwrap();
+            Ok(())
+        });
+        release.send(()).unwrap();
+        let (kind, released) = finished.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(kind, std::io::ErrorKind::NotFound | std::io::ErrorKind::TimedOut));
+        assert!(released, "shutdown waited for the diagnostic to unblock");
     }
 
     #[test]
