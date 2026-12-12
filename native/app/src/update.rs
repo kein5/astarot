@@ -6,9 +6,10 @@
 //!   the Windows installer and ZIP, the Linux AppImage and tar.gz. A deb or rpm install, marked
 //!   by the `package-manager` file beside the binary, never checks: its package manager owns the
 //!   files. A development build never checks either.
-//! - The stable channel reads the `latest.json` of the latest stable release; the beta channel,
-//!   which a `-beta` version is on until the user chooses, reads the newest release of either
-//!   kind. Both come from the project's update address, which forwards to the release's file on
+//! - The stable channel reads `latest.json` for the latest stable release. The beta channel
+//!   reads it for the newest release of either kind. Without a recognized channel, this updater
+//!   uses beta for any prerelease and stable otherwise.
+//!   Both come from the project's update address, which forwards to the release's file on
 //!   GitHub. Nothing else is followed: every redirect is checked against a fixed list of hosts.
 //!
 //! - Both requests go through the system's proxy where one is set (the environment variables,
@@ -241,8 +242,8 @@ fn directory_is_writable(directory: &Path) -> bool {
     }
 }
 
-/// The channel of the running build: a `-beta.N` version is on the beta channel. It is also the
-/// update channel until the user chooses one (#466).
+/// Any prerelease identifier selects the beta channel. A version without one selects stable.
+/// This fallback applies when the caller supplies no recognized channel (#466).
 pub fn channel_of(version: &semver::Version) -> &'static str {
     if version.pre.is_empty() { "stable" } else { "beta" }
 }
