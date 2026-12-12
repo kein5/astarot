@@ -1,8 +1,7 @@
 //! The model downloads against a running core: the catalog is read, nothing starts without the
 //! consent, and the core refuses a consent given for a catalog that has changed since.
 //!
-//! No download is started here: every start in this file is one the core refuses before it
-//! reaches the network. The core runs in-process with stand-ins, as in `core_link.rs`.
+//! Speech downloads use an in-memory fixture. The core runs in-process with stand-ins.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -97,7 +96,23 @@ fn services() -> Services {
 
 struct Run {
     link: Arc<CoreLink>,
-    dir: tempfile::TempDir,
+    dir: Arc<tempfile::TempDir>,
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        if self.link.exit_code().is_none() {
+            let _ = self.link.shutdown(Duration::from_secs(5));
+        }
+    }
+}
+
+#[test]
+fn dropping_a_run_before_explicit_shutdown_stops_its_workers() {
+    let run = Run::start();
+    let link = Arc::clone(&run.link);
+    drop(run);
+    assert!(link.exit_code().is_some());
 }
 
 impl Run {
@@ -114,10 +129,10 @@ impl Run {
         let mut settings = json!({ "OSC_QUERY": false, "SELECTED_TRANSCRIPTION_ENGINE": null, "CHECK_SOFTWARE_UPDATES": false });
         if bundled { settings["REALTIME_ASR_SETTINGS"] = json!({"server":"bundled"}); }
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
-        Self::open(dir, services, hooks)
+        Self::open(Arc::new(dir), services, hooks)
     }
 
-    fn open(dir: tempfile::TempDir, services: Services, hooks: Hooks) -> Self {
+    fn open(dir: Arc<tempfile::TempDir>, services: Services, hooks: Hooks) -> Self {
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
             state_dir: dir.path().to_path_buf(),
@@ -131,8 +146,8 @@ impl Run {
         options.watchdog = None;
         options.services = services;
         let link = CoreLink::start(options, hooks);
-        assert!(link.backend().wait_ready(Duration::from_secs(60)), "the core did not finish its start-up");
         let run = Self { link, dir };
+        assert!(run.link.backend().wait_ready(Duration::from_secs(60)), "the core did not finish its start-up");
         eventually("the link hears that the core is ready", || run.link.is_ready());
         run
     }
@@ -659,17 +674,26 @@ fn a_changed_recognizer_keeps_the_cloud_engine_and_still_gets_the_reviewed_vad()
     assert!(run.link.shutdown(TIMEOUT));
 }
 
-fn hold_reply(endpoint: &'static str, occurrence: usize) -> (Run, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
-    use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}, mpsc};
-    let count = AtomicUsize::new(0);
+fn pause_point() -> (impl Fn() + Send + Sync, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    use std::sync::{Mutex, mpsc};
     let (notify, held) = mpsc::channel();
     let (release, wait) = mpsc::channel();
     let wait = Mutex::new(wait);
+    let pause = move || {
+        let _ = notify.send(());
+        let _ = wait.lock().unwrap().recv_timeout(TIMEOUT);
+    };
+    (pause, held, release)
+}
+
+fn hold_reply(endpoint: &'static str, occurrence: usize) -> (Run, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let count = AtomicUsize::new(0);
+    let (pause, held, release) = pause_point();
     let run = Run::with_hooks(speech_services(), true, Hooks {
         line: Some(Arc::new(move |line| {
             if line.contains(endpoint) && count.fetch_add(1, Ordering::SeqCst) + 1 == occurrence {
-                let _ = notify.send(());
-                let _ = wait.lock().unwrap().recv_timeout(TIMEOUT);
+                pause();
             }
         })),
         ..Hooks::default()
@@ -699,15 +723,38 @@ fn check_voice_again(run: &Run) -> ModelDownloads {
 
 #[test]
 fn a_check_that_answers_after_timeout_refreshes_the_job_without_applying() {
-    let (run, held, release) = hold_reply("/run/check_model_download", 1);
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (pause_check, held, release) = pause_point();
+    let (pause_state, refreshing, resume) = pause_point();
+    let checked = AtomicBool::new(false);
+    let run = Run::with_hooks(speech_services(), true, Hooks {
+        line: Some(Arc::new(move |line| {
+            if line.contains("/run/check_model_download") {
+                checked.store(true, Ordering::SeqCst);
+                pause_check();
+            } else if line.contains("model_download_state") && checked.swap(false, Ordering::SeqCst) {
+                pause_state();
+            }
+        })),
+        ..Hooks::default()
+    });
     let config = run.link.backend().core().config();
     let mut downloads = check_voice_again(&run);
     held.recv_timeout(TIMEOUT).unwrap();
+    let original = downloads.job("test-japanese").unwrap().job_id.clone();
     downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
     release.send(()).unwrap();
-    eventually("the late check updates the job", || {
+    // Lines arrive in order. The check is queued, but the timeout's refresh is not.
+    refreshing.recv_timeout(TIMEOUT).unwrap();
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    let check = downloads.job("test-japanese").unwrap();
+    assert_eq!(check.action, "check");
+    assert_ne!(check.job_id, original);
+    let checked_id = check.job_id.clone();
+    resume.send(()).unwrap();
+    eventually("the same check finishes without applying", || {
         downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
-        !downloads.is_busy() && downloads.job("test-japanese").is_some_and(|job| job.phase == "ready")
+        !downloads.is_busy() && downloads.job("test-japanese").is_some_and(|job| job.job_id == checked_id && job.phase == "ready")
     });
     assert!(downloads.refusal().is_some());
     assert_eq!(run.received().iter().filter(|line| line.contains("apply_model_download")).count(), 1);
@@ -787,13 +834,21 @@ fn a_newer_catalog_job_does_not_cancel_vad_after_the_original_asr_commit() {
 fn each_recognition_input_keeps_its_catalog_choice_after_restart() {
     use astarot_ui::model_downloads::ModelStatus;
     use astarot_ui::transcription_page::TranscriptionPage;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     for speaker in [false, true] {
-        let idle = Arc::new(AtomicBool::new(false));
+        let (pause, comparing, resume) = pause_point();
+        let attempts = AtomicUsize::new(0);
         let mut services = speech_services();
-        let available = idle.clone();
-        services.ops.model_target_idle = Arc::new(move |target| target != "asr" || available.load(Ordering::SeqCst));
+        // The core checks availability just before reading the saved path.
+        services.ops.model_target_idle = Arc::new(move |target| {
+            if target != "asr" { return true; }
+            match attempts.fetch_add(1, Ordering::SeqCst) {
+                0 => false,
+                1 => { pause(); true }
+                _ => true,
+            }
+        });
         let run = Run::with_services(services, true);
         let config = run.link.backend().core().config();
         let mut catalog = read_catalog(&run);
@@ -816,17 +871,20 @@ fn each_recognition_input_keeps_its_catalog_choice_after_restart() {
         eventually("the busy target refuses the choice", || poll(&mut page) && page.downloads_mut().refusal().is_some());
         assert_eq!(page.downloads_mut().refusal(), Some(astarot_ui::model_downloads::error_words("model_target_busy")));
         assert_eq!(config.get("SPEECH_SERVER_SETTINGS"), before);
-        idle.store(true, Ordering::SeqCst);
 
         let (field, other, status) = if speaker {
             ("listening_model", "model", ModelStatus::InUseSpeaker)
         } else {
             ("model", "listening_model", ModelStatus::InUseMic)
         };
-        // A fresh page must check the file first. Edit before it polls the reply.
+        // Even a ready job can apply directly. Hold it until the edit is saved.
         let mut page = TranscriptionPage::new();
         eventually("the catalog is refreshed", || poll(&mut page) && !page.downloads_mut().downloaded_models("asr").is_empty());
         assert!(page.downloads_mut().use_model(&run.link, "test-asr", speaker, config, Instant::now()));
+        eventually("the second apply reaches the settings check", || {
+            poll(&mut page);
+            comparing.try_recv().is_ok()
+        });
         config.update("SPEECH_SERVER_SETTINGS", |saved| {
             let mut next = saved.clone();
             next["profiles"]["asr"][field] = json!("edited.gguf");
@@ -834,6 +892,7 @@ fn each_recognition_input_keeps_its_catalog_choice_after_restart() {
             next
         });
         let edited = config.get("SPEECH_SERVER_SETTINGS");
+        resume.send(()).unwrap();
         eventually("the stale choice is refused", || poll(&mut page) && page.downloads_mut().refusal().is_some());
         assert_eq!(page.downloads_mut().refusal(), Some(astarot_ui::model_downloads::error_words("settings_changed")));
         assert_eq!(config.get("SPEECH_SERVER_SETTINGS"), edited);
@@ -846,9 +905,10 @@ fn each_recognition_input_keeps_its_catalog_choice_after_restart() {
         expected["profiles"]["asr"][field] = json!(path);
         assert_eq!(applied, expected);
         assert!(run.link.shutdown(TIMEOUT));
-        drop(run.link);
+        let dir = Arc::clone(&run.dir);
+        drop(run);
 
-        let reopened = Run::open(run.dir, speech_services(), Hooks::default());
+        let reopened = Run::open(dir, speech_services(), Hooks::default());
         let saved = reopened.link.backend().core().config();
         assert_eq!(saved.get("SPEECH_SERVER_SETTINGS"), expected);
         let mut catalog = read_catalog(&reopened);
@@ -902,6 +962,7 @@ fn a_late_first_download_still_applies_the_reviewed_asr_and_vad_pair() {
     });
     assert!(downloads.refusal().is_none());
     assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -920,4 +981,5 @@ fn a_refused_engine_choice_reports_the_remaining_step_after_saving_the_model() {
     assert_eq!(downloads.job("test-vad").unwrap().phase, "applied");
     assert_eq!(config.transcription().engine, None);
     assert_eq!(downloads.refusal(), Some(astarot_i18n::keys::model_downloads::errors::ENGINE_SELECTION_FAILED.to_string()));
+    assert!(run.link.shutdown(TIMEOUT));
 }
