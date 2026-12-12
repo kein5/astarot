@@ -194,7 +194,7 @@ pub fn status_words(readiness: Option<&Value>, capture: Option<&Value>) -> (Read
                     let title = readiness.get("window_title").and_then(Value::as_str).unwrap_or_default();
                     (ReadoutTone::Warning, tr!(text::readiness::WINDOW_NOT_FOUND, title = title).to_string())
                 } else {
-                    (ReadoutTone::Info, text::readiness::READY.to_string())
+                    (ReadoutTone::Info, own_text::READY.to_string())
                 }
             }
         };
@@ -426,7 +426,7 @@ impl OcrPage {
 
         page.section(ui, sections::OCR_STATUS, |ui, page| {
             setting_group(ui, theme, &tr!(text::SECTION_TITLE).to_string(), |ui| {
-                ui.text(tr!(text::SECTION_DESC)).text_size(theme.typography.description).text_color(theme.palette.description_text);
+                ui.text(tr!(own_text::SECTION_DESC)).text_size(theme.typography.description).text_color(theme.palette.description_text);
                 self.show_status(ui, theme, page, link);
                 self.show_language(ui, theme, page, config, ready, link);
             });

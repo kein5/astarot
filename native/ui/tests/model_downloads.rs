@@ -6,7 +6,8 @@
 
 use std::time::{Duration, Instant};
 
-use astarot_i18n::keys::model_downloads as text;
+use astarot_i18n::keys::{model_catalog, model_downloads as text};
+use astarot_i18n::tr;
 use astarot_platform::RecordingUrlOpener;
 use astarot_ui::model_downloads::ModelDownloads;
 use cpui::accesskit::{Node, NodeId, Role, Toggled};
@@ -128,14 +129,11 @@ impl Stage {
         self.press(&node);
     }
 
-    fn named_prefix(&self, role: Role, prefix: &str) -> Vec<Node> {
-        self.nodes().into_iter().filter(|(_, n)| n.role() == role && n.label().is_some_and(|label| label.starts_with(prefix))).map(|(_, n)| n).collect()
-    }
-
     /// Opens the review of the model at `index` in the list.
     fn review(&mut self, index: usize) {
-        let buttons = self.named_prefix(Role::Button, &text::REVIEW.to_string());
-        self.press(&buttons[index]);
+        let names = ["Free Voice", "NC Translator", "Odd Terms"];
+        let label = tr!(model_catalog::REVIEW_NAMED, name = names[index]).to_string();
+        self.click(Role::Button, &label);
     }
 
     fn focused(&self) -> Option<(Role, String)> {
@@ -154,7 +152,10 @@ fn the_list_names_each_model_with_its_license_and_size_and_starts_nothing() {
         assert!(stage.says("Free Voice") && stage.says("NC Translator"), "{language}: {:?}", stage.names());
         assert!(stage.says("Apache-2.0 · 30.0 MiB"), "{language}: {:?}", stage.names());
         assert!(stage.says("CC-BY-NC-4.0 · 0.61 GiB"), "{language}");
-        assert_eq!(stage.named_prefix(Role::Button, &text::REVIEW.to_string()).len(), 3, "{language}: one review per model");
+        for name in ["Free Voice", "NC Translator", "Odd Terms"] {
+            let label = tr!(model_catalog::REVIEW_NAMED, name = name).to_string();
+            assert_eq!(stage.named(Role::Button, &label).len(), 1, "{language}: review button named for {name}");
+        }
         assert!(stage.named(Role::Button, &text::START.to_string()).is_empty(), "{language}: no start outside a review");
         assert_eq!(stage.app.downloads.reviewed(), None);
     }
@@ -242,10 +243,10 @@ fn a_running_download_shows_its_progress_and_offers_no_other_review() {
     let stage = Stage::new(state);
     assert!(stage.says("Downloading model… · 15.0 MiB / 30.0 MiB"), "{:?}", stage.names());
     assert!(stage.nodes().iter().any(|(_, n)| n.role() == Role::ProgressIndicator));
-    assert_eq!(stage.named_prefix(Role::Button, &text::CANCEL.to_string()).len(), 1);
+    assert_eq!(stage.named(Role::Button, &tr!(text::CANCEL_NAMED, name = "Free Voice").to_string()).len(), 1);
     // The downloaded model says so and has no review; the remaining one waits for the download.
     assert!(stage.says("Downloaded"));
-    let reviews = stage.named_prefix(Role::Button, &text::REVIEW.to_string());
+    let reviews = stage.named(Role::Button, &tr!(model_catalog::REVIEW_NAMED, name = "Odd Terms").to_string());
     assert_eq!(reviews.len(), 1);
     assert!(reviews[0].is_disabled(), "one download at a time");
 }
@@ -257,7 +258,10 @@ fn a_failed_download_says_why_and_is_started_again_through_a_new_review() {
     let stage = Stage::new(state);
     assert!(stage.says(&text::PHASE_FAILED.to_string()), "{:?}", stage.names());
     assert!(stage.says(&text::errors::HASH_MISMATCH.to_string()));
-    assert_eq!(stage.named_prefix(Role::Button, &text::REVIEW.to_string()).len(), 3, "the review is offered again");
+    for name in ["Free Voice", "NC Translator", "Odd Terms"] {
+        let label = tr!(model_catalog::REVIEW_NAMED, name = name).to_string();
+        assert_eq!(stage.named(Role::Button, &label).len(), 1, "the review is offered again for {name}");
+    }
 }
 #[test]
 fn a_model_too_heavy_for_the_pc_measured_is_warned_of_on_its_row_and_in_its_review() {

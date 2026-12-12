@@ -1096,7 +1096,9 @@ fn the_advanced_page_shows_what_is_saved_and_takes_no_change_without_a_core() {
     assert_eq!(stage.node(Role::TextInput, "OSC port").value(), Some("9000"));
     assert_eq!(stage.node(Role::Switch, "Use OSCQuery").toggled(), Some(Toggled::True));
     assert!(stage.says("They match VRChat's defaults"), "what the destination is for is said on the page");
-    assert!(stage.find(Role::Button, "Conversion block length: Automatic").is_some());
+    assert_eq!(stage.node(Role::ComboBox, "Conversion block length").value(), Some("Automatic"));
+    assert!(stage.find(Role::Button, "Conversion block length: Time GPU again").is_some());
+    assert_eq!(stage.node(Role::ComboBox, "Memory to leave for VRChat and the rest of the PC").value(), Some("4 GB"));
 
     // Without a core nothing takes a change: the saved values are shown, and nothing is sent.
     for (role, name) in [
@@ -1110,7 +1112,9 @@ fn the_advanced_page_shows_what_is_saved_and_takes_no_change_without_a_core() {
         (Role::TextInput, "OSC IP address"),
         (Role::TextInput, "OSC port"),
         (Role::Switch, "Use OSCQuery"),
-        (Role::Button, "Conversion block length: Automatic"),
+        (Role::ComboBox, "Conversion block length"),
+        (Role::Button, "Conversion block length: Time GPU again"),
+        (Role::ComboBox, "Memory to leave for VRChat and the rest of the PC"),
     ] {
         assert!(stage.node(role, name).is_disabled(), "{name}");
     }
@@ -1125,7 +1129,8 @@ fn the_advanced_page_shows_what_is_saved_and_takes_no_change_without_a_core() {
     stage.app.config.write(keys::RVC_BLOCK_MS, 60).expect("saved");
     stage.frames(3);
     assert_eq!(stage.node(Role::TextInput, "Conversation log destination").value(), Some("D:\\logs"));
-    assert!(stage.find(Role::Button, "Conversion block length: 60 ms").is_some());
+    assert_eq!(stage.node(Role::ComboBox, "Conversion block length").value(), Some("60 ms"));
+    assert!(stage.find(Role::Button, "Conversion block length: Time GPU again").is_none());
 
     // The search finds the rows, each on this page.
     for id in ["advanced.auto_export_message_logs", "advanced.message_logs_destination", "advanced.open_config_filepath", "advanced.gpu_check", "advanced.osc_ip_address", "advanced.osc_port", "advanced.osc_query", "advanced.rvc_block_ms"] {
@@ -1259,6 +1264,25 @@ fn the_device_page_shows_what_is_saved_and_opens_no_device_by_being_shown() {
     // The saved audio system is none of the list's here: it is shown as it is saved.
     assert_eq!(stage.node(Role::ComboBox, "Microphone device: Host/driver").value(), Some("None found"));
     assert_eq!(stage.node(Role::ComboBox, "Microphone device: Device").value(), Some("Mic B"));
+
+    // Raw internal IDs ("NoDevice" / "NoHost") returned by the core are shown as "None found",
+    // never exposed as raw English identifiers.
+    stage.app.device.set_for_test(&["NoHost"], &[("NoDevice", "NoDevice")], &[("NoDevice", "NoDevice")], false, None);
+    stage.app.config.write(keys::SELECTED_MIC_HOST, "NoHost".to_string()).expect("saved");
+    stage.app.config.write(keys::SELECTED_MIC_DEVICE_ID, "NoDevice".to_string()).expect("saved");
+    stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, "NoDevice".to_string()).expect("saved");
+    stage.frames(3);
+    assert_eq!(stage.node(Role::ComboBox, "Microphone device: Host/driver").value(), Some("None found"));
+    assert_eq!(stage.node(Role::ComboBox, "Microphone device: Device").value(), Some("None found"));
+    assert_eq!(stage.node(Role::ComboBox, "Speaker device: Device").value(), Some("None found"));
+    assert!(!stage.says("NoDevice"), "raw internal ID must not appear on screen");
+
+    // Restore devices for the remaining assertions.
+    stage.app.device.set_for_test(&["Windows WASAPI"], &[("mic-a", "Mic A"), ("mic-b", "Mic B")], &[("out-a", "Speaker A")], false, None);
+    stage.app.config.write(keys::SELECTED_MIC_HOST, "NoHost".to_string()).expect("saved");
+    stage.app.config.write(keys::SELECTED_MIC_DEVICE_ID, "mic-b".to_string()).expect("saved");
+    stage.app.config.write(keys::SELECTED_SPEAKER_DEVICE_ID, "out-a".to_string()).expect("saved");
+    stage.frames(3);
 
     // Behind "More settings": the sensitivity, the volume check and the route.
     assert!(stage.find(Role::Switch, "Microphone sensitivity: Check volume").is_none(), "closed until asked for");
@@ -1498,7 +1522,7 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
     assert!(stage.says("PP-OCRv6 small"));
     assert!(!stage.says("NLLB-200"));
     assert!(!stage.says("Chatbox detector"), "the detector is under More settings");
-    assert_eq!(stage.labels(Role::Button).iter().filter(|label| label.starts_with("Review download")).count(), 1);
+    assert_eq!(stage.labels(Role::Button).iter().filter(|label| *label == "Review download (PP-OCRv6 small)").count(), 1);
 
     // The review only opens: nothing is downloaded before its consent.
     stage.click(Role::Button, "Review download (PP-OCRv6 small)");
@@ -1514,8 +1538,7 @@ fn the_ocr_page_says_what_keeps_chat_reading_off_and_lists_only_its_own_models()
     assert!(detector.is_disabled());
     assert!(stage.says("Not downloaded. Chat reading works without it"));
     assert!(stage.says("Chatbox detector") && stage.says("MIT · "), "its model, with its license and size");
-    assert!(stage.find(Role::Button, "Review download (Chatbox detector)").is_some());
-    assert_eq!(stage.labels(Role::Button).iter().filter(|label| label.starts_with("Review download")).count(), 2);
+    assert_eq!(stage.labels(Role::Button).iter().filter(|label| label.starts_with("Review download (")).count(), 2);
     // Both reading areas, since the headset can be read: whole, so neither can be put back.
     assert!(stage.says("On Windows, chat reading switches automatically"));
     assert_eq!(stage.node(Role::Slider, "Desktop window reading area: Left (%)").value(), Some("0%"));
@@ -1762,6 +1785,8 @@ fn the_models_of_ones_own_are_listed_with_their_files_and_the_form_names_the_fil
     // Without a core nothing can be used, removed or registered.
     let use_mine = stage.find(Role::Button, "Use this model (My voice)").expect("its use");
     assert!(use_mine.is_disabled());
+    assert!(stage.find(Role::Button, "Remove registration (My voice)").expect("its remove").is_disabled());
+    assert!(stage.find(Role::Button, "Remove registration (Gone voice)").expect("gone remove").is_disabled());
     assert!(stage.find(Role::Button, "Register").expect("the form's button").is_disabled());
     // The form names where the use takes its files, and what the app has not checked.
     assert!(stage.says("Model file (.gguf)"));
@@ -1851,5 +1876,119 @@ fn the_voice_changer_page_says_what_it_does_and_what_start_waits_for() {
         assert!(stage.find(Role::Button, &voice_ui::SELECT_RVC.to_string()).is_none(), "RVC is chosen");
         // The worker's settings are in "More settings".
         assert!(stage.find(Role::Switch, &voice::VC_RVC_HIGHPASS.to_string()).is_none());
+    }
+}
+
+#[test]
+fn warning_text_uses_the_failed_state_color() {
+    for source in [
+        include_str!("../src/setting_rows.rs"),
+        include_str!("../src/settings.rs"),
+        include_str!("../src/transcription_page.rs"),
+        include_str!("../src/translation_page.rs"),
+    ] {
+        assert!(!source.contains("theme.palette.danger"));
+    }
+}
+
+#[test]
+fn the_advanced_page_fits_within_default_window_without_horizontal_overflow() {
+    use segal_cpui::FontConfig;
+
+    let font_set = FontConfig::default().to_cpui_font_set();
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        config.write(keys::USAGE_PRESETS, vec!["all".to_owned()]).expect("all uses");
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        app.settings_frame_mut().open_page(PageId::AdvancedSettings);
+        let mut target = Offscreen::with_fonts(870.0, 654.0, 1.0, &font_set).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let start = Instant::now();
+        for i in 1..=4u64 {
+            ctx.input.time = Some(start + Duration::from_millis(i * 16));
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        for (_, node) in ctx.accessibility().nodes {
+            if matches!(node.role(), Role::Button | Role::TextInput | Role::ComboBox | Role::Switch) {
+                let Some(b) = node.bounds() else { continue };
+                if b.y1 > 0.0 && b.y0 < 654.0 {
+                    assert!(
+                        b.x1 <= 870.5,
+                        "{language}: {:?} {:?} overflows 870px window: {b:?}",
+                        node.role(),
+                        node.label()
+                    );
+                }
+            }
+        }
+        config.close();
+    }
+}
+
+#[test]
+fn the_advanced_page_selects_use_combobox_controls() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let stage = Stage::on(PageId::AdvancedSettings);
+    for label in ["Conversion block length", "Memory to leave for VRChat and the rest of the PC"] {
+        assert!(stage.find(Role::ComboBox, label).is_some(), "missing ComboBox {label}");
+    }
+}
+
+#[test]
+fn cpui_wording_on_tts_ocr_saved_phrases_and_experimental_matches_cpui_reality() {
+    use astarot_i18n::keys::cpui::settings as cpui_text;
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let tts = Stage::on(PageId::Tts);
+        assert!(tts.says(&cpui_text::tts::DESCRIPTION.to_string()), "{language}: TTS page should show CPUI description");
+        for stale in ["メイン画面で「テキスト読み上げ", "試聴する", "switch on the main screen", "Play sample"] {
+            assert!(!tts.says(stale), "{language}: TTS page still mentions stale wording '{stale}'");
+        }
+        let ocr = Stage::on(PageId::Ocr);
+        assert!(ocr.says(&cpui_text::ocr::SECTION_DESC.to_string()), "{language}: OCR page should show CPUI description");
+        for stale in ["メインのメッセージログ", "メイン画面から「チャット読み取り", "main message log", "from the main screen"] {
+            assert!(!ocr.says(stale), "{language}: OCR page still mentions stale wording '{stale}'");
+        }
+        let exp = Stage::on(PageId::ExperimentalFeatures);
+        assert!(
+            exp.says(&cpui_text::experimental_features::SAVED_PHRASES_DESC.to_string()),
+            "{language}: Experimental page should show CPUI saved phrases description"
+        );
+        for stale in ["六芒星", "hexagram"] {
+            assert!(!exp.says(stale), "{language}: Experimental page still mentions stale wording '{stale}'");
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        config.set("EXPERIMENTAL_FEATURES", serde_json::json!({ "saved_phrases": true })).expect("saved");
+        let mut app = SettingsApp::new(Arc::clone(&config), Platform::noop("0.8.0-cpui-test", true), segal_cpui::FontConfig::default())
+            .with_close_config_on_exit(false)
+            .with_bench_disabled();
+        app.settings_frame_mut().open_page(PageId::SavedPhrases);
+        let mut target = Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+        let mut ctx = Context::new(app.theme().to_cpui_theme());
+        ctx.set_window_focused(true);
+        let start = Instant::now();
+        for i in 1..=4u64 {
+            ctx.input.time = Some(start + Duration::from_millis(i * 16));
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let texts: Vec<String> = ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .flat_map(|(_, n)| [n.label().map(str::to_owned), n.value().map(str::to_owned), n.description().map(str::to_owned)])
+            .flatten()
+            .collect();
+        let lead = cpui_text::saved_phrases::LEAD.to_string();
+        assert!(texts.iter().any(|t| t.contains(&lead)), "{language}: Saved phrases page should show CPUI lead");
+        for stale in ["六芒星", "メイン画面から送るとき", "hexagram", "send from the main screen"] {
+            assert!(!texts.iter().any(|t| t.contains(stale)), "{language}: Saved phrases page still mentions stale wording '{stale}'");
+        }
+        config.close();
     }
 }

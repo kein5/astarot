@@ -783,3 +783,45 @@ fn a_saved_phrases_hotkey_sends_it_as_typed_text_only_while_the_feature_is_on() 
     assert_eq!(sent(&run), 1);
     assert!(link.shutdown(TIMEOUT));
 }
+
+#[test]
+fn settings_window_places_toasts_beside_the_sidebar_rail() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let tray = Arc::new(RecordingTray::default());
+    let mut app = app_on(&run, &tray);
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = cpui::Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+    let start = Instant::now();
+    let mut ms = 0u64;
+    let mut frame = |ctx: &mut cpui::Context, target: &mut cpui::Offscreen, app: &mut SettingsApp| {
+        ms += 16;
+        ctx.input.time = Some(start + Duration::from_millis(ms));
+        let _ = ctx.frame(target, app);
+    };
+    for _ in 0..4 {
+        frame(&mut ctx, &mut target, &mut app);
+    }
+    // Trigger a core notice that SettingsApp renders as a toast.
+    run.link.send("/run/not_an_endpoint_of_the_core", None);
+    let mut toast_bounds = None;
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
+        frame(&mut ctx, &mut target, &mut app);
+        if let Some((_, node)) = ctx.accessibility().nodes.iter().find(|(_, n)| n.role() == cpui::accesskit::Role::Status && n.live().is_some()) {
+            toast_bounds = node.bounds();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let toast = toast_bounds.expect("toast appeared in settings window");
+    let rail = app.settings_frame().layout().menu;
+    assert!(rail.w > 0.0, "sidebar rail laid out: {rail:?}");
+    assert!(
+        toast.x0 >= f64::from(rail.x + rail.w),
+        "toast {toast:?} overlaps sidebar rail {rail:?}"
+    );
+    assert!(run.link.shutdown(TIMEOUT));
+}

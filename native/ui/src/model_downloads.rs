@@ -1268,7 +1268,7 @@ impl ModelDownloads {
                 if status == ModelStatus::Working {
                     let cancelling = job.is_some_and(|job| job.phase == "cancelling");
                     let off = link.is_none() || cancelling || self.cancellation.is_pending();
-                    let label = tr!(model_catalog::CANCEL_NAMED, name = &model.name).to_string();
+                    let label = tr!(text::CANCEL_NAMED, name = &model.name).to_string();
                     let stop = ui.button(tr!(text::CANCEL)).small().outline().disabled(off).aria_label(&label).response();
                     if !off {
                         stops(&stop);

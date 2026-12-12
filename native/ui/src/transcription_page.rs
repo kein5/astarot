@@ -980,7 +980,7 @@ fn describe(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str) {
 
 /// A line under a row that wraps in a narrow window: what a choice means, or why it waits.
 fn note(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, warning: bool) {
-    let color = if warning { theme.palette.danger } else { theme.palette.secondary_text };
+    let color = if warning { theme.palette.state_failed } else { theme.palette.secondary_text };
     ui.text(words).w_fill().text_size(theme.typography.description).text_color(color);
 }
 

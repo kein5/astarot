@@ -19,7 +19,7 @@ use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Rect, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastTone, danger_theme, group, idle_danger_theme, progress, scaled_switch, status_readout, toast};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastPlacement, ToastTone, danger_theme, group, idle_danger_theme, place_toasts, progress, scaled_switch, status_readout, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
 use crate::language_settings::LanguageView;
@@ -182,10 +182,17 @@ impl ControlPanel {
         let scale = theme.ui_scaling_percent as f32 / 100.0;
         let whole = height < PINNED_MIN_HEIGHT * scale;
         let outer = if whole { ui.scroll() } else { ui.column() };
+        let mut top_bars_height = 0.0f32;
         outer.fill().p(theme.spacing.medium).gap(theme.spacing.medium).bg(theme.palette.canvas).children(|ui| {
             self.header(ui, cx);
             self.startup(ui, cx);
-            self.voice_actions(ui, cx, &mut actions);
+            let (_, voice_resp) = ui.column().w_fill().children_with_response(|ui| {
+                self.voice_actions(ui, cx, &mut actions);
+            });
+            let voice_rect = voice_resp.rect();
+            if voice_rect.h > 0.0 {
+                top_bars_height = voice_rect.y + voice_rect.h;
+            }
             // The saved phrases scroll with the switches, so that the message box and the foot
             // stay in reach however many there are.
             if whole {
@@ -202,6 +209,7 @@ impl ControlPanel {
             self.message_box(ui, cx, draft, &mut actions);
             self.footer(ui, cx, &mut actions);
         });
+        place_toasts(ui, theme, ToastPlacement::Conversation, 0.0, top_bars_height);
         // Tab goes through every control, also the ones scrolled out of view.
         self.stops.end(ui);
         // Escape closes the panel, as in the shipping app. In the message box it is the

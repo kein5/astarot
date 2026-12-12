@@ -2751,6 +2751,7 @@ model_downloads:
     start: "同意してダウンロード"
     back: "戻る"
     cancel: "ダウンロードを取消"
+    cancel_named: "ダウンロードを取消（{{name}}）"
     progress: "モデルのダウンロード進捗"
     apply: "モデルパスを適用"
     apply_hint: "照合しました。適用すると、取得したモデルのパスを設定に入れます。"
@@ -3034,7 +3035,6 @@ model_catalog:
     # accessible name (#1228, #1254).
     use_named: "このモデルを使う（{{name}}）"
     review_named: "取得内容を確認（{{name}}）"
-    cancel_named: "ダウンロードを取消（{{name}}）"
     use_hint: "お使いのPCに取得済みです。使うときはファイルを確かめて適用し、何もダウンロードしません。"
     # #517: the files of a model on your PC are checked on the user's press alone, for a file
     # damaged without its size changing. Nothing is downloaded, changed or applied.
@@ -3131,6 +3131,7 @@ user_models:
     size: "ファイルの容量"
     use: "このモデルを使う"
     remove: "登録を解除"
+    remove_named: "登録を解除（{{name}}）"
     remove_confirm: "登録だけを解除します。ファイルは削除しません。"
     remove_confirm_label: "{{name}}の登録の解除"
     remove_do: "解除する"
@@ -4413,8 +4414,19 @@ cpui:
             copied: "コピーしました。"
         # The Chat reading (OCR) page (native/ui/src/ocr_page.rs): this screen cannot share a window.
         ocr:
+            section_desc: "画面に出るVRChatのチャット吹き出しを読み取り、マイクや聞き取りと同じように翻訳します。結果はSteamVRオーバーレイに表示し、VRChatのチャットボックスへは送りません。"
+            ready: "準備できています。コントロールパネルで「チャット読み取り（OCR）」をオンにしてください。"
             capture_unavailable: "このセッションではウィンドウを取り込めません。LinuxではVRChatをX11/XWaylandのウィンドウとして動かしてください（Protonの既定）。"
             shared_window_ended: "共有していたウィンドウがなくなりました。ウィンドウが閉じたか、共有が止められています。この画面からはまだウィンドウを共有できません。LinuxではVRChatをX11/XWaylandのウィンドウとして動かしてください（Protonの既定）。"
+        # CPUI版の定型文・実験的機能の説明（六芒星オーバーレイやメイン画面はない）。
+        saved_phrases:
+            lead: "登録した文を、ホットキーかコントロールパネルから、入力した文と同じように送ります。"
+            lead_details: "翻訳、チャットボックスへの送信、読み上げは、コントロールパネルや入力の小窓から送るときと同じく、そのときのスイッチと設定に従います。VRChatのチャットボックスに表示されるのは{{max}}文字までです。定型文には{{seconds}}秒までのWAVファイルを付けられます。付けると、テキスト読み上げがオンの間、読み上げの代わりにその音を声質変換（RVC）を通さず流します。文がなくファイルだけの定型文は音だけを流します。「録音」は、いまのテキスト読み上げが読むとおりに文を録って残します（ボイスチェンジャーを通す設定なら変換した声を残します）。録る間は音を流しません。"
+        experimental_features:
+            saved_phrases_desc: "よく使う文を、ホットキーかコントロールパネルから送ります。入力した文と同じように翻訳し、チャットボックスへ送り、読み上げます。読み上げの代わりに選んだWAVファイルを流すこともできます。試験中の機能です。"
+        # 高度な設定ページ（native/ui/src/advanced_page.rs）。
+        advanced:
+            rvc_block_remeasure: "GPUの速さを測り直す"
         # The languages the core checks the caption fonts for, by the names it gives them.
         caption_languages:
             japanese: "日本語"
@@ -4553,6 +4565,7 @@ cpui:
             multilingual_model: "日本語以外のモデル"
             model_desc: "下の「お使いのPCで動かす（speech.cpp）」で取得したモデルから選びます。"
             model_none: "取得済みのモデルがありません。下の「お使いのPCで動かす（speech.cpp）」から取得してください。"
+            description: "入力した文とマイク音声の確定した翻訳を読み上げます。コントロールパネルで「テキスト読み上げ（TTS）」をオンにします。同梱サーバーを選んでいると、TTSのオンとオフに合わせてサーバーも起動・停止します。"
             # The state of a bundled speech.cpp server, after the server's name.
             server_state: "{{server}}：{{state}}"
             # An installed engine is checked only when the user asks: opening the page reaches no

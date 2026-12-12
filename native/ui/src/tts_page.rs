@@ -374,7 +374,7 @@ impl TtsPage {
 
         page.section(ui, sections::TTS_MAIN, |ui, page| {
             setting_group(ui, theme, &tr!(page_text::tts_settings::LABEL).to_string(), |ui| {
-                describe(ui, theme, &voice_ui::TTS_DESCRIPTION.to_string());
+                describe(ui, theme, &own_text::DESCRIPTION.to_string());
                 let modes = [("off", voice::OFF), ("original", voice::ORIGINAL), ("translated", voice::TRANSLATED)].map(|(id, name)| (id.to_owned(), name.to_string()));
                 let mode = of("mode");
                 if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { id: rows::MODE, label: voice::MODE, description: None, value: &mode, options: &modes, disabled: off, refusal: None }) {

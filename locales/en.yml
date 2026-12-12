@@ -2758,6 +2758,7 @@ model_downloads:
     start: "Agree and download"
     back: "Back"
     cancel: "Cancel download"
+    cancel_named: "Cancel download ({{name}})"
     progress: "Model download progress"
     apply: "Apply model path"
     apply_hint: "Verified. Applying puts the downloaded path in the settings."
@@ -3046,7 +3047,6 @@ model_catalog:
     # accessible name (#1228, #1254).
     use_named: "Use this model ({{name}})"
     review_named: "Review download ({{name}})"
-    cancel_named: "Cancel download ({{name}})"
     use_hint: "Already on your PC. Using it checks its files and applies it; nothing is downloaded."
     # #517: the files of a model on your PC are checked on the user's press alone, for a file
     # damaged without its size changing. Nothing is downloaded, changed or applied.
@@ -3143,6 +3143,7 @@ user_models:
     size: "File size"
     use: "Use this model"
     remove: "Remove registration"
+    remove_named: "Remove registration ({{name}})"
     remove_confirm: "Only the registration will be removed. The files will not be deleted."
     remove_confirm_label: "Remove the registration of {{name}}"
     remove_do: "Remove"
@@ -4427,8 +4428,19 @@ cpui:
             copied: "Copied."
         # The Chat reading (OCR) page (native/ui/src/ocr_page.rs): this screen cannot share a window.
         ocr:
+            section_desc: "Reads VRChat chat bubbles on screen and translates them like microphone and listening speech. Results appear in the SteamVR overlay and are never sent to the VRChat chatbox."
+            ready: "Ready. Turn on \"Chat reading (OCR)\" in the control panel."
             capture_unavailable: "Window capture is not available in this session. On Linux, run VRChat as an X11/XWayland window (the Proton default)."
             shared_window_ended: "The shared window is gone: it was closed, or sharing was stopped. This screen cannot share a window yet. On Linux, run VRChat as an X11/XWayland window (the Proton default)."
+        # The Saved phrases and Experimental features pages in CPUI (no hexagram overlay or main screen).
+        saved_phrases:
+            lead: "Send a saved phrase with one hotkey or from the control panel, just like typing a message."
+            lead_details: "Translation, chatbox output and text to speech follow your current switches and settings, just like messages sent from the control panel or Quick Chat. VRChat's chatbox shows up to {{max}} characters. A phrase can have a WAV file of up to {{seconds}} seconds, which plays instead of reading the phrase aloud, without the voice changer (RVC), while text to speech is on. A phrase with only a file plays the audio alone. \"Record\" saves the phrase as text to speech reads it now (converted when text to speech uses the voice changer) without playing it out loud."
+        experimental_features:
+            saved_phrases_desc: "Send phrases you use often with a hotkey or from the control panel. They are translated, sent to the chatbox and read aloud like typed messages, or can play a WAV file instead. This feature is experimental."
+        # The Advanced settings page (native/ui/src/advanced_page.rs).
+        advanced:
+            rvc_block_remeasure: "Time GPU again"
         # The languages the core checks the caption fonts for, by the names it gives them.
         caption_languages:
             japanese: "Japanese"
@@ -4567,6 +4579,7 @@ cpui:
             multilingual_model: "Multilingual model"
             model_desc: "Choose from models downloaded under \"On your PC (speech.cpp)\" below."
             model_none: "No downloaded models yet. Download one under \"On your PC (speech.cpp)\" below."
+            description: "Reads typed messages and final microphone translations aloud. Turn on \"Text to speech (TTS)\" in the control panel. With a bundled server selected, turning TTS on starts it and turning TTS off stops it."
             # The state of a bundled speech.cpp server, after the server's name.
             server_state: "{{server}}: {{state}}"
             # An installed engine is checked only when the user asks: opening the page reaches no

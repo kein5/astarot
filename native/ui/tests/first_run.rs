@@ -293,3 +293,158 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     stage.click(Role::Button, &text::DONE.to_string());
     assert!(!stage.app.first_run.is_open());
 }
+
+#[test]
+fn step1_checkboxes_wrap_within_default_window_and_label_click_toggles() {
+    use segal_cpui::FontConfig;
+
+    let font_set = FontConfig::default().to_cpui_font_set();
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        for scaling in [100, 120] {
+            let dir = tempfile::tempdir().expect("tempdir");
+            let config = open_config(dir.path());
+            let theme = SegalTheme::dark_studio().with_reduced_motion(true).with_ui_scaling(scaling);
+            let mut first_run = FirstRun::new();
+            first_run.set_for_test(true, false);
+            first_run.open();
+            let mut app = Host {
+                first_run,
+                config,
+                theme,
+                found: Found { desktop_captions: Some(false), ..Found::default() },
+                outcomes: Vec::new(),
+            };
+            let mut ctx = Context::new(theme.to_cpui_theme());
+            ctx.set_window_focused(true);
+            let mut target = Offscreen::with_fonts(870.0, 654.0, 1.0, &font_set).expect("offscreen");
+            let start = Instant::now();
+            for i in 1..=4u64 {
+                ctx.input.time = Some(start + Duration::from_millis(i * 16));
+                let _ = ctx.frame(&mut target, &mut app);
+            }
+            let nodes = ctx.accessibility().nodes;
+            let dialog = nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Dialog)
+                .and_then(|(_, n)| n.bounds())
+                .expect("dialog bounds");
+            // Every checkbox and label inside the dialog stays within the dialog's right edge.
+            for (_, node) in &nodes {
+                if !matches!(node.role(), Role::CheckBox | Role::Label) {
+                    continue;
+                }
+                let Some(b) = node.bounds() else { continue };
+                if b.x0 >= dialog.x0 - 1.0 && b.y0 >= dialog.y0 - 1.0 && b.y1 <= dialog.y1 + 1.0 {
+                    assert!(
+                        b.x1 <= dialog.x1 + 1.0,
+                        "{language} at {scaling}%: {:?} {:?} overflows dialog right edge ({b:?} vs {dialog:?})",
+                        node.role(),
+                        node.label().or(node.value())
+                    );
+                }
+            }
+            // Clicking the wrapped label text of a checkbox toggles it too.
+            let voice = astarot_ui::settings_frame::Purpose::from_id("voice_changer").expect("purpose");
+            let words = format!("{} — {}", voice.label(), voice.description());
+            let label_bounds = nodes
+                .iter()
+                .find(|(_, n)| n.role() == Role::Label && n.value() == Some(words.as_str()))
+                .and_then(|(_, n)| n.bounds())
+                .expect("wrapped checkbox label");
+            let click_at = ((label_bounds.x0 + label_bounds.x1) as f32 / 2.0, (label_bounds.y0 + label_bounds.y1) as f32 / 2.0);
+            let mut ms = 80u64;
+            let mut step = |ctx: &mut Context, target: &mut Offscreen, app: &mut Host| {
+                ms += 16;
+                ctx.input.time = Some(start + Duration::from_millis(ms));
+                let _ = ctx.frame(target, app);
+            };
+            ctx.input.pointer = Some(click_at);
+            step(&mut ctx, &mut target, &mut app);
+            (ctx.input.pressed, ctx.input.down) = (true, true);
+            step(&mut ctx, &mut target, &mut app);
+            (ctx.input.released, ctx.input.down) = (true, false);
+            step(&mut ctx, &mut target, &mut app);
+            ctx.input.pointer = None;
+            for _ in 0..3 {
+                step(&mut ctx, &mut target, &mut app);
+            }
+            let presets: Vec<String> = app.config.read(keys::USAGE_PRESETS);
+            assert!(presets.contains(&"voice_changer".to_owned()), "{language} at {scaling}%: label click should toggle checkbox: {presets:?}");
+        }
+    }
+}
+
+#[test]
+fn step2_initial_focus_keeps_what_was_found_visible() {
+    use segal_cpui::FontConfig;
+
+    let font_set = FontConfig::default().to_cpui_font_set();
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let config = open_config(dir.path());
+        config.write(keys::USAGE_PRESETS, vec!["all".to_owned()]).expect("all uses");
+        let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+        let mut first_run = FirstRun::new();
+        first_run.set_for_test(true, false);
+        first_run.open();
+        let mut app = Host {
+            first_run,
+            config,
+            theme,
+            found: Found { mic: None, virtual_mic: Some(false), desktop_captions: Some(false) },
+            outcomes: Vec::new(),
+        };
+        let mut ctx = Context::new(theme.to_cpui_theme());
+        ctx.set_window_focused(true);
+        let mut target = Offscreen::with_fonts(870.0, 654.0, 1.0, &font_set).expect("offscreen");
+        let start = Instant::now();
+        let mut ms = 0u64;
+        let mut frames = |ctx: &mut Context, target: &mut Offscreen, app: &mut Host, count: u32| {
+            for _ in 0..count {
+                ms += 16;
+                ctx.input.time = Some(start + Duration::from_millis(ms));
+                let _ = ctx.frame(target, app);
+            }
+        };
+        frames(&mut ctx, &mut target, &mut app, 4);
+
+        // Click "Next" to enter Step 2.
+        let next_label = text::uses::NEXT.to_string();
+        let next_bounds = ctx
+            .accessibility()
+            .nodes
+            .into_iter()
+            .find(|(_, n)| n.role() == Role::Button && n.label() == Some(next_label.as_str()))
+            .and_then(|(_, n)| n.bounds())
+            .expect("Next button");
+        ctx.input.pointer = Some(((next_bounds.x0 + next_bounds.x1) as f32 / 2.0, (next_bounds.y0 + next_bounds.y1) as f32 / 2.0));
+        frames(&mut ctx, &mut target, &mut app, 1);
+        (ctx.input.pressed, ctx.input.down) = (true, true);
+        frames(&mut ctx, &mut target, &mut app, 1);
+        (ctx.input.released, ctx.input.down) = (true, false);
+        frames(&mut ctx, &mut target, &mut app, 1);
+        ctx.input.pointer = None;
+        frames(&mut ctx, &mut target, &mut app, 4);
+
+        assert_eq!(app.first_run.step(), Step::Prepare);
+        let tree = ctx.accessibility();
+        let focused = tree.nodes.iter().find(|(id, n)| *id == tree.focus && n.role() != Role::Window).map(|(_, n)| n.label().unwrap_or_default().to_owned());
+        assert_ne!(focused.as_deref(), Some(text::DONE.to_string().as_str()), "{language}: Step 2 should not focus Done at the bottom");
+        assert_eq!(focused.as_deref(), Some(text::found::VIRTUAL_MIC_OPEN.to_string().as_str()), "{language}: Step 2 focuses first control near top");
+
+        let dialog = tree.nodes.iter().find(|(_, n)| n.role() == Role::Dialog).and_then(|(_, n)| n.bounds()).expect("dialog");
+        let heading_text = text::found::HEADING.to_string();
+        let heading = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::Label && n.value() == Some(heading_text.as_str()))
+            .and_then(|(_, n)| n.bounds())
+            .expect("What was found heading");
+        assert!(
+            heading.y0 >= dialog.y0 && heading.y1 <= dialog.y1,
+            "{language}: What was found heading {heading:?} scrolled outside dialog {dialog:?}"
+        );
+    }
+}

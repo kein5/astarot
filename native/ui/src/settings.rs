@@ -30,7 +30,7 @@ use segal_cpui::{
     TitleBarActions, TitleBarButton, TitleBarConfig, TitleBarLabels, TitleBarMetrics, TitleBarPointer,
     TitleBarState, UI_SCALING_MAX, UI_SCALING_MIN, chosen_family, packaged_font, scaled_switch, section_header,
     setting_group, setting_row_with_focus, setting_row_with_lead, lead_description,
-    ToastTone, dialog, focus_when_shown, restart_offer, status_readout, toast, window_border_color, window_frame,
+    ToastPlacement, ToastTone, dialog, focus_when_shown, place_toasts, restart_offer, sidebar_compact_width, sidebar_width, status_readout, toast, window_border_color, window_frame,
 };
 use serde_json::{Value, json};
 
@@ -376,7 +376,7 @@ const STARTUP_FAILURE_DIALOG: &str = "startup-failure";
 /// The control panel's title, as the shipping app's panel has it. Not translated there either.
 const CONTROL_PANEL_TITLE: &str = "ASTAROT Control Panel";
 /// The control panel's size when it opens and the smallest it gets, in logical px.
-const CONTROL_PANEL_SIZE: (f32, f32) = (340.0, 420.0);
+pub const CONTROL_PANEL_SIZE: (f32, f32) = (340.0, 520.0);
 const CONTROL_PANEL_MIN_SIZE: (f32, f32) = (280.0, 240.0);
 /// How far the control panel's content stays from the right and the bottom edge of the work
 /// area, in logical px: a gap of 12, and the system's border and title bar, which the size leaves
@@ -1850,6 +1850,15 @@ impl App for SettingsApp {
         };
         self.title_bar = title_bar;
         self.frame = frame;
+        let frame_layout = self.frame.layout();
+        let rail_width = if frame_layout.menu.w > 0.0 {
+            frame_layout.menu.x + frame_layout.menu.w
+        } else if frame_layout.compact {
+            sidebar_compact_width(&theme)
+        } else {
+            sidebar_width(&theme)
+        };
+        place_toasts(ui, &theme, ToastPlacement::Settings, rail_width, frame_layout.page.y.max(0.0));
         // A row of the page led to another page: it is shown from the next frame, whichever of
         // the two layouts drew the page.
         if let Some(page) = self.page_to_open.take() {
@@ -3375,7 +3384,7 @@ impl SettingsApp {
                     }
                     self.llm_instructions_focused = focused;
                     if let Some(problem) = &self.llm_instructions_problem {
-                        ui.text(problem).text_sm().text_color(theme.palette.danger);
+                        ui.text(problem).text_sm().text_color(theme.palette.state_failed);
                     }
                 });
                 focused
