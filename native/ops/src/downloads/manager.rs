@@ -853,7 +853,6 @@ impl Inner {
                 Ok(()) => {}
                 // A check only says so: getting them again is a download, with its consent.
                 Err(Stop::Failed(error)) if is_damage(&error) && !fetch => {
-                    self.state.lock().unwrap().damaged.insert(entry.id.clone());
                     return Err(Error::Code("model_files_changed").into());
                 }
                 // Files this app published that are now damaged or missing are moved out of the

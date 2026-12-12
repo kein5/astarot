@@ -1136,6 +1136,7 @@ fn a_verification_says_whether_the_files_match_and_leaves_nothing_to_apply() {
     verify(&s.manager).unwrap();
     let job = finish(&s.manager);
     assert_eq!((phase(&job), text(&job, "error_code")), ("failed", "model_files_changed"));
+    assert!(unreadable(&s.manager).is_empty(), "a failed verify keeps the downloaded status");
     assert_eq!(job.get("received_bytes"), Some(&Json::from(CONTENT.len() as u64)), "the bytes hashed are counted");
     assert_eq!(fs::read(&path).unwrap(), changed);
     assert_eq!(s.opened.lock().unwrap().len(), 1);

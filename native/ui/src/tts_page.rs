@@ -676,7 +676,9 @@ impl TtsPage {
         };
         options.extend(downloaded.iter().cloned());
         let ready = link.is_some_and(CoreLink::is_ready);
-        let disabled = !ready || self.downloads.is_busy() || downloaded.is_empty();
+        let busy_message = link.filter(|link| link.backend().core().model_target_busy(target))
+            .map(|_| crate::model_downloads::error_words("model_target_busy"));
+        let disabled = !ready || self.downloads.is_busy() || downloaded.is_empty() || busy_message.is_some();
         let description = if downloaded.is_empty() && !self.downloads.models().is_empty() { own_text::MODEL_NONE } else { own_text::MODEL_DESC };
         let row = ChoiceRow {
             id: role.model_row(),
@@ -685,7 +687,7 @@ impl TtsPage {
             value: &value,
             options: &options,
             disabled,
-            refusal: None,
+            refusal: busy_message.as_deref(),
         };
         if let Some(chosen) = choice_row(ui, theme, page, row)
             && downloaded.iter().any(|(id, _)| *id == chosen)

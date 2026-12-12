@@ -910,3 +910,30 @@ fn a_refused_second_download_does_not_drop_a_late_vad_reply() {
     assert!(downloads.refusal().is_some());
     assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 3);
 }
+
+#[test]
+fn a_ready_voice_waits_for_an_unrelated_cancel_reply_before_applying() {
+    let (run, held, release) = hold_reply("/run/cancel_model_download", 1);
+    let mut downloads = check_voice_again(&run);
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    // A different job was still active when the user pressed Cancel.
+    downloads.set_for_test(&json!({}), &json!({
+        "jobs":{"test-asr":{"job_id":"other","phase":"downloading"}}
+    }));
+    assert!(downloads.cancel(&run.link, "test-asr", Instant::now()));
+    held.recv_timeout(TIMEOUT).unwrap();
+    downloads.poll(&run.link, Instant::now());
+    let id = "test-japanese";
+    let job = downloads.job(id).unwrap().job_id.clone();
+    // Progress reaches ready before the cancellation has answered.
+    downloads.set_for_test(&json!({}), &json!({
+        "jobs":{(id):{"job_id":job,"phase":"ready"}}
+    }));
+    downloads.poll(&run.link, Instant::now());
+    assert!(!downloads.is_applying(id));
+    release.send(()).unwrap();
+    eventually("the checked voice is applied after the cancel reply", || {
+        downloads.poll(&run.link, Instant::now());
+        !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "applied")
+    });
+}
