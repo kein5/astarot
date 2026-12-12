@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "label": "unit tests",
-  "message": "incomplete (Tauri: different SHA)",
+  "message": "incomplete (Tauri: same SHA)",
   "color": "lightgrey"
 }
