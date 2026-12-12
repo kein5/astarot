@@ -178,9 +178,43 @@ fn interruption_marker(config_path: &std::path::Path) -> std::path::PathBuf {
 }
 
 pub(crate) fn take_folder_interruption(config_path: &std::path::Path) -> bool {
-    let marker = interruption_marker(config_path);
-    std::fs::symlink_metadata(&marker).is_ok_and(|info| info.is_file() && info.len() == 0)
-        && std::fs::remove_file(marker).is_ok()
+    consume_marker(&interruption_marker(config_path), |path| std::fs::remove_file(path))
+}
+
+fn valid_marker(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|info| info.is_file() && info.len() == 0)
+}
+
+fn consume_marker(path: &std::path::Path, remove: impl FnOnce(&std::path::Path) -> std::io::Result<()>) -> bool {
+    if !valid_marker(path) {
+        return false;
+    }
+    // A read-only settings directory can cause a repeat notice, but must not hide this one.
+    let _ = remove(path);
+    true
+}
+
+fn create_marker(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::File::create_new(path) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && valid_marker(path) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// A stalled settings share must not hold up core shutdown.
+fn write_before(until: Instant, write: impl FnOnce() -> std::io::Result<()> + Send + 'static) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    use std::sync::mpsc::RecvTimeoutError;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new().spawn(move || {
+        let _ = tx.send(write());
+    })?;
+    match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        Ok(result) => result,
+        Err(RecvTimeoutError::Timeout) => Err(ErrorKind::TimedOut.into()),
+        Err(RecvTimeoutError::Disconnected) => Err(ErrorKind::BrokenPipe.into()),
+    }
 }
 
 /// The page over a [`CoreLink`].
@@ -230,10 +264,14 @@ impl AdvancedPage {
         }
     }
 
-    fn remember_interruption(&self, config_path: &std::path::Path) {
+    fn remember_interruption(&self, config_path: &std::path::Path, until: Instant) {
         if self.folder_check.is_some() || self.folder_interrupted {
-            // Never overwrite an existing file, even if the state directory is shared.
-            let _ = std::fs::File::create_new(interruption_marker(config_path));
+            let marker = interruption_marker(config_path);
+            if let Err(error) = write_before(until, move || create_marker(&marker)) {
+                // The UI is closing. Report the failure without logging either path.
+                use std::io::Write;
+                let _ = writeln!(std::io::stderr(), "Could not confirm log folder interruption notice: {}", error.kind());
+            }
         }
     }
 
@@ -376,22 +414,32 @@ impl AdvancedPage {
     /// the core's answers are waited for, up to `wait`, so that the core is not stopped under a
     /// change that is on its way.
     pub fn left_at_exit(&mut self, config: &Config, link: Option<&CoreLink>, wait: Duration) {
+        let until = Instant::now() + wait;
         self.left(config, link);
         let Some(link) = link else {
-            self.remember_interruption(&config.path());
+            self.remember_interruption(&config.path(), until);
             return;
         };
-        let until = Instant::now() + wait;
+        // Reserve part of the same budget for recording a check that never answers.
+        let check_until = until - (wait / 2).min(Duration::from_millis(100));
+        let mut attempted_notice = false;
         loop {
             self.writes.poll(link);
             self.take_folder_check(link);
             self.log_write.poll(link);
             let waits = self.writes.has_pending() || self.log_folder_is_pending() || self.servers.waits(link);
-            if !waits || Instant::now() >= until {
-                self.remember_interruption(&config.path());
+            let now = Instant::now();
+            if !attempted_notice && (!waits || now >= check_until) {
+                self.remember_interruption(&config.path(), until);
+                attempted_notice = true;
+                // Never submit a late result after recording that the change was interrupted.
+                self.folder_check = None;
+            }
+            let remaining = until.saturating_duration_since(Instant::now());
+            if !waits || now >= until {
                 return;
             }
-            std::thread::sleep(Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5).min(remaining));
         }
     }
 
@@ -797,11 +845,40 @@ mod tests {
         let config = dir.path().join("config.json");
         let (_tx, rx) = std::sync::mpsc::channel();
         let page = AdvancedPage { folder_check: Some(rx), ..AdvancedPage::default() };
-        page.remember_interruption(&config);
+        page.remember_interruption(&config, Instant::now() + Duration::from_secs(2));
         assert!(take_folder_interruption(&config));
         assert!(!take_folder_interruption(&config));
-        AdvancedPage::default().remember_interruption(&config);
+        AdvancedPage::default().remember_interruption(&config, Instant::now() + Duration::from_secs(2));
         assert!(!take_folder_interruption(&config));
+    }
+
+    #[test]
+    fn an_undeletable_notice_still_warns_and_can_be_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.json");
+        let marker = interruption_marker(&config);
+        create_marker(&marker).unwrap();
+        assert!(consume_marker(&marker, |_| Err(std::io::ErrorKind::PermissionDenied.into())));
+        create_marker(&marker).unwrap();
+        assert!(take_folder_interruption(&config));
+        std::fs::write(&marker, b"unrelated").unwrap();
+        assert!(create_marker(&marker).is_err());
+        assert!(!take_folder_interruption(&config));
+        assert_eq!(std::fs::read(marker).unwrap(), b"unrelated");
+    }
+
+    #[test]
+    fn a_stalled_marker_write_times_out_and_errors_reach_the_caller() {
+        use std::io::ErrorKind;
+        let (release, blocked) = std::sync::mpsc::channel();
+        let result = write_before(Instant::now(), move || {
+            let _ = blocked.recv_timeout(Duration::from_secs(2));
+            Ok(())
+        });
+        release.send(()).unwrap();
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::TimedOut);
+        let error = write_before(Instant::now() + Duration::from_secs(2), || Err(ErrorKind::PermissionDenied.into()));
+        assert_eq!(error.unwrap_err().kind(), ErrorKind::PermissionDenied);
     }
 
     #[test]
