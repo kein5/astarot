@@ -180,7 +180,7 @@ The settings location and the behavior of `config.json.lock` do not change. The 
 sequenceDiagram
   participant UI as UI (main)
   participant S as Core
-  UI->>S: Start (spawn)
+  UI->>S: Start the core
   Note over S: The receiver thread, 3 processing workers and the thread that handles watchdog feeds start first
   S-->>UI: /run/connected_network
   S-->>UI: /run/initialization_progress (1 to 4)
@@ -188,7 +188,7 @@ sequenceDiagram
   S-->>UI: /run/selected_translation_engines and others
   S-->>UI: /run/initialization_complete {"/get/data/…": value, …}
   Note over S: All endpoint locks are released here
-  UI->>S: /run/feed_watchdog (every 20 seconds)
+  UI->>S: /run/feed_watchdog (0.8.x Tauri only, every 20 seconds)
 ```
 
 1. The core starts the receiver thread, the processing workers and the thread that handles watchdog feeds, then runs `controller.init()`. Requests that arrive during initialization and have `"status": False` in `mapping` (turning translation or speech recognition on or off, sending messages and so on) are treated as locked.
@@ -196,9 +196,9 @@ sequenceDiagram
 3. The UI hands each item of `/run/initialization_complete` to its receiver, sets `IsBackendReady` to true and enables the main screen (until then it shows placeholders that cannot be operated; [Handling during initialization](cross-cutting.md#initialization-offline-use-and-missing-capabilities)). It first checks that each value has the shape its receiver needs: array, object, string, number or boolean. An answer the UI checks wherever it comes (`src-ui/logics/ipc/codecs/`) goes through the same check here, and a read that takes what it asks about may hold the core's refusal, which its receiver passes over. It accepts `null` where it means "not set", as for an API key or a model not yet chosen. If a required value is missing, has the wrong shape or throws an exception while being applied, the UI keeps the safe initial value for that item and moves on to the next item. The initial language values provide display slots for every tab, and language names not yet received use the existing loading display. The UI logs each failed item name and reason once to the console, without the value itself. If anything failed, the existing persistent warning notice says, in the UI language included in the same result, that some settings could not be loaded. At this point the UI fetches the voice, speech server, real-time speech recognition and model download states again itself.
 4. All endpoint locks are released only after `init()` returns.
 
-The owner of the startup is held in `sessionRegistry.backend_session_owner` (`src-ui/logics/state/sessionRegistry.ts`, made by `src-ui/logics/common/sidecarSession.ts`). Several controllers, StrictMode effect re-runs and remounts from an error boundary connect to the same session and do not start a second core. For stdout, stderr, close, error and the completion of asynchronous work, it is checked that the session is the current one. Notifications from an old child process and completions of old writes do not change the state of the new session.
+The owner of the startup is held in `sessionRegistry.backend_session_owner` (`src-ui/logics/state/sessionRegistry.ts`, made by `src-ui/logics/common/sidecarSession.ts`). Several controllers, StrictMode effect re-runs and remounts from an error boundary connect to the same session and do not start a second core. For stdout, stderr, close, error and the completion of asynchronous work, it is checked that the session is the current one. Notifications from an earlier core session and completions of old writes do not change the state of the new session.
 
-A refused spawn, an `error` from the command before the child process exists, and an unexpected exit before the 200 initialization-complete notification set `BackendStartupState` to `failed`. A successful spawn and the completion of initialization are recorded separately. An `error` while running (such as a failure to read stdout or stderr) is only recorded, and the child process is not stopped. The reason for the failure (it could not spawn, or it exited before it was ready; for an exit, the code or signal) is recorded in `BackendStartupFailure`, and the UI shows a persistent startup-failure dialog over the inoperable main screen, with the reason, what to do next and buttons for "Try starting again" and quitting. Readiness is derived from `BackendStartupState` and `IsBackendReady` (`src-ui/logics/common/startupPhase.ts`), with no separate state. Only when the user presses the button does the UI retry, after waiting for the failed spawn to complete and for the child process's shutdown. While waiting, it closes the dialog, goes back to the starting display and ignores repeated presses. If the shutdown fails, it does not start a new child process and goes back to the failure guidance. There is no automatic retry and no resending of uncertain writes.
+A rejected start, an `error` before the core starts, and an unexpected exit before the 200 initialization-complete notification set `BackendStartupState` to `failed`. A successful start and the completion of initialization are recorded separately. An `error` while running is only recorded, and the core is not stopped. The reason for the failure (it could not start, or it exited before it was ready; for an exit, the exit code, with `signal` always `null`) is recorded in `BackendStartupFailure`, and the UI shows a persistent startup-failure dialog over the inoperable main screen, with the reason, what to do next and buttons for "Try starting again" and quitting. Readiness is derived from `BackendStartupState` and `IsBackendReady` (`src-ui/logics/common/startupPhase.ts`), with no separate state. Only when the user presses the button does the UI retry, after waiting for the failed start to complete and for the core's shutdown. While waiting, it closes the dialog, goes back to the starting display and ignores repeated presses. If the shutdown fails, it does not start another core session and goes back to the failure guidance. There is no automatic retry and no resending of uncertain writes.
 
 The Rust core also reports with an exit code when it stops while getting ready (`native/core/src/backend.rs`). When the preparation panics, or its thread cannot be started, the core exits with `101` (`STARTUP_FAILED_EXIT`). When the preparation has not finished after 180 seconds (`STARTUP_LIMIT`), it exits with `124` (`STARTUP_TIMEOUT_EXIT`). In both cases it does not open the endpoints. If the preparation finishes after the deadline, it still does not open them. It writes only one fixed line to `error.log`, not the panic message (which can contain what the user said). The startup-failure dialog tells these two codes apart as "stopped on an internal error" and "did not finish getting ready in time", and for any other code shows "stopped while it was getting ready" with the code.
 
@@ -206,7 +206,7 @@ Both `failed` and `stopped` set `IsBackendReady` to false and disable global hot
 
 The core is started, given input and stopped with the Tauri commands `backend_start`, `backend_write` and `backend_kill` (`src-tauri/src/backend_host.rs`). `backend_start` and `backend_kill` accept calls only from the `main` window, and `backend_write` from `main` and the `settings` window (#1236). Each returns `backend_forbidden` to other windows. Input and stop work only when the session ID handed out at start matches the current run. A new start stops the previous run first. The app does not include the shell plugin (up to 0.4 it started the Python sidecar). Links open only through the opener plugin's list. The UI does not read or write files or make HTTP requests itself, so the app does not include the fs and http plugins (security audit SEC-05). `src-ui/logics/common/appPermissions.test.ts` checks the permission list against how the UI makes its calls.
 
-These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/common/sidecarSession.test.ts` and `ipcClient.test.ts`, which simulate spawn and child-process events.
+These are verified in `src-ui/logics/useReceiveRoutes.test.ts`, `src-ui/logics/common/sidecarSession.test.ts` and `ipcClient.test.ts`, which simulate startup and core session events.
 
 ## Concurrency and locks
 
@@ -232,9 +232,9 @@ Only for writes to `selected_your_languages`, `selected_target_languages`, `sele
 
 ## Watchdog and shutdown
 
-- After startup, the UI sends `/run/feed_watchdog` every 20 seconds. There is one timer per session: it is cleared when the last controller detaches and restarts on reconnection. If the spawn completes after unmount and there is no controller, no timer is created. The core stops itself if nothing arrives for 60 seconds (`WATCHDOG_TIMEOUT`, `WATCHDOG_INTERVAL`). If stopping does not finish in 30 seconds, the process is killed.
-- When the main window closes, whether by the close button, Alt+F4 or the taskbar, the UI sends `/run/shutdown` once, waits 2 seconds and then destroys the window (`WindowCloseController` in `src-ui/logics/common/useWindow.ts`). Shutdown work that has not finished in 2 seconds does not run to the end, because the core's run is stopped when the app exits (`BackendHost::shutdown`).
-- When stdin closes (EOF), the core assumes that the UI has ended and, without waiting for the watchdog deadline, enters the same shutdown as a watchdog timeout (`escalateShutdown`). An EOF after a stop was requested does nothing. Stopping the core when the UI hangs and does not read the output is still the watchdog's job.
+- In 0.8.x Tauri, the UI sends `/run/feed_watchdog` every 20 seconds. There is one timer per session: it is cleared when the last controller detaches and restarts on reconnection. If startup completes after unmount and there is no controller, no timer is created. The core stops itself if nothing arrives for 60 seconds (`WATCHDOG_TIMEOUT`, `WATCHDOG_INTERVAL`). If stopping does not finish in 30 seconds, the core records exit code 1 with `finish(1, false)`. This does not kill the OS process. The 0.9.0 CPUI beta disables the watchdog (`watchdog: None`).
+- In both versions, the close button and Alt+F4 hide the main window when the tray is available. Recording can continue. Use Quit in the tray menu to exit. When the window cannot hide in the tray, the 0.8.x Tauri UI sends `/run/shutdown` once, waits 2 seconds and then destroys the window (`WindowCloseController` in `src-ui/logics/common/useWindow.ts`). Shutdown work that has not finished in 2 seconds does not run to the end, because the core's run is stopped when the app exits (`BackendHost::shutdown`).
+- Closing UI input (`Backend::close_input`) starts the same shutdown immediately unless a stop was already requested. In Tauri the watchdog also handles an unresponsive UI that leaves input open.
 - When the core ends, the UI releases the waits of ordinary atoms, language changes, TTS/RVC, the speech server, real-time ASR and model downloads. Downloads and servers that were running are shown as unavailable, and operations that were waiting are not resent. No polling is sent after the stop.
 - Unless it is a planned exit through `/run/shutdown`, `/run/update_software` or `/run/update_cuda_software`, the existing persistent notice says that the engine has stopped and a restart is needed (`StartPythonController.tsx`). A planned exit also releases the waits. A planned exit is kept per session and per endpoint, and is cleared by a send failure or a response other than 200. A failed update download or verification also clears it and returns the updating screen to its earlier state. A crash after that is reported as usual. A planned exit is not carried over to the next session.
 
@@ -521,7 +521,7 @@ Linuxの判定はD-Busのセッションバスに依存し、バスに接続で�
 sequenceDiagram
   participant UI as UI（main）
   participant S as 中核
-  UI->>S: 起動（spawn）
+  UI->>S: 中核を起動
   Note over S: 受信スレッド、処理ワーカー3本、監視の知らせを処理するスレッドが先に動き出す
   S-->>UI: /run/connected_network
   S-->>UI: /run/initialization_progress（1〜4）
@@ -529,7 +529,7 @@ sequenceDiagram
   S-->>UI: /run/selected_translation_engines ほか
   S-->>UI: /run/initialization_complete {"/get/data/…": 値, …}
   Note over S: ここで全エンドポイントのロックを外す
-  UI->>S: /run/feed_watchdog（20秒ごと）
+  UI->>S: /run/feed_watchdog（0.8.xのTauri版のみ、20秒ごと）
 ```
 
 1. 中核は受信スレッド、処理ワーカー、監視の知らせを処理するスレッドを動かしてから`controller.init()`を実行する。初期化の間に届いた要求のうち、`mapping`で`"status": False`のもの（翻訳・音声認識のオンオフ、メッセージ送信など）はロック中として扱う。
@@ -537,9 +537,9 @@ sequenceDiagram
 3. UIは`/run/initialization_complete`の各項目を対応する受信先に配り、`IsBackendReady`を真にしてメイン画面の操作を有効にする（それまでは操作できない仮の表示。[初期化中の扱い](cross-cutting.md#初期化中オフライン能力の不足)）。各取得先が必要とする配列・オブジェクト・文字列・数値・真偽値の形を先に確かめる。UIが届くたびに形を確かめる答え（`src-ui/logics/ipc/codecs/`）は、ここでも同じ検査を通る。何を読むかを受け取る読み取りには中核の断りが入っていることがあり、その受信先は読み飛ばす。APIキーや未選択のモデルなど、未設定を表す`null`は受け付ける。必須の値が欠けている、形が違う、または反映時に例外が出た場合は、その項目の安全な初期値を残して後続の項目へ進む。言語の初期値には全タブの表示枠を用意し、取得できていない言語名は既存の読み込み中の表示にする。失敗した項目名と理由を1回ずつコンソールに記録し、値自体は記録しない。失敗があれば、同じ結果に含まれるUIの言語で、一部の設定を読み込めなかったことを既存の消えない警告通知で知らせる。音声・音声サーバー・リアルタイム音声認識・モデル取得の状態は、このときUIから改めて取りに行く。
 4. 全エンドポイントのロックが外れるのは`init()`が戻ったあとである。
 
-起動の所有者は`sessionRegistry.backend_session_owner`に保持する（`src-ui/logics/state/sessionRegistry.ts`。作るのは`src-ui/logics/common/sidecarSession.ts`）。複数のコントローラーやStrictModeのeffect再実行、エラー境界からの再マウントは同じセッションに接続し、中核を重複起動しない。stdout、stderr、close、errorと非同期処理の完了は、そのセッションが現在のものか確かめる。古い子プロセスの通知や書き込みの完了で、新しいセッションの状態を変えない。
+起動の所有者は`sessionRegistry.backend_session_owner`に保持する（`src-ui/logics/state/sessionRegistry.ts`。作るのは`src-ui/logics/common/sidecarSession.ts`）。複数のコントローラーやStrictModeのeffect再実行、エラー境界からの再マウントは同じセッションに接続し、中核を重複起動しない。stdout、stderr、close、errorと非同期処理の完了は、そのセッションが現在のものか確かめる。以前のセッションの通知や書き込みの完了で、新しいセッションの状態を変えない。
 
-spawnの拒否、子プロセスができる前のコマンドのerror、初期化完了の200通知を受け取る前の予期しない終了は`BackendStartupState`を`failed`にする。spawnの成功と初期化完了は別に記録する。動作中のerror（stdout・stderrの読み取りの失敗など）は、子プロセスを止めずに記録だけする。失敗の理由（spawnできなかったか、準備前に終了したか。終了ならコードまたはシグナル）を`BackendStartupFailure`に記録し、UIは操作できないメイン画面の上に消えない起動失敗のダイアログを出して、理由と次の行動、「もう一度起動する」と終了のボタンを示す。準備完了の判定は`BackendStartupState`と`IsBackendReady`から導き（`src-ui/logics/common/startupPhase.ts`）、別の状態は持たない。利用者が押した場合だけ、失敗したspawnの完了と子プロセスの終了処理を待って再試行する。待機中はダイアログを閉じて起動中の表示に戻し、連打を無視する。終了処理に失敗した場合は新しい子プロセスを起動せず、失敗の案内に戻す。自動再試行や、不確かな書き込みの再送はしない。
+起動の拒否、中核が起動する前のコマンドのerror、初期化完了の200通知を受け取る前の予期しない終了は`BackendStartupState`を`failed`にする。起動の成功と初期化完了は別に記録する。動作中のerrorは、中核を止めずに記録だけする。失敗の理由（起動できなかったか、準備前に終了したか。終了なら終了コードを使い、`signal`は常に`null`）を`BackendStartupFailure`に記録し、UIは操作できないメイン画面の上に消えない起動失敗のダイアログを出して、理由と次の行動、「もう一度起動する」と終了のボタンを示す。準備完了の判定は`BackendStartupState`と`IsBackendReady`から導き（`src-ui/logics/common/startupPhase.ts`）、別の状態は持たない。利用者が押した場合だけ、失敗した起動の完了と中核の終了処理を待って再試行する。待機中はダイアログを閉じて起動中の表示に戻し、連打を無視する。終了処理に失敗した場合は中核を再起動せず、失敗の案内に戻す。自動再試行や、不確かな書き込みの再送はしない。
 
 Rustの中核は、準備の途中で止まったときも終了コードで知らせる（`native/core/src/backend.rs`）。準備の処理がpanicしたとき、または準備のスレッドを起動できなかったときは`101`（`STARTUP_FAILED_EXIT`）、準備が180秒（`STARTUP_LIMIT`）たっても終わらないときは`124`（`STARTUP_TIMEOUT_EXIT`）で終わり、エンドポイントは開かない。期限を過ぎてから準備が終わっても、開かない。`error.log`には決まった1行だけを書き、panicの文言は書かない（利用者の発言を含むことがあるため）。起動失敗のダイアログは、この2つのコードを「内部のエラーで止まった」「時間内に終わらなかった」と言い分け、それ以外はコードを添えて「準備の途中で終了した」と示す。
 
@@ -547,7 +547,7 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 
 中核の起動・入力・終了は、Tauriのコマンド`backend_start`、`backend_write`、`backend_kill`で行う（`src-tauri/src/backend_host.rs`）。`backend_start`と`backend_kill`は`main`ウィンドウからの呼び出しだけを、`backend_write`は`main`と`settings`ウィンドウからの呼び出しを受け付ける（#1236）。ほかのウィンドウには`backend_forbidden`を返す。入力と終了は、起動のときに渡したセッションIDが今の実行と一致するときだけ働く。新しく起動すると、前の実行を止めてから始める。アプリはshellプラグインを入れない（0.4まではPythonのサイドカーの起動に使っていた）。リンクはopenerプラグインの一覧だけで開く。UIはファイルの読み書きとHTTPの要求を自分でしないので、fsとhttpのプラグインはアプリに入れない（セキュリティ監査SEC-05）。`src-ui/logics/common/appPermissions.test.ts`が、権限の一覧とUIの呼び出し方を照合する。
 
-これらは`src-ui/logics/useReceiveRoutes.test.ts`、`src-ui/logics/common/sidecarSession.test.ts`、`ipcClient.test.ts`で、spawnと子プロセスのイベントを模擬して検証する。
+これらは`src-ui/logics/useReceiveRoutes.test.ts`、`src-ui/logics/common/sidecarSession.test.ts`、`ipcClient.test.ts`で、起動と中核のセッションのイベントを模擬して検証する。
 
 ## 並行性とロック
 
@@ -573,9 +573,9 @@ Rustの中核は、準備の途中で止まったときも終了コードで知�
 
 ## 監視と終了
 
-- UIは起動後20秒ごとに`/run/feed_watchdog`を送る。セッションごとのタイマーは1つで、最後のコントローラーが外れると解除し、再接続時に再開する。アンマウント後にspawnが完了しても、コントローラーがなければタイマーを作らない。中核は60秒届かなければ自分を止める（`WATCHDOG_TIMEOUT`、`WATCHDOG_INTERVAL`）。止める処理が30秒で終わらなければプロセスを強制終了する。
-- メインウィンドウを閉じるときは、閉じるボタンでも、Alt+F4やタスクバーからでも、`/run/shutdown`を1回だけ送り、2秒待ってからウィンドウを破棄する（`src-ui/logics/common/useWindow.ts`の`WindowCloseController`）。2秒で終わらなかった終了処理は、アプリの終了時に中核の実行を止める（`BackendHost::shutdown`）ため、最後まで実行されない。
-- stdinが閉じたら（EOF）、中核はUIが終わったとみなし、監視の期限を待たずに監視の期限切れと同じ終了処理（`escalateShutdown`）に入る。停止を頼まれた後のEOFでは何もしない。UIが止まったまま出力を読まない場合に止めるのは、引き続き監視の役目である。
+- 0.8.xのTauri版ではUIが起動後20秒ごとに`/run/feed_watchdog`を送る。セッションごとのタイマーは1つで、最後のコントローラーが外れると解除し、再接続時に再開する。アンマウント後に起動が完了しても、コントローラーがなければタイマーを作らない。中核は60秒届かなければ自分を止める（`WATCHDOG_TIMEOUT`、`WATCHDOG_INTERVAL`）。止める処理が30秒で終わらなければ`finish(1, false)`で終了コード1を記録する。OSのプロセスは強制終了しない。0.9.0ベータのCPUI版は監視を無効にする（`watchdog: None`）。
+- どちらの版もトレイが使えるときは、閉じるボタンやAlt+F4でメイン画面を隠す。録音が続くことがある。アプリを終了するにはトレイのメニューで終了を選ぶ。0.8.xのTauri版でトレイに隠せないときは、`/run/shutdown`を1回だけ送り、2秒待ってからウィンドウを破棄する（`src-ui/logics/common/useWindow.ts`の`WindowCloseController`）。2秒で終わらなかった終了処理は、アプリの終了時に中核の実行を止める（`BackendHost::shutdown`）ため、最後まで実行されない。
+- UIの入力を閉じると（`Backend::close_input`）、停止を要求済みの場合を除いて直ちに同じ終了処理に入る。Tauri版では入力が開いたままUIが応答しなくなった場合も監視で検出する。
 - 中核が終わると、UIは通常のatom、言語変更、TTS/RVC、音声サーバー、リアルタイムASR、モデル取得の待機を解除する。動作中だったダウンロードやサーバーには利用不可の状態を表示し、待機中だった操作を再送しない。停止後のポーリングは送信しない。
 - `/run/shutdown`、`/run/update_software`、`/run/update_cuda_software`による予定された終了でない限り、処理部分が停止したので再起動が要ることを既存の消えない通知で知らせる（`StartPythonController.tsx`）。予定された終了でも待機は解除する。終了予定はセッションごと、エンドポイントごとに保持し、送信失敗や200以外の応答で解除する。更新のダウンロード・検証失敗も解除の対象で、更新中の画面も戻す。その後のクラッシュは通常どおり通知する。終了予定は次のセッションへ持ち越さない。
 

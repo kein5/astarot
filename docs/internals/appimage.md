@@ -10,15 +10,15 @@ releases published since the
 [`v0.1.0-beta.1` prerelease](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)
 ship an AppImage built by the hosted Linux candidate workflow; an image you
 build locally is an unpublished candidate.
-It deploys GTK/WebKit dependencies before adding `_internal` under `usr/lib/astarot/` (`usr/lib/vrct-vox/`
+For Tauri, the builder deploys GTK/WebKit dependencies before adding `_internal` under `usr/lib/astarot/` (`usr/lib/vrct-vox/`
 up to 0.6.x), so
 GUI library rewriting never changes the engine or helper bytes. The core finds them there
 (`native/core/src/resources.rs`).
 
-From 0.9.0 the GUI is the CPUI app (`tools/build_linux.py --app cpui`, the default). Its image is
-built without the GTK plugin and without WebKitGTK's helper programs, so it carries no GTK,
-WebKitGTK or GLib library, and `tools/build_appimage.py` refuses one that does
-(`check_no_webkit`). What this page says about GTK, WebKit and their input method modules applies
+For the 0.9.0 beta, the GUI is the CPUI app (`tools/build_linux.py --app cpui`, the default). Its image is
+built without the GTK plugin or WebKitGTK helpers. Outside `usr/lib/astarot`, `check_no_webkit` in `tools/build_appimage.py` rejects names starting with `libgtk-3`, `libgdk-3`, `libwebkit2gtk`, `libjavascriptcoregtk` or `webkit2gtk-4.1`. It does not check for `libglib`.
+
+What this page says about GTK, WebKit and their input method modules applies
 to images of the Tauri app (`--app tauri`), as the releases up to 0.8.x shipped them.
 
 ## Build
@@ -239,9 +239,11 @@ as described in [release candidates](release-candidates.md).
 
 # LinuxのAppImageの候補（日本語版）
 
-Linuxのビルダーはx86_64のAppImageも作れます。AppImageにはリリースビルドのGUIと、[Linuxの候補](linux-build-pipeline.md)の`_internal`フォルダーが入ります。GUIはRustのバックエンドの中核を自分のプロセスの中で動かします。`_internal`には固定したspeech.cppの2つのビルド（CPU版とVulkan版）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、音声と取り込みのヘルパー、SudachiDict、ONNX Runtime、OpenVRが入っています。0.5.0からはPythonの実行環境を同梱しません。[`v0.1.0-beta.1`のプレリリース](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)から後に公開したリリースには、GitHubがホストするLinuxの候補のワークフローでビルドしたAppImageが入っています。手元でビルドしたイメージは公開していない候補です。ビルダーはGTKとWebKitの依存を配置してから、`_internal`を`usr/lib/astarot/`（0.6.xまでは`usr/lib/vrct-vox/`）の下に足します。そのため、GUIのライブラリを書き換える処理がエンジンやヘルパーのバイト列を変えることはありません。中核はエンジンとヘルパーをそこから探します（`native/core/src/resources.rs`）。
+Linuxのビルダーはx86_64のAppImageも作れます。AppImageにはリリースビルドのGUIと、[Linuxの候補](linux-build-pipeline.md)の`_internal`フォルダーが入ります。GUIはRustのバックエンドの中核を自分のプロセスの中で動かします。`_internal`には固定したspeech.cppの2つのビルド（CPU版とVulkan版）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、音声と取り込みのヘルパー、SudachiDict、ONNX Runtime、OpenVRが入っています。0.5.0からはPythonの実行環境を同梱しません。[`v0.1.0-beta.1`のプレリリース](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)から後に公開したリリースには、GitHubがホストするLinuxの候補のワークフローでビルドしたAppImageが入っています。手元でビルドしたイメージは公開していない候補です。Tauri版ではビルダーがGTKとWebKitの依存を配置してから、`_internal`を`usr/lib/astarot/`（0.6.xまでは`usr/lib/vrct-vox/`）の下に足します。そのため、GUIのライブラリを書き換える処理がエンジンやヘルパーのバイト列を変えることはありません。中核はエンジンとヘルパーをそこから探します（`native/core/src/resources.rs`）。
 
-0.9.0からは、GUIはCPUIのアプリです（`tools/build_linux.py --app cpui`。既定）。そのイメージはGTKのプラグインもWebKitGTKの補助プログラムも使わずに組むので、GTK、WebKitGTK、GLibのライブラリを持ちません。持っているイメージは`tools/build_appimage.py`が拒みます（`check_no_webkit`）。このページのGTK、WebKit、その入力メソッドのモジュールについての説明は、0.8.xまでのリリースが配ったTauriのアプリのイメージ（`--app tauri`）のことです。
+0.9.0ベータのGUIはCPUI版です（既定の`tools/build_linux.py --app cpui`）。GTKのプラグインとWebKitGTKの補助プログラムを使わずに組みます。`tools/build_appimage.py`の`check_no_webkit`は`usr/lib/astarot`の外に`libgtk-3`、`libgdk-3`、`libwebkit2gtk`、`libjavascriptcoregtk`、`webkit2gtk-4.1`で始まる名前があれば拒みます。`libglib`は検査しません。
+
+このページのGTK、WebKit、その入力メソッドのモジュールについての説明は、0.8.xまでのリリースが配ったTauriのアプリのイメージ（`--app tauri`）のことです。
 
 ## ビルド
 
