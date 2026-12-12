@@ -163,7 +163,7 @@ Releases are published at [kein5/astarot Releases](https://github.com/kein5/asta
 
 In 0.8.x Tauri, the Tauri updater reads `latest.json`. The 0.9.0 CPUI beta uses `AppUpdater` in `native/app`. The stable channel follows `releases/latest` through the project's Worker (`https://vrct-vox-updates.kei9d09.workers.dev/latest.json`). On publication, `update-channels.yml` writes only `beta/latest.json`, served by the same Worker. It selects the newest published stable or beta release with `latest.json`. A CPUI beta published without that file is skipped.
 
-Until you choose a channel, the app's version decides it, and you can choose "Update channel" on the Updater page of Settings (#466, moved from Experimental in 0.8.0 via #1537; [app updates](spec/external-interfaces.md#app-updates)). The workflow that makes the draft creates `latest.json` and the signatures ([release candidate steps](internals/release-candidates.md#updater-signatures-and-latestjson)).
+The 0.9.0 CPUI beta hides update checks and the channel selector for deb and rpm installations. Use the package manager to update them. For builds that check for updates, the app version determines the default channel. You can change it under "Update channel" on the Updater page of Settings (#466, moved from Experimental in 0.8.0 via #1537; [app updates](spec/external-interfaces.md#app-updates)). The workflow that makes the draft creates `latest.json` and the signatures ([release candidate steps](internals/release-candidates.md#updater-signatures-and-latestjson)).
 
 A Windows update first verifies and extracts the downloaded package in `.upd` inside the install folder, then replaces only the app's files. If downloading or extracting fails, the old version stays; if replacing fails, the old files that were moved aside are put back. Settings, models and logs are not replaced. For recovery from an interruption, what happens when restoring fails, and the Windows tests that use the real NSIS, see the [release candidate steps](internals/release-candidates.md#webview2-on-windows-and-network-access-during-installation).
 
@@ -348,7 +348,7 @@ npm run update-version
 
 0.8.xのTauri版はTauriのupdaterで、0.9.0ベータのCPUI版は`native/app`の`AppUpdater`で`latest.json`を読む仕組みです。安定版はプロジェクトのWorker（`https://vrct-vox-updates.kei9d09.workers.dev/latest.json`）を通して`releases/latest`を参照します。公開時に`update-channels.yml`が書き換えるのは同じWorkerが配信する`beta/latest.json`だけです。安定版とベータ版のうち`latest.json`がある最新の公開版を選びます。このファイルを外して公開したCPUIのベータ版は対象外です。
 
-既定のチャンネルはアプリの版で決まります。設定の「アップデート」ページの「アップデートのチャンネル」で選べます（#466、0.8.0の#1537で実験的機能のページから移動。[アプリの更新](spec/external-interfaces.md#アプリの更新)）。`latest.json`と署名は下書きを作るワークフローが作ります（[配布候補の手順](internals/release-candidates.md#updaterの署名とlatestjson)）。
+0.9.0ベータのCPUI版をdebかrpmでインストールした場合は、更新の確認とチャンネルの選択が表示されません。パッケージマネージャーで更新します。アプリ内で更新を確認できる場合は、アプリの版で既定のチャンネルが決まります。設定の「アップデート」ページの「アップデートのチャンネル」で選べます（#466、0.8.0の#1537で実験的機能のページから移動。[アプリの更新](spec/external-interfaces.md#アプリの更新)）。`latest.json`と署名は下書きを作るワークフローが作ります（[配布候補の手順](internals/release-candidates.md#updaterの署名とlatestjson)）。
 
 Windowsの更新は、インストール先の`.upd`内で取得済みパッケージを検証・展開してから、アプリのファイルだけを置き換えます。取得・展開失敗では旧版を保持し、置き換え失敗では退避した旧ファイルを戻します。設定・モデル・ログは置き換えません。中断からの復旧、復元に失敗したときの扱い、実際のNSISを使うWindows試験は[配布候補の手順](internals/release-candidates.md#windowsのwebview2とインストール時の通信)を参照してください。
 
