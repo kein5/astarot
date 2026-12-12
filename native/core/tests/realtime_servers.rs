@@ -181,6 +181,7 @@ fn the_launch_starts_each_switchs_server_and_the_switch_takes_it_over() {
         let state = run.state();
         state["asr"]["state"] == "ready" && state["asr_listening"]["state"] == "ready"
     });
+    assert!(run.ui.backend.core().listening_model_busy());
     let (mic, listening) = (run.process("asr_mic"), run.process("asr_listen"));
     assert!(!mic.is_empty() && !listening.is_empty(), "both servers ran");
     let turned_on = |line: &Value| line["endpoint"].as_str().is_some_and(|endpoint| endpoint.starts_with("/set/enable/transcription_"));
@@ -193,6 +194,14 @@ fn the_launch_starts_each_switchs_server_and_the_switch_takes_it_over() {
     assert_eq!(run.ui.ok("/set/disable/transcription_receive", None), false);
     common::net::eventually("Listening's server stops with its switch", || down(&run.state()["asr_listening"]));
     assert_eq!(run.state()["asr"]["state"], "ready", "Mic input's server waits for its own switch");
+
+    common::net::eventually("Listening can share the mic model again", || !run.ui.backend.core().listening_model_busy());
+    assert!(run.ui.backend.core().recognition_models_busy());
+    let before = run.ui.ok("/get/data/speech_server_settings", None);
+    let saved = run.ui.ok("/set/data/speech_server_settings", Some(json!({"profiles":{"asr":{"listening_model":""}}})));
+    assert_eq!(saved["profiles"]["asr"]["listening_model"], "");
+    assert_eq!(saved["profiles"]["asr"]["model"], before["profiles"]["asr"]["model"]);
+    assert_eq!(run.process("asr_mic"), mic);
 
     run.turn_on(MIC);
     assert_eq!(run.process("asr_mic"), mic, "Mic input used the launch's server");

@@ -623,7 +623,8 @@ impl TranscriptionPage {
         let downloaded: Vec<(String, String)> = self.downloads.downloaded_models("asr").into_iter().map(|model| (model.id.clone(), model.name.clone())).collect();
         let mic_match = self.downloads.find_by_path("asr", &mic_path).map(|model| (model.id.clone(), model.name.clone()));
         let listening_match = self.downloads.find_by_path("asr", &listening_path).map(|model| (model.id.clone(), model.name.clone()));
-        let busy = self.downloads.is_busy() || link.is_some_and(|link| link.backend().core().recognition_models_busy());
+        let applying = self.downloads.is_busy();
+        let servers_busy = link.is_some_and(|link| link.backend().core().recognition_models_busy());
 
         // Mic input's model: unset, own file (if saved outside catalog), and downloaded catalog models.
         let mut mic_options: Vec<(String, String)> = Vec::new();
@@ -637,7 +638,7 @@ impl TranscriptionPage {
             mic_path.clone()
         };
         mic_options.extend(downloaded.iter().cloned());
-        let mic_disabled = !ready || busy || downloaded.is_empty();
+        let mic_disabled = !ready || applying || servers_busy || downloaded.is_empty();
         let mic_row = ChoiceRow {
             id: rows::MIC_MODEL,
             label: source_models::MIC,
@@ -677,7 +678,13 @@ impl TranscriptionPage {
         }
         let listening_pending = self.writes.is_pending(rows::LISTENING_MODEL);
         let listening_refusal = self.writes.refusal(rows::LISTENING_MODEL).map(str::to_owned);
-        let listening_disabled = !ready || busy || listening_pending || (downloaded.is_empty() && !listening_apart);
+        // A running mic prevents a new apply, but does not use Listening's override.
+        if servers_busy {
+            listening_options.retain(|(id, _)| id.is_empty() || id == &listening_value);
+        }
+        let listening_busy = link.is_some_and(|link| link.backend().core().listening_model_busy());
+        let listening_disabled = !ready || applying || listening_pending || listening_busy
+            || (!listening_apart && (servers_busy || downloaded.is_empty()));
         let listening_row = ChoiceRow {
             id: rows::LISTENING_MODEL,
             label: realtime_text::LISTENING_MODEL,
@@ -697,7 +704,7 @@ impl TranscriptionPage {
                     &endpoint::set_data("speech_server_settings"),
                     Some(&json!({ "profiles": { "asr": { "listening_model": "" } } })),
                 );
-            } else if downloaded.iter().any(|(id, _)| *id == chosen) {
+            } else if !servers_busy && downloaded.iter().any(|(id, _)| *id == chosen) {
                 self.downloads.use_model(link, &chosen, true, config, now);
             }
             ui.request_repaint();

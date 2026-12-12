@@ -513,6 +513,15 @@ impl Core {
         self.realtime_uses_bundled_server() || ASR_SERVERS.iter().any(|&profile| self.speech_servers().is_running(profile))
     }
 
+    /// Clearing Listening's override changes only its own setting.
+    pub fn listening_model_busy(&self) -> bool {
+        let listening = {
+            let state = self.realtime().state();
+            state.settings.bundled() && state.requested[index(Source::Speaker)]
+        };
+        listening || self.speech_servers().is_running(Profile::AsrListening)
+    }
+
     /// Whether a source listens on the bundled server (a download may not replace its model).
     pub(crate) fn realtime_uses_bundled_server(&self) -> bool {
         let state = self.realtime().state();
