@@ -4378,6 +4378,7 @@ resource_forecast:
 # TauriのUIにもある文言は、そちらのキー（studio.minimize など）を使う。
 cpui:
     log_folder_interrupted: "ログの保存先の変更を確認できませんでした。「高度な設定」で保存先を確認してください。"
+    log_folder_capture_pending: "ログの保存先を変更中です。完了後に入力を開始できます。"
     log_folder_pending: "ログの保存先を変更中です。完了後に送信できます。"
     usage_help: "用途に合わせて設定項目を表示します。パネルには6個のスイッチが残ります。非表示の項目も検索できます。"
     usage_button: "用途：{{names}}。表示する設定項目を選びます"

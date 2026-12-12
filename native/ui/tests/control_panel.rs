@@ -524,6 +524,40 @@ fn a_switch_shows_the_reported_state_and_asks_for_its_toggle() {
 }
 
 #[test]
+fn changing_the_log_folder_blocks_new_capture_but_allows_stop_and_cancel() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = with_switches(six());
+    stage.app.message = Some(MessageView { waiting_for_logs: true, rules: SendRules::default(), sending: false, failure: None });
+    stage.frames(3);
+    for feature in Feature::ALL {
+        let capture = matches!(feature, Feature::MicInput | Feature::Listening | Feature::ChatReading);
+        assert_eq!(stage.node(Role::Switch, &name(feature)).is_disabled(), capture);
+    }
+    for view in &mut stage.app.switches {
+        if view.feature == Feature::MicInput {
+            view.pending = true;
+            view.starting = true;
+        } else {
+            view.on = true;
+        }
+    }
+    stage.frames(3);
+    // All switches fit the taller panel for pointer input. Tab scrolls the short one.
+    let mut tall = Stage::sized(VoiceState::default(), 340.0, 900.0, 100);
+    tall.app.switches = stage.app.switches.clone();
+    tall.app.message = stage.app.message;
+    tall.frames(3);
+    for feature in [Feature::MicInput, Feature::Listening, Feature::ChatReading] {
+        assert!(!stage.node(Role::Switch, &name(feature)).is_disabled());
+        stage.tab_to(Role::Switch, &name(feature));
+        stage.key(Key::Space);
+        assert!(stage.take_asked().contains(&PanelAction::Toggle(feature)));
+        tall.click(Role::Switch, &name(feature));
+        assert!(tall.take_asked().contains(&PanelAction::Toggle(feature)), "{feature:?}");
+    }
+}
+
+#[test]
 fn at_200_percent_a_switch_takes_a_press_where_its_track_would_reach() {
     // The impeccable critique's P2 #13: CPUI draws the switch 36 × 20 px at any UI scaling.
     // The panel's switch keeps its place at the row's end, and its target reaches toward the

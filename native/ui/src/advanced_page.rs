@@ -303,7 +303,7 @@ impl AdvancedPage {
         // "Open" pressed with a change of the log folder opens it once the change is taken,
         // whichever page is shown then.
         self.take_folder_check(link);
-        if self.open_when_saved {
+        if self.open_when_saved || self.writes.is_pending(rows::LOGGER) {
             self.writes.poll(link);
         }
         self.take_log_answer(link);
@@ -604,11 +604,7 @@ impl AdvancedPage {
                         let interrupted = self.folder_interrupted.then(|| astarot_i18n::keys::cpui::LOG_FOLDER_INTERRUPTED.to_string());
                         let problem = self.texts.problem(rows::LOG_FOLDER).or(self.log_problem.as_deref()).or(interrupted.as_deref()).or(self.writes.refusal(OPEN_LOG_FOLDER));
                         said_under(ui, theme, None, problem);
-                        // A visible row already explains the failure. If the app closes before
-                        // drawing it, the next start must carry the warning instead.
-                        if self.texts.problem(rows::LOG_FOLDER).is_some() || self.log_problem.is_some() {
-                            self.folder_interrupted = false;
-                        }
+                        // Building a clipped row does not acknowledge the warning.
                         said_opened(ui, OPEN_LOG_FOLDER);
                     });
                     focused

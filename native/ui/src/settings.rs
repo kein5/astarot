@@ -2358,6 +2358,18 @@ impl SettingsApp {
     /// a hotkey pressed before the core answers then starts from it, and takes a start back
     /// where it would otherwise ask for it a second time.
     fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
+        if self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE))
+            && self.switches.view(feature, inputs, now).starts_capture()
+        {
+            self.notices.add(Notice {
+                tone: NoticeTone::Warning,
+                text: astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string(),
+                key: "log_folder_capture_pending".into(),
+                sticky: false,
+                replaces: None,
+            });
+            return;
+        }
         let pressed = self.switches.press(feature, link, self.realtime.as_deref(), inputs, now);
         // Mic input's start that waited and was taken back, from wherever: the tray no longer
         // asked for it.
@@ -3174,7 +3186,12 @@ impl SettingsApp {
                         status_readout(ui, theme, ReadoutTone::Info, &preview);
                     }
 
-                    let desc: &str = &tr!(text::voice_route::START_STOP_DESCRIPTION).to_string();
+                    let waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
+                    let desc: &str = &if waiting_for_logs && !snap.mic_active {
+                        astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string()
+                    } else {
+                        tr!(text::voice_route::START_STOP_DESCRIPTION).to_string()
+                    };
                     setting_row_with_focus(
                         ui,
                         theme,
@@ -3184,6 +3201,7 @@ impl SettingsApp {
                             let mut focused = false;
                             ui.row().gap(6.0).items_center().children(|ui| {
                                 let can_start = snap.ready
+                                    && !waiting_for_logs
                                     && !snap.mic_active
                                     && !matches!(
                                         snap.phase,
@@ -3195,7 +3213,7 @@ impl SettingsApp {
                                     .disabled(!can_start)
                                     .aria_description(desc)
                                     .response();
-                                if start_resp.clicked() {
+                                if can_start && start_resp.clicked() {
                                     realtime_actions.start_mic = true;
                                 }
                                 // Nothing to stop while idle: as the Tauri app's stop button.
@@ -3738,12 +3756,7 @@ impl SettingsApp {
             {
                 ui.request_repaint_after(wait.max(Duration::from_millis(16)));
             }
-            if let Some(link) = link.as_deref()
-                && let Some(wait) = self.languages.poll(link, now)
-            {
-                ui.request_repaint_after(wait);
-            }
-            self.tts_page.show_with_languages(ui, theme, page, &self.config, link.as_deref(), self.languages.view().as_ref());
+            self.tts_page.show_main(ui, theme, page, &self.config, link.as_deref());
             // The virtual microphone: its row is shown only where a virtual cable is needed
             // (Windows). The row reads the cables; nothing plays before the guide's own button is
             // pressed.

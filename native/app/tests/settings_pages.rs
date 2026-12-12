@@ -1017,6 +1017,43 @@ fn where_osc_is_sent_is_typed_checked_and_saved_on_the_advanced_page() {
     assert!(run.link.shutdown(TIMEOUT));
 }
 
+#[test]
+fn leaving_advanced_settings_still_consumes_the_auto_save_reply() {
+    let run = Run::start_with(|settings, _| settings["LOGGER_FEATURE"] = true.into());
+    run.ready();
+    let mut page = AdvancedPage::new();
+    let logger = astarot_ui::advanced_page::rows::LOGGER;
+    assert!(page.writes_mut().send(&run.link, logger, &endpoint::set_enabled("logger_feature", false), None));
+    eventually("the auto-save reply is taken away from the page", || {
+        page.poll_away(&run.link, Instant::now());
+        !page.writes_mut().is_pending(logger)
+    });
+    assert!(page.writes_mut().refusal(logger).is_none());
+    assert!(!run.link.backend().core().config().read(keys::LOGGER_FEATURE));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn drawing_a_failed_log_folder_row_does_not_acknowledge_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::AdvancedSettings);
+    let folder = "Conversation log destination";
+    stage.frames_until("the field takes typing", |stage| !stage.node(Role::TextInput, folder).is_disabled());
+    let dir = tempfile::tempdir().unwrap();
+    stage.click(Role::TextInput, folder);
+    clear_field(&mut stage, folder);
+    stage.type_text(&dir.path().join("missing").to_string_lossy());
+    stage.key(Key::Enter);
+    stage.frames_until("the check failed", |stage| !stage.app.advanced.log_folder_is_pending());
+    stage.frames(3);
+    let config = run.link.backend().core().config();
+    assert!(!stage.app.advanced.poll_folder_at_exit(config, &run.link, Instant::now() + TIMEOUT));
+    assert!(config.path().with_file_name("config.json.log-folder-check-interrupted").is_file());
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
 fn close_with_log_folder(path: &str, saved: bool) {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();

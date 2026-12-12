@@ -24,7 +24,7 @@
 
 use std::time::{Duration, Instant};
 
-use astarot_core::config::Config;
+use astarot_core::config::{Config, TARGET_SLOTS, TabSlots, keys};
 use astarot_i18n::errors::{self, ErrorContext};
 use astarot_i18n::keys::config_page::tts as page_text;
 use astarot_i18n::keys::cpui::settings::tts as own_text;
@@ -320,10 +320,6 @@ impl TtsPage {
     /// Draws what is read aloud, where it plays and the engine that reads Japanese: the rows the
     /// virtual microphone's row follows.
     pub fn show_main(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>) {
-        self.show_with_languages(ui, theme, page, config, link, None);
-    }
-
-    pub(crate) fn show_with_languages(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, languages: Option<&crate::language_settings::LanguageView>) {
         let voice = config.get("VOICE_SETTINGS");
         let of = |name: &str| voice.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
         let ready = link.is_some_and(CoreLink::is_ready);
@@ -340,7 +336,9 @@ impl TtsPage {
                 }
                 // The slot matters only while something translated is read.
                 let translated = of("mode") == "translated" || of("mic_mode") == "translated";
-                let slots = translation_slots(languages);
+                let tab = config.read(keys::SELECTED_TAB_NO);
+                let targets = config.read(keys::SELECTED_TARGET_LANGUAGES);
+                let slots = translation_slots(targets.tab(&tab));
                 let slot = of("target_slot");
                 if let Some(chosen) = choice_row(ui, theme, page, ChoiceRow { id: rows::TARGET_SLOT, label: voice::TARGET_SLOT, description: None, value: &slot, options: &slots, disabled: off || !translated, refusal: None }) {
                     change = Some(json!({ "target_slot": chosen }));
@@ -969,17 +967,16 @@ fn voice_code_words(code: &str) -> String {
 }
 
 /// Keep the saved slot numbers stable when the current preset changes.
-pub(crate) fn translation_slots(languages: Option<&crate::language_settings::LanguageView>) -> Vec<(String, String)> {
-    (0..3).map(|i| {
-        let slot = (i + 1).to_string();
-        let label = languages.map_or_else(|| slot.clone(), |view| {
-            let name = match view.targets.get(i) {
-                Some((key, true)) => view.label_of(key),
-                _ => astarot_i18n::keys::cpui::SLOT_UNSET.to_string(),
-            };
-            format!("{slot} · {name}")
-        });
-        (slot, label)
+fn translation_slots(targets: &TabSlots) -> Vec<(String, String)> {
+    TARGET_SLOTS.into_iter().map(|slot| {
+        let name = match targets.get(slot).filter(|target| target.enable) {
+            Some(target) => crate::language_settings::Language {
+                language: target.language.clone(),
+                country: target.country.clone(),
+            }.label(),
+            None => astarot_i18n::keys::cpui::SLOT_UNSET.to_string(),
+        };
+        (slot.to_owned(), format!("{slot} · {name}"))
     }).collect()
 }
 
@@ -1062,5 +1059,19 @@ mod tests {
         assert_eq!(options[0], (String::new(), "Select an output".to_owned()));
         assert_eq!(options[1], ("speakers".to_owned(), "Speakers".to_owned()));
         assert_eq!(options[2], ("gone".to_owned(), "Disconnected: gone".to_owned()));
+    }
+
+    #[test]
+    fn tts_uses_saved_enable_flags_without_renumbering_slots() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let mut targets = astarot_core::config::TargetLanguages::default();
+        let tab = targets.tab_mut("1").unwrap();
+        assert_eq!(translation_slots(tab)[0].1, "1 · English (United States)");
+        tab.get_mut("1").unwrap().enable = false;
+        tab.get_mut("3").unwrap().enable = true;
+        let slots = translation_slots(tab);
+        assert_eq!(slots[0], ("1".into(), "1 · Not set".into()));
+        assert_eq!(slots[1], ("2".into(), "2 · Not set".into()));
+        assert_eq!(slots[2], ("3".into(), "3 · English (United States)".into()));
     }
 }

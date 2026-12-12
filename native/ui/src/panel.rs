@@ -590,7 +590,14 @@ impl ControlPanel {
         } else {
             name.clone()
         };
-        let status = if blocked { Some(companion::UNAVAILABLE.to_string()) } else { switch.status.map(|key| key.to_string()) };
+        let waiting_for_logs = cx.message.is_some_and(|message| message.waiting_for_logs) && switch.starts_capture();
+        let status = if waiting_for_logs {
+            Some(astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string())
+        } else if blocked {
+            Some(companion::UNAVAILABLE.to_string())
+        } else {
+            switch.status.map(|key| key.to_string())
+        };
         ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
             ui.column().w_fill().children(|ui| {
                 ui.text(&name).text_size(theme.typography.body).truncate();
@@ -604,11 +611,11 @@ impl ControlPanel {
             // The switch shows the core's state. A blocked one stays pressable: its press says
             // why it cannot turn on.
             let mut shown = switch.on;
-            let disabled = !cx.ready || !switch.pressable();
+            let disabled = !cx.ready || waiting_for_logs || !switch.pressable();
             let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&said), at_row_end: true, ..SwitchOptions::default() });
             // A switch that takes no press takes no keyboard either: Tab's next stop is the
             // control after it.
-            if cx.ready && switch.pressable() {
+            if !disabled {
                 self.stops.add(&response);
             }
             if response.changed() {
