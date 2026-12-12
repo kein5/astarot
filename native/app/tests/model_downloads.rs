@@ -106,6 +106,10 @@ impl Run {
     }
 
     fn with_services(services: Services, bundled: bool) -> Self {
+        Self::with_hooks(services, bundled, Hooks::default())
+    }
+
+    fn with_hooks(services: Services, bundled: bool, hooks: Hooks) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut settings = json!({ "OSC_QUERY": false, "SELECTED_TRANSCRIPTION_ENGINE": null, "CHECK_SOFTWARE_UPDATES": false });
         if bundled { settings["REALTIME_ASR_SETTINGS"] = json!({"server":"bundled"}); }
@@ -122,7 +126,7 @@ impl Run {
         });
         options.watchdog = None;
         options.services = services;
-        let link = CoreLink::start(options, Hooks::default());
+        let link = CoreLink::start(options, hooks);
         assert!(link.backend().wait_ready(Duration::from_secs(60)), "the core did not finish its start-up");
         let run = Self { link, dir };
         eventually("the link hears that the core is ready", || run.link.is_ready());
@@ -382,6 +386,10 @@ fn a_model_of_ones_own_is_registered_used_and_removed_and_its_file_stays() {
 }
 /// The real download manager verifies a 64-byte fixture. No model or network is needed.
 fn speech_run() -> Run {
+    speech_with_hooks(Hooks::default())
+}
+
+fn speech_with_hooks(hooks: Hooks) -> Run {
     use astarot_ops::downloads::catalog::{Artifact, Model};
     use astarot_ops::downloads::transport::{Body, Transport};
     use astarot_ops::downloads::{Downloads, Options};
@@ -411,7 +419,7 @@ fn speech_run() -> Run {
         });
         Downloads::with(root, entries.to_vec(), transport, Options { reserve_bytes: 0, free_space: Arc::new(|_| Ok(1 << 40)) })
     });
-    Run::with_services(services, true)
+    Run::with_hooks(services, true, hooks)
 }
 
 #[test]
@@ -615,11 +623,27 @@ fn a_changed_recognizer_keeps_the_cloud_engine_and_still_gets_the_reviewed_vad()
     assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
 }
 
-#[test]
-fn a_late_check_refreshes_the_catalog_without_applying_the_voice() {
-    let run = speech_run();
+fn hold_reply(endpoint: &'static str, occurrence: usize) -> (Run, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}, mpsc};
+    let count = AtomicUsize::new(0);
+    let (notify, held) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let run = speech_with_hooks(Hooks {
+        line: Some(Arc::new(move |line| {
+            if line.contains(endpoint) && count.fetch_add(1, Ordering::SeqCst) + 1 == occurrence {
+                let _ = notify.send(());
+                let _ = wait.lock().unwrap().recv_timeout(TIMEOUT);
+            }
+        })),
+        ..Hooks::default()
+    });
+    (run, held, release)
+}
+
+fn check_voice_again(run: &Run) -> ModelDownloads {
     let config = run.link.backend().core().config();
-    let mut downloads = read_catalog(&run);
+    let mut downloads = read_catalog(run);
     let id = "test-japanese";
     downloads.review_for_test(id, None);
     downloads.tick_for_test(true, &[]);
@@ -634,12 +658,38 @@ fn a_late_check_refreshes_the_catalog_without_applying_the_voice() {
         downloads.job(id).is_some_and(|job| job.phase == "applied")
     });
     assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
-    eventually("a late reply only updates the job", || {
+    downloads
+}
+
+#[test]
+fn a_check_that_answers_after_timeout_refreshes_the_job_without_applying() {
+    let (run, held, release) = hold_reply("/run/check_model_download", 1);
+    let config = run.link.backend().core().config();
+    let mut downloads = check_voice_again(&run);
+    held.recv_timeout(TIMEOUT).unwrap();
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    release.send(()).unwrap();
+    eventually("the late check updates the job", || {
         downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
-        !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "ready")
+        !downloads.is_busy() && downloads.job("test-japanese").is_some_and(|job| job.phase == "ready")
     });
     assert!(downloads.refusal().is_some());
     assert_eq!(run.received().iter().filter(|line| line.contains("apply_model_download")).count(), 1);
+}
+
+#[test]
+fn a_queued_check_reply_still_applies_the_voice_when_the_next_frame_is_late() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let id = "test-japanese";
+    let mut downloads = check_voice_again(&run);
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    eventually("the queued reply authorizes a second apply", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "applied")
+    });
+    assert!(downloads.refusal().is_none());
+    assert_eq!(run.received().iter().filter(|line| line.contains("apply_model_download")).count(), 2);
 }
 
 fn committed_asr_before_reply(run: &Run) -> ModelDownloads {
@@ -650,7 +700,7 @@ fn committed_asr_before_reply(run: &Run) -> ModelDownloads {
     assert!(downloads.start_reviewed(&run.link, Instant::now()));
     eventually("the ASR apply was sent", || {
         downloads.poll_with(&run.link, Some(config), Instant::now());
-        downloads.job("test-asr").is_some_and(|job| job.phase == "ready")
+        downloads.is_applying("test-asr")
     });
     eventually("ASR is saved before the UI reads its reply", || {
         config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().is_some_and(|path| path.ends_with("asr.gguf"))
@@ -689,4 +739,24 @@ fn a_newer_catalog_job_does_not_cancel_vad_after_the_original_asr_commit() {
         run.received().iter().filter(|line| line.contains("start_model_download")).count() == 2
     });
     assert_eq!(downloads.job("test-asr").unwrap().job_id, "replacement");
+}
+
+#[test]
+fn a_late_companion_start_follows_its_own_reviewed_vad_job() {
+    let (run, held, release) = hold_reply("/run/start_model_download", 2);
+    let config = run.link.backend().core().config();
+    let mut downloads = committed_asr_before_reply(&run);
+    eventually("the VAD reply is held", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        held.try_recv().is_ok()
+    });
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    release.send(()).unwrap();
+    assert!(downloads.refusal().is_some());
+    eventually("the original VAD request reaches applied", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+    });
+    assert!(downloads.refusal().is_none());
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
 }

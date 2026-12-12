@@ -64,9 +64,10 @@ impl Fetch {
 
     // A model command must be acknowledged in time to authorize follow-up work.
     // Runtime installation keeps its own existing wait policy.
-    pub fn expire_model_command(&mut self, now: Instant) -> Option<RequestId> {
+    pub fn expire_model_command(&mut self, now: Instant, pending: impl FnOnce(RequestId) -> bool) -> Option<RequestId> {
         let (sent, id) = self.request_sent?;
-        if now.saturating_duration_since(sent) < REQUEST_WAIT {
+        // A reply already queued before this frame belongs to the regular path.
+        if now.saturating_duration_since(sent) < REQUEST_WAIT || !pending(id) {
             return None;
         }
         self.request_sent = None;
@@ -74,6 +75,11 @@ impl Fetch {
         self.late.push(std::mem::take(&mut self.request));
         self.read_state_again();
         Some(id)
+    }
+
+    /// Follow only the just-expired companion request, independently of later commands.
+    pub fn take_expired_companion(&mut self) -> Option<RequestSlot> {
+        self.late.pop()
     }
 
     pub fn remaining(&self, now: Instant) -> Option<Duration> {
@@ -388,12 +394,14 @@ mod tests {
         let now = Instant::now();
         let mut check = Fetch { request_sent: Some((now, RequestId::for_test(1))), requested_model: Some("voice".into()), ..Fetch::default() };
         let mut cancel = Fetch { request_sent: Some((now + Duration::from_secs(2), RequestId::for_test(2))), ..Fetch::default() };
-        assert_eq!(check.expire_model_command(now + REQUEST_WAIT), Some(RequestId::for_test(1)));
-        assert!(cancel.expire_model_command(now + REQUEST_WAIT).is_none());
+        assert!(check.expire_model_command(now + REQUEST_WAIT, |_| false).is_none());
+        assert!(!check.awaiting_late_reply());
+        assert_eq!(check.expire_model_command(now + REQUEST_WAIT, |_| true), Some(RequestId::for_test(1)));
+        assert!(cancel.expire_model_command(now + REQUEST_WAIT, |_| true).is_none());
         assert!(check.requested_model.is_none());
         assert!(check.awaiting_late_reply());
-        assert_eq!(cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(2)), Some(RequestId::for_test(2)));
-        assert!(cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(3)).is_none());
+        assert_eq!(cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(2), |_| true), Some(RequestId::for_test(2)));
+        assert!(cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(3), |_| true).is_none());
     }
 
     #[test]
