@@ -276,6 +276,47 @@ fn app_on(run: &Run, tray: &Arc<RecordingTray>) -> SettingsApp {
 }
 
 #[test]
+fn tab_reaches_stop_and_mute_after_scrolling_a_short_settings_window() {
+    for (language, scaling) in [("ja", 100), ("ja", 200), ("en", 200)] {
+        check_scrolled_voice_actions(language, scaling);
+    }
+}
+
+fn check_scrolled_voice_actions(language: &str, scaling: i64) {
+    use astarot_i18n::keys::voice_ui;
+    let _language = astarot_i18n::testing::use_language(language);
+    let run = Run::start();
+    run.ready();
+    run.link.backend().core().config().write(astarot_core::config::keys::UI_SCALING, scaling).unwrap();
+    let mut app = app_on(&run, &Arc::new(RecordingTray::default()));
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = cpui::Offscreen::new(400.0, 300.0, 1.0).unwrap();
+    for _ in 0..4 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    let top = app.settings_frame().layout().page.y;
+    ctx.input.pointer = Some((200.0, 250.0));
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.scroll = 600.0;
+    for _ in 0..4 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    assert!(app.settings_frame().layout().page.y < top - 100.0, "top={top}, now={:?}", app.settings_frame().layout());
+    for (back, label) in [(false, voice_ui::TOPBAR_STOP), (false, voice_ui::MUTE_ROW), (true, voice_ui::TOPBAR_STOP)] {
+        ctx.input.shift = back;
+        ctx.input.push_key(cpui::Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+        let tree = ctx.accessibility();
+        let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, node)| node);
+        assert_eq!(focused.and_then(|node| node.label()), Some(label.to_string().as_str()));
+        let bounds = focused.unwrap().bounds().unwrap();
+        assert!(bounds.x0 >= 0.0 && bounds.x1 <= 400.0 && bounds.y0 >= 0.0 && bounds.y1 <= 300.0, "{language} {scaling}%: {bounds:?}");
+    }
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn the_tray_menu_follows_each_saved_language_change_once() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();

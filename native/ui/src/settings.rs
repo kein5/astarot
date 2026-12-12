@@ -1738,9 +1738,15 @@ impl App for SettingsApp {
         let current_page = frame.page();
         let mut stop_announced = self.stop_announced;
 
+        let mut actions = |ui: &mut Ui<'_>| {
+            render_voice_actions(ui, &theme, voice_ready, &voice_state, wide_mute, &mut stop_speech_clicked, &mut toggle_mute_clicked);
+        };
         let mut content = |ui: &mut Ui<'_>| {
         if use_unified_scroll {
             let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
+                // CPUI skips offscreen controls in Tab order. Keep the two voice actions
+                // in view while the heading, notice and settings scroll together.
+                ui.row().w_fill().px(12.0).py(6.0).bg(theme.palette.canvas).children(&mut actions);
                 ui.scroll()
                     .fill()
                     .p(12.0)
@@ -1753,12 +1759,9 @@ impl App for SettingsApp {
                             &page_heading,
                             current_page,
                             waits_for_restart,
-                            voice_ready,
                             &voice_state,
-                            wide_mute,
                             &mut stop_announced,
-                            &mut stop_speech_clicked,
-                            &mut toggle_mute_clicked,
+                            |_| {},
                         );
                         if developer_tools {
                             ui.text(&settings_file)
@@ -1822,12 +1825,9 @@ impl App for SettingsApp {
                         &page_heading,
                         current_page,
                         waits_for_restart,
-                        voice_ready,
                         &voice_state,
-                        wide_mute,
                         &mut stop_announced,
-                        &mut stop_speech_clicked,
-                        &mut toggle_mute_clicked,
+                        &mut actions,
                     );
 
                     let (_, body_resp) = ui.column().fill().children_with_response(|ui| {
@@ -4027,6 +4027,62 @@ fn restart_offer_row(ui: &mut Ui<'_>, theme: &SegalTheme, description: &str, cli
     response.focused()
 }
 
+fn render_voice_actions(
+    ui: &mut Ui<'_>,
+    theme: &SegalTheme,
+    voice_ready: bool,
+    voice: &VoiceState,
+    wide_mute: bool,
+    stop_speech_clicked: &mut bool,
+    toggle_mute_clicked: &mut bool,
+) {
+    let group_name = voice_ui::STOP_ACTIONS.to_string();
+    let group_style = Style::row().flex_wrap().gap(theme.spacing.small).items_center();
+    group(ui, group_style, &group_name, |ui| {
+        let can_stop = voice_ready && voice.can_stop();
+        let stop_scope = voice.stop_scope().to_string();
+        let idle = !voice.stop_offered();
+        let scoped = if can_stop {
+            danger_theme(&ui.theme(), theme)
+        } else {
+            idle_danger_theme(&ui.theme(), theme)
+        };
+        let stop = ui.with_theme(scoped, |ui| {
+            ui.button(voice.stop_words())
+                .small()
+                .outline()
+                .aria_label(voice.stop_name())
+                .when(idle, |button| button.aria_value(&stop_scope))
+                .tooltip(&stop_scope)
+                .response()
+        });
+        if stop.clicked() && can_stop {
+            *stop_speech_clicked = true;
+        }
+
+        let mute_name = voice_ui::MUTE_ROW.to_string();
+        let mute_scope = voice.mute_scope().to_string();
+        let mut pressed = voice.muted();
+        let words = match (wide_mute, voice.muted()) {
+            (true, true) => format!("{mute_name} · {}", voice_ui::TOPBAR_MUTED),
+            (true, false) => mute_name.clone(),
+            (false, true) => voice_ui::TOPBAR_MUTED.to_string(),
+            (false, false) => voice_ui::MUTE_SHORT.to_string(),
+        };
+        let mute = ui
+            .toggle(&mut pressed, words)
+            .small()
+            .outline()
+            .disabled(!voice_ready || voice.resume_blocked())
+            .aria_label(&mute_name)
+            .tooltip(&mute_scope)
+            .response();
+        if mute.changed() {
+            *toggle_mute_clicked = true;
+        }
+    });
+}
+
 /// The settings window's top bar (`DESIGN.md`): Stop speech, Mute, and the immediate-apply or
 /// restart-pending notice beside the page heading.
 #[allow(clippy::too_many_arguments)]
@@ -4036,12 +4092,9 @@ fn render_settings_top_bar(
     page_heading: &str,
     current_page: PageId,
     waits_for_restart: bool,
-    voice_ready: bool,
     voice: &VoiceState,
-    wide_mute: bool,
     stop_announced: &mut Option<u64>,
-    stop_speech_clicked: &mut bool,
-    toggle_mute_clicked: &mut bool,
+    actions: impl FnOnce(&mut Ui<'_>),
 ) {
     ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
         ui.row()
@@ -4055,51 +4108,7 @@ fn render_settings_top_bar(
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.palette.text);
 
-                let group_name = voice_ui::STOP_ACTIONS.to_string();
-                let group_style = Style::row().flex_wrap().gap(theme.spacing.small).items_center();
-                group(ui, group_style, &group_name, |ui| {
-                    let can_stop = voice_ready && voice.can_stop();
-                    let stop_scope = voice.stop_scope().to_string();
-                    let idle = !voice.stop_offered();
-                    let scoped = if can_stop {
-                        danger_theme(&ui.theme(), theme)
-                    } else {
-                        idle_danger_theme(&ui.theme(), theme)
-                    };
-                    let stop = ui.with_theme(scoped, |ui| {
-                        ui.button(voice.stop_words())
-                            .small()
-                            .outline()
-                            .aria_label(voice.stop_name())
-                            .when(idle, |button| button.aria_value(&stop_scope))
-                            .tooltip(&stop_scope)
-                            .response()
-                    });
-                    if stop.clicked() && can_stop {
-                        *stop_speech_clicked = true;
-                    }
-
-                    let mute_name = voice_ui::MUTE_ROW.to_string();
-                    let mute_scope = voice.mute_scope().to_string();
-                    let mut pressed = voice.muted();
-                    let words = match (wide_mute, voice.muted()) {
-                        (true, true) => format!("{mute_name} · {}", voice_ui::TOPBAR_MUTED),
-                        (true, false) => mute_name.clone(),
-                        (false, true) => voice_ui::TOPBAR_MUTED.to_string(),
-                        (false, false) => voice_ui::MUTE_SHORT.to_string(),
-                    };
-                    let mute = ui
-                        .toggle(&mut pressed, words)
-                        .small()
-                        .outline()
-                        .disabled(!voice_ready || voice.resume_blocked())
-                        .aria_label(&mute_name)
-                        .tooltip(&mute_scope)
-                        .response();
-                    if mute.changed() {
-                        *toggle_mute_clicked = true;
-                    }
-                });
+                actions(ui);
 
                 // Every settings page except About says changes apply at once; while a change waits
                 // for a restart, every page says so instead (`DESIGN.md`).
