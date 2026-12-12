@@ -27,6 +27,7 @@ astarot-ops = { path = "../ops" }
 astarot-overlay = { path = "../overlay" }
 astarot-platform = { path = "../platform" }
 astarot-ui = { path = "../ui" }
+astarot-ui-vr = { path = "../ui-vr" }
 base64 = { workspace = true }
 cpui = { workspace = true }
 # The tar.gz an update of the tar.gz copy unpacks (src/update.rs).

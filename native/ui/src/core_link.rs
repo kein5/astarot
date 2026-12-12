@@ -135,11 +135,14 @@ const NEWEST_ONLY: [&str; 5] = [
 /// How many of the lines the core sent by itself are kept for the screens to read.
 const PUSHES_KEPT: usize = 256;
 
-/// The lines by which the core says a state that holds until it says another, and that no read
-/// answers when it changes: whether OSC reception is ready, and what SteamVR holds of starting
-/// the app, and what the check for a newer version at start found. The newest of each is kept for
-/// [`CoreLink::latest_push`], whatever the lines kept in order have room for.
-const STATE_LINES: [&str; 3] = ["/run/enable_osc_query", "/run/steamvr_auto_launch", "/run/software_update_info"];
+/// Keep the latest state even after the ordered queue fills up. In particular,
+/// the VR page can be switched on long after the overlay announces its layout.
+const STATE_LINES: [&str; 4] = [
+    "/run/enable_osc_query",
+    "/run/steamvr_auto_launch",
+    "/run/software_update_info",
+    "/run/vr_panel_layout",
+];
 
 /// A line the core sent by itself: a notification, or a refusal no request asked for by id.
 /// The screens read them in order with [`CoreLink::pushes_since`].
