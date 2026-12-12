@@ -53,6 +53,37 @@ fn until(predicate: impl Fn() -> bool) -> bool {
 }
 
 #[test]
+fn the_output_worker_opens_writes_closes_and_drops_the_device() {
+    struct Device(std::sync::mpsc::Sender<std::thread::ThreadId>);
+    impl Output for Device {
+        fn write(&mut self, _: &[u8], _: &dyn PlaybackToken) -> Result<()> {
+            self.0.send(std::thread::current().id()).unwrap();
+            Ok(())
+        }
+        fn close(&mut self, _: bool, _: &dyn PlaybackToken) -> Result<()> {
+            self.0.send(std::thread::current().id()).unwrap();
+            Ok(())
+        }
+    }
+    impl Drop for Device {
+        fn drop(&mut self) {
+            let _ = self.0.send(std::thread::current().id());
+        }
+    }
+    let (send, receive) = std::sync::mpsc::channel();
+    let mut output = QueuedOutput::spawn(move || {
+        send.send(std::thread::current().id()).unwrap();
+        Ok(Box::new(Device(send)))
+    }, Arc::new(monotonic)).unwrap();
+    let token = CancelToken::default();
+    output.write(&[0], &token).unwrap();
+    output.close(false, &token).unwrap();
+    let owner = receive.recv().unwrap();
+    assert_ne!(owner, std::thread::current().id());
+    assert_eq!(receive.iter().collect::<Vec<_>>(), vec![owner; 3]);
+}
+
+#[test]
 fn queued_output_never_blocks_the_caller_and_keeps_the_newest() {
     let gate = Arc::new(Event::new());
     let (sink, written, _) = recording(Some(gate.clone()), false);
@@ -79,6 +110,7 @@ fn a_write_stuck_in_the_driver_is_left_alone_at_close() {
     output.close(true, &token).unwrap();
     assert!(!closed.load(Ordering::SeqCst));
     gate.set();
+    assert!(until(|| closed.load(Ordering::SeqCst)));
 }
 
 #[test]

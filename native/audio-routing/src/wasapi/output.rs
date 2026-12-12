@@ -66,13 +66,13 @@ pub struct WindowsOutput {
     block: usize,
     strict_underflow: bool,
     started: bool,
-    /// Keep the apartment alive when a queued route moves the audio client.
+    /// Keep the apartment alive until the audio client is released.
     /// Last, so the interfaces above are released while the apartment is still alive.
     _mta: MtaUsage,
 }
 
-// Only the MTA audio client moves. IAudioRenderClient must be released on the
-// thread that called GetService, so it lives only within a single write.
+// Output requires Send. The worker owns the client from open through drop.
+// Each write releases its render service on that same thread.
 unsafe impl Send for WindowsOutput {}
 
 /// The output stopped answering: its `HRESULT` stays as the cause.
