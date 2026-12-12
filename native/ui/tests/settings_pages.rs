@@ -1682,6 +1682,34 @@ fn the_transcription_page_lists_what_each_engine_needs_and_never_a_saved_key() {
 // ------------------------------------------------------------------------- the TTS page
 
 #[test]
+fn tts_model_choices_preserve_spaces_in_saved_paths() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let mut stage = Stage::on(PageId::Tts);
+    stage.app.tts.downloads_mut().set_for_test(
+        &serde_json::json!({"models":[
+            {"id":"ja","name":"Japanese voice","target":"japanese","total_bytes":1,"license":"MIT"},
+            {"id":"multi","name":"Multilingual voice","target":"multilingual","total_bytes":1,"license":"MIT"}
+        ]}),
+        &serde_json::json!({"downloaded":{"ja":{"model":"ja.gguf"},"multi":{"model":"multi.gguf"}}}),
+    );
+    for (ja, multi, ja_label, multi_label) in [
+        ("ja.gguf ", " multi.gguf", "A file of your own", "A file of your own"),
+        ("ja.gguf", "multi.gguf", "Japanese voice", "Multilingual voice"),
+        ("  ", " ", "Not set", "Not set"),
+    ] {
+        stage.app.config.update("SPEECH_SERVER_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["profiles"]["japanese"]["model"] = serde_json::json!(ja);
+            next["profiles"]["multilingual"]["model"] = serde_json::json!(multi);
+            next
+        });
+        stage.frames(2);
+        assert_eq!(stage.node(Role::ComboBox, "Japanese model").value(), Some(ja_label));
+        assert_eq!(stage.node(Role::ComboBox, "Multilingual model").value(), Some(multi_label));
+    }
+}
+
+#[test]
 fn the_tts_page_shows_what_is_saved_and_reaches_no_engine_by_being_shown() {
     let _language = astarot_i18n::testing::use_language("en");
     let mut stage = Stage::on(PageId::Tts);
