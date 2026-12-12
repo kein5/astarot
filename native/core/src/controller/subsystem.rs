@@ -273,6 +273,7 @@ impl Core {
             opening: _,
             shut_down: _,
             // Locks and a value.
+            transcription_engine_lock: _,
             language_lock: _,
             credential_lock: _,
             vr_window_lock: _,

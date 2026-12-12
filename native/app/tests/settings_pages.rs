@@ -227,7 +227,7 @@ impl App for Host {
                 }
                 PageId::Tts => {
                     let now = Instant::now();
-                    self.tts.poll(&link, now);
+                    self.tts.poll(&link, config, now);
                     self.tts.show_main(ui, &theme, page, config, Some(&link));
                     self.tts.show_engines(ui, &theme, page, config, Some(&link));
                     if let Some(open) = self.tts.show_rest(ui, &theme, page, config, Some(&link), &self.urls, now) {
@@ -2409,4 +2409,22 @@ fn a_control_that_opens_its_rows_tooltip_is_described_by_its_words() {
     // mean that Tab no longer reaches them.
     assert!(described >= 80, "only {described} focused controls opened their row's tooltip");
     assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn the_recognition_server_can_be_changed_by_keyboard_without_starting_a_download() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::Transcription);
+    assert!(stage.app.frame.open_setting("transcription.server"));
+    stage.frames_until("the server has keyboard focus", |stage| {
+        stage.focused() == Some((Role::ComboBox, "Speech recognition server".to_owned()))
+    });
+    let was_bundled = stage.app.config().read(keys::REALTIME_ASR_SETTINGS).bundled();
+    stage.key(if was_bundled { Key::Down } else { Key::Up });
+    stage.frames_until("the core saves the new server", |stage| {
+        stage.app.config().read(keys::REALTIME_ASR_SETTINGS).bundled() != was_bundled
+    });
+    assert!(run.read("model_download_state")["jobs"].as_object().is_none_or(serde_json::Map::is_empty));
 }

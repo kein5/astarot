@@ -445,8 +445,9 @@ impl SettingsFrame {
         }
 
         let absent = cx.absent_sections;
+        let voice = cx.config.get("VOICE_SETTINGS");
         let results = search::search(&self.query, astarot_i18n::language(), |entry| {
-            !entry.page.spec().hidden && !absent.contains(&entry.section)
+            !entry.page.spec().hidden && !absent.contains(&entry.section) && crate::tts_page::model_row_visible(entry.id, &voice)
         });
         if focused {
             let pressed = |key: Key| ui.input().keys.contains(&key);

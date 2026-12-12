@@ -245,7 +245,7 @@ fn a_running_download_shows_its_progress_and_offers_no_other_review() {
     assert!(stage.nodes().iter().any(|(_, n)| n.role() == Role::ProgressIndicator));
     assert_eq!(stage.named(Role::Button, &tr!(text::CANCEL_NAMED, name = "Free Voice").to_string()).len(), 1);
     // The downloaded model says so and has no review; the remaining one waits for the download.
-    assert!(stage.says("Downloaded and verified."));
+    assert!(stage.says("Downloaded"));
     let reviews = stage.named(Role::Button, &tr!(model_catalog::REVIEW_NAMED, name = "Odd Terms").to_string());
     assert_eq!(reviews.len(), 1);
     assert!(reviews[0].is_disabled(), "one download at a time");

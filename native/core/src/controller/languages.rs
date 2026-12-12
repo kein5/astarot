@@ -289,7 +289,7 @@ impl Core {
     /// `fallbackUnsupportedLanguagesForTranscriptionEngine`, on every tab. Under the language
     /// lock, as the user's language changes are: read outside it, a language the user chose
     /// meanwhile was put back by the fallback's write (`docs/spec/atomicity.md`, RV-07). Its
-    /// callers hold the credential lock at most, which comes before it. `engine` is the engine
+    /// callers may hold the credential and engine locks, which come before it. `engine` is the engine
     /// its caller saw selected; when another one is selected by the time the lock is free,
     /// nothing changes, as that engine's own fallback comes after it.
     pub fn fallback_unsupported_transcription_languages(&self, engine: &str) -> bool {
@@ -354,13 +354,32 @@ impl Core {
 
     /// `updateTranscriptionEngine`.
     pub fn update_transcription_engine(&self, requested: Option<Value>) {
+        let _engine = self.transcription_engine_lock.lock().unwrap();
         let config = self.config();
         let previous = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
         let previous_realtime = self.realtime_toggles();
         if let Some(requested) = requested {
             let _ = config.write_json(keys::SELECTED_TRANSCRIPTION_ENGINE, requested);
         }
-        let current = config.read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
+        self.transcription_engine_changed(previous, previous_realtime);
+    }
+
+    /// The model picker may only fill an empty choice. A cloud engine saved during
+    /// verification must neither be replaced nor have its session stopped.
+    pub(crate) fn select_local_engine_if_empty(&self) -> bool {
+        let _engine = self.transcription_engine_lock.lock().unwrap();
+        let previous_realtime = self.realtime_toggles();
+        let saved = self.config().write_json_when(keys::SELECTED_TRANSCRIPTION_ENGINE, |current| {
+            current.is_null().then(|| json!(crate::languages::LOCAL_SPEECH_ENGINE))
+        });
+        if let Ok(Some(_)) = saved {
+            self.transcription_engine_changed(Value::Null, previous_realtime);
+        }
+        saved.is_ok()
+    }
+
+    fn transcription_engine_changed(&self, previous: Value, previous_realtime: bool) {
+        let current = self.config().read_json(keys::SELECTED_TRANSCRIPTION_ENGINE);
         // What listens through the engine that is no longer selected stops (#394). Python
         // stopped it only when the route changed; the recorder also kept its old engine.
         if self.realtime_toggles() != previous_realtime || (current != previous && !previous_realtime) {
@@ -529,6 +548,36 @@ mod tests {
             assert!(Instant::now() < deadline, "the fallback did not ask for the language lock within 10 s");
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn a_manual_engine_change_waits_until_automatic_selection_finishes_its_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path());
+        let selected = keys::SELECTED_TRANSCRIPTION_ENGINE;
+        core.config().write_json(selected, Value::Null).unwrap();
+        let held = core.language_lock.lock().unwrap();
+        let automatic = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || core.select_local_engine_if_empty()
+        });
+        wait_until_asked(&core, &automatic);
+        let manual = std::thread::spawn({
+            let core = Arc::clone(&core);
+            move || core.update_transcription_engine(Some(json!("Deepgram")))
+        });
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while core.transcription_engine_lock.waiting() == 0 {
+            assert!(!manual.is_finished() && core.language_lock.waiting() == 1, "the manual setter bypassed the engine lock");
+            assert!(Instant::now() < deadline, "the setter did not reach the engine lock");
+            std::thread::yield_now();
+        }
+        assert_eq!(core.config().read_json(selected), "SpeechCpp");
+        drop(held);
+        automatic.join().unwrap();
+        manual.join().unwrap();
+        core.select_local_engine_if_empty();
+        assert_eq!(core.config().read_json(selected), "Deepgram");
     }
 
     // RV-07 (`docs/spec/atomicity.md`): the recognition engine's fallback read both language

@@ -115,6 +115,17 @@ impl Drop for Ops {
 }
 
 impl Core {
+    /// Whether a bundled server is using the model's settings. The apply
+    /// handler checks again under the settings lock before saving.
+    pub fn model_target_busy(&self, target: &str) -> bool {
+        let Some((profile, field)) = catalog::speech_field(target) else { return false };
+        if profile == "asr" {
+            return self.recognition_models_busy();
+        }
+        astarot_speech_server::settings::Profile::from_name(profile)
+            .is_ok_and(|p| self.speech_servers().file_in_use(p, field))
+    }
+
     /// Made on first use, so that a run that never asks touches nothing.
     pub(crate) fn ops(&self) -> &Ops {
         self.ops.get_or_init(|| Ops::new(self.config().environment(), &self.services().ops))
@@ -305,7 +316,8 @@ fn request(data: &Value, apply: bool) -> Option<(&str, &str)> {
     let fields = data.as_object()?;
     let required: &[&str] = if apply { &["id", "job_id", "expected"] } else { &["id", "job_id"] };
     let listening = apply && listening_source(data)?;
-    if fields.len() != required.len() + usize::from(listening) || !required.iter().all(|k| fields.contains_key(*k)) {
+    let select = apply && data.get("select_if_empty") == Some(&Value::Bool(true));
+    if fields.len() != required.len() + usize::from(listening) + usize::from(select) || !required.iter().all(|k| fields.contains_key(*k)) {
         return None;
     }
     let text = |key: &str| fields[key].as_str().filter(|s| !s.is_empty());
@@ -353,7 +365,20 @@ pub(crate) fn add(b: &mut Builder<'_>) {
         let Some((id, job_id)) = request(data, true) else { return failure(UiErrorCode::DownloadRequestInvalid.as_str()) };
         let expected = &data["expected"];
         let listening = listening_source(data) == Some(true);
-        let result = core.ops().downloads.apply(id, job_id, |entry, paths| core.apply_model_paths(&entry.target, &entry.id, paths, expected, listening));
+        let mut select = false;
+        let result = core.ops().downloads.apply(id, job_id, |entry, paths| {
+            select = data["select_if_empty"] == true && matches!(entry.target.as_str(), "asr" | "vad");
+            core.apply_model_paths(&entry.target, &entry.id, paths, expected, listening)
+        });
+        if let Ok(state) = &result
+            && select && !core.select_local_engine_if_empty()
+        {
+            // The path has committed. Report the remaining step without inviting
+            // another apply of a job that is already complete.
+            let mut state = to_value(state.clone());
+            state["engine_selection_failed"] = json!(true);
+            return ok(state);
+        }
         answer(result, UiErrorCode::DownloadApplyFailed.as_str())
     });
     // Models the user registers under a name (#403). The routes carry "user_model" so the

@@ -210,6 +210,11 @@ fn the_launch_starts_each_switchs_server_and_the_switch_takes_it_over() {
 fn the_launch_starts_one_server_for_a_shared_model() {
     let run = Run::started_at_launch("asr_mic", "");
     common::net::eventually("Mic input's server is ready", || run.state()["asr"]["state"] == "ready");
+    assert!(run.ui.backend.core().recognition_models_busy());
+    for target in ["asr", "vad", "diarization"] {
+        assert!(run.ui.backend.core().model_target_busy(target));
+    }
+    assert!(!run.ui.backend.core().model_target_busy("japanese"));
     assert_eq!(run.state()["asr_listening"]["generation"], 0, "Listening's own server never started");
     run.ui.stop();
 }

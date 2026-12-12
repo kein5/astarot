@@ -102,8 +102,17 @@ struct Run {
 
 impl Run {
     fn start() -> Self {
+        Self::with_services(services(), false)
+    }
+
+    fn with_services(services: Services, bundled: bool) -> Self {
+        Self::with_hooks(services, bundled, Hooks::default())
+    }
+
+    fn with_hooks(services: Services, bundled: bool, hooks: Hooks) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
-        let settings = json!({ "OSC_QUERY": false, "SELECTED_TRANSCRIPTION_ENGINE": null, "CHECK_SOFTWARE_UPDATES": false });
+        let mut settings = json!({ "OSC_QUERY": false, "SELECTED_TRANSCRIPTION_ENGINE": null, "CHECK_SOFTWARE_UPDATES": false });
+        if bundled { settings["REALTIME_ASR_SETTINGS"] = json!({"server":"bundled"}); }
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
@@ -116,8 +125,8 @@ impl Run {
             websocket_token: None,
         });
         options.watchdog = None;
-        options.services = services();
-        let link = CoreLink::start(options, Hooks::default());
+        options.services = services;
+        let link = CoreLink::start(options, hooks);
         assert!(link.backend().wait_ready(Duration::from_secs(60)), "the core did not finish its start-up");
         let run = Self { link, dir };
         eventually("the link hears that the core is ready", || run.link.is_ready());
@@ -400,4 +409,623 @@ fn a_model_of_ones_own_is_registered_used_and_removed_and_its_file_stays() {
     let received = run.received();
     assert!(!received.iter().any(|endpoint| endpoint.contains("start_model_download")), "{received:?}");
     assert!(run.link.shutdown(TIMEOUT));
+}
+/// The real download manager verifies a 64-byte fixture. No model or network is needed.
+fn speech_run() -> Run {
+    speech_with_hooks(Hooks::default())
+}
+
+fn speech_with_hooks(hooks: Hooks) -> Run {
+    use astarot_ops::downloads::catalog::{Artifact, Model};
+    use astarot_ops::downloads::transport::{Body, Transport};
+    use astarot_ops::downloads::{Downloads, Options};
+    let mut services = services();
+    services.ops.model_downloads = Arc::new(|root| {
+        let entries = ["asr", "vad", "diarization", "japanese", "multilingual"].map(|target| Model {
+            id: format!("test-{target}"),
+            target: target.into(),
+            name: format!("Test {target}"),
+            provider: "Test".into(),
+            repo: "test/models".into(),
+            revision: "0123456789abcdef0123456789abcdef01234567".into(),
+            license: "MIT".into(),
+            licenses: vec!["https://example.invalid/LICENSE".into()],
+            notice: if target == "vad" { "silero" } else { "test" }.into(),
+            artifacts: vec![Artifact {
+                filename: format!("{target}.gguf"),
+                size: 64,
+                sha256: "b5b15e9ef45baba45ea245a6986c481a123459e7d328ec8723b1f555d3584bbe".into(),
+                role: "model".into(),
+                remote: None,
+            }],
+        });
+        let transport: Arc<dyn Transport> = Arc::new(|_: &str| {
+            let bytes = [b"GGUF".as_slice(), &[b'x'; 60]].concat();
+            Ok(Box::new(std::io::Cursor::new(bytes)) as Box<dyn Body>)
+        });
+        Downloads::with(root, entries.to_vec(), transport, Options { reserve_bytes: 0, free_space: Arc::new(|_| Ok(1 << 40)) })
+    });
+    Run::with_hooks(services, true, hooks)
+}
+
+#[test]
+fn choosing_downloaded_speech_models_updates_the_saved_profiles_and_unblocks_both_inputs() {
+    use astarot_ui::model_downloads::ModelStatus;
+    use astarot_ui::transcription_page::TranscriptionPage;
+    let run = speech_run();
+    let core = run.link.backend().core();
+    let config = core.config();
+    let mut catalog = read_catalog(&run);
+    for id in ["test-asr", "test-vad", "test-diarization", "test-japanese", "test-multilingual"] {
+        catalog.review_for_test(id, None);
+        catalog.tick_for_test(true, &[]);
+        assert!(catalog.start_reviewed(&run.link, Instant::now()));
+        eventually("the download is verified", || {
+            catalog.poll(&run.link, Instant::now());
+            !catalog.is_busy()
+        });
+        assert_eq!(catalog.job(id).unwrap().phase, "ready");
+    }
+    let mut page = TranscriptionPage::new();
+    let poll = |page: &mut TranscriptionPage| {
+        page.poll(&run.link, config, Instant::now());
+        !page.downloads_mut().is_busy()
+    };
+    eventually("the page knows the files", || poll(&mut page) && !page.downloads_mut().downloaded_models("asr").is_empty());
+    for (id, speaker) in [("test-asr", false), ("test-vad", false), ("test-diarization", false), ("test-asr", true), ("test-japanese", false), ("test-multilingual", false)] {
+        assert!(page.downloads_mut().use_model(&run.link, id, speaker, config, Instant::now()));
+        eventually("the model is applied", || poll(&mut page));
+        let downloads = page.downloads_mut();
+        let model = downloads.models().iter().find(|m| m.id == id).unwrap();
+        assert!(downloads.status_of(model, Some(config)).is_in_use(), "{id} {:?}", downloads.refusal());
+        if id == "test-asr" && !speaker {
+            eventually("speech.cpp was selected", || config.transcription().engine.as_deref() == Some("SpeechCpp"));
+            assert_eq!(core.feature_readiness()["transcription_send"]["reason"], "asr_models");
+        }
+    }
+    config.save_now();
+    let saved: Value = serde_json::from_slice(&std::fs::read(run.dir.path().join("config.json")).unwrap()).unwrap();
+    assert_eq!(saved["SELECTED_TRANSCRIPTION_ENGINE"], "SpeechCpp");
+    let profiles = &saved["SPEECH_SERVER_SETTINGS"]["profiles"];
+    assert_eq!(profiles, &config.get("SPEECH_SERVER_SETTINGS")["profiles"]);
+    for (profile, field, file) in [("asr", "model", "asr"), ("asr", "listening_model", "asr"), ("asr", "vad_model", "vad"), ("asr", "diarization_model", "diarization"), ("japanese", "model", "japanese"), ("multilingual", "model", "multilingual")] {
+        assert!(profiles[profile][field].as_str().unwrap().ends_with(&format!("{file}.gguf")));
+    }
+    for input in ["transcription_send", "transcription_receive"] {
+        assert_eq!(core.feature_readiness()[input]["ready"], true);
+    }
+    let downloads = page.downloads_mut();
+    assert_eq!(downloads.status_of(downloads.downloaded_models("asr")[0], Some(config)), ModelStatus::InUseBoth);
+    let received = run.received();
+    assert_eq!(received.iter().filter(|line| line.contains("start_model_download")).count(), 5);
+    assert!(received.iter().any(|line| line.contains("check_model_download")));
+}
+
+#[test]
+fn the_first_recognition_review_covers_vad_and_finishes_after_leaving_the_page() {
+    use astarot_ui::transcription_page::TranscriptionPage;
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut page = TranscriptionPage::new();
+    eventually("the page has a catalog", || {
+        page.poll(&run.link, config, Instant::now());
+        !page.downloads_mut().models().is_empty()
+    });
+    let downloads = page.downloads_mut();
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    assert!(!downloads.start_reviewed(&run.link, Instant::now()));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    page.left(config, Some(&run.link));
+    eventually("both jobs apply in the background", || {
+        page.poll_background(&run.link, config, Instant::now());
+        !page.downloads_mut().has_workflow()
+    });
+    for id in ["test-asr", "test-vad"] {
+        assert_eq!(page.downloads_mut().job(id).unwrap().phase, "applied");
+    }
+    assert_eq!(config.transcription().engine.as_deref(), Some("SpeechCpp"));
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+}
+
+#[test]
+fn checking_a_downloaded_voice_does_not_replace_a_choice_made_while_it_was_checked() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    let id = "test-japanese";
+    downloads.review_for_test(id, None);
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    let settle = |downloads: &mut ModelDownloads| {
+        eventually("the voice request ends", || {
+            downloads.poll_with(&run.link, Some(config), Instant::now());
+            !downloads.is_busy()
+        });
+    };
+    settle(&mut downloads);
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    settle(&mut downloads);
+    assert_eq!(downloads.job(id).unwrap().phase, "applied");
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["japanese"]["model"] = json!("another.gguf");
+        next
+    });
+    settle(&mut downloads);
+    assert!(downloads.refusal().is_some());
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["japanese"]["model"], "another.gguf");
+    let model = downloads.downloaded_models("japanese")[0];
+    assert!(!downloads.status_of(model, Some(config)).is_in_use());
+}
+
+#[test]
+fn same_size_damage_at_apply_offers_a_fresh_review_and_recovers_after_consent() {
+    use astarot_ui::model_downloads::ModelStatus;
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    let id = "test-japanese";
+    let settle = |downloads: &mut ModelDownloads| {
+        eventually("the core answers", || {
+            downloads.poll_with(&run.link, Some(config), Instant::now());
+            !downloads.is_busy()
+        });
+    };
+    let obtain = |downloads: &mut ModelDownloads| {
+        assert!(downloads.prepare_review(id, None));
+        assert!(!downloads.start_reviewed(&run.link, Instant::now()));
+        downloads.tick_for_test(true, &[]);
+        assert!(downloads.start_reviewed(&run.link, Instant::now()));
+        settle(downloads);
+    };
+    obtain(&mut downloads);
+    let model = downloads.downloaded_models("japanese")[0].clone();
+    std::fs::write(downloads.downloaded_path(id, "model").unwrap(), [0; 64]).unwrap();
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    settle(&mut downloads);
+    assert_eq!(downloads.status_of(&model, Some(config)), ModelStatus::Unreadable);
+    assert!(downloads.downloaded_models("japanese").is_empty());
+    assert!(!downloads.use_model(&run.link, id, false, config, Instant::now()));
+    // A new list has no local record of the failed apply. The core's
+    // size-only inventory still contains the file.
+    downloads = read_catalog(&run);
+    eventually("the fresh list sees the published file", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.downloaded_path(id, "model").is_some()
+    });
+    assert!(downloads.downloaded_models("japanese").is_empty());
+    assert_eq!(downloads.status_of(&model, Some(config)), ModelStatus::Unreadable);
+    obtain(&mut downloads);
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    settle(&mut downloads);
+    assert_eq!(downloads.status_of(&model, Some(config)), ModelStatus::InUse);
+}
+
+#[test]
+fn a_voice_checked_in_the_background_is_applied_without_drawing_the_tts_page() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut page = astarot_ui::tts_page::TtsPage::new();
+    let id = "test-japanese";
+    eventually("the catalog is available", || {
+        page.poll(&run.link, config, Instant::now());
+        !page.downloads_mut().models().is_empty()
+    });
+    let settle = |page: &mut astarot_ui::tts_page::TtsPage| {
+        eventually("the background update settles", || {
+            page.poll_background(&run.link, config, Instant::now());
+            !page.downloads_mut().has_workflow()
+        });
+    };
+    page.downloads_mut().review_for_test(id, None);
+    page.downloads_mut().tick_for_test(true, &[]);
+    assert!(page.downloads_mut().start_reviewed(&run.link, Instant::now()));
+    settle(&mut page);
+    assert!(page.downloads_mut().use_model(&run.link, id, false, config, Instant::now()));
+    settle(&mut page);
+    let initial = page.downloads_mut().job(id).unwrap().job_id.clone();
+    assert!(page.downloads_mut().use_model(&run.link, id, false, config, Instant::now()));
+    page.left(config, Some(&run.link));
+    settle(&mut page);
+    let job = page.downloads_mut().job(id).unwrap();
+    assert_ne!(job.job_id, initial);
+    assert_eq!(job.phase, "applied");
+}
+
+#[test]
+fn a_changed_recognizer_keeps_the_cloud_engine_and_still_gets_the_reviewed_vad() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    config.set("SELECTED_TRANSCRIPTION_ENGINE", json!("OpenAI_Whisper")).unwrap();
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!("other.gguf");
+        next
+    });
+    eventually("the consented VAD is applied independently", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+    });
+    assert_eq!(downloads.job("test-asr").unwrap().phase, "ready");
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"], "other.gguf");
+    assert_eq!(config.transcription().engine.as_deref(), Some("OpenAI_Whisper"));
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+}
+
+fn hold_reply(endpoint: &'static str, occurrence: usize) -> (Run, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+    use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}, mpsc};
+    let count = AtomicUsize::new(0);
+    let (notify, held) = mpsc::channel();
+    let (release, wait) = mpsc::channel();
+    let wait = Mutex::new(wait);
+    let run = speech_with_hooks(Hooks {
+        line: Some(Arc::new(move |line| {
+            if line.contains(endpoint) && count.fetch_add(1, Ordering::SeqCst) + 1 == occurrence {
+                let _ = notify.send(());
+                let _ = wait.lock().unwrap().recv_timeout(TIMEOUT);
+            }
+        })),
+        ..Hooks::default()
+    });
+    (run, held, release)
+}
+
+fn check_voice_again(run: &Run) -> ModelDownloads {
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(run);
+    let id = "test-japanese";
+    downloads.review_for_test(id, None);
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    eventually("the voice is downloaded", || {
+        downloads.poll(&run.link, Instant::now());
+        !downloads.is_busy()
+    });
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    eventually("the first apply finishes", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_applying(id) && downloads.job(id).is_some_and(|job| job.phase == "applied")
+    });
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    downloads
+}
+
+#[test]
+fn a_check_that_answers_after_timeout_refreshes_the_job_without_applying() {
+    let (run, held, release) = hold_reply("/run/check_model_download", 1);
+    let config = run.link.backend().core().config();
+    let mut downloads = check_voice_again(&run);
+    held.recv_timeout(TIMEOUT).unwrap();
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    release.send(()).unwrap();
+    eventually("the late check updates the job", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        !downloads.is_busy() && downloads.job("test-japanese").is_some_and(|job| job.phase == "ready")
+    });
+    let message = astarot_ui::model_downloads::error_words("model_check_timeout");
+    assert_ne!(message, "model_check_timeout");
+    assert_eq!(downloads.refusal(), Some(message));
+    assert_eq!(run.received().iter().filter(|line| line.contains("apply_model_download")).count(), 1);
+}
+
+#[test]
+fn a_queued_check_reply_still_applies_the_voice_when_the_next_frame_is_late() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let id = "test-japanese";
+    let mut downloads = check_voice_again(&run);
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    eventually("the queued reply authorizes a second apply", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "applied")
+    });
+    assert!(downloads.refusal().is_none());
+    assert_eq!(run.received().iter().filter(|line| line.contains("apply_model_download")).count(), 2);
+}
+
+fn committed_asr_before_reply(run: &Run) -> ModelDownloads {
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(run);
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    eventually("the ASR apply was sent", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.is_applying("test-asr")
+    });
+    eventually("ASR is saved before the UI reads its reply", || {
+        config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"].as_str().is_some_and(|path| path.ends_with("asr.gguf"))
+    });
+    downloads
+}
+
+#[test]
+fn a_cancel_that_arrives_after_the_asr_commit_keeps_the_reviewed_vad() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = committed_asr_before_reply(&run);
+    let job = downloads.job("test-asr").unwrap().job_id.clone();
+    downloads.set_for_test(&json!({}), &json!({
+        "jobs":{"test-asr":{"job_id":job,"phase":"verifying"}}
+    }));
+    assert!(downloads.cancel(&run.link, "test-asr", Instant::now()));
+    eventually("the confirmed apply starts the reviewed VAD despite the late cancel", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+    });
+    assert_eq!(downloads.job("test-asr").unwrap().phase, "applied");
+}
+
+#[test]
+fn a_newer_catalog_job_does_not_cancel_vad_after_the_original_asr_commit() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = committed_asr_before_reply(&run);
+    downloads.set_for_test(&json!({}), &json!({
+        "observation_id": u128::MAX.to_string(),
+        "jobs":{"test-asr":{"job_id":"replacement","phase":"ready"}}
+    }));
+    eventually("the original consent starts the VAD download", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        run.received().iter().filter(|line| line.contains("start_model_download")).count() == 2
+    });
+    assert_eq!(downloads.job("test-asr").unwrap().job_id, "replacement");
+}
+
+#[test]
+fn a_late_companion_start_follows_its_own_reviewed_vad_job() {
+    let (run, held, release) = hold_reply("/run/start_model_download", 2);
+    let config = run.link.backend().core().config();
+    let mut downloads = committed_asr_before_reply(&run);
+    eventually("the VAD reply is held", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        held.try_recv().is_ok()
+    });
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    release.send(()).unwrap();
+    assert!(downloads.refusal().is_some());
+    eventually("the original VAD request reaches applied", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+    });
+    assert!(downloads.refusal().is_none());
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+}
+
+#[test]
+fn a_late_first_download_still_applies_the_reviewed_asr_and_vad_pair() {
+    let (run, held, release) = hold_reply("/run/start_model_download", 1);
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    held.recv_timeout(TIMEOUT).unwrap();
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    release.send(()).unwrap();
+    assert!(downloads.refusal().is_some());
+    eventually("the accepted ASR start keeps its VAD consent", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        ["test-asr", "test-vad"].iter().all(|id| downloads.job(id).is_some_and(|job| job.phase == "applied"))
+    });
+    assert!(downloads.refusal().is_none());
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+}
+
+#[test]
+fn a_refused_engine_choice_reports_the_remaining_step_after_saving_the_model() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    config.put("SELECTABLE_TRANSCRIPTION_ENGINE_LIST", json!(["Deepgram"]));
+    assert!(downloads.prepare_review("test-vad", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    eventually("the path is committed and the engine failure is visible", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.refusal().is_some()
+    });
+    assert_eq!(downloads.job("test-vad").unwrap().phase, "applied");
+    assert_eq!(config.transcription().engine, None);
+    assert_eq!(downloads.refusal(), Some(astarot_i18n::keys::model_downloads::errors::ENGINE_SELECTION_FAILED.to_string()));
+}
+
+#[test]
+fn a_late_download_with_a_mic_choice_still_applies_the_reviewed_vad() {
+    let (run, held, release) = hold_reply("/run/start_model_download", 1);
+    let config = run.link.backend().core().config();
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!("prior.gguf");
+        next
+    });
+    let mut downloads = read_catalog(&run);
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    held.recv_timeout(TIMEOUT).unwrap();
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    release.send(()).unwrap();
+    assert!(downloads.refusal().is_some());
+    eventually("the accepted ASR start keeps its VAD consent", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+    });
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"], "prior.gguf");
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+}
+
+#[test]
+fn a_reviewed_voice_is_used_until_a_file_check_finds_damage() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    let id = "test-japanese";
+    assert!(downloads.prepare_review(id, Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    let settle = |downloads: &mut ModelDownloads| {
+        eventually("the voice request ends", || {
+            downloads.poll_with(&run.link, Some(config), Instant::now());
+            !downloads.is_busy()
+        });
+    };
+    settle(&mut downloads);
+    assert_eq!(downloads.job(id).unwrap().phase, "applied");
+    let path = downloads.downloaded_path(id, "model").unwrap();
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["japanese"]["model"], path);
+    std::fs::write(path, [0; 64]).unwrap();
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    settle(&mut downloads);
+    assert_eq!(downloads.job(id).unwrap().phase, "failed");
+    assert!(downloads.downloaded_models("japanese").is_empty());
+}
+
+#[test]
+fn a_refused_second_download_does_not_drop_a_late_vad_reply() {
+    let (run, held, release) = hold_reply("/run/start_model_download", 2);
+    let config = run.link.backend().core().config();
+    let mut downloads = committed_asr_before_reply(&run);
+    eventually("the VAD reply is held", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        held.try_recv().is_ok()
+    });
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    downloads.review_for_test("test-asr", Some("old"));
+    downloads.tick_for_test(true, &[]);
+    let sent = downloads.start_reviewed(&run.link, Instant::now() + Duration::from_secs(11));
+    release.send(()).unwrap();
+    assert!(sent);
+    assert!(downloads.refusal().is_some());
+    eventually("the original VAD request reaches applied", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+    });
+    assert!(downloads.refusal().is_some());
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 3);
+}
+
+#[test]
+fn a_ready_voice_waits_for_an_unrelated_cancel_reply_before_applying() {
+    let (run, held, release) = hold_reply("/run/cancel_model_download", 1);
+    let mut downloads = check_voice_again(&run);
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    // A different job was still active when the user pressed Cancel.
+    downloads.set_for_test(&json!({}), &json!({
+        "jobs":{"test-asr":{"job_id":"other","phase":"downloading"}}
+    }));
+    assert!(downloads.cancel(&run.link, "test-asr", Instant::now()));
+    held.recv_timeout(TIMEOUT).unwrap();
+    downloads.poll(&run.link, Instant::now());
+    let id = "test-japanese";
+    let job = downloads.job(id).unwrap().job_id.clone();
+    // Progress reaches ready before the cancellation has answered.
+    downloads.set_for_test(&json!({}), &json!({
+        "jobs":{(id):{"job_id":job,"phase":"ready"}}
+    }));
+    downloads.poll(&run.link, Instant::now());
+    assert!(!downloads.is_applying(id));
+    release.send(()).unwrap();
+    eventually("the checked voice is applied after the cancel reply", || {
+        downloads.poll(&run.link, Instant::now());
+        !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "applied")
+    });
+}
+
+#[test]
+fn a_late_download_without_an_apply_clears_its_own_notice() {
+    let (run, held, release) = hold_reply("/run/start_model_download", 1);
+    let config = run.link.backend().core().config();
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!("prior.gguf");
+        next["profiles"]["asr"]["vad_model"] = json!("prior-vad.gguf");
+        next
+    });
+    let mut downloads = read_catalog(&run);
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    held.recv_timeout(TIMEOUT).unwrap();
+    let now = Instant::now() + Duration::from_secs(11);
+    downloads.poll_with(&run.link, Some(config), now);
+    assert!(downloads.refusal().is_some());
+    release.send(()).unwrap();
+    eventually("the late reply clears the warning without applying", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        downloads.refusal().is_none() && downloads.job("test-asr").is_some_and(|job| job.phase == "ready")
+    });
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"], "prior.gguf");
+}
+
+#[test]
+fn a_reviewed_diarization_model_applies_only_if_its_setting_is_unchanged() {
+    for changed in [false, true] {
+        let run = speech_run();
+        let config = run.link.backend().core().config();
+        let mut downloads = read_catalog(&run);
+        let id = "test-diarization";
+        assert!(downloads.prepare_review(id, Some(config)));
+        downloads.tick_for_test(true, &[]);
+        let set_path = |path: &str| config.update("SPEECH_SERVER_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["profiles"]["asr"]["diarization_model"] = json!(path);
+            next
+        });
+        if changed { set_path("other.gguf"); }
+        assert!(downloads.start_reviewed(&run.link, Instant::now()));
+        eventually("the diarization apply settles", || {
+            downloads.poll_with(&run.link, Some(config), Instant::now());
+            !downloads.is_busy()
+        });
+        let saved = config.get("SPEECH_SERVER_SETTINGS");
+        let field = &saved["profiles"]["asr"]["diarization_model"];
+        if changed {
+            assert_eq!(field, "other.gguf");
+            assert_eq!(downloads.refusal(), Some(astarot_ui::model_downloads::error_words("settings_changed")));
+            continue;
+        }
+        assert_eq!(downloads.job(id).unwrap().phase, "applied");
+        let path = std::path::Path::new(downloads.downloaded_path(id, "model").unwrap());
+        assert_eq!(field, path.to_str().unwrap());
+        let alias = path.parent().unwrap().join("..").join(path.parent().unwrap().file_name().unwrap()).join(path.file_name().unwrap());
+        let alias = alias.to_str().unwrap();
+        set_path(alias);
+        let model = downloads.find_by_path("diarization", alias).unwrap();
+        assert_eq!(model.id, id);
+        assert!(downloads.status_of(model, Some(config)).is_in_use());
+        assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["diarization_model"], alias);
+    }
+}
+
+#[test]
+fn a_missing_voice_is_removed_from_the_choices_after_the_check_is_refused() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    let id = "test-japanese";
+    assert!(downloads.prepare_review(id, Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    eventually("the voice has been applied", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        !downloads.is_busy() && downloads.job(id).is_some_and(|job| job.phase == "applied")
+    });
+    let model = downloads.downloaded_models("japanese")[0].clone();
+    std::fs::remove_file(downloads.downloaded_path(id, "model").unwrap()).unwrap();
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    // Consume the rejection before another periodic progress read is due.
+    assert!(run.link.backend().dispatcher().wait_idle(TIMEOUT));
+    let now = Instant::now();
+    eventually("the refusal refreshes the inventory without reopening the page", || {
+        downloads.poll_with(&run.link, Some(config), now);
+        downloads.refusal().is_some() && downloads.downloaded_models("japanese").is_empty()
+    });
+    assert_eq!(downloads.status_of(&model, Some(config)), astarot_ui::model_downloads::ModelStatus::NotDownloaded);
 }

@@ -197,6 +197,11 @@ pub mod endpoint {
 pub struct RequestId(u64);
 
 impl RequestId {
+    #[cfg(test)]
+    pub(crate) fn for_test(id: u64) -> Self {
+        Self(id)
+    }
+
     /// The id as the request line carries it and the answer line repeats it.
     fn wire(self) -> String {
         format!("{REQUEST_ID_PREFIX}{}", self.0)

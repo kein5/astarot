@@ -228,7 +228,8 @@ pub fn normalize_settings(value: &Value) -> Result<Settings, Code> {
     Ok(result)
 }
 
-fn expand_user(value: &str) -> PathBuf {
+/// Expand a leading home directory in a model setting without changing the saved value.
+pub fn expand_user(value: &str) -> PathBuf {
     if value == "~" || value.starts_with("~/") || (cfg!(windows) && value.starts_with("~\\")) {
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
         if let Some(home) = home.filter(|home| !home.is_empty()) {

@@ -519,6 +519,12 @@ impl Core {
         self.capture_endpoint(&settings, source, platform.as_ref()).ok().map(|endpoint| endpoint.name)
     }
 
+    /// Whether a recognition card should wait before offering a model change.
+    /// The apply handler still checks the target under the settings lock.
+    pub fn recognition_models_busy(&self) -> bool {
+        self.realtime_uses_bundled_server() || ASR_SERVERS.iter().any(|&profile| self.speech_servers().is_running(profile))
+    }
+
     /// Whether a source listens on the bundled server (a download may not replace its model).
     pub(crate) fn realtime_uses_bundled_server(&self) -> bool {
         let state = self.realtime().state();

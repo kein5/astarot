@@ -627,8 +627,35 @@ fn tampered_file_cannot_be_applied() {
     fs::write(model_path(&job), b"changed").unwrap();
     let error = s.manager.apply("test-model", text(&job, "job_id"), |_, _| panic!("applied corrupt data")).unwrap_err();
     assert_eq!(code(error), "size_mismatch");
+    assert_eq!(unreadable(&s.manager), ["test-model"]);
     // Still ready: the user can download again or put the file back.
     assert_eq!(phase(&self::job(&s.manager)), "ready");
+}
+
+#[test]
+fn reapplying_a_repaired_file_clears_only_the_failed_hash_check() {
+    let s = setup();
+    start(&s.manager).unwrap();
+    let job = finish(&s.manager);
+    let path = model_path(&job);
+    let apply = || s.manager.apply("test-model", text(&job, "job_id"), |_, _| Ok(()));
+    fs::write(&path, vec![b'x'; CONTENT.len()]).unwrap();
+    assert_eq!(code(apply().unwrap_err()), "hash_mismatch");
+    assert_eq!(unreadable(&s.manager), ["test-model"]);
+    fs::write(&path, CONTENT).unwrap();
+    apply().unwrap();
+    assert!(unreadable(&s.manager).is_empty());
+
+    check(&s.manager).unwrap();
+    let next = finish(&s.manager);
+    fs::write(&path, vec![b'x'; CONTENT.len()]).unwrap();
+    let retry = || s.manager.apply("test-model", text(&next, "job_id"), |_, _| Ok(()));
+    assert_eq!(code(retry().unwrap_err()), "hash_mismatch");
+    s.manager.mark_unreadable(&path);
+    assert_eq!(unreadable(&s.manager), ["test-model"]);
+    fs::write(&path, CONTENT).unwrap();
+    retry().unwrap();
+    assert_eq!(unreadable(&s.manager), ["test-model"]);
 }
 
 #[test]
@@ -638,6 +665,7 @@ fn failed_setting_application_keeps_download_available() {
     let job = finish(&s.manager);
     let error = s.manager.apply("test-model", text(&job, "job_id"), |_, _| Err(Error::Code("settings_changed"))).unwrap_err();
     assert_eq!(code(error), "settings_changed");
+    assert!(unreadable(&s.manager).is_empty());
     assert_eq!(phase(&self::job(&s.manager)), "ready");
     // A stale or unknown job id is refused before anything is verified.
     assert_eq!(code(s.manager.apply("test-model", "other", |_, _| Ok(())).unwrap_err()), "stale_job");
@@ -1108,6 +1136,7 @@ fn a_verification_says_whether_the_files_match_and_leaves_nothing_to_apply() {
     verify(&s.manager).unwrap();
     let job = finish(&s.manager);
     assert_eq!((phase(&job), text(&job, "error_code")), ("failed", "model_files_changed"));
+    assert!(unreadable(&s.manager).is_empty(), "a failed verify keeps the downloaded status");
     assert_eq!(job.get("received_bytes"), Some(&Json::from(CONTENT.len() as u64)), "the bytes hashed are counted");
     assert_eq!(fs::read(&path).unwrap(), changed);
     assert_eq!(s.opened.lock().unwrap().len(), 1);

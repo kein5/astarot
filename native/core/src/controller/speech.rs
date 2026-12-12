@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_speech_server::server::{Binary, Hooks, Launch};
+pub use astarot_speech_server::settings::expand_user as expand_model_path;
 use astarot_speech_server::settings::Settings;
 use astarot_speech_server::{Code, Profile, Stage, StartOptions, State, builds, devices};
 use crate::config::{Setting, keys};

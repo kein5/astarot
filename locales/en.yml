@@ -413,14 +413,14 @@ main_page:
         translation_model: "The translation model is not downloaded yet. Download it in Settings → Translation, or pick another engine under Translator."
         translation_unavailable: "The selected translation model cannot be downloaded yet. Pick another engine under Translator."
         translation_downloading: "The translation model is downloading. You can turn translation on when it finishes."
-        asr_models: "Local speech recognition has no models yet. First-run setup shows the recommended models and their size, and downloads them when you agree."
+        asr_models: "Local speech recognition has no models set yet. Download and apply a speech recognition model and Silero VAD in Settings → Speech recognition (ASR) → On your PC (speech.cpp)."
         ocr_models: "The chat reading models are not downloaded yet. Download them in Settings → Chat reading (OCR) → Recognition models."
         ocr_language: "Chat reading does not support the selected language. Choose another language in Settings → Chat reading (OCR)."
         tts_source: "Nothing is chosen to read aloud. In Settings → Text to speech (TTS), set Chat voice or Realtime microphone speech to something other than Off."
         # #1314 (M-2): text to speech names everything it misses at once.
         tts_output_device: "No output device is chosen for speech. Choose one under \"Output device\" in Settings → Text to speech (TTS)."
         tts_missing: "Text to speech still needs {{items}}. Set them up in Settings → Text to speech (TTS)."
-        tts_model: "No text to speech model yet. Download one in Settings → Text to speech (TTS) → Models and servers."
+        tts_model: "No text to speech model is set yet. Download and apply one in Settings → Text to speech (TTS) → On your PC (speech.cpp)."
         rvc_model: "No conversion model and runtime are set. Set them in Settings → Voice changer (RVC) → Models and runtime."
         rvc_output_device: "No output is chosen for the converted voice. Choose an Output device in Settings → Text to speech (TTS)."
         rvc_route: "The audio route is not the managed virtual microphone. Choose it in Settings → Device → Audio route."
@@ -2059,7 +2059,7 @@ realtime:
 source_models:
   title: "Each input's speech recognition model"
   mic: "Mic input's model"
-  help: "Choose from the speech recognition models on your PC. Get more from the catalog under \"Models and servers\" below."
+  help: "Choose a downloaded model. You can get more from the list below."
   none_on_pc: "No speech recognition model is on your PC yet."
   running: "The models cannot change while an ASR server runs. Turn Mic input and Listening off to stop it."
   unset: "Not set"
@@ -2796,8 +2796,12 @@ model_downloads:
     notice_silero: "Voice activity detection that finds where someone speaks, in any language, for speech.cpp 0.8.0 or later. MIT, by the Silero Team, converted by sakasegawa."
     asr_requirements: "The bundled ASR server needs a VAD model too. While none is set, one is downloaded together with a speech recognition model. A finished download does not start recognition."
     # A recognition model's review that takes the VAD with it (#1266).
+    check_vad: "Silero VAD is already on your PC. Its files will be checked and selected for speech recognition."
+    apply_after_download: "The model will be selected after verification. This will not start the server."
     with_vad: "The bundled ASR server needs a VAD model too, so it is downloaded together with this one."
     # #517: the VAD taken with a recognition model could not be started; its reason comes from model_downloads.errors.
+    superseded_start: "A newer request replaced the download of {{name}}. The original setup stopped. Check which models are in use and select any missing ones."
+    waiting_for_start: "Still waiting for confirmation that the download of {{name}} started."
     with_vad_failed: "The VAD model was not downloaded with this one. {{reason}} Download it from its card under \"{{section}}\"."
     asr_choice: "The models are the ones speech.cpp offers. Each recognizes different languages, listed under the choice. If other players speak languages other than Japanese, choose one that recognizes them, such as Qwen3-ASR. Smaller file types (Q4_K and so on) take less space and memory and may make a few more mistakes; the default is the file speech.cpp itself fetches. Choose which model each input uses under \"Mic input's model\" and \"Listening's model\" above; two different models run on two servers and use more memory. While Mic input has no model, one downloaded here becomes its model."
     # A short plain description per catalog model (catalog row profile.summary).
@@ -2869,8 +2873,14 @@ model_downloads:
         model_download_restriction_unacknowledged: "This model's license restricts its use. Open the download review again and tick the checkbox for that restriction as well."
         stale_job: "This download request is no longer current. Refresh and retry."
         downloads_closed: "The ASTAROT engine is shutting down. Downloading is unavailable."
+        model_progress_waiting: "Waiting for a download progress update. You can keep using the other controls."
+        model_progress_unavailable: "Could not confirm download progress. Check the model status and select the model again."
+        engine_selection_failed: "The model was saved. Select an engine in Speech recognition (ASR) to finish setup."
         download_apply_failed: "The model path could not be saved. Check file access and retry."
         backend_unavailable: "Can't reach the ASTAROT engine. No download has been confirmed."
+        model_apply_unconfirmed: "The model may still be applied. Choosing another model does not cancel this request. Check which model is in use before choosing again."
+        model_check_timeout: "The file check did not respond in time. The model was not applied. Select it again once the check finishes."
+        model_selection_interrupted: "The connection was lost. Check which models are in use and select any missing ones again."
         request_unconfirmed: "This is taking longer than expected. Wait for it to finish, or cancel if the model is still being verified."
 
     headroom: "Memory headroom"
@@ -3042,7 +3052,9 @@ model_catalog:
     use_for:
         label: "Input that uses {{name}}"
         mic: "Use for Mic input"
+        mic_named: "Use for Mic input ({{name}})"
         speaker: "Use for Listening"
+        speaker_named: "Use for Listening ({{name}})"
     # A model already on the PC is used from its card, with no review in between (#1263).
     use: "Use this model"
     # A card pressed anywhere names its model after its button's words, in the button's
@@ -4578,12 +4590,26 @@ cpui:
             # used now.
             engine_not_chosen: "This engine cannot be used now, so the engine from before is still chosen."
             # What the engine row says on this screen: only what can be done on it.
-            engine_desc: "An API engine can be chosen after you register its API key below. \"Local (speech.cpp)\" recognizes speech on your PC with a model downloaded below."
-            # What the local group says on this screen: only the downloads it offers.
-            local_desc: "Audio stays on your PC. Download a model from the list below."
+            engine_desc: "An API engine can be chosen after you register its API key below. \"Local (speech.cpp)\" recognizes speech on your PC with the models chosen under \"On your PC (speech.cpp)\" below."
+            # What the local group says on this screen: downloading and choosing models for speech.cpp.
+            local_desc: "Audio stays on your PC. Download a speech recognition model and Silero VAD below, then choose which models to use."
+            # Top-of-page notice while local speech recognition still misses its model or Silero VAD.
+            server: "Speech recognition server"
+            server_help: "Choose the bundled server to use the models below. Changing servers stops captions for both inputs."
+            choose_engine: "To use the downloaded models, choose “Local (speech.cpp)” as the recognition engine and select the bundled server."
+            setup_needs_both: "Local speech recognition needs a speech recognition model and Silero VAD. Download and apply both under \"On your PC (speech.cpp)\" below, or choose an API engine."
+            setup_needs_model: "No speech recognition model is set yet. Choose or download one under \"On your PC (speech.cpp)\" below."
+            setup_needs_vad: "Silero VAD is not set yet. Choose or download it under \"On your PC (speech.cpp)\" below."
+            # Inline note under the input model selectors while Silero VAD is not yet set.
+            vad_missing_note: "Silero VAD is not set yet. Download and apply it under \"Voice activity detection (VAD)\" below to use local speech recognition."
             # A record timeout longer than the phrase timeout is refused, so it is not sent.
             record_after_phrase: "The record timeout cannot be longer than the phrase timeout. Shorten the record timeout, or lengthen the phrase timeout first."
         tts:
+            # The model chosen for a bundled speech.cpp TTS profile.
+            japanese_model: "Japanese model"
+            multilingual_model: "Multilingual model"
+            model_desc: "Choose from models downloaded under \"On your PC (speech.cpp)\" below."
+            model_none: "No downloaded models yet. Download one under \"On your PC (speech.cpp)\" below."
             description: "Reads typed messages and final microphone translations aloud. Turn on \"Text to speech (TTS)\" in the control panel. With a bundled server selected, turning TTS on starts it and turning TTS off stops it."
             # The state of a bundled speech.cpp server, after the server's name.
             server_state: "{{server}}: {{state}}"

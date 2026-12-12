@@ -12,7 +12,7 @@ use cpui::Ui;
 use segal_cpui::{SegalTheme, focus_when_shown};
 use serde_json::{Value, json};
 
-use crate::core_link::{CoreLink, RequestSlot, endpoint};
+use crate::core_link::{CoreLink, RequestId, RequestSlot, endpoint};
 
 /// How often the state is read while something runs or a request waits.
 pub const POLL_EVERY: Duration = Duration::from_millis(750);
@@ -29,6 +29,7 @@ pub(crate) struct Answers {
     pub states: Vec<Value>,
     /// The start or the stop was answered and accepted.
     pub accepted: bool,
+    pub late_results: Vec<(RequestId, Option<String>)>,
     /// The start or the stop was refused: the core's code, or none where it gave none.
     pub refused: Option<Option<String>>,
     /// The start or the stop has just waited [`REQUEST_WAIT`] without an answer.
@@ -51,11 +52,21 @@ pub(crate) struct Fetch {
     catalog: Catalog,
     state_read: RequestSlot,
     state_asked: Option<Instant>,
+    // Refresh requests can reset state_asked without extending an in-flight read.
+    state_sent: Option<Instant>,
+    missed_reads: u8,
     /// The newest state taken, by the core's number for it.
     observation: Option<u128>,
     /// The start or the stop on its way, and when it was sent.
     request: RequestSlot,
-    request_sent: Option<Instant>,
+    request_sent: Option<(Instant, RequestId)>,
+    download_start: bool,
+    // Late replies refresh the list but cannot authorize an automatic apply.
+    late: Vec<RequestSlot>,
+    // Only the command reply identifies the job we asked for. A newer state read
+    // may already show another job for the same model.
+    accepted_job: Option<String>,
+    requested_model: Option<String>,
     was_ready: bool,
 }
 
@@ -63,6 +74,34 @@ impl Fetch {
     /// Whether a start or a stop waits for its answer.
     pub fn is_pending(&self) -> bool {
         self.request.is_pending()
+    }
+
+    // A model command must be acknowledged in time to authorize follow-up work.
+    // Runtime installation keeps its own existing wait policy.
+    pub fn expire_model_command(&mut self, now: Instant, pending: impl FnOnce(RequestId) -> bool) -> Option<RequestId> {
+        let (sent, id) = self.request_sent?;
+        // A reply already queued before this frame belongs to the regular path.
+        if now.saturating_duration_since(sent) < REQUEST_WAIT || !pending(id) {
+            return None;
+        }
+        self.request_sent = None;
+        self.requested_model = None;
+        self.late.push(std::mem::take(&mut self.request));
+        self.read_state_again();
+        Some(id)
+    }
+
+    /// Only a consented download start may resume after a timeout.
+    pub fn take_expired_download(&mut self) -> Option<RequestSlot> {
+        if self.download_start { self.late.pop() } else { None }
+    }
+
+    pub fn remaining(&self, now: Instant) -> Option<Duration> {
+        self.request_sent.map(|(sent, _)| REQUEST_WAIT.saturating_sub(now.saturating_duration_since(sent)))
+    }
+
+    pub fn awaiting_late_reply(&self) -> bool {
+        !self.late.is_empty()
     }
 
     /// Whether `state` is newer than every state taken before, by the core's number for it. A
@@ -88,15 +127,38 @@ impl Fetch {
             answers.catalog = self.catalog_result(reply.outcome);
         }
         let mut states = Vec::new();
-        if let Some(reply) = self.state_read.poll(link)
-            && let Ok(state) = reply.outcome
-        {
-            states.push(state);
+        if let Some(reply) = self.state_read.poll(link) {
+            self.state_sent = None;
+            match reply.outcome {
+                Ok(state) => {
+                    self.missed_reads = 0;
+                    states.push(state);
+                }
+                Err(_) => self.missed_state(),
+            }
+        } else {
+            self.expire_state(now);
         }
+        self.late.retain_mut(|slot| {
+            if let Some(reply) = slot.poll(link) {
+                let error = match reply.outcome {
+                    Ok(state) => {
+                        states.push(state);
+                        None
+                    }
+                    Err(error) => Some(error.error_code().unwrap_or("download_failed").to_owned()),
+                };
+                answers.late_results.push((reply.id, error));
+            }
+            slot.is_pending()
+        });
         if let Some(reply) = self.request.poll(link) {
             self.request_sent = None;
             match reply.outcome {
                 Ok(state) => {
+                    self.accepted_job = self.requested_model.take().and_then(|id| {
+                        state.get("jobs")?.get(id)?.get("job_id")?.as_str().map(str::to_owned)
+                    });
                     answers.accepted = true;
                     states.push(state);
                 }
@@ -108,13 +170,32 @@ impl Fetch {
             }
         }
         answers.states = states.into_iter().filter(|state| self.is_newer(state)).collect();
-        // Said once. The request is still waited for: the core may yet start the work, and its
-        // answer then brings the job. Meanwhile the state is read on.
-        if self.request_sent.is_some_and(|sent| now.saturating_duration_since(sent) >= REQUEST_WAIT) {
+        if self.request_sent.is_some_and(|(sent, _)| now.saturating_duration_since(sent) >= REQUEST_WAIT) {
             self.request_sent = None;
             answers.unconfirmed = true;
         }
         answers
+    }
+
+    fn expire_state(&mut self, now: Instant) {
+        if self.state_sent.is_some_and(|sent| now.saturating_duration_since(sent) >= REQUEST_WAIT) {
+            self.state_read.cancel();
+            self.missed_state();
+        }
+    }
+
+    fn missed_state(&mut self) {
+        self.state_sent = None;
+        self.missed_reads = self.missed_reads.saturating_add(1);
+        if self.missed_reads == 1 {
+            self.read_state_again();
+        }
+    }
+
+    pub fn progress_unavailable(&mut self) -> bool {
+        if self.missed_reads < 2 { return false; }
+        self.missed_reads = 0;
+        true
     }
 
     /// Reads the catalog once, and the state at first and then while `busy`. Returns how long
@@ -127,6 +208,7 @@ impl Fetch {
         let due = self.state_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY);
         if (self.state_asked.is_none() || busy) && due && !self.state_read.is_pending() {
             self.state_asked = Some(now);
+            self.state_sent = Some(now);
             self.state_read.send(link, &endpoint::get_data(state), None);
         }
         // A read on its way is not sent again: its answer wakes the screen, so until then no
@@ -136,7 +218,8 @@ impl Fetch {
         } else {
             self.state_asked.map_or(Duration::ZERO, |asked| (asked + POLL_EVERY).saturating_duration_since(now))
         };
-        busy.then_some(wait)
+        let timeout = self.state_sent.map(|sent| REQUEST_WAIT.saturating_sub(now.saturating_duration_since(sent)));
+        if busy { Some(wait.min(timeout.unwrap_or(wait))) } else { timeout }
     }
 
     fn catalog_result(&mut self, result: Result<Value, crate::core_link::CoreError>) -> Option<Value> {
@@ -181,8 +264,15 @@ impl Fetch {
 
     /// Sends a start or a stop (`/run/<name>`).
     pub fn send(&mut self, link: &CoreLink, name: &str, request: &Value, now: Instant) {
-        self.request.send(link, &endpoint::run(name), Some(request));
-        self.request_sent = Some(now);
+        self.download_start = name == "start_model_download";
+        self.accepted_job = None;
+        self.requested_model = request.get("id").and_then(Value::as_str).map(str::to_owned);
+        let id = self.request.send(link, &endpoint::run(name), Some(request));
+        self.request_sent = Some((now, id));
+    }
+
+    pub fn accepted_job(&self) -> Option<&str> {
+        self.accepted_job.as_deref()
     }
 
     /// Stops the job `job_id` of `id` (`/run/<name>`).
@@ -276,11 +366,24 @@ pub(crate) use fetched;
 /// runs, and takes the answers. Starts nothing. A core that came or went starts the list anew.
 /// Returns how long until the next read is due, or none while nothing runs.
 pub(crate) fn poll<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant) -> Option<Duration> {
-    let ready = link.is_ready();
+    poll_while(list, link, now, T::is_busy, |list| *list = T::default(), |_, _, _| {})
+}
+
+/// Capture interrupted work at the same transition that clears the list.
+pub(crate) fn sync_ready<T: Fetched>(list: &mut T, ready: bool, reset: impl FnOnce(&mut T)) {
     if ready != list.fetch().was_ready {
-        *list = T::default();
+        reset(list);
         list.fetch().was_ready = ready;
     }
+}
+
+/// Reading progress can outlive the timeout that releases a page's controls.
+pub(crate) fn poll_while<T: Fetched>(
+    list: &mut T, link: &CoreLink, now: Instant, keep_reading: impl FnOnce(&T) -> bool, reset: impl FnOnce(&mut T),
+    mut late_reply: impl FnMut(&mut T, RequestId, Option<String>),
+) -> Option<Duration> {
+    let ready = link.is_ready();
+    sync_ready(list, ready, reset);
     if !ready {
         return None;
     }
@@ -291,6 +394,9 @@ pub(crate) fn poll<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant) -> O
     for state in &answers.states {
         list.apply_state(state);
     }
+    for (id, error) in answers.late_results {
+        late_reply(list, id, error);
+    }
     if let Some(code) = answers.refused {
         list.refused(code.unwrap_or_else(|| T::FAILED.to_owned()));
     } else if answers.unconfirmed {
@@ -298,7 +404,7 @@ pub(crate) fn poll<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant) -> O
     } else if answers.accepted {
         list.accepted();
     }
-    let busy = list.is_busy();
+    let busy = keep_reading(list);
     list.fetch().ask(link, now, T::CATALOG, T::STATE, busy)
 }
 
@@ -380,6 +486,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_cancel_and_a_check_have_independent_deadlines() {
+        let now = Instant::now();
+        let mut check = Fetch { request_sent: Some((now, RequestId::for_test(1))), requested_model: Some("voice".into()), ..Fetch::default() };
+        let mut cancel = Fetch { request_sent: Some((now + Duration::from_secs(2), RequestId::for_test(2))), ..Fetch::default() };
+        assert!(check.expire_model_command(now + REQUEST_WAIT, |_| false).is_none());
+        assert!(!check.awaiting_late_reply());
+        assert_eq!(check.expire_model_command(now + REQUEST_WAIT, |_| true), Some(RequestId::for_test(1)));
+        assert!(cancel.expire_model_command(now + REQUEST_WAIT, |_| true).is_none());
+        assert!(check.requested_model.is_none());
+        assert!(check.awaiting_late_reply());
+        assert_eq!(cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(2), |_| true), Some(RequestId::for_test(2)));
+        assert!(cancel.expire_model_command(now + REQUEST_WAIT + Duration::from_secs(3), |_| true).is_none());
+    }
+
+    #[test]
     fn an_older_state_is_not_taken_after_a_newer_one() {
         let mut fetch = Fetch::default();
         let state = |id: &str| json!({ "observation_id": id });
@@ -389,6 +510,20 @@ mod tests {
         assert!(fetch.is_newer(&state("6")));
         assert!(fetch.is_newer(&json!({})), "a state without a number is taken");
         assert!(!fetch.is_newer(&state("5")));
+    }
+
+    #[test]
+    fn a_missing_progress_reply_allows_one_new_read_then_reports_failure() {
+        let now = Instant::now();
+        let mut fetch = Fetch { state_sent: Some(now), state_asked: Some(now), ..Fetch::default() };
+        fetch.expire_state(now + REQUEST_WAIT);
+        assert!(fetch.state_asked.is_none());
+        assert!(!fetch.progress_unavailable());
+        fetch.state_sent = Some(now + REQUEST_WAIT);
+        fetch.read_state_again();
+        fetch.expire_state(now + REQUEST_WAIT * 2);
+        assert!(fetch.progress_unavailable());
+        assert!(!fetch.progress_unavailable());
     }
 
     #[test]

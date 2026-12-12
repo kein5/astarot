@@ -29,7 +29,7 @@ use astarot_core::config::Config;
 use astarot_i18n::keys::config_page::common as common_text;
 use astarot_i18n::keys::config_page::transcription as text;
 use astarot_i18n::keys::cpui::settings::transcription as own_text;
-use astarot_i18n::keys::{config_page, model_downloads as download_text, transcription_consent};
+use astarot_i18n::keys::{config_page, model_downloads as download_text, realtime as realtime_text, source_models, speech_servers, transcription_consent};
 use astarot_i18n::{Key, tr};
 use astarot_platform::UrlOpener;
 use cpui::Ui;
@@ -37,7 +37,7 @@ use segal_cpui::{ReadoutTone, SegalTheme, setting_group, setting_row_with_focus,
 use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, endpoint};
-use crate::model_downloads::ModelDownloads;
+use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::setting_rows::{
     CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyRow, SliderRow, Sliders, SwitchRow, TextSpec, Texts, Writes, choice_row, key_row, key_write, said_under, slider_row, switch_row, text_field,
 };
@@ -46,6 +46,9 @@ use crate::settings_frame::{PageUi, sections};
 /// The rows of the page, by their ids among the settings the search finds.
 pub mod rows {
     pub const ENGINE: &str = "transcription.engine";
+    pub const SERVER: &str = "transcription.server";
+    pub const MIC_MODEL: &str = "transcription.mic_model";
+    pub const LISTENING_MODEL: &str = "transcription.listening_model";
     pub const DOWNLOADS: &str = "transcription.downloads";
     pub const GROQ_KEY: &str = "transcription.groq_whisper_auth_key";
     pub const GROQ_MODEL: &str = "transcription.select_groq_whisper_model";
@@ -280,7 +283,6 @@ pub fn timeouts_hold(record: i64, phrase: i64) -> bool {
 }
 
 /// The page over a [`CoreLink`].
-#[derive(Default)]
 pub struct TranscriptionPage {
     /// The address of one's own Whisper server last sent, and one the core did not save alone
     /// because a key is saved: a key typed after it goes with it.
@@ -296,17 +298,47 @@ pub struct TranscriptionPage {
     texts: Texts,
     sliders: Sliders,
     downloads: ModelDownloads,
+    /// Which catalog groups under "On your PC (speech.cpp)" are unfolded.
+    vad_open: bool,
+    asr_open: bool,
+    diarization_open: bool,
     /// The engine that was asked for, until the core has answered.
     engine_asked: Option<String>,
     /// The engine the core kept instead of the one asked for.
     engine_not_chosen: bool,
     /// Why a count was not sent, by its row.
     count_problem: Option<(&'static str, String)>,
-    /// What the rows of the download list answered in this frame, for the review after them.
-    pressed: (Option<String>, Option<String>),
+    /// What the rows of the download list answered in this frame, for the review/apply after them.
+    pressed: RowAction,
     /// A link that could not be opened, said with its address.
     link_failed: Option<String>,
     was_ready: bool,
+}
+
+impl Default for TranscriptionPage {
+    fn default() -> Self {
+        Self {
+            custom_sent: None,
+            custom_unsaved: None,
+            custom_key_pair: None,
+            shown: false,
+            writes: Writes::default(),
+            texts: Texts::default(),
+            sliders: Sliders::default(),
+            downloads: ModelDownloads::default(),
+            // Silero VAD and ASR models are open by default so both are immediately reachable;
+            // speaker diarization is optional and starts folded.
+            vad_open: true,
+            asr_open: true,
+            diarization_open: false,
+            engine_asked: None,
+            engine_not_chosen: false,
+            count_problem: None,
+            pressed: RowAction::default(),
+            link_failed: None,
+            was_ready: false,
+        }
+    }
 }
 
 impl TranscriptionPage {
@@ -324,12 +356,22 @@ impl TranscriptionPage {
         self.engine_not_chosen
     }
 
+    /// Continues driving an in-flight download, apply or companion Silero VAD step even while the
+    /// user is viewing another page.
+    pub fn poll_background(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
+        if !self.downloads.has_workflow() {
+            return None;
+        }
+        self.downloads.poll_with(link, Some(config), now)
+    }
+
     /// Once a frame while the page is shown: takes the answers, and the download catalog's.
     /// Returns how long until the next look.
     pub fn poll(&mut self, link: &CoreLink, config: &Config, now: Instant) -> Option<Duration> {
         let ready = link.is_ready();
         if ready != self.was_ready {
-            *self = Self { was_ready: ready, ..Self::default() };
+            self.downloads.reset_for_link();
+            *self = Self { was_ready: ready, downloads: std::mem::take(&mut self.downloads), ..Self::default() };
         }
         if !ready {
             return None;
@@ -365,8 +407,8 @@ impl TranscriptionPage {
         {
             self.engine_not_chosen = self.writes.refusal(rows::ENGINE).is_none() && config.transcription().engine.as_deref() != Some(asked.as_str());
         }
-        let wait = self.downloads.poll(link, now);
-        let waiting = [rows::ENGINE, rows::MIC_WORD_FILTER].iter().any(|row| self.writes.is_pending(row));
+        let wait = self.downloads.poll_with(link, Some(config), now);
+        let waiting = [rows::ENGINE, rows::MIC_WORD_FILTER, rows::LISTENING_MODEL, rows::SERVER].iter().any(|row| self.writes.is_pending(row));
         match (wait, waiting) {
             (Some(wait), _) => Some(wait),
             (None, true) => Some(Duration::from_millis(100)),
@@ -453,14 +495,23 @@ impl TranscriptionPage {
                 if engine.as_deref().is_some_and(|engine| engine != LOCAL_ENGINE) {
                     note(ui, theme, &text::ENGINE_NOT_IN_USE.to_string(), false);
                 }
+                self.show_local_models(ui, theme, page, config, link, ready, now);
                 describe(ui, theme, &download_text::HELP.to_string());
-                // Nothing is downloaded from here: each row opens its review.
-                let ids: Vec<String> = self.downloads.models().iter().filter(|model| model.target == "asr").map(|model| model.id.clone()).collect();
                 if let Some(refusal) = self.downloads.refusal() {
                     status_readout(ui, theme, ReadoutTone::Failed, &refusal);
                 }
                 self.downloads.use_devices(config);
-                self.pressed = self.downloads.show_rows(ui, theme, link, &mut |control| page.tab_stop(control), Some(&ids));
+                let mut action = RowAction::default();
+                if self.downloads.models().is_empty() {
+                    ui.text(tr!(download_text::LOADING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+                } else {
+                    // Silero VAD sits first so it is always visible without scrolling past the
+                    // recognition model list; diarization is optional and folded by default.
+                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "vad", &mut self.vad_open));
+                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "asr", &mut self.asr_open));
+                    action.merge(self.downloads.show_group(ui, theme, Some(config), link, &mut |control| page.tab_stop(control), "diarization", &mut self.diarization_open));
+                }
+                self.pressed = action;
             });
         });
 
@@ -539,7 +590,125 @@ impl TranscriptionPage {
             ui.request_repaint();
         }
         let pressed = std::mem::take(&mut self.pressed);
-        self.downloads.after_rows(ui, theme, link, urls, now, pressed);
+        self.downloads.after_rows(ui, theme, Some(config), link, urls, now, pressed);
+    }
+
+    /// The downloaded speech.cpp models chosen for Mic input and Listening, and a warning while
+    /// Silero VAD is still unset.
+    #[allow(clippy::too_many_arguments)]
+    fn show_local_models(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, config: &Config, link: Option<&CoreLink>, ready: bool, now: Instant) {
+        let realtime = config.get("REALTIME_ASR_SETTINGS");
+        let server = realtime["server"].as_str().unwrap_or("external");
+        let options = [("bundled", speech_servers::BUNDLED), ("external", speech_servers::EXTERNAL)]
+            .map(|(id, label)| (id.to_owned(), label.to_string()));
+        let row = ChoiceRow {
+            id: rows::SERVER,
+            label: own_text::SERVER,
+            description: Some(own_text::SERVER_HELP),
+            value: server,
+            options: &options,
+            disabled: !ready || self.writes.is_pending(rows::SERVER),
+            refusal: self.writes.refusal(rows::SERVER),
+        };
+        if let Some(chosen) = choice_row(ui, theme, page, row)
+            && let Some(link) = link
+        {
+            self.writes.send(link, rows::SERVER, &endpoint::set_data("realtime_asr_settings"), Some(&json!({ "server": chosen })));
+        }
+        let speech = config.get("SPEECH_SERVER_SETTINGS");
+        let asr = &speech["profiles"]["asr"];
+        let mic_path = asr.get("model").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+        let listening_path = asr.get("listening_model").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+        let vad_path = asr.get("vad_model").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+        let downloaded: Vec<(String, String)> = self.downloads.downloaded_models("asr").into_iter().map(|model| (model.id.clone(), model.name.clone())).collect();
+        let mic_match = self.downloads.find_by_path("asr", &mic_path).map(|model| (model.id.clone(), model.name.clone()));
+        let listening_match = self.downloads.find_by_path("asr", &listening_path).map(|model| (model.id.clone(), model.name.clone()));
+        let busy = self.downloads.is_busy() || link.is_some_and(|link| link.backend().core().recognition_models_busy());
+
+        // Mic input's model: unset, own file (if saved outside catalog), and downloaded catalog models.
+        let mut mic_options: Vec<(String, String)> = Vec::new();
+        let mic_value = if let Some((id, _)) = &mic_match {
+            id.clone()
+        } else if mic_path.is_empty() {
+            mic_options.push((String::new(), source_models::UNSET.to_string()));
+            String::new()
+        } else {
+            mic_options.push((mic_path.clone(), realtime_text::LISTENING_OWN_FILE.to_string()));
+            mic_path.clone()
+        };
+        mic_options.extend(downloaded.iter().cloned());
+        let mic_disabled = !ready || busy || downloaded.is_empty();
+        let mic_row = ChoiceRow {
+            id: rows::MIC_MODEL,
+            label: source_models::MIC,
+            description: Some(source_models::HELP),
+            value: &mic_value,
+            options: &mic_options,
+            disabled: mic_disabled,
+            refusal: None,
+        };
+        if let Some(chosen) = choice_row(ui, theme, page, mic_row)
+            && downloaded.iter().any(|(id, _)| *id == chosen)
+            && let Some(link) = link
+        {
+            self.downloads.use_model(link, &chosen, false, config, now);
+            ui.request_repaint();
+        }
+
+        // Listening's model: same as Mic input, own file, and downloaded catalog models.
+        let same_label = match &mic_match {
+            Some((_, name)) => tr!(realtime_text::LISTENING_SAME_NAMED, model = name).to_string(),
+            None => realtime_text::LISTENING_SAME.to_string(),
+        };
+        let listening_apart = !listening_path.is_empty();
+        let mut listening_options: Vec<(String, String)> = vec![(String::new(), same_label)];
+        let listening_value = if !listening_apart {
+            String::new()
+        } else if let Some((id, _)) = &listening_match {
+            id.clone()
+        } else {
+            listening_options.push((listening_path.clone(), realtime_text::LISTENING_OWN_FILE.to_string()));
+            listening_path.clone()
+        };
+        for (id, name) in &downloaded {
+            if mic_match.as_ref().is_none_or(|(mic_id, _)| mic_id != id) || listening_apart {
+                listening_options.push((id.clone(), name.clone()));
+            }
+        }
+        let listening_pending = self.writes.is_pending(rows::LISTENING_MODEL);
+        let listening_refusal = self.writes.refusal(rows::LISTENING_MODEL).map(str::to_owned);
+        let listening_disabled = !ready || busy || listening_pending || (downloaded.is_empty() && !listening_apart);
+        let listening_row = ChoiceRow {
+            id: rows::LISTENING_MODEL,
+            label: realtime_text::LISTENING_MODEL,
+            description: Some(realtime_text::LISTENING_MODEL_HELP),
+            value: &listening_value,
+            options: &listening_options,
+            disabled: listening_disabled,
+            refusal: listening_refusal.as_deref(),
+        };
+        if let Some(chosen) = choice_row(ui, theme, page, listening_row)
+            && let Some(link) = link
+        {
+            if chosen.is_empty() {
+                self.writes.send(
+                    link,
+                    rows::LISTENING_MODEL,
+                    &endpoint::set_data("speech_server_settings"),
+                    Some(&json!({ "profiles": { "asr": { "listening_model": "" } } })),
+                );
+            } else if downloaded.iter().any(|(id, _)| *id == chosen) {
+                self.downloads.use_model(link, &chosen, true, config, now);
+            }
+            ui.request_repaint();
+        }
+
+        if downloaded.is_empty() && !self.downloads.models().is_empty() {
+            describe(ui, theme, &source_models::NONE_ON_PC.to_string());
+        }
+        if vad_path.is_empty() {
+            status_readout(ui, theme, ReadoutTone::Warning, &own_text::VAD_MISSING_NOTE.to_string());
+        }
     }
 
     /// The engine: one of the ones the core can use now, and the ones it cannot with what they
