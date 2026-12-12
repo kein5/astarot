@@ -34,6 +34,7 @@ use support::{Run, Stage, TIMEOUT, eventually};
 
 /// Hosts the frame of the settings over a running core, as the settings window does.
 struct Host {
+    applied_language: String,
     frame: SettingsFrame,
     link: Arc<CoreLink>,
     theme: SegalTheme,
@@ -119,6 +120,7 @@ impl Host {
 
 impl App for Host {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        let before = astarot_i18n::language();
         let theme = self.theme;
         let (width, _) = ui.window_size();
         let link = Arc::clone(&self.link);
@@ -258,6 +260,8 @@ impl App for Host {
                 }
             });
         });
+        assert_eq!(astarot_i18n::language(), before, "a selector must not preview an unconfirmed language");
+        astarot_ui::settings::apply_saved_language(ui, config, &mut self.applied_language);
         self.frame = frame;
     }
 }
@@ -272,7 +276,8 @@ fn stage_on(run: &Run, page: PageId) -> Stage<Host> {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut frame = SettingsFrame::new();
     frame.open_page(page);
-    let host = Host { frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
+    let applied_language = config.read(keys::UI_LANGUAGE);
+    let host = Host { applied_language, frame, link: Arc::clone(&run.link), theme, vrchat: VrchatPage::new(), captions: CaptionsPage::new(), desktop: None, desktop_toggles: Vec::new(), updater_page: UpdaterPage::new(), updater: Arc::new(ByHand), urls: RecordingUrlOpener::default(), advanced: AdvancedPage::new(), device: DevicePage::new(), appearance: AppearancePage::new(), caption_families: caption_families(), dialogs: Arc::new(QueuedDialogs::new()), hotkeys: HotkeysPage::new(), keys: Arc::new(KeysOnRecord::default()), ocr: OcrPage::new(), translation: TranslationPage::new(), transcription: TranscriptionPage::new(), tts: TtsPage::new(), rvc: RvcPage::new(), saved_phrases: SavedPhrasesPage::new(), experimental: ExperimentalPage::new() };
     Stage::new(host, theme.to_cpui_theme(), 900.0, 2800.0)
 }
 
@@ -1458,22 +1463,27 @@ fn the_language_the_theme_and_the_reading_aids_are_saved_by_the_core() {
     assert_eq!(theme_of(&stage)["preset"], "custom");
     assert_eq!(theme_of(&stage)["custom"]["base"], own["base"]);
 
-    // The language: saved, and offered with a restart, since the screen keeps the one it has.
+    // The language: saved and applied immediately without requiring a restart.
     stage.frames_until("the rows are free again", |stage| !stage.node(Role::ComboBox, "UI language").is_disabled());
     stage.tab_to(Role::ComboBox, "UI language");
     stage.key(Key::Down);
-    stage.frames_until("the core saves the language", |stage| stage.app.config().read(keys::UI_LANGUAGE) == "ja");
+    stage.frames_until("the saved language reaches the screen", |stage| {
+        stage.app.config().read(keys::UI_LANGUAGE) == "ja" && stage.app.applied_language == "ja"
+    });
+    assert_eq!(astarot_i18n::language(), "ja", "UI language switches immediately");
+    stage.frames_until("Japanese labels appear immediately", |stage| stage.find(Role::Button, "詳細設定").is_some());
     let restart_now = astarot_i18n::keys::config_page::common::restart_offer::RESTART_NOW.to_string();
-    stage.frames_until("a restart is offered", |stage| stage.find(Role::Button, &restart_now).is_some());
+    assert!(stage.find(Role::Button, &restart_now).is_none(), "no restart offer for UI language");
 
     // Behind "More settings": how the message box sends, and the reading aids.
-    stage.click(Role::Button, "More settings");
-    let send = "Send message button";
-    stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, send).is_disabled());
-    stage.tab_to(Role::ComboBox, send);
+    stage.click(Role::Button, "詳細設定");
+    let send = astarot_i18n::keys::config_page::appearance::send_message_button_type::LABEL.to_string();
+    stage.frames_until("the rows take a change", |stage| !stage.node(Role::ComboBox, &send).is_disabled());
+    stage.tab_to(Role::ComboBox, &send);
     stage.key(Key::Down);
     stage.frames_until("the core saves how it sends", |stage| stage.app.config().read(keys::SEND_MESSAGE_BUTTON_TYPE) == "show_and_disable_enter_key");
-    stage.tab_to(Role::Switch, "Show hiragana");
+    let hiragana = astarot_i18n::keys::config_page::others::convert_message_to_hiragana::LABEL.to_string();
+    stage.tab_to(Role::Switch, &hiragana);
     stage.key(Key::Space);
     stage.frames_until("the core saves the reading aid", |stage| stage.app.config().read(keys::CONVERT_MESSAGE_TO_HIRAGANA));
     assert!(!stage.app.config().read(keys::CONVERT_MESSAGE_TO_ROMAJI));
@@ -2128,17 +2138,22 @@ fn a_phrase_is_saved_by_itself_and_its_audio_is_chosen_and_removed() {
 fn a_feature_is_turned_on_and_the_avatar_links_names_are_checked_before_they_are_saved() {
     let _language = astarot_i18n::testing::use_language("en");
     use astarot_i18n::keys::config_page::experimental_features::items::avatar_parameters as avatar;
-    let run = Run::start();
+    let run = Run::start_with(|settings, _| {
+        settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "talk_ai_proxy": true });
+    });
     run.ready();
     let mut stage = stage_on(&run, PageId::ExperimentalFeatures);
     let features = |stage: &Stage<Host>| stage.app.config().read_json(keys::EXPERIMENTAL_FEATURES);
 
-    // The avatar link's switch, with the keyboard: only that feature is turned on.
+    let hidden = astarot_i18n::keys::config_page::experimental_features::items::talk_ai_proxy::LABEL.to_string();
+    assert!(stage.find(Role::Switch, &hidden).is_none());
+    // Turning on the avatar link leaves the hidden setting alone.
     let link_switch = avatar::LABEL.to_string();
     stage.tab_to(Role::Switch, &link_switch);
     stage.key(Key::Space);
     stage.frames_until("the core saves the feature", |stage| features(stage)["avatar_parameters"] == serde_json::json!(true));
     assert_eq!(features(&stage)["saved_phrases"], serde_json::json!(false));
+    assert_eq!(features(&stage)["talk_ai_proxy"], serde_json::json!(true));
     stage.frames_until("its parts show", |stage| stage.find(Role::Switch, &avatar::controls::LABEL.to_string()).is_some());
 
     // A part turned off: saved, and its names go.
@@ -2275,6 +2290,7 @@ fn rvc_a_change_on_its_way_when_the_core_ends_is_not_waited_for() {
 /// the tooltip shows.
 #[test]
 fn a_control_that_opens_its_rows_tooltip_is_described_by_its_words() {
+    let _language = astarot_i18n::testing::use_language("en");
     use astarot_ui::settings_frame::{PAGES, SETTINGS};
     let run = Run::start_with(|settings, _| {
         settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "saved_phrases": true, "talk_ai_proxy": true, "avatar_parameters": true });

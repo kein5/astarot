@@ -344,20 +344,23 @@ fn every_page_is_reached_from_the_menu_in_both_languages() {
         // The menu is a navigation landmark, and its pages are the catalog's, in its order.
         let menu = astarot_i18n::keys::config_page::SIDE_MENU_LABEL.to_string();
         assert!(stage.find(Role::Navigation, &menu).is_some(), "{language}: the menu is named {menu}");
-        let all: Vec<String> = PageId::all().map(label).collect();
+        let visible: Vec<PageId> = PageId::all().filter(|page| !page.spec().hidden).collect();
+        let all: Vec<String> = visible.iter().copied().map(label).collect();
         assert_eq!(stage.labels(Role::Link), all, "{language}");
-        assert_eq!(all.len(), 16);
+        assert_eq!(all.len(), 15);
+        assert!(stage.find(Role::Link, &label(PageId::TalkAi)).is_none(), "{language}: Talk AI stub stays hidden");
         // Its groups carry their names, in their order.
         for group in PageGroup::ALL {
             let name = group.label().to_string();
             let node = stage.node(Role::Group, &name);
-            // The group's name and its pages.
-            assert_eq!(node.children().len(), 1 + group.pages().count(), "{language}: {name}");
+            // The group's name and its visible pages.
+            let count = group.pages().filter(|page| !page.spec().hidden).count();
+            assert_eq!(node.children().len(), 1 + count, "{language}: {name}");
         }
 
         // The settings open on the first page of the menu.
         assert_eq!(stage.frame().page(), PageId::Translation);
-        for page in PageId::all().collect::<Vec<_>>().into_iter().rev() {
+        for page in visible.into_iter().rev() {
             let name = label(page);
             stage.click(Role::Link, &name);
             assert_eq!(stage.frame().page(), page, "{language}: {name}");
@@ -398,8 +401,11 @@ fn a_feature_shows_its_name_without_the_bracket_and_keeps_the_whole_as_its_name(
     // the name before the bracket (`split_feature_label`).
     assert!(stage.find(Role::Link, "テキスト読み上げ（TTS）").is_some());
     assert!(stage.find(Role::Link, "テキスト読み上げ").is_none());
-    // Every row of the menu is one height.
-    let heights: Vec<f32> = PageId::all().map(|page| stage.rect(Role::Link, &label(page)).h).collect();
+    // Every visible row of the menu is one height.
+    let heights: Vec<f32> = PageId::all()
+        .filter(|page| !page.spec().hidden)
+        .map(|page| stage.rect(Role::Link, &label(page)).h)
+        .collect();
     assert!(heights.windows(2).all(|pair| pair[0] == pair[1]), "{heights:?}");
 }
 
@@ -623,7 +629,7 @@ fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
     let mut stage = Stage::tall();
     let config = Arc::clone(&stage.app.config);
     let uses = "Used for: VR and desktop · Everything. Choose the features the main page and this menu show";
-    assert_eq!(stage.labels(Role::Link).len(), 16);
+    assert_eq!(stage.labels(Role::Link).len(), 15);
     assert!(stage.find(Role::CheckBox, "Translation").is_none(), "the lists are closed at first");
     let others = |config: &Config| -> Vec<(String, Value)> {
         config.values().into_iter().filter(|(key, _)| key != "USAGE_PRESETS" && key != "USAGE_ENVIRONMENT").collect()
@@ -646,15 +652,15 @@ fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
     assert_eq!(config.read(keys::USAGE_PRESETS), ["voice_changer"]);
     let pages = |stage: &Stage| -> Vec<String> { stage.labels(Role::Link) };
     let expected = |ids: &[PageId]| -> Vec<String> { ids.iter().copied().map(label).collect() };
-    use PageId::{AboutVrct, AdvancedSettings, Appearance, Device, ExperimentalFeatures, Hotkeys, Rvc, SavedPhrases, TalkAi, Translation, Updater};
+    use PageId::{AboutVrct, AdvancedSettings, Appearance, Device, ExperimentalFeatures, Hotkeys, Rvc, SavedPhrases, Translation, Updater};
     // The page open now stays in the menu, though the use does not show it. So does
     // Experimental, which holds a feature the user turned on (the saved phrases).
     assert_eq!(
         pages(&stage),
-        expected(&[Translation, TalkAi, SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, ExperimentalFeatures, AboutVrct])
+        expected(&[Translation, SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, ExperimentalFeatures, AboutVrct])
     );
     stage.click(Role::Link, &label(Rvc));
-    let without_more = expected(&[TalkAi, SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, ExperimentalFeatures, AboutVrct]);
+    let without_more = expected(&[SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, ExperimentalFeatures, AboutVrct]);
     assert_eq!(pages(&stage), without_more);
     // A group left without a page has no heading: only the voice changer is left in its group.
     assert_eq!(stage.node(Role::Group, "Voice and reading").children().len(), 2);
@@ -665,7 +671,7 @@ fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
     assert!(stage.frame().shows_more_pages());
     assert_eq!(
         pages(&stage),
-        expected(&[TalkAi, SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, AdvancedSettings, ExperimentalFeatures, AboutVrct])
+        expected(&[SavedPhrases, Rvc, Device, Appearance, Hotkeys, Updater, AdvancedSettings, ExperimentalFeatures, AboutVrct])
     );
     stage.click(Role::Button, "Hide more pages");
     assert_eq!(pages(&stage), without_more);
@@ -681,10 +687,10 @@ fn the_uses_choose_the_pages_of_the_menu_and_change_no_other_setting() {
     assert_eq!(pages(&stage), shown);
     assert!(stage.find(Role::Button, "Used for: Desktop · Translation, Voice changer (RVC). Choose the features the main page and this menu show").is_some());
 
-    // "Everything" clears the specific uses and shows every page again.
+    // "Everything" clears the specific uses and shows every available page again.
     stage.click(Role::CheckBox, "Everything");
     assert_eq!(config.read(keys::USAGE_PRESETS), ["all"]);
-    assert_eq!(pages(&stage).len(), 16);
+    assert_eq!(pages(&stage).len(), 15);
     assert!(stage.find(Role::Button, more).is_none(), "nothing waits behind it");
 
     // Picking a use changed what is shown and nothing else.
@@ -817,7 +823,6 @@ fn tab_goes_through_the_search_the_uses_the_menu_and_the_page_and_back() {
             uses,
             // The page open now, though the use picked does not show it.
             "Translation",
-            "Talk AI",
             "Saved phrases",
             "Voice changer (RVC)",
             "Device",
@@ -921,9 +926,9 @@ fn the_menu_and_the_page_stay_inside_the_window_at_every_size_and_scale() {
                 assert!(layout.menu.y + layout.menu.h <= height + 0.5, "{at}");
                 assert!(layout.page.h >= 100.0, "{at}: the page keeps a usable height");
             }
-            // Every page is in the menu, each named in full, at any width.
-            assert_eq!(stage.labels(Role::Link).len(), 16, "{at}");
-            for page in PageId::all() {
+            // Every available page is in the menu, each named in full, at any width.
+            assert_eq!(stage.labels(Role::Link).len(), 15, "{at}");
+            for page in PageId::all().filter(|page| !page.spec().hidden) {
                 let row = stage.rect(Role::Link, &label(page));
                 assert!(row.x >= layout.menu.x && row.x + row.w <= layout.menu.x + layout.menu.w + 0.5, "{at}: {row:?}");
             }
@@ -1053,10 +1058,16 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         app.settings_frame_mut().open_page(page);
         let _ = ctx.frame(&mut target, app);
         let _ = ctx.frame(&mut target, app);
-        ctx.accessibility().nodes.iter().filter_map(|(_, n)| n.value().or(n.label()).map(str::to_owned)).collect()
+        ctx.accessibility()
+            .nodes
+            .iter()
+            .flat_map(|(_, n)| [n.value(), n.label()])
+            .flatten()
+            .map(str::to_owned)
+            .collect()
     };
     let pending = "このページの設定は、まだ用意できていません。";
-    for page in PageId::all() {
+    for page in PageId::all().filter(|page| !page.spec().hidden) {
         let texts = draw(&mut app, page);
         let has = |words: &str| texts.iter().any(|text| text == words);
         // The translation group on Translation, the display group on Appearance, the models
@@ -1069,10 +1080,13 @@ fn the_settings_window_keeps_its_groups_on_the_pages_of_the_tauri_ui() {
         assert_eq!(has("既定モデルのダウンロード"), page == PageId::AdvancedSettings, "{}: {texts:?}", page.id());
         // The VRChat page has its switches whether or not a core runs.
         assert_eq!(has("VRChatにメッセージを送信する"), page == PageId::Vrchat, "{}: {texts:?}", page.id());
-        let drawn = matches!(page, PageId::Translation | PageId::Transcription | PageId::Tts | PageId::Vrchat | PageId::Vr | PageId::Device | PageId::Hotkeys | PageId::Ocr | PageId::Appearance | PageId::Updater | PageId::AdvancedSettings | PageId::ExperimentalFeatures | PageId::Rvc | PageId::SavedPhrases | PageId::AboutVrct);
-        assert_eq!(has(pending), !drawn, "{}", page.id());
-        // The status line under the settings stays on every page.
-        assert!(texts.iter().any(|text| text.starts_with("設定を読み込みました")), "{}: {texts:?}", page.id());
+        assert!(!has(pending), "{}: no unimplemented stub page is reachable", page.id());
+        // The top bar keeps Stop speech and Mute on every page, and shows the immediate-apply
+        // notice on every page except About; the diagnostic status footer stays hidden in normal mode.
+        assert!(has("読み上げを停止"), "{}: {texts:?}", page.id());
+        assert!(has("ASTAROTの音声出力をミュート"), "{}: {texts:?}", page.id());
+        assert_eq!(has("このページの変更はすぐに反映されます"), page != PageId::AboutVrct, "{}: {texts:?}", page.id());
+        assert!(!texts.iter().any(|text| text.starts_with("設定を読み込みました")), "{}: {texts:?}", page.id());
     }
 }
 
@@ -1670,9 +1684,8 @@ fn the_experimental_features_and_the_check_at_start_keep_their_sentence_on_scree
     use astarot_i18n::keys::app_update;
     use astarot_i18n::keys::config_page::experimental_features::items;
     use astarot_i18n::keys::cpui::settings::experimental_features as cpui_experimental;
-    let rows: [LeadRow; 4] = [
+    let rows: [LeadRow; 3] = [
         ("experimental_features.saved_phrases", items::saved_phrases::LABEL, items::saved_phrases::LEAD, cpui_experimental::SAVED_PHRASES_DESC),
-        ("experimental_features.talk_ai_proxy", items::talk_ai_proxy::LABEL, items::talk_ai_proxy::LEAD, items::talk_ai_proxy::DESC),
         ("experimental_features.avatar_parameters", items::avatar_parameters::LABEL, items::avatar_parameters::LEAD, items::avatar_parameters::DESC),
         ("updater.check_at_start", app_update::CHECK_AT_START, app_update::CHECK_AT_START_LEAD, app_update::CHECK_AT_START_DESC),
     ];

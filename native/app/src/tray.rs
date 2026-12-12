@@ -13,23 +13,7 @@ use std::sync::Arc;
 
 use astarot_platform::{AppCommand, TrayAction, TrayHandler, TrayLabels, TrayService};
 
-/// The tray menu's words in the UI language, as the Tauri app's tray menu has them:
-/// `companion.menu_main`, `companion.menu_settings`, `companion.menu_panel` and
-/// `companion.menu_quit` of the locale files, and for the two voice items the names of the
-/// controls they press (`voice_ui.topbar_stop`, `voice_ui.mute_row`).
-pub fn default_labels() -> TrayLabels {
-    use astarot_i18n::keys::{companion, voice_ui};
-    TrayLabels {
-        open_main: companion::MENU_MAIN.to_string(),
-        open_settings: companion::MENU_SETTINGS.to_string(),
-        open_panel: companion::MENU_PANEL.to_string(),
-        stop_speech: voice_ui::TOPBAR_STOP.to_string(),
-        mute: voice_ui::MUTE_ROW.to_string(),
-        mic_on: companion::MENU_START.to_string(),
-        mic_off: companion::MENU_STOP.to_string(),
-        quit: companion::MENU_QUIT.to_string(),
-    }
-}
+pub use astarot_ui::settings::tray_labels as default_labels;
 
 /// The command the app carries out for a tray action the platform handed back to it.
 pub fn command_for(action: TrayAction) -> AppCommand {
@@ -217,6 +201,10 @@ pub mod win32 {
         fn set_visible(&self, visible: bool) {
             self.shared.state().visible = visible;
             self.refresh();
+        }
+
+        fn set_labels(&self, labels: TrayLabels) {
+            self.shared.state().labels = labels;
         }
 
         fn set_voice(&self, voice: Option<TrayVoice>) {
