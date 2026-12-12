@@ -442,7 +442,8 @@ struct CompanionVad {
 struct LateStart {
     request: RequestId,
     slot: RequestSlot,
-    pending: PendingApply,
+    model: String,
+    pending: Option<PendingApply>,
     companion: Option<CompanionVad>,
 }
 
@@ -531,7 +532,7 @@ pub struct ModelDownloads {
     /// After a busy refusal, only a fresh read can allow another attempt.
     retry_read: RequestSlot,
     retry_sent: Option<Instant>,
-    late_start: Option<LateStart>,
+    late_starts: Vec<LateStart>,
     engine_selection_failed: bool,
     /// Why a companion VAD could not be started: `(after_model, error_code)`.
     companion_error: Option<(String, String)>,
@@ -621,7 +622,7 @@ impl ModelDownloads {
     /// being polled even while the user views another page.
     pub fn has_workflow(&self) -> bool {
         self.is_busy() || self.companion_vad.is_some() || !self.applying.is_empty()
-            || self.late_start.is_some() || self.fetch.awaiting_late_reply() || self.cancellation.awaiting_late_reply()
+            || !self.late_starts.is_empty() || self.fetch.awaiting_late_reply() || self.cancellation.awaiting_late_reply()
     }
 
     /// Whether the apply was sent and its reply has yet to be consumed.
@@ -638,6 +639,9 @@ impl ModelDownloads {
     pub fn refusal(&self) -> Option<String> {
         if self.engine_selection_failed && self.refusal.is_none() {
             return Some(error_words("engine_selection_failed"));
+        }
+        if self.refusal.is_none() && !self.late_starts.is_empty() {
+            return Some(error_words(fetch_flow::UNCONFIRMED));
         }
         self.refusal.as_ref().map(|notice| match notice {
             Refusal::Code(code) => error_words(code),
@@ -714,12 +718,13 @@ impl ModelDownloads {
     pub fn poll_with(&mut self, link: &CoreLink, config: Option<&Config>, now: Instant) -> Option<Duration> {
         let interrupted = self.interrupted || (!link.is_ready() && self.has_workflow());
         if let Some(id) = self.fetch.expire_model_command(now, |id| link.is_pending(id)) {
-            if self.pending_apply.is_some()
-                && let Some(slot) = self.fetch.take_expired_download()
-                && let Some(pending) = self.pending_apply.take()
-            {
-                let companion = if pending.target == "asr" { self.companion_vad.take() } else { self.starting_companion.take() };
-                self.late_start = Some(LateStart { request: id, slot, pending, companion });
+            // Even when the mic already has a path, the review may still
+            // authorize a companion VAD after this specific ASR job.
+            let model = self.pending_apply.as_ref().map(|pa| pa.id.clone())
+                .or_else(|| self.companion_vad.as_ref().map(|cv| cv.after_model.clone()));
+            if let Some(model) = model && let Some(slot) = self.fetch.take_expired_download() {
+                let companion = self.starting_companion.take().or_else(|| self.companion_vad.take());
+                self.late_starts.push(LateStart { request: id, slot, model, pending: self.pending_apply.take(), companion });
             } else {
                 self.start_error = Some(fetch_flow::UNCONFIRMED.into());
             }
@@ -737,6 +742,9 @@ impl ModelDownloads {
             self.interrupted = false;
             self.refusal = Some(Refusal::Code("model_selection_interrupted".into()));
         }
+        if self.fetch.progress_unavailable() {
+            self.abandon_stalled_progress();
+        }
         let cancel = self.cancellation.take(link, now);
         for state in cancel.states {
             if self.fetch.is_newer(&state) {
@@ -750,6 +758,9 @@ impl ModelDownloads {
         } else if let Some(code) = cancel.refused {
             self.refusal = Some(Refusal::Code(code.unwrap_or_else(|| "download_failed".into())));
         }
+        for (id, error) in cancel.late_results {
+            self.finish_late_cancel(id, error);
+        }
         let workflow_wait = self.advance_workflow(link, config, now);
         if self.companion_error.is_some() && config.is_some_and(|c| !asr_field_empty(c, "vad_model")) {
             self.companion_error = None;
@@ -760,6 +771,23 @@ impl ModelDownloads {
         let probing = self.poll_hardware(link, now);
         let retry_wait = self.retry_sent.map(|sent| REQUEST_WAIT.saturating_sub(now.saturating_duration_since(sent)));
         [wait, workflow_wait, probing, retry_wait, self.fetch.remaining(now), self.cancellation.remaining(now)].into_iter().flatten().min()
+    }
+
+    fn finish_late_cancel(&mut self, id: RequestId, error: Option<String>) {
+        if matches!(self.refusal, Some(Refusal::Unconfirmed(request)) if request == id) {
+            self.refusal = error.map(Refusal::Code);
+        }
+    }
+
+    fn abandon_stalled_progress(&mut self) {
+        self.jobs.retain(|_, job| !job.is_active());
+        if self.pending_apply.as_ref().is_some_and(|pa| pa.job_id.is_some()) {
+            self.pending_apply = None;
+        }
+        if self.companion_vad.as_ref().is_some_and(|cv| cv.job_id.is_some() && !cv.asr_settled) {
+            self.companion_vad = None;
+        }
+        self.refusal = Some(Refusal::Code("model_progress_unavailable".into()));
     }
 
     fn expire_retry(&mut self, now: Instant) {
@@ -775,17 +803,20 @@ impl ModelDownloads {
     // A late start may resume only the reviewed download identified by its
     // own reply. Never bind consent to the latest job from a state read.
     fn poll_late_start(&mut self, link: &CoreLink, config: Option<&Config>) {
-        if self.pending_apply.is_some() || self.starting_companion.is_some() || self.fetch.is_pending() || self.applying.iter().any(|a| !a.expired) {
+        if self.pending_apply.is_some() || self.starting_companion.is_some() || self.companion_vad.is_some()
+            || self.fetch.is_pending() || self.applying.iter().any(|a| !a.expired)
+        {
             return;
         }
-        let Some(mut late) = self.late_start.take() else { return };
-        let Some(reply) = late.slot.poll(link) else {
-            if late.slot.is_pending() {
-                self.late_start = Some(late);
+        for mut late in std::mem::take(&mut self.late_starts) {
+            if self.pending_apply.is_some() || self.companion_vad.is_some() || self.starting_companion.is_some() {
+                self.late_starts.push(late);
+            } else if let Some(reply) = late.slot.poll(link) {
+                self.finish_late_start(late, reply.outcome.map_err(|e| e.error_code().unwrap_or("download_failed").to_owned()), config);
+            } else if late.slot.is_pending() {
+                self.late_starts.push(late);
             }
-            return;
-        };
-        self.finish_late_start(late, reply.outcome.map_err(|e| e.error_code().unwrap_or("download_failed").to_owned()), config);
+        }
     }
 
     fn finish_late_start(&mut self, late: LateStart, outcome: Result<Value, String>, config: Option<&Config>) {
@@ -796,7 +827,7 @@ impl ModelDownloads {
         let state = match outcome {
             Ok(state) => state,
             Err(code) => {
-                if let Some(cv) = late.companion.filter(|cv| cv.vad_id == late.pending.id) {
+                if let Some(cv) = late.companion.filter(|cv| cv.vad_id == late.model) {
                     // Reuse the same fresh-state read, deadline and attempt count.
                     self.starting_companion = Some(cv);
                     self.start_error = Some(code);
@@ -806,23 +837,25 @@ impl ModelDownloads {
                 return;
             }
         };
-        let mut pending = late.pending;
-        pending.job_id = state["jobs"][&pending.id]["job_id"].as_str().map(str::to_owned);
+        let job_id = state["jobs"][&late.model]["job_id"].as_str().map(str::to_owned);
         if self.fetch.is_newer(&state) {
             self.apply_state(&state);
         }
-        if pending.job_id.is_none() || !self.jobs.get(&pending.id).is_some_and(|job| Some(&job.job_id) == pending.job_id.as_ref()) {
+        let Some(job_id) = job_id else { return };
+        if !self.jobs.get(&late.model).is_some_and(|job| job.job_id == job_id) {
             return;
         }
-        if pending.target == "asr" {
-            if let Some(mut cv) = late.companion {
-                cv.job_id = pending.job_id.clone();
-                self.companion_vad = Some(cv);
+        if let Some(mut cv) = late.companion.filter(|cv| cv.after_model == late.model) {
+            cv.job_id = Some(job_id.clone());
+            self.companion_vad = Some(cv);
+        }
+        if let Some(mut pending) = late.pending {
+            if pending.target == "vad" && config.is_some_and(|c| !asr_field_empty(c, "vad_model")) {
+                return;
             }
-        } else if !config.is_some_and(|c| asr_field_empty(c, "vad_model")) {
-            return;
+            pending.job_id = Some(job_id);
+            self.pending_apply = Some(pending);
         }
-        self.pending_apply = Some(pending);
     }
 
     /// Both timely and delayed VAD refusals use the same attempt budget.
@@ -957,7 +990,8 @@ impl ModelDownloads {
         let deadline = self.applying.iter().filter(|apply| !apply.expired)
             .map(|apply| REQUEST_WAIT.saturating_sub(now.saturating_duration_since(apply.sent)))
             .min().unwrap_or(POLL_EVERY);
-        (self.is_busy() || self.jobs.values().any(Job::is_active) || self.companion_vad.is_some()).then_some(deadline.min(POLL_EVERY))
+        let queued = self.late_starts.iter().any(|late| !link.is_pending(late.request));
+        (queued || self.is_busy() || self.jobs.values().any(Job::is_active) || self.companion_vad.is_some()).then_some(deadline.min(POLL_EVERY))
     }
 
     fn poll_applies(&mut self, link: &CoreLink, now: Instant) {
@@ -1172,6 +1206,15 @@ impl ModelDownloads {
         if let Some(jobs) = state.get("jobs").and_then(Value::as_object) {
             self.jobs = jobs.iter().filter_map(|(id, job)| Some((id.clone(), Job::parse(job)?))).collect();
         }
+        for (id, job) in &self.jobs {
+            if job.phase == "failed" && matches!(job.error_code.as_deref(), Some("model_files_changed" | "model_not_downloaded")) {
+                self.damaged.insert(id.clone(), job.job_id.clone());
+            } else if matches!(job.phase.as_str(), "ready" | "applied" | "verified")
+                && self.damaged.get(id).is_some_and(|bad| bad != &job.job_id)
+            {
+                self.damaged.remove(id);
+            }
+        }
         if let Some(downloaded) = state.get("downloaded").and_then(Value::as_object) {
             self.downloaded = downloaded
                 .iter()
@@ -1206,10 +1249,15 @@ impl ModelDownloads {
     /// Prepares the same review for the screen and the running-core tests.
     pub fn prepare_review(&mut self, id: &str, config: Option<&Config>) -> bool {
         let Some(model) = self.models.iter().find(|model| model.id == id) else { return false };
-        // Only fill empty ASR slots. Downloading another model never replaces a choice.
+        // Fill empty ASR slots. For voices the core checks the reviewed path and server state.
         let auto_apply = config.and_then(|config| {
             let expected = expected_of(config, &model.target, false)?;
-            (matches!(model.target.as_str(), "asr" | "vad") && expected["model"] == "").then_some(expected)
+            let auto = match model.target.as_str() {
+                "asr" | "vad" => expected["model"] == "",
+                "japanese" | "multilingual" => true,
+                _ => false,
+            };
+            auto.then_some(expected)
         });
         let companion_vad = if model.target == "asr" && config.is_some_and(|config| asr_field_empty(config, "vad_model")) {
             self.models.iter()
@@ -1266,9 +1314,6 @@ impl ModelDownloads {
                 expected,
             });
         }
-        if matches!(model.target.as_str(), "asr" | "vad") {
-            self.late_start = None;
-        }
         self.companion_vad = companion_vad;
         true
     }
@@ -1277,7 +1322,7 @@ impl ModelDownloads {
     pub fn cancel(&mut self, link: &CoreLink, id: &str, now: Instant) -> bool {
         let Some(job) = self.jobs.get(id).filter(|job| job.is_active() && job.phase != "cancelling") else { return false };
         if self.cancellation.is_pending() { return false; }
-        self.late_start.take_if(|late| late.pending.id == id);
+        self.late_starts.retain(|late| late.model != id);
         if self.pending_apply.as_ref().is_some_and(|pa| pa.id == id) {
             self.pending_apply = None;
         }
@@ -1439,6 +1484,7 @@ impl ModelDownloads {
             return RowAction::default();
         }
         let busy = self.is_busy();
+        let asr_busy = link.is_some_and(|link| link.backend().core().recognition_models_busy());
         let mut action = RowAction::default();
         let mut warned = false;
         // The core downloads one model at a time: a download of a model not listed here keeps
@@ -1483,6 +1529,9 @@ impl ModelDownloads {
                         }
                     }
                     ModelStatus::Unreadable => {
+                        if let Some(error) = job.filter(|job| job.phase == "failed").and_then(Job::error_words) {
+                            status_readout(ui, theme, ReadoutTone::Failed, &error);
+                        }
                         if let Some(key) = status.key() {
                             status_readout(ui, theme, status.tone(), &key.to_string());
                         }
@@ -1534,6 +1583,10 @@ impl ModelDownloads {
                         let need_mic = !matches!(status, ModelStatus::InUseMic | ModelStatus::InUseBoth);
                         let need_speaker = !matches!(status, ModelStatus::InUseSpeaker | ModelStatus::InUseBoth);
                         if need_mic || need_speaker {
+                            let can_apply = can_apply && !asr_busy;
+                            if asr_busy {
+                                status_readout(ui, theme, ReadoutTone::Info, &error_words("model_target_busy"));
+                            }
                             ui.row().gap(theme.spacing.small).children(|ui| {
                                 if need_mic {
                                     let label = tr!(model_catalog::use_for::MIC_NAMED, name = &model.name).to_string();
@@ -1820,9 +1873,9 @@ mod tests {
             let mut downloads = ModelDownloads::default();
             let late = LateStart {
                 request: RequestId::for_test(1), slot: RequestSlot::default(),
-                pending: PendingApply {
+                model: "vad".into(), pending: Some(PendingApply {
                     id: "vad".into(), target: "vad".into(), speaker: false, job_id: None, expected: json!({"model":""}),
-                },
+                }),
                 companion: Some(CompanionVad {
                     after_model: "asr".into(), asr_settled: true, vad_id: "vad".into(),
                     check_only: false, attempts, catalog_version: "v1".into(), job_id: Some("a".into()),
@@ -1991,5 +2044,19 @@ mod tests {
         assert!(!review.consent);
         assert!(review.acknowledged.is_empty());
         assert_eq!(review.catalog_version, "v1", "the consent is for the version shown");
+    }
+
+    #[test]
+    fn only_the_matching_cancel_reply_updates_the_warning() {
+        let mut downloads = ModelDownloads::default();
+        let id = RequestId::for_test(2);
+        downloads.refusal = Some(Refusal::Unconfirmed(id));
+        downloads.finish_late_cancel(RequestId::for_test(1), None);
+        assert!(matches!(downloads.refusal, Some(Refusal::Unconfirmed(request)) if request == id));
+        downloads.finish_late_cancel(id, Some("download_busy".into()));
+        assert!(matches!(downloads.refusal, Some(Refusal::Code(ref code)) if code == "download_busy"));
+        downloads.refusal = Some(Refusal::Unconfirmed(id));
+        downloads.finish_late_cancel(id, None);
+        assert!(downloads.refusal.is_none());
     }
 }

@@ -574,7 +574,7 @@ fn same_size_damage_at_apply_offers_a_fresh_review_and_recovers_after_consent() 
         });
     };
     let obtain = |downloads: &mut ModelDownloads| {
-        assert!(downloads.prepare_review(id, Some(config)));
+        assert!(downloads.prepare_review(id, None));
         assert!(!downloads.start_reviewed(&run.link, Instant::now()));
         downloads.tick_for_test(true, &[]);
         assert!(downloads.start_reviewed(&run.link, Instant::now()));
@@ -681,7 +681,7 @@ fn check_voice_again(run: &Run) -> ModelDownloads {
     assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
     eventually("the first apply finishes", || {
         downloads.poll_with(&run.link, Some(config), Instant::now());
-        downloads.job(id).is_some_and(|job| job.phase == "applied")
+        !downloads.is_applying(id) && downloads.job(id).is_some_and(|job| job.phase == "applied")
     });
     assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
     downloads
@@ -823,4 +823,79 @@ fn a_refused_engine_choice_reports_the_remaining_step_after_saving_the_model() {
     assert_eq!(downloads.job("test-vad").unwrap().phase, "applied");
     assert_eq!(config.transcription().engine, None);
     assert_eq!(downloads.refusal(), Some(astarot_i18n::keys::model_downloads::errors::ENGINE_SELECTION_FAILED.to_string()));
+}
+
+#[test]
+fn a_late_download_with_a_mic_choice_still_applies_the_reviewed_vad() {
+    let (run, held, release) = hold_reply("/run/start_model_download", 1);
+    let config = run.link.backend().core().config();
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!("prior.gguf");
+        next
+    });
+    let mut downloads = read_catalog(&run);
+    assert!(downloads.prepare_review("test-asr", Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    held.recv_timeout(TIMEOUT).unwrap();
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    release.send(()).unwrap();
+    assert!(downloads.refusal().is_some());
+    eventually("the accepted ASR start keeps its VAD consent", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+    });
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"], "prior.gguf");
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+}
+
+#[test]
+fn a_reviewed_voice_is_used_until_a_file_check_finds_damage() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    let id = "test-japanese";
+    assert!(downloads.prepare_review(id, Some(config)));
+    downloads.tick_for_test(true, &[]);
+    assert!(downloads.start_reviewed(&run.link, Instant::now()));
+    let settle = |downloads: &mut ModelDownloads| {
+        eventually("the voice request ends", || {
+            downloads.poll_with(&run.link, Some(config), Instant::now());
+            !downloads.is_busy()
+        });
+    };
+    settle(&mut downloads);
+    assert_eq!(downloads.job(id).unwrap().phase, "applied");
+    let path = downloads.downloaded_path(id, "model").unwrap();
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["japanese"]["model"], path);
+    std::fs::write(path, [0; 64]).unwrap();
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    settle(&mut downloads);
+    assert_eq!(downloads.job(id).unwrap().phase, "failed");
+    assert!(downloads.downloaded_models("japanese").is_empty());
+}
+
+#[test]
+fn a_refused_second_download_does_not_drop_a_late_vad_reply() {
+    let (run, held, release) = hold_reply("/run/start_model_download", 2);
+    let config = run.link.backend().core().config();
+    let mut downloads = committed_asr_before_reply(&run);
+    eventually("the VAD reply is held", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        held.try_recv().is_ok()
+    });
+    downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    downloads.review_for_test("test-asr", Some("old"));
+    downloads.tick_for_test(true, &[]);
+    let sent = downloads.start_reviewed(&run.link, Instant::now() + Duration::from_secs(11));
+    release.send(()).unwrap();
+    assert!(sent);
+    assert!(downloads.refusal().is_some());
+    eventually("the original VAD request reaches applied", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+    });
+    assert!(downloads.refusal().is_some());
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 3);
 }

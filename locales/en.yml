@@ -2865,6 +2865,7 @@ model_downloads:
         model_download_restriction_unacknowledged: "This model's license restricts its use. Open the download review again and tick the checkbox for that restriction as well."
         stale_job: "This download request is no longer current. Refresh and retry."
         downloads_closed: "The ASTAROT engine is shutting down. Downloading is unavailable."
+        model_progress_unavailable: "Could not confirm download progress. Check the model status and select the model again."
         engine_selection_failed: "The model was saved. Select an engine in Speech recognition (ASR) to finish setup."
         download_apply_failed: "The model path could not be saved. Check file access and retry."
         backend_unavailable: "Can't reach the ASTAROT engine. No download has been confirmed."
