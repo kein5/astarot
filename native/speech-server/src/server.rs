@@ -380,6 +380,7 @@ impl SpeechServer {
                 drop(shared);
                 Failure::io(Code::SpeechServerLaunchFailed, LAUNCH, "thread_spawn_failed", &error).report();
                 self.inner.written.finish();
+                return Err(Code::SpeechServerLaunchFailed);
             }
         }
         Ok(())

@@ -413,6 +413,10 @@ impl Dispatcher {
                         chosen = Some((index, Some(key.clone()), false));
                         break;
                     }
+                    // A long server start must not consume the user's stop. Preserve FIFO
+                    // with the matching enable, but never turn this stop into a 423.
+                    Some(_) if matches!(queue.pending[index].endpoint.as_deref(),
+                        Some("/set/disable/transcription_send" | "/set/disable/transcription_receive")) => continue,
                     Some(_) => {
                         let busy_until = *queue.pending[index].busy_until.get_or_insert_with(|| {
                             now + LOCK_BUSY_RETRY_INTERVAL * LOCK_BUSY_MAX_RETRIES.saturating_sub(attempt)

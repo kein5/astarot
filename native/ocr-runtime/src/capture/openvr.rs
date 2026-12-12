@@ -625,7 +625,9 @@ mod gl {
         fn read(&mut self) -> Result<BgrImage, Failure> {
             let (texture, handle) = self.texture.ok_or_else(|| failure("mirror_texture_missing"))?;
             unsafe {
-                (self.egl.make_current)(self.display, self.surface, self.surface, self.context);
+                if (self.egl.make_current)(self.display, self.surface, self.surface, self.context) == 0 {
+                    return Err(failure("egl_make_current_failed"));
+                }
                 let lock: unsafe extern "system" fn(Ptr) = self.session.compositor_fn(COMPOSITOR_LOCK_GL_SHARED_TEXTURE);
                 let unlock: unsafe extern "system" fn(Ptr) = self.session.compositor_fn(COMPOSITOR_UNLOCK_GL_SHARED_TEXTURE);
                 lock(handle);
@@ -660,8 +662,10 @@ mod gl {
 
         fn close(&mut self) {
             unsafe {
-                if let Some((texture, handle)) = self.texture.take() {
-                    (self.egl.make_current)(self.display, self.surface, self.surface, self.context);
+                // Without the owning context, do not touch the shared GL handle.
+                if let Some((texture, handle)) = self.texture.take()
+                    && (self.egl.make_current)(self.display, self.surface, self.surface, self.context) != 0
+                {
                     let release: unsafe extern "system" fn(u32, Ptr) -> bool = self.session.compositor_fn(COMPOSITOR_RELEASE_SHARED_GL_TEXTURE);
                     release(texture, handle);
                 }

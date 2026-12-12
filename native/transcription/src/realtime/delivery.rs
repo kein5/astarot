@@ -53,6 +53,12 @@ pub fn monotonic_ns(at: Instant) -> u64 {
     at.saturating_duration_since(start).as_nanos() as u64
 }
 
+type Item = (String, String);
+
+fn item_key(update: &Update) -> Item {
+    (update.namespace.clone(), update.item_id.clone())
+}
+
 struct Pending {
     update: Update,
     deadline: Instant,
@@ -70,10 +76,10 @@ struct Inner {
     on_error: Arc<dyn Fn(Code) + Send + Sync>,
     on_stopped: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     stop: AtomicBool,
-    finals: Mutex<VecDeque<String>>,
+    finals: Mutex<VecDeque<Item>>,
     queued: Condvar,
-    pending: Mutex<HashMap<String, Pending>>,
-    terminal: Mutex<VecDeque<String>>,
+    pending: Mutex<HashMap<Item, Pending>>,
+    terminal: Mutex<VecDeque<Item>>,
     threads: Mutex<Threads>,
     finished: Condvar,
 }
@@ -206,11 +212,12 @@ impl Delivery {
     fn settle(&self, update: &Update, outcome: &'static str, reason: Option<&str>, result: Option<Value>) {
         let pending = {
             let mut pending = self.inner.pending.lock().unwrap_or_else(|e| e.into_inner());
-            match pending.get(&update.item_id) {
+            let key = item_key(update);
+            match pending.get(&key) {
                 None => return,
                 // An output under way decides first; the worker settles after it.
                 Some(item) if item.output_pending && !item.committed => return,
-                Some(_) => pending.remove(&update.item_id).expect("looked up above"),
+                Some(_) => pending.remove(&key).expect("looked up above"),
             }
         };
         let chatbox_off = outcome == "delivered" && reason == Some("vrchat_off");
@@ -258,7 +265,7 @@ impl Delivery {
 
     /// `_output`: runs `action` while the final may still be delivered, and keeps whether it
     /// went out.
-    fn output(&self, item: &str, action: &mut dyn FnMut() -> bool) -> bool {
+    fn output(&self, item: &Item, action: &mut dyn FnMut() -> bool) -> bool {
         let found = {
             let pending = self.inner.pending.lock().unwrap_or_else(|e| e.into_inner());
             pending.get(item).map(|p| (p.update.clone(), p.deadline, p.admission.clone()))
@@ -272,7 +279,7 @@ impl Delivery {
             None => return false,
         }
         /// Ends the reservation however the output ends.
-        struct Running<'a>(&'a Delivery, &'a str, bool);
+        struct Running<'a>(&'a Delivery, &'a Item, bool);
         impl Drop for Running<'_> {
             fn drop(&mut self) {
                 if let Some(pending) = self.0.inner.pending.lock().unwrap_or_else(|e| e.into_inner()).get_mut(self.1) {
@@ -282,6 +289,9 @@ impl Delivery {
             }
         }
         let mut running = Running(self, item, false);
+        if self.reason(&update, deadline, &admission).is_some() {
+            return false;
+        }
         running.2 = action();
         running.2
     }
@@ -292,7 +302,7 @@ impl Delivery {
         for update in items {
             let reason = {
                 let pending = self.inner.pending.lock().unwrap_or_else(|e| e.into_inner());
-                let Some(item) = pending.get(&update.item_id) else { continue };
+                let Some(item) = pending.get(&item_key(&update)) else { continue };
                 let (deadline, admission) = (item.deadline, item.admission.clone());
                 drop(pending);
                 self.reason(&update, deadline, &admission)
@@ -317,7 +327,7 @@ impl Delivery {
                 }
                 continue;
             };
-            if !self.current(&update) || self.inner.terminal.lock().unwrap_or_else(|e| e.into_inner()).contains(&update.item_id) {
+            if !self.current(&update) || self.inner.terminal.lock().unwrap_or_else(|e| e.into_inner()).contains(&item_key(&update)) {
                 continue;
             }
             let received = update.received.unwrap_or_else(Instant::now);
@@ -331,7 +341,7 @@ impl Delivery {
             }
             if update.is_final || update.state == "discarded" || expired {
                 let mut terminal = self.inner.terminal.lock().unwrap_or_else(|e| e.into_inner());
-                terminal.push_back(update.item_id.clone());
+                terminal.push_back(item_key(&update));
                 if terminal.len() > 256 {
                     terminal.pop_front();
                 }
@@ -340,7 +350,7 @@ impl Delivery {
             let shown = (admission.publish)(shown_payload);
             if update.is_final && !expired && !empty_final {
                 self.inner.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(
-                    update.item_id.clone(),
+                    item_key(&update),
                     Pending {
                         update: update.clone(),
                         deadline,
@@ -369,7 +379,7 @@ impl Delivery {
                     self.report(Code::RealtimeFinalQueueFull, true);
                     continue;
                 }
-                finals.push_back(update.item_id.clone());
+                finals.push_back(item_key(&update));
                 drop(finals);
                 self.inner.queued.notify_all();
             }
@@ -443,7 +453,7 @@ impl Delivery {
 
     /// Runs the message pipeline on a final and settles its caption with the outcome.
     fn process(&self, update: &Update, admission: &Admission, current: Current) {
-        let (delivery, item) = (self.clone(), update.item_id.clone());
+        let (delivery, item) = (self.clone(), item_key(update));
         let output: Output = Arc::new(move |action: &mut dyn FnMut() -> bool| delivery.output(&item, action));
         match (admission.process)(update, current.clone(), output) {
             Ok(None) => self.settle(update, "not_delivered", Some("filtered"), None),

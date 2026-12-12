@@ -548,6 +548,12 @@ fn the_status_is_sent_once_the_voice_starts_to_go_out() {
     let from = ui.lines().len();
     assert!(ui.on(0, "/run/talk_ai_status").iter().all(|line| !sending(line)), "nothing was sent yet");
 
+    answer.send("greeting").unwrap();
+    common::net::eventually("the answer plays before the first microphone block", || {
+        fake_voice.played().iter().any(|output| !output.bytes.is_empty())
+    });
+    assert_eq!(ui.ok("/get/data/talk_ai_status", None)["sending_audio"], false);
+    ui.ok("/set/data/talk_ai_interrupt", Some(json!({ "session_id": session_id })));
     fake_capture.stall(Source::Mic, false);
     let told = ui.wait_from(from, "status that says the voice is sent", sending);
     assert_eq!(told["result"]["session_id"], session_id);
