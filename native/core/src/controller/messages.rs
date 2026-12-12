@@ -27,7 +27,7 @@ use serde_json::{json, Map, Value};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Instant;
 use astarot_transcription::diagnostics::{Event as Diagnosed, Stage};
@@ -409,7 +409,6 @@ impl ConversationLog {
 /// is not sent after a later one.
 #[derive(Default)]
 struct ChatboxOrder {
-    admitted: u64,
     sent: u64,
 }
 
@@ -446,6 +445,7 @@ impl ChatboxOrder {
 pub(crate) struct Messages {
     hooks: RwLock<MessageHooks>,
     log: Mutex<ConversationLog>,
+    admitted: AtomicU64,
     chatbox: Mutex<ChatboxOrder>,
     previous_sent: Mutex<Option<String>>,
     previous_received: Mutex<Option<String>>,
@@ -734,9 +734,8 @@ impl Core {
     pub(crate) fn admit_message(&self, spec: &Spec, language: Option<&str>, chatbox: bool) -> Admitted {
         let snapshot = Snapshot::capture(self, spec, language);
         let sequence = spec.chatbox.filter(|_| chatbox).map(|_| {
-            let mut order = self.messages().chatbox.lock().unwrap();
-            order.admitted += 1;
-            order.admitted
+            // Admission never waits for an OSC write. Only sends serialize with each other.
+            self.messages().admitted.fetch_add(1, Ordering::Relaxed) + 1
         });
         Admitted { snapshot, sequence }
     }
@@ -1027,11 +1026,11 @@ impl Core {
                                     payload.insert("delivery_reason".into(), json!("superseded"));
                                 }
                             }
-                            // A realtime final not sent for another reason is told as superseded
-                            // too (RR-12 in docs/spec/realtime-path.md).
+
                             if spec.realtime && spec.kind == "mic" {
                                 payload.insert("delivery_outcome".into(), json!("not_delivered"));
-                                payload.insert("delivery_reason".into(), json!("superseded"));
+                                let reason = if skipped == Chatbox::Withheld { "revoked" } else { "superseded" };
+                                payload.insert("delivery_reason".into(), json!(reason));
                             }
                         }
                         Err(_) => self.output_failed("osc", spec, id.as_ref(), &current, &mut failures),
