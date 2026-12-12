@@ -48,7 +48,12 @@ export const loadExceptions = (text) => {
     const paths = [];
     for (const entry of data.paths ?? []) {
         if (!entry?.path || !entry?.reason)
-            problems.push(`exceptions.yml: every path needs path and reason (${JSON.stringify(entry)})`);
+            problems.push(
+                `Incomplete exclusion in exceptions.yml (${JSON.stringify(entry)}). ` +
+                    "Reviewers need to know which text the check skips and why. " +
+                    "Set both path and reason, for example {path: CHANGELOG.md, reason: generated from commits} " +
+                    "(docs/development.md#checking-prose-docswriting).",
+            );
         else paths.push(String(entry.path));
     }
     return { paths, problems };
