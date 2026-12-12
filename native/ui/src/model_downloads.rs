@@ -538,7 +538,7 @@ pub struct ModelDownloads {
     // Resolve aliases once per state snapshot, not on every frame.
     resolved: std::cell::RefCell<HashMap<String, Option<std::path::PathBuf>>>,
     /// Verified models on this PC: `id -> { role: path }`.
-    downloaded: HashMap<String, HashMap<String, String>>,
+    downloaded: Option<HashMap<String, HashMap<String, String>>>,
     /// Files the server could not read or the core found damaged during apply.
     unreadable: BTreeSet<String>,
     /// The reads, and the start, check, apply or cancel on its way.
@@ -611,18 +611,22 @@ impl ModelDownloads {
         self.jobs.get(id)
     }
 
-    /// Whether the model's files are on this PC.
-    pub fn is_downloaded(&self, id: &str) -> bool {
-        self.downloaded.contains_key(id)
+    // A ready job can outlive its files. Use job paths only until the core sends an inventory.
+    fn downloaded_paths(&self, id: &str) -> Option<&HashMap<String, String>> {
+        match &self.downloaded {
+            Some(files) => files.get(id),
+            None => self.jobs.get(id).filter(|job| job.phase == "ready").map(|job| &job.paths),
+        }
     }
 
-    /// The path of a downloaded file by role, from `downloaded` or a verified job's paths.
+    /// Whether the model's files are on this PC.
+    pub fn is_downloaded(&self, id: &str) -> bool {
+        self.downloaded_paths(id).is_some()
+    }
+
+    /// The path of a downloaded file by role.
     pub fn downloaded_path(&self, id: &str, role: &str) -> Option<&str> {
-        self.downloaded
-            .get(id)
-            .and_then(|paths| paths.get(role))
-            .map(String::as_str)
-            .or_else(|| self.jobs.get(id).filter(|job| job.phase == "ready").and_then(|job| job.paths.get(role)).map(String::as_str))
+        self.downloaded_paths(id)?.get(role).map(String::as_str)
     }
 
     fn unusable(&self, id: &str) -> bool {
@@ -745,8 +749,7 @@ impl ModelDownloads {
         }
         let ready = job.is_some_and(|job| job.phase == "ready")
             && matches!(model.target.as_str(), "asr" | "vad" | "diarization" | "japanese" | "multilingual");
-        let has_files = self.downloaded.contains_key(&model.id);
-        if !has_files && !ready {
+        if !self.is_downloaded(&model.id) {
             return ModelStatus::NotDownloaded;
         }
         if let Some(config) = config {
@@ -754,7 +757,7 @@ impl ModelDownloads {
                 let model_path = self.downloaded_path(&model.id, "model").unwrap_or_default();
                 if !model_path.is_empty() {
                     let asr = &config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"];
-                    let mic = asr.get("model").and_then(Value::as_str).unwrap_or_default().trim();
+                    let mic = asr.get("model").and_then(Value::as_str).unwrap_or_default();
                     let listening = asr.get("listening_model").and_then(Value::as_str).unwrap_or_default();
                     let effective_listening = if listening.is_empty() { mic } else { listening };
                     let used_mic = self.same_file(mic, model_path);
@@ -1264,7 +1267,7 @@ impl ModelDownloads {
     /// checks its files first (`/run/check_model_download`) and applies once verified. Never
     /// downloads from the network or asks for consent again.
     pub fn use_model(&mut self, link: &CoreLink, id: &str, speaker: bool, config: &Config, now: Instant) -> bool {
-        if self.is_busy() || !link.is_ready() || self.unusable(id) {
+        if self.is_busy() || !link.is_ready() || self.unusable(id) || !self.is_downloaded(id) {
             return false;
         }
         let Some(model) = self.models.iter().find(|model| model.id == id).cloned() else { return false };
@@ -1278,7 +1281,6 @@ impl ModelDownloads {
             }
             return true;
         }
-        if !self.is_downloaded(id) { return false; }
         let req = json!({ "id": id, "catalog_version": self.catalog_version });
         self.refusal = None;
         self.superseded_starts.remove(id);
@@ -1411,9 +1413,8 @@ impl ModelDownloads {
                 paused.refreshed = true;
             }
             // Only an accepted observation with a job snapshot restores the busy state.
-            if self.released_job.take().is_some()
-                && matches!(&self.refusal, Some(Refusal::Code(code)) if code == "model_progress_unavailable")
-            {
+            self.released_job = None;
+            if matches!(&self.refusal, Some(Refusal::Code(code)) if code == "model_progress_unavailable") {
                 self.refusal = None;
             }
             if self.companion_error.is_some() && self.models.iter().any(|model| {
@@ -1434,7 +1435,7 @@ impl ModelDownloads {
             }
         }
         if let Some(downloaded) = state.get("downloaded").and_then(Value::as_object) {
-            self.downloaded = downloaded
+            self.downloaded = Some(downloaded
                 .iter()
                 .filter_map(|(id, roles)| {
                     let map: HashMap<String, String> = roles
@@ -1444,7 +1445,7 @@ impl ModelDownloads {
                         .collect();
                     Some((id.clone(), map))
                 })
-                .collect();
+                .collect());
         }
         if let Some(unreadable) = state.get("unreadable").and_then(Value::as_array) {
             self.unreadable = unreadable.iter().filter_map(Value::as_str).map(str::to_owned).collect();
@@ -2064,6 +2065,35 @@ mod tests {
 
     fn ticked(kinds: &[&str]) -> BTreeSet<String> {
         kinds.iter().map(|kind| (*kind).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_ready_job_cannot_replace_a_missing_file_in_the_latest_inventory() {
+        let mut list = ModelDownloads::default();
+        let jobs = json!({"asr":{"job_id":"1","phase":"ready","paths":{"model":"old.gguf"}}});
+        list.set_for_test(&json!({"models":[{"id":"asr","name":"ASR","target":"asr","total_bytes":1,"license":"MIT"}]}),
+            &json!({"jobs":jobs}));
+        assert_eq!(list.downloaded_path("asr", "model"), Some("old.gguf"));
+        list.apply_state(&json!({"jobs":jobs,"downloaded":{"asr":{"model":"new.gguf"}}}));
+        assert_eq!(list.downloaded_path("asr", "model"), Some("new.gguf"));
+        assert_eq!(list.status_of(&list.models[0], None), ModelStatus::Ready);
+        list.apply_state(&json!({"jobs":jobs,"downloaded":{}}));
+        assert!(list.downloaded_models("asr").is_empty());
+        assert_eq!(list.status_of(&list.models[0], None), ModelStatus::NotDownloaded);
+    }
+
+    #[test]
+    fn an_empty_job_snapshot_clears_only_the_progress_warning() {
+        let mut list = ModelDownloads::default();
+        list.abandon_stalled_progress();
+        assert!(list.refusal.is_some());
+        list.apply_state(&json!({"downloaded":{}}));
+        assert!(list.refusal.is_some());
+        list.apply_state(&json!({"jobs":{}}));
+        assert!(list.refusal.is_none());
+        list.refused("download_busy".into());
+        list.apply_state(&json!({"jobs":{}}));
+        assert!(matches!(list.refusal, Some(Refusal::Code(ref code)) if code == "download_busy"));
     }
 
     #[test]

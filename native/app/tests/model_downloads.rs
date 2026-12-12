@@ -515,6 +515,13 @@ fn choosing_downloaded_speech_models_updates_the_saved_profiles_and_unblocks_bot
     }
     let downloads = page.downloads_mut();
     assert_eq!(downloads.status_of(downloads.downloaded_models("asr")[0], Some(config)), ModelStatus::InUseBoth);
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = json!(format!(" {} ", profiles["asr"]["model"].as_str().unwrap()));
+        next["profiles"]["asr"]["listening_model"] = json!("");
+        next
+    });
+    assert!(!downloads.status_of(downloads.downloaded_models("asr")[0], Some(config)).is_in_use());
     let received = run.received();
     assert_eq!(received.iter().filter(|line| line.contains("start_model_download")).count(), 5);
     assert!(received.iter().any(|line| line.contains("check_model_download")));
@@ -1201,6 +1208,9 @@ fn a_late_download_without_an_apply_clears_its_own_notice() {
         downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
         downloads.refusal().is_none() && downloads.job("test-asr").is_some_and(|job| job.phase == "ready")
     });
+    let received = run.received();
+    assert!(received.iter().any(|line| line.contains("start_model_download")));
+    assert!(!received.iter().any(|line| line.contains("apply_model_download")), "{received:?}");
     assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"], "prior.gguf");
 }
 

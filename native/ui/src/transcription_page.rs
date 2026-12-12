@@ -622,7 +622,7 @@ impl TranscriptionPage {
         }
         let speech = config.get("SPEECH_SERVER_SETTINGS");
         let asr = &speech["profiles"]["asr"];
-        let mic_path = asr.get("model").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+        let mic_path = asr.get("model").and_then(Value::as_str).unwrap_or_default().to_owned();
         let saved_listening = asr.get("listening_model").and_then(Value::as_str).unwrap_or_default();
         let listening_path = saved_listening.to_owned();
         let vad_path = asr.get("vad_model").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
@@ -636,7 +636,7 @@ impl TranscriptionPage {
         let mut mic_options: Vec<(String, String)> = Vec::new();
         let mic_value = if let Some((id, _)) = &mic_match {
             id.clone()
-        } else if mic_path.is_empty() {
+        } else if mic_path.trim().is_empty() {
             mic_options.push((String::new(), source_models::UNSET.to_string()));
             String::new()
         } else {
@@ -668,7 +668,7 @@ impl TranscriptionPage {
             None => realtime_text::LISTENING_SAME.to_string(),
         };
         let listening_apart = !listening_path.is_empty();
-        let missing_mic = listening_apart && mic_path.is_empty();
+        let missing_mic = listening_apart && mic_path.trim().is_empty();
         let mut listening_options = Vec::new();
         if !missing_mic {
             listening_options.push((String::new(), same_label));

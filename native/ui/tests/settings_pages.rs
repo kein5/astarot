@@ -1728,6 +1728,10 @@ fn the_tts_page_shows_what_is_saved_and_reaches_no_engine_by_being_shown() {
     stage.click(Role::Button, "VOICEVOX website");
     assert_eq!(stage.app.urls.opened(), ["https://voicevox.hiroshiba.jp/"]);
 
+    stage.app.tts.downloads_mut().set_for_test(&serde_json::json!({"models":[]}), &serde_json::json!({}));
+    stage.frames(2);
+    assert!(stage.says("No models available."));
+
     // The models listed are the ones that read aloud.
     stage.app.tts.downloads_mut().set_for_test(
         &serde_json::json!({
