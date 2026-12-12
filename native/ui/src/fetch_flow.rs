@@ -366,7 +366,7 @@ pub(crate) use fetched;
 /// runs, and takes the answers. Starts nothing. A core that came or went starts the list anew.
 /// Returns how long until the next read is due, or none while nothing runs.
 pub(crate) fn poll<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant) -> Option<Duration> {
-    poll_while(list, link, now, T::is_busy, |list| *list = T::default())
+    poll_while(list, link, now, T::is_busy, |list| *list = T::default(), |_, _, _| {})
 }
 
 /// Capture interrupted work at the same transition that clears the list.
@@ -380,6 +380,7 @@ pub(crate) fn sync_ready<T: Fetched>(list: &mut T, ready: bool, reset: impl FnOn
 /// Reading progress can outlive the timeout that releases a page's controls.
 pub(crate) fn poll_while<T: Fetched>(
     list: &mut T, link: &CoreLink, now: Instant, keep_reading: impl FnOnce(&T) -> bool, reset: impl FnOnce(&mut T),
+    mut late_reply: impl FnMut(&mut T, RequestId, Option<String>),
 ) -> Option<Duration> {
     let ready = link.is_ready();
     sync_ready(list, ready, reset);
@@ -392,6 +393,9 @@ pub(crate) fn poll_while<T: Fetched>(
     }
     for state in &answers.states {
         list.apply_state(state);
+    }
+    for (id, error) in answers.late_results {
+        late_reply(list, id, error);
     }
     if let Some(code) = answers.refused {
         list.refused(code.unwrap_or_else(|| T::FAILED.to_owned()));
