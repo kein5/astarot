@@ -164,12 +164,14 @@ struct ConfigRow {
 
 /// Apply only a change the core saved. Both language selectors can lose their pending
 /// requests when the core stops, and neither should have to undo a preview in that case.
-pub fn apply_saved_language(ui: &mut Ui<'_>, config: &Config, applied: &mut String) {
+pub fn apply_saved_language(ui: &mut Ui<'_>, config: &Config, applied: &mut String) -> bool {
     let saved: String = config.read(keys::UI_LANGUAGE);
-    if saved != *applied {
-        *applied = saved;
-        astarot_i18n::switch_language(ui, applied);
+    if saved == *applied {
+        return false;
     }
+    *applied = saved;
+    astarot_i18n::switch_language(ui, applied);
+    true
 }
 
 /// CPUI application hosting the representative ASTAROT Settings screen.
@@ -1946,7 +1948,14 @@ impl App for SettingsApp {
             ui.set_theme(self.theme.to_cpui_theme());
             ui.request_repaint();
         }
-        apply_saved_language(ui, &self.config, &mut self.applied_language);
+        if apply_saved_language(ui, &self.config, &mut self.applied_language) {
+            // Only the option labels are cached. Reloading all settings would discard edits.
+            self.font_options = build_font_options(&self.font_family, &self.font_config.strategy);
+            self.compute_device_options = compute_device_options(&self.compute_devices);
+            if let Some(device) = self.compute_devices.iter().find(|device| compute_device_key(device) == self.selected_compute_device_key) {
+                self.compute_type_options = build_compute_type_options(&device.compute_types, &self.compute_type);
+            }
+        }
 
         if let Some(prev_unified) = self.prev_unified_scroll
             && prev_unified == use_unified_scroll
@@ -4512,9 +4521,7 @@ mod tests {
     use astarot_core::config::secrets::MemoryStore;
     use astarot_core::config::{Config, Environment, Platform as CorePlatform};
 
-    #[test]
-    fn auto_mic_select_uses_auto_choice_so_saved_device_can_still_be_pinned() {
-        let _language = astarot_i18n::testing::use_language("ja");
+    fn settings_for_test() -> (tempfile::TempDir, SettingsApp) {
         let dir = tempfile::tempdir().unwrap();
         let env = Environment {
             version: "0.8.0-ui-test".to_string(),
@@ -4527,9 +4534,34 @@ mod tests {
             websocket_token: None,
         };
         let config = Config::open_with(env, MemoryStore::new());
-        let mut app = SettingsApp::new(config, Platform::noop("0.8.0-ui-test", false), FontConfig::default())
+        let app = SettingsApp::new(config, Platform::noop("0.8.0-ui-test", false), FontConfig::default())
             .with_close_config_on_exit(false)
             .with_bench_disabled();
+        (dir, app)
+    }
+
+    #[test]
+    fn a_language_change_translates_cached_choices_without_reloading_edits() {
+        let _language = astarot_i18n::testing::use_language("en");
+        let (_dir, mut app) = settings_for_test();
+        app.compute_devices[0].restart_required = true;
+        app.llm_instructions = "draft".to_string();
+        app.font_family = "My font".to_string();
+        let mut ctx = cpui::Context::new(app.theme.to_cpui_theme());
+        let mut target = cpui::Offscreen::new(900.0, 800.0, 1.0).unwrap();
+        app.config.write(keys::UI_LANGUAGE, "ja".to_string()).unwrap();
+        let _ = ctx.frame(&mut target, &mut app);
+        assert!(app.font_options.iter().any(|(_, label)| label == "My font（現在の設定）"));
+        assert!(app.compute_device_options[0].1.contains("再起動後"));
+        assert_eq!(app.compute_type_options[0].1, "自動");
+        assert_eq!(app.llm_instructions, "draft");
+        assert_eq!(app.font_family, "My font");
+    }
+
+    #[test]
+    fn auto_mic_select_uses_auto_choice_so_saved_device_can_still_be_pinned() {
+        let _language = astarot_i18n::testing::use_language("ja");
+        let (_dir, mut app) = settings_for_test();
 
         // Auto mic select is ON while saved SELECTED_MIC_DEVICE_ID is already Mic B (and OS default
         // is Mic A). The dropdown must display Auto so picking Mic B registers as a selection change.
