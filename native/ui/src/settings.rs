@@ -22,7 +22,7 @@ use astarot_i18n::keys::vc_runtime as runtime_text;
 use astarot_i18n::keys::{common_error, config_page, main_page, studio, voice_ui};
 use astarot_i18n::{Key, tr};
 use astarot_platform::{
-    AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayVoice, WindowRect,
+    AppCommand, ChromeButton, ChromeInput, ChromeMetrics, ChromeWaker, Platform, TrayLabels, TrayVoice, WindowRect,
 };
 use cpui::{Align, App, AppControl, Appearance, FontWeight, Rect, Response, Style, Ui, Waker, Window};
 use segal_cpui::{
@@ -160,6 +160,24 @@ pub struct SettingsSnapshot {
 struct ConfigRow {
     key: String,
     display: String,
+}
+
+/// The tray menu's words in the UI language, as the Tauri app's tray menu has them:
+/// `companion.menu_main`, `companion.menu_settings`, `companion.menu_panel` and
+/// `companion.menu_quit` of the locale files, and for the two voice items the names of the
+/// controls they press (`voice_ui.topbar_stop`, `voice_ui.mute_row`).
+pub fn tray_labels() -> TrayLabels {
+    use astarot_i18n::keys::{companion, voice_ui};
+    TrayLabels {
+        open_main: companion::MENU_MAIN.to_string(),
+        open_settings: companion::MENU_SETTINGS.to_string(),
+        open_panel: companion::MENU_PANEL.to_string(),
+        stop_speech: voice_ui::TOPBAR_STOP.to_string(),
+        mute: voice_ui::MUTE_ROW.to_string(),
+        mic_on: companion::MENU_START.to_string(),
+        mic_off: companion::MENU_STOP.to_string(),
+        quit: companion::MENU_QUIT.to_string(),
+    }
 }
 
 /// Apply only a change the core saved. Both language selectors can lose their pending
@@ -1949,6 +1967,7 @@ impl App for SettingsApp {
             ui.request_repaint();
         }
         if apply_saved_language(ui, &self.config, &mut self.applied_language) {
+            self.platform.tray.set_labels(tray_labels());
             // Only the option labels are cached. Reloading all settings would discard edits.
             self.font_options = build_font_options(&self.font_family, &self.font_config.strategy);
             self.compute_device_options = compute_device_options(&self.compute_devices);

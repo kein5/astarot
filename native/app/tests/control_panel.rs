@@ -20,7 +20,7 @@ use astarot_core::Options;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::Services;
-use astarot_platform::{AppCommand, HotkeyId, Platform, TrayService, TrayState, TrayVoice};
+use astarot_platform::{AppCommand, HotkeyId, Platform, TrayLabels, TrayService, TrayState, TrayVoice};
 use astarot_ui::core_link::{CoreLink, Hooks, endpoint};
 use astarot_ui::message_box::{MessageBox, SendRules};
 use astarot_ui::settings::CommandEffect;
@@ -167,6 +167,7 @@ fn poll_until(what: &str, voice: &mut VoiceControls, link: &CoreLink, mut condit
 /// A tray that keeps what its menu was told of the voice.
 #[derive(Default)]
 struct RecordingTray {
+    labels: Mutex<Vec<TrayLabels>>,
     told: Mutex<Vec<Option<TrayVoice>>>,
 }
 
@@ -177,6 +178,9 @@ impl TrayService for RecordingTray {
     fn set_state(&self, _: TrayState) {}
     fn set_tooltip(&self, _: &str) {}
     fn set_visible(&self, _: bool) {}
+    fn set_labels(&self, labels: TrayLabels) {
+        self.labels.lock().unwrap().push(labels);
+    }
     fn set_voice(&self, voice: Option<TrayVoice>) {
         self.told.lock().unwrap().push(voice);
     }
@@ -269,6 +273,30 @@ fn app_on(run: &Run, tray: &Arc<RecordingTray>) -> SettingsApp {
         .with_close_config_on_exit(false)
         .with_bench_disabled()
         .with_core_link(Arc::clone(&run.link))
+}
+
+#[test]
+fn the_tray_menu_follows_each_saved_language_change_once() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let tray = Arc::new(RecordingTray::default());
+    let mut app = app_on(&run, &tray);
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    let mut target = cpui::Offscreen::new(900.0, 800.0, 1.0).unwrap();
+    let config = run.link.backend().core().config();
+    let english = astarot_app::tray::default_labels();
+    for language in ["ja", "en"] {
+        config.write(astarot_core::config::keys::UI_LANGUAGE, language.to_string()).unwrap();
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    let labels = tray.labels.lock().unwrap();
+    assert_eq!(labels.len(), 2);
+    assert_eq!(labels[0].stop_speech, "読み上げを停止");
+    assert_ne!(labels[0].mute, english.mute);
+    assert_eq!(labels[1], english);
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
