@@ -138,6 +138,7 @@ impl Core {
         let url = config.read(keys::OPENAI_COMPATIBLE_URL);
         let model = config.read_json(keys::SELECTED_OPENAI_COMPATIBLE_MODEL);
         let keyed = config.read(keys::AUTH_KEYS).has(COMPATIBLE_ENGINE);
+        let mut stored = config.catalog_key_probe();
         for entry in entries.iter().filter(|e| e["group"] == "api") {
             let mut item = entry.as_object().cloned().unwrap_or_default();
             let same_model = entry["model"] == "" || entry["model"] == model;
@@ -147,7 +148,7 @@ impl Core {
             let slot = key_entry(id);
             let in_memory = config.secret_in_memory(&slot);
             // Recover a verified write whose second step (the catalog file) failed.
-            if !in_memory && entry["has_key"] == false && matches!(config.secret(&slot), Ok(Some(_))) {
+            if !in_memory && entry["has_key"] == false && stored(&slot) {
                 item.insert("has_key".into(), json!(true));
                 if self.translation_catalog().set_key(id, true).is_err() {
                     self.step("Could not record the stored key in the translation catalog");

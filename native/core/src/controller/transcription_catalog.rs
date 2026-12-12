@@ -56,6 +56,7 @@ impl Core {
         let url = config.read(keys::TRANSCRIPTION_CUSTOM_URL);
         let model = config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL);
         let keyed = config.read(keys::TRANSCRIPTION_AUTH_KEYS).has(ENGINE);
+        let mut stored = config.catalog_key_probe();
         let api: Vec<Value> = state["entries"]
             .as_array()
             .into_iter()
@@ -68,7 +69,7 @@ impl Core {
                 let slot = key_entry(id);
                 let in_memory = config.secret_in_memory(&slot);
                 // Recover a verified write whose second step (the catalog file) failed.
-                if !in_memory && entry["has_key"] == false && matches!(config.secret(&slot), Ok(Some(_))) {
+                if !in_memory && entry["has_key"] == false && stored(&slot) {
                     item.insert("has_key".into(), json!(true));
                     if self.transcription_catalog().set_key(id, true).is_err() {
                         self.step("Could not record the stored key in the transcription catalog");
