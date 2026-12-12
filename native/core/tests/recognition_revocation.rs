@@ -807,6 +807,13 @@ fn muted_realtime_audio_never_reaches_the_server_even_when_the_answer_waits_for_
         if resume {
             run.capture.hear(Source::Mic, &[speech(500)]);
             assert!(run.chatbox_text(Duration::from_secs(5)).is_some());
+            let lines = run.ui.lines();
+            let caption = lines.iter().position(|line| line["endpoint"] == "/run/realtime_caption").unwrap();
+            let namespace = &lines[caption]["result"]["namespace"];
+            assert!(namespace.is_string());
+            assert!(lines[..caption].iter().any(|line| {
+                line["endpoint"] == "/get/data/realtime_asr_state" && line["result"]["mic"]["namespace"] == *namespace
+            }));
         }
         run.ui.stop();
     }

@@ -599,3 +599,19 @@ fn stopping_listening_does_not_refuse_a_separate_microphone_resume() {
         assert!(ran);
     }
 }
+
+#[test]
+fn listening_checks_the_server_it_would_use_at_resume() {
+    for stopped in ["asr", "asr_listening"] {
+        let run = Run::start("asr_mic", "asr_speaker");
+        run.ui.ok("/set/disable/transcription_receive", Some(json!({"reason":"settings_pause"})));
+        run.ui.ok("/run/stop_speech_server", Some(json!({"profile": stopped})));
+        let mut settings = run.ui.ok("/get/data/speech_server_settings", None);
+        settings.as_object_mut().unwrap().remove("profile_order");
+        settings["profiles"]["asr"]["listening_model"] = json!("");
+        run.ui.ok("/set/data/speech_server_settings", Some(settings));
+        run.ui.request(LISTENING, Some(json!({"reason":"settings_resume"})));
+        assert_eq!(run.ran("asr_mic"), stopped != "asr");
+        run.ui.stop();
+    }
+}

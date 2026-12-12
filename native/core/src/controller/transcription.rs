@@ -153,7 +153,7 @@ pub struct Transcription {
     /// Whether mic mute sync holds the microphone back now.
     mic_paused: Arc<AtomicBool>,
     /// Even while open, odd while muted. A connection belongs to just one value.
-    pub(super) mic_boundary: Arc<AtomicU64>,
+    pub(super) mic_boundary: Arc<astarot_transcription::realtime::session::MuteBoundary>,
     /// How many times mute sync has been lost. Mic input's ON carries the count it arrived with
     /// (`_mute_sync_losses`), so a loss that comes while it waits makes it stale (RR-03).
     mute_sync_losses: AtomicU64,
@@ -236,13 +236,13 @@ impl Transcription {
                 // holds nothing back follows no pause, and nothing moves.
                 if held {
                     if !area.mic_paused.swap(true, Ordering::SeqCst) {
-                        area.mic_boundary.fetch_add(1, Ordering::SeqCst);
+                        area.mic_boundary.advance();
                     }
                     area.revoke(Source::Mic);
                 } else if area.mic_paused.load(Ordering::SeqCst) {
                     area.revoke(Source::Mic);
                     area.mic_paused.store(false, Ordering::SeqCst);
-                    area.mic_boundary.fetch_add(1, Ordering::SeqCst);
+                    area.mic_boundary.advance();
                 }
             }
         });

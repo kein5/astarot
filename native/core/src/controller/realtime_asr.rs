@@ -101,7 +101,7 @@ struct State {
     /// Stopped while Settings is open (`_realtime_settings_paused`).
     paused: [bool; 2],
     /// Not to resume when Settings closes (`_realtime_resume_refused`).
-    refused: [bool; 2],
+    refused: [[bool; 2]; 2],
 }
 
 /// The bundled recognition servers, each switch's own (#1242): Mic input's, which also serves
@@ -202,7 +202,7 @@ impl Realtime {
                 errors: [None, None],
                 closed: false,
                 paused: [false; 2],
-                refused: [false; 2],
+                refused: [[false; 2]; 2],
             }),
             settings_lock: Mutex::new(()),
             toggle: Mutex::new(Toggle::default()),
@@ -753,19 +753,15 @@ impl Core {
     pub(crate) fn note_realtime_pause(&self, source: Source, paused: bool) {
         let mut state = self.realtime().state();
         state.paused[index(source)] = paused;
-        state.refused[index(source)] = false;
+        state.refused[index(source)] = [false; 2];
     }
 
     /// `_refuseResumeAfterAsrStop`: Settings stopped the bundled server; closing Settings
     /// does not start it again.
     fn refuse_resume_after_asr_stop(&self, profile: Profile) {
-        let profiles = [Source::Mic, Source::Speaker].map(|source| self.recognition_profile(source));
         let mut state = self.realtime().state();
-        if !state.settings.bundled() {
-            return;
-        }
-        for (i, dependency) in profiles.into_iter().enumerate() {
-            state.refused[i] |= state.paused[i] && dependency == profile;
+        for i in 0..state.paused.len() {
+            state.refused[i][server_slot(profile)] |= state.paused[i];
         }
     }
 
@@ -1135,11 +1131,12 @@ impl Core {
     pub(crate) fn enable_realtime_toggle(self: &Arc<Self>, source: Source, on: TranscriptionOn, losses: u64, microphone: &Ticket<'_>) -> Reply {
         let i = index(source);
         let declined = self.transcription().resume_declined(source, on.settings_resume, losses);
+        let dependency = server_slot(self.recognition_profile(source));
         let refused_resume = {
             let mut state = self.realtime().state();
-            let refused = declined || (on.settings_resume && state.refused[i]);
+            let refused = declined || (on.settings_resume && state.settings.bundled() && state.refused[i][dependency]);
             state.paused[i] = false;
-            state.refused[i] = false;
+            state.refused[i] = [false; 2];
             refused
         };
         if refused_resume {
@@ -1458,7 +1455,15 @@ impl Core {
         let recorded = endpoint.name.clone();
         let hint = given_hint(&options);
         let boundary = if source == Source::Mic { self.transcription().mic_boundary.clone() } else { Arc::default() };
-        let session = Session::with_boundary(source, options, endpoint, platform, boundary);
+        let weak = Arc::downgrade(self);
+        let replaced = move |old: &str| {
+            let Some(core) = weak.upgrade() else { return };
+            core.discard_overlay_captions(source.as_str(), old);
+            // The UI rejects captions from a different namespace in the same generation.
+            // Announce the replacement before reading any events from that connection.
+            core.run(200, "/get/data/realtime_asr_state", core.realtime_state());
+        };
+        let session = Session::with_boundary(source, options, endpoint, platform, boundary, replaced);
         let delivery = self.realtime_delivery(source, generation, &session, detect, language, hint);
         let id = self.realtime().owners.fetch_add(1, Ordering::SeqCst);
         state.owners[i] = Some(Owner { id, session: session.clone(), delivery: delivery.clone(), device, endpoint: recorded });

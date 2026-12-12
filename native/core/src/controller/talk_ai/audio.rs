@@ -222,7 +222,7 @@ pub(super) fn control(core: &Core, data: &Value, end_turn: bool) -> Reply {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
     let state = state.lock().unwrap();
-    let Some(audio) = state.audio.as_ref().filter(|audio| audio.sending()) else {
+    let Some(audio) = state.audio.as_ref().filter(|audio| !audio.stopped.load(Ordering::Acquire) && (!end_turn || audio.sending())) else {
         return Reply::conflict(UiErrorCode::TalkNotReady.as_str());
     };
     if data["session_id"].as_u64() != Some(state.id) {

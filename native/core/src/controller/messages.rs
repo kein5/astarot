@@ -1029,8 +1029,8 @@ impl Core {
 
                             if spec.realtime && spec.kind == "mic" {
                                 payload.insert("delivery_outcome".into(), json!("not_delivered"));
-                                let reason = if skipped == Chatbox::Withheld { "revoked" } else { "superseded" };
-                                payload.insert("delivery_reason".into(), json!(reason));
+                                // A disabled OSC route also withholds a message. Delivery checks
+                                // the actual publication guard when settling the row.
                             }
                         }
                         Err(_) => self.output_failed("osc", spec, id.as_ref(), &current, &mut failures),
