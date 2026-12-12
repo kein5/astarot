@@ -84,11 +84,25 @@ Known limitations:
 
 ## Performance
 
+### Speech recognition and translation on Windows
+
+We measured these times on December 13, 2026, on one Windows 11 PC with a Core i7-1255U and a GeForce RTX 3060 Ti. Each chart has its own scale.
+
+![Median time per utterance after warm-up (ASTAROT 93.8 ms, TTS Voice Wizard 100.2 ms, VRCS 110.4 ms, VRCT 1,244.3 ms) and per sentence from Japanese to English (ASTAROT 366.5 ms, VRCT 685.7 ms).](docs/readmes/images/speech-translation-en.svg)
+
+**Speech recognition.** The apps used different models and processing methods. ASTAROT (speech.cpp 0.16.0) and VRCS ran Qwen3-ASR 0.6B Q8_0 with Vulkan. TTS Voice Wizard used Windows speech recognition. VRCT ran Whisper base on the CPU.
+
+**Translation.** ASTAROT and VRCT both ran NLLB-200 distilled 600M int8 locally with four CPU threads.
+
+### UI prototypes on Linux
+
 We compared [prototypes of the same settings screen](docs/records/ui-base-prototypes-2026-12-05.md) on one Linux PC running Wayland on December 5, 2026. ASTAROT uses CPUI for its native interface. These figures describe only the prototypes. Mutation tests ran on the same PC during the measurements.
 
 ![First frame and idle memory · CPUI 0.1.3 (18.1 ms, 23.0 MiB) · Tauri 2.12.5 (285.3 ms, 349.7 MiB)](docs/readmes/images/prototypes-en.svg)
 
 The chart shows medians for time to the first frame (5 runs) and idle memory across all processes (PSS, 3 runs, 8 seconds after launch). The minimal Tauri prototype used static HTML without React.
+
+### Caption delivery in VRChat
 
 For the November 2026 test of eight apps, see [issue #558](https://github.com/kein5/astarot/issues/558). It records the time from the end of speech to caption delivery in VRChat on a Surface Laptop 5 with an external RTX 3060 Ti.
 

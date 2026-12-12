@@ -85,11 +85,25 @@ RVCには音声モデルのほかに実行環境、HuBERT、RMVPEが必要です
 
 ## パフォーマンス
 
+### Windowsでの音声認識と翻訳
+
+2026年12月13日にCore i7-1255UとGeForce RTX 3060 Tiを搭載したWindows 11のPC1台で測りました。上下のグラフで目盛りの幅が異なります。
+
+![ウォームアップ後の1発話あたりの認識時間の中央値（ASTAROT 93.8 ms、TTS Voice Wizard 100.2 ms、VRCS 110.4 ms、VRCT 1,244.3 ms）と1文あたりの日英翻訳時間の中央値（ASTAROT 366.5 ms、VRCT 685.7 ms）。](images/speech-translation-ja.svg)
+
+**音声認識**ではアプリによってモデルや実行方式が異なります。ASTAROT（speech.cpp 0.16.0）とVRCSはQwen3-ASR 0.6B Q8_0をVulkanで実行しました。TTS Voice WizardはWindows標準の音声認識を使い、VRCTはWhisper baseをCPUで実行しました。
+
+**日英翻訳**ではASTAROTとVRCTのどちらも同じPC上でNLLB-200 distilled 600M int8をCPUの4スレッドで実行しました。
+
+### Linuxでの画面の試作
+
 ASTAROTの画面に使うライブラリを選ぶため、2026年12月5日にLinux（Wayland）のPC1台で[同じ設定画面を試作して比べました](../records/ui-base-prototypes-2026-12-05.md)。ASTAROTのネイティブ版にはCPUIを採用しました。グラフは試作時の測定結果です。測定中は同じPCでミューテーションテストも実行していました。
 
 ![初回描画と待機時メモリ · CPUI 0.1.3 (18.1 ms, 23.0 MiB) · Tauri 2.12.5 (285.3 ms, 349.7 MiB)](images/prototypes-ja.svg)
 
 初回描画までの時間は5回、起動8秒後の全プロセスのメモリ使用量（PSS）は3回測り、それぞれの中央値を示しました。Tauriの試作にはReactを使わず、静的なHTMLを使いました。
+
+### VRChatに字幕が届くまでの時間
 
 2026年11月にはSurface Laptop 5と外付けのRTX 3060 Tiを使い、8つのアプリで話し終わってからVRChatに字幕が届くまでの時間を測りました。測定条件と結果は[Issue #558](https://github.com/kein5/astarot/issues/558)にあります。
 
