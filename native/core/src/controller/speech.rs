@@ -493,7 +493,16 @@ fn set_settings(core: &Core, change: Option<SpeechServerSettingsChange>) -> Repl
         let vad = core.vad_available();
         // The change goes over the settings saved now, under the lock a model's apply writes them
         // under: what it put in meanwhile stays (AR-07 in `docs/spec/atomicity.md`).
-        let Some(settings) = change.settings(&core.config().read(SETTINGS_KEY)) else {
+        let saved = core.config().read(SETTINGS_KEY);
+        if let Some(expected) = change.expected_listening_model.as_deref() {
+            if saved.profile(Profile::Asr).listening_model != expected {
+                return refused(409, UiErrorCode::SettingsChanged.as_str());
+            }
+            if core.listening_model_busy() {
+                return refused(409, UiErrorCode::ModelTargetBusy.as_str());
+            }
+        }
+        let Some(settings) = change.settings(&saved) else {
             return refused(400, Code::SpeechServerSettingsInvalid.as_str());
         };
         if core.config().write(SETTINGS_KEY, settings).is_err() {

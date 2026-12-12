@@ -618,7 +618,8 @@ impl TranscriptionPage {
         let speech = config.get("SPEECH_SERVER_SETTINGS");
         let asr = &speech["profiles"]["asr"];
         let mic_path = asr.get("model").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
-        let listening_path = asr.get("listening_model").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+        let saved_listening = asr.get("listening_model").and_then(Value::as_str).unwrap_or_default();
+        let listening_path = saved_listening.trim().to_owned();
         let vad_path = asr.get("vad_model").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
         let downloaded: Vec<(String, String)> = self.downloads.downloaded_models("asr").into_iter().map(|model| (model.id.clone(), model.name.clone())).collect();
         let mic_match = self.downloads.find_by_path("asr", &mic_path).map(|model| (model.id.clone(), model.name.clone()));
@@ -677,7 +678,10 @@ impl TranscriptionPage {
             }
         }
         let listening_pending = self.writes.is_pending(rows::LISTENING_MODEL);
-        let listening_refusal = self.writes.refusal(rows::LISTENING_MODEL).map(str::to_owned);
+        let listening_refusal = match self.writes.refusal_code(rows::LISTENING_MODEL) {
+            Some(code @ ("settings_changed" | "model_target_busy")) => Some(crate::model_downloads::error_words(code)),
+            _ => self.writes.refusal(rows::LISTENING_MODEL).map(str::to_owned),
+        };
         // A running mic prevents a new apply, but does not use Listening's override.
         if servers_busy {
             listening_options.retain(|(id, _)| id.is_empty() || id == &listening_value);
@@ -702,7 +706,10 @@ impl TranscriptionPage {
                     link,
                     rows::LISTENING_MODEL,
                     &endpoint::set_data("speech_server_settings"),
-                    Some(&json!({ "profiles": { "asr": { "listening_model": "" } } })),
+                    Some(&json!({
+                        "profiles": { "asr": { "listening_model": "" } },
+                        "expected_listening_model": saved_listening,
+                    })),
                 );
             } else if !servers_busy && downloaded.iter().any(|(id, _)| *id == chosen) {
                 self.downloads.use_model(link, &chosen, true, config, now);

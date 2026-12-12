@@ -182,6 +182,15 @@ fn the_launch_starts_each_switchs_server_and_the_switch_takes_it_over() {
         state["asr"]["state"] == "ready" && state["asr_listening"]["state"] == "ready"
     });
     assert!(run.ui.backend.core().listening_model_busy());
+    let endpoint = "/set/data/speech_server_settings";
+    let before = run.ui.ok("/get/data/speech_server_settings", None);
+    let clear = json!({
+        "profiles": {"asr": {"listening_model": ""}},
+        "expected_listening_model": before["profiles"]["asr"]["listening_model"],
+    });
+    let busy = run.ui.request(endpoint, Some(clear.clone()));
+    assert_eq!((busy["status"].clone(), error_code(&busy)), (json!(409), "model_target_busy"));
+    assert_eq!(run.ui.ok("/get/data/speech_server_settings", None), before);
     let (mic, listening) = (run.process("asr_mic"), run.process("asr_listen"));
     assert!(!mic.is_empty() && !listening.is_empty(), "both servers ran");
     let turned_on = |line: &Value| line["endpoint"].as_str().is_some_and(|endpoint| endpoint.starts_with("/set/enable/transcription_"));
@@ -197,8 +206,7 @@ fn the_launch_starts_each_switchs_server_and_the_switch_takes_it_over() {
 
     common::net::eventually("Listening can share the mic model again", || !run.ui.backend.core().listening_model_busy());
     assert!(run.ui.backend.core().recognition_models_busy());
-    let before = run.ui.ok("/get/data/speech_server_settings", None);
-    let saved = run.ui.ok("/set/data/speech_server_settings", Some(json!({"profiles":{"asr":{"listening_model":""}}})));
+    let saved = run.ui.ok(endpoint, Some(clear));
     assert_eq!(saved["profiles"]["asr"]["listening_model"], "");
     assert_eq!(saved["profiles"]["asr"]["model"], before["profiles"]["asr"]["model"]);
     assert_eq!(run.process("asr_mic"), mic);
@@ -211,6 +219,26 @@ fn the_launch_starts_each_switchs_server_and_the_switch_takes_it_over() {
 
     let run = Run::start("asr_mic", "asr_listen");
     assert_eq!(run.ui.ok("/get/data/start_speech_servers_at_launch", None), false);
+    run.ui.stop();
+}
+
+#[test]
+fn clearing_listenings_override_rejects_an_intervening_edit() {
+    let run = Run::start("asr_mic", "asr_listen");
+    let endpoint = "/set/data/speech_server_settings";
+    let before = run.ui.ok("/get/data/speech_server_settings", None);
+    let mut clear = json!({
+        "profiles": {"asr": {"listening_model": ""}},
+        "expected_listening_model": before["profiles"]["asr"]["listening_model"],
+    });
+    let edited = run.ui.ok(endpoint, Some(json!({"profiles":{"asr":{"listening_model":" newer.gguf "}}})));
+    let stale = run.ui.request(endpoint, Some(clear.clone()));
+    assert_eq!((stale["status"].clone(), error_code(&stale)), (json!(409), "settings_changed"));
+    assert_eq!(run.ui.ok("/get/data/speech_server_settings", None), edited);
+    clear["expected_listening_model"] = json!(" newer.gguf ");
+    let saved = run.ui.ok(endpoint, Some(clear));
+    assert_eq!(saved["profiles"]["asr"]["listening_model"], "");
+    assert_eq!(saved["profiles"]["asr"]["model"], before["profiles"]["asr"]["model"]);
     run.ui.stop();
 }
 
