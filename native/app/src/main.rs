@@ -23,8 +23,8 @@ use astarot_core::controller::updates::SoftwareUpdates;
 use astarot_app::window_chrome::{CUSTOM_TITLE_BAR, main_window_chrome};
 use astarot_app::window_geometry::{open_at, startup_opening};
 use astarot_app::{
-    startup_log, MAIN_WINDOW_TITLE, build_environment, build_window_options, install_ui_language,
-    resolve_font_strategy, start_realtime_controller,
+    startup_log, MAIN_WINDOW_TITLE, build_environment, build_window_options,
+    resolve_font_strategy,
 };
 use astarot_error_codes::{Detail, DiagnosticCause};
 use astarot_overlay::default_overlay_backend;
@@ -32,6 +32,8 @@ use astarot_platform::{
     AppCommand, AppCommands, HotkeyError, Platform, QueuedDialogs, TrayHandler, TrayOutcome,
 };
 use astarot_ui::SettingsApp;
+
+mod vr_panel;
 
 fn main() -> Result<(), cpui::Error> {
     // SAFETY: invoked at process start before any threads or ONNX Runtime initialization,
@@ -144,15 +146,15 @@ fn main() -> Result<(), cpui::Error> {
     // The install an update leaves for the app's end is finished after the core has stopped.
     let installer = Arc::clone(&updater);
     let services = Services { software_updates: Arc::clone(&updater) as Arc<dyn SoftwareUpdates>, ..Services::default() };
-    let realtime = start_realtime_controller(
+    let (realtime, vr_panel_worker) = vr_panel::start(
         build_environment(&folders, version),
         use_memory_secrets,
-        Some(services),
+        services,
         default_overlay_backend(),
+        font_strategy.clone(),
     );
     realtime.set_caption_font_path(font_strategy.font_file_path().map(std::path::Path::to_path_buf));
     let config = realtime.config();
-    install_ui_language(&config);
     let mut platform = Platform::detect(version);
     platform.commands = Arc::clone(&commands);
     if CUSTOM_TITLE_BAR {
@@ -230,6 +232,7 @@ fn main() -> Result<(), cpui::Error> {
     }
     startup_log::line("Main window is ready");
     let run_result = cpui::run(options, app);
+    vr_panel_worker.stop();
     realtime.shutdown();
     if run_result.is_err() {
         // Which kind of failure is in the process's exit; the text may name a file.

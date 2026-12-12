@@ -238,6 +238,8 @@ pub mod fake {
         pub bounds: HashMap<Handle, [f32; 4]>,
         /// The texture each overlay shows and its size.
         pub textures: HashMap<Handle, (TextureSlot, (u32, u32))>,
+        /// Set to an empty buffer to inspect the last page upload after cropping masks and opacity.
+        pub page_pixels: Option<Vec<u8>>,
         /// The manifests in SteamVR's list (`AddApplicationManifest`), in the order added.
         pub manifests: Vec<std::path::PathBuf>,
         /// The applications read from them: key → (its manifest, the binary it names, made
@@ -443,6 +445,10 @@ pub mod fake {
         fn set_shared_texture(&mut self, slot: TextureSlot, overlays: &[Handle], bgra: &[u8], width: u32, height: u32, texture: (u32, u32))
         -> Result<(u32, u32), VrError> {
             assert!(bgra.len() >= (width * height * 4) as usize);
+            if slot == TextureSlot::Page && let Some(pixels) = &mut self.state.lock().unwrap().page_pixels {
+                pixels.clear();
+                pixels.extend_from_slice(bgra);
+            }
             let size = (texture.0.max(width), texture.1.max(height));
             for overlay in overlays {
                 self.state.lock().unwrap().textures.insert(*overlay, (slot, size));
