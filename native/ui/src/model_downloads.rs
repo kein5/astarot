@@ -518,6 +518,7 @@ pub struct ModelDownloads {
     cancelling_job: Option<(String, String)>,
     released_job: Option<(String, String)>,
     late_failure: Option<(String, String)>,
+    superseded_starts: BTreeSet<String>,
     start_error: Option<String>,
     interrupted: bool,
     review: Option<Review>,
@@ -671,9 +672,14 @@ impl ModelDownloads {
             }
             _ => {}
         }
+        let model_name = |id: &str| self.models.iter().find(|model| model.id == id).map(|model| model.name.as_str());
         for late in &self.late_starts {
-            let name = self.models.iter().find(|model| model.id == late.model).map_or(&late.model, |model| &model.name);
+            let name = model_name(&late.model).unwrap_or(&late.model);
             messages.push(tr!(text::WAITING_FOR_START, name = name).to_string());
+        }
+        for id in &self.superseded_starts {
+            let name = model_name(id).unwrap_or(id);
+            messages.push(tr!(text::SUPERSEDED_START, name = name).to_string());
         }
         (!messages.is_empty()).then(|| messages.join("\n"))
     }
@@ -884,10 +890,12 @@ impl ModelDownloads {
         if self.fetch.is_newer(&state) {
             self.apply_state(&state);
         }
-        let Some(job_id) = job_id else { return };
-        if !self.jobs.get(&late.model).is_some_and(|job| job.job_id == job_id) {
+        let Some(job_id) = job_id.filter(|id| self.jobs.get(&late.model).is_some_and(|job| job.job_id == *id)) else {
+            // Keep the interruption visible alongside notices for newer requests.
+            // The replacement job never inherits this start's consent.
+            self.superseded_starts.insert(late.model);
             return;
-        }
+        };
         if let Some(mut cv) = late.companion.filter(|cv| cv.after_model == late.model) {
             cv.job_id = Some(job_id.clone());
             self.companion_vad = Some(cv);
@@ -1152,6 +1160,7 @@ impl ModelDownloads {
         // A later state read can supersede the job, but cannot undo this commit.
         let job = &state["jobs"][&apply.id];
         if job["job_id"] == apply.job_id && job["phase"] == "applied" {
+            self.superseded_starts.remove(&apply.id);
             if state["engine_selection_failed"] == true {
                 self.engine_selection_failed = true;
             }
@@ -1168,6 +1177,7 @@ impl ModelDownloads {
     fn send_apply(&mut self, link: &CoreLink, pending: PendingApply, job_id: &str, now: Instant) {
         let PendingApply { id, target, expected, speaker, retry_vad, .. } = pending;
         let (id, target) = (id.as_str(), target.as_str());
+        self.superseded_starts.remove(id);
         self.late_failure.take_if(|(model, _)| model == id);
         let mut req = json!({ "id": id, "job_id": job_id, "expected": expected });
         if matches!(target, "asr" | "vad") {
@@ -1204,6 +1214,7 @@ impl ModelDownloads {
         if !self.is_downloaded(id) { return false; }
         let req = json!({ "id": id, "catalog_version": self.catalog_version });
         self.refusal = None;
+        self.superseded_starts.remove(id);
         self.fetch.send(link, "check_model_download", &req, now);
         self.pending_apply = Some(pa);
         true
@@ -1425,6 +1436,7 @@ impl ModelDownloads {
         let companion_vad = review.companion_vad.clone();
         self.refusal = None;
         self.companion_error = None;
+        self.superseded_starts.remove(&model.id);
         self.late_failure.take_if(|(id, _)| id == &model.id);
         self.fetch.send(link, "start_model_download", &request, now);
         self.review = None;
@@ -2368,6 +2380,41 @@ mod tests {
             } else {
                 assert_eq!(downloads.companion_error, Some(("asr".into(), "download_busy".into())));
             }
+        }
+    }
+
+    #[test]
+    fn a_superseded_late_start_reports_the_missing_step_without_transferring_consent() {
+        let _language = astarot_i18n::testing::use_language("en");
+        for own_notice in [true, false] {
+            let mut downloads = ModelDownloads::default();
+            downloads.set_for_test(&json!({}), &json!({
+                "observation_id":"20","jobs":{"recognizer":{"job_id":"replacement","phase":"ready"}}
+            }));
+            let request = RequestId::for_test(1);
+            let other = RequestId::for_test(2);
+            downloads.refusal = Some(Refusal::Unconfirmed(if own_notice { request } else { other }));
+            let late = LateStart {
+                request, slot: RequestSlot::default(), model: "recognizer".into(),
+                pending: Some(PendingApply {
+                    id: "recognizer".into(), target: "asr".into(), speaker: false, retry_vad: false,
+                    job_id: None, expected: json!({"model":""}),
+                }),
+                companion: Some(CompanionVad {
+                    after_model: "recognizer".into(), asr_settled: false, asr_retried: false,
+                    vad_id: "silero".into(), check_only: true, attempts: 0,
+                    catalog_version: "v1".into(), job_id: None,
+                }),
+            };
+            downloads.finish_late_start(late, Ok(json!({
+                "observation_id":"19","jobs":{"recognizer":{"job_id":"original","phase":"ready"}}
+            })), None);
+            assert_eq!(downloads.job("recognizer").unwrap().job_id, "replacement");
+            assert!(downloads.pending_apply.is_none() && downloads.companion_vad.is_none());
+            assert!(!downloads.has_workflow());
+            let notice = downloads.refusal().expect("the original setup was interrupted");
+            assert!(notice.contains("recognizer"));
+            assert_eq!(notice.contains(&error_words(fetch_flow::UNCONFIRMED)), !own_notice);
         }
     }
 }
