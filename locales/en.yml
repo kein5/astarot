@@ -4566,6 +4566,7 @@ cpui:
             # Top-of-page notice while local speech recognition still misses its model or Silero VAD.
             server: "Speech recognition server"
             server_help: "Choose the bundled server to use the models below. Changing servers stops captions for both inputs."
+            choose_engine: "To use the downloaded models, choose “Local (speech.cpp)” as the recognition engine and select the bundled server."
             setup_needs_both: "Local speech recognition needs a speech recognition model and Silero VAD. Download and apply both under \"On your PC (speech.cpp)\" below, or choose an API engine."
             setup_needs_model: "No speech recognition model is set yet. Choose or download one under \"On your PC (speech.cpp)\" below."
             setup_needs_vad: "Silero VAD is not set yet. Choose or download it under \"On your PC (speech.cpp)\" below."

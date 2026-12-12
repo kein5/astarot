@@ -508,7 +508,7 @@ impl TtsPage {
             change = Some(json!({ (role.server_field()): chosen }));
         }
         // When using the bundled server, let the user choose among downloaded catalog models for this profile.
-        if server == "bundled" {
+        if model_row_visible(role.model_row(), voice) {
             self.show_profile_model(ui, theme, page, config, link, role);
         }
         // The voice: a name the server's model knows, or none for no reference recording.
@@ -1035,6 +1035,15 @@ fn text_change(id: &str, typed: &str, voice: &Value) -> Option<(&'static str, St
     (value != saved(field)).then_some((field, value))
 }
 
+/// The search and the page must agree on which model selectors are drawn.
+pub(crate) fn model_row_visible(id: &str, voice: &Value) -> bool {
+    match id {
+        rows::JAPANESE_MODEL => engine_of(voice) == SPEECHCPP && voice["japanese_server"] != "external",
+        rows::MULTILINGUAL_MODEL => voice["multilingual_server"] != "external",
+        _ => true,
+    }
+}
+
 /// The engine that reads Japanese: speech.cpp when none is saved.
 fn engine_of(voice: &Value) -> String {
     voice.get("japanese_engine").and_then(Value::as_str).filter(|engine| !engine.is_empty()).unwrap_or(SPEECHCPP).to_owned()
@@ -1088,6 +1097,20 @@ fn describe(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_search_results_follow_the_engine_and_each_server() {
+        let mut voice = json!({});
+        assert!(model_row_visible(rows::JAPANESE_MODEL, &voice));
+        assert!(model_row_visible(rows::MULTILINGUAL_MODEL, &voice));
+        voice["japanese_engine"] = json!("voicevox");
+        assert!(!model_row_visible(rows::JAPANESE_MODEL, &voice));
+        assert!(model_row_visible(rows::MULTILINGUAL_MODEL, &voice));
+        voice = json!({"japanese_server":"external","multilingual_server":"external"});
+        assert!(!model_row_visible(rows::JAPANESE_MODEL, &voice));
+        assert!(!model_row_visible(rows::MULTILINGUAL_MODEL, &voice));
+        assert!(model_row_visible(rows::ENGINE, &voice));
+    }
 
     #[test]
     fn choosing_an_engine_forgets_the_voice_of_the_engine_before() {

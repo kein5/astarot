@@ -387,7 +387,7 @@ fn speech_run() -> Run {
     use astarot_ops::downloads::{Downloads, Options};
     let mut services = services();
     services.ops.model_downloads = Arc::new(|root| {
-        let entries = ["asr", "vad", "japanese", "multilingual"].map(|target| Model {
+        let entries = ["asr", "vad", "diarization", "japanese", "multilingual"].map(|target| Model {
             id: format!("test-{target}"),
             target: target.into(),
             name: format!("Test {target}"),
@@ -422,7 +422,7 @@ fn choosing_downloaded_speech_models_updates_the_saved_profiles_and_unblocks_bot
     let core = run.link.backend().core();
     let config = core.config();
     let mut catalog = read_catalog(&run);
-    for id in ["test-asr", "test-vad", "test-japanese", "test-multilingual"] {
+    for id in ["test-asr", "test-vad", "test-diarization", "test-japanese", "test-multilingual"] {
         catalog.review_for_test(id, None);
         catalog.tick_for_test(true, &[]);
         assert!(catalog.start_reviewed(&run.link, Instant::now()));
@@ -438,7 +438,7 @@ fn choosing_downloaded_speech_models_updates_the_saved_profiles_and_unblocks_bot
         !page.downloads_mut().is_busy()
     };
     eventually("the page knows the files", || poll(&mut page) && !page.downloads_mut().downloaded_models("asr").is_empty());
-    for (id, speaker) in [("test-asr", false), ("test-vad", false), ("test-asr", true), ("test-japanese", false), ("test-multilingual", false)] {
+    for (id, speaker) in [("test-asr", false), ("test-vad", false), ("test-diarization", false), ("test-asr", true), ("test-japanese", false), ("test-multilingual", false)] {
         assert!(page.downloads_mut().use_model(&run.link, id, speaker, config, Instant::now()));
         eventually("the model is applied", || poll(&mut page));
         let downloads = page.downloads_mut();
@@ -454,7 +454,7 @@ fn choosing_downloaded_speech_models_updates_the_saved_profiles_and_unblocks_bot
     assert_eq!(saved["SELECTED_TRANSCRIPTION_ENGINE"], "SpeechCpp");
     let profiles = &saved["SPEECH_SERVER_SETTINGS"]["profiles"];
     assert_eq!(profiles, &config.get("SPEECH_SERVER_SETTINGS")["profiles"]);
-    for (profile, field, file) in [("asr", "model", "asr"), ("asr", "listening_model", "asr"), ("asr", "vad_model", "vad"), ("japanese", "model", "japanese"), ("multilingual", "model", "multilingual")] {
+    for (profile, field, file) in [("asr", "model", "asr"), ("asr", "listening_model", "asr"), ("asr", "vad_model", "vad"), ("asr", "diarization_model", "diarization"), ("japanese", "model", "japanese"), ("multilingual", "model", "multilingual")] {
         assert!(profiles[profile][field].as_str().unwrap().ends_with(&format!("{file}.gguf")));
     }
     for input in ["transcription_send", "transcription_receive"] {
@@ -463,7 +463,7 @@ fn choosing_downloaded_speech_models_updates_the_saved_profiles_and_unblocks_bot
     let downloads = page.downloads_mut();
     assert_eq!(downloads.status_of(downloads.downloaded_models("asr")[0], Some(config)), ModelStatus::InUseBoth);
     let received = run.received();
-    assert_eq!(received.iter().filter(|line| line.contains("start_model_download")).count(), 4);
+    assert_eq!(received.iter().filter(|line| line.contains("start_model_download")).count(), 5);
     assert!(received.iter().any(|line| line.contains("check_model_download")));
 }
 
@@ -524,4 +524,69 @@ fn checking_a_downloaded_voice_does_not_replace_a_choice_made_while_it_was_check
     assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["japanese"]["model"], "another.gguf");
     let model = downloads.downloaded_models("japanese")[0];
     assert!(!downloads.status_of(model, Some(config)).is_in_use());
+}
+
+#[test]
+fn same_size_damage_at_apply_offers_a_fresh_review_and_recovers_after_consent() {
+    use astarot_ui::model_downloads::ModelStatus;
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut downloads = read_catalog(&run);
+    let id = "test-japanese";
+    let settle = |downloads: &mut ModelDownloads| {
+        eventually("the core answers", || {
+            downloads.poll_with(&run.link, Some(config), Instant::now());
+            !downloads.is_busy()
+        });
+    };
+    let obtain = |downloads: &mut ModelDownloads| {
+        assert!(downloads.prepare_review(id, Some(config)));
+        assert!(!downloads.start_reviewed(&run.link, Instant::now()));
+        downloads.tick_for_test(true, &[]);
+        assert!(downloads.start_reviewed(&run.link, Instant::now()));
+        settle(downloads);
+    };
+    obtain(&mut downloads);
+    let model = downloads.downloaded_models("japanese")[0].clone();
+    std::fs::write(downloads.downloaded_path(id, "model").unwrap(), [0; 64]).unwrap();
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    settle(&mut downloads);
+    assert_eq!(downloads.status_of(&model, Some(config)), ModelStatus::Unreadable);
+    assert!(downloads.downloaded_models("japanese").is_empty());
+    assert!(!downloads.use_model(&run.link, id, false, config, Instant::now()));
+    obtain(&mut downloads);
+    assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
+    settle(&mut downloads);
+    assert_eq!(downloads.status_of(&model, Some(config)), ModelStatus::InUse);
+}
+
+#[test]
+fn a_voice_checked_in_the_background_is_applied_without_drawing_the_tts_page() {
+    let run = speech_run();
+    let config = run.link.backend().core().config();
+    let mut page = astarot_ui::tts_page::TtsPage::new();
+    let id = "test-japanese";
+    eventually("the catalog is available", || {
+        page.poll(&run.link, config, Instant::now());
+        !page.downloads_mut().models().is_empty()
+    });
+    let settle = |page: &mut astarot_ui::tts_page::TtsPage| {
+        eventually("the background update settles", || {
+            page.poll_background(&run.link, config, Instant::now());
+            !page.downloads_mut().has_workflow()
+        });
+    };
+    page.downloads_mut().review_for_test(id, None);
+    page.downloads_mut().tick_for_test(true, &[]);
+    assert!(page.downloads_mut().start_reviewed(&run.link, Instant::now()));
+    settle(&mut page);
+    assert!(page.downloads_mut().use_model(&run.link, id, false, config, Instant::now()));
+    settle(&mut page);
+    let initial = page.downloads_mut().job(id).unwrap().job_id.clone();
+    assert!(page.downloads_mut().use_model(&run.link, id, false, config, Instant::now()));
+    page.left(config, Some(&run.link));
+    settle(&mut page);
+    let job = page.downloads_mut().job(id).unwrap();
+    assert_ne!(job.job_id, initial);
+    assert_eq!(job.phase, "applied");
 }

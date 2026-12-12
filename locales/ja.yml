@@ -4552,6 +4552,7 @@ cpui:
             # Top-of-page notice while local speech recognition still misses its model or Silero VAD.
             server: "音声認識サーバー"
             server_help: "下のモデルを使うには同梱サーバーを選びます。サーバーを変えると、マイク入力と聞き取りの字幕が止まります。"
+            choose_engine: "取得済みのモデルを使うには、音声認識エンジンで「ローカル（speech.cpp）」を選び、音声認識サーバーで同梱サーバーを選んでください。"
             setup_needs_both: "ローカルの音声認識を使うには、音声認識モデルと発話区間検出（Silero VAD）が必要です。下の「お使いのPCで動かす（speech.cpp）」で取得して適用するか、APIのエンジンを選んでください。"
             setup_needs_model: "音声認識モデルがまだ設定されていません。下の「お使いのPCで動かす（speech.cpp）」で選ぶか、取得して適用してください。"
             setup_needs_vad: "発話区間検出（Silero VAD）がまだ設定されていません。下の「お使いのPCで動かす（speech.cpp）」で選ぶか、取得して適用してください。"

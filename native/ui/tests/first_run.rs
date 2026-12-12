@@ -448,3 +448,19 @@ fn step2_initial_focus_keeps_what_was_found_visible() {
         );
     }
 }
+
+#[test]
+fn an_unselected_engine_does_not_hide_saved_recognition_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = open_config(dir.path());
+    config.write(keys::SELECTED_TRANSCRIPTION_ENGINE, None).unwrap();
+    for (path, vad) in [("", true), ("vad.gguf", false)] {
+        config.update("SPEECH_SERVER_SETTINGS", |saved| {
+            let mut next = saved.clone();
+            next["profiles"]["asr"]["model"] = serde_json::json!("asr.gguf");
+            next["profiles"]["asr"]["vad_model"] = serde_json::json!(path);
+            next
+        });
+        assert_eq!(recognition_of(&config), Recognition::NeedsSetup { model: false, vad });
+    }
+}

@@ -337,6 +337,7 @@ pub struct SettingsApp {
     /// Wakes the app once a second while it has a tray icon, so the tray menu follows the voice
     /// also while no window draws.
     voice_clock: Option<VoiceClock>,
+    model_wake: Option<mpsc::Sender<Instant>>,
     /// The control panel's screen, drawn in a window of its own ([control_panel_window]).
     panel: ControlPanel,
     /// The theme the control panel's window was last given; none while it is closed.
@@ -382,6 +383,27 @@ const CONTROL_PANEL_MIN_SIZE: (f32, f32) = (280.0, 240.0);
 /// area, in logical px: a gap of 12, and the system's border and title bar, which the size leaves
 /// out.
 const CONTROL_PANEL_GAP: (f32, f32) = (28.0, 60.0);
+
+/// One timer for the in-flight model jobs. A minimized window may never repaint.
+/// Earlier deadlines win, so unrelated events cannot postpone a pending poll.
+fn model_timer(waker: Waker) -> Option<mpsc::Sender<Instant>> {
+    let (send, receive) = mpsc::channel::<Instant>();
+    std::thread::Builder::new().name("astarot-model-wake".into()).spawn(move || {
+        while let Ok(mut deadline) = receive.recv() {
+            loop {
+                match receive.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                    Ok(next) => deadline = deadline.min(next),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        waker.wake();
+                        break;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
+        }
+    }).ok()?;
+    Some(send)
+}
 
 /// Wakes the app every [POLL_EVERY] from a thread of its own, until dropped or stopped.
 struct VoiceClock {
@@ -620,6 +642,7 @@ impl SettingsApp {
             startup_failure_shown: false,
             startup_failure_closed: false,
             voice_clock: None,
+            model_wake: None,
             panel: ControlPanel::new(),
             panel_theme: None,
             panel_drawn: None,
@@ -2181,7 +2204,26 @@ impl App for SettingsApp {
         // Also while no window draws: a stop of the GPU check pressed before the check ran is
         // sent, and a folder of the logs saved with "Open" is opened once it is taken.
         if let Some(link) = self.core_link.clone() {
-            let _ = self.advanced.poll_away(&link, Instant::now());
+            let now = Instant::now();
+            let _ = self.advanced.poll_away(&link, now);
+            let recognition = self.transcription_page.poll_background(&link, &self.config, now);
+            let speech = self.tts_page.poll_background(&link, &self.config, now);
+            let catalog = if self.downloads.has_workflow() {
+                self.downloads.poll_with(&link, Some(&self.config), now)
+            } else { None };
+            if let Some((_, target)) = self.downloads.take_applied() {
+                self.transcription_page.applied(&link, &self.config, &target);
+            }
+            if let Some(wait) = [recognition, speech, catalog].into_iter().flatten().min() {
+                if self.model_wake.is_none() {
+                    self.model_wake = model_timer(app.waker());
+                }
+                if let Some(timer) = &self.model_wake {
+                    let _ = timer.send(now + wait.max(Duration::from_millis(16)));
+                }
+            } else {
+                self.model_wake = None;
+            }
         }
         // Also while no window draws (a minimized one draws no frame): an install that has ended
         // woke the app, and a ready one restarts it as the user's press asked, as in a frame.
@@ -3055,9 +3097,12 @@ impl SettingsApp {
                 (true, true) => text::transcription::SETUP_NEEDS_BOTH,
                 (true, false) => text::transcription::SETUP_NEEDS_MODEL,
                 (false, true) => text::transcription::SETUP_NEEDS_VAD,
-                (false, false) => text::transcription::SETUP_NEEDS_BOTH,
+                (false, false) => text::transcription::CHOOSE_ENGINE,
             };
             ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+                if (model || vad) && self.config.transcription().engine.is_none() {
+                    ui.text(tr!(text::transcription::CHOOSE_ENGINE)).text_size(theme.typography.description);
+                }
                 status_readout(ui, theme, ReadoutTone::Warning, &guidance.to_string());
                 if self.first_run.is_suggested() {
                     let words = tr!(studio::SETUP_FIRST_RUN_OPEN).to_string();
@@ -3316,11 +3361,6 @@ impl SettingsApp {
             // Another page is shown: a key or an address that was typed is saved, and any
             // in-flight download/apply workflow keeps progressing in the background.
             self.transcription_page.left(&self.config, self.core_link.as_deref());
-            if let Some(link) = self.core_link.clone()
-                && let Some(wait) = self.transcription_page.poll_background(&link, &self.config, Instant::now())
-            {
-                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
-            }
         }
 
         // Set by the "restart now" button of a row whose change waits for a restart.
@@ -3742,11 +3782,6 @@ impl SettingsApp {
             // Another page is shown: a voice name or an address that was typed is saved, and any
             // in-flight download/apply workflow keeps progressing.
             self.tts_page.left(&self.config, self.core_link.as_deref());
-            if let Some(link) = self.core_link.clone()
-                && let Some(wait) = self.tts_page.poll_background(&link, &self.config, Instant::now())
-            {
-                ui.request_repaint_after(wait.max(Duration::from_millis(16)));
-            }
         }
 
         // The advanced page starts with the message logs and where the settings are kept.
@@ -3846,10 +3881,6 @@ impl SettingsApp {
         } else if !self.downloads.has_workflow() {
             // A feature page may download another model before this catalog reopens.
             self.downloads.read_state_again();
-        } else if let Some(link) = self.core_link.clone()
-            && let Some(wait) = self.downloads.poll_with(&link, Some(&self.config), Instant::now())
-        {
-            ui.request_repaint_after(wait.max(Duration::from_millis(16)));
         }
 
         if let Some(link) = self.core_link.as_deref()
@@ -4311,6 +4342,15 @@ fn format_config_value(key: &str, value: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_deadline_wakes_the_app_without_a_window_frame() {
+        let (send, receive) = mpsc::channel();
+        let timer = model_timer(Waker::new(move || { let _ = send.send(()); })).unwrap();
+        timer.send(Instant::now() + Duration::from_secs(60)).unwrap();
+        timer.send(Instant::now()).unwrap();
+        receive.recv_timeout(Duration::from_secs(5)).expect("the earlier deadline woke update");
+    }
 
     #[test]
     fn a_move_of_the_size_slider_never_goes_back_past_where_it_was() {

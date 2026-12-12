@@ -246,6 +246,11 @@ pub(crate) use fetched;
 /// runs, and takes the answers. Starts nothing. A core that came or went starts the list anew.
 /// Returns how long until the next read is due, or none while nothing runs.
 pub(crate) fn poll<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant) -> Option<Duration> {
+    poll_while(list, link, now, T::is_busy)
+}
+
+/// Reading progress can outlive the timeout that releases a page's controls.
+pub(crate) fn poll_while<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant, keep_reading: impl FnOnce(&T) -> bool) -> Option<Duration> {
     let ready = link.is_ready();
     if ready != list.fetch().was_ready {
         *list = T::default();
@@ -268,7 +273,7 @@ pub(crate) fn poll<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant) -> O
     } else if answers.accepted {
         list.accepted();
     }
-    let busy = list.is_busy();
+    let busy = keep_reading(list);
     list.fetch().ask(link, now, T::CATALOG, T::STATE, busy)
 }
 

@@ -77,7 +77,8 @@ fn blank(value: &Value) -> bool {
 pub fn recognition_of(config: &Config) -> Recognition {
     let engine: Option<String> = config.read(keys::SELECTED_TRANSCRIPTION_ENGINE);
     let Some(engine) = engine.filter(|engine| !engine.is_empty()) else {
-        return Recognition::NeedsSetup { model: true, vad: true };
+        let paths = &config.read_json(keys::SPEECH_SERVER_SETTINGS)["profiles"]["asr"];
+        return Recognition::NeedsSetup { model: blank(&paths["model"]), vad: blank(&paths["vad_model"]) };
     };
     if engine != "SpeechCpp" {
         return Recognition::Cloud;
