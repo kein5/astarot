@@ -363,7 +363,7 @@ impl WindowsBridge {
                 state: Mutex::new(BridgeState { worker: None, capture: None, source: None, requested: false, active: false, pending: false, muted: true, error: None, observation: 0 }),
                 queue: Bounded::new(BRIDGE_QUEUE),
                 token: CancelToken::default(),
-                written: Mutex::new(0.0),
+                written: Mutex::new(clock()),
                 clock: Mutex::new(clock),
                 devices,
                 reporter,
@@ -497,6 +497,8 @@ fn run(shared: &Arc<BridgeShared>, source: &Endpoint) {
         capture = Some(started.clone());
         lock(&shared.state).capture = Some(started.clone());
         shared.token.check()?;
+        // Callbacks may fill the queue before start returns.
+        *lock(&shared.written) = (lock(&shared.clock))();
         lock(&started).start()?;
         {
             let mut state = lock(&shared.state);

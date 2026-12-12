@@ -230,7 +230,9 @@ fn bridge_reports_a_missing_output() {
 #[test]
 fn bridge_rides_out_a_short_stall_and_keeps_the_newest_audio() {
     let devices = Arc::new(Devices { outputs: vec![], output: Mutex::new(None) });
+    let before = monotonic();
     let bridge = WindowsBridge::new("out", devices, Arc::new(Failures::default()));
+    assert!(*lock(&bridge.shared.written) >= before);
     for value in 0..(BRIDGE_QUEUE as u8 + 3) {
         assert!(bridge.offer_audio(&[value]));
     }
