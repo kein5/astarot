@@ -55,7 +55,7 @@ For routine progress checks, the app retries once after ten seconds without a re
 
 If another job replaces a download before its start reply arrives, the app names the affected model and asks the user to check the settings. The new job does not inherit consent. Each successful recognition apply keeps its own reviewed VAD step while a later download awaits confirmation. After a disconnect, check the saved models and select any missing ones again.
 
-When the app applies the recognition model first, it waits for that request’s reply before starting the VAD download (#517). Applying a large file can take more than ten seconds, and the job status may lag behind.
+When the app applies the recognition model first, it waits for that request's reply before starting the VAD download (#517). Applying a large file can take more than ten seconds, and the job status may lag behind.
 
 If the core refuses a VAD start or an automatic recognition or VAD apply with `download_busy`, the app checks the state before retrying. If that check gets no reply within ten seconds, the app reports the error and stops without another check.
 
