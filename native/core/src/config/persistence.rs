@@ -861,7 +861,7 @@ impl Config {
             let state = self.state.lock().unwrap();
             state.file.save_due.is_some() || state.file.retry_due.is_some()
         };
-        if pending {
+        if pending || self.holds_unsaved_change() {
             self.save_now();
         }
         self.state.lock().unwrap().file.closed = true;
