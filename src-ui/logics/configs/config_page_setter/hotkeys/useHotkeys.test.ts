@@ -528,17 +528,18 @@ for (const [action, oldKeys, newKeys] of [
     assert.equal(subject.state.registered.size, 0);
 });
 
-// CT-13: Tauri starts with no bindings. A saved table with Quick Chat cleared also binds
-// nothing, even though the current core supplies a shortcut for new installations.
+// CT-13 (docs/spec/contracts.md): hotkeys are not assigned by default. A fresh configuration (the
+// core's own answer) and the hotkeys the UI holds before the core answers give no action a key, and
+// with either the controller binds nothing, through the plugin or through the desktop's portal.
 for (const platform of ["native", "wayland"] as const) {
-    test(`no hotkeys are bound before the core answers or after clearing Quick Chat (${platform})`, async () => {
-        assert.deepEqual(CORE_HOTKEYS.open_quick_chat, ["Ctrl", "Shift", "Q"]);
-        const cleared = { ...CORE_HOTKEYS, open_quick_chat: null };
+    test(`a fresh configuration assigns no hotkey, and nothing is bound with it (${platform})`, async () => {
+        const fresh = CORE_HOTKEYS;
         const { runtime, stores } = await loadBridgeStore();
         const before = runtime.store.get(stores.Atom_Hotkeys).data;
-        assert.deepEqual(Object.keys(before).sort(), Object.keys(cleared).sort(), "the UI starts with the core's actions");
-        for (const [action, keys] of [...Object.entries(cleared), ...Object.entries(before)]) assert.equal(keys, null, `${action} has a key`);
-        for (const hotkeys of [before, cleared]) {
+        assert.ok(Object.keys(fresh).includes("open_quick_chat"), "the core's answer lists the actions");
+        assert.deepEqual(Object.keys(before).sort(), Object.keys(fresh).sort(), "the UI starts with the core's actions");
+        for (const [action, keys] of [...Object.entries(fresh), ...Object.entries(before)]) assert.equal(keys, null, `${action} has a key`);
+        for (const hotkeys of [before, fresh]) {
             const subject = await owner(platform);
             Object.assign(subject.state, { hotkeys, savedPhrasesOn: true, proxyOn: true });
             await subject.render();

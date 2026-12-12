@@ -131,7 +131,8 @@ fn moved_keys(want: &mut Value) -> Vec<(String, String)> {
 // of VRChat's presence. MIC_CONFIRM_BEFORE_SEND (#1622) too: the Python backend sent every line
 // it recognized. ROUTE_SWITCHES (#1077) too: the Python backend had no route switches. SAFE_MODE
 // and RESOURCE_BUDGET_DEDUCTION_GIB (#1971) too: the Python backend held no switch for memory.
-const CORE_ONLY_KEYS: [&str; 50] = [
+const CORE_ONLY_KEYS: [&str; 51] = [
+    "QUICK_CHAT_HOTKEY_MIGRATED",
     "OLLAMA_URL",
     "SAFE_MODE",
     "RESOURCE_BUDGET_DEDUCTION_GIB",
@@ -342,14 +343,6 @@ fn check_platform(name: &str, platform: Platform) {
         ));
         let got_changes = changes(&saved, defaults);
         let mut want = want.clone();
-        // Python left Quick Chat unassigned. The native default applies only without a saved
-        // table, including when the file was unreadable. The second run loads Python's defaults.
-        let input = &reference["inputs"][case];
-        if input.get("HOTKEYS").is_none() && input != "the file no_file saved" {
-            let mut keys = defaults["HOTKEYS"].clone();
-            keys["open_quick_chat"] = json!(["Ctrl", "Shift", "Q"]);
-            want["changed"]["HOTKEYS"] = keys;
-        }
         retire_google_engine(&mut want);
         without_local_asr_migration(&mut want, &reference["inputs"][case]);
         with_bundled_realtime_for_new_installs(&mut want, &reference["inputs"][case], &expected["defaults"]);

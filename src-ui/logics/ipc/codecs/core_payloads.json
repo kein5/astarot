@@ -9352,11 +9352,7 @@
       "tooltip_epoch": 0
     },
     "/get/data/hotkeys": {
-      "open_quick_chat": [
-        "Ctrl",
-        "Shift",
-        "Q"
-      ],
+      "open_quick_chat": null,
       "toggle_vrct_visibility": null,
       "toggle_translation": null,
       "toggle_transcription_send": null,
@@ -9379,11 +9375,7 @@
       "saved_phrase_8": null
     },
     "/set/data/hotkeys": {
-      "open_quick_chat": [
-        "Ctrl",
-        "Shift",
-        "Q"
-      ],
+      "open_quick_chat": null,
       "toggle_vrct_visibility": null,
       "toggle_translation": null,
       "toggle_transcription_send": null,

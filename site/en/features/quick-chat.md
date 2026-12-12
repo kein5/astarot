@@ -6,7 +6,9 @@ Quick Chat is a small window for sending text while you stay in your game, and h
 
 ## What you need
 
-In the 0.9 CPUI beta, press Ctrl+Shift+Q to open Quick Chat. If you already have hotkey settings, ASTAROT keeps them, including shortcuts you cleared. In 0.8, Quick Chat starts without a shortcut.
+In the 0.9 CPUI beta, press Ctrl+Shift+Q to open Quick Chat. If you already chose a shortcut, keep using it. In 0.8, Quick Chat starts without a shortcut.
+
+When you upgrade, ASTAROT assigns Ctrl+Shift+Q once, even if you cleared the shortcut in an earlier version. If another action uses those keys, the Hotkeys page shows which one and leaves Quick Chat unassigned. If you clear the shortcut after the upgrade, it stays cleared.
 
 ## Steps
 

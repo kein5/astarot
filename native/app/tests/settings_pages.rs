@@ -1667,6 +1667,28 @@ fn saved_hotkey(stage: &Stage<Host>, action: &str) -> serde_json::Value {
 }
 
 #[test]
+fn quick_chat_names_the_action_that_already_uses_its_default() {
+    for (language, more, reason) in [
+        ("en", "More settings", "Ctrl+Shift+Q is already assigned to “Stop speech”."),
+        ("ja", "詳細設定", "Ctrl+Shift+Qは「読み上げを停止」に割り当て済みです。"),
+    ] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let run = Run::start_with(|settings, _| {
+            settings["UI_LANGUAGE"] = serde_json::json!(language);
+            settings["HOTKEYS"] = serde_json::json!({"stop_voice": ["Shift", "Ctrl", "Q"]});
+        });
+        run.ready();
+        let mut stage = stage_on(&run, PageId::Hotkeys);
+        stage.target = cpui::Offscreen::new(620.0, 1200.0, 1.0).unwrap();
+        stage.frames(3);
+        stage.click(Role::Button, more);
+        assert_eq!(saved_hotkey(&stage, "open_quick_chat"), serde_json::Value::Null);
+        assert!(stage.says(reason), "{language}");
+        assert!(run.link.shutdown(TIMEOUT));
+    }
+}
+
+#[test]
 fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page_is_shown() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();

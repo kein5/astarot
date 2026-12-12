@@ -885,7 +885,7 @@ impl Config {
         self.wake.notify_all();
     }
 
-    pub(super) fn load(&self) {
+    pub(super) fn load(&self, quick_chat_default: Option<fn(&Value) -> Option<Value>>) {
         {
             let mut state = self.state.lock().unwrap();
             state.file.loaded = false;
@@ -895,6 +895,9 @@ impl Config {
         match result {
             Ok(data) => {
                 self.apply_saved(data);
+                if let Some(default) = quick_chat_default {
+                    self.migrate_quick_chat_hotkey(default);
+                }
                 // The store takes the file's keys before the file is written without them.
                 self.load_secrets();
                 let mut state = self.state.lock().unwrap();
@@ -969,11 +972,6 @@ impl Config {
     fn apply_saved(&self, mut data: Map<String, Value>) {
         let saved = data.clone();
         self.state.lock().unwrap().file.saved = data.clone();
-        // Saved hotkeys merge into the current table. Start unassigned even for a partial
-        // table: another action may already use Ctrl+Shift+Q, and null can mean a deliberate reset.
-        if data.contains_key("HOTKEYS") {
-            self.set_loading("HOTKEYS", json!({ "open_quick_chat": null }));
-        }
         if !data.contains_key("OCR_VR_CAPTURE_REGION") {
             data.insert("OCR_VR_CAPTURE_REGION".into(), json!({ "x": 0.0, "y": 0.0, "width": 1.0, "height": 1.0 }));
         }
@@ -1055,6 +1053,19 @@ impl Config {
             self.put_loading("SELECTED_RELEASE_CHANNEL", json!(channel));
         }
         self.apply_installer_language();
+    }
+
+    /// Save the decision and the binding together, before the first UI snapshot. Clearing a
+    /// shortcut or freeing a conflicting key later must never cause another assignment.
+    fn migrate_quick_chat_hotkey(&self, default: fn(&Value) -> Option<Value>) {
+        if self.read(super::keys::QUICK_CHAT_HOTKEY_MIGRATED) {
+            return;
+        }
+        let keys = self.read(super::keys::HOTKEYS);
+        if keys["open_quick_chat"].is_null() && let Some(chord) = default(&keys) {
+            self.set_loading("HOTKEYS", json!({ "open_quick_chat": chord }));
+        }
+        self.put_loading("QUICK_CHAT_HOTKEY_MIGRATED", json!(true));
     }
 
     fn put_loading(&self, name: &str, value: Value) {

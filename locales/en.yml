@@ -4486,6 +4486,7 @@ cpui:
             # Where the session gives the app no global keys (a Wayland session, for now).
             unsupported: "Hotkeys do not work in this session yet. The keys you set here are saved."
             # The button of a row while it waits for keys.
+            quick_chat_conflict: "Ctrl+Shift+Q is already assigned to “{{action}}”. Choose another shortcut for Quick Chat."
             recording_hint: "Press the keys to use. Esc cancels."
             # A key the app cannot listen for, such as a media key.
             key_unusable: "This key cannot be used as a hotkey. Choose another one."
