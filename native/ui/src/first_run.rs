@@ -401,10 +401,6 @@ impl FirstRun {
             && let Some(link) = link
         {
             self.language.send(link, &endpoint::set_data("ui_language"), Some(&json!(language)));
-            ui.request_repaint();
-        }
-        if saved != astarot_i18n::language() {
-            ui.text(tr!(own_text::LANGUAGE_LATER)).text_size(small).text_color(quiet);
         }
 
         // Where the app is used.

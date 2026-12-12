@@ -222,6 +222,15 @@ mod bus {
             }
         }
 
+        fn set_labels(&self, labels: TrayLabels) {
+            let mut state = self.shared.state();
+            if state.labels != labels {
+                state.labels = labels;
+                state.revision = state.revision.wrapping_add(1);
+                state.layout_changed = true;
+            }
+        }
+
         fn set_voice(&self, voice: Option<TrayVoice>) {
             let mut state = self.shared.state();
             if state.voice != voice {

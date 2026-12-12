@@ -112,6 +112,8 @@ pub trait TrayService: Send + Sync {
     fn set_state(&self, state: TrayState);
     fn set_tooltip(&self, tooltip: &str);
     fn set_visible(&self, visible: bool);
+    /// Updates the menu language without replacing the icon or changing the voice state.
+    fn set_labels(&self, _labels: TrayLabels) {}
     /// Tells the menu what its voice items can do; `None` takes them out of the menu.
     fn set_voice(&self, voice: Option<TrayVoice>) {
         let _ = voice;
