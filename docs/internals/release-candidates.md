@@ -112,7 +112,8 @@ A successful candidate build does not mean that everything about the release fil
 ### Features
 
 - The 0.5.0 app cannot use Seed-VC. The core refuses it with `vc_engine_unavailable` ([Core integration](core-integration.md)).
-- Only the installer and AppImage versions can update from inside the app. The ZIP and tar.gz versions only announce a new version. The deb and rpm are updated through the package manager ([README](../readmes/README.ja.md)). From 0.9.0-beta.1 the CPUI app downloads a new version and checks its signature, but does not install it: the user installs it from the saved file or from the release page.
+- In 0.8.x Tauri, the installer and AppImage support in-app updates. ZIP and tar.gz only announce updates.
+- In the 0.9.0 CPUI beta, users can install a verified update from the app for a Windows installer, a writable AppImage or a Linux tar.gz if the manifest has the matching CPUI entry. Windows ZIP and read-only AppImage users update manually. Use the package manager for deb and rpm.
 - The app does not read the draft's `latest.json` until the draft is published ([Updater signatures and latest.json](#updater-signatures-and-latestjson)).
 
 ## Make the draft
@@ -163,7 +164,7 @@ So "Release: verified draft" checks the setting before anything else, and makes 
 
 For in-app updates (#330, [App updates](../spec/external-interfaces.md#app-updates)), the job that makes the draft adds Tauri updater signatures to the `ASTAROT_setup.exe`, AppImage and tar.gz verified above (not to the copies under the old names). This signature is separate from code signing and is verified with the public key built into the app (`plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, key ID `1178836E5C9F510B`).
 
-- In `latest.json`, `tools/updater_manifest.py` writes `windows-x86_64` and `windows-x86_64-cpui` for the installer, `linux-x86_64` and `linux-x86_64-cpui` for the AppImage and `linux-x86_64-cpui-archive` for the tar.gz. Adding the `-cpui` keys covers manifest generation only: both Tauri and the CPUI updater (`InstallKind::target` in `native/app/src/update.rs`) still look up `windows-x86_64` and `linux-x86_64`. Until CPUI switches to the `-cpui` keys, `LinuxArchive` selects the AppImage entry, not the tar.gz entry.
+- In `latest.json`, `tools/updater_manifest.py` writes `windows-x86_64` and `windows-x86_64-cpui` for the installer, `linux-x86_64` and `linux-x86_64-cpui` for the AppImage and `linux-x86_64-cpui-archive` for the tar.gz. CPUI checks its own entry first, including `linux-x86_64-cpui-archive` for `LinuxArchive`. With only the legacy Tauri entry, it can announce the version but cannot install it.
 - The private key is the secret `TAURI_SIGNING_PRIVATE_KEY` (the contents of the key file) of the environment `release`, which only `release/*` branches may use, and its password is `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` there (empty if the key has no password). Only one step reads the secrets: the step that signs and makes `latest.json` (`tests/voice/test_security_regressions.py` checks this). Candidate builds and PR runs do not read them.
 - The signature is made with `tauri signer sign --app-version <version>`, which puts the version in the signature. The app does not install an update whose signed version differs from the version in `latest.json` (`requireSignedVersion`).
 - `tools/updater_manifest.py` checks each signature's key ID and version, verifies the Ed25519 signature with `cryptography`, and then adds `latest.json` to the draft. The `.sig` files go into `latest.json`, so they are not left in the draft. If `TAURI_SIGNING_PRIVATE_KEY` is not set, or does not match the app's public key, no draft is made.
@@ -290,7 +291,7 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 In what you read back, check that `tag_name` is `v<version>`, that `target_commitish` is the commit the candidates were built from and that `draft` is `true`. `prerelease` is `false` for a stable release and `true` for a beta. If a tag with the same name already exists, do not publish.
 
-The maintainer publishes. When publishing through the API, state whether the release becomes the latest with the string `make_latest`. Pass `-F draft=false -f make_latest=true` for a stable release, or `-F draft=false -f make_latest=false` for a beta, in the same PATCH.
+For a CPUI beta withheld from Tauri users, complete the steps under "Publish without latest.json" below before sending the publication PATCH. The maintainer publishes. When publishing through the API, state whether the release becomes the latest with the string `make_latest`. Pass `-F draft=false -f make_latest=true` for a stable release, or `-F draft=false -f make_latest=false` for a beta, in the same PATCH.
 
 ## Publish without latest.json
 
@@ -417,7 +418,7 @@ Stop delivery in this order.
 
 3. At the top of the faulty version's release notes, add what the problem is, that delivery has been pointed back at the previous version, and guidance for users who already updated (workarounds and plans for the fix). Published releases are not deleted, so the faulty version stays in the GitHub Releases list and in the app's list of versions (`/get/data/available_releases`). The deb and rpm are managed by the package manager and do not use in-app updates. Tell their users through the release notes.
 
-   The CPUI app (0.9.0-beta.1 on) does not install updates either: it tells of a newer version and can fetch and verify its file, but the user installs it. A CPUI beta published without `latest.json` is not announced in the app at all. When users of the CPUI app already have the faulty version, say in its notes where the fix is (the fix's release page) and how to install it by hand: run the fix's installer, which keeps the install folder, settings and models; replace the AppImage file with the new one; or install the ZIP or tar.gz again as for any update ("Updates" in the user guide's installation page). Say the same at the top of the fix's notes.
+   A CPUI beta published without `latest.json` is not announced in the app at all. When users of the CPUI app already have the faulty version, say in its notes where the fix is (the fix's release page) and how to install it by hand: run the fix's installer, which keeps the install folder, settings and models; replace the AppImage file with the new one; or install the ZIP or tar.gz again as for any update ("Updates" in the user guide's installation page). Say the same at the top of the fix's notes.
 
    Nothing checks a file installed by hand before it runs. The CPUI app's signature check covers only the file it fetches itself, and the SHA-256 built into the installer covers the ZIP the installer downloads, not the installer. So the notes also tell users to check the file's build provenance before they run or replace anything, naming the fix's own workflow (`release.yml` for Windows, `build-linux.yml` for Linux) and the commit its files were built from, as `tools/prepare_release.py` does:
 
@@ -430,7 +431,7 @@ Stop delivery in this order.
    That commit is the one the candidates were built from, which the fix's tag `v<version>` points at (the draft's target, `CANDIDATE_COMMIT` in `prepare-release.yml`). It is not the commit of the fix itself: the fix reaches `release/X.Y` by cherry-pick, followed by the version bump, and the check fails with that commit even for the right file. "Check your download" in the user guide's installation page says how to install the GitHub CLI and what to do when the check fails.
 
 4. After the fix (or a revert of the change that caused the problem) is in `main`, release the fix according to whether a newer minor beta (`X'.Y'.0-beta.N`) is already published:
-   - **When no newer minor beta is published:** cherry-pick the fix onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`) with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version). Publishing `X.Y.(Z+1)` moves both `releases/latest` and `beta/latest.json` on `updater-channels` on to the fix, so users of the Tauri app who had already updated to the faulty version also get the fix through in-app updates. Users of the CPUI app install it by hand (step 3).
+   - **When no newer minor beta is published:** cherry-pick the fix onto `release/X.Y` and publish a new patch version (`X.Y.(Z+1)`) with the steps in [Urgent fixes to a published version](#urgent-fixes-to-a-published-version). Publishing `X.Y.(Z+1)` moves both `releases/latest` and `beta/latest.json` on `updater-channels` on to the fix, so users of the Tauri app who had already updated to the faulty version also get the fix through in-app updates. Without a matching CPUI entry, CPUI users install it by hand (step 3).
    - **When a newer minor beta (`X'.Y'.0-beta.N`) is already published:** if that beta is also affected, cherry-pick the fix onto `release/X'.Y'` and publish the next beta (`X'.Y'.0-beta.(N+1)`) **first**, then cherry-pick onto `release/X.Y` and publish `X.Y.(Z+1)`. Publishing the fixed beta before the patch ensures `update-channels.yml` does not repoint `beta/latest.json` back to an unfixed beta while `releases/latest` moves to `X.Y.(Z+1)` for stable users.
 
 ## WebView2 on Windows and network access during installation
@@ -589,7 +590,8 @@ Windowsの候補は、ビルドのジョブで`ASTAROT.zip`とインストーラ
 ### 機能
 
 - 0.5.0のアプリはSeed-VCを使えません。中核が`vc_engine_unavailable`で断ります（[中核の統合](core-integration.md)）。
-- アプリの中で更新できるのは、インストーラー版とAppImage版です。ZIP版とtar.gz版は新しい版を知らせるだけです。debとrpmはパッケージマネージャーで更新します（[README](../readmes/README.ja.md)）。0.9.0-beta.1からのCPUIのアプリは、新しい版を取得して署名を確かめますが、入れはしません。利用者が、保存したファイルかリリースのページから入れます。
+- 0.8.xのTauri版ではインストーラー版とAppImage版をアプリ内で更新できます。ZIP版とtar.gz版は新しい版を知らせるだけです。
+- 0.9.0ベータのCPUI版では、マニフェストに対応するCPUI用の項目があれば署名を確認した更新をアプリ内でインストールできます。対象はWindowsのインストーラー版、書き込み可能なAppImage版、Linuxのtar.gz版です。WindowsのZIP版と読み取り専用のAppImage版は手動で更新します。debとrpmはパッケージマネージャーで更新します。
 - 下書きの`latest.json`は公開するまでアプリから読まれません（[updaterの署名とlatest.json](#updaterの署名とlatestjson)）。
 
 ## 下書きを作る
@@ -640,7 +642,7 @@ immutable releasesは有効のままにします。設定を切っている間�
 
 アプリ内の更新（#330、[アプリの更新](../spec/external-interfaces.md#アプリの更新)）のために、下書きを作るジョブは、上で検証した`ASTAROT_setup.exe`、AppImage、tar.gzに、Tauriのupdaterの署名を付けます（旧名の写しには付けません）。この署名はコードサイニングとは別のもので、アプリに組み込んだ公開鍵（`src-tauri/tauri.conf.json`の`plugins.updater.pubkey`、鍵ID `1178836E5C9F510B`）で検証します。
 
-- `tools/updater_manifest.py`はインストーラー用の`windows-x86_64`と`windows-x86_64-cpui`、AppImage用の`linux-x86_64`と`linux-x86_64-cpui`、tar.gz用の`linux-x86_64-cpui-archive`を`latest.json`に書き出します。`-cpui`キーの追加はマニフェスト生成側の対応だけで、TauriもCPUIのアップデーター（`native/app/src/update.rs`の`InstallKind::target`）も従来どおり`windows-x86_64`と`linux-x86_64`を参照します。CPUI側が`-cpui`キーへ切り替わるまで、`LinuxArchive`はtar.gzの項目ではなくAppImageの項目を選びます。
+- `tools/updater_manifest.py`はインストーラー用の`windows-x86_64`と`windows-x86_64-cpui`、AppImage用の`linux-x86_64`と`linux-x86_64-cpui`、tar.gz用の`linux-x86_64-cpui-archive`を`latest.json`に書き出します。CPUI版は専用の項目を先に調べます。`LinuxArchive`では`linux-x86_64-cpui-archive`を使います。従来のTauri用の項目しかない場合は、新しい版を通知できますがインストールはできません。
 - 秘密鍵は、`release/*`ブランチだけが使えるenvironment`release`のSecretsの`TAURI_SIGNING_PRIVATE_KEY`（鍵ファイルの中身）、パスワードは同じ場所の`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`（鍵にパスワードがなければ空）です。Secretsを読むのは、署名と`latest.json`の作成をする1つの手順だけです（`tests/voice/test_security_regressions.py`で確かめます）。候補のビルドとPRの実行では読みません。
 - 署名は`tauri signer sign --app-version <version>`で作り、署名に版を含めます。アプリは署名の版と`latest.json`の版が一致しないものを入れません（`requireSignedVersion`）。
 - `tools/updater_manifest.py`が、各署名の鍵IDと版を確かめ、`cryptography`でEd25519の署名を検証してから、`latest.json`を下書きに加えます。`.sig`ファイルは`latest.json`に入るので、下書きには残しません。`TAURI_SIGNING_PRIVATE_KEY`が設定されていないとき、またはアプリの公開鍵と合わないときは、下書きを作りません。
@@ -767,7 +769,7 @@ gh api repos/{owner}/{repo}/releases/<id> \
 
 読み直した結果で、`tag_name`が`v<version>`、`target_commitish`が候補を作ったコミット、`draft`が`true`であることを確かめます。`prerelease`は正式版で`false`、ベータ版で`true`です。同じ名前のタグがすでにあったら公開しません。
 
-公開は保守担当者が行います。APIで公開するときは、最新版にするかを`make_latest`の文字列で明示します。正式版は`-F draft=false -f make_latest=true`、ベータ版は`-F draft=false -f make_latest=false`を同じPATCHに渡します。
+Tauriの利用者への配信を見合わせているCPUIのベータ版では、次節の手順で`latest.json`を外してから公開用のPATCHを送ります。公開は保守担当者が行います。APIで公開するときは、最新版にするかを`make_latest`の文字列で明示します。正式版は`-F draft=false -f make_latest=true`、ベータ版は`-F draft=false -f make_latest=false`を同じPATCHに渡します。
 
 ## latest.jsonを外して公開する
 
@@ -894,7 +896,7 @@ CPUIのアプリをTauriのアプリの利用者に届けないあいだは（�
 
 3. 問題のある版のリリースノートの先頭に、見つかった問題の内容、配信を前版へ戻していること、すでに更新した利用者向けの案内（回避策や修正版の予定）を書き足します。公開済みのリリースは消さないため、GitHub Releasesの一覧とアプリ内のバージョン一覧（`/get/data/available_releases`）には問題のある版が残ります。debとrpmはパッケージマネージャー管理のためアプリ内更新を使いません。案内はリリースノートで知らせます。
 
-   CPUIのアプリ（0.9.0-beta.1から）も、更新を自分では入れません。新しい版を知らせ、そのファイルを取得して確かめることはできますが、入れるのは利用者です。`latest.json`なしで公開したCPUIのベータ版は、アプリの中では知らされもしません。CPUIのアプリの利用者がすでに問題の版を使っているときは、問題の版のノートに、修正版の場所（修正版のリリースのページ）と、手で入れる方法を書きます。修正版のインストーラーを実行する（インストール先のフォルダー、設定、モデルはそのまま）、AppImageのファイルを新しいものに置き換える、ZIPとtar.gzはふだんの更新と同じく入れ直す（利用者ガイドのインストールのページの「更新」）、のどれかです。修正版のノートの先頭にも同じことを書きます。
+   `latest.json`なしで公開したCPUIのベータ版は、アプリの中では通知されません。CPUIのアプリの利用者がすでに問題の版を使っているときは、問題の版のノートに、修正版の場所（修正版のリリースのページ）と、手で入れる方法を書きます。修正版のインストーラーを実行する（インストール先のフォルダー、設定、モデルはそのまま）、AppImageのファイルを新しいものに置き換える、ZIPとtar.gzはふだんの更新と同じく入れ直す（利用者ガイドのインストールのページの「更新」）、のどれかです。修正版のノートの先頭にも同じことを書きます。
 
    手で入れるファイルは、実行する前に何にも確かめられません。CPUIのアプリの署名の確かめは、アプリが自分で取得したファイルだけが対象です。インストーラーに組み込んだSHA-256は、インストーラーが取得するZIPを確かめるもので、インストーラー自身は確かめません。そのため、ノートには、実行や置き換えの前にファイルのビルドの来歴を確かめるよう書きます。`tools/prepare_release.py`と同じく、修正版のワークフロー（Windowsは`release.yml`、Linuxは`build-linux.yml`）と、修正版のファイルを組んだコミットを指定します。
 
@@ -907,7 +909,7 @@ CPUIのアプリをTauriのアプリの利用者に届けないあいだは（�
    このコミットは候補を組んだコミットで、修正版のタグ`v<版>`が指すものです（下書きの対象、`prepare-release.yml`の`CANDIDATE_COMMIT`）。修正そのもののコミットではありません。修正はcherry-pickで`release/X.Y`に入り、そのあとに版上げが続くので、修正のコミットを指定すると、正しいファイルでも確かめは失敗します。GitHub CLIの入れ方と、確かめが失敗したときにすることは、利用者ガイドのインストールのページの「ダウンロードを確かめる」にあります。
 
 4. 修正（または問題となった変更の取り消し）を`main`へ入れたあと、新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）がすでに公開されているかに応じて修正版を出します。
-   - **新しいマイナー系統のベータ版が公開されていない場合:** `release/X.Y`へcherry-pickして[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で新しいパッチ版（`X.Y.(Z+1)`）を公開します。公開すると`releases/latest`と`updater-channels`の`beta/latest.json`の両方が修正版へ進み、すでに問題のある版へ更新していたTauriのアプリの利用者も、アプリ内更新で修正版を受け取れます。CPUIのアプリの利用者は、手で入れます（3）。
+   - **新しいマイナー系統のベータ版が公開されていない場合:** `release/X.Y`へcherry-pickして[公開済みの版を急いで直す](#公開済みの版を急いで直す)の手順で新しいパッチ版（`X.Y.(Z+1)`）を公開します。公開すると`releases/latest`と`updater-channels`の`beta/latest.json`の両方が修正版へ進み、すでに問題のある版へ更新していたTauriのアプリの利用者も、アプリ内更新で修正版を受け取れます。対応するCPUI用の項目がない場合は、CPUI版の利用者が手動で更新します（3）。
    - **新しいマイナー系統のベータ版（`X'.Y'.0-beta.N`）がすでに公開されている場合:** そのベータ版にも同じ問題が含まれるときは、先に`release/X'.Y'`へ修正をcherry-pickして次のベータ版（`X'.Y'.0-beta.(N+1)`）を公開し、そのあとに`release/X.Y`からパッチ版（`X.Y.(Z+1)`）を公開します。修正済みベータを先に公開することで、パッチ公開時に`update-channels.yml`が未修正ベータを`beta/latest.json`へ再配信するのを防ぎつつ、安定版向けの`releases/latest`を`X.Y.(Z+1)`へ進められます。
 
 ## WindowsのWebView2とインストール時の通信

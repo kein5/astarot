@@ -135,11 +135,14 @@ const NEWEST_ONLY: [&str; 5] = [
 /// How many of the lines the core sent by itself are kept for the screens to read.
 const PUSHES_KEPT: usize = 256;
 
-/// The lines by which the core says a state that holds until it says another, and that no read
-/// answers when it changes: whether OSC reception is ready, and what SteamVR holds of starting
-/// the app, and what the check for a newer version at start found. The newest of each is kept for
-/// [`CoreLink::latest_push`], whatever the lines kept in order have room for.
-const STATE_LINES: [&str; 3] = ["/run/enable_osc_query", "/run/steamvr_auto_launch", "/run/software_update_info"];
+/// Keep the latest state even after the ordered queue fills up. In particular,
+/// the VR page can be switched on long after the overlay announces its layout.
+const STATE_LINES: [&str; 4] = [
+    "/run/enable_osc_query",
+    "/run/steamvr_auto_launch",
+    "/run/software_update_info",
+    "/run/vr_panel_layout",
+];
 
 /// A line the core sent by itself: a notification, or a refusal no request asked for by id.
 /// The screens read them in order with [`CoreLink::pushes_since`].
@@ -194,6 +197,11 @@ pub mod endpoint {
 pub struct RequestId(u64);
 
 impl RequestId {
+    #[cfg(test)]
+    pub(crate) fn for_test(id: u64) -> Self {
+        Self(id)
+    }
+
     /// The id as the request line carries it and the answer line repeats it.
     fn wire(self) -> String {
         format!("{REQUEST_ID_PREFIX}{}", self.0)
@@ -332,7 +340,7 @@ struct State {
     /// The requests not answered yet, with their endpoints.
     pending: HashMap<RequestId, String>,
     /// The answers not taken yet.
-    done: HashMap<RequestId, Reply>,
+    done: HashMap<RequestId, (Instant, Reply)>,
     exit_code: Option<i32>,
     waker: Option<Waker>,
     /// The lines the core sent by itself, newest last, each with its number. Only the last
@@ -421,12 +429,12 @@ impl State {
         };
         self.done.insert(
             id,
-            Reply {
+            (Instant::now(), Reply {
                 id,
                 endpoint,
                 generation,
                 outcome,
-            },
+            }),
         );
         true
     }
@@ -584,12 +592,12 @@ impl Shared {
                 let outcome = Err(CoreError::RunEnded { exit_code });
                 state.done.insert(
                     id,
-                    Reply {
+                    (Instant::now(), Reply {
                         id,
                         endpoint,
                         generation,
                         outcome,
-                    },
+                    }),
                 );
             }
             state.waker.clone()
@@ -611,12 +619,12 @@ impl Shared {
                 let outcome = Err(CoreError::RunEnded { exit_code });
                 state.done.insert(
                     id,
-                    Reply {
+                    (Instant::now(), Reply {
                         id,
                         endpoint: endpoint.to_owned(),
                         generation,
                         outcome,
-                    },
+                    }),
                 );
                 (id, false)
             }
@@ -746,6 +754,7 @@ impl CoreLink {
                 }
             }),
         };
+        options.quick_chat_default = Some(crate::hotkeys_page::quick_chat_default);
         let backend = Backend::start(options, sink);
         // The settings as saved, until the first change says more. Only the typed slices: the
         // reads of every setting are not made here.
@@ -870,7 +879,7 @@ impl CoreLink {
     /// The answer to the request, once: `None` while it is pending, and after it was taken or
     /// forgotten.
     pub fn take_reply(&self, id: RequestId) -> Option<Reply> {
-        self.shared.lock().done.remove(&id)
+        self.shared.lock().done.remove(&id).map(|(_, reply)| reply)
     }
 
     /// The lines the core sent by itself after the one numbered `seq`, oldest first: its
@@ -1038,6 +1047,15 @@ impl RequestSlot {
     }
 
     fn poll_shared(&mut self, shared: &Arc<Shared>) -> Option<Reply> {
+        self.take_timed(shared).map(|(_, reply)| reply)
+    }
+
+    /// Keep the receipt time independent of when the next frame polls the slot.
+    pub(crate) fn poll_timed(&mut self, link: &CoreLink) -> Option<(Instant, Reply)> {
+        self.take_timed(&link.shared)
+    }
+
+    fn take_timed(&mut self, shared: &Arc<Shared>) -> Option<(Instant, Reply)> {
         let (origin, id) = self.latest.as_ref()?;
         if !std::ptr::eq(Weak::as_ptr(origin), Arc::as_ptr(shared)) {
             self.cancel();
@@ -1465,7 +1483,7 @@ mod tests {
 
         let mut state = shared.lock();
         assert!(state.pending.is_empty());
-        let refused = state.done.remove(&second).expect("the refusal is kept");
+        let (_, refused) = state.done.remove(&second).expect("the refusal is kept");
         assert_eq!(refused.endpoint, "/set/data/ui_scaling");
         assert_eq!(refused.generation, 1);
         let error = refused.outcome.unwrap_err();
@@ -1484,7 +1502,7 @@ mod tests {
                 result: refusal,
             }
         );
-        let read = state.done.remove(&first).expect("the result is kept");
+        let (_, read) = state.done.remove(&first).expect("the result is kept");
         assert_eq!(
             (read.id, read.generation, read.outcome),
             (first, 3, Ok(json!("en")))
@@ -1789,7 +1807,7 @@ mod tests {
             (pending, "/set/data/ui_scaling"),
             (late, "/get/data/ui_language"),
         ] {
-            let reply = state.done.remove(&id).expect("answered with the end");
+            let (_, reply) = state.done.remove(&id).expect("answered with the end");
             assert_eq!(
                 reply,
                 Reply {

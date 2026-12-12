@@ -163,7 +163,9 @@ test("locale files are read by their values", () => {
 });
 
 test("every excepted path needs a reason, and the inventory counts by rule and area", () => {
-    assert.deepEqual(loadExceptions("paths:\n  - path: CHANGELOG.md\n").problems.length, 1);
+    const { problems } = loadExceptions("paths:\n  - path: CHANGELOG.md\n");
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /CHANGELOG\.md.*why.*path and reason.*docs\/development\.md/);
     const counts = inventory([
         { file: "docs/spec/a.md", kind: "x" },
         { file: "docs/spec/b.md", kind: "x" },
@@ -260,6 +262,7 @@ test("the form of an exemption is an error, whatever the rule", () => {
         problemsOf({ errors }).map((item) => [item.line, item.level]),
         [[2, "error"]],
     );
+    assert.match(errors[0].message, /skips the rest.*<!-- writing-exempt-end -->.*docs\/development\.md/);
     const { problems } = loadExceptions("paths:\n  - path: CHANGELOG.md\n");
     assert.deepEqual(
         problemsOf({ errors: problems.map((message) => ({ file: "x", line: 1, column: 1, message })) }).map(
@@ -355,7 +358,8 @@ test("--file exits 0 with warnings and 1 with an error, and says which is which"
         assert.match(warned.out, /passed with 1 warning\(s\)/);
         const failed = run("failed.md", "<!-- writing-exempt-start -->\n本文です。\n");
         assert.equal(failed.code, 1);
-        assert.match(failed.out, /failed\.md:1:1: error: a writing-exempt marker needs a reason/);
+        assert.match(failed.out, /failed\.md:1:1: error: Invalid writing-exempt marker/);
+        assert.match(failed.out, /why.*<!-- writing-exempt-start: bad examples -->.*docs\/development\.md/);
         assert.match(failed.out, /^::error file=/m);
         assert.equal(run("clean.md", "本文です。\n").code, 0);
     } finally {

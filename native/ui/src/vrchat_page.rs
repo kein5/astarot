@@ -403,7 +403,7 @@ impl VrchatPage {
         // Reading VRChat's chatbox has a page of its own: this page ends with the way there.
         let chat_reading = tr!(side_menu_labels::OCR).to_string();
         setting_group(ui, theme, &chat_reading, |ui| {
-            let response = ui.button(&chat_reading).small().outline().response();
+            let response = ui.button(tr!(astarot_i18n::keys::cpui::OPEN_PAGE, page = &chat_reading)).small().outline().response();
             page.tab_stop(&response);
             if response.clicked() {
                 open = Some(PageId::Ocr);

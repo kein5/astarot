@@ -847,13 +847,23 @@ impl DevicePage {
 
         // The hosts and the devices as choices. What is saved is always among them: a device
         // that is gone keeps its name, and nothing found says so.
-        let mut hosts: Vec<(String, String)> = self.mic_hosts.iter().map(|host| (host.clone(), host.clone())).collect();
+        let mut hosts: Vec<(String, String)> = self
+            .mic_hosts
+            .iter()
+            .map(|host| (host.clone(), if host == NO_HOST || host.is_empty() { none_found.clone() } else { host.clone() }))
+            .collect();
         if !hosts.iter().any(|(id, _)| *id == host) {
             hosts.insert(0, (host.clone(), if host == NO_HOST || host.is_empty() { none_found.clone() } else { host.clone() }));
         }
-        let mut devices = self.devices[source.at()].clone();
+        let mut devices: Vec<(String, String)> = self.devices[source.at()]
+            .iter()
+            .map(|(id, label)| {
+                let shown = if id == NO_DEVICE || label == NO_DEVICE || label.is_empty() { none_found.clone() } else { label.clone() };
+                (id.clone(), shown)
+            })
+            .collect();
         if !devices.iter().any(|(id, _)| *id == device_id) {
-            let name = if device_name == NO_DEVICE || device_name.is_empty() { none_found.clone() } else { device_name.clone() };
+            let name = if device_id == NO_DEVICE || device_name == NO_DEVICE || device_name.is_empty() { none_found.clone() } else { device_name.clone() };
             devices.insert(0, (device_id.clone(), name));
         }
         let (mut auto_pressed, mut host_chosen, mut device_chosen) = (false, None, None);

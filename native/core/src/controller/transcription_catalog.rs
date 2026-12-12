@@ -56,6 +56,7 @@ impl Core {
         let url = config.read(keys::TRANSCRIPTION_CUSTOM_URL);
         let model = config.read_json(keys::SELECTED_CUSTOM_WHISPER_MODEL);
         let keyed = config.read(keys::TRANSCRIPTION_AUTH_KEYS).has(ENGINE);
+        let mut stored = config.catalog_key_probe();
         let api: Vec<Value> = state["entries"]
             .as_array()
             .into_iter()
@@ -64,7 +65,16 @@ impl Core {
                 let mut item = entry.as_object().cloned().unwrap_or_default();
                 let same_model = entry["model"] == "" || entry["model"] == model;
                 item.insert("origin".into(), json!("user"));
-                let in_memory = config.secret_in_memory(&key_entry(entry["id"].as_str().unwrap_or_default()));
+                let id = entry["id"].as_str().unwrap_or_default();
+                let slot = key_entry(id);
+                let in_memory = config.secret_in_memory(&slot);
+                // Recover a verified write whose second step (the catalog file) failed.
+                if !in_memory && entry["has_key"] == false && stored(&slot) {
+                    item.insert("has_key".into(), json!(true));
+                    if self.transcription_catalog().set_key(id, true).is_err() {
+                        self.step("Could not record the stored key in the transcription catalog");
+                    }
+                }
                 item.insert("key_in_memory".into(), json!(in_memory));
                 item.insert("in_use".into(), json!(keyed && entry["url"] == url.as_str() && same_model));
                 Value::Object(item)
@@ -107,8 +117,11 @@ impl Core {
         };
         let (catalog, marked) = (Arc::clone(catalog), id.clone());
         // Recorded for the next start, once the store holds the key (now or later this run).
+        let log = Arc::clone(&self.log);
         let on_stored = Box::new(move || {
-            let _ = catalog.set_key(&marked, true);
+            if catalog.set_key(&marked, true).is_err() {
+                log.step("Could not record the stored key in the transcription catalog", None);
+            }
         });
         if self.config().keep_secret(&key_entry(&id), &key, on_stored) == Kept::InMemory {
             self.step("Speech recognition catalog: the key store did not take an API entry's key; it is held in memory for this run");

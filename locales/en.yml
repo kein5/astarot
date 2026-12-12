@@ -141,7 +141,7 @@ voice:
     off: "Off / silent send"
     original: "Original text"
     translated: "Translated text"
-    target_slot: "Translation slot"
+    target_slot: "Translation to read aloud"
     output_device: "Output device"
     select_output: "Select an output"
     disconnected: "Disconnected"
@@ -413,14 +413,14 @@ main_page:
         translation_model: "The translation model is not downloaded yet. Download it in Settings → Translation, or pick another engine under Translator."
         translation_unavailable: "The selected translation model cannot be downloaded yet. Pick another engine under Translator."
         translation_downloading: "The translation model is downloading. You can turn translation on when it finishes."
-        asr_models: "Local speech recognition has no models yet. First-run setup shows the recommended models and their size, and downloads them when you agree."
+        asr_models: "Local speech recognition has no models set yet. Download and apply a speech recognition model and Silero VAD in Settings → Speech recognition (ASR) → On your PC (speech.cpp)."
         ocr_models: "The chat reading models are not downloaded yet. Download them in Settings → Chat reading (OCR) → Recognition models."
         ocr_language: "Chat reading does not support the selected language. Choose another language in Settings → Chat reading (OCR)."
         tts_source: "Nothing is chosen to read aloud. In Settings → Text to speech (TTS), set Chat voice or Realtime microphone speech to something other than Off."
         # #1314 (M-2): text to speech names everything it misses at once.
         tts_output_device: "No output device is chosen for speech. Choose one under \"Output device\" in Settings → Text to speech (TTS)."
         tts_missing: "Text to speech still needs {{items}}. Set them up in Settings → Text to speech (TTS)."
-        tts_model: "No text to speech model yet. Download one in Settings → Text to speech (TTS) → Models and servers."
+        tts_model: "No text to speech model is set yet. Download and apply one in Settings → Text to speech (TTS) → On your PC (speech.cpp)."
         rvc_model: "No conversion model and runtime are set. Set them in Settings → Voice changer (RVC) → Models and runtime."
         rvc_output_device: "No output is chosen for the converted voice. Choose an Output device in Settings → Text to speech (TTS)."
         rvc_route: "The audio route is not the managed virtual microphone. Choose it in Settings → Device → Audio route."
@@ -2057,9 +2057,10 @@ realtime:
 
 # #1308 ★1: each input's speech recognition model on the bundled server, side by side.
 source_models:
+  mic_required: "Choose a model for Mic input before sharing it with Listening."
   title: "Each input's speech recognition model"
   mic: "Mic input's model"
-  help: "Choose from the speech recognition models on your PC. Get more from the catalog under \"Models and servers\" below."
+  help: "Choose a downloaded model. You can get more from the list below."
   none_on_pc: "No speech recognition model is on your PC yet."
   running: "The models cannot change while an ASR server runs. Turn Mic input and Listening off to stop it."
   unset: "Not set"
@@ -2571,7 +2572,7 @@ quick_chat:
     hint: "Shift+Enter: new line · Esc: close"
     hint_enter_newline: "Enter: new line · Esc: close"
     open: "Open input window"
-    shortcut_hint: "Choose a shortcut for the input window. No key is assigned by default. Esc closes it and keeps your draft."
+    shortcut_hint: "Choose a shortcut for the input window. Esc closes it and keeps your draft."
     clear_shortcut: "Clear shortcut: {{action}}"
     wayland_portal: "On native Wayland, shortcuts are registered with the desktop's GlobalShortcuts portal. The first time, the desktop asks for confirmation when you close Settings. On KDE, the key set here is also applied to the desktop."
     portal_failed: "The shortcuts could not be registered with the desktop ({{code}}). You can open the quick chat with the button."
@@ -2607,6 +2608,9 @@ voice_setup_errors:
     managed_setup_manual_config_legacy: "A PipeWire configuration you placed for an earlier version (90-vrct-managed.conf) makes the virtual microphone under its old name. Replace it with 90-astarot-managed.conf from this version. If you remove it instead, ASTAROT prepares the microphone itself."
 
 vc_runtime:
+    loading_list: "Loading available runtimes…"
+    catalog_error: "Could not load the runtime list."
+    catalog_empty: "No runtimes available."
     title: "{{name}} runtime"
     # Where it is one of a pair of builds for different GPUs (#945): whether it fits the user's GPU.
     fit_fits: "For your GPU"
@@ -2698,6 +2702,9 @@ vc_runtime:
     phase_verifying_voicevox: "Checking that it loads"
 
 model_downloads:
+    catalog_error: "Could not load the model list."
+    catalog_empty: "No models available."
+    catalog_retry: "Retry"
     hardware_title: "GPU and memory"
     exact_bytes: "{{bytes}} bytes"
     title: "Download a default model"
@@ -2758,6 +2765,7 @@ model_downloads:
     start: "Agree and download"
     back: "Back"
     cancel: "Cancel download"
+    cancel_named: "Cancel download ({{name}})"
     progress: "Model download progress"
     apply: "Apply model path"
     apply_hint: "Verified. Applying puts the downloaded path in the settings."
@@ -2789,8 +2797,13 @@ model_downloads:
     notice_silero: "Voice activity detection that finds where someone speaks, in any language, for speech.cpp 0.8.0 or later. MIT, by the Silero Team, converted by sakasegawa."
     asr_requirements: "The bundled ASR server needs a VAD model too. While none is set, one is downloaded together with a speech recognition model. A finished download does not start recognition."
     # A recognition model's review that takes the VAD with it (#1266).
+    check_vad: "Silero VAD is already on your PC. Its files will be checked and selected for speech recognition."
+    apply_after_download: "The model will be selected after verification. This will not start the server."
     with_vad: "The bundled ASR server needs a VAD model too, so it is downloaded together with this one."
     # #517: the VAD taken with a recognition model could not be started; its reason comes from model_downloads.errors.
+    superseded_start: "A new request for {{name}} interrupted the original setup. Check which models are in use and select any missing ones."
+    waiting_for_check: "Still waiting for confirmation that the file check for {{name}} started."
+    waiting_for_start: "Still waiting for confirmation that the download of {{name}} started."
     with_vad_failed: "The VAD model was not downloaded with this one. {{reason}} Download it from its card under \"{{section}}\"."
     asr_choice: "The models are the ones speech.cpp offers. Each recognizes different languages, listed under the choice. If other players speak languages other than Japanese, choose one that recognizes them, such as Qwen3-ASR. Smaller file types (Q4_K and so on) take less space and memory and may make a few more mistakes; the default is the file speech.cpp itself fetches. Choose which model each input uses under \"Mic input's model\" and \"Listening's model\" above; two different models run on two servers and use more memory. While Mic input has no model, one downloaded here becomes its model."
     # A short plain description per catalog model (catalog row profile.summary).
@@ -2862,8 +2875,15 @@ model_downloads:
         model_download_restriction_unacknowledged: "This model's license restricts its use. Open the download review again and tick the checkbox for that restriction as well."
         stale_job: "This download request is no longer current. Refresh and retry."
         downloads_closed: "The ASTAROT engine is shutting down. Downloading is unavailable."
+        model_progress_refresh: "Could not confirm download progress. Reopen this page to check the status. A pending selection may resume."
+        model_progress_waiting: "Waiting for a download progress update. You can keep using the other controls."
+        model_progress_unavailable: "Could not confirm download progress. Check the model status and select the model again."
+        engine_selection_failed: "The model was saved. Select an engine in Speech recognition (ASR) to finish setup."
         download_apply_failed: "The model path could not be saved. Check file access and retry."
         backend_unavailable: "Can't reach the ASTAROT engine. No download has been confirmed."
+        model_apply_unconfirmed: "The model may still be applied. Choosing another model does not cancel this request. Check which model is in use before choosing again."
+        model_check_timeout: "The file check did not respond in time. The model was not applied. Select it again once the check finishes."
+        model_selection_interrupted: "The connection was lost. Check which models are in use and select any missing ones again."
         request_unconfirmed: "This is taking longer than expected. Wait for it to finish, or cancel if the model is still being verified."
 
     headroom: "Memory headroom"
@@ -3035,7 +3055,9 @@ model_catalog:
     use_for:
         label: "Input that uses {{name}}"
         mic: "Use for Mic input"
+        mic_named: "Use for Mic input ({{name}})"
         speaker: "Use for Listening"
+        speaker_named: "Use for Listening ({{name}})"
     # A model already on the PC is used from its card, with no review in between (#1263).
     use: "Use this model"
     # A card pressed anywhere names its model after its button's words, in the button's
@@ -3138,6 +3160,7 @@ user_models:
     size: "File size"
     use: "Use this model"
     remove: "Remove registration"
+    remove_named: "Remove registration ({{name}})"
     remove_confirm: "Only the registration will be removed. The files will not be deleted."
     remove_confirm_label: "Remove the registration of {{name}}"
     remove_do: "Remove"
@@ -4383,6 +4406,22 @@ resource_forecast:
 # The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
 cpui:
+    log_folder_interrupted: "The log folder change could not be confirmed. Check the folder in Advanced settings."
+    log_folder_capture_pending: "Wait for the log folder change before starting capture."
+    log_folder_pending: "Wait for the log folder change before sending."
+    usage_help: "Your choices filter Settings. The control panel keeps all six switches. Search finds hidden settings too."
+    usage_button: "Used for: {{names}}. Choose which settings to show"
+    rvc_group: "Voice conversion and output"
+    phrase_details: "How saved phrases work"
+    tts_group: "What to read aloud"
+    ocr_group: "Chat bubble text"
+    update_group: "Installed version and updates"
+    open_page: "Open {{page}}"
+    more_models: "Show more models"
+    panel_window: "ASTAROT Control Panel"
+    chat_window: "ASTAROT Quick Chat"
+    slot_unset: "Not set"
+    select_named: "Select {{name}}"
     # The settings screen (native/ui/src/settings.rs).
     settings:
         heading: "Settings"
@@ -4415,15 +4454,26 @@ cpui:
         # The Voice changer (RVC) page (native/ui/src/rvc_page.rs): where its runtime and models
         # are fetched.
         rvc:
-            setup_pointer: "The runtime and the voice models are fetched on the Advanced settings page, after you check their license and size."
+            setup_pointer: "Download the runtime and voice model in Advanced settings, then choose them here."
         # The About page (native/ui/src/about_page.rs).
         about:
             copy_link: "Copy the address"
             copied: "Copied."
         # The Chat reading (OCR) page (native/ui/src/ocr_page.rs): this screen cannot share a window.
         ocr:
+            section_desc: "Reads VRChat chat bubbles on screen and translates them like microphone and listening speech. Results appear in the SteamVR overlay and are never sent to the VRChat chatbox."
+            ready: "Ready. Turn on \"Chat reading (OCR)\" in the control panel."
             capture_unavailable: "Window capture is not available in this session. On Linux, run VRChat as an X11/XWayland window (the Proton default)."
             shared_window_ended: "The shared window is gone: it was closed, or sharing was stopped. This screen cannot share a window yet. On Linux, run VRChat as an X11/XWayland window (the Proton default)."
+        # The Saved phrases and Experimental features pages in CPUI (no hexagram overlay or main screen).
+        saved_phrases:
+            lead: "Send a saved phrase with one hotkey or from the control panel, just like typing a message."
+            lead_details: "Translation, chatbox output and text to speech follow your current switches and settings, just like messages sent from the control panel or Quick Chat. VRChat's chatbox shows up to {{max}} characters. A phrase can have a WAV file of up to {{seconds}} seconds, which plays instead of reading the phrase aloud, without the voice changer (RVC), while text to speech is on. A phrase with only a file plays the audio alone. \"Record\" saves the phrase as text to speech reads it now (converted when text to speech uses the voice changer) without playing it out loud."
+        experimental_features:
+            saved_phrases_desc: "Send phrases you use often with a hotkey or from the control panel. They are translated, sent to the chatbox and read aloud like typed messages, or can play a WAV file instead. This feature is experimental."
+        # The Advanced settings page (native/ui/src/advanced_page.rs).
+        advanced:
+            rvc_block_remeasure: "Time GPU again"
         # The languages the core checks the caption fonts for, by the names it gives them.
         caption_languages:
             japanese: "Japanese"
@@ -4451,6 +4501,7 @@ cpui:
             # Where the session gives the app no global keys (a Wayland session, for now).
             unsupported: "Hotkeys do not work in this session yet. The keys you set here are saved."
             # The button of a row while it waits for keys.
+            quick_chat_conflict: "Ctrl+Shift+Q is already assigned to “{{action}}”. Choose another shortcut for Quick Chat."
             recording_hint: "Press the keys to use. Esc cancels."
             # A key the app cannot listen for, such as a media key.
             key_unusable: "This key cannot be used as a hotkey. Choose another one."
@@ -4543,12 +4594,27 @@ cpui:
             # used now.
             engine_not_chosen: "This engine cannot be used now, so the engine from before is still chosen."
             # What the engine row says on this screen: only what can be done on it.
-            engine_desc: "An API engine can be chosen after you register its API key below. \"Local (speech.cpp)\" recognizes speech on your PC with a model downloaded below."
-            # What the local group says on this screen: only the downloads it offers.
-            local_desc: "Audio stays on your PC. Download a model from the list below."
+            engine_desc: "An API engine can be chosen after you register its API key below. \"Local (speech.cpp)\" recognizes speech on your PC with the models chosen under \"On your PC (speech.cpp)\" below."
+            # What the local group says on this screen: downloading and choosing models for speech.cpp.
+            local_desc: "Audio stays on your PC. Download a speech recognition model and Silero VAD below, then choose which models to use."
+            # Top-of-page notice while local speech recognition still misses its model or Silero VAD.
+            server: "Speech recognition server"
+            server_help: "Choose the bundled server to use the models below. Changing servers stops captions for both inputs."
+            choose_engine: "To use the downloaded models, choose “Local (speech.cpp)” as the recognition engine and select the bundled server."
+            setup_needs_both: "Local speech recognition needs a speech recognition model and Silero VAD. Download and apply both under \"On your PC (speech.cpp)\" below, or choose an API engine."
+            setup_needs_model: "No speech recognition model is set yet. Choose or download one under \"On your PC (speech.cpp)\" below."
+            setup_needs_vad: "Silero VAD is not set yet. Choose or download it under \"On your PC (speech.cpp)\" below."
+            # Inline note under the input model selectors while Silero VAD is not yet set.
+            vad_missing_note: "Silero VAD is not set yet. Download and apply it under \"Voice activity detection (VAD)\" below to use local speech recognition."
             # A record timeout longer than the phrase timeout is refused, so it is not sent.
             record_after_phrase: "The record timeout cannot be longer than the phrase timeout. Shorten the record timeout, or lengthen the phrase timeout first."
         tts:
+            # The model chosen for a bundled speech.cpp TTS profile.
+            japanese_model: "Japanese model"
+            multilingual_model: "Multilingual model"
+            model_desc: "Choose from models downloaded under \"On your PC (speech.cpp)\" below."
+            model_none: "No downloaded models yet. Download one under \"On your PC (speech.cpp)\" below."
+            description: "Reads typed messages and final microphone translations aloud. Turn on \"Text to speech (TTS)\" in the control panel. With a bundled server selected, turning TTS on starts it and turning TTS off stops it."
             # The state of a bundled speech.cpp server, after the server's name.
             server_state: "{{server}}: {{state}}"
             # An installed engine is checked only when the user asks: opening the page reaches no
@@ -4618,7 +4684,8 @@ cpui:
     # itself: each feature's page asks for the consent.
     first_run:
         prepare_heading: "What to prepare"
-        prepare_lead: "Models are downloaded on each feature's page, after you check their license and size. Nothing starts until you press a button there."
+        rvc_setup: "Download the runtime and voice model in Advanced settings, then choose them in Voice changer."
+        prepare_lead: "Check the license and size before downloading each model. For Voice changer, open Advanced settings."
         language_later: "The screen changes to this language after ASTAROT restarts."
         done_hint: "You can open First-run setup again on the Speech recognition page while speech recognition is not set up."
     # The Quick Chat window (native/ui/src/quick_chat.rs).

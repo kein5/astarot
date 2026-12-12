@@ -171,7 +171,9 @@ struct QueueState {
     token: CancelToken,
     failed: std::sync::atomic::AtomicBool,
     written: Mutex<f64>,
-    output: Mutex<Option<Box<dyn Output>>>,
+    drain: std::sync::atomic::AtomicBool,
+    drain_token: CancelToken,
+    closed: Mutex<Option<Result<()>>>,
 }
 
 /// Device writes on their own thread.
@@ -186,23 +188,41 @@ pub struct QueuedOutput {
 }
 
 impl QueuedOutput {
-    pub fn open(devices: &dyn RouteDevices, device: &str) -> Result<Self> {
-        Self::with(devices.open_output(device)?, Arc::new(monotonic))
+    pub fn open(devices: Arc<dyn RouteDevices>, device: &str) -> Result<Self> {
+        let device = device.to_owned();
+        Self::spawn(move || devices.open_output(&device), Arc::new(monotonic))
     }
 
-    pub fn with(output: Box<dyn Output>, clock: Clock) -> Result<Self> {
+    #[cfg(test)]
+    fn with(output: Box<dyn Output>, clock: Clock) -> Result<Self> {
+        Self::spawn(move || Ok(output), clock)
+    }
+
+    fn spawn(open: impl FnOnce() -> Result<Box<dyn Output>> + Send + 'static, clock: Clock) -> Result<Self> {
+        let (ready, opened) = std::sync::mpsc::channel();
         let state = Arc::new(QueueState {
             queue: Bounded::new(OUTPUT_QUEUE),
             token: CancelToken::default(),
             failed: std::sync::atomic::AtomicBool::new(false),
-            written: Mutex::new(clock()),
-            output: Mutex::new(Some(output)),
+            written: Mutex::new(0.0),
+            drain: std::sync::atomic::AtomicBool::new(false),
+            drain_token: CancelToken::default(),
+            closed: Mutex::new(None),
         });
         let (worker_state, worker_clock) = (state.clone(), clock.clone());
         let worker = Worker::spawn("astarot-vc-output", move || {
-            // The device is taken out for writing so that a stuck write holds nothing
-            // the closing thread needs.
-            let Some(mut output) = lock(&worker_state.output).take() else { return };
+            // WASAPI requires the client and its services to be released on this thread.
+            let mut output = match open() {
+                Ok(output) => output,
+                Err(error) => {
+                    let _ = ready.send(Err(error));
+                    return;
+                }
+            };
+            *lock(&worker_state.written) = worker_clock();
+            if ready.send(Ok(())).is_err() {
+                return;
+            }
             while let Some(Some(pcm)) = worker_state.queue.pop(None) {
                 if output.write(&pcm, &worker_state.token).is_err() {
                     worker_state.failed.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -210,9 +230,12 @@ impl QueuedOutput {
                 }
                 *lock(&worker_state.written) = worker_clock();
             }
-            *lock(&worker_state.output) = Some(output);
+            let drain = worker_state.drain.load(std::sync::atomic::Ordering::Acquire);
+            let result = output.close(drain, &worker_state.drain_token);
+            *lock(&worker_state.closed) = Some(result);
         })
         .map_err(|_| Error::new(Code::VcOutputFailed))?;
+        opened.recv().map_err(|_| Error::new(Code::VcOutputFailed))??;
         Ok(Self { state, worker, clock })
     }
 
@@ -222,6 +245,14 @@ impl QueuedOutput {
 
     pub fn queued(&self) -> usize {
         self.state.queue.len()
+    }
+}
+
+impl Drop for QueuedOutput {
+    fn drop(&mut self) {
+        self.state.drain_token.cancel();
+        self.state.token.cancel();
+        self.state.queue.force(None);
     }
 }
 
@@ -241,16 +272,24 @@ impl Output for QueuedOutput {
     }
 
     fn close(&mut self, drain: bool, token: &dyn PlaybackToken) -> Result<()> {
+        self.state.drain.store(drain && !token.is_set(), std::sync::atomic::Ordering::Release);
         self.state.token.cancel();
         self.state.queue.force(None);
-        // A write stuck in the driver would hang this close; leave it alone.
-        if !self.worker.join(Duration::from_secs(1)) {
-            return Ok(());
+        // The caller lends us its token only until close returns. Forward cancellation
+        // while the worker drains, and cancel the drain if we must leave the driver behind.
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while self.worker.is_alive() {
+            if token.is_set() {
+                self.state.drain_token.cancel();
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                self.state.drain_token.cancel();
+                return Err(Error::new(Code::VcOutputFailed));
+            }
+            self.worker.join(left.min(Duration::from_millis(5)));
         }
-        match lock(&self.state.output).as_mut() {
-            Some(output) => output.close(drain, token),
-            None => Ok(()),
-        }
+        lock(&self.state.closed).clone().unwrap_or_else(|| Err(Error::new(Code::VcOutputFailed)))
     }
 }
 
@@ -278,7 +317,7 @@ impl WindowsRoute {
     }
 
     pub fn output(&self, sink: &Endpoint) -> Result<QueuedOutput> {
-        QueuedOutput::open(self.devices.as_ref(), &sink.name)
+        QueuedOutput::open(self.devices.clone(), &sink.name)
     }
 
     pub fn capture(&self, source: &Endpoint, callbacks: CaptureCallbacks) -> Box<dyn Capture> {
@@ -471,6 +510,8 @@ fn run(shared: &Arc<BridgeShared>, source: &Endpoint) {
         capture = Some(started.clone());
         lock(&shared.state).capture = Some(started.clone());
         shared.token.check()?;
+        // Callbacks may fill the queue before start returns.
+        *lock(&shared.written) = (lock(&shared.clock))();
         lock(&started).start()?;
         {
             let mut state = lock(&shared.state);

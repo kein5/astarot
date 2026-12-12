@@ -31,7 +31,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use astarot_core::config::{Config, keys};
-use astarot_i18n::keys::config_page::side_menu_labels;
 use astarot_i18n::keys::config_page::updater as page_text;
 use astarot_i18n::keys::cpui::settings::updater as text;
 use astarot_i18n::keys::{app_update, fork_distribution};
@@ -632,7 +631,7 @@ impl UpdaterPage {
         let link_failed = self.link_failed.lock().map(|failed| failed.clone()).unwrap_or_default();
 
         page.section(ui, sections::UPDATER, |ui, page| {
-            setting_group(ui, theme, &tr!(side_menu_labels::UPDATER).to_string(), |ui| {
+            setting_group(ui, theme, &astarot_i18n::keys::cpui::UPDATE_GROUP.to_string(), |ui| {
                 ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                     // The version that runs, with its channel when it is a beta.
                     let version = updater.current_version();

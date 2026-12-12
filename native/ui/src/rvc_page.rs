@@ -24,7 +24,7 @@
 use std::time::{Duration, Instant};
 
 use astarot_core::config::{Config, keys};
-use astarot_i18n::keys::config_page::{advanced_settings, rvc as page_text, side_menu_labels};
+use astarot_i18n::keys::config_page::{advanced_settings, side_menu_labels};
 use astarot_i18n::keys::cpui::settings::rvc as own_text;
 use astarot_i18n::keys::{path_picker, speech_servers, voice, voice_ui};
 use astarot_i18n::{Key, tr};
@@ -564,7 +564,7 @@ impl RvcPage {
         let source = chosen.as_ref().and_then(|key| self.sources.iter().find(|source| source.key() == *key)).cloned();
 
         page.section(ui, sections::RVC, |ui, page| {
-            setting_group(ui, theme, &page_text::rvc_settings::LABEL.to_string(), |ui| {
+            setting_group(ui, theme, &astarot_i18n::keys::cpui::RVC_GROUP.to_string(), |ui| {
                 ui.text(voice::VC_RVC_HINT.to_string()).text_size(theme.typography.description).text_color(theme.palette.description_text);
                 ui.text(voice_ui::RVC_LATENCY_HINT.to_string()).text_size(theme.typography.description).text_color(theme.palette.description_text);
                 status_readout(ui, theme, status.tone(), &status.words());
@@ -576,7 +576,7 @@ impl RvcPage {
                     let label = voice_ui::SELECT_RVC_LABEL.to_string();
                     let description = voice_ui::SELECT_RVC_PENDING.to_string();
                     setting_row_with_focus(ui, theme, &label, Some(&description), |ui| {
-                        let button = ui.button(voice_ui::SELECT_RVC.to_string()).small().primary().disabled(locked).aria_description(&description).response();
+                        let button = ui.button(voice_ui::SELECT_RVC.to_string()).small().outline().disabled(locked).aria_description(&description).response();
                         land(ui, page, rows::SELECT, &button, locked);
                         if button.clicked()
                             && !locked
@@ -607,7 +607,6 @@ impl RvcPage {
                 ]
                 .join(" · ");
                 let tone = if runtime_set && model_set && route_ready { ReadoutTone::Info } else { ReadoutTone::Warning };
-                ui.text(voice_ui::SETUP_RVC.to_string()).text_size(theme.typography.body);
                 status_readout(ui, theme, tone, &setup);
                 // The runtimes and the models offered for download are fetched, each after its
                 // review, on the advanced page.

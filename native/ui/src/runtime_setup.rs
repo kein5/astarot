@@ -207,6 +207,12 @@ impl RuntimeSetup {
         self.fetch.is_pending() || self.jobs.values().any(Job::is_active)
     }
 
+    /// Whether a runtime fetched during this run waits for ASTAROT to start again before it can
+    /// take effect.
+    pub fn waits_for_restart(&self) -> bool {
+        self.jobs.values().any(|job| job.phase == "restart_required")
+    }
+
     /// The runtime whose review is open.
     pub fn reviewed(&self) -> Option<&str> {
         self.review.as_ref().map(|review| review.runtime.as_str())
@@ -221,7 +227,7 @@ impl RuntimeSetup {
         })
     }
 
-    /// Once a frame while the list is shown: reads what is due and takes the answers
+    /// Once a frame for the settings top bar and the list: reads what is due and takes the answers
     /// ([`fetch_flow::poll`]). Starts nothing.
     pub fn poll(&mut self, link: &CoreLink, now: Instant) -> Option<Duration> {
         fetch_flow::poll(self, link, now)
@@ -235,7 +241,7 @@ impl RuntimeSetup {
     }
 
     /// The start or the stop was accepted: it is no longer unconfirmed.
-    fn accepted(&mut self) {
+    fn accepted(&mut self, _request: crate::core_link::RequestId) {
         if self.refusal.as_ref().is_some_and(|(code, _)| code == UNCONFIRMED) {
             self.refusal = None;
         }
@@ -335,7 +341,7 @@ impl RuntimeSetup {
         stops: &mut dyn FnMut(&cpui::Response),
     ) {
         if self.runtimes.is_empty() {
-            ui.text(tr!(model_text::LOADING)).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+            self.fetch.show_missing(ui, theme, link.is_some_and(CoreLink::is_ready), stops, [text::LOADING_LIST, text::CATALOG_ERROR, text::CATALOG_EMPTY]);
             return;
         }
         if let Some(refusal) = self.refusal() {
@@ -480,6 +486,18 @@ mod tests {
         assert_eq!(error_words("vc_runtime_libraries_failed", "voicevox"), "VOICEVOX CORE, its ONNX Runtime or the dictionary could not be fetched, or they do not match the pinned versions. Check your network and free space.");
         assert_eq!(error_words("vc_runtime_space", "voicevox"), "Not enough free space. Free some on the destination drive and start again.");
         assert_eq!(error_words("unheard_of", "rvc"), "unheard_of");
+    }
+
+    #[test]
+    fn a_finished_setup_can_still_require_a_restart() {
+        let mut setup = RuntimeSetup::new();
+        for (id, phase) in [(1, "libraries"), (2, "restart_required"), (3, "ready")] {
+            setup.set_for_test(&catalog(), &json!({
+                "observation_id": id.to_string(),
+                "jobs": { "onnxruntime-directml": { "job_id": "j", "phase": phase } }
+            }));
+            assert_eq!(setup.waits_for_restart(), phase == "restart_required", "{phase}");
+        }
     }
 
     #[test]

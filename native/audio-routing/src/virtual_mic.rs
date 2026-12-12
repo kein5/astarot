@@ -164,13 +164,19 @@ impl PlaybackToken for StopToken {
 /// the tone and the check at once (the user stopped or muted the voice). A device that
 /// cannot be opened is `virtual_mic_recording_unavailable` or
 /// `virtual_mic_playback_unavailable`.
-pub fn run_check(pair: &CablePair, report: &mut dyn FnMut(f64), stop: &Arc<Event>, devices: &dyn CableDevices) -> Result<CheckOutcome> {
+pub fn run_check(pair: &CablePair, report: &mut dyn FnMut(f64), stop: &Arc<Event>, devices: Arc<dyn CableDevices>) -> Result<CheckOutcome> {
     let mut source = devices.open_input(&pair.recording).map_err(|_| Error::new(Code::VirtualMicRecordingUnavailable))?;
-    let mut sink = devices.open_output(&pair.playback).map_err(|_| Error::new(Code::VirtualMicPlaybackUnavailable))?;
+    let playback = pair.playback.clone();
     let pcm = tone(TONE_RATE);
-    let failed = Arc::new(Mutex::new(false));
-    let (player_stop, player_failed) = (stop.clone(), failed.clone());
+    let (opened, ready) = std::sync::mpsc::channel();
+    let (finished, result) = std::sync::mpsc::channel();
+    let player_stop = stop.clone();
     let player = Worker::spawn("astarot-virtual-mic-tone", move || {
+        let Ok(mut sink) = devices.open_output(&playback) else { return };
+        if opened.send(()).is_err() {
+            return;
+        }
+        let mut played = true;
         let token = StopToken(player_stop.clone());
         let step = (f64::from(TONE_RATE) * BLOCK_SECONDS) as usize * 2;
         for block in pcm.chunks(step) {
@@ -179,15 +185,17 @@ pub fn run_check(pair: &CablePair, report: &mut dyn FnMut(f64), stop: &Arc<Event
             }
             if sink.write(block, &token).is_err() {
                 // A cancel, or the device went away.
-                if !player_stop.is_set() {
-                    *lock(&player_failed) = true;
-                }
+                played = player_stop.is_set();
                 break;
             }
         }
-        let _ = sink.close(!player_stop.is_set(), &token);
+        let closed = sink.close(!player_stop.is_set(), &token).is_ok();
+        drop(sink);
+        let _ = finished.send(played && closed);
     })
     .map_err(|_| Error::new(Code::VirtualMicPlaybackUnavailable))?;
+    // Start measuring only once playback is open. A panic disconnects either channel.
+    ready.recv().map_err(|_| Error::new(Code::VirtualMicPlaybackUnavailable))?;
     let total: f64 = TONE_NOTES.iter().map(|(_, seconds)| seconds).sum::<f64>() + TAIL_SECONDS;
     let blocks = (total / BLOCK_SECONDS) as usize;
     let mut loudest = f64::NEG_INFINITY;
@@ -199,10 +207,13 @@ pub fn run_check(pair: &CablePair, report: &mut dyn FnMut(f64), stop: &Arc<Event
         loudest = loudest.max(level);
         report(meter(level));
     }
-    player.join(Duration::from_secs(2));
+    let ended = player.join(Duration::from_secs(2));
+    if !ended {
+        stop.set();
+    }
     report(0.0);
     drop(source);
-    if *lock(&failed) {
+    if !ended || result.try_recv() != Ok(true) {
         return Err(Error::new(Code::VirtualMicPlaybackUnavailable));
     }
     let stopped = stop.is_set();
@@ -228,7 +239,7 @@ impl VirtualMicCheck {
     }
 
     /// `virtual_mic_check_busy` while another check runs.
-    pub fn run(&self, pair: &CablePair, report: &mut dyn FnMut(f64), devices: &dyn CableDevices) -> Result<CheckOutcome> {
+    pub fn run(&self, pair: &CablePair, report: &mut dyn FnMut(f64), devices: Arc<dyn CableDevices>) -> Result<CheckOutcome> {
         let stop = {
             let mut current = lock(&self.stop);
             if current.is_some() {

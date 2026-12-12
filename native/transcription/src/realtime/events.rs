@@ -290,6 +290,26 @@ mod tests {
     }
 
     #[test]
+    fn replay_protection_is_bounded_to_the_recent_history() {
+        let mut events = Events::new("mic", "one".into());
+        let mut pair = |id: u32| {
+            let item = id.to_string();
+            events.accept(&event(2 * id, "input_audio_buffer.speech_started", &item, json!({}))).unwrap();
+            let done = event(2 * id + 1, &format!("{PREFIX}completed"), &item, json!({ "transcript": "test", "stop": "complete" }));
+            events.accept(&done).unwrap().len()
+        };
+        assert_eq!(pair(0), 1);
+        assert_eq!(pair(0), 0);
+        for id in 1..=255 {
+            assert_eq!(pair(id), 1);
+        }
+        assert_eq!(pair(0), 0);
+        assert_eq!(pair(256), 1);
+        // The protocol requires unique IDs beyond the retained 512 events and 256 items.
+        assert_eq!(pair(0), 1);
+    }
+
+    #[test]
     fn deltas_grow_and_a_final_ends_an_item_once() {
         let mut events = Events::new("mic", "ns".into());
         assert!(events.accept(&event(1, "input_audio_buffer.speech_started", "a", json!({}))).unwrap().is_empty());

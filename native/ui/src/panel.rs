@@ -19,7 +19,7 @@ use astarot_i18n::keys::vr_panel::language as preset_text;
 use astarot_i18n::keys::{companion, main_page, studio, voice_ui};
 use astarot_i18n::tr;
 use cpui::{FontWeight, Key, Rect, Style, Ui};
-use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastTone, danger_theme, group, idle_danger_theme, progress, scaled_switch, status_readout, toast};
+use segal_cpui::{ReadoutTone, SegalTheme, SwitchOptions, ToastPlacement, ToastTone, danger_theme, group, idle_danger_theme, place_toasts, progress, scaled_switch, status_readout, toast};
 
 use crate::feature_switches::{Feature, SwitchView};
 use crate::language_settings::LanguageView;
@@ -122,6 +122,7 @@ pub struct PanelContext<'a> {
 /// A saved phrase's button on the panel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhraseButton {
+    pub waiting_for_logs: bool,
     pub slot: &'static str,
     /// Its words, on one line and cut ([`crate::saved_phrases_page::label_of`]).
     pub label: String,
@@ -135,6 +136,7 @@ pub struct MessageView<'a> {
     pub rules: SendRules,
     /// A message waits for the core's answer: no other is sent meanwhile.
     pub sending: bool,
+    pub waiting_for_logs: bool,
     /// Why the last message was not sent, in words.
     pub failure: Option<&'a str>,
 }
@@ -182,28 +184,38 @@ impl ControlPanel {
         let scale = theme.ui_scaling_percent as f32 / 100.0;
         let whole = height < PINNED_MIN_HEIGHT * scale;
         let outer = if whole { ui.scroll() } else { ui.column() };
-        outer.fill().p(theme.spacing.medium).gap(theme.spacing.medium).bg(theme.palette.canvas).children(|ui| {
+        let mut top_bars_height = 0.0f32;
+        let mut inner = None;
+        let (_, area) = outer.fill().p(theme.spacing.medium).gap(theme.spacing.medium).bg(theme.palette.canvas).children_with_response(|ui| {
             self.header(ui, cx);
             self.startup(ui, cx);
-            self.voice_actions(ui, cx, &mut actions);
+            let (_, voice_resp) = ui.column().w_fill().children_with_response(|ui| {
+                self.voice_actions(ui, cx, &mut actions);
+            });
+            let voice_rect = voice_resp.rect();
+            if voice_rect.h > 0.0 {
+                top_bars_height = voice_rect.y + voice_rect.h;
+            }
             // The saved phrases scroll with the switches, so that the message box and the foot
             // stay in reach however many there are.
             if whole {
                 self.switches(ui, cx, &mut actions);
                 self.phrases(ui, cx, &mut actions);
             } else {
-                ui.scroll().fill().children(|ui| {
+                let (_, switches) = ui.scroll().fill().children_with_response(|ui| {
                     ui.column().w_fill().gap(theme.spacing.medium).children(|ui| {
                         self.switches(ui, cx, &mut actions);
                         self.phrases(ui, cx, &mut actions);
                     });
                 });
+                inner = Some(switches);
             }
             self.message_box(ui, cx, draft, &mut actions);
             self.footer(ui, cx, &mut actions);
         });
+        place_toasts(ui, theme, ToastPlacement::Conversation, 0.0, top_bars_height);
         // Tab goes through every control, also the ones scrolled out of view.
-        self.stops.end(ui);
+        self.stops.end_in(ui, inner.as_ref().unwrap_or(&area));
         // Escape closes the panel, as in the shipping app. In the message box it is the
         // field's own key: CPUI takes the keyboard out of the field on it, and the box had it
         // in the frame before.
@@ -308,7 +320,12 @@ impl ControlPanel {
             let mute_scope = voice.mute_scope().to_string();
             let mut pressed = voice.muted();
             let words = if voice.muted() { voice_ui::TOPBAR_MUTED } else { voice_ui::MUTE_SHORT };
-            let mute = ui
+            let mut colors = ui.theme();
+            if pressed {
+                colors.foreground = theme.palette.state_warning;
+                colors.secondary = theme.palette.surface;
+            }
+            let mute = ui.with_theme(colors, |ui| ui
                 .toggle(&mut pressed, words)
                 .small()
                 .outline()
@@ -316,7 +333,7 @@ impl ControlPanel {
                 .disabled(!cx.ready || voice.resume_blocked())
                 .aria_label(&name)
                 .tooltip(&mute_scope)
-                .response();
+                .response());
             if cx.ready && !voice.resume_blocked() {
                 self.stops.add(&mute);
             }
@@ -575,7 +592,14 @@ impl ControlPanel {
         } else {
             name.clone()
         };
-        let status = if blocked { Some(companion::UNAVAILABLE.to_string()) } else { switch.status.map(|key| key.to_string()) };
+        let waiting_for_logs = cx.message.is_some_and(|message| message.waiting_for_logs) && switch.starts_capture();
+        let status = if waiting_for_logs {
+            Some(astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string())
+        } else if blocked {
+            Some(companion::UNAVAILABLE.to_string())
+        } else {
+            switch.status.map(|key| key.to_string())
+        };
         ui.row().w_fill().min_h(theme.spacing.section).gap(theme.spacing.small).items_center().children(|ui| {
             ui.column().w_fill().children(|ui| {
                 ui.text(&name).text_size(theme.typography.body).truncate();
@@ -589,11 +613,11 @@ impl ControlPanel {
             // The switch shows the core's state. A blocked one stays pressable: its press says
             // why it cannot turn on.
             let mut shown = switch.on;
-            let disabled = !cx.ready || !switch.pressable();
+            let disabled = !cx.ready || waiting_for_logs || !switch.pressable();
             let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&said), at_row_end: true, ..SwitchOptions::default() });
             // A switch that takes no press takes no keyboard either: Tab's next stop is the
             // control after it.
-            if cx.ready && switch.pressable() {
+            if !disabled {
                 self.stops.add(&response);
             }
             if response.changed() {
@@ -628,7 +652,9 @@ impl ControlPanel {
                     .text_size(theme.typography.description)
                     .text_color(theme.palette.secondary_text);
             }
-            if let Some(failure) = message.failure {
+            if message.waiting_for_logs {
+                status_readout(ui, theme, ReadoutTone::Info, &astarot_i18n::keys::cpui::LOG_FOLDER_PENDING.to_string());
+            } else if let Some(failure) = message.failure {
                 status_readout(ui, theme, ReadoutTone::Failed, failure);
             }
             // The field keeps its identity, and with it the keyboard, when a notice comes or
@@ -661,20 +687,21 @@ impl ControlPanel {
                     actions.push(PanelAction::MessageLeft);
                 }
                 self.message_focused = focused;
+                let can_send = cx.ready && !message.waiting_for_logs && !message.sending && !draft.trim().is_empty();
                 if message.rules.show_button {
-                    let button = ui
+                    let button = ui.with_theme(crate::message_box::send_theme(ui.theme()), |ui| ui
                         .button(tr!(studio::SEND_MESSAGE))
                         .small()
                         .primary()
                         .when(narrow, |button| button.w_fill())
-                        .disabled(!cx.ready || message.sending)
-                        .response();
-                    if cx.ready && !message.sending {
+                        .disabled(!can_send)
+                        .response());
+                    if can_send {
                         self.stops.add(&button);
                     }
                     send |= button.clicked();
                 }
-                if send && cx.ready && !message.sending {
+                if send && can_send {
                     actions.push(PanelAction::SendMessage);
                 }
             });
@@ -705,18 +732,19 @@ impl ControlPanel {
                         // Keyed by its slot: a slot that comes or goes before it does not move the
                         // keyboard to another phrase.
                         ui.key(phrase.slot, |ui| {
+                            let enabled = cx.ready && !phrase.waiting_for_logs;
                             let button = ui
                                 .button(format!("{number}  {}", phrase.label))
                                 .small()
                                 .outline()
                                 .w_fill()
-                                .disabled(!cx.ready)
+                                .disabled(!enabled)
                                 .aria_label(&name)
                                 .response();
-                            if cx.ready {
+                            if enabled {
                                 self.stops.add(&button);
                             }
-                            if button.clicked() && cx.ready {
+                            if button.clicked() && enabled {
                                 actions.push(PanelAction::SendPhrase(phrase.slot));
                             }
                         });

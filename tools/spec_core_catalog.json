@@ -3425,7 +3425,8 @@
     "speaker_names",
     "saved_phrases",
     "proxy_names",
-    "proxy_transcript"
+    "proxy_transcript",
+    "listening_model"
   ],
   "errors": [
     {
@@ -4711,6 +4712,11 @@
         "saved_phrase_7": null,
         "saved_phrase_8": null
       }
+    },
+    {
+      "key": "QUICK_CHAT_HOTKEY_MIGRATED",
+      "kind": "immediate",
+      "default": false
     },
     {
       "key": "SAVED_PHRASES",

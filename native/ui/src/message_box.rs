@@ -51,6 +51,11 @@ pub struct SendRules {
     pub clear_on_send: bool,
 }
 
+/// Keep the unavailable send action legible on the panel and in Quick Chat.
+pub(crate) fn send_theme(base: cpui::Theme) -> cpui::Theme {
+    cpui::Theme { disabled_opacity: 0.8, ..base }
+}
+
 impl Default for SendRules {
     fn default() -> Self {
         Self { enter_sends: true, show_button: true, clear_on_send: true }

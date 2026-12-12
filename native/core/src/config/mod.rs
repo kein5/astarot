@@ -177,6 +177,14 @@ impl Config {
 
     /// [`Config::open`] with the keys in `store`.
     pub fn open_with(env: Environment, store: Arc<dyn secrets::SecretStore>) -> Arc<Config> {
+        Self::open_for_host(env, store, None)
+    }
+
+    pub(crate) fn open_for_host(
+        env: Environment,
+        store: Arc<dyn secrets::SecretStore>,
+        quick_chat_default: Option<fn(&Value) -> Option<Value>>,
+    ) -> Arc<Config> {
         let keys = schema::keys();
         let values = schema::defaults(&env);
         let version = env.version.clone();
@@ -191,7 +199,7 @@ impl Config {
             store_lock: Mutex::new(()),
         });
         let _ = fs::create_dir_all(config.env.state_dir.join("logs"));
-        config.load();
+        config.load(quick_chat_default);
         let saver = Arc::downgrade(&config);
         std::thread::Builder::new()
             .name("config_saver".into())
@@ -242,6 +250,12 @@ impl Config {
         }
         let old = state.values.get(name).unwrap_or(&Value::Null);
         state.file.secrets.note_change(name, old, &value);
+        // Record the user's choice in the same save as the shortcut, even if another
+        // hotkey edit already replaced the newer table during this run.
+        if name == "HOTKEYS" && state.file.quick_chat_migration_deferred && old["open_quick_chat"] != value["open_quick_chat"] {
+            state.values.insert("QUICK_CHAT_HOTKEY_MIGRATED".into(), Value::Bool(true));
+            state.file.quick_chat_migration_deferred = false;
+        }
         state.values.insert(name.to_string(), value);
     }
 

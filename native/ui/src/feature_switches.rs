@@ -237,6 +237,12 @@ pub struct SwitchView {
 }
 
 impl SwitchView {
+    /// A press on an active or queued input stops or cancels it.
+    pub fn starts_capture(&self) -> bool {
+        matches!(self.feature, Feature::MicInput | Feature::Listening | Feature::ChatReading)
+            && !self.on && !self.pending && self.block.is_none()
+    }
+
     /// Whether a press does something now: turns it on or off, takes a start back, or says why
     /// it cannot be turned on. A request on its way that cannot be taken back takes no press.
     pub fn pressable(&self) -> bool {

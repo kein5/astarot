@@ -51,6 +51,20 @@ fn dispatcher(routes: Routes) -> (Arc<Dispatcher>, Arc<Lines>) {
     (dispatcher, lines)
 }
 
+#[test]
+fn only_an_apply_that_can_select_the_engine_waits_for_startup() {
+    let mut routes = Routes::new();
+    let endpoint = "/run/apply_model_download";
+    routes.add(endpoint, false, |_| Reply::ok(json!(true)));
+    let (dispatcher, _) = dispatcher(routes);
+    let select = json!({"select_if_empty":true});
+    assert_eq!(dispatcher.call(Some(endpoint), &json!({})).status, 200);
+    assert_eq!(dispatcher.call(Some(endpoint), &select).status, 423);
+    dispatcher.open();
+    assert_eq!(dispatcher.call(Some(endpoint), &select).status, 200);
+    dispatcher.stop(Duration::from_secs(1));
+}
+
 // CT-01 (docs/spec/contracts.md): what status 404 means.
 #[test]
 fn an_unknown_endpoint_answers_404() {

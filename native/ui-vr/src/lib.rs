@@ -7,7 +7,9 @@
 //! `native/ui`.
 
 pub mod host;
+mod page;
 pub mod routes;
 
 pub use host::{DEFAULT_VR_PANEL_SIZE, VrPanelHost, argb_pixels_to_bgra_frame};
+pub use page::VrPage;
 pub use routes::{VrRoutePreset, VrRoutesPanel, VrRoutesState};

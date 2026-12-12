@@ -178,7 +178,13 @@ impl SpeechServers {
         slot.owner = Some((id, owner.clone()));
         slot.generation += 1;
         slot.run = Some(run);
-        owner.start()
+        if let Err(error) = owner.start() {
+            // No worker exists to run the end hook. Keep its failed health for diagnostics.
+            slot.run = None;
+            slot.generation += 1;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Stop `profile`. With a generation, stop only that exact start: a caller that owns

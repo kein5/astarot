@@ -6,7 +6,9 @@ Quick Chat is a small window for sending text while you stay in your game, and h
 
 ## What you need
 
-To open the small window with a key, set a hotkey under Settings → "Hotkeys". You can also open the window with the button on the main screen.
+In 0.8.0 and 0.9.0-beta.1, Quick Chat has no default shortcut. Go to Settings → "Hotkeys" and press "Open input window" or use a shortcut you assigned.
+
+In development builds after 0.9.0-beta.1, ASTAROT assigns Ctrl+Shift+Q once, even if you cleared the shortcut in an earlier version. If another action uses those keys, the Hotkeys page shows which one and leaves Quick Chat unassigned. If you clear the shortcut after the upgrade, it stays cleared.
 
 ## Steps
 
@@ -14,13 +16,15 @@ To open the small window with a key, set a hotkey under Settings → "Hotkeys". 
 
 You can send text from the Quick Chat window without bringing ASTAROT's main window forward. It works even while the main window is minimized. While Quick Chat is open, it stays in front of other windows.
 
-- To open it, assign a key to "Open quick chat" under Settings → "Hotkeys" → "More settings". No key is assigned at first. The "Open input window" button opens it too.
+- To check or change the shortcut, find "Open quick chat" under Settings → "Hotkeys" → "More settings". You can also press "Open input window" there.
 - Enter sends the text, and Shift+Enter adds a line break. With "Message send button" under Settings → "Appearance" set to "Show and disable sending using the Enter key.", Enter adds a line break.
 - Esc closes it. Your draft is kept.
 
 Translation, sending to the chatbox and speech work the same as when you send from the main window.
 
 #### Linux (Wayland) notes
+
+Version 0.9.0-beta.1 does not support global hotkeys on Wayland. Use "Open input window" instead. The following notes apply to 0.8.
 
 On native Wayland, keys are registered through the desktop's shortcut service (GlobalShortcuts portal). The first time, the desktop asks you to confirm when you close the settings.
 
@@ -36,14 +40,14 @@ Saved phrases are still being tested. Turn on "Saved phrases" under Settings →
 
 - Under Settings → "Saved phrases", write the phrase in the fields "Saved phrase 1" to "Saved phrase 8". It is saved when you leave the field or press Enter. All are empty at first.
 - Assign a key in the field under it, such as "Key for saved phrase 1", and that key sends the phrase. No key is assigned at first.
-- A phrase you send works the same as text sent from the input box. It appears in the conversation log, and it is translated, sent to the chatbox and read aloud by the switches and settings you use then. It is read aloud only while "Text to speech (TTS)" is on. It is read in the changed voice while "Voice changer (RVC)" is on and "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On". A phrase with audio plays the audio instead (see the next section).
+- A phrase you send works the same as text sent from the input box. In 0.8.0 it appears in the conversation log. Your settings control whether ASTAROT translates the phrase, sends it to the chatbox or reads it aloud. It is read aloud only while "Text to speech (TTS)" is on. It is read in the changed voice while "Voice changer (RVC)" is on and "Speak through voice conversion" under Settings → "Text to speech (TTS)" → "More settings" is "On". A phrase with audio plays the audio instead (see the next section).
 - A phrase is one line of up to 500 characters. VRChat's chatbox shows up to 144 characters.
 - Pressing the key of a slot with neither a phrase nor audio sends nothing, and a notice says which slot is empty.
 - In the tray's control panel (and with "Show the hexagram at the screen edge" on under Settings → "Appearance" → "Hexagram overlay"), the saved phrases with text or audio in them are also listed under the switches. Pressing one sends it.
 
 ### Add audio to a saved phrase
 
-A saved phrase can have a WAV file, or a recording of the phrase read aloud by text to speech. The audio then plays instead of reading the phrase aloud. The phrase's words still appear in the conversation log and go to translation and the chatbox as before.
+A saved phrase can have a WAV file, or a recording of the phrase read aloud by text to speech. The audio then plays instead of reading the phrase aloud. The words still go to translation and the chatbox. In 0.8.0 they also appear in the conversation log.
 
 On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the first phrase says what plays, and so on for each phrase. Without audio it says "No audio file. The phrase is read aloud." Choosing another file or recording again replaces the audio. "Remove" deletes it, and the phrase is read aloud again.
 
@@ -80,7 +84,7 @@ On Settings → "Saved phrases", the row "Audio for saved phrase 1" under the fi
 
 ### Hotkeys
 
-Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop speech" and "Mute or unmute ASTAROT's audio output" are at the top of the page; the others are in "More settings". None has a key assigned at first.
+Under Settings → "Hotkeys" you can assign keys to the actions below. "Stop speech" and "Mute or unmute ASTAROT's audio output" are at the top of the page; the others are in "More settings".
 
 | Action | What it does |
 |---|---|
@@ -102,6 +106,8 @@ Hotkeys are paused while the "Hotkeys" or "Saved phrases" page of the settings i
 On Wayland, a window minimized with the visibility hotkey comes back with the same key. Only KDE (KWin) can bring it in front of other windows.
 
 ## Check that it works
+
+The checks below use the conversation log in 0.8.0. Version 0.9.0-beta.1 has no conversation log. If you send text to VRChat, check its chatbox for your message instead.
 
 Open Quick Chat and send a test message. Check that it appears in the conversation log. For a saved phrase, press its key and check that it appears in the conversation log. For a phrase with audio, turn on "Text to speech (TTS)", press its key and check that you hear the audio where you hear text to speech.
 

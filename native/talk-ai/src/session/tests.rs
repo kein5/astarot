@@ -363,7 +363,9 @@ fn the_app_cutting_into_an_openai_answer_cancels_it_cuts_it_and_drops_its_rest()
     let item = Kind::OpenAi.answer(&service, 1, 500);
     app.heard_audio_of(&item);
     app.talk().played(&item, 120);
-    app.talk().interrupt();
+    let (done, wait) = std::sync::mpsc::channel();
+    app.talk().interrupt_then(move || done.send(()).unwrap());
+    wait.recv_timeout(Duration::from_secs(5)).unwrap();
     app.heard("playback stops", |u| *u == Update::Event(Event::StopPlayback));
     service.sent("the cancel", |m| m["type"] == "response.cancel");
     let cut = service.sent("the cut", |m| m["type"] == "conversation.item.truncate");
@@ -382,7 +384,9 @@ fn the_app_cutting_into_a_gemini_answer_drops_its_rest_and_sends_nothing() {
     let item = Kind::Gemini.answer(&service, 0, 500);
     app.heard_audio_of(&item);
     app.talk().played(&item, 120);
-    app.talk().interrupt();
+    let (done, wait) = std::sync::mpsc::channel();
+    app.talk().interrupt_then(move || done.send(()).unwrap());
+    wait.recv_timeout(Duration::from_secs(5)).unwrap();
     app.heard("playback stops", |u| *u == Update::Event(Event::StopPlayback));
     // The service goes on making the answer: its rest is dropped until its turn ends.
     Kind::Gemini.answer(&service, 0, 100);

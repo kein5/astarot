@@ -4,7 +4,7 @@
 
 The entry point to the documents that describe ASTAROT's features, API, data and promised behavior. Every document can be reached from here.
 
-The product's purpose and users are in `PRODUCT.md`, its look and operation in `DESIGN.md`, and how development works in `AGENTS.md` and `docs/development.md`. Under the policies those documents set, this specification describes "what works how, now".
+The product's purpose and users are in `PRODUCT.md`, its look and operation in `DESIGN.md`, and how development works in `AGENTS.md` and `docs/development.md`. Under the policies those documents set, this specification describes "what works how, now". Shared behavior applies to both 0.8.x Tauri and the 0.9.0 CPUI beta. Where they differ, follow the description for your version.
 
 ## Documents
 
@@ -101,7 +101,7 @@ What the research could not settle:
 
 ASTAROTの機能、API、データ、振る舞いの約束をまとめた文書の入口。ここから全部の文書に行ける。
 
-製品の目的と利用者は`PRODUCT.md`、見た目と操作は`DESIGN.md`、開発の進め方は`AGENTS.md`と`docs/development.md`にある。この仕様書は、それらが決めた方針のもとで「いま何がどう動くか」を書く。
+製品の目的と利用者は`PRODUCT.md`、見た目と操作は`DESIGN.md`、開発の進め方は`AGENTS.md`と`docs/development.md`にある。この仕様書は、それらが決めた方針のもとで「いま何がどう動くか」を書く。共通の仕様は0.8.xのTauri版と0.9.0ベータのCPUI版の両方に当てはまる。動作が異なる箇所には対象の版を記す。
 
 ## 文書の一覧
 

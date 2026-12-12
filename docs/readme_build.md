@@ -42,7 +42,7 @@ This one deletes the existing build output, syncs the version information, prepa
 
 ## Building release candidates
 
-From 0.9.0 the packages carry the CPUI app (`native/app`) as `astarot.exe`. On Windows, build them as the candidate workflow (`release.yml`) does:
+For the 0.9.0 beta, the packages carry the CPUI app (`native/app`) as `astarot.exe`. On Windows, build them as the candidate workflow (`release.yml`) does:
 
 ```powershell
 # ASTAROT.zip: _internal (tools\build.bat with the bundled font) and the CPUI app.
@@ -145,7 +145,7 @@ The check passes when normal operation causes no CSP violations, no styles are m
 
 ## Version management
 
-The version is kept in `package.json`, and the following command syncs it to `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `Cargo.lock` (the `astarot` entry), `package-lock.json` and `pyproject.toml`. When `uv.lock` records another version, or is missing or cannot be read, this command also runs `uv lock` to update it. If `uv lock` fails on a damaged `uv.lock`, restore the file from Git and run the command again. The version also appears in the list of setting keys (`docs/spec/reference/config-keys.md`), which the same command regenerates with `tools/spec_catalog.py --write`. The normal build commands also run the sync.
+The version is kept in `package.json`, and the following command syncs it to `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, `native/app/Cargo.toml`, `Cargo.lock` (the `astarot` and `astarot-app` entries), `package-lock.json` and `pyproject.toml`. When `uv.lock` records another version, or is missing or cannot be read, this command also runs `uv lock` to update it. If `uv lock` fails on a damaged `uv.lock`, restore the file from Git and run the command again. The version also appears in the list of setting keys (`docs/spec/reference/config-keys.md`), which the same command regenerates with `tools/spec_catalog.py --write`. The normal build commands also run the sync.
 
 ```sh
 npm run update-version
@@ -155,13 +155,15 @@ Versions count from 0.1.0, separately from upstream VRCT (3.x). Identifiers such
 
 ## CI and where releases go
 
-[voice-tests.yml](../.github/workflows/voice-tests.yml) runs the regression tests on pull requests and on pushes to develop and main. On a branch without a pull request, you can run it by hand. [build-linux.yml](../.github/workflows/build-linux.yml) runs on pull requests that touch its target files and by hand, and builds and checks the Linux candidates. [release.yml](../.github/workflows/release.yml) is the workflow that builds and checks the Windows candidates. It runs by hand and on pull requests to `release/*`. Its build job makes `ASTAROT.zip` and an NSIS installer with that ZIP's SHA-256 embedded (`tools/installer_package_hashes.py`). The last job checks everything. [windows-package.yml](../.github/workflows/windows-package.yml) tries preparing `_internal` on pull requests that change `tools/build.bat` or the tools for the bundled resources, and by hand. [installer-update-tests.yml](../.github/workflows/installer-update-tests.yml) runs the Windows update tests on pull requests that change the NSIS templates or the installer tests, and by hand. [prepare-release.yml](../.github/workflows/prepare-release.yml) is a manual workflow that makes a release draft from checked candidates on a `release/X.Y` branch. [release-draft-auto.yml](../.github/workflows/release-draft-auto.yml) runs by hand on a `release/X.Y` branch to start the candidate builds and then `prepare-release.yml` ([release candidate steps](internals/release-candidates.md#make-the-draft)).
+[voice-tests.yml](../.github/workflows/voice-tests.yml) runs the regression tests on pull requests and on pushes to develop and main. On a branch without a pull request, you can run it by hand. [build-linux.yml](../.github/workflows/build-linux.yml) runs on all pull requests to `release/*`, on other pull requests that touch its target files and by hand, and builds and checks the Linux candidates. [release.yml](../.github/workflows/release.yml) is the workflow that builds and checks the Windows candidates. It runs by hand and on pull requests to `release/*`. Its build job makes `ASTAROT.zip` and an NSIS installer with that ZIP's SHA-256 embedded (`tools/installer_package_hashes.py`). The last job checks everything. [windows-package.yml](../.github/workflows/windows-package.yml) tries preparing `_internal` on pull requests that change `tools/build.bat` or the tools for the bundled resources, and by hand. [installer-update-tests.yml](../.github/workflows/installer-update-tests.yml) runs the Windows update tests on pull requests that change the NSIS templates or the installer tests, and by hand. [prepare-release.yml](../.github/workflows/prepare-release.yml) is a manual workflow that makes a release draft from checked candidates on a `release/X.Y` branch. [release-draft-auto.yml](../.github/workflows/release-draft-auto.yml) runs by hand on a `release/X.Y` branch to start the candidate builds and then `prepare-release.yml` ([release candidate steps](internals/release-candidates.md#make-the-draft)).
 
-Build candidates are kept as GitHub Actions artifacts. These workflows do not publish to GitHub Releases or Hugging Face automatically. Pushing a tag does not start any publishing. The workflows that build candidates have the permission `contents: read` and do not use the original project's keys for publishing or telemetry.
+Build candidates are kept as GitHub Actions artifacts. These workflows do not publish to GitHub Releases or Hugging Face automatically. Pushing a tag does not start any publishing. The Windows and Linux candidate jobs have `contents: read` plus `id-token: write` and `attestations: write` for build provenance. They do not use the original project's keys for publishing or telemetry.
 
 Releases are published at [kein5/astarot Releases](https://github.com/kein5/astarot/releases). The first published version is `v0.1.0-beta.1` (a pre-release, made from develop). The NSIS installer for Windows downloads `ASTAROT.zip` from this repository's releases. When `/VERSION` names a version up to 0.6.x, it downloads that version's `VRCT-VOX.zip` (releases up to 0.5 also have `VRCT-VOX_cuda.zip`). Building a candidate does not by itself put a file at that URL.
 
-In-app updates use Tauri's updater, which reads the release's `latest.json`. The stable channel checks the project's Worker (`https://vrct-vox-updates.kei9d09.workers.dev/latest.json`), and the Worker forwards to the `latest.json` of the latest release. The beta channel reads `/beta/latest.json` on the same Worker. When a release is published, a workflow rewrites the files they lead to into the `latest.json` of the newest version (for both beta and stable). Until you choose a channel, the app's version decides it, and you can choose "Update channel" on the Updater page of Settings (#466, moved from Experimental in 0.8.0 via #1537; [app updates](spec/external-interfaces.md#app-updates)). The workflow that makes the draft creates `latest.json` and the signatures ([release candidate steps](internals/release-candidates.md#updater-signatures-and-latestjson)).
+In 0.8.x Tauri, the Tauri updater reads `latest.json`. The 0.9.0 CPUI beta uses `AppUpdater` in `native/app`. The stable channel follows `releases/latest` through the project's Worker (`https://vrct-vox-updates.kei9d09.workers.dev/latest.json`). On publication, `update-channels.yml` writes only `beta/latest.json`, served by the same Worker. It selects the newest published stable or beta release with `latest.json`. A CPUI beta published without that file is skipped.
+
+The 0.9.0 CPUI beta hides update checks and the channel selector for deb and rpm installations. Use the package manager to update them. For builds that check for updates, the app version determines the default channel. You can change it under "Update channel" on the Updater page of Settings (#466, moved from Experimental in 0.8.0 via #1537; [app updates](spec/external-interfaces.md#app-updates)). The workflow that makes the draft creates `latest.json` and the signatures ([release candidate steps](internals/release-candidates.md#updater-signatures-and-latestjson)).
 
 A Windows update first verifies and extracts the downloaded package in `.upd` inside the install folder, then replaces only the app's files. If downloading or extracting fails, the old version stays; if replacing fails, the old files that were moved aside are put back. Settings, models and logs are not replaced. For recovery from an interruption, what happens when restoring fails, and the Windows tests that use the real NSIS, see the [release candidate steps](internals/release-candidates.md#webview2-on-windows-and-network-access-during-installation).
 
@@ -225,7 +227,7 @@ npm run dev
 
 ## 配布候補の作成
 
-0.9.0からは、配布物にCPUIのアプリ（`native/app`）が`astarot.exe`として入ります。Windowsでは、候補のワークフロー（`release.yml`）と同じように組みます。
+0.9.0ベータでは配布物にCPUIのアプリ（`native/app`）が`astarot.exe`として入ります。Windowsでは、候補のワークフロー（`release.yml`）と同じように組みます。
 
 ```powershell
 # ASTAROT.zip: _internal（同梱フォント付きのtools\build.bat）とCPUIのアプリ。
@@ -328,7 +330,7 @@ window.addEventListener("securitypolicyviolation", event => {
 
 ## バージョン管理
 
-バージョンは`package.json`で管理し、次のコマンドで`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`Cargo.lock`（`astarot`の項）、`package-lock.json`、`pyproject.toml`へ同期します。`uv.lock`に記録された版が違うときと、`uv.lock`がないか読めないときは、このコマンドが`uv lock`も実行して`uv.lock`を更新します。壊れた`uv.lock`で`uv lock`が失敗したときは、Gitからファイルを戻して、もう一度実行します。設定キーの一覧（`docs/spec/reference/config-keys.md`）にも版が載り、同じコマンドが`tools/spec_catalog.py --write`で作り直します。通常のビルドコマンドでも同期処理を実行します。
+バージョンは`package.json`で管理し、次のコマンドで`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`native/app/Cargo.toml`、`Cargo.lock`（`astarot`と`astarot-app`の項）、`package-lock.json`、`pyproject.toml`へ同期します。`uv.lock`に記録された版が違うときと、`uv.lock`がないか読めないときは、このコマンドが`uv lock`も実行して`uv.lock`を更新します。壊れた`uv.lock`で`uv lock`が失敗したときは、Gitからファイルを戻して、もう一度実行します。設定キーの一覧（`docs/spec/reference/config-keys.md`）にも版が載り、同じコマンドが`tools/spec_catalog.py --write`で作り直します。通常のビルドコマンドでも同期処理を実行します。
 
 ```sh
 npm run update-version
@@ -338,13 +340,15 @@ npm run update-version
 
 ## CIと公開先
 
-[voice-tests.yml](../.github/workflows/voice-tests.yml)はpull requestと、developとmainへのpushで回帰試験を実行します。PRのない枝では手動で実行できます。[build-linux.yml](../.github/workflows/build-linux.yml)は対象ファイルのpull requestと手動実行に対応し、Linux候補を作成・検査します。[release.yml](../.github/workflows/release.yml)はWindows候補を作成・検査するワークフローで、手動実行と`release/*`宛てのpull requestで動きます。ビルドのジョブが`ASTAROT.zip`と、そのSHA-256を埋め込んだNSISインストーラーを作ります（`tools/installer_package_hashes.py`）。最後のジョブで全部を検査します。[windows-package.yml](../.github/workflows/windows-package.yml)は、`tools/build.bat`や同梱資源の道具を変えたpull requestと手動実行で、`_internal`の用意を試します。[installer-update-tests.yml](../.github/workflows/installer-update-tests.yml)は、NSISのテンプレートやインストーラーの試験を変えたpull requestと手動実行で、Windowsの更新の試験を動かします。[prepare-release.yml](../.github/workflows/prepare-release.yml)は、`release/X.Y`ブランチの検査済み候補からリリースの下書きを作る手動のワークフローです。[release-draft-auto.yml](../.github/workflows/release-draft-auto.yml)は、`release/X.Y`ブランチで手動実行して候補のビルドと`prepare-release.yml`を順に始めます（[配布候補の手順](internals/release-candidates.md#下書きを作る)）。
+[voice-tests.yml](../.github/workflows/voice-tests.yml)はpull requestと、developとmainへのpushで回帰試験を実行します。PRのない枝では手動で実行できます。[build-linux.yml](../.github/workflows/build-linux.yml)は`release/*`向けの全PRと手動実行でLinux候補を作成して検査します。ほかのブランチ向けのPRでは対象ファイルに変更があるときだけ候補を作ります。[release.yml](../.github/workflows/release.yml)はWindows候補を作成・検査するワークフローで、手動実行と`release/*`宛てのpull requestで動きます。ビルドのジョブが`ASTAROT.zip`と、そのSHA-256を埋め込んだNSISインストーラーを作ります（`tools/installer_package_hashes.py`）。最後のジョブで全部を検査します。[windows-package.yml](../.github/workflows/windows-package.yml)は、`tools/build.bat`や同梱資源の道具を変えたpull requestと手動実行で、`_internal`の用意を試します。[installer-update-tests.yml](../.github/workflows/installer-update-tests.yml)は、NSISのテンプレートやインストーラーの試験を変えたpull requestと手動実行で、Windowsの更新の試験を動かします。[prepare-release.yml](../.github/workflows/prepare-release.yml)は、`release/X.Y`ブランチの検査済み候補からリリースの下書きを作る手動のワークフローです。[release-draft-auto.yml](../.github/workflows/release-draft-auto.yml)は、`release/X.Y`ブランチで手動実行して候補のビルドと`prepare-release.yml`を順に始めます（[配布候補の手順](internals/release-candidates.md#下書きを作る)）。
 
-ビルド候補はGitHub Actionsの成果物として保存します。これらのワークフローはGitHub ReleasesやHugging Faceへ自動公開しません。タグをpushしても公開処理は始まりません。候補をビルドするワークフローの権限は`contents: read`で、本家の公開用キーやテレメトリー用キーは使いません。
+ビルド候補はGitHub Actionsの成果物として保存します。これらのワークフローはGitHub ReleasesやHugging Faceへ自動公開しません。タグをpushしても公開処理は始まりません。WindowsとLinuxの候補のジョブには`contents: read`に加えて来歴証明用の`id-token: write`と`attestations: write`があります。本家の公開用キーやテレメトリー用キーは使いません。
 
 配布先は[kein5/astarot Releases](https://github.com/kein5/astarot/releases)です。最初の公開版は`v0.1.0-beta.1`（プレリリース、developから作成）です。WindowsのNSISインストーラーは、このリポジトリのリリースから`ASTAROT.zip`を取得します。`/VERSION`で0.6.xまでの版を指したときは、その版の`VRCT-VOX.zip`を取ります（0.5までのリリースには`VRCT-VOX_cuda.zip`もあります）。候補をビルドしただけでは、そのURLにファイルは存在しません。
 
-アプリ内の更新はTauriのupdaterで行い、リリースの`latest.json`を読みます。安定版の確認先はプロジェクトのWorker（`https://vrct-vox-updates.kei9d09.workers.dev/latest.json`）で、Workerが最新のリリースの`latest.json`へ転送します。ベータ版のチャンネルは、同じWorkerの`/beta/latest.json`を読みます。リリースを公開するとワークフローが、その先のファイルを最も新しい版（ベータ版と安定版の両方）の`latest.json`に書き直します。チャンネルは、選ぶまではアプリの版で決まり、設定の「アップデート」ページの「アップデートのチャンネル」で選べます（#466、0.8.0の#1537で実験的機能のページから移動。[アプリの更新](spec/external-interfaces.md#アプリの更新)）。`latest.json`と署名は下書きを作るワークフローが作ります（[配布候補の手順](internals/release-candidates.md#updaterの署名とlatestjson)）。
+0.8.xのTauri版はTauriのupdaterで、0.9.0ベータのCPUI版は`native/app`の`AppUpdater`で`latest.json`を読む仕組みです。安定版はプロジェクトのWorker（`https://vrct-vox-updates.kei9d09.workers.dev/latest.json`）を通して`releases/latest`を参照します。公開時に`update-channels.yml`が書き換えるのは同じWorkerが配信する`beta/latest.json`だけです。安定版とベータ版のうち`latest.json`がある最新の公開版を選びます。このファイルを外して公開したCPUIのベータ版は対象外です。
+
+0.9.0ベータのCPUI版をdebかrpmでインストールした場合は、更新の確認とチャンネルの選択が表示されません。パッケージマネージャーで更新します。アプリ内で更新を確認できる場合は、アプリの版で既定のチャンネルが決まります。設定の「アップデート」ページの「アップデートのチャンネル」で選べます（#466、0.8.0の#1537で実験的機能のページから移動。[アプリの更新](spec/external-interfaces.md#アプリの更新)）。`latest.json`と署名は下書きを作るワークフローが作ります（[配布候補の手順](internals/release-candidates.md#updaterの署名とlatestjson)）。
 
 Windowsの更新は、インストール先の`.upd`内で取得済みパッケージを検証・展開してから、アプリのファイルだけを置き換えます。取得・展開失敗では旧版を保持し、置き換え失敗では退避した旧ファイルを戻します。設定・モデル・ログは置き換えません。中断からの復旧、復元に失敗したときの扱い、実際のNSISを使うWindows試験は[配布候補の手順](internals/release-candidates.md#windowsのwebview2とインストール時の通信)を参照してください。
 

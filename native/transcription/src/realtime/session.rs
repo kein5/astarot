@@ -233,6 +233,7 @@ struct Status {
     /// Why the session failed, written to the diagnostic log once the session has ended (#1350).
     cause: Option<DiagnosticCause>,
     namespace: Option<String>,
+    boundary: u64,
     /// Since when the capture's open has been running, until it returns.
     opening: Option<Instant>,
 }
@@ -250,12 +251,36 @@ struct Ingress {
     reason: Option<&'static str>,
 }
 
+/// Mute changes outlive individual connections and sessions.
+#[derive(Default)]
+pub struct MuteBoundary {
+    generation: AtomicU64,
+    quiet: AtomicU64,
+}
+
+impl MuteBoundary {
+    /// Called once for each transition, starting with mute.
+    pub fn advance(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn current(&self) -> u64 {
+        self.generation.load(Ordering::SeqCst)
+    }
+
+    fn awaiting_silence(&self, generation: u64) -> bool {
+        generation % 2 == 0 && self.quiet.load(Ordering::SeqCst) != generation
+    }
+}
+
 struct Inner {
     source: Source,
     options: Options,
     endpoint: Endpoint,
     platform: Arc<dyn CapturePlatform>,
     status: Mutex<Status>,
+    boundary: Arc<MuteBoundary>,
+    replaced: Box<dyn Fn(&str) + Send + Sync>,
     stop: AtomicBool,
     /// Ends the connection and the reads of the setup when the session is stopped, so that a
     /// server that does not answer cannot hold the thread (decision 81).
@@ -372,13 +397,21 @@ pub(crate) fn open_socket(base_url: &str, model: Option<&str>, wait: Duration, c
 
 impl Session {
     pub fn new(source: Source, options: Options, endpoint: Endpoint, platform: Arc<dyn CapturePlatform>) -> Session {
+        Self::with_boundary(source, options, endpoint, platform, Arc::default(), |_| {})
+    }
+
+    /// Each change invalidates the whole connection, including the server's buffered audio.
+    /// Odd values send silence. A new capture also starts with an empty frame builder.
+    pub fn with_boundary(source: Source, options: Options, endpoint: Endpoint, platform: Arc<dyn CapturePlatform>, boundary: Arc<MuteBoundary>, replaced: impl Fn(&str) + Send + Sync + 'static) -> Session {
         Session {
             inner: Arc::new(Inner {
+                boundary,
+                replaced: Box::new(replaced),
                 source,
                 options,
                 endpoint,
                 platform,
-                status: Mutex::new(Status { state: "idle", error: None, cause: None, namespace: None, opening: None }),
+                status: Mutex::new(Status { state: "idle", error: None, cause: None, namespace: None, boundary: 0, opening: None }),
                 stop: AtomicBool::new(false),
                 cancel: Cancel::new(),
                 updates: Mutex::new(VecDeque::new()),
@@ -404,7 +437,7 @@ impl Session {
         self.inner.status.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `{source, state, namespace, error_code, capture_waiting, level}`. `level` is the RMS of
+    /// `{source, state, namespace, connection_revision, error_code, capture_waiting, level}`. `level` is the RMS of
     /// the loudest block sent in the last 500 ms while the session runs, else null (#1516).
     pub fn health(&self) -> Value {
         let status = self.status().clone();
@@ -412,6 +445,7 @@ impl Session {
             "source": self.inner.source.as_str(),
             "state": status.state,
             "namespace": status.namespace,
+            "connection_revision": status.boundary,
             "error_code": status.error.map(Code::as_str),
             "capture_waiting": capture_waiting(self.inner.source, status.opening.map(|since| since.elapsed())),
             "level": (status.state == "ready").then(|| self.level()),
@@ -449,6 +483,7 @@ impl Session {
     pub fn is_current(&self, namespace: &str) -> bool {
         let status = self.status();
         !self.inner.stop.load(Ordering::SeqCst) && status.state == "ready" && status.namespace.as_deref() == Some(namespace)
+            && status.boundary == self.inner.boundary.current() && status.boundary % 2 == 0
     }
 
     /// Starts the session's thread; it never waits for the server or the device.
@@ -717,19 +752,39 @@ impl Session {
         if self.stopped() {
             return Err(Failure::Stopped);
         }
+        loop {
+            let boundary = self.inner.boundary.current();
+            self.connection(&options, diarization, boundary)?;
+            if self.stopped() {
+                return Err(Failure::Stopped);
+            }
+            // The old capture confirmed its stop. Discard its queue before opening another.
+            self.inner.updates.lock().unwrap_or_else(|e| e.into_inner()).clear();
+            *self.inner.ingress.lock().unwrap_or_else(|e| e.into_inner()) = Ingress { frames: VecDeque::new(), samples: 0, reason: None };
+        }
+    }
+
+    fn connection(&self, options: &serde_json::Map<String, Value>, diarization: bool, boundary: u64) -> Result<(), Failure> {
         let namespace = namespace();
         let mut events = Events::new(self.inner.source.as_str(), namespace.clone());
-        self.status().namespace = Some(namespace);
+        let previous = {
+            let mut status = self.status();
+            status.boundary = boundary;
+            status.namespace.replace(namespace)
+        };
+        if let Some(old) = previous {
+            (self.inner.replaced)(&old);
+        }
         let deadline = Instant::now() + self.inner.options.limits.setup;
         let mut socket = self.connect()?;
         let created = self.recv_setup(&mut socket, deadline)?;
         if created["type"] != "session.created" {
             return Err(Failure::session("session_not_created"));
         }
-        let update = json!({ "type": "session.update", "session": self.settings(&options, diarization) });
+        let update = json!({ "type": "session.update", "session": self.settings(options, diarization) });
         socket.send(Message::text(update.to_string())).map_err(|_| Failure::session("send_failed"))?;
         let answer = self.recv_setup(&mut socket, deadline)?;
-        self.check_config(&answer, &options, diarization)?;
+        self.check_config(&answer, options, diarization)?;
         if self.stopped() {
             let _ = socket.close(None);
             return Err(Failure::Stopped);
@@ -737,7 +792,7 @@ impl Session {
         // From here the stream looks at the stop itself every 10 ms, and closes the socket
         // with a close frame: the session's cancel no longer ends its reads and writes.
         socket.get_mut().set_cancel(Cancel::new());
-        let result = self.stream(&mut socket, &mut events, &options, diarization);
+        let result = self.stream(&mut socket, &mut events, options, diarization, boundary);
         events.close();
         let _ = socket.close(None);
         let _ = socket.flush();
@@ -784,6 +839,7 @@ impl Session {
         events: &mut Events,
         options: &serde_json::Map<String, Value>,
         diarization: bool,
+        boundary: u64,
     ) -> Result<(), Failure> {
         socket.get_mut().set_read_wait(Some(Duration::from_millis(10)));
         // The vocabulary also puts right what the model wrote (#446): partials and finals alike.
@@ -795,11 +851,14 @@ impl Session {
             }
             {
                 let mut status = self.status();
-                if status.state != "starting" {
+                if !matches!(status.state, "starting" | "ready") {
                     return Err(Failure::Stopped);
                 }
                 status.state = "ready";
             }
+            // After unmute discard the tail of an utterance that is still audible.
+            // Wait for a quiet block before letting a fresh utterance through.
+            let mut awaiting_silence = self.inner.boundary.awaiting_silence(boundary);
             let mut resampler = Resampler::new(48000, RATE);
             let mut pending_since: HashMap<String, Instant> = HashMap::new();
             let mut sent = Sent::default();
@@ -810,6 +869,9 @@ impl Session {
             let opened = Instant::now();
             let mut last_audio: Option<Instant> = None;
             while !self.stopped() {
+                if self.inner.boundary.current() != boundary {
+                    return Ok(());
+                }
                 // Audio first: it must not wait behind the server's events.
                 let frames: Vec<(Vec<i16>, Instant)> = {
                     let mut ingress = self.inner.ingress.lock().unwrap_or_else(|e| e.into_inner());
@@ -840,7 +902,18 @@ impl Session {
                     }
                     let converted = pcm::to_i16(&resampler.process(&pcm::to_f32(&frame)));
                     for block in converted.chunks(480) {
-                        let block = gated(block);
+                        if self.inner.boundary.current() != boundary {
+                            return Ok(());
+                        }
+                        if awaiting_silence && pcm::rms(block) < SILENCE_RMS {
+                            self.inner.boundary.quiet.fetch_max(boundary, Ordering::SeqCst);
+                            awaiting_silence = false;
+                        }
+                        let block = if boundary % 2 == 1 || awaiting_silence {
+                            std::borrow::Cow::Owned(vec![0; block.len()])
+                        } else {
+                            gated(block)
+                        };
                         self.heard(sent.push(&block));
                         let message = json!({ "type": "input_audio_buffer.append", "audio": base64(&pcm::bytes(&block)) });
                         socket.send(Message::text(message.to_string())).map_err(|_| Failure::session("send_failed"))?;
@@ -854,6 +927,9 @@ impl Session {
                 let Some(event) = Self::receive(socket)? else { continue };
                 if event["type"] == "session.updated" {
                     self.check_config(&event, options, diarization)?;
+                }
+                if boundary % 2 == 1 {
+                    continue;
                 }
                 place(&mut placed, &event);
                 let updates = events.accept(&event).map_err(|_| Failure::session("invalid_event"))?;
@@ -908,8 +984,11 @@ impl Session {
             }
             Err(Failure::Stopped)
         })();
+        // A live Linux callback interprets a closed queue as a capture failure.
+        // Stop and join it before retiring the queue on a normal reconnect.
+        let released = capture.stop();
         self.close_ingress("stopped");
-        if !capture.stop() && !self.stopped() {
+        if !released && !self.stopped() {
             // The state says the capture did not stop; why the session was ending stays for the log.
             self.fail_with(Code::RealtimeCaptureStopFailed, ending_cause(&result));
         }
@@ -1165,6 +1244,22 @@ mod tests {
 
     fn refused_for(session: &Session) -> Option<&'static str> {
         session.inner.ingress.lock().unwrap().reason
+    }
+
+    #[test]
+    fn an_unmute_before_the_first_connection_waits_for_silence_only_once() {
+        let mute = MuteBoundary::default();
+        assert!(!mute.awaiting_silence(mute.current()));
+        mute.advance();
+        mute.advance();
+        let first = mute.current();
+        assert!(mute.awaiting_silence(first));
+        mute.quiet.fetch_max(first, Ordering::SeqCst);
+        assert!(!mute.awaiting_silence(mute.current()));
+        mute.advance();
+        mute.advance();
+        mute.quiet.fetch_max(first, Ordering::SeqCst);
+        assert!(mute.awaiting_silence(mute.current()));
     }
 
     #[test]

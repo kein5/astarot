@@ -28,8 +28,6 @@ use segal_cpui::{ReadoutTone, SegalTheme, status_readout};
 
 use crate::message_box::{CHATBOX_MAX_LENGTH, chatbox_length, is_too_long};
 
-/// The window's title, as the shipping app's. Not translated there either.
-pub const TITLE: &str = "ASTAROT Quick Chat";
 /// The window's size when it opens and the smallest it gets, in logical px.
 pub const SIZE: (f32, f32) = (480.0, 160.0);
 pub const MIN_SIZE: (f32, f32) = (320.0, 120.0);
@@ -60,6 +58,8 @@ pub enum QuickChatState<'a> {
     Idle,
     /// The core has not finished starting: nothing can be sent yet.
     NotReady,
+    /// Keep the draft editable until the log destination is known.
+    WaitingForLogs,
     /// A message waits for the core's answer.
     Sending,
     /// A message has waited longer than [`UNCONFIRMED_AFTER`].
@@ -83,7 +83,7 @@ impl QuickChatContext<'_> {
     }
 
     fn can_send(&self) -> bool {
-        !self.sending() && self.state != QuickChatState::NotReady
+        !self.sending() && !matches!(self.state, QuickChatState::NotReady | QuickChatState::WaitingForLogs)
     }
 }
 
@@ -177,6 +177,7 @@ impl QuickChat {
             ui.row().w_fill().gap(theme.spacing.small).items_center().children(|ui| {
                 let (tone, line) = match cx.state {
                     QuickChatState::Idle => (None, if cx.enter_sends { text::HINT.to_string() } else { text::HINT_ENTER_NEWLINE.to_string() }),
+                    QuickChatState::WaitingForLogs => (Some(ReadoutTone::Info), astarot_i18n::keys::cpui::LOG_FOLDER_PENDING.to_string()),
                     QuickChatState::NotReady => (Some(ReadoutTone::Info), own_text::NOT_READY.to_string()),
                     QuickChatState::Sending => (None, text::SENDING.to_string()),
                     QuickChatState::Unconfirmed => (Some(ReadoutTone::Warning), text::QUICK_CHAT_UNCONFIRMED.to_string()),
@@ -189,7 +190,9 @@ impl QuickChat {
                     }
                 });
                 let blank = draft.trim().is_empty();
-                let button = ui.button(text::SEND.to_string()).small().primary().disabled(!cx.can_send() || blank).response();
+                let button = ui.with_theme(crate::message_box::send_theme(ui.theme()), |ui| {
+                    ui.button(text::SEND.to_string()).small().primary().disabled(!cx.can_send() || blank).response()
+                });
                 send |= button.clicked();
             });
             if send && cx.can_send() && !draft.trim().is_empty() {

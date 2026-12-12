@@ -6,9 +6,10 @@
 //!   the Windows installer and ZIP, the Linux AppImage and tar.gz. A deb or rpm install, marked
 //!   by the `package-manager` file beside the binary, never checks: its package manager owns the
 //!   files. A development build never checks either.
-//! - The stable channel reads the `latest.json` of the latest stable release; the beta channel,
-//!   which a `-beta` version is on until the user chooses, reads the newest release of either
-//!   kind. Both come from the project's update address, which forwards to the release's file on
+//! - The stable channel reads `latest.json` for the latest stable release. The beta channel
+//!   reads it for the newest release of either kind. Without a recognized channel, this updater
+//!   uses beta for any prerelease and stable otherwise.
+//!   Both come from the project's update address, which forwards to the release's file on
 //!   GitHub. Nothing else is followed: every redirect is checked against a fixed list of hosts.
 //!
 //! - Both requests go through the system's proxy where one is set (the environment variables,
@@ -90,6 +91,16 @@ const RELEASE_PAGE: &str = "https://github.com/kein5/astarot/releases/tag/v";
 /// A `latest.json` is a few hundred bytes. More than this is not one.
 const LARGEST_MANIFEST: usize = 256 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
+
+/// The running build's channel before any override.
+pub fn channel_of(version: &semver::Version) -> &'static str {
+    update_channel(None, version)
+}
+
+/// Selects the update channel using the running build's prerelease identifier.
+pub fn update_channel(named: Option<&str>, version: &semver::Version) -> &'static str {
+    astarot_core::controller::updates::update_channel(named, &version.pre)
+}
 
 /// How this copy of the app was installed, which decides what an update can do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -238,22 +249,6 @@ fn directory_is_writable(directory: &Path) -> bool {
             true
         }
         Err(_) => false,
-    }
-}
-
-/// The channel of the running build: a `-beta.N` version is on the beta channel. It is also the
-/// update channel until the user chooses one (#466).
-pub fn channel_of(version: &semver::Version) -> &'static str {
-    if version.pre.is_empty() { "stable" } else { "beta" }
-}
-
-/// The update channel: the one named (`SELECTED_RELEASE_CHANNEL`), or the build's when none or
-/// an unknown one is named.
-pub fn update_channel(named: Option<&str>, version: &semver::Version) -> &'static str {
-    match named {
-        Some("beta") => "beta",
-        Some("stable") => "stable",
-        _ => channel_of(version),
     }
 }
 
@@ -2321,6 +2316,8 @@ mod tests {
     fn the_channel_named_is_asked_and_otherwise_the_builds_own() {
         assert_eq!(channel_of(&version("0.8.0")), "stable");
         assert_eq!(channel_of(&version("0.9.0-beta.1")), "beta");
+        assert_eq!(update_channel(None, &version("0.9.0-preview.1")), "beta");
+        assert_eq!(update_channel(None, &version("0.9.0+build.1")), "stable");
         assert_eq!(update_channel(Some("beta"), &version("0.8.0")), "beta");
         assert_eq!(update_channel(Some("stable"), &version("0.9.0-beta.1")), "stable");
         assert_eq!(update_channel(Some("nightly"), &version("0.9.0-beta.1")), "beta");

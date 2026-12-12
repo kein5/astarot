@@ -274,6 +274,8 @@ pub(super) struct FileState {
     /// Values a newer version saved that fail this version's check: written back as they were
     /// until the setting is changed here (#560).
     pub(super) newer: Map<String, Value>,
+    /// CPUI deferred migration for an unreadable table, but can record an explicit shortcut edit.
+    pub(super) quick_chat_migration_deferred: bool,
     /// What the next save writes as [`NEWEST_SAVING_VERSION`].
     newest_saving_version: String,
     save_due: Option<Instant>,
@@ -304,6 +306,7 @@ impl FileState {
             saved: Map::new(),
             unknown: Map::new(),
             newer: Map::new(),
+            quick_chat_migration_deferred: false,
             newest_saving_version,
             save_due: None,
             retry_due: None,
@@ -533,6 +536,23 @@ impl Config {
             return Ok(waiting.clone());
         }
         self.store.read(entry)
+    }
+
+    /// One catalog view probes only durable keys and stops after the first store failure.
+    pub(crate) fn catalog_key_probe(&self) -> impl FnMut(&str) -> bool + '_ {
+        let mut available = true;
+        move |entry| {
+            if !available {
+                return false;
+            }
+            match self.store.read(entry) {
+                Ok(key) => key.is_some(),
+                Err(_) => {
+                    available = false;
+                    false
+                }
+            }
+        }
     }
 
     /// The value of one entry in memory.
@@ -861,14 +881,14 @@ impl Config {
             let state = self.state.lock().unwrap();
             state.file.save_due.is_some() || state.file.retry_due.is_some()
         };
-        if pending {
+        if pending || self.holds_unsaved_change() {
             self.save_now();
         }
         self.state.lock().unwrap().file.closed = true;
         self.wake.notify_all();
     }
 
-    pub(super) fn load(&self) {
+    pub(super) fn load(&self, quick_chat_default: Option<fn(&Value) -> Option<Value>>) {
         {
             let mut state = self.state.lock().unwrap();
             state.file.loaded = false;
@@ -878,6 +898,9 @@ impl Config {
         match result {
             Ok(data) => {
                 self.apply_saved(data);
+                if let Some(default) = quick_chat_default {
+                    self.migrate_quick_chat_hotkey(default);
+                }
                 // The store takes the file's keys before the file is written without them.
                 self.load_secrets();
                 let mut state = self.state.lock().unwrap();
@@ -1033,6 +1056,31 @@ impl Config {
             self.put_loading("SELECTED_RELEASE_CHANNEL", json!(channel));
         }
         self.apply_installer_language();
+    }
+
+    /// Save the decision and the binding together, before the first UI snapshot. Clearing a
+    /// shortcut or freeing a conflicting key later must never cause another assignment.
+    fn migrate_quick_chat_hotkey(&self, default: fn(&Value) -> Option<Value>) {
+        if self.read(super::keys::QUICK_CHAT_HOTKEY_MIGRATED) {
+            return;
+        }
+        // Preserved values take precedence on save. Never assign a shortcut if we cannot
+        // save both the table and the marker. Only a readable marker can record an edit.
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.file.newer.contains_key("QUICK_CHAT_HOTKEY_MIGRATED") {
+                return;
+            }
+            if state.file.newer.contains_key("HOTKEYS") {
+                state.file.quick_chat_migration_deferred = true;
+                return;
+            }
+        }
+        let keys = self.read(super::keys::HOTKEYS);
+        if keys["open_quick_chat"].is_null() && let Some(chord) = default(&keys) {
+            self.set_loading("HOTKEYS", json!({ "open_quick_chat": chord }));
+        }
+        self.put_loading("QUICK_CHAT_HOTKEY_MIGRATED", json!(true));
     }
 
     fn put_loading(&self, name: &str, value: Value) {
@@ -1212,7 +1260,7 @@ fn owner_only(path: &Path) -> bool {
 /// Writes the file under the shared lock, through a fresh temporary file and a rename.
 pub(crate) fn write_config(path: &Path, value: &Value) -> io::Result<()> {
     let directory = path.parent().unwrap_or(Path::new("."));
-    let _lock = lock::FileLock::acquire(&path.with_file_name("config.json.lock"))?;
+    let _lock = lock::FileLock::for_save(&path.with_file_name("config.json.lock"))?;
     remove_leftover_temporaries(path);
     let text = to_python_json(value);
     let (temporary, mut file) = loop {
@@ -1323,11 +1371,30 @@ pub(super) mod lock {
 
     impl FileLock {
         pub fn acquire(path: &Path) -> io::Result<Self> {
+            Self::open(path, false)
+        }
+
+        // The saver holds the in-process mutex while waiting here. Bound every config
+        // write so close and a final retry cannot wait forever behind that saver.
+        pub fn for_save(path: &Path) -> io::Result<Self> {
+            Self::open(path, true)
+        }
+
+        fn open(path: &Path, bounded: bool) -> io::Result<Self> {
             let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
             if !file.metadata()?.is_file() {
                 return Err(io::Error::other("the settings lock is not a regular file"));
             }
-            imp::lock(&file)?;
+            let deadline = Instant::now() + Duration::from_millis(500);
+            loop {
+                match imp::lock(&file, bounded) {
+                    Ok(()) => break,
+                    Err(error) if bounded && error.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
             Ok(Self { file })
         }
     }
@@ -1344,9 +1411,9 @@ pub(super) mod lock {
         use std::io;
         use std::os::fd::AsRawFd;
 
-        pub fn lock(file: &File) -> io::Result<()> {
+        pub fn lock(file: &File, bounded: bool) -> io::Result<()> {
             loop {
-                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+                if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | if bounded { libc::LOCK_NB } else { 0 }) } == 0 {
                     return Ok(());
                 }
                 let error = io::Error::last_os_error();
@@ -1369,10 +1436,18 @@ pub(super) mod lock {
         use windows_sys::Win32::Storage::FileSystem::{LOCKFILE_EXCLUSIVE_LOCK, LockFileEx, UnlockFileEx};
         use windows_sys::Win32::System::IO::OVERLAPPED;
 
-        pub fn lock(file: &File) -> io::Result<()> {
+        pub fn lock(file: &File, bounded: bool) -> io::Result<()> {
             let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
-            let ok = unsafe { LockFileEx(file.as_raw_handle() as _, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &mut overlapped) };
-            if ok == 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+            let flags = LOCKFILE_EXCLUSIVE_LOCK | if bounded { windows_sys::Win32::Storage::FileSystem::LOCKFILE_FAIL_IMMEDIATELY } else { 0 };
+            let ok = unsafe { LockFileEx(file.as_raw_handle() as _, flags, 0, 1, 0, &mut overlapped) };
+            if ok != 0 {
+                return Ok(());
+            }
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_LOCK_VIOLATION as i32) {
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            Err(error)
         }
 
         pub fn unlock(file: &File) {
@@ -1523,6 +1598,45 @@ mod persistence_api_tests {
         blocked.set("UI_SCALING", serde_json::json!(140)).unwrap();
         assert!(!blocked.holds_unsaved_change());
         blocked.close();
+    }
+
+    #[test]
+    fn close_leaves_a_change_unsaved_when_another_writer_keeps_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::open_with(test_env(dir.path()), MemoryStore::new());
+        let held = lock::FileLock::acquire(&dir.path().join("config.json.lock")).unwrap();
+        config.set("UI_SCALING", serde_json::json!(140)).unwrap();
+        config.state.lock().unwrap().file.save_due = None;
+        let (done, wait) = std::sync::mpsc::channel();
+        let closing = config.clone();
+        let worker = std::thread::spawn(move || {
+            closing.close();
+            let _ = done.send(());
+        });
+        let result = wait.recv_timeout(Duration::from_secs(3));
+        drop(held);
+        worker.join().unwrap();
+        result.unwrap();
+        assert!(config.holds_unsaved_change());
+        assert_eq!(config.try_save_now(), SaveOutcome::Saved);
+    }
+
+    #[test]
+    fn a_catalog_probe_ignores_pending_keys_and_retries_a_failed_store_only_on_the_next_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = MemoryStore::new();
+        let config = Config::open_with(test_env(dir.path()), store.clone());
+        config.keep_secret("TEST/stored", "value", Box::new(|| {}));
+        store.set_faults(crate::config::secrets::Faults { write: true, ..Default::default() });
+        config.keep_secret("TEST/pending", "value", Box::new(|| {}));
+        let mut probe = config.catalog_key_probe();
+        assert!(!probe("TEST/pending"));
+        store.set_faults(crate::config::secrets::Faults { read: true, ..Default::default() });
+        assert!(!probe("TEST/stored"));
+        store.set_faults(Default::default());
+        assert!(!probe("TEST/stored"));
+        assert!(config.catalog_key_probe()("TEST/stored"));
+        config.close();
     }
 
     #[test]

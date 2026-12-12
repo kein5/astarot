@@ -20,7 +20,7 @@ use astarot_core::Options;
 use astarot_core::config::secrets::MemoryStore;
 use astarot_core::config::{Environment, Platform as CorePlatform};
 use astarot_core::controller::Services;
-use astarot_platform::{AppCommand, HotkeyId, Platform, TrayService, TrayState, TrayVoice};
+use astarot_platform::{AppCommand, HotkeyId, Platform, TrayLabels, TrayService, TrayState, TrayVoice};
 use astarot_ui::core_link::{CoreLink, Hooks, endpoint};
 use astarot_ui::message_box::{MessageBox, SendRules};
 use astarot_ui::settings::CommandEffect;
@@ -105,14 +105,20 @@ struct Run {
 
 impl Run {
     fn start() -> Self {
+        Self::start_with(|_, _, _| {})
+    }
+
+    fn start_with(configure: impl FnOnce(&std::path::Path, &mut Value, &mut Services)) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         // Nothing a test sends leaves the process: no message goes to a VRChat that may run here.
-        let settings = json!({
+        let mut settings = json!({
             "OSC_QUERY": false,
             "SELECTED_TRANSCRIPTION_ENGINE": null,
             "CHECK_SOFTWARE_UPDATES": false,
             "SEND_MESSAGE_TO_VRC": false,
         });
+        let mut services = services();
+        configure(dir.path(), &mut settings, &mut services);
         std::fs::write(dir.path().join("config.json"), settings.to_string()).expect("write config.json");
         let mut options = Options::new(Environment {
             version: "0.8.0-cpui-test".to_string(),
@@ -125,7 +131,7 @@ impl Run {
             websocket_token: None,
         });
         options.watchdog = None;
-        options.services = services();
+        options.services = services;
         let link = CoreLink::start(options, Hooks::default());
         Self { link, _dir: dir }
     }
@@ -167,6 +173,7 @@ fn poll_until(what: &str, voice: &mut VoiceControls, link: &CoreLink, mut condit
 /// A tray that keeps what its menu was told of the voice.
 #[derive(Default)]
 struct RecordingTray {
+    labels: Mutex<Vec<TrayLabels>>,
     told: Mutex<Vec<Option<TrayVoice>>>,
 }
 
@@ -177,6 +184,9 @@ impl TrayService for RecordingTray {
     fn set_state(&self, _: TrayState) {}
     fn set_tooltip(&self, _: &str) {}
     fn set_visible(&self, _: bool) {}
+    fn set_labels(&self, labels: TrayLabels) {
+        self.labels.lock().unwrap().push(labels);
+    }
     fn set_voice(&self, voice: Option<TrayVoice>) {
         self.told.lock().unwrap().push(voice);
     }
@@ -272,6 +282,71 @@ fn app_on(run: &Run, tray: &Arc<RecordingTray>) -> SettingsApp {
 }
 
 #[test]
+fn tab_reaches_stop_and_mute_after_scrolling_a_short_settings_window() {
+    for (language, scaling) in [("ja", 100), ("ja", 200), ("en", 200)] {
+        check_scrolled_voice_actions(language, scaling);
+    }
+}
+
+fn check_scrolled_voice_actions(language: &str, scaling: i64) {
+    use astarot_i18n::keys::voice_ui;
+    let _language = astarot_i18n::testing::use_language(language);
+    let run = Run::start();
+    run.ready();
+    run.link.backend().core().config().write(astarot_core::config::keys::UI_SCALING, scaling).unwrap();
+    let mut app = app_on(&run, &Arc::new(RecordingTray::default()));
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = cpui::Offscreen::new(400.0, 300.0, 1.0).unwrap();
+    for _ in 0..4 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    let top = app.settings_frame().layout().page.y;
+    ctx.input.pointer = Some((200.0, 250.0));
+    let _ = ctx.frame(&mut target, &mut app);
+    ctx.input.scroll = 600.0;
+    for _ in 0..4 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    assert!(app.settings_frame().layout().page.y < top - 100.0, "top={top}, now={:?}", app.settings_frame().layout());
+    for (back, label) in [(false, voice_ui::TOPBAR_STOP), (false, voice_ui::MUTE_ROW), (true, voice_ui::TOPBAR_STOP)] {
+        ctx.input.shift = back;
+        ctx.input.push_key(cpui::Key::Tab);
+        let _ = ctx.frame(&mut target, &mut app);
+        let tree = ctx.accessibility();
+        let focused = tree.nodes.iter().find(|(id, _)| *id == tree.focus).map(|(_, node)| node);
+        assert_eq!(focused.and_then(|node| node.label()), Some(label.to_string().as_str()));
+        let bounds = focused.unwrap().bounds().unwrap();
+        assert!(bounds.x0 >= 0.0 && bounds.x1 <= 400.0 && bounds.y0 >= 0.0 && bounds.y1 <= 300.0, "{language} {scaling}%: {bounds:?}");
+    }
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn the_tray_menu_follows_each_saved_language_change_once() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let tray = Arc::new(RecordingTray::default());
+    let mut app = app_on(&run, &tray);
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    let mut target = cpui::Offscreen::new(900.0, 800.0, 1.0).unwrap();
+    let config = run.link.backend().core().config();
+    let english = astarot_app::tray::default_labels();
+    for language in ["ja", "en"] {
+        config.write(astarot_core::config::keys::UI_LANGUAGE, language.to_string()).unwrap();
+        let _ = ctx.frame(&mut target, &mut app);
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    let labels = tray.labels.lock().unwrap();
+    assert_eq!(labels.len(), 2);
+    assert_eq!(labels[0].stop_speech, "読み上げを停止");
+    assert_ne!(labels[0].mute, english.mute);
+    assert_eq!(labels[1], english);
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
 fn the_tray_menu_and_the_hotkeys_press_the_same_mute_and_the_tray_is_told() {
     let run = Run::start();
     run.ready();
@@ -361,6 +436,44 @@ fn drawing_the_switches_turns_nothing_on_and_a_blocked_press_sends_nothing() {
     assert!(!switches.press(Feature::Rvc, link, None, &NO_INPUTS, Instant::now()));
     assert_eq!(switches.explained(), None);
 
+    assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn safe_mode_stops_a_listening_press_before_the_model_starts() {
+    use astarot_core::controller::resource_budget::Machine;
+    const MIB: u64 = 1 << 20;
+    let run = Run::start_with(|dir, settings, services| {
+        // Leave 512 MiB after the default 4 GiB deduction. Only the paths are needed for the forecast.
+        services.machine_memory = Arc::new(|| Machine { gpu: Some(4608 * MIB), ram: Some(16384 * MIB) });
+        let models = dir.join("downloaded_models");
+        settings["SELECTED_TRANSCRIPTION_ENGINE"] = json!("SpeechCpp");
+        settings["REALTIME_ASR_SETTINGS"] = json!({ "server": "bundled" });
+        settings["SPEECH_SERVER_SETTINGS"] = json!({ "version": 1, "profiles": { "asr": {
+            "model": models.join("qwen3-asr-06b-q8/rev/Qwen3-ASR-0.6B-Q8_0.gguf"),
+            "vad_model": models.join("silero-vad-v62/rev/v.gguf")
+        } } });
+    });
+    run.ready();
+    let link = &run.link;
+    let mut switches = FeatureSwitches::new();
+    let view = |s: &FeatureSwitches| s.view(Feature::Listening, &NO_INPUTS, Instant::now());
+    switches_until("safe mode holds Listening", &mut switches, link, |s| s.is_known() && view(s).block.is_some());
+    let block = view(&switches).block.unwrap();
+    assert_eq!(block.reason, "resource_budget");
+    let budget = block.budget.unwrap();
+    assert!(budget.vram);
+    assert_eq!((budget.predicted_bytes, budget.limit_bytes), (1007 * MIB, 512 * MIB));
+
+    assert!(!switches.press(Feature::Listening, link, None, &NO_INPUTS, Instant::now()));
+    assert_eq!(switches.explained(), Some(Feature::Listening));
+    assert!(!view(&switches).pending);
+    assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
+    assert!(!received(&run).contains(&endpoint::set_enabled("transcription_receive", true)));
+
+    link.request("/set/disable/safe_mode", None);
+    switches_until("safe mode releases Listening", &mut switches, link, |s| view(s).block.is_none());
+    assert!(!view(&switches).on);
     assert!(link.shutdown(TIMEOUT));
 }
 
@@ -782,4 +895,46 @@ fn a_saved_phrases_hotkey_sends_it_as_typed_text_only_while_the_feature_is_on() 
     assert!(link.backend().dispatcher().wait_idle(TIMEOUT));
     assert_eq!(sent(&run), 1);
     assert!(link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn settings_window_places_toasts_beside_the_sidebar_rail() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let tray = Arc::new(RecordingTray::default());
+    let mut app = app_on(&run, &tray);
+    let mut ctx = cpui::Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    let mut target = cpui::Offscreen::new(870.0, 654.0, 1.0).expect("offscreen");
+    let start = Instant::now();
+    let mut ms = 0u64;
+    let mut frame = |ctx: &mut cpui::Context, target: &mut cpui::Offscreen, app: &mut SettingsApp| {
+        ms += 16;
+        ctx.input.time = Some(start + Duration::from_millis(ms));
+        let _ = ctx.frame(target, app);
+    };
+    for _ in 0..4 {
+        frame(&mut ctx, &mut target, &mut app);
+    }
+    // Trigger a core notice that SettingsApp renders as a toast.
+    run.link.send("/run/not_an_endpoint_of_the_core", None);
+    let mut toast_bounds = None;
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline {
+        frame(&mut ctx, &mut target, &mut app);
+        if let Some((_, node)) = ctx.accessibility().nodes.iter().find(|(_, n)| n.role() == cpui::accesskit::Role::Status && n.live().is_some()) {
+            toast_bounds = node.bounds();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let toast = toast_bounds.expect("toast appeared in settings window");
+    let rail = app.settings_frame().layout().menu;
+    assert!(rail.w > 0.0, "sidebar rail laid out: {rail:?}");
+    assert!(
+        toast.x0 >= f64::from(rail.x + rail.w),
+        "toast {toast:?} overlaps sidebar rail {rail:?}"
+    );
+    assert!(run.link.shutdown(TIMEOUT));
 }

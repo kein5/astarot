@@ -25,6 +25,53 @@ fn open_temp_config(dir: &Path) -> Arc<Config> {
     Config::open_with(env, MemoryStore::new())
 }
 
+#[test]
+fn tab_reaches_restart_between_the_font_and_size_in_both_directions() {
+    // At 300 px the select and Restart cannot fit together. At 340 px they
+    // fit once the newly added button has its first layout.
+    for height in [300.0, 340.0] {
+        check_restart_order(height);
+    }
+}
+
+fn check_restart_order(height: f32) {
+    use cpui::Key;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    let dir = tempfile::tempdir().unwrap();
+    let config = open_temp_config(dir.path());
+    config.write(keys::UI_SCALING, 200).unwrap();
+    let platform = Platform::noop("test", true);
+    let commands = Arc::clone(&platform.commands);
+    let fonts = FontConfig::default();
+    let mut target = Offscreen::with_fonts(400.0, height, 1.0, &fonts.to_cpui_font_set()).unwrap();
+    let mut app = SettingsApp::new(config, platform, fonts).with_bench_disabled();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    ctx.set_window_focused(true);
+    assert!(app.settings_frame_mut().open_setting("display.font"));
+    for _ in 0..4 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    ctx.input.push_key(Key::Down);
+    for _ in 0..3 {
+        let _ = ctx.frame(&mut target, &mut app);
+    }
+    assert!(app.font_waits_for_restart());
+    for (back, expected) in [(false, "今すぐ再起動"), (false, "UIサイズ"), (true, "今すぐ再起動"), (true, "使用フォント")] {
+        ctx.input.shift = back;
+        ctx.input.push_key(Key::Tab);
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let tree = ctx.accessibility();
+        let node = &tree.nodes.iter().find(|(id, _)| *id == tree.focus).unwrap().1;
+        assert_eq!(node.label(), Some(expected));
+        let bounds = node.bounds().unwrap();
+        assert!(bounds.y0 >= 0.0 && bounds.y1 <= f64::from(height), "{expected}: {bounds:?}");
+    }
+    assert!(commands.drain().is_empty(), "moving focus must not restart the app");
+}
+
 /// The UI size slider saves when it is let go (`DESIGN.md`): while the pointer holds it, the
 /// number follows the pointer and neither the setting nor the screen's size changes.
 #[test]
@@ -147,4 +194,31 @@ fn ui_size_slider_saves_when_it_is_let_go_and_can_go_back_to_100_percent() {
     assert_eq!(saved_after_leave as f64, dragged_before_leave, "leaving Appearance must commit the dragged size");
     assert_eq!(app.theme().ui_scaling_percent, saved_after_leave);
     config.close();
+}
+
+#[test]
+fn the_slider_and_reset_fit_after_narrowing_at_double_size() {
+    use cpui::accesskit::Role;
+
+    let _language = astarot_i18n::testing::use_language("ja");
+    let dir = tempfile::tempdir().unwrap();
+    let config = open_temp_config(dir.path());
+    config.write(keys::UI_SCALING, 200).unwrap();
+    let fonts = FontConfig::default();
+    let set = fonts.to_cpui_font_set();
+    let mut app = SettingsApp::new(config, Platform::noop("test", true), fonts).with_bench_disabled();
+    let mut ctx = Context::new(app.theme().to_cpui_theme());
+    app.settings_frame_mut().open_page(PageId::Appearance);
+    for width in [400.0, 870.0, 400.0] {
+        let mut target = Offscreen::with_fonts(width, 510.0, 1.0, &set).unwrap();
+        for _ in 0..3 {
+            let _ = ctx.frame(&mut target, &mut app);
+        }
+        let nodes = ctx.accessibility().nodes;
+        let slider = nodes.iter().find(|(_, n)| n.role() == Role::Slider).unwrap().1.bounds().unwrap();
+        let reset = nodes.iter().find(|(_, n)| n.label() == Some("100%に戻す")).unwrap().1.bounds().unwrap();
+        assert!(slider.width() >= 80.0 && slider.x1 <= width as f64, "{slider:?}");
+        assert!(reset.x1 <= width as f64 && reset.width() > 0.0, "{reset:?}");
+        assert!(nodes.iter().any(|(_, n)| n.value() == Some("200%")));
+    }
 }

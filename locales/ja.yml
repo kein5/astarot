@@ -141,7 +141,7 @@ voice:
     off: "オフ（無音を送る）"
     original: "原文"
     translated: "翻訳文"
-    target_slot: "読み上げる翻訳先の番号"
+    target_slot: "読み上げる翻訳先"
     output_device: "出力デバイス"
     select_output: "出力先を選択"
     disconnected: "未接続"
@@ -413,14 +413,14 @@ main_page:
         translation_model: "翻訳モデルをまだ取得していません。設定の「翻訳」で取得するか、「翻訳エンジン」でほかのエンジンを選んでください。"
         translation_unavailable: "選んでいる翻訳モデルは、まだダウンロードできません。「翻訳エンジン」でほかのエンジンを選んでください。"
         translation_downloading: "翻訳モデルを取得しています。取得が終わるとオンにできます。"
-        asr_models: "ローカルの音声認識に使うモデルがまだありません。初期設定で、おすすめのモデルとその大きさを確かめ、同意すると取得します。"
+        asr_models: "ローカルの音声認識に使うモデルがまだ設定されていません。設定の「音声認識（ASR）」→「お使いのPCで動かす（speech.cpp）」で音声認識モデルとSilero VADを取得して適用してください。"
         ocr_models: "チャット読み取りの認識モデルをまだ取得していません。設定の「チャット読み取り（OCR）」→「認識モデル」で取得してください。"
         ocr_language: "チャット読み取りは、選んでいる言語に対応していません。設定の「チャット読み取り（OCR）」で言語を変えてください。"
         tts_source: "読み上げる内容が選ばれていません。設定の「テキスト読み上げ（TTS）」で「読み上げ」か「マイクのリアルタイム字幕の読み上げ」をオフ以外にしてください。"
         # #1314 (M-2): text to speech names everything it misses at once.
         tts_output_device: "読み上げの出力デバイスが選ばれていません。設定の「テキスト読み上げ（TTS）」で「出力デバイス」を選んでください。"
         tts_missing: "読み上げには{{items}}が足りません。設定の「テキスト読み上げ（TTS）」でそろえてください。"
-        tts_model: "読み上げに使うモデルがまだありません。設定の「テキスト読み上げ（TTS）」の「モデルとサーバー」で取得してください。"
+        tts_model: "読み上げに使うモデルがまだ設定されていません。設定の「テキスト読み上げ（TTS）」→「お使いのPCで動かす（speech.cpp）」で取得して適用してください。"
         rvc_model: "変換に使うモデルと実行環境が設定されていません。設定の「ボイスチェンジャー（RVC）」→「モデルと実行環境」で設定してください。"
         rvc_output_device: "変換した声の出力先が選ばれていません。設定の「テキスト読み上げ（TTS）」で「出力デバイス」を選んでください。"
         rvc_route: "音声経路が「管理対象の仮想マイク」になっていません。設定の「デバイス」→「音声経路」で選んでください。"
@@ -2054,9 +2054,10 @@ realtime:
 
 # #1308 ★1: each input's speech recognition model on the bundled server, side by side.
 source_models:
+  mic_required: "聞き取りでマイク入力と同じモデルを使うには、先にマイク入力のモデルを選んでください。"
   title: "入力ごとの音声認識モデル"
   mic: "マイク入力のモデル"
-  help: "お使いのPCにある音声認識モデルから選びます。ほかのモデルは、下の「モデルとサーバー」のカタログで取得します。"
+  help: "取得済みのモデルから選びます。ほかのモデルは下の一覧から取得できます。"
   none_on_pc: "お使いのPCには、まだ音声認識モデルがありません。"
   running: "ASRサーバーが動いている間はモデルを変えられません。マイク入力と聞き取りをオフにすると止まります。"
   unset: "未設定"
@@ -2564,7 +2565,7 @@ quick_chat:
     hint: "Shift+Enter: 改行 · Esc: 閉じる"
     hint_enter_newline: "Enter: 改行 · Esc: 閉じる"
     open: "入力の小窓を開く"
-    shortcut_hint: "小窓を開くキーを設定できます。初期状態では未割り当てです。Escで閉じても下書きは残ります。"
+    shortcut_hint: "小窓を開くキーを設定できます。Escで閉じても下書きは残ります。"
     clear_shortcut: "ショートカットを解除: {{action}}"
     wayland_portal: "ネイティブWaylandではデスクトップのショートカット機能（GlobalShortcuts portal）で登録します。初回は設定を閉じるとデスクトップの確認画面が開きます。KDEでは、ここで設定したキーがデスクトップ側にも反映されます。"
     portal_failed: "デスクトップにショートカットを登録できませんでした（{{code}}）。ボタンから小窓を開けます。"
@@ -2600,6 +2601,9 @@ voice_setup_errors:
     managed_setup_manual_config_legacy: "以前の版のために置いたPipeWireの設定（90-vrct-managed.conf）が、仮想マイクを古い名前で作っています。この版の90-astarot-managed.confに置き換えてください。削除すると、ASTAROTが仮想マイクを準備します。"
 
 vc_runtime:
+    loading_list: "実行環境の一覧を読み込んでいます…"
+    catalog_error: "実行環境の一覧を読み込めませんでした。"
+    catalog_empty: "利用できる実行環境はありません。"
     title: "{{name}}の実行環境"
     # Where it is one of a pair of builds for different GPUs (#945): whether it fits the user's GPU.
     fit_fits: "お使いのGPU向け"
@@ -2691,6 +2695,9 @@ vc_runtime:
     phase_verifying_voicevox: "読み込めるかを確かめています"
 
 model_downloads:
+    catalog_error: "モデルの一覧を読み込めませんでした。"
+    catalog_empty: "利用できるモデルはありません。"
+    catalog_retry: "再試行"
     hardware_title: "GPUとメモリ"
     exact_bytes: "{{bytes}} バイト"
     title: "既定モデルのダウンロード"
@@ -2751,6 +2758,7 @@ model_downloads:
     start: "同意してダウンロード"
     back: "戻る"
     cancel: "ダウンロードを取消"
+    cancel_named: "ダウンロードを取消（{{name}}）"
     progress: "モデルのダウンロード進捗"
     apply: "モデルパスを適用"
     apply_hint: "照合しました。適用すると、取得したモデルのパスを設定に入れます。"
@@ -2782,8 +2790,13 @@ model_downloads:
     notice_silero: "speech.cpp 0.8.0以降用の、言語を問わず発話区間を検出するVADモデルです。Silero Team提供、sakasegawa変換、MITです。"
     asr_requirements: "同梱ASRサーバーにはVADのモデルも要ります。VADのモデルがまだなければ、音声認識のモデルと一緒に取ります。取得が終わっただけでは認識を始めません。"
     # A recognition model's review that takes the VAD with it (#1266).
+    check_vad: "Silero VADは取得済みです。ファイルを照合して音声認識に使う設定にします。"
+    apply_after_download: "検証が終わると、このモデルを使う設定になります。サーバーは起動しません。"
     with_vad: "同梱ASRサーバーにはVADのモデルも要るので、一緒に取ります。"
     # #517: 認識モデルと一緒に取るVADを始められなかった。理由は model_downloads.errors の文。
+    superseded_start: "「{{name}}」に対する新しい操作があったため、元の設定作業を中断しました。使用中のモデルを確認し、未設定のモデルを選んでください。"
+    waiting_for_check: "「{{name}}」のファイル照合を開始できたか確認しています。"
+    waiting_for_start: "「{{name}}」の取得を開始できたか確認しています。"
     with_vad_failed: "VADのモデルは一緒に取得できませんでした。{{reason}}「{{section}}」のカードから取得してください。"
     asr_choice: "speech.cppが提供する認識モデルから選べます。認識できる言語はモデルごとに違い、選んだモデルの下に表示します。日本語以外を話すプレイヤーがいるなら、その言語を認識できるモデル（Qwen3-ASRなど）を選んでください。小さいファイルの種類（Q4_Kなど）は容量とメモリが少なく済みますが、誤りが少し増えることがあります。既定はspeech.cpp自身が取得するファイルです。マイク入力と聞き取りが使うモデルは、上の「マイク入力のモデル」と「聞き取りのモデル」で選びます。違うモデルを使うときはモデルごとにサーバーが動くので、メモリを多く使います。マイク入力のモデルがまだないときは、ここで取得したモデルがマイク入力のモデルになります。"
     # カタログの各モデルの短い説明（カタログの行の profile.summary）。
@@ -2855,8 +2868,15 @@ model_downloads:
         model_download_restriction_unacknowledged: "このモデルのライセンスには利用の制限があります。取得内容の確認をもう一度開き、その制限のチェックも入れてください。"
         stale_job: "この取得要求は古くなっています。状態を再確認してください。"
         downloads_closed: "ASTAROTの処理部分が終了の途中のため取得できません。"
+        model_progress_refresh: "取得状況を確認できませんでした。この画面を開き直すと、状態を再確認します。保留中のモデルの適用が再開する場合があります。"
+        model_progress_waiting: "取得状況の更新を待っています。ほかの操作は引き続き使えます。"
+        model_progress_unavailable: "取得状況を確認できませんでした。モデルの状態を確認してから、もう一度選んでください。"
+        engine_selection_failed: "モデルを保存しました。「音声認識（ASR）」でエンジンを選んで設定を完了してください。"
         download_apply_failed: "モデルパスを保存できませんでした。ファイルのアクセス権を確認してください。"
         backend_unavailable: "ASTAROTの処理部分に接続できません。取得が始まったかは確認できていません。"
+        model_apply_unconfirmed: "モデルの適用が後から完了する場合があります。別のモデルを選んでも、この操作は取り消されません。使用中のモデルを確認してから選び直してください。"
+        model_check_timeout: "ファイルの照合に時間がかかっているため、モデルを適用しませんでした。照合が終わったら、もう一度選んでください。"
+        model_selection_interrupted: "接続が切れました。使用中のモデルを確認し、未設定のモデルをもう一度選んでください。"
         request_unconfirmed: "処理に時間がかかっています。完了を待つか、検証中であればキャンセルしてください。"
 
     headroom: "残しておくメモリの余裕"
@@ -3023,7 +3043,9 @@ model_catalog:
     use_for:
         label: "{{name}}を使う入力"
         mic: "マイク入力に使う"
+        mic_named: "マイク入力に使う（{{name}}）"
         speaker: "聞き取りに使う"
+        speaker_named: "聞き取りに使う（{{name}}）"
     # A model already on the PC is used from its card, with no review in between (#1263).
     use: "このモデルを使う"
     # A card pressed anywhere names its model after its button's words, in the button's
@@ -3126,6 +3148,7 @@ user_models:
     size: "ファイルの容量"
     use: "このモデルを使う"
     remove: "登録を解除"
+    remove_named: "登録を解除（{{name}}）"
     remove_confirm: "登録だけを解除します。ファイルは削除しません。"
     remove_confirm_label: "{{name}}の登録の解除"
     remove_do: "解除する"
@@ -4369,6 +4392,22 @@ resource_forecast:
 # CPUIのアプリの画面（native/ui、native/ui-vr）の文言。TauriのUIにはない画面のもの。
 # TauriのUIにもある文言は、そちらのキー（studio.minimize など）を使う。
 cpui:
+    log_folder_interrupted: "ログの保存先の変更を確認できませんでした。「高度な設定」で保存先を確認してください。"
+    log_folder_capture_pending: "ログの保存先を変更中です。完了後に入力を開始できます。"
+    log_folder_pending: "ログの保存先を変更中です。完了後に送信できます。"
+    usage_help: "用途に合わせて設定項目を表示します。パネルには6個のスイッチが残ります。非表示の項目も検索できます。"
+    usage_button: "用途：{{names}}。表示する設定項目を選びます"
+    rvc_group: "声の変換と出力"
+    phrase_details: "定型文の送信と再生について"
+    tts_group: "読み上げる内容"
+    ocr_group: "吹き出しの文字"
+    update_group: "現在のバージョンと更新"
+    open_page: "{{page}}を開く"
+    more_models: "他のモデルを表示"
+    panel_window: "ASTAROT コントロールパネル"
+    chat_window: "ASTAROT チャット入力の小窓"
+    slot_unset: "未設定"
+    select_named: "{{name}}を選択"
     # 設定画面（native/ui/src/settings.rs）。
     settings:
         heading: "設定"
@@ -4401,15 +4440,26 @@ cpui:
         # The Voice changer (RVC) page (native/ui/src/rvc_page.rs): where its runtime and models
         # are fetched.
         rvc:
-            setup_pointer: "ランタイムと声のモデルは「高度な設定」のページで、ライセンスとサイズを確かめてから取得します。"
+            setup_pointer: "「高度な設定」で実行環境と声のモデルを取得し、ここで選びます。"
         # The About page (native/ui/src/about_page.rs).
         about:
             copy_link: "アドレスをコピー"
             copied: "コピーしました。"
         # The Chat reading (OCR) page (native/ui/src/ocr_page.rs): this screen cannot share a window.
         ocr:
+            section_desc: "画面に出るVRChatのチャット吹き出しを読み取り、マイクや聞き取りと同じように翻訳します。結果はSteamVRオーバーレイに表示し、VRChatのチャットボックスへは送りません。"
+            ready: "準備できています。コントロールパネルで「チャット読み取り（OCR）」をオンにしてください。"
             capture_unavailable: "このセッションではウィンドウを取り込めません。LinuxではVRChatをX11/XWaylandのウィンドウとして動かしてください（Protonの既定）。"
             shared_window_ended: "共有していたウィンドウがなくなりました。ウィンドウが閉じたか、共有が止められています。この画面からはまだウィンドウを共有できません。LinuxではVRChatをX11/XWaylandのウィンドウとして動かしてください（Protonの既定）。"
+        # CPUI版の定型文・実験的機能の説明（六芒星オーバーレイやメイン画面はない）。
+        saved_phrases:
+            lead: "登録した文を、ホットキーかコントロールパネルから、入力した文と同じように送ります。"
+            lead_details: "翻訳、チャットボックスへの送信、読み上げは、コントロールパネルや入力の小窓から送るときと同じく、そのときのスイッチと設定に従います。VRChatのチャットボックスに表示されるのは{{max}}文字までです。定型文には{{seconds}}秒までのWAVファイルを付けられます。付けると、テキスト読み上げがオンの間、読み上げの代わりにその音を声質変換（RVC）を通さず流します。文がなくファイルだけの定型文は音だけを流します。「録音」は、いまのテキスト読み上げが読むとおりに文を録って残します（ボイスチェンジャーを通す設定なら変換した声を残します）。録る間は音を流しません。"
+        experimental_features:
+            saved_phrases_desc: "よく使う文を、ホットキーかコントロールパネルから送ります。入力した文と同じように翻訳し、チャットボックスへ送り、読み上げます。読み上げの代わりに選んだWAVファイルを流すこともできます。試験中の機能です。"
+        # 高度な設定ページ（native/ui/src/advanced_page.rs）。
+        advanced:
+            rvc_block_remeasure: "GPUの速さを測り直す"
         # The languages the core checks the caption fonts for, by the names it gives them.
         caption_languages:
             japanese: "日本語"
@@ -4437,6 +4487,7 @@ cpui:
             # アプリがキーを受け取れないセッション（いまは Wayland のセッション）。
             unsupported: "このセッションでは、まだホットキーが使えません。ここで決めたキーは保存されます。"
             # キーを待っている間のボタン。
+            quick_chat_conflict: "Ctrl+Shift+Qは「{{action}}」に割り当て済みです。小窓を開くには別のキーを選んでください。"
             recording_hint: "使うキーを押してください。Esc で取りやめます。"
             # メディアキーなど、アプリが受け取れないキー。
             key_unusable: "このキーはホットキーに使えません。ほかのキーを選んでください。"
@@ -4495,8 +4546,8 @@ cpui:
             outputs: "出力・連携スイッチ"
             outputs_description: "翻訳・VRChat Chatbox (OSC)・字幕オーバーレイ・TTS を独立に切り替え"
             translation: "翻訳を有効化"
-            chatbox: "Chatbox 送信 (OSC)"
-            caption_overlay: "字幕オーバーレイ (Caption)"
+            chatbox: "チャットボックスに送信（OSC）"
+            caption_overlay: "字幕を重ねて表示"
         translation:
             title: "翻訳"
             instructions_description: "LLM で翻訳するときに添える指示"
@@ -4529,12 +4580,27 @@ cpui:
             # used now.
             engine_not_chosen: "このエンジンはいま使えないので、前のエンジンを選んだままです。"
             # What the engine row says on this screen: only what can be done on it.
-            engine_desc: "APIのエンジンは、下でAPIキーを登録すると選べます。「ローカル（speech.cpp）」は、下で取得したモデルを使い、お使いのPCで音声を認識します。"
-            # What the local group says on this screen: only the downloads it offers.
-            local_desc: "音声はお使いのPCの外に出ません。下の一覧からモデルを取得します。"
+            engine_desc: "APIのエンジンは、下でAPIキーを登録すると選べます。「ローカル（speech.cpp）」は、下の「お使いのPCで動かす（speech.cpp）」で選んだモデルを使い、お使いのPCで音声を認識します。"
+            # What the local group says on this screen: downloading and choosing models for speech.cpp.
+            local_desc: "音声はお使いのPCの外に出ません。下で音声認識モデルとSilero VADを取得し、使うモデルを選びます。"
+            # Top-of-page notice while local speech recognition still misses its model or Silero VAD.
+            server: "音声認識サーバー"
+            server_help: "下のモデルを使うには同梱サーバーを選びます。サーバーを変えると、マイク入力と聞き取りの字幕が止まります。"
+            choose_engine: "取得済みのモデルを使うには、音声認識エンジンで「ローカル（speech.cpp）」を選び、音声認識サーバーで同梱サーバーを選んでください。"
+            setup_needs_both: "ローカルの音声認識を使うには、音声認識モデルと発話区間検出（Silero VAD）が必要です。下の「お使いのPCで動かす（speech.cpp）」で取得して適用するか、APIのエンジンを選んでください。"
+            setup_needs_model: "音声認識モデルがまだ設定されていません。下の「お使いのPCで動かす（speech.cpp）」で選ぶか、取得して適用してください。"
+            setup_needs_vad: "発話区間検出（Silero VAD）がまだ設定されていません。下の「お使いのPCで動かす（speech.cpp）」で選ぶか、取得して適用してください。"
+            # Inline note under the input model selectors while Silero VAD is not yet set.
+            vad_missing_note: "発話区間検出（Silero VAD）がまだ設定されていません。ローカルの音声認識を使うには、下の「発話区間の検出（VAD）」から取得して適用してください。"
             # A record timeout longer than the phrase timeout is refused, so it is not sent.
             record_after_phrase: "1回の録音の長さの上限は、発話を区切るまでの待ち時間より長くできません。先に上限を短くするか、待ち時間を長くしてください。"
         tts:
+            # The model chosen for a bundled speech.cpp TTS profile.
+            japanese_model: "日本語のモデル"
+            multilingual_model: "日本語以外のモデル"
+            model_desc: "下の「お使いのPCで動かす（speech.cpp）」で取得したモデルから選びます。"
+            model_none: "取得済みのモデルがありません。下の「お使いのPCで動かす（speech.cpp）」から取得してください。"
+            description: "入力した文とマイク音声の確定した翻訳を読み上げます。コントロールパネルで「テキスト読み上げ（TTS）」をオンにします。同梱サーバーを選んでいると、TTSのオンとオフに合わせてサーバーも起動・停止します。"
             # The state of a bundled speech.cpp server, after the server's name.
             server_state: "{{server}}：{{state}}"
             # An installed engine is checked only when the user asks: opening the page reaches no
@@ -4602,7 +4668,8 @@ cpui:
     # この画面の初回の準備（native/ui/src/first_run.rs）。ここでは何も取得しない。同意は各機能のページで求める。
     first_run:
         prepare_heading: "準備するもの"
-        prepare_lead: "モデルは、各機能のページでライセンスとサイズを確かめてから取得します。そのページでボタンを押すまで、何も始まりません。"
+        rvc_setup: "「高度な設定」で実行環境と声のモデルを取得し、「ボイスチェンジャー」で選びます。"
+        prepare_lead: "モデルを取得する前にライセンスとサイズを確認してください。ボイスチェンジャーのモデルは「高度な設定」で取得します。"
         language_later: "画面は、ASTAROT を再起動すると、この言語に変わります。"
         done_hint: "音声認識の準備ができていない間は、音声認識のページから初回の準備をもう一度開けます。"
     # 入力の小窓（native/ui/src/quick_chat.rs）。

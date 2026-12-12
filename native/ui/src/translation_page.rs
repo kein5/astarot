@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 
 use crate::core_link::{CoreLink, RequestSlot, endpoint};
 use crate::fetch_flow::review_buttons;
-use crate::model_downloads::ModelDownloads;
+use crate::model_downloads::{ModelDownloads, RowAction};
 use crate::setting_rows::{CREDENTIAL_REENTRY_REQUIRED, ChoiceRow, KeyAction, KeyRow, TextSpec, Texts, Writes, choice_row, key_row, land, said_under, text_field};
 use crate::settings_frame::{PageUi, sections};
 
@@ -266,7 +266,7 @@ pub struct TranslationPage {
     license_for: Option<String>,
     license_agreed: bool,
     /// What the rows of the download list answered in this frame, for the review after them.
-    pressed: (Option<String>, Option<String>),
+    pressed: RowAction,
     /// A link that could not be opened, said with its address.
     link_failed: Option<String>,
     was_ready: bool,
@@ -516,7 +516,7 @@ impl TranslationPage {
                     status_readout(ui, theme, ReadoutTone::Failed, &refusal);
                 }
                 self.downloads.use_devices(config);
-                let pressed = self.downloads.show_rows(ui, theme, link, &mut |control| page.tab_stop(control), Some(&ids));
+                let pressed = self.downloads.show_rows(ui, theme, None, link, &mut |control| page.tab_stop(control), Some(&ids));
                 self.pressed = pressed;
             });
         });
@@ -672,7 +672,7 @@ impl TranslationPage {
 
         self.show_license_dialog(ui, theme, link, ready, urls);
         let pressed = std::mem::take(&mut self.pressed);
-        self.downloads.after_rows(ui, theme, link, urls, now, pressed);
+        self.downloads.after_rows(ui, theme, None, link, urls, now, pressed);
     }
 
     /// A row with a text field, saved on Enter and when the keyboard leaves it.
@@ -868,7 +868,7 @@ impl TranslationPage {
 
 /// A line under a row that wraps in a narrow window: what a choice means, or why it waits.
 fn note(ui: &mut Ui<'_>, theme: &SegalTheme, words: &str, warning: bool) {
-    let color = if warning { theme.palette.danger } else { theme.palette.secondary_text };
+    let color = if warning { theme.palette.state_failed } else { theme.palette.secondary_text };
     ui.text(words).w_fill().text_size(theme.typography.description).text_color(color);
 }
 

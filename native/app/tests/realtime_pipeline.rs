@@ -984,7 +984,7 @@ fn realtime_audio_pipeline_end_to_end_with_fake_devices_and_providers() {
             .map(|(_, _, disabled)| *disabled)
     };
     let running = controls(&mut ctx);
-    for output in ["翻訳を有効化", "Chatbox 送信 (OSC)", "字幕オーバーレイ (Caption)", "テキスト読み上げ（TTS）"] {
+    for output in ["翻訳を有効化", "チャットボックスに送信（OSC）", "字幕を重ねて表示", "テキスト読み上げ（TTS）"] {
         assert!(
             running.iter().any(|(role, label, _)| *role == cpui::accesskit::Role::Switch && label == output),
             "{output} is a switch: {running:?}"
@@ -1163,8 +1163,8 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
         "マイクデバイス",
         "出力・連携スイッチ",
         "翻訳を有効化",
-        "Chatbox 送信 (OSC)",
-        "字幕オーバーレイ (Caption)",
+        "チャットボックスに送信（OSC）",
+        "字幕を重ねて表示",
         "テキスト読み上げ（TTS）",
     ];
     let english = [
@@ -1216,6 +1216,26 @@ fn realtime_pipeline_surfaces_errors_and_unsupported_overlay_cleanly() {
 
 #[test]
 fn host_audio_device_enumeration_initializes_without_auto_starting_mic() {
+    check_host_audio(None);
+}
+
+#[cfg(all(target_os = "linux", feature = "pipewire"))]
+#[path = "../../audio-routing/tests/private_graph/mod.rs"]
+mod private_graph;
+
+// Run alone because the private graph sets the process's PipeWire environment.
+#[cfg(all(target_os = "linux", feature = "pipewire"))]
+#[test]
+#[ignore = "requires a private PipeWire graph"]
+fn private_graph_mic_is_selectable_without_recording() {
+    let _graph = private_graph::PrivateGraph::start("astarot-app-test");
+    let mut mic = private_graph::microphone("astarot.test.mic");
+    check_host_audio(Some("astarot.test.mic"));
+    let _ = mic.kill();
+    mic.wait().unwrap();
+}
+
+fn check_host_audio(required: Option<&str>) {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(
         dir.path().join("config.json"),
@@ -1267,6 +1287,22 @@ fn host_audio_device_enumeration_initializes_without_auto_starting_mic() {
             !option.label.trim().is_empty(),
             "enumerated mic option must have a non-empty label: {option:?}"
         );
+    }
+
+    if let Some(name) = required {
+        wait_until_dbg(Duration::from_secs(10), "private microphone listed", || {
+            realtime.refresh_mic_devices();
+            realtime.snapshot().mic_options.iter().any(|m| m.id.contains(name) || m.label.contains(name))
+        }, || format!("{:?}", realtime.snapshot().mic_options));
+        let mic = realtime.snapshot().mic_options.into_iter()
+            .find(|m| m.id.contains(name) || m.label.contains(name)).unwrap();
+        assert!(!mic.id.is_empty() && !mic.label.trim().is_empty());
+        realtime.select_mic_device(&mic.id);
+        wait_until_dbg(Duration::from_secs(5), "private microphone selected", || {
+            let s = realtime.snapshot();
+            s.selected_mic_id == mic.id && !s.auto_mic_select
+        }, || format!("{:?}", realtime.snapshot()));
+        assert!(!realtime.snapshot().mic_active);
     }
 
     realtime.shutdown();

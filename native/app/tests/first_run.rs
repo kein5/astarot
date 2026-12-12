@@ -94,6 +94,7 @@ fn over_saved_settings_it_never_opens_by_itself() {
 
 /// Draws the setup over a running core, as the settings window does.
 struct Host {
+    applied_language: String,
     first_run: FirstRun,
     link: Arc<CoreLink>,
     theme: SegalTheme,
@@ -108,12 +109,15 @@ impl Host {
 
 impl App for Host {
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        let before = astarot_i18n::language();
         let theme = self.theme;
         let link = Arc::clone(&self.link);
         self.first_run.poll(&link, true);
         let found = Found { mic: None, virtual_mic: None, desktop_captions: None };
         let config = link.backend().core().config();
         let outcome = self.first_run.show(ui, &theme, config, Some(&link), &found);
+        assert_eq!(astarot_i18n::language(), before, "a selector must not preview an unconfirmed language");
+        astarot_ui::settings::apply_saved_language(ui, config, &mut self.applied_language);
         if outcome != Outcome::default() {
             self.outcomes.push(outcome);
         }
@@ -131,7 +135,8 @@ fn the_ticked_display_settings_and_done_are_saved_by_the_core() {
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
     let mut first_run = FirstRun::new();
     first_run.open();
-    let host = Host { first_run, link: Arc::clone(&run.link), theme, outcomes: Vec::new() };
+    let applied_language = run.link.backend().core().config().read(keys::UI_LANGUAGE);
+    let host = Host { applied_language, first_run, link: Arc::clone(&run.link), theme, outcomes: Vec::new() };
     let mut stage = Stage::new(host, theme.to_cpui_theme(), 900.0, 1400.0);
     stage.frames_until("the flags are read", |stage| stage.app.first_run.is_suggested());
 
@@ -148,5 +153,31 @@ fn the_ticked_display_settings_and_done_are_saved_by_the_core() {
     eventually("the core ends the suggestion", || run.read("first_run_setup") == json!(false));
     assert!(!stage.app.first_run.is_open());
     assert_eq!(run.read("first_run_setup_auto_open"), json!(false));
+    assert!(run.link.shutdown(support::TIMEOUT));
+}
+
+#[test]
+fn choosing_a_language_in_first_run_switches_the_screen_at_once() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let theme = SegalTheme::dark_studio().with_reduced_motion(true);
+    let mut first_run = FirstRun::new();
+    first_run.open();
+    let applied_language = run.link.backend().core().config().read(keys::UI_LANGUAGE);
+    let host = Host { applied_language, first_run, link: Arc::clone(&run.link), theme, outcomes: Vec::new() };
+    let mut stage = Stage::new(host, theme.to_cpui_theme(), 900.0, 1400.0);
+    stage.frames_until("language radios are ready", |stage| {
+        stage.find(Role::RadioButton, "日本語").is_some_and(|node| !node.is_disabled())
+    });
+
+    stage.click(Role::RadioButton, "日本語");
+    stage.frames_until("the saved language reaches the screen", |stage| {
+        stage.app.config().read(keys::UI_LANGUAGE) == "ja" && stage.app.applied_language == "ja"
+    });
+    assert_eq!(astarot_i18n::language(), "ja");
+    let ja_next = astarot_i18n::keys::first_run_setup::uses::NEXT.to_string();
+    stage.frames_until("step 1 switches to Japanese immediately", |stage| stage.find(Role::Button, &ja_next).is_some());
+    assert!(!stage.says("再起動すると"), "no restart-later notice is shown");
     assert!(run.link.shutdown(support::TIMEOUT));
 }

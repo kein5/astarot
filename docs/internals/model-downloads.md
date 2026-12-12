@@ -214,7 +214,7 @@ In each catalog group, model files on your PC can be registered under a name. Re
 
 - Targets: reading Japanese, reading other languages, speech recognition, VAD and telling speakers apart take one `.gguf` file. Voice changer voices take a `.pth` and, optionally, an `.index`. Chat reading is not covered. Translation is handled in "Translation catalog" below.
 - Registering only remembers where the file is; it does not copy, move or download anything. `user_models.json`, in the same folder as `config.json`, saves the name, target and path, along with the size and modification time at registration ([Data formats and storage](../spec/data-and-persistence.md#other-files)). The same name or the same file cannot be registered twice for the same target. Up to 200 entries.
-- Switching is done with "Use this model". As with "Apply model path" for downloaded models, it checks that the saved values shown on screen are still the saved ones and that the target server or audio input is stopped, then saves only the path (`_applyModelPaths`, `apply_model_paths`). When switching to an RVC model that has no registered `.index`, the saved `.index` is cleared, because it belongs to the previous voice.
+- Switching is done with "Use this model". Changing VAD or diarization requires both bundled recognition servers to be stopped. A start holds the settings lock from reading the paths through registration. As with "Apply model path" for downloaded models, it checks that the saved values shown on screen are still the saved ones and that the target server or audio input is stopped, then saves only the path (`_applyModelPaths`, `apply_model_paths`). When switching to an RVC model that has no registered `.index`, the saved `.index` is cleared, because it belongs to the previous voice.
 - Each state request checks that the file exists and that its size and modification time are the same as at registration. If they differ, the state is "File changed", and switching is refused with `user_model_changed`. SHA-256 is not computed, because model files can be several GiB and the calculation takes time.
 - Removing a registration deletes only the registration. The file and any settings that point to it stay as they are.
 - The app does not check the origin or the license. The registration area says so.
@@ -628,7 +628,7 @@ CTranslate2の文章分割ファイル（tokenizer）は、重みと同じリポ
 
 - 対象：日本語の読み上げ、日本語以外の読み上げ、音声認識、VAD、話者の区別は`.gguf`のファイル1つ。ボイスチェンジャーの声は`.pth`と、任意で`.index`。チャット読み取りは対象にしていない。翻訳は下の「翻訳のカタログ」で扱う。
 - 登録はファイルの場所を覚えるだけで、コピー、移動、取得はしない。`config.json`と同じフォルダーの`user_models.json`に、名前、対象、パス、登録したときの容量と更新時刻を保存する（[データ形式と保存](../spec/data-and-persistence.md#そのほかのファイル)）。同じ対象に同じ名前か同じファイルは登録できない。200件まで。
-- 切り替えは「このモデルを使う」で行う。取得したモデルの「モデルパスを適用」と同じく、画面に出ている保存済みの値が今も保存されていることと、対象のサーバーや音声入力が止まっていることを確かめ、パスだけを保存する（`_applyModelPaths`、`apply_model_paths`）。RVCで`.index`を登録していないモデルに切り替えると、保存済みの`.index`は空にする。前の声のファイルだからである。
+- 切り替えは「このモデルを使う」で行う。VADや話者分離のモデルを変更するには、マイク入力と聞き取りの同梱サーバーを両方とも止めておく。起動時はパスを読んでからサーバーを登録するまで設定をロックする。取得したモデルの「モデルパスを適用」と同じく、画面に出ている保存済みの値が今も保存されていることと、対象のサーバーや音声入力が止まっていることを確かめ、パスだけを保存する（`_applyModelPaths`、`apply_model_paths`）。RVCで`.index`を登録していないモデルに切り替えると、保存済みの`.index`は空にする。前の声のファイルだからである。
 - 状態を聞かれるたびに、ファイルがあるかと、容量と更新時刻が登録したときと同じかを確かめる。違えば「ファイルが変わりました」とし、切り替えは`user_model_changed`で断る。SHA-256は計算しない。モデルのファイルは数GiBになることがあり、計算に時間がかかるためである。
 - 登録の解除は登録だけを消す。ファイルも、そのファイルを指している設定もそのまま残す。
 - 出どころとライセンスはアプリでは確かめない。登録の欄にそう書いている。

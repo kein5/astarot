@@ -726,7 +726,7 @@ impl AudioDevices {
         }
         let level = run_endpoint("virtual_mic_level");
         let mut report = |value: f64| self.notify(level, json!({ "playback": pair.playback, "level": value }));
-        match self.check.run(&pair, &mut report, devices.as_ref()) {
+        match self.check.run(&pair, &mut report, devices) {
             Ok(outcome) => ok(json!({
                 "heard": outcome.heard,
                 "peak_dbfs": outcome.peak_dbfs,

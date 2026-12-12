@@ -159,6 +159,7 @@ struct TooltipLabel<'a> {
     icon_color: Color,
     icon_gap: f32,
     focusable_icon: bool,
+    heading: bool,
     /// Whether the info mark stands by the text's last line, after a sentence, rather than
     /// beside the middle of a name.
     mark_after_last_line: bool,
@@ -172,6 +173,19 @@ impl Widget for TooltipLabel<'_> {
         let text_font = Font::ui(self.text_size).weight(self.font_weight);
         let constrained_width = label_wrap_width(ui, self.fixed_width, reserved_icon, text_font, self.text);
 
+        // Let the text shaper keep the mark with the last word of a wrapped lead.
+        // The whole sentence owns the tooltip. The control describes it without the mark.
+        if self.mark_after_last_line && !self.focusable_icon && constrained_width.is_some() {
+            let (_, response) = ui.row().w_fill().children_with_response(|ui| {
+                ui.text(format!("{}\u{a0}ⓘ", self.text))
+                    .w_fill()
+                    .text_size(self.text_size)
+                    .font_weight(self.font_weight)
+                    .text_color(self.text_color)
+                    .aria_value(self.text);
+            });
+            return response;
+        }
         let row = match self.fixed_width {
             Some(width) => ui.row().w(width).overflow_hidden(),
             None if self.fill_width => ui.row().w_fill(),
@@ -186,6 +200,9 @@ impl Widget for TooltipLabel<'_> {
                 .text_size(self.text_size)
                 .font_weight(self.font_weight)
                 .text_color(self.text_color);
+            if self.heading {
+                label_el = label_el.aria_role(Role::Heading).aria_label(self.text);
+            }
             if let Some(w) = constrained_width {
                 label_el = label_el.w(w);
             }
@@ -253,6 +270,7 @@ pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle
                 icon_color: theme.palette.description_text,
                 icon_gap: theme.spacing.xsmall + 2.0,
                 focusable_icon: true,
+                heading: true,
                 mark_after_last_line: false,
                 icon: Some(&mut info),
             };
@@ -260,7 +278,7 @@ pub fn section_header(ui: &mut Ui<'_>, theme: &SegalTheme, title: &str, subtitle
             info_mark_tooltip(ui, info, &label_resp, sub);
         }
         None => {
-            ui.text(title)
+            ui.text(title).aria_role(Role::Heading).aria_label(title)
                 .text_size(theme.typography.heading)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.palette.text);
@@ -284,7 +302,7 @@ pub fn setting_group(
         .border(1.0, theme.palette.border)
         .rounded(theme.radii.group)
         .children(|ui| {
-            ui.text(title)
+            ui.text(title).aria_role(Role::Heading).aria_label(title)
                 .text_size(theme.typography.subheading)
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.palette.secondary_text);
@@ -505,6 +523,7 @@ fn row_words(
             icon_color: theme.palette.description_text,
             icon_gap: row_mark_gap(theme),
             focusable_icon,
+            heading: false,
             mark_after_last_line: true,
             icon: Some(info),
         };
@@ -538,6 +557,7 @@ fn row_label(
                 icon_color: theme.palette.description_text,
                 icon_gap,
                 focusable_icon,
+                heading: false,
                 mark_after_last_line: false,
                 icon: Some(info),
             };
@@ -629,7 +649,7 @@ pub fn status_readout(ui: &mut Ui<'_>, theme: &SegalTheme, tone: ReadoutTone, te
                 .py(8.0)
                 .items_center()
                 .children(|ui| {
-                    ui.text(text)
+                    ui.text(text).aria_role(Role::Status).aria_label(text)
                         .text_size(theme.typography.readout)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(text_color);
@@ -673,6 +693,9 @@ mod tests {
             };
             let out = ctx.frame(&mut target, &mut app);
             assert!(out.drawn);
+            for (role, name) in [(Role::Heading, "見出し"), (Role::Heading, "グループ"), (Role::Status, "設定を読み込みました")] {
+                assert!(ctx.accessibility().nodes.iter().any(|(_, node)| node.role() == role && node.label() == Some(name)), "{role:?}: {name}");
+            }
             let snap = target.snapshot();
             assert_eq!(snap.width, width as u32);
             assert_eq!(snap.height, 400);

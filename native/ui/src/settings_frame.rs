@@ -123,7 +123,8 @@ pub struct FrameContext<'a> {
     pub width: f32,
     /// Whether the frame stands in a scroll area of its host, which scrolls the menu and the
     /// page as one: a window too low for them to scroll on their own. The frame then takes the
-    /// height of what it shows and the icon rail does not widen.
+    /// height of what it shows and the icon rail does not widen. The host calls
+    /// [`SettingsFrame::end_host_scroll`] with the area after drawing it.
     pub in_scroll: bool,
     /// The sections of [`sections`] the host does not draw now. The search and
     /// [`SettingsFrame::open_setting`] leave their settings out.
@@ -317,10 +318,15 @@ impl SettingsFrame {
                 usage.surfaced.push(*page);
             }
         }
-        // A page that went away with its experimental feature gives way to the page with the
-        // feature's switch.
+        // A page that is unavailable (an unimplemented stub or an experimental feature that was
+        // turned off) gives way to Experimental Features when gated by a feature, or the default
+        // page otherwise.
         if !usage.has_page(self.page) {
-            self.open_page(PageId::ExperimentalFeatures);
+            self.open_page(if self.page.spec().feature.is_some() {
+                PageId::ExperimentalFeatures
+            } else {
+                PageId::default()
+            });
         }
         if self.reveal.is_some_and(|reveal| {
             cx.absent_sections.contains(&reveal.entry.section) || !usage.has_page(reveal.entry.page)
@@ -440,7 +446,10 @@ impl SettingsFrame {
         }
 
         let absent = cx.absent_sections;
-        let results = search::search(&self.query, astarot_i18n::language(), |entry| !absent.contains(&entry.section));
+        let voice = cx.config.get("VOICE_SETTINGS");
+        let results = search::search(&self.query, astarot_i18n::language(), |entry| {
+            !entry.page.spec().hidden && !absent.contains(&entry.section) && crate::tts_page::model_row_visible(entry.id, &voice)
+        });
         if focused {
             let pressed = |key: Key| ui.input().keys.contains(&key);
             let count = results.len();
@@ -470,9 +479,8 @@ impl SettingsFrame {
                 self.selected = None;
             }
         }
-        if self.selected.is_some_and(|id| !results.iter().any(|entry| entry.id == id)) {
-            self.selected = None;
-        }
+        // Keep a missing selection across repaints. Enter consumes it without opening
+        // the first result, and a new query or arrow key replaces it.
         (region.rect(), Some(results))
     }
 
@@ -716,7 +724,7 @@ impl SettingsFrame {
             }
             None => tr!(astarot_i18n::keys::common::LOADING).to_string(),
         };
-        let name = tr!(usage_presets::BUTTON_LABEL, names = &summary).to_string();
+        let name = tr!(astarot_i18n::keys::cpui::USAGE_BUTTON, names = &summary).to_string();
         if compact {
             // A floating icon rail closes its inline lists once collapsed back to icons.
             // When the rail cannot widen (`!floats`, narrow + short window), keep `usage_open`
@@ -734,7 +742,7 @@ impl SettingsFrame {
         // A row of the rail, which names the uses picked on one line and keeps to the rail's
         // width; what the uses do is its tooltip.
         let entry = SidebarEntry { label: &summary, name: &name, icon: Some(IconName::Filter), compact };
-        let help = tr!(usage_presets::HELP).to_string();
+        let help = tr!(astarot_i18n::keys::cpui::USAGE_HELP).to_string();
         let (response, pressed) = sidebar_action(ui, theme, entry, &help);
         stops.push(response);
         if pressed && usage.purposes.is_some() {
@@ -768,14 +776,20 @@ impl SettingsFrame {
             for choice in Environment::ALL {
                 let words = choice.label().to_string();
                 // The words stand beside the button, where they wrap inside the rail.
-                ui.row().w_fill().gap(theme.spacing.small).items_start().children(|ui| {
+                let (response, row) = ui.row().w_fill().gap(theme.spacing.small).items_start().children_with_response(|ui| {
                     let button = ui.radio(&mut environment, choice, "").aria_label(&words);
-                    let resp = button.tooltip(choice.description()).response();
+                    let response = button.tooltip(choice.description()).response();
                     if let Some(stops) = stops.as_deref_mut() {
-                        stops.push(resp);
+                        stops.push(response);
                     }
                     ui.text(&words).w_fill();
+                    response
                 });
+                if row.clicked() && !response.clicked() {
+                    environment = choice;
+                    ui.focus(&response);
+                    ui.request_repaint();
+                }
             }
         });
         if environment != usage.environment {
@@ -795,7 +809,7 @@ impl SettingsFrame {
                 // The last use picked stays: something is always picked.
                 let last = checked && picked.len() == 1;
                 let words = purpose.label().to_string();
-                ui.row().w_fill().gap(theme.spacing.small).items_start().children(|ui| {
+                let (response, row) = ui.row().w_fill().gap(theme.spacing.small).items_start().children_with_response(|ui| {
                     let response = ui
                         .checkbox(&mut checked, "")
                         .aria_label(&words)
@@ -810,7 +824,13 @@ impl SettingsFrame {
                     }
                     let color = if last { theme.palette.description_text } else { theme.palette.text };
                     ui.text(&words).w_fill().text_color(color);
+                    response
                 });
+                if !last && row.clicked() && !response.clicked() {
+                    toggled = Some(purpose);
+                    ui.focus(&response);
+                    ui.request_repaint();
+                }
             }
         });
         if let Some(purpose) = toggled {
@@ -821,6 +841,11 @@ impl SettingsFrame {
             }
             ui.request_repaint();
         }
+    }
+
+    /// Finish Tab navigation after the host has drawn its shared scroll area.
+    pub fn end_host_scroll(&mut self, ui: &mut Ui<'_>, area: &Response) {
+        self.page_stops.end_in(ui, area);
     }
 
     /// The page open now: its heading and what `content` draws. Returns where it is.
@@ -890,9 +915,6 @@ impl SettingsFrame {
                 };
                 page_ui.stops.begin();
                 content(ui, &mut page_ui);
-                // CPUI's Tab goes only to what is in sight: the control after the one the
-                // keyboard reached comes into view, so Tab goes through a page that scrolls.
-                page_ui.stops.end(ui);
             });
             // If the page did not draw the target section (e.g. an absent or unimplemented
             // section), drop the reveal so it does not stay stuck.
@@ -907,6 +929,7 @@ impl SettingsFrame {
         let (area, outer) = ui.column().fill().children_with_response(|ui| {
             ui.scroll().fill().gap(theme.spacing.small).children_with_response(&mut body).1
         });
+        self.page_stops.end_in(ui, &area);
         if to_top {
             // A page opens from its top, as the Tauri UI resets the scroll position.
             ui.set_scroll_offset(&area, 0.0);

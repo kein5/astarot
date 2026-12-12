@@ -190,10 +190,11 @@ pub fn is_page_shown(picked: Option<&[Purpose]>, page: PageId, keep: bool) -> bo
     page.spec().always || purposes.iter().any(|purpose| purpose.pages().contains(&page))
 }
 
-/// Whether a page exists: a page of an experimental feature only while the feature is on.
-/// `features` is the saved `EXPERIMENTAL_FEATURES`.
+/// Whether a page exists: unimplemented stub pages are hidden, and a page of an experimental
+/// feature exists only while the feature is on. `features` is the saved `EXPERIMENTAL_FEATURES`.
 pub fn is_page_available(page: PageId, features: &Value) -> bool {
-    page.spec().feature.is_none_or(|feature| features.get(feature).and_then(Value::as_bool) == Some(true))
+    let spec = page.spec();
+    !spec.hidden && spec.feature.is_none_or(|feature| features.get(feature).and_then(Value::as_bool) == Some(true))
 }
 
 /// VRChat's own address and port, which count as not changed.
@@ -389,14 +390,17 @@ mod tests {
     #[test]
     fn everything_shows_every_page_that_exists() {
         let everything = usage(&[Purpose::All]);
-        // The saved phrases' page exists only while its experimental feature is on.
-        assert_eq!(everything.menu_pages(PageId::Translation, false).len(), 15);
+        // Talk AI is hidden as an unimplemented stub, and Saved phrases exists only while its
+        // experimental feature is on.
+        assert_eq!(everything.menu_pages(PageId::Translation, false).len(), 14);
+        assert!(!everything.menu_pages(PageId::Translation, false).contains(&PageId::TalkAi));
         assert_eq!(everything.tucked_count(PageId::Translation), 0);
         let with_phrases = Usage { features: json!({ "saved_phrases": true }), ..everything };
-        assert_eq!(with_phrases.menu_pages(PageId::Translation, false), PageId::all().collect::<Vec<_>>());
-        // Not known yet: nothing is hidden.
+        let visible: Vec<PageId> = PageId::all().filter(|page| !page.spec().hidden).collect();
+        assert_eq!(with_phrases.menu_pages(PageId::Translation, false), visible);
+        // Not known yet: nothing available is hidden.
         let unknown = Usage { purposes: None, ..usage(&[]) };
-        assert_eq!(unknown.menu_pages(PageId::Translation, false).len(), 15);
+        assert_eq!(unknown.menu_pages(PageId::Translation, false).len(), 14);
     }
 
     #[test]
@@ -404,13 +408,13 @@ mod tests {
         let changer = usage(&[Purpose::VoiceChanger]);
         assert_eq!(
             ids(&changer.menu_pages(PageId::Rvc, false)),
-            ["talk_ai", "rvc", "device", "appearance", "hotkeys", "updater", "about_vrct"]
+            ["rvc", "device", "appearance", "hotkeys", "updater", "about_vrct"]
         );
         // Advanced and Experimental wait behind "More pages", which shows them in their group.
         assert_eq!(changer.tucked_count(PageId::Rvc), 2);
         assert_eq!(
             ids(&changer.menu_pages(PageId::Rvc, true)),
-            ["talk_ai", "rvc", "device", "appearance", "hotkeys", "updater", "advanced_settings", "experimental_features", "about_vrct"]
+            ["rvc", "device", "appearance", "hotkeys", "updater", "advanced_settings", "experimental_features", "about_vrct"]
         );
         // Several purposes: what any of them shows.
         let both = usage(&[Purpose::Translation, Purpose::VoiceChanger]);

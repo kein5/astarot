@@ -357,6 +357,7 @@ dependencies = [
  "astarot-transcription",
  "astarot-translation",
  "astarot-ui",
+ "astarot-ui-vr",
  "astarot-voice-conversion",
  "base64 0.23.1",
  "cpui",

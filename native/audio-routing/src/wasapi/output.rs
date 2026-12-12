@@ -62,20 +62,17 @@ pub fn default_output() -> Result<String> {
 
 pub struct WindowsOutput {
     client: IAudioClient,
-    render: IAudioRenderClient,
     buffer_frames: u32,
     block: usize,
     strict_underflow: bool,
     started: bool,
-    /// The output is opened on one thread and often written and dropped on another (the
-    /// virtual microphone's check, the queued route): it keeps the apartment alive by itself
-    /// instead of holding the opening thread's COM, which would be released on the wrong thread.
+    /// Keep the apartment alive until the audio client is released.
     /// Last, so the interfaces above are released while the apartment is still alive.
     _mta: MtaUsage,
 }
 
-// The interfaces live in the multithreaded apartment, where any thread of it may
-// use them; the output is used by one thread at a time.
+// Output requires Send. The worker owns the client from open through drop.
+// Each write releases its render service on that same thread.
 unsafe impl Send for WindowsOutput {}
 
 /// The output stopped answering: its `HRESULT` stays as the cause.
@@ -115,8 +112,7 @@ impl WindowsOutput {
                 .Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, BUFFER_DURATION, 0, &format, None)
                 .map_err(|_| Error::new(Code::OutputFormatUnsupported))?;
             let buffer_frames = client.GetBufferSize().map_err(lost)?;
-            let render: IAudioRenderClient = client.GetService().map_err(lost)?;
-            Ok(Self { client, render, buffer_frames, block, strict_underflow, started: false, _mta: mta })
+            Ok(Self { client, buffer_frames, block, strict_underflow, started: false, _mta: mta })
         }
     }
 
@@ -138,6 +134,7 @@ impl Output for WindowsOutput {
     /// message to the virtual microphone on Windows in 0.5.0-beta.5.
     fn write(&mut self, pcm: &[u8], token: &dyn PlaybackToken) -> Result<()> {
         token.check()?;
+        let render: IAudioRenderClient = unsafe { self.client.GetService() }.map_err(lost)?;
         let mut pending = &pcm[..pcm.len() / self.block * self.block];
         while !pending.is_empty() {
             token.check()?;
@@ -157,9 +154,9 @@ impl Output for WindowsOutput {
             }
             let frames = room.min(pending.len() / self.block);
             unsafe {
-                let target = self.render.GetBuffer(frames as u32).map_err(lost)?;
+                let target = render.GetBuffer(frames as u32).map_err(lost)?;
                 std::ptr::copy_nonoverlapping(pending.as_ptr(), target, frames * self.block);
-                self.render.ReleaseBuffer(frames as u32, 0).map_err(lost)?;
+                render.ReleaseBuffer(frames as u32, 0).map_err(lost)?;
             }
             pending = &pending[frames * self.block..];
         }
@@ -179,7 +176,6 @@ impl Output for WindowsOutput {
             }
         }
         let _lock = audio_op_lock().lock();
-        let _ = unsafe { self.client.Stop() };
-        Ok(())
+        unsafe { self.client.Stop() }.map_err(lost)
     }
 }

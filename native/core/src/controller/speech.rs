@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use astarot_speech_server::server::{Binary, Hooks, Launch};
+pub use astarot_speech_server::settings::expand_user as expand_model_path;
 use astarot_speech_server::settings::Settings;
 use astarot_speech_server::{Code, Profile, Stage, StartOptions, State, builds, devices};
 use crate::config::{Setting, keys};
@@ -196,6 +197,11 @@ impl SpeechServers {
         !matches!(state, astarot_speech_server::State::Stopped | astarot_speech_server::State::Failed)
     }
 
+    pub(super) fn file_in_use(&self, profile: Profile, field: &str) -> bool {
+        self.is_running(profile)
+            || (profile == Profile::Asr && matches!(field, "vad_model" | "diarization_model") && self.is_running(Profile::AsrListening))
+    }
+
     /// The options a start of `profile` would use, with its files checked. Every start comes here
     /// first (a switch, the launch, an audition, Settings' Start): a file the check refuses is
     /// marked when it is a catalog download, so that its card offers to get it again (#517).
@@ -242,7 +248,7 @@ impl SpeechServers {
         path: &str,
     ) -> Result<(), &'static str> {
         let _settings = self.settings_guard();
-        if self.is_running(profile) {
+        if self.file_in_use(profile, field) {
             return Err(UiErrorCode::ModelTargetBusy.as_str());
         }
         let mut settings = core.config().read(SETTINGS_KEY);
@@ -493,7 +499,19 @@ fn set_settings(core: &Core, change: Option<SpeechServerSettingsChange>) -> Repl
         let vad = core.vad_available();
         // The change goes over the settings saved now, under the lock a model's apply writes them
         // under: what it put in meanwhile stays (AR-07 in `docs/spec/atomicity.md`).
-        let Some(settings) = change.settings(&core.config().read(SETTINGS_KEY)) else {
+        let saved = core.config().read(SETTINGS_KEY);
+        if let Some(expected) = change.expected_listening_model.as_deref() {
+            if saved.profile(Profile::Asr).listening_model != expected {
+                return refused(409, UiErrorCode::SettingsChanged.as_str());
+            }
+            if saved.profile(Profile::Asr).model.trim().is_empty() {
+                return refused(409, UiErrorCode::RealtimeAsrModelMissing.as_str());
+            }
+            if core.listening_model_busy() {
+                return refused(409, UiErrorCode::ModelTargetBusy.as_str());
+            }
+        }
+        let Some(settings) = change.settings(&saved) else {
             return refused(400, Code::SpeechServerSettingsInvalid.as_str());
         };
         if core.config().write(SETTINGS_KEY, settings).is_err() {
@@ -513,6 +531,7 @@ fn start(core: &Core, start: Option<SpeechServerStart>) -> Reply {
     };
     // The files are checked before the hub is asked; the hub checks the generation after it,
     // so a Stop that came meanwhile is not undone.
+    let _settings = core.speech.settings_guard();
     let options = match core.speech.start_options(core, profile) {
         Ok(options) => options,
         Err(code) => return refused(400, code.as_str()),
@@ -640,6 +659,34 @@ mod tests {
 
         save.join().unwrap();
         assert_eq!(told.of("/get/data/vad_available").last(), Some(&json!(core.vad_available())), "the UI is told what the save left");
+    }
+
+    #[test]
+    fn listening_starts_wait_for_the_settings_save_before_reading_the_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = core(dir.path(), Arc::new(Told::default()));
+        for launch in [false, true] {
+            let held = core.speech.settings_guard();
+            let worker = std::thread::spawn({
+                let core = Arc::clone(&core);
+                move || {
+                    let profile = Profile::AsrListening;
+                    if launch {
+                        assert!(core.start_asr_server_at_launch(profile).is_err());
+                    } else {
+                        let _ = start(&core, Some(SpeechServerStart { profile, generation: 0 }));
+                    }
+                }
+            });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while core.speech.settings_waiting() == 0 {
+                assert!(!worker.is_finished(), "Listening read the empty settings before the save finished");
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            drop(held);
+            worker.join().unwrap();
+        }
     }
 
     #[test]

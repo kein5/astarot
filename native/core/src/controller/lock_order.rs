@@ -38,6 +38,8 @@ pub(crate) enum Level {
     /// of a model list, which can run once start-up has put in the server's session
     /// (`docs/spec/atomicity.md`, RW-31 and RW-34).
     Credentials,
+    /// An engine change can follow a credential change and can adjust the languages.
+    TranscriptionEngine,
     /// The language and engine settings change together (`Core::language_lock`).
     Language,
     /// The VR windows' saved settings (`Core::vr_window_lock`).

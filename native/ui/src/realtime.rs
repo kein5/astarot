@@ -1053,6 +1053,12 @@ impl RealtimeController {
         guard.waker = Some(waker);
     }
 
+    /// The VR page reads just the current caption, without cloning the device list.
+    pub fn latest_caption(&self) -> String {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.snapshot.latest_caption.clone()
+    }
+
     /// Returns a cloned snapshot of the current realtime pipeline state.
     pub fn snapshot(&self) -> RealtimeSnapshot {
         let mut snap = {

@@ -316,6 +316,8 @@ fn a_start_prepares_then_becomes_ready_and_a_stop_invalidates_its_generation() {
 
     models.trigger("tts_gate", ".go");
     let ready = wait_state(&ui, "ready server", |s| s["japanese"]["state"] == "ready");
+    assert!(ui.backend.core().model_target_busy("japanese"));
+    assert!(!ui.backend.core().model_target_busy("multilingual"));
     assert!(ready["japanese"]["base_url"].as_str().unwrap().starts_with("http://127.0.0.1:"), "{ready}");
     assert_eq!(ready["japanese"]["error_code"], Value::Null);
     let generation = ready["japanese"]["generation"].clone();

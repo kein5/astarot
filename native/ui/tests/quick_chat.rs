@@ -19,6 +19,7 @@ use segal_cpui::SegalTheme;
 enum Shown {
     Idle,
     NotReady,
+    WaitingForLogs,
     Sending,
     Unconfirmed,
     Refused,
@@ -39,6 +40,7 @@ impl App for Host {
     fn ui(&mut self, ui: &mut Ui<'_>) {
         let state = match self.shown {
             Shown::Idle => QuickChatState::Idle,
+            Shown::WaitingForLogs => QuickChatState::WaitingForLogs,
             Shown::NotReady => QuickChatState::NotReady,
             Shown::Sending => QuickChatState::Sending,
             Shown::Unconfirmed => QuickChatState::Unconfirmed,
@@ -222,6 +224,24 @@ fn before_the_core_is_ready_typing_goes_on_and_nothing_is_sent() {
         assert!(stage.button(&text::SEND.to_string()).is_disabled());
         stage.key(Key::Enter);
         assert!(stage.take_asked().is_empty(), "{language}");
+    }
+}
+
+#[test]
+fn pending_log_changes_hold_send_but_never_send_the_draft_automatically() {
+    for language in ["ja", "en"] {
+        let _language = astarot_i18n::testing::use_language(language);
+        let mut stage = Stage::new(Shown::WaitingForLogs, true);
+        assert!(stage.says(&astarot_i18n::keys::cpui::LOG_FOLDER_PENDING.to_string()));
+        stage.type_text("あとで送る");
+        assert!(stage.button(&text::SEND.to_string()).is_disabled());
+        stage.key(Key::Enter);
+        assert_eq!(stage.app.draft, "あとで送る");
+        stage.app.shown = Shown::Idle;
+        stage.frames(3);
+        assert!(stage.take_asked().is_empty());
+        stage.key(Key::Enter);
+        assert_eq!(stage.take_asked(), [QuickChatAction::Send]);
     }
 }
 
