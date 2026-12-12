@@ -588,6 +588,15 @@ fn same_size_damage_at_apply_offers_a_fresh_review_and_recovers_after_consent() 
     assert_eq!(downloads.status_of(&model, Some(config)), ModelStatus::Unreadable);
     assert!(downloads.downloaded_models("japanese").is_empty());
     assert!(!downloads.use_model(&run.link, id, false, config, Instant::now()));
+    // A new list has no local record of the failed apply. The core's
+    // size-only inventory still contains the file.
+    downloads = read_catalog(&run);
+    eventually("the fresh list sees the published file", || {
+        downloads.poll_with(&run.link, Some(config), Instant::now());
+        downloads.downloaded_path(id, "model").is_some()
+    });
+    assert!(downloads.downloaded_models("japanese").is_empty());
+    assert_eq!(downloads.status_of(&model, Some(config)), ModelStatus::Unreadable);
     obtain(&mut downloads);
     assert!(downloads.use_model(&run.link, id, false, config, Instant::now()));
     settle(&mut downloads);

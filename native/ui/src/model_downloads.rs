@@ -1332,8 +1332,8 @@ impl ModelDownloads {
         for (id, job) in &self.jobs {
             if job.phase == "failed" && matches!(job.error_code.as_deref(), Some("model_files_changed" | "model_not_downloaded")) {
                 self.damaged.insert(id.clone(), job.job_id.clone());
-            } else if matches!(job.phase.as_str(), "ready" | "applied" | "verified")
-                && self.damaged.get(id).is_some_and(|bad| bad != &job.job_id)
+            } else if matches!(job.phase.as_str(), "applied" | "verified")
+                || (job.phase == "ready" && self.damaged.get(id).is_some_and(|bad| bad != &job.job_id))
             {
                 self.damaged.remove(id);
             }
