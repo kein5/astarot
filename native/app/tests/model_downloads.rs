@@ -946,6 +946,15 @@ fn a_late_companion_start_follows_its_own_reviewed_vad_job() {
 
 #[test]
 fn a_late_first_download_still_applies_the_reviewed_asr_and_vad_pair() {
+    check_late_first_download(false);
+}
+
+#[test]
+fn a_refused_second_download_keeps_the_first_asr_and_its_vad_consent() {
+    check_late_first_download(true);
+}
+
+fn check_late_first_download(reject_second: bool) {
     let (run, held, release) = hold_reply("/run/start_model_download", 1);
     let config = run.link.backend().core().config();
     let mut downloads = read_catalog(&run);
@@ -954,14 +963,22 @@ fn a_late_first_download_still_applies_the_reviewed_asr_and_vad_pair() {
     assert!(downloads.start_reviewed(&run.link, Instant::now()));
     held.recv_timeout(TIMEOUT).unwrap();
     downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
+    if reject_second {
+        // An obsolete catalog makes the core refuse the next request without creating a job.
+        downloads.review_for_test("test-vad", Some("old"));
+        downloads.tick_for_test(true, &[]);
+        assert!(downloads.start_reviewed(&run.link, Instant::now() + Duration::from_secs(11)));
+    }
     release.send(()).unwrap();
     assert!(downloads.refusal().is_some());
     eventually("the accepted ASR start keeps its VAD consent", || {
         downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
-        ["test-asr", "test-vad"].iter().all(|id| downloads.job(id).is_some_and(|job| job.phase == "applied"))
+        !downloads.has_workflow() && ["test-asr", "test-vad"].iter().all(|id| downloads.job(id).is_some_and(|job| job.phase == "applied"))
     });
-    assert!(downloads.refusal().is_none());
-    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+    let expected_error = reject_second.then(|| astarot_i18n::keys::model_downloads::errors::CATALOG_CHANGED.to_string());
+    assert_eq!(downloads.refusal(), expected_error);
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["vad_model"], downloads.downloaded_path("test-vad", "model").unwrap());
+    assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2 + usize::from(reject_second));
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -981,6 +998,12 @@ fn a_refused_engine_choice_reports_the_remaining_step_after_saving_the_model() {
     assert_eq!(downloads.job("test-vad").unwrap().phase, "applied");
     assert_eq!(config.transcription().engine, None);
     assert_eq!(downloads.refusal(), Some(astarot_i18n::keys::model_downloads::errors::ENGINE_SELECTION_FAILED.to_string()));
+    let path = downloads.downloaded_path("test-vad", "model").unwrap();
+    assert!(path.ends_with("vad.gguf") && std::path::Path::new(path).is_file());
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["vad_model"], path);
+    config.save_now();
+    let saved: Value = serde_json::from_slice(&std::fs::read(run.dir.path().join("config.json")).unwrap()).unwrap();
+    assert_eq!(saved["SPEECH_SERVER_SETTINGS"]["profiles"]["asr"]["vad_model"], path);
     assert!(run.link.shutdown(TIMEOUT));
 }
 
@@ -1003,10 +1026,12 @@ fn a_late_download_with_a_mic_choice_still_applies_the_reviewed_vad() {
     assert!(downloads.refusal().is_some());
     eventually("the accepted ASR start keeps its VAD consent", || {
         downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
-        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+        !downloads.has_workflow() && downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
     });
     assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["model"], "prior.gguf");
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["vad_model"], downloads.downloaded_path("test-vad", "model").unwrap());
     assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -1033,6 +1058,7 @@ fn a_reviewed_voice_is_used_until_a_file_check_finds_damage() {
     settle(&mut downloads);
     assert_eq!(downloads.job(id).unwrap().phase, "failed");
     assert!(downloads.downloaded_models("japanese").is_empty());
+    assert!(run.link.shutdown(TIMEOUT));
 }
 
 #[test]
@@ -1053,8 +1079,10 @@ fn a_refused_second_download_does_not_drop_a_late_vad_reply() {
     assert!(downloads.refusal().is_some());
     eventually("the original VAD request reaches applied", || {
         downloads.poll_with(&run.link, Some(config), Instant::now() + Duration::from_secs(11));
-        downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
+        !downloads.has_workflow() && downloads.job("test-vad").is_some_and(|job| job.phase == "applied")
     });
-    assert!(downloads.refusal().is_some());
+    assert_eq!(downloads.refusal(), Some(astarot_i18n::keys::model_downloads::errors::CATALOG_CHANGED.to_string()));
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["vad_model"], downloads.downloaded_path("test-vad", "model").unwrap());
     assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 3);
+    assert!(run.link.shutdown(TIMEOUT));
 }
