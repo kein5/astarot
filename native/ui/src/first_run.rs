@@ -592,7 +592,7 @@ impl FirstRun {
             lead_to(ui, tr!(text::translation::HEADING).to_string(), None, PageId::Translation, None);
         }
         if focus.rvc {
-            lead_to(ui, tr!(text::rvc::HEADING).to_string(), Some(tr!(text::rvc::WHAT).to_string()), PageId::Rvc, Some(tr!(text::rvc::ACTION).to_string()));
+            lead_to(ui, tr!(text::rvc::HEADING).to_string(), Some(tr!(own_text::RVC_SETUP).to_string()), PageId::Rvc, Some(tr!(text::rvc::ACTION).to_string()));
         }
         if focus.ocr {
             lead_to(ui, tr!(text::ocr::HEADING).to_string(), Some(tr!(text::ocr::WHAT).to_string()), PageId::Ocr, Some(tr!(text::ocr::ACTION).to_string()));

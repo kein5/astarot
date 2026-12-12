@@ -36,11 +36,20 @@ pub(crate) struct Answers {
     pub unconfirmed: bool,
 }
 
+#[derive(Default, Debug, PartialEq)]
+enum Catalog {
+    #[default]
+    Initial,
+    Loading,
+    Failed,
+    Loaded,
+}
+
 /// The reads and the one request of a list of things to fetch.
 #[derive(Default)]
 pub(crate) struct Fetch {
     catalog_read: RequestSlot,
-    catalog_asked: bool,
+    catalog: Catalog,
     state_read: RequestSlot,
     state_asked: Option<Instant>,
     // Refresh requests can reset state_asked without extending an in-flight read.
@@ -115,7 +124,7 @@ impl Fetch {
     pub fn take(&mut self, link: &CoreLink, now: Instant) -> Answers {
         let mut answers = Answers::default();
         if let Some(reply) = self.catalog_read.poll(link) {
-            answers.catalog = reply.outcome.ok();
+            answers.catalog = self.catalog_result(reply.outcome);
         }
         let mut states = Vec::new();
         if let Some(reply) = self.state_read.poll(link) {
@@ -156,7 +165,7 @@ impl Fetch {
                 Err(error) => {
                     answers.refused = Some(error.error_code().map(str::to_owned));
                     // The next review shows the catalog as it is now.
-                    self.catalog_asked = false;
+                    self.catalog = Catalog::Initial;
                 }
             }
         }
@@ -192,8 +201,8 @@ impl Fetch {
     /// Reads the catalog once, and the state at first and then while `busy`. Returns how long
     /// until the next read is due, or none while nothing runs.
     pub fn ask(&mut self, link: &CoreLink, now: Instant, catalog: &str, state: &str, busy: bool) -> Option<Duration> {
-        if !self.catalog_asked {
-            self.catalog_asked = true;
+        if self.catalog == Catalog::Initial {
+            self.catalog = Catalog::Loading;
             self.catalog_read.send(link, &endpoint::get_data(catalog), None);
         }
         let due = self.state_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY);
@@ -211,6 +220,40 @@ impl Fetch {
         };
         let timeout = self.state_sent.map(|sent| REQUEST_WAIT.saturating_sub(now.saturating_duration_since(sent)));
         if busy { Some(wait.min(timeout.unwrap_or(wait))) } else { timeout }
+    }
+
+    fn catalog_result(&mut self, result: Result<Value, crate::core_link::CoreError>) -> Option<Value> {
+        self.catalog = if result.is_ok() { Catalog::Loaded } else { Catalog::Failed };
+        result.ok()
+    }
+
+    pub fn catalog_answered(&self) -> bool {
+        matches!(self.catalog, Catalog::Failed | Catalog::Loaded)
+    }
+
+    fn retry_catalog(&mut self) {
+        if self.catalog == Catalog::Failed {
+            self.catalog = Catalog::Initial;
+        }
+    }
+
+    pub fn show_missing(&mut self, ui: &mut Ui<'_>, theme: &SegalTheme, ready: bool, stops: &mut dyn FnMut(&cpui::Response), words: [astarot_i18n::Key; 3]) {
+        use segal_cpui::{ReadoutTone, status_readout};
+        let [loading, failed, empty] = words;
+        if self.catalog == Catalog::Failed {
+            status_readout(ui, theme, ReadoutTone::Failed, &failed.to_string());
+            let retry = ui.button(astarot_i18n::keys::model_downloads::CATALOG_RETRY.to_string()).disabled(!ready).response();
+            if ready {
+                stops(&retry);
+                if retry.clicked() {
+                    self.retry_catalog();
+                    ui.request_repaint();
+                }
+            }
+        } else {
+            let message = if self.catalog == Catalog::Loaded { empty } else { loading };
+            ui.text(message.to_string()).text_size(theme.typography.description).text_color(theme.palette.secondary_text);
+        }
     }
 
     /// Reads the state again at the next look: a screen that is shown again may have missed a
@@ -358,6 +401,7 @@ pub(crate) fn poll_while<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant
 /// screen drawn without a core.
 pub(crate) fn given<T: Fetched>(list: &mut T, catalog: &Value, state: &Value) {
     list.take_catalog(catalog);
+    list.fetch().catalog = Catalog::Loaded;
     if list.fetch().is_newer(state) {
         list.apply_state(state);
     }
@@ -469,5 +513,68 @@ mod tests {
         fetch.expire_state(now + REQUEST_WAIT * 2);
         assert!(fetch.progress_unavailable());
         assert!(!fetch.progress_unavailable());
+    }
+
+    #[test]
+    fn a_catalog_failure_offers_keyboard_retry_in_both_languages() {
+        use astarot_i18n::keys::{model_downloads as model, vc_runtime as runtime};
+        use cpui::{App, Context, Key, Offscreen, accesskit::Role};
+
+        struct List(Fetch, [astarot_i18n::Key; 3]);
+        impl App for List {
+            fn ui(&mut self, ui: &mut Ui<'_>) {
+                ui.column().fill().children(|ui| {
+                    self.0.show_missing(ui, &SegalTheme::dark_studio(), true, &mut |_| {}, self.1);
+                });
+            }
+        }
+        for language in ["en", "ja"] {
+            let _language = astarot_i18n::testing::use_language(language);
+            for words in [
+                [model::LOADING, model::CATALOG_ERROR, model::CATALOG_EMPTY],
+                [runtime::LOADING_LIST, runtime::CATALOG_ERROR, runtime::CATALOG_EMPTY],
+            ] {
+                let mut list = List(Fetch { catalog: Catalog::Failed, ..Fetch::default() }, words);
+                let mut target = Offscreen::new(480.0, 260.0, 1.0).expect("offscreen");
+                let mut ctx = Context::new(SegalTheme::dark_studio().to_cpui_theme());
+                ctx.set_window_focused(true);
+                let _ = ctx.frame(&mut target, &mut list);
+                let tree = ctx.accessibility();
+                for (role, key) in [(Role::Status, words[1]), (Role::Button, model::CATALOG_RETRY)] {
+                    assert!(tree.nodes.iter().any(|(_, n)| n.role() == role && n.label() == Some(key.to_string().as_str())));
+                }
+                ctx.input.push_key(Key::Tab);
+                let _ = ctx.frame(&mut target, &mut list);
+                ctx.input.push_key(Key::Enter);
+                let _ = ctx.frame(&mut target, &mut list);
+                assert_eq!(list.0.catalog, Catalog::Initial);
+                let _ = ctx.frame(&mut target, &mut list);
+                assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.value() == Some(words[0].to_string().as_str())));
+                list.0.catalog = Catalog::Loaded;
+                let _ = ctx.frame(&mut target, &mut list);
+                assert!(ctx.accessibility().nodes.iter().any(|(_, n)| n.value() == Some(words[2].to_string().as_str())));
+            }
+        }
+    }
+
+    #[test]
+    fn retry_only_resets_a_failed_catalog_and_empty_success_finishes_loading() {
+        let now = Instant::now();
+        let mut fetch = Fetch { catalog: Catalog::Loading, state_asked: Some(now), observation: Some(9), ..Fetch::default() };
+        fetch.retry_catalog();
+        assert_eq!(fetch.catalog, Catalog::Loading);
+        assert!(fetch.catalog_result(Err(crate::core_link::CoreError::RunEnded { exit_code: 1 })).is_none());
+        assert_eq!(fetch.catalog, Catalog::Failed);
+        assert!(fetch.catalog_answered());
+        fetch.retry_catalog();
+        assert_eq!(fetch.catalog, Catalog::Initial);
+        assert_eq!(fetch.state_asked, Some(now));
+        assert_eq!(fetch.observation, Some(9));
+        assert!(!fetch.is_pending());
+        for empty in [json!({"models":[]}), json!({"runtimes":[]})] {
+            assert_eq!(fetch.catalog_result(Ok(empty.clone())), Some(empty));
+            fetch.retry_catalog();
+            assert_eq!(fetch.catalog, Catalog::Loaded);
+        }
     }
 }

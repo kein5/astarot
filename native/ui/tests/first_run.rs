@@ -265,7 +265,8 @@ fn the_second_step_says_what_was_found_and_leads_to_the_pages_of_the_uses() {
     // The voice changer needs neither speech recognition nor translation.
     assert!(!stage.says(&text::recognition::HEADING.to_string()));
     assert!(!stage.says(&text::translation::HEADING.to_string()));
-    assert!(stage.says(&text::rvc::WHAT.to_string()));
+    assert!(stage.says(&astarot_i18n::keys::cpui::first_run::RVC_SETUP.to_string()));
+    assert!(!stage.says(&text::rvc::WHAT.to_string()));
     let rvc = "Set up on the Voice changer (RVC) page";
     assert!(stage.find(Role::Button, rvc).is_some(), "{:?}", stage.nodes().iter().filter(|(_, n)| n.role() == Role::Button).map(|(_, n)| n.label().unwrap_or_default().to_owned()).collect::<Vec<_>>());
     stage.click(Role::Button, rvc);

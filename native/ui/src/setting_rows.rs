@@ -223,7 +223,7 @@ fn draw_switch_row(ui: &mut Ui<'_>, theme: &SegalTheme, page: &mut PageUi<'_>, w
     let mut pressed = false;
     let control = |ui: &mut Ui<'_>| {
         let mut focused = false;
-        ui.column().w_fill().gap(theme.spacing.xsmall).children(|ui| {
+        ui.column().w_fill().items_end().gap(theme.spacing.xsmall).children(|ui| {
             let mut shown = row.on;
             let response = scaled_switch(ui, theme, &mut shown, "", SwitchOptions { disabled, name: Some(&label), description: described.as_deref(), ..SwitchOptions::default() });
             land(ui, page, row.id, &response, disabled);
