@@ -1078,8 +1078,7 @@ fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
     stage.click(Role::Button, "Conversation log destination: Choose folder");
     let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
     stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![chosen.path().join("gone")]));
-    stage.frames(5);
-    assert!(stage.says("does not exist"), "the reason is said in words");
+    stage.frames_until("the missing pick is reported", |stage| stage.says("does not exist"));
     assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()), "the folder chosen before stays");
     // A folder that is not there is not sent: the core would put the logs back into the
     // default folder. Why is said, and the folder chosen stays; Escape puts it back in the
@@ -1089,8 +1088,7 @@ fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
     clear_field(&mut stage, folder);
     stage.type_text(&missing);
     stage.key(Key::Enter);
-    assert!(stage.says("does not exist"), "the reason is said in words");
-    stage.frames(5);
+    stage.frames_until("the missing typed folder is reported", |stage| stage.says("does not exist"));
     assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()), "the folder chosen stays");
     stage.key(Key::Escape);
     assert_eq!(stage.node(Role::TextInput, folder).value(), Some(chosen_path.as_str()));

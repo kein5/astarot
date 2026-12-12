@@ -630,6 +630,15 @@ impl SettingsApp {
             tray_mic_asked: false,
             ended: false,
         };
+        if crate::advanced_page::take_folder_interruption(&app.config.path()) {
+            app.notices.add(Notice {
+                tone: NoticeTone::Warning,
+                text: astarot_i18n::keys::cpui::LOG_FOLDER_INTERRUPTED.to_string(),
+                key: "log_folder_interrupted".into(),
+                sticky: true,
+                replaces: None,
+            });
+        }
         app.sync_from_config();
         app.startup_font_family = app.persisted_font_family.clone();
         let font = font_summary(&app.font_config);
@@ -2147,6 +2156,7 @@ impl App for SettingsApp {
         self.visibility_hotkey.observe(self.main_minimized);
         if !self.commands_waker_set {
             self.commands_waker_set = true;
+            self.advanced.set_folder_waker(app.waker());
             let waker = app.waker();
             self.platform.commands.set_waker(Arc::new(move || waker.wake()));
         }

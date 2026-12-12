@@ -3652,7 +3652,7 @@ first_run_setup:
     # Set up on their own pages (#1572): the voice changer and chat reading.
     rvc:
         heading: "ボイスチェンジャー（RVC）"
-        what: "「高度な設定」で実行環境と声のモデルを取得し、「ボイスチェンジャー」で選びます。"
+        what: "ボイスチェンジャーには、実行環境と声のモデルが要ります。そのページで準備してください。ここでは何もダウンロードしません。"
         action: "準備"
     ocr:
         heading: "チャット読み取り"
@@ -4377,6 +4377,7 @@ resource_forecast:
 # CPUIのアプリの画面（native/ui、native/ui-vr）の文言。TauriのUIにはない画面のもの。
 # TauriのUIにもある文言は、そちらのキー（studio.minimize など）を使う。
 cpui:
+    log_folder_interrupted: "ログの保存先の確認が中断されました。「高度な設定」でフォルダーを選び直してください。"
     usage_help: "用途に合わせて設定項目を表示します。パネルには6個のスイッチが残ります。非表示の項目も検索できます。"
     usage_button: "用途：{{names}}。表示する設定項目を選びます"
     rvc_group: "声の変換と出力"
@@ -4635,6 +4636,7 @@ cpui:
     # この画面の初回の準備（native/ui/src/first_run.rs）。ここでは何も取得しない。同意は各機能のページで求める。
     first_run:
         prepare_heading: "準備するもの"
+        rvc_setup: "「高度な設定」で実行環境と声のモデルを取得し、「ボイスチェンジャー」で選びます。"
         prepare_lead: "モデルを取得する前にライセンスとサイズを確認してください。ボイスチェンジャーのモデルは「高度な設定」で取得します。"
         language_later: "画面は、ASTAROT を再起動すると、この言語に変わります。"
         done_hint: "音声認識の準備ができていない間は、音声認識のページから初回の準備をもう一度開けます。"

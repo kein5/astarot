@@ -153,6 +153,36 @@ pub fn port_of(typed: &str) -> Option<u16> {
     typed.trim().parse::<u16>().ok().filter(|port| *port != 0)
 }
 
+type FolderResult = Result<String, &'static str>;
+
+/// The worker owns no page state. Publish the result before waking the app, even when
+/// no window draws and no tray clock is running.
+fn check_folder(path: String, waker: Option<cpui::Waker>) -> std::io::Result<std::sync::mpsc::Receiver<FolderResult>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::Builder::new().spawn(move || {
+        let result = match std::fs::metadata(&path) {
+            Ok(found) if found.is_dir() => Ok(path),
+            Ok(_) => Err("log_directory_not_directory"),
+            Err(_) => Err("log_directory_missing"),
+        };
+        if tx.send(result).is_ok() && let Some(waker) = waker {
+            waker.wake();
+        }
+    })?;
+    Ok(rx)
+}
+
+/// Only the fact of an interrupted check survives exit, never the proposed folder.
+fn interruption_marker(config_path: &std::path::Path) -> std::path::PathBuf {
+    config_path.with_file_name("config.json.log-folder-check-interrupted")
+}
+
+pub(crate) fn take_folder_interruption(config_path: &std::path::Path) -> bool {
+    let marker = interruption_marker(config_path);
+    std::fs::symlink_metadata(&marker).is_ok_and(|info| info.is_file() && info.len() == 0)
+        && std::fs::remove_file(marker).is_ok()
+}
+
 /// The page over a [`CoreLink`].
 #[derive(Default)]
 pub struct AdvancedPage {
@@ -160,7 +190,9 @@ pub struct AdvancedPage {
     texts: Texts,
     /// The change of the folder of the message logs: its refusal has words of its own.
     log_write: RequestSlot,
-    folder_check: Option<std::sync::mpsc::Receiver<Result<String, &'static str>>>,
+    folder_check: Option<std::sync::mpsc::Receiver<FolderResult>>,
+    folder_waker: Option<cpui::Waker>,
+    folder_interrupted: bool,
     /// Why the folder was not taken, in words.
     log_problem: Option<String>,
     /// The row whose folder the file manager was opened with.
@@ -180,6 +212,29 @@ pub struct AdvancedPage {
 impl AdvancedPage {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn set_folder_waker(&mut self, waker: cpui::Waker) {
+        self.folder_waker = Some(waker);
+    }
+
+    fn reset_for_core(&mut self, ready: bool) {
+        if ready != self.was_ready {
+            *self = Self {
+                was_ready: ready,
+                gpu: std::mem::take(&mut self.gpu),
+                folder_waker: self.folder_waker.take(),
+                folder_interrupted: self.folder_interrupted || self.folder_check.is_some(),
+                ..Self::default()
+            };
+        }
+    }
+
+    fn remember_interruption(&self, config_path: &std::path::Path) {
+        if self.folder_check.is_some() || self.folder_interrupted {
+            // Never overwrite an existing file, even if the state directory is shared.
+            let _ = std::fs::File::create_new(interruption_marker(config_path));
+        }
     }
 
     /// The changes of the rows on their way, for a test that refuses one.
@@ -230,9 +285,7 @@ impl AdvancedPage {
     /// while one is due.
     pub fn poll(&mut self, link: &CoreLink, dialogs: &dyn DialogService, now: Instant) -> Option<Duration> {
         let ready = link.is_ready();
-        if ready != self.was_ready {
-            *self = Self { was_ready: ready, gpu: std::mem::take(&mut self.gpu), ..Self::default() };
-        }
+        self.reset_for_core(ready);
         let wait = self.gpu.poll(link, now);
         self.servers.poll(link, dialogs);
         if !ready {
@@ -266,6 +319,12 @@ impl AdvancedPage {
     fn take_folder_check(&mut self, link: &CoreLink) {
         use std::sync::mpsc::TryRecvError;
         let Some(check) = &self.folder_check else { return };
+        if !link.is_ready() {
+            self.folder_check = None;
+            self.open_when_saved = false;
+            self.folder_interrupted = true;
+            return;
+        }
         let result = match check.try_recv() {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err("log_directory_missing"),
@@ -273,10 +332,10 @@ impl AdvancedPage {
         };
         self.folder_check = None;
         match result {
-            Ok(path) if link.is_ready() => self.save_log_folder(Some(link), Some(path)),
-            result => {
+            Ok(path) => self.save_log_folder(Some(link), Some(path)),
+            Err(code) => {
                 self.open_when_saved = false;
-                self.texts.set_problem(rows::LOG_FOLDER, Some(log_folder_words(result.err().unwrap_or("log_directory_missing"))));
+                self.texts.set_problem(rows::LOG_FOLDER, Some(log_folder_words(code)));
             }
         }
     }
@@ -318,7 +377,10 @@ impl AdvancedPage {
     /// change that is on its way.
     pub fn left_at_exit(&mut self, config: &Config, link: Option<&CoreLink>, wait: Duration) {
         self.left(config, link);
-        let Some(link) = link else { return };
+        let Some(link) = link else {
+            self.remember_interruption(&config.path());
+            return;
+        };
         let until = Instant::now() + wait;
         loop {
             self.writes.poll(link);
@@ -326,6 +388,7 @@ impl AdvancedPage {
             self.log_write.poll(link);
             let waits = self.writes.has_pending() || self.log_folder_is_pending() || self.servers.waits(link);
             if !waits || Instant::now() >= until {
+                self.remember_interruption(&config.path());
                 return;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -368,22 +431,20 @@ impl AdvancedPage {
             // The same folder with spaces around it: nothing changes, and the default stays
             // the default rather than becoming a folder of the user's.
             Ok(path) if path == in_use => {
+                self.folder_interrupted = false;
                 self.texts.set_problem(rows::LOG_FOLDER, None);
                 return FolderCommit::Same;
             }
             Ok(path) => {
-                if self.log_folder_is_pending() || link.is_none_or(|link| !link.is_ready()) {
+                if self.log_folder_is_pending() {
                     return FolderCommit::NotSent;
                 }
-                let (tx, rx) = std::sync::mpsc::channel();
-                if std::thread::Builder::new().spawn(move || {
-                    let result = match std::fs::metadata(&path) {
-                        Ok(found) if found.is_dir() => Ok(path),
-                        Ok(_) => Err("log_directory_not_directory"),
-                        Err(_) => Err("log_directory_missing"),
-                    };
-                    let _ = tx.send(result);
-                }).is_ok() {
+                if link.is_none_or(|link| !link.is_ready()) {
+                    self.folder_interrupted = true;
+                    return FolderCommit::NotSent;
+                }
+                if let Ok(rx) = check_folder(path, self.folder_waker.clone()) {
+                    self.folder_interrupted = false;
                     self.texts.set_problem(rows::LOG_FOLDER, None);
                     self.folder_check = Some(rx);
                     return FolderCommit::Sent;
@@ -398,10 +459,15 @@ impl AdvancedPage {
 
     /// Asks the core to keep the message logs in `folder`, or in the default folder for none.
     fn save_log_folder(&mut self, link: Option<&CoreLink>, folder: Option<String>) {
-        let Some(link) = link.filter(|link| link.is_ready()) else { return };
+        let Some(link) = link.filter(|link| link.is_ready()) else {
+            self.open_when_saved = false;
+            self.folder_interrupted = true;
+            return;
+        };
         if self.log_write.is_pending() {
             return;
         }
+        self.folder_interrupted = false;
         self.log_problem = None;
         self.log_write.send(link, &endpoint::set_data("path_logs"), Some(&json!(folder)));
         // Once answered, the field shows what the core kept.
@@ -465,7 +531,8 @@ impl AdvancedPage {
                             open_logs = button(ui, log_text::OPEN_FOLDER.to_string(), !ready || log_pending || self.writes.is_pending(OPEN_LOG_FOLDER));
                         });
                         // What was typed and not sent, before what the core said.
-                        let problem = self.texts.problem(rows::LOG_FOLDER).or(self.log_problem.as_deref()).or(self.writes.refusal(OPEN_LOG_FOLDER));
+                        let interrupted = self.folder_interrupted.then(|| astarot_i18n::keys::cpui::LOG_FOLDER_INTERRUPTED.to_string());
+                        let problem = self.texts.problem(rows::LOG_FOLDER).or(interrupted.as_deref()).or(self.log_problem.as_deref()).or(self.writes.refusal(OPEN_LOG_FOLDER));
                         said_under(ui, theme, None, problem);
                         said_opened(ui, OPEN_LOG_FOLDER);
                     });
@@ -700,6 +767,42 @@ impl AdvancedPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_result_is_ready_when_the_app_wakes_without_a_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_string_lossy().into_owned();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let waker = cpui::Waker::new(move || { let _ = tx.send(()); });
+        let result = check_folder(path.clone(), Some(waker)).unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).expect("worker wakes the app");
+        assert_eq!(result.try_recv(), Ok(Ok(path)));
+    }
+
+    #[test]
+    fn stopping_the_core_cancels_the_open_and_reports_the_unsent_folder_after_reconnect() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut page = AdvancedPage { was_ready: true, folder_check: Some(rx), open_when_saved: true, ..AdvancedPage::default() };
+        page.reset_for_core(false);
+        assert!(tx.send(Ok("late".into())).is_err());
+        page.reset_for_core(true);
+        assert!(page.folder_interrupted);
+        assert!(!page.open_when_saved);
+        assert!(!page.log_folder_is_pending());
+    }
+
+    #[test]
+    fn an_unfinished_check_at_exit_leaves_one_notice_without_a_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.json");
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let page = AdvancedPage { folder_check: Some(rx), ..AdvancedPage::default() };
+        page.remember_interruption(&config);
+        assert!(take_folder_interruption(&config));
+        assert!(!take_folder_interruption(&config));
+        AdvancedPage::default().remember_interruption(&config);
+        assert!(!take_folder_interruption(&config));
+    }
 
     #[test]
     fn a_slow_folder_does_not_block_gpu_updates() {

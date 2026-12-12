@@ -3664,7 +3664,7 @@ first_run_setup:
     # Set up on their own pages (#1572): the voice changer and chat reading.
     rvc:
         heading: "Voice changer (RVC)"
-        what: "Download the runtime and voice model in Advanced settings, then choose them in Voice changer."
+        what: "The voice changer needs its runtime and a voice model. Set them up on its page; nothing is downloaded here."
         action: "Set up"
     ocr:
         heading: "Chat reading"
@@ -4391,6 +4391,7 @@ resource_forecast:
 # The screens of the CPUI app (native/ui, native/ui-vr), which the Tauri UI does not have. Text
 # that the Tauri UI has too is used from its own key (studio.minimize and the like).
 cpui:
+    log_folder_interrupted: "The log folder check was interrupted. Choose the folder again in Advanced settings."
     usage_help: "Your choices filter Settings. The control panel keeps all six switches. Search finds hidden settings too."
     usage_button: "Used for: {{names}}. Choose which settings to show"
     rvc_group: "Voice conversion and output"
@@ -4651,6 +4652,7 @@ cpui:
     # itself: each feature's page asks for the consent.
     first_run:
         prepare_heading: "What to prepare"
+        rvc_setup: "Download the runtime and voice model in Advanced settings, then choose them in Voice changer."
         prepare_lead: "Check the license and size before downloading each model. For Voice changer, open Advanced settings."
         language_later: "The screen changes to this language after ASTAROT restarts."
         done_hint: "You can open First-run setup again on the Speech recognition page while speech recognition is not set up."
