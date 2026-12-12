@@ -2782,7 +2782,7 @@ model_downloads:
     notice_silero: "speech.cpp 0.8.0以降用の、言語を問わず発話区間を検出するVADモデルです。Silero Team提供、sakasegawa変換、MITです。"
     asr_requirements: "同梱ASRサーバーにはVADのモデルも要ります。VADのモデルがまだなければ、音声認識のモデルと一緒に取ります。取得が終わっただけでは認識を始めません。"
     # A recognition model's review that takes the VAD with it (#1266).
-    check_vad: "Silero VAD は取得済みです。ファイルを照合して音声認識に使う設定にします。"
+    check_vad: "Silero VADは取得済みです。ファイルを照合して音声認識に使う設定にします。"
     apply_after_download: "検証が終わると、このモデルを使う設定になります。サーバーは起動しません。"
     with_vad: "同梱ASRサーバーにはVADのモデルも要るので、一緒に取ります。"
     # #517: 認識モデルと一緒に取るVADを始められなかった。理由は model_downloads.errors の文。
