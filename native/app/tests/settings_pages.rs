@@ -2281,6 +2281,7 @@ fn rvc_a_change_on_its_way_when_the_core_ends_is_not_waited_for() {
 /// the tooltip shows.
 #[test]
 fn a_control_that_opens_its_rows_tooltip_is_described_by_its_words() {
+    let _language = astarot_i18n::testing::use_language("en");
     use astarot_ui::settings_frame::{PAGES, SETTINGS};
     let run = Run::start_with(|settings, _| {
         settings["EXPERIMENTAL_FEATURES"] = serde_json::json!({ "saved_phrases": true, "talk_ai_proxy": true, "avatar_parameters": true });
