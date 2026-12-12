@@ -2446,6 +2446,7 @@ fn listening_can_clear_a_whitespace_only_override_with_the_keyboard() {
     let config = run.link.backend().core().config();
     config.update("SPEECH_SERVER_SETTINGS", |saved| {
         let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = serde_json::json!("mic.gguf");
         next["profiles"]["asr"]["listening_model"] = serde_json::json!(" ");
         next
     });
@@ -2458,5 +2459,23 @@ fn listening_can_clear_a_whitespace_only_override_with_the_keyboard() {
     });
     stage.key(Key::Up);
     stage.frames_until("Listening shares the mic model", |_| path() == "");
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn listening_shows_why_it_cannot_share_an_unset_mic_model() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let config = run.link.backend().core().config();
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["model"] = serde_json::json!("  ");
+        next["profiles"]["asr"]["listening_model"] = serde_json::json!("listening.gguf");
+        next
+    });
+    let stage = stage_on(&run, PageId::Transcription);
+    assert!(stage.node(Role::ComboBox, "Listening's model").is_disabled());
+    assert!(stage.says("Choose a model for Mic input before sharing it with Listening."));
     assert!(run.link.shutdown(TIMEOUT));
 }

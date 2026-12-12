@@ -498,6 +498,9 @@ fn set_settings(core: &Core, change: Option<SpeechServerSettingsChange>) -> Repl
             if saved.profile(Profile::Asr).listening_model != expected {
                 return refused(409, UiErrorCode::SettingsChanged.as_str());
             }
+            if saved.profile(Profile::Asr).model.trim().is_empty() {
+                return refused(409, UiErrorCode::RealtimeAsrModelMissing.as_str());
+            }
             if core.listening_model_busy() {
                 return refused(409, UiErrorCode::ModelTargetBusy.as_str());
             }

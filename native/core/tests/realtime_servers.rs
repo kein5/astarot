@@ -223,6 +223,24 @@ fn the_launch_starts_each_switchs_server_and_the_switch_takes_it_over() {
 }
 
 #[test]
+fn sharing_an_unset_mic_model_keeps_the_listening_override() {
+    let run = Run::start("", "asr_listen");
+    let endpoint = "/set/data/speech_server_settings";
+    for mic in ["", "  "] {
+        let before = run.ui.ok(endpoint, Some(json!({"profiles":{"asr":{"model":mic}}})));
+        let path = &before["profiles"]["asr"]["listening_model"];
+        assert_ne!(path, "");
+        let reply = run.ui.request(endpoint, Some(json!({
+            "profiles": {"asr": {"listening_model": ""}},
+            "expected_listening_model": path,
+        })));
+        assert_eq!((reply["status"].clone(), error_code(&reply)), (json!(409), "realtime_asr_model_missing"));
+        assert_eq!(run.ui.ok("/get/data/speech_server_settings", None), before);
+    }
+    run.ui.stop();
+}
+
+#[test]
 fn clearing_listenings_override_rejects_an_intervening_edit() {
     let run = Run::start("asr_mic", "asr_listen");
     let endpoint = "/set/data/speech_server_settings";

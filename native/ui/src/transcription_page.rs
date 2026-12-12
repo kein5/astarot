@@ -663,7 +663,11 @@ impl TranscriptionPage {
             None => realtime_text::LISTENING_SAME.to_string(),
         };
         let listening_apart = !listening_path.is_empty();
-        let mut listening_options: Vec<(String, String)> = vec![(String::new(), same_label)];
+        let missing_mic = listening_apart && mic_path.is_empty();
+        let mut listening_options = Vec::new();
+        if !missing_mic {
+            listening_options.push((String::new(), same_label));
+        }
         let listening_value = if !listening_apart {
             String::new()
         } else if let Some((id, _)) = &listening_match {
@@ -679,6 +683,7 @@ impl TranscriptionPage {
         }
         let listening_pending = self.writes.is_pending(rows::LISTENING_MODEL);
         let listening_refusal = match self.writes.refusal_code(rows::LISTENING_MODEL) {
+            Some("realtime_asr_model_missing") => Some(source_models::MIC_REQUIRED.to_string()),
             Some(code @ ("settings_changed" | "model_target_busy")) => Some(crate::model_downloads::error_words(code)),
             _ => self.writes.refusal(rows::LISTENING_MODEL).map(str::to_owned),
         };
@@ -688,7 +693,7 @@ impl TranscriptionPage {
         }
         let listening_busy = link.is_some_and(|link| link.backend().core().listening_model_busy());
         let listening_disabled = !ready || applying || listening_pending || listening_busy
-            || (!listening_apart && (servers_busy || downloaded.is_empty()));
+            || listening_options.len() < 2;
         let listening_row = ChoiceRow {
             id: rows::LISTENING_MODEL,
             label: realtime_text::LISTENING_MODEL,
@@ -717,6 +722,9 @@ impl TranscriptionPage {
             ui.request_repaint();
         }
 
+        if missing_mic && listening_refusal.is_none() {
+            status_readout(ui, theme, ReadoutTone::Info, &source_models::MIC_REQUIRED.to_string());
+        }
         if downloaded.is_empty() && !self.downloads.models().is_empty() {
             describe(ui, theme, &source_models::NONE_ON_PC.to_string());
         }

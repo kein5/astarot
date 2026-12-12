@@ -443,6 +443,7 @@ struct CompanionVad {
 
 // A progress timeout releases the controls, but does not revoke an accepted selection.
 struct PausedSelection {
+    replacements: BTreeSet<RequestId>,
     refreshed: bool,
     pending: Option<PendingApply>,
     companion: Option<CompanionVad>,
@@ -837,12 +838,19 @@ impl ModelDownloads {
             self.followups.push_front(cv);
         }
         if pending.is_some() || companion.is_some() {
-            self.paused = Some(PausedSelection { refreshed: false, pending, companion });
+            self.paused = Some(PausedSelection { replacements: BTreeSet::new(), refreshed: false, pending, companion });
         }
         self.refusal = Some(Refusal::Code("model_progress_unavailable".into()));
     }
 
     fn resume_selection(&mut self) {
+        // A timed-out direct apply can still commit. Its reply wakes the app.
+        if let Some(paused) = &mut self.paused {
+            paused.replacements.retain(|id| self.applying.iter().any(|apply| apply.request_id == *id));
+            if !paused.replacements.is_empty() {
+                return;
+            }
+        }
         if self.released_job.is_some() || self.fetch.is_pending() || self.cancellation.is_pending()
             || self.pending_apply.is_some() || self.companion_vad.is_some() || self.starting_companion.is_some()
         {
@@ -1086,7 +1094,7 @@ impl ModelDownloads {
             .min().unwrap_or(POLL_EVERY);
         let queued = self.late_starts.iter().any(|late| !link.is_pending(late.request));
         let tracking = self.fetch.should_read_progress(self.jobs.values().any(Job::is_active));
-        let resume = self.paused.as_ref().is_some_and(|p| p.refreshed) && self.released_job.is_none();
+        let resume = self.paused.as_ref().is_some_and(|p| p.refreshed && p.replacements.is_empty()) && self.released_job.is_none();
         (queued || resume || self.is_busy() || tracking).then_some(deadline.min(POLL_EVERY))
     }
 
@@ -1188,6 +1196,7 @@ impl ModelDownloads {
         // A later state read can supersede the job, but cannot undo this commit.
         let job = &state["jobs"][&apply.id];
         if job["job_id"] == apply.job_id && job["phase"] == "applied" {
+            self.paused.take_if(|p| p.replacements.contains(&apply.request_id));
             if state["engine_selection_failed"] == true {
                 self.engine_selection_failed = true;
             }
@@ -1201,7 +1210,7 @@ impl ModelDownloads {
         }
     }
 
-    fn send_apply(&mut self, link: &CoreLink, pending: PendingApply, job_id: &str, now: Instant) {
+    fn send_apply(&mut self, link: &CoreLink, pending: PendingApply, job_id: &str, now: Instant) -> RequestId {
         let PendingApply { id, target, expected, speaker, retry_vad, .. } = pending;
         let (id, target) = (id.as_str(), target.as_str());
         self.late_failure.take_if(|(model, _)| model == id);
@@ -1220,6 +1229,7 @@ impl ModelDownloads {
             id: id.to_owned(), job_id: job_id.to_owned(),
             expected, request_id, slot, sent: now, expired: false, retry_vad, companion,
         });
+        request_id
     }
 
     /// Uses a downloaded or verified model: applies it directly if its job is already `ready`, or
@@ -1235,8 +1245,10 @@ impl ModelDownloads {
         let pa = PendingApply { id: id.to_owned(), target: model.target, speaker, retry_vad: false, job_id: None, expected };
         if let Some(job) = self.jobs.get(id).filter(|job| job.phase == "ready").cloned() {
             self.refusal = None;
-            self.paused = None;
-            self.send_apply(link, pa, &job.job_id, now);
+            let request = self.send_apply(link, pa, &job.job_id, now);
+            if let Some(paused) = &mut self.paused {
+                paused.replacements.insert(request);
+            }
             return true;
         }
         if !self.is_downloaded(id) { return false; }
@@ -2297,6 +2309,33 @@ mod tests {
             vad_id: "vad".into(), check_only: false, attempts: 0,
             catalog_version: "v1".into(), job_id: Some("first".into()),
         };
+        for committed in [false, true] {
+            let mut list = ModelDownloads::default();
+            list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"downloading"}}}));
+            list.pending_apply = Some(pending.clone());
+            list.companion_vad = Some(companion.clone());
+            list.abandon_stalled_progress();
+            let request_id = RequestId::for_test(7);
+            list.paused.as_mut().unwrap().replacements.insert(request_id);
+            list.applying.push(ApplyRequest {
+                id: "other".into(), job_id: "second".into(), request_id, slot: RequestSlot::default(),
+                sent: Instant::now(), expired: true, retry_vad: false, companion: None, expected: Value::Null,
+            });
+            list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"ready"}}}));
+            list.resume_selection();
+            assert!(list.pending_apply.is_none() && list.companion_vad.is_none());
+            let apply = list.applying.pop().unwrap();
+            if committed {
+                list.finish_apply(apply, &json!({"jobs":{
+                    "other":{"job_id":"second","phase":"applied"}, "asr":{"job_id":"first","phase":"ready"}
+                }}));
+            } else {
+                list.record_late_failure("other", request_id, "download_busy");
+            }
+            list.resume_selection();
+            assert_eq!(list.pending_apply, (!committed).then(|| pending.clone()));
+            assert_eq!(list.companion_vad, (!committed).then(|| companion.clone()));
+        }
         for replaced in [false, true] {
             let mut list = ModelDownloads::default();
             list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"verifying"}}}));

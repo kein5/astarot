@@ -2057,6 +2057,7 @@ realtime:
 
 # #1308 ★1: each input's speech recognition model on the bundled server, side by side.
 source_models:
+  mic_required: "Choose a model for Mic input before sharing it with Listening."
   title: "Each input's speech recognition model"
   mic: "Mic input's model"
   help: "Choose a downloaded model. You can get more from the list below."
