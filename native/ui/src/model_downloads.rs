@@ -467,6 +467,7 @@ struct ApplyResult {
 }
 
 enum Refusal {
+    Progress { model: String, job: String },
     Code(String),
     // The same model and job can be retried before an earlier reply arrives.
     Unconfirmed(RequestId),
@@ -635,7 +636,8 @@ impl ModelDownloads {
         let mut paths = self.resolved.borrow_mut();
         for path in [saved, downloaded] {
             if !paths.contains_key(path) {
-                paths.insert(path.to_owned(), std::fs::canonicalize(path).ok());
+                let expanded = astarot_core::controller::speech::expand_model_path(path);
+                paths.insert(path.to_owned(), std::fs::canonicalize(expanded).ok());
             }
         }
         paths[saved].is_some() && paths[saved] == paths[downloaded]
@@ -698,6 +700,7 @@ impl ModelDownloads {
         }
         match &self.refusal {
             Some(Refusal::Code(code)) => messages.push(error_words(code)),
+            Some(Refusal::Progress { .. }) => messages.push(error_words("model_progress_waiting")),
             Some(Refusal::Unconfirmed(id)) if self.applying.iter().any(|apply| apply.request_id == *id) => {
                 messages.push(error_words("model_apply_unconfirmed"));
             }
@@ -848,6 +851,9 @@ impl ModelDownloads {
     }
 
     fn finish_late_command(&mut self, id: RequestId, error: Option<String>) {
+        if error.as_deref() == Some("model_not_downloaded") {
+            self.fetch.read_state_again();
+        }
         if matches!(self.refusal, Some(Refusal::Unconfirmed(request)) if request == id) {
             self.refusal = error.map(Refusal::Code);
         }
@@ -856,17 +862,24 @@ impl ModelDownloads {
     fn abandon_stalled_progress(&mut self) {
         // The core runs one job at a time. Keep its identity and the cancel
         // action even when progress can no longer hold up other controls.
-        if let Some((id, job)) = self.jobs.iter().find(|(_, job)| job.is_active()) {
-            self.released_job = Some((id.clone(), job.job_id.clone()));
+        let active = self.jobs.iter().find(|(_, job)| job.is_active())
+            .map(|(id, job)| (id.clone(), job.job_id.clone()));
+        if active.is_some() {
+            self.released_job.clone_from(&active);
         }
         let pending = self.pending_apply.take_if(|pa| pa.job_id.is_some());
         let companion = self.companion_vad.take_if(|cv| cv.job_id.is_some());
-        // Preserve the reviewed pair, including a VAD already downloading.
+        // Preserve each automatic recognition step, even without a companion.
         // Only its original job can authorize the next step after recovery.
-        if companion.is_some() || pending.as_ref().is_some_and(|pa| pa.target == "vad" && pa.retry_if_busy) {
+        if companion.is_some() || pending.as_ref().is_some_and(|pa| pa.retry_if_busy) {
             self.followups.push_front(Followup { companion, pending });
         }
-        self.refusal = Some(Refusal::Code("model_progress_unavailable".into()));
+        if self.refusal.is_none() {
+            self.refusal = Some(match active {
+                Some((model, job)) if self.queued_followup() => Refusal::Progress { model, job },
+                _ => Refusal::Code("model_progress_unavailable".into()),
+            });
+        }
     }
 
     fn expire_retry(&mut self, now: Instant) {
@@ -1339,6 +1352,9 @@ impl ModelDownloads {
 
     /// The start, check, apply or cancel was refused, or is unconfirmed.
     fn refused(&mut self, code: String) {
+        if code == "model_not_downloaded" {
+            self.fetch.read_state_again();
+        }
         // The companion workflow retries busy starts and reports the final
         // failure on the model row. Do not overwrite another request's notice.
         if code != "download_busy" || self.starting_companion.is_none() {
@@ -1372,6 +1388,11 @@ impl ModelDownloads {
                 self.companion_error = None;
             }
             self.jobs = jobs.iter().filter_map(|(id, job)| Some((id.clone(), Job::parse(job)?))).collect();
+            if let Some(Refusal::Progress { model, job }) = &self.refusal
+                && self.jobs.get(model).is_some_and(|current| current.job_id == *job)
+            {
+                self.refusal = None;
+            }
         }
         for (id, job) in &self.jobs {
             if job.phase == "failed" && matches!(job.error_code.as_deref(), Some("model_files_changed" | "model_not_downloaded")) {
@@ -2407,6 +2428,46 @@ mod tests {
     }
 
     #[test]
+    fn a_home_relative_path_matches_the_servers_absolute_model_path() {
+        let downloads = ModelDownloads::default();
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap();
+        assert!(downloads.same_file("~/.", std::path::Path::new(&home).to_str().unwrap()));
+    }
+
+    #[test]
+    fn a_first_recognizer_with_vad_already_set_survives_a_progress_outage() {
+        let mut downloads = ModelDownloads::default();
+        downloads.apply_state(&json!({"jobs":{"asr":{"job_id":"a","phase":"downloading"}}}));
+        downloads.pending_apply = Some(PendingApply {
+            id: "asr".into(), target: "asr".into(), speaker: false, retry_if_busy: true,
+            job_id: Some("a".into()), expected: json!({"model":""}),
+        });
+        downloads.abandon_stalled_progress();
+        assert!(!downloads.is_busy() && downloads.has_workflow());
+        assert!(downloads.refusal().is_some());
+        downloads.apply_state(&json!({"jobs":{"asr":{"job_id":"a","phase":"ready"}}}));
+        assert!(downloads.refusal().is_none());
+        downloads.restore_followup(Instant::now());
+        assert_eq!(downloads.pending_apply.unwrap().job_id.as_deref(), Some("a"));
+        assert!(downloads.companion_vad.is_none());
+    }
+
+    #[test]
+    fn progress_recovery_leaves_other_requests_and_terminal_failures_visible() {
+        let mut downloads = ModelDownloads::default();
+        let state = json!({"jobs":{"asr":{"job_id":"a","phase":"ready"}}});
+        downloads.refusal = Some(Refusal::Progress { model: "asr".into(), job: "other".into() });
+        downloads.apply_state(&state);
+        assert!(downloads.refusal().is_some());
+        downloads.refusal = Some(Refusal::Code("model_progress_unavailable".into()));
+        downloads.apply_state(&state);
+        assert!(downloads.refusal().is_some());
+        downloads.refusal = Some(Refusal::Unconfirmed(RequestId::for_test(3)));
+        downloads.apply_state(&state);
+        assert!(downloads.refusal().is_some());
+    }
+
+    #[test]
     fn an_unfinished_asr_and_its_reviewed_vad_resume_together_after_progress_returns() {
         let mut downloads = ModelDownloads::default();
         downloads.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"downloading"}}}));
@@ -2422,7 +2483,9 @@ mod tests {
         assert!(!downloads.is_busy() && downloads.has_workflow());
         assert!(!downloads.restore_followup(Instant::now()));
         assert!(downloads.pending_apply.is_none());
+        assert!(downloads.refusal().is_some());
         downloads.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"ready"}}}));
+        assert!(downloads.refusal().is_none());
         assert!(!downloads.restore_followup(Instant::now()));
         assert_eq!(downloads.pending_apply.unwrap().job_id.as_deref(), Some("first"));
         assert_eq!(downloads.companion_vad.unwrap().job_id.as_deref(), Some("first"));

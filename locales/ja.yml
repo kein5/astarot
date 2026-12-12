@@ -2866,6 +2866,7 @@ model_downloads:
         model_download_restriction_unacknowledged: "このモデルのライセンスには利用の制限があります。取得内容の確認をもう一度開き、その制限のチェックも入れてください。"
         stale_job: "この取得要求は古くなっています。状態を再確認してください。"
         downloads_closed: "ASTAROTの処理部分が終了の途中のため取得できません。"
+        model_progress_waiting: "取得状況の更新を待っています。ほかの操作は引き続き使えます。"
         model_progress_unavailable: "取得状況を確認できませんでした。モデルの状態を確認してから、もう一度選んでください。"
         engine_selection_failed: "モデルを保存しました。「音声認識（ASR）」でエンジンを選んで設定を完了してください。"
         download_apply_failed: "モデルパスを保存できませんでした。ファイルのアクセス権を確認してください。"
