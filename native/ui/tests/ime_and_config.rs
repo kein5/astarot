@@ -92,7 +92,12 @@ fn ime_preedit_clause_commit_and_ime_area_work_with_real_core_config() {
     let dir = tempfile::tempdir().expect("tempdir");
     let config = open_temp_config(dir.path());
     let platform = Platform::noop("0.8.0-cpui-test", true);
-    let font_config = FontConfig::default();
+    // The underline is clipped to the input line. Keep its baseline and descent consistent
+    // across runners by using the same Japanese font as the packaged app.
+    let font_config = FontConfig::default().with_strategy(FontStrategy::FontFile {
+        path: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts/NotoSansJP[wght].ttf"),
+        fallback_os: false,
+    });
     let font_set = font_config.to_cpui_font_set();
     let theme = SegalTheme::dark_studio().with_reduced_motion(true);
 
