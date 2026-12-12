@@ -46,6 +46,7 @@ pub(crate) struct Fetch {
     // Refresh requests can reset state_asked without extending an in-flight read.
     state_sent: Option<Instant>,
     missed_reads: u8,
+    progress_paused: bool,
     /// The newest state taken, by the core's number for it.
     observation: Option<u128>,
     /// The start or the stop on its way, and when it was sent.
@@ -105,6 +106,9 @@ impl Fetch {
         {
             return false;
         }
+        // A command reply can report a new job in the frame a progress read expires.
+        self.missed_reads = 0;
+        self.progress_paused = false;
         if observation.is_some() {
             self.observation = observation;
         }
@@ -121,10 +125,7 @@ impl Fetch {
         if let Some(reply) = self.state_read.poll(link) {
             self.state_sent = None;
             match reply.outcome {
-                Ok(state) => {
-                    self.missed_reads = 0;
-                    states.push(state);
-                }
+                Ok(state) => states.push(state),
                 Err(_) => self.missed_state(),
             }
         } else {
@@ -168,6 +169,10 @@ impl Fetch {
         answers
     }
 
+    pub fn should_read_progress(&self, busy: bool) -> bool {
+        !self.progress_paused && (self.state_asked.is_none() || busy)
+    }
+
     fn expire_state(&mut self, now: Instant) {
         if self.state_sent.is_some_and(|sent| now.saturating_duration_since(sent) >= REQUEST_WAIT) {
             self.state_read.cancel();
@@ -186,6 +191,7 @@ impl Fetch {
     pub fn progress_unavailable(&mut self) -> bool {
         if self.missed_reads < 2 { return false; }
         self.missed_reads = 0;
+        self.progress_paused = true;
         true
     }
 
@@ -196,8 +202,9 @@ impl Fetch {
             self.catalog_asked = true;
             self.catalog_read.send(link, &endpoint::get_data(catalog), None);
         }
+        if self.progress_paused { return None; }
         let due = self.state_asked.is_none_or(|asked| now.saturating_duration_since(asked) >= POLL_EVERY);
-        if (self.state_asked.is_none() || busy) && due && !self.state_read.is_pending() {
+        if self.should_read_progress(busy) && due && !self.state_read.is_pending() {
             self.state_asked = Some(now);
             self.state_sent = Some(now);
             self.state_read.send(link, &endpoint::get_data(state), None);
@@ -216,6 +223,7 @@ impl Fetch {
     /// Reads the state again at the next look: a screen that is shown again may have missed a
     /// download made from another screen.
     pub fn read_state_again(&mut self) {
+        self.progress_paused = false;
         self.state_asked = None;
     }
 
@@ -323,11 +331,11 @@ pub(crate) use fetched;
 /// runs, and takes the answers. Starts nothing. A core that came or went starts the list anew.
 /// Returns how long until the next read is due, or none while nothing runs.
 pub(crate) fn poll<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant) -> Option<Duration> {
-    poll_while(list, link, now, T::is_busy)
+    poll_while(list, link, now, |list| list.is_busy())
 }
 
 /// Reading progress can outlive the timeout that releases a page's controls.
-pub(crate) fn poll_while<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant, keep_reading: impl FnOnce(&T) -> bool) -> Option<Duration> {
+pub(crate) fn poll_while<T: Fetched>(list: &mut T, link: &CoreLink, now: Instant, keep_reading: impl FnOnce(&mut T) -> bool) -> Option<Duration> {
     let ready = link.is_ready();
     if ready != list.fetch().was_ready {
         *list = T::default();
@@ -468,6 +476,20 @@ mod tests {
         fetch.read_state_again();
         fetch.expire_state(now + REQUEST_WAIT * 2);
         assert!(fetch.progress_unavailable());
+        assert!(!fetch.should_read_progress(true), "no third read while the job is still active");
+        assert!(!fetch.progress_unavailable());
+        assert!(!fetch.should_read_progress(true));
+        fetch.read_state_again();
+        assert!(fetch.should_read_progress(false));
+    }
+
+    #[test]
+    fn a_fresh_check_reply_supersedes_a_progress_timeout_in_the_same_frame() {
+        let mut fetch = Fetch { missed_reads: 2, observation: Some(3), ..Fetch::default() };
+        assert!(!fetch.is_newer(&json!({"observation_id":"2"})));
+        assert_eq!(fetch.missed_reads, 2);
+        let check = json!({"observation_id":"4", "jobs":{"voice":{"job_id":"new","phase":"verifying"}}});
+        assert!(fetch.is_newer(&check));
         assert!(!fetch.progress_unavailable());
     }
 }

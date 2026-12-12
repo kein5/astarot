@@ -739,6 +739,10 @@ impl ModelDownloads {
         }
         let cancel_expired = self.cancellation.expire_model_command(now, |id| link.is_pending(id));
         let wait = fetch_flow::poll_while(self, link, now, |list| {
+            // Decide whether to stop before poll_while schedules another read.
+            if list.fetch.progress_unavailable() {
+                list.abandon_stalled_progress();
+            }
             list.is_busy() || list.jobs.values().any(Job::is_active)
         });
         if !link.is_ready() {
@@ -748,9 +752,6 @@ impl ModelDownloads {
         if interrupted {
             self.interrupted = false;
             self.refusal = Some(Refusal::Code("model_selection_interrupted".into()));
-        }
-        if self.fetch.progress_unavailable() {
-            self.abandon_stalled_progress();
         }
         let cancel = self.cancellation.take(link, now);
         for state in cancel.states {
@@ -980,8 +981,9 @@ impl ModelDownloads {
             match self.jobs.get(&cv.after_model).filter(|job| Some(&job.job_id) == cv.job_id.as_ref()) {
                 job if cv.asr_settled || job.is_some_and(|job| matches!(job.phase.as_str(), "ready" | "applied")) => {
                     self.companion_vad = None;
-                    let still_missing = config.is_none_or(|config| asr_field_empty(config, "vad_model"));
-                    if still_missing {
+                    // Test and compare the same saved value, including any whitespace.
+                    let expected = config.and_then(|c| expected_of(c, "vad", false)).unwrap_or_else(|| json!({"model": ""}));
+                    if expected["model"].as_str().is_some_and(|path| path.trim().is_empty()) {
                         cv.check_only |= self.is_downloaded(&cv.vad_id) && !self.unusable(&cv.vad_id);
                         if cv.check_only {
                             let req = json!({ "id": cv.vad_id, "catalog_version": cv.catalog_version });
@@ -995,7 +997,7 @@ impl ModelDownloads {
                             target: "vad".to_owned(),
                             speaker: false,
                             job_id: None,
-                            expected: json!({"model": ""}),
+                            expected,
                         });
                         cv.attempts += 1;
                         self.starting_companion = Some(cv);
@@ -1018,7 +1020,8 @@ impl ModelDownloads {
             .map(|apply| REQUEST_WAIT.saturating_sub(now.saturating_duration_since(apply.sent)))
             .min().unwrap_or(POLL_EVERY);
         let queued = self.late_starts.iter().any(|late| !link.is_pending(late.request));
-        (queued || self.is_busy() || self.jobs.values().any(Job::is_active) || self.companion_vad.is_some()).then_some(deadline.min(POLL_EVERY))
+        let tracking = self.fetch.should_read_progress(self.jobs.values().any(Job::is_active));
+        (queued || self.is_busy() || tracking || self.companion_vad.is_some()).then_some(deadline.min(POLL_EVERY))
     }
 
     fn poll_applies(&mut self, link: &CoreLink, now: Instant) {

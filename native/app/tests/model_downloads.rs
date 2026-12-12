@@ -523,9 +523,24 @@ fn choosing_downloaded_speech_models_updates_the_saved_profiles_and_unblocks_bot
 
 #[test]
 fn the_first_recognition_review_covers_vad_and_finishes_after_leaving_the_page() {
+    check_background_vad("");
+}
+
+#[test]
+fn the_companion_vad_compares_the_exact_blank_path() {
+    check_background_vad("  ");
+}
+
+fn check_background_vad(saved_path: &str) {
     use astarot_ui::transcription_page::TranscriptionPage;
     let run = speech_run();
     let config = run.link.backend().core().config();
+    config.update("SPEECH_SERVER_SETTINGS", |saved| {
+        let mut next = saved.clone();
+        next["profiles"]["asr"]["vad_model"] = json!(saved_path);
+        next
+    });
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["vad_model"], saved_path);
     let mut page = TranscriptionPage::new();
     eventually("the page has a catalog", || {
         page.poll(&run.link, config, Instant::now());
@@ -544,6 +559,8 @@ fn the_first_recognition_review_covers_vad_and_finishes_after_leaving_the_page()
     for id in ["test-asr", "test-vad"] {
         assert_eq!(page.downloads_mut().job(id).unwrap().phase, "applied");
     }
+    let path = page.downloads_mut().downloaded_path("test-vad", "model").unwrap();
+    assert_eq!(config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"]["vad_model"], path);
     assert_eq!(config.transcription().engine.as_deref(), Some("SpeechCpp"));
     assert_eq!(run.received().iter().filter(|line| line.contains("start_model_download")).count(), 2);
     assert!(run.link.shutdown(TIMEOUT));
