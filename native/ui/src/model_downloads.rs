@@ -416,6 +416,8 @@ impl RowAction {
 /// A check or download whose ready job will be applied automatically once verified.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PendingApply {
+    /// The user chose an installed model, possibly requiring a local check.
+    explicit: bool,
     id: String,
     target: String,
     speaker: bool,
@@ -439,6 +441,14 @@ struct CompanionVad {
     job_id: Option<String>,
 }
 
+// A progress timeout releases the controls, but does not revoke an accepted selection.
+struct PausedSelection {
+    replacements: BTreeSet<RequestId>,
+    refreshed: bool,
+    pending: Option<PendingApply>,
+    companion: Option<CompanionVad>,
+}
+
 // A previously consented download, distinct from a local file check.
 struct LateStart {
     request: RequestId,
@@ -450,6 +460,7 @@ struct LateStart {
 
 #[derive(Clone)]
 struct ApplyRetry {
+    expected: Value,
     id: String,
     job_id: String,
     target: String,
@@ -476,6 +487,7 @@ enum Refusal {
 // An apply may finish after the UI has released its controls. Keep its own
 // reply and the VAD consent tied to that request, independent of later jobs.
 struct ApplyRequest {
+    expected: Value,
     destination: String,
     request_id: RequestId,
     id: String,
@@ -529,7 +541,7 @@ pub struct ModelDownloads {
     // Resolve aliases once per state snapshot, not on every frame.
     resolved: std::cell::RefCell<HashMap<String, Option<std::path::PathBuf>>>,
     /// Verified models on this PC: `id -> { role: path }`.
-    downloaded: HashMap<String, HashMap<String, String>>,
+    downloaded: Option<HashMap<String, HashMap<String, String>>>,
     /// Files the server could not read or the core found damaged during apply.
     unreadable: BTreeSet<String>,
     /// The reads, and the start, check, apply or cancel on its way.
@@ -537,6 +549,7 @@ pub struct ModelDownloads {
     // Cancellation must not discard the apply reply while the core rechecks a file.
     cancellation: Fetch,
     cancelling_job: Option<(String, String)>,
+    paused: Option<PausedSelection>,
     released_job: Option<(String, String)>,
     // Per settings field, keep only the newest completed request's outcome.
     apply_results: HashMap<String, ApplyResult>,
@@ -601,18 +614,22 @@ impl ModelDownloads {
         self.jobs.get(id)
     }
 
-    /// Whether the model's files are on this PC.
-    pub fn is_downloaded(&self, id: &str) -> bool {
-        self.downloaded.contains_key(id)
+    // A ready job can outlive its files. Use job paths only until the core sends an inventory.
+    fn downloaded_paths(&self, id: &str) -> Option<&HashMap<String, String>> {
+        match &self.downloaded {
+            Some(files) => files.get(id),
+            None => self.jobs.get(id).filter(|job| job.phase == "ready").map(|job| &job.paths),
+        }
     }
 
-    /// The path of a downloaded file by role, from `downloaded` or a verified job's paths.
+    /// Whether the model's files are on this PC.
+    pub fn is_downloaded(&self, id: &str) -> bool {
+        self.downloaded_paths(id).is_some()
+    }
+
+    /// The path of a downloaded file by role.
     pub fn downloaded_path(&self, id: &str, role: &str) -> Option<&str> {
-        self.downloaded
-            .get(id)
-            .and_then(|paths| paths.get(role))
-            .map(String::as_str)
-            .or_else(|| self.jobs.get(id).filter(|job| job.phase == "ready").and_then(|job| job.paths.get(role)).map(String::as_str))
+        self.downloaded_paths(id)?.get(role).map(String::as_str)
     }
 
     fn unusable(&self, id: &str) -> bool {
@@ -645,7 +662,6 @@ impl ModelDownloads {
 
     /// Finds the catalog model of `target` whose downloaded model file matches `path`.
     pub fn find_by_path(&self, target: &str, path: &str) -> Option<&CatalogModel> {
-        let path = path.trim();
         if path.is_empty() {
             return None;
         }
@@ -678,7 +694,7 @@ impl ModelDownloads {
     /// Whether a download, check, apply or companion VAD step is still in progress and should keep
     /// being polled even while the user views another page.
     pub fn has_workflow(&self) -> bool {
-        self.is_busy() || self.queued_followup() || !self.applying.is_empty()
+        self.is_busy() || self.paused.is_some() || self.queued_followup() || !self.applying.is_empty()
             || !self.late_starts.is_empty() || self.fetch.awaiting_late_reply() || self.cancellation.awaiting_late_reply()
     }
 
@@ -738,8 +754,7 @@ impl ModelDownloads {
         }
         let ready = job.is_some_and(|job| job.phase == "ready")
             && matches!(model.target.as_str(), "asr" | "vad" | "diarization" | "japanese" | "multilingual");
-        let has_files = self.downloaded.contains_key(&model.id);
-        if !has_files && !ready {
+        if !self.is_downloaded(&model.id) {
             return ModelStatus::NotDownloaded;
         }
         if let Some(config) = config {
@@ -747,8 +762,8 @@ impl ModelDownloads {
                 let model_path = self.downloaded_path(&model.id, "model").unwrap_or_default();
                 if !model_path.is_empty() {
                     let asr = &config.get("SPEECH_SERVER_SETTINGS")["profiles"]["asr"];
-                    let mic = asr.get("model").and_then(Value::as_str).unwrap_or_default().trim();
-                    let listening = asr.get("listening_model").and_then(Value::as_str).unwrap_or_default().trim();
+                    let mic = asr.get("model").and_then(Value::as_str).unwrap_or_default();
+                    let listening = asr.get("listening_model").and_then(Value::as_str).unwrap_or_default();
                     let effective_listening = if listening.is_empty() { mic } else { listening };
                     let used_mic = self.same_file(mic, model_path);
                     let used_speaker = self.same_file(effective_listening, model_path);
@@ -809,6 +824,9 @@ impl ModelDownloads {
         }
         let cancel_expired = self.cancellation.expire_model_command(now, |id| link.is_pending(id));
         let wait = fetch_flow::poll_while(self, link, now, |list| {
+            if list.fetch.progress_unavailable() {
+                list.abandon_stalled_progress();
+            }
             list.is_busy() || list.jobs.values().any(Job::is_active)
         }, Self::reset_for_link, Self::finish_late_command);
         if !link.is_ready() {
@@ -818,9 +836,6 @@ impl ModelDownloads {
         if self.interrupted {
             self.interrupted = false;
             self.refusal = Some(Refusal::Code("model_selection_interrupted".into()));
-        }
-        if self.fetch.progress_unavailable() {
-            self.abandon_stalled_progress();
         }
         let cancel = self.cancellation.take(link, now);
         for state in cancel.states {
@@ -850,8 +865,14 @@ impl ModelDownloads {
         [wait, workflow_wait, probing, retry_wait, self.fetch.remaining(now), self.cancellation.remaining(now)].into_iter().flatten().min()
     }
 
+    fn accept_replacement(&mut self, id: RequestId) {
+        self.paused.take_if(|p| p.replacements.contains(&id));
+    }
+
     fn finish_late_command(&mut self, id: RequestId, error: Option<String>) {
-        if error.as_deref() == Some("model_not_downloaded") {
+        if error.is_none() {
+            self.accept_replacement(id);
+        } else if error.as_deref() == Some("model_not_downloaded") {
             self.fetch.read_state_again();
         }
         if matches!(self.refusal, Some(Refusal::Unconfirmed(request)) if request == id) {
@@ -868,18 +889,44 @@ impl ModelDownloads {
             self.released_job.clone_from(&active);
         }
         let pending = self.pending_apply.take_if(|pa| pa.job_id.is_some());
-        let companion = self.companion_vad.take_if(|cv| cv.job_id.is_some());
-        // Preserve each automatic recognition step, even without a companion.
-        // Only its original job can authorize the next step after recovery.
-        if companion.is_some() || pending.as_ref().is_some_and(|pa| pa.retry_if_busy) {
-            self.followups.push_front(Followup { companion, pending });
+        let mut companion = self.companion_vad.take_if(|cv| cv.job_id.is_some());
+        if let Some(cv) = companion.take_if(|cv| cv.asr_settled) {
+            self.followups.push_front(Followup { companion: Some(cv), pending: None });
+        }
+        if self.paused.is_none() && (pending.is_some() || companion.is_some()) {
+            self.paused = Some(PausedSelection { replacements: BTreeSet::new(), refreshed: false, pending, companion });
         }
         if self.refusal.is_none() {
             self.refusal = Some(match active {
-                Some((model, job)) if self.queued_followup() => Refusal::Progress { model, job },
-                _ => Refusal::Code("model_progress_unavailable".into()),
+                Some((model, job)) if self.paused.is_some() || self.queued_followup() => Refusal::Progress { model, job },
+                _ => Refusal::Code("model_progress_refresh".into()),
             });
         }
+    }
+
+    fn resume_selection(&mut self) {
+        // Progress alone cannot tell whether a newer download or apply was accepted.
+        if let Some(paused) = &mut self.paused {
+            paused.replacements.retain(|id| {
+                self.applying.iter().any(|apply| apply.request_id == *id)
+                    || self.late_starts.iter().any(|start| start.request == *id)
+                    || self.fetch.tracks_request(*id)
+            });
+            if !paused.replacements.is_empty() {
+                return;
+            }
+        }
+        if self.released_job.is_some() || self.fetch.is_pending() || self.cancellation.is_pending()
+            || self.pending_apply.is_some() || self.companion_vad.is_some() || self.starting_companion.is_some()
+        {
+            return;
+        }
+        let Some(paused) = self.paused.take_if(|p| p.refreshed) else { return };
+        let current = |id: &str, key: Option<&str>| self.jobs.get(id).is_some_and(|job| {
+            Some(job.job_id.as_str()) == key && matches!(job.phase.as_str(), "queued" | "downloading" | "verifying" | "ready")
+        });
+        self.pending_apply = paused.pending.filter(|pa| current(&pa.id, pa.job_id.as_deref()));
+        self.companion_vad = paused.companion.filter(|cv| current(&cv.after_model, cv.job_id.as_deref()));
     }
 
     fn expire_retry(&mut self, now: Instant) {
@@ -930,6 +977,7 @@ impl ModelDownloads {
                 return;
             }
         };
+        self.accept_replacement(late.request);
         let job_id = state["jobs"][&late.model]["job_id"].as_str().map(str::to_owned);
         if self.fetch.is_newer(&state) {
             self.apply_state(&state);
@@ -980,12 +1028,13 @@ impl ModelDownloads {
     }
 
     fn resume_auto_apply(&mut self, retry: ApplyRetry) {
-        let ApplyRetry { id, job_id, target, companion } = retry;
+        let ApplyRetry { id, job_id, target, companion, expected } = retry;
         if self.jobs.get(&id).is_some_and(|job| job.job_id == job_id && job.phase == "ready") {
             // Core checks the original empty field again under the settings lock.
             self.pending_apply = Some(PendingApply {
+                explicit: false,
                 id, target, speaker: false, retry_if_busy: false,
-                job_id: Some(job_id), expected: json!({"model": ""}),
+                job_id: Some(job_id), expected,
             });
             self.companion_vad = companion;
         } else {
@@ -1067,8 +1116,9 @@ impl ModelDownloads {
             match job.as_ref() {
                 job if cv.asr_settled || job.is_some_and(|job| matches!(job.phase.as_str(), "ready" | "applied")) => {
                     self.companion_vad = None;
-                    let still_missing = config.is_none_or(|config| asr_field_empty(config, "vad_model"));
-                    if still_missing {
+                    // Test and compare the same saved value, including any whitespace.
+                    let expected = config.and_then(|c| expected_of(c, "vad", false)).unwrap_or_else(|| json!({"model": ""}));
+                    if expected["model"].as_str().is_some_and(|path| path.trim().is_empty()) {
                         cv.check_only |= self.is_downloaded(&cv.vad_id) && !self.unusable(&cv.vad_id);
                         if cv.check_only {
                             let req = json!({ "id": cv.vad_id, "catalog_version": cv.catalog_version });
@@ -1078,12 +1128,13 @@ impl ModelDownloads {
                             self.fetch.send(link, "start_model_download", &req, now);
                         }
                         self.pending_apply = Some(PendingApply {
+                            explicit: false,
                             id: cv.vad_id.clone(),
                             target: "vad".to_owned(),
                             retry_if_busy: true,
                             speaker: false,
                             job_id: None,
-                            expected: json!({"model": ""}),
+                            expected,
                         });
                         cv.attempts += 1;
                         self.starting_companion = Some(cv);
@@ -1106,7 +1157,9 @@ impl ModelDownloads {
             .map(|apply| REQUEST_WAIT.saturating_sub(now.saturating_duration_since(apply.sent)))
             .min().unwrap_or(POLL_EVERY);
         let queued = self.late_starts.iter().any(|late| !link.is_pending(late.request));
-        (queued || self.is_busy() || self.jobs.values().any(Job::is_active)).then_some(deadline.min(POLL_EVERY))
+        let tracking = self.fetch.should_read_progress(self.jobs.values().any(Job::is_active));
+        let resume = self.paused.as_ref().is_some_and(|p| p.refreshed && p.replacements.is_empty()) && self.released_job.is_none();
+        (queued || resume || self.is_busy() || tracking).then_some(deadline.min(POLL_EVERY))
     }
 
     fn poll_applies(&mut self, link: &CoreLink, now: Instant) {
@@ -1135,7 +1188,7 @@ impl ModelDownloads {
         }
         if code == "download_busy" && apply.retry_if_busy {
             self.apply_retries.push_back(ApplyRetry {
-                id: apply.id, job_id: apply.job_id, target: apply.destination, companion: apply.companion,
+                id: apply.id, job_id: apply.job_id, target: apply.destination, companion: apply.companion, expected: apply.expected,
             });
             return;
         }
@@ -1161,6 +1214,7 @@ impl ModelDownloads {
     /// Bind the current start before restoring an earlier one. Return true
     /// when a refused automatic apply needs a fresh state read before its retry.
     fn restore_followup(&mut self, now: Instant) -> bool {
+        self.resume_selection();
         if let Some(cv) = &mut self.companion_vad
             && cv.job_id.is_none() && !self.fetch.is_pending()
         {
@@ -1199,6 +1253,7 @@ impl ModelDownloads {
         // A later state read can supersede the job, but cannot undo this commit.
         let job = &state["jobs"][&apply.id];
         if job["job_id"] == apply.job_id && job["phase"] == "applied" {
+            self.accept_replacement(apply.request_id);
             self.record_apply_result(&apply, None);
             self.superseded_starts.remove(&apply.id);
             if state["engine_selection_failed"] == true {
@@ -1215,7 +1270,7 @@ impl ModelDownloads {
     }
 
     fn send_apply(&mut self, link: &CoreLink, pending: PendingApply, job_id: &str, now: Instant) {
-        let PendingApply { id, target, expected, speaker, retry_if_busy, .. } = pending;
+        let PendingApply { explicit, id, target, expected, speaker, retry_if_busy, .. } = pending;
         let (id, target) = (id.as_str(), target.as_str());
         self.superseded_starts.remove(id);
         let mut req = json!({ "id": id, "job_id": job_id, "expected": expected });
@@ -1228,29 +1283,35 @@ impl ModelDownloads {
         let mut slot = RequestSlot::default();
         let request_id = slot.send(link, &endpoint::run("apply_model_download"), Some(&req));
         let companion = self.companion_vad.take_if(|cv| cv.after_model == id && cv.job_id.as_deref() == Some(job_id));
-        self.applying.push(ApplyRequest {
+        self.track_apply(explicit, ApplyRequest {
             id: id.to_owned(), job_id: job_id.to_owned(),
             destination: if speaker { "asr_listening" } else { target }.to_owned(),
-            request_id, slot, sent: now, expired: false, retry_if_busy, companion,
+            request_id, slot, sent: now, expired: false, retry_if_busy, companion, expected,
         });
+    }
+
+    fn track_apply(&mut self, explicit: bool, apply: ApplyRequest) {
+        if explicit && let Some(paused) = &mut self.paused {
+            paused.replacements.insert(apply.request_id);
+        }
+        self.applying.push(apply);
     }
 
     /// Uses a downloaded or verified model: applies it directly if its job is already `ready`, or
     /// checks its files first (`/run/check_model_download`) and applies once verified. Never
     /// downloads from the network or asks for consent again.
     pub fn use_model(&mut self, link: &CoreLink, id: &str, speaker: bool, config: &Config, now: Instant) -> bool {
-        if self.is_busy() || !link.is_ready() || self.unusable(id) {
+        if self.is_busy() || !link.is_ready() || self.unusable(id) || !self.is_downloaded(id) {
             return false;
         }
         let Some(model) = self.models.iter().find(|model| model.id == id).cloned() else { return false };
         let Some(expected) = expected_of(config, &model.target, speaker) else { return false };
-        let pa = PendingApply { id: id.to_owned(), target: model.target, speaker, retry_if_busy: false, job_id: None, expected };
+        let pa = PendingApply { explicit: true, id: id.to_owned(), target: model.target, speaker, retry_if_busy: false, job_id: None, expected };
         if let Some(job) = self.jobs.get(id).filter(|job| job.phase == "ready").cloned() {
             self.refusal = None;
             self.send_apply(link, pa, &job.job_id, now);
             return true;
         }
-        if !self.is_downloaded(id) { return false; }
         let req = json!({ "id": id, "catalog_version": self.catalog_version });
         self.refusal = None;
         self.superseded_starts.remove(id);
@@ -1364,7 +1425,10 @@ impl ModelDownloads {
     }
 
     /// Starting a request already cleared its previous error. Keep unrelated notices.
-    fn accepted(&mut self) {
+    fn accepted(&mut self, request: RequestId) {
+        // Only a reviewed download replaces the selection at acceptance.
+        // A local check still has to pass and its apply must succeed.
+        self.accept_replacement(request);
         self.start_error = None;
     }
 
@@ -1381,6 +1445,14 @@ impl ModelDownloads {
     fn apply_state(&mut self, state: &Value) {
         self.resolved.get_mut().clear();
         if let Some(jobs) = state.get("jobs").and_then(Value::as_object) {
+            if let Some(paused) = &mut self.paused {
+                paused.refreshed = true;
+            }
+            // Only an accepted observation with a job snapshot restores the busy state.
+            self.released_job = None;
+            if matches!(&self.refusal, Some(Refusal::Code(code)) if code == "model_progress_refresh") {
+                self.refusal = None;
+            }
             if self.companion_error.is_some() && self.models.iter().any(|model| {
                 model.target == "vad" && jobs.get(&model.id).and_then(|job| job["job_id"].as_str())
                     .is_some_and(|id| self.jobs.get(&model.id).is_none_or(|old| old.job_id != id))
@@ -1404,7 +1476,7 @@ impl ModelDownloads {
             }
         }
         if let Some(downloaded) = state.get("downloaded").and_then(Value::as_object) {
-            self.downloaded = downloaded
+            self.downloaded = Some(downloaded
                 .iter()
                 .filter_map(|(id, roles)| {
                     let map: HashMap<String, String> = roles
@@ -1414,7 +1486,7 @@ impl ModelDownloads {
                         .collect();
                     Some((id.clone(), map))
                 })
-                .collect();
+                .collect());
         }
         if let Some(unreadable) = state.get("unreadable").and_then(Value::as_array) {
             self.unreadable = unreadable.iter().filter_map(Value::as_str).map(str::to_owned).collect();
@@ -1441,7 +1513,7 @@ impl ModelDownloads {
         let auto_apply = config.and_then(|config| {
             let expected = expected_of(config, &model.target, false)?;
             let auto = match model.target.as_str() {
-                "asr" | "vad" => expected["model"] == "",
+                "asr" | "vad" => expected["model"].as_str().is_some_and(|path| path.trim().is_empty()),
                 "diarization" | "japanese" | "multilingual" => true,
                 _ => false,
             };
@@ -1489,10 +1561,14 @@ impl ModelDownloads {
         let companion_vad = review.companion_vad.clone();
         self.refusal = None;
         self.superseded_starts.remove(&model.id);
-        self.fetch.send(link, "start_model_download", &request, now);
+        let request_id = self.fetch.send(link, "start_model_download", &request, now);
+        if let Some(paused) = &mut self.paused {
+            paused.replacements.insert(request_id);
+        }
         self.review = None;
         if let Some(expected) = auto_apply {
             self.pending_apply = Some(PendingApply {
+                explicit: false,
                 id: model.id.clone(),
                 target: model.target.clone(),
                 retry_if_busy: matches!(model.target.as_str(), "asr" | "vad"),
@@ -1513,6 +1589,10 @@ impl ModelDownloads {
     pub fn cancel(&mut self, link: &CoreLink, id: &str, now: Instant) -> bool {
         let Some(job_id) = self.cancellable_job(id).map(|job| job.job_id.clone()) else { return false };
         if self.cancellation.is_pending() { return false; }
+        self.paused.take_if(|selection| {
+            selection.pending.as_ref().is_some_and(|pa| pa.id == id)
+                || selection.companion.as_ref().is_some_and(|cv| cv.after_model == id || cv.vad_id == id)
+        });
         self.late_starts.retain(|late| late.model != id);
         self.followups.retain(|step| {
             step.pending.as_ref().is_none_or(|pa| pa.id != id)
@@ -2033,6 +2113,44 @@ mod tests {
     }
 
     #[test]
+    fn a_ready_job_cannot_replace_a_missing_file_in_the_latest_inventory() {
+        let mut list = ModelDownloads::default();
+        let jobs = json!({"asr":{"job_id":"1","phase":"ready","paths":{"model":"old.gguf"}}});
+        list.set_for_test(&json!({"models":[{"id":"asr","name":"ASR","target":"asr","total_bytes":1,"license":"MIT"}]}),
+            &json!({"jobs":jobs}));
+        assert_eq!(list.downloaded_path("asr", "model"), Some("old.gguf"));
+        list.apply_state(&json!({"jobs":jobs,"downloaded":{"asr":{"model":"new.gguf"}}}));
+        assert_eq!(list.downloaded_path("asr", "model"), Some("new.gguf"));
+        assert_eq!(list.status_of(&list.models[0], None), ModelStatus::Ready);
+        list.apply_state(&json!({"jobs":jobs,"downloaded":{}}));
+        assert!(list.downloaded_models("asr").is_empty());
+        assert_eq!(list.status_of(&list.models[0], None), ModelStatus::NotDownloaded);
+    }
+
+    #[test]
+    fn an_empty_job_snapshot_clears_only_the_progress_warning() {
+        let mut list = ModelDownloads::default();
+        list.abandon_stalled_progress();
+        assert!(list.refusal.is_some());
+        list.apply_state(&json!({"downloaded":{}}));
+        assert!(list.refusal.is_some());
+        list.apply_state(&json!({"jobs":{}}));
+        assert!(list.refusal.is_none());
+        list.refused("download_busy".into());
+        list.apply_state(&json!({"jobs":{}}));
+        assert!(matches!(list.refusal, Some(Refusal::Code(ref code)) if code == "download_busy"));
+    }
+
+    #[test]
+    fn a_saved_path_with_trailing_spaces_is_not_the_downloaded_file() {
+        let mut downloads = ModelDownloads::default();
+        downloads.set_for_test(&json!({"models":[{"id":"asr","name":"ASR","target":"asr","total_bytes":1,"license":"MIT"}]}),
+            &json!({"downloaded":{"asr":{"model":"/models/asr.gguf"}}}));
+        assert_eq!(downloads.find_by_path("asr", "/models/asr.gguf").unwrap().id, "asr");
+        assert!(downloads.find_by_path("asr", "/models/asr.gguf ").is_none());
+    }
+
+    #[test]
     fn a_late_apply_releases_controls_then_reports_its_own_commit_despite_a_newer_job() {
         let mut downloads = ModelDownloads::default();
         let now = Instant::now();
@@ -2040,6 +2158,7 @@ mod tests {
             "observation_id":"20", "jobs":{"a":{"job_id":"first","phase":"verifying"}}
         }));
         downloads.applying.push(ApplyRequest {
+            expected: json!({"model":""}),
             destination: "asr".into(), request_id: RequestId::for_test(1), id: "a".into(), job_id: "first".into(), slot: RequestSlot::default(),
             sent: now, expired: false, retry_if_busy: false, companion: Some(CompanionVad {
                 asr_settled: false, after_model: "a".into(), vad_id: "silero".into(), check_only: false, attempts: 0,
@@ -2073,13 +2192,14 @@ mod tests {
     fn a_late_success_clears_only_the_notice_for_that_apply_attempt() {
         let mut downloads = ModelDownloads::default();
         let apply = |number| ApplyRequest {
+            expected: json!({"model":""}),
             destination: "asr".into(), request_id: RequestId::for_test(number), id: "voice".into(), job_id: "job".into(),
             slot: RequestSlot::default(), sent: Instant::now(), expired: true, retry_if_busy: false, companion: None,
         };
         let state = json!({"jobs":{"voice":{"job_id":"job","phase":"applied"}}});
         downloads.refusal = Some(Refusal::Unconfirmed(RequestId::for_test(4)));
         downloads.finish_apply(apply(1), &state);
-        downloads.accepted();
+        downloads.accepted(RequestId::for_test(99));
         assert!(downloads.refusal().is_some(), "a later check is still unconfirmed");
         downloads.refusal = Some(Refusal::Unconfirmed(RequestId::for_test(3)));
         downloads.finish_apply(apply(2), &state);
@@ -2092,6 +2212,7 @@ mod tests {
     fn a_late_failure_cannot_outlive_a_successful_retry_in_the_same_field() {
         let mut downloads = ModelDownloads::default();
         let apply = |number| ApplyRequest {
+            expected: json!({"model":""}),
             destination: "japanese".into(), request_id: RequestId::for_test(number), id: "voice".into(),
             job_id: "job".into(), slot: RequestSlot::default(), sent: Instant::now(), expired: true,
             retry_if_busy: false, companion: None,
@@ -2117,6 +2238,7 @@ mod tests {
         let mut downloads = ModelDownloads::default();
         downloads.set_for_test(&json!({"models":[{"id":"other"},{"id":"v","target":"vad"}]}), &json!({}));
         downloads.reject_apply(ApplyRequest {
+            expected: json!({"model":""}),
             destination: "asr".into(), request_id: RequestId::for_test(1), id: "asr".into(),
             job_id: "job".into(), slot: RequestSlot::default(), sent: Instant::now(), expired: false,
             retry_if_busy: true, companion: Some(CompanionVad {
@@ -2149,6 +2271,7 @@ mod tests {
             let late = LateStart {
                 request: RequestId::for_test(1), slot: RequestSlot::default(),
                 model: "vad".into(), pending: Some(PendingApply {
+                    explicit: false,
                     id: "vad".into(), target: "vad".into(), speaker: false, retry_if_busy: true, job_id: None, expected: json!({"model":""}),
                 }),
                 companion: Some(CompanionVad {
@@ -2343,6 +2466,138 @@ mod tests {
     }
 
     #[test]
+    fn a_late_download_replaces_a_paused_selection_only_when_accepted() {
+        let choice = |id: &str, job: Option<&str>| PendingApply {
+            explicit: false,
+            id: id.into(), target: id.into(), speaker: false, retry_if_busy: false,
+            job_id: job.map(str::to_owned), expected: json!({"model":""}),
+        };
+        for accepted in [true, false] {
+            let mut list = ModelDownloads::default();
+            list.pending_apply = Some(choice("japanese", Some("first")));
+            list.abandon_stalled_progress();
+            let request = RequestId::for_test(2);
+            list.paused.as_mut().unwrap().replacements.insert(request);
+            list.finish_late_command(RequestId::for_test(1), None);
+            assert!(list.paused.is_some(), "an unrelated reply cannot replace the selection");
+            list.late_starts.push(LateStart {
+                request, slot: RequestSlot::default(), model: "multilingual".into(),
+                pending: Some(choice("multilingual", None)), companion: None,
+            });
+            let state = json!({"jobs":{
+                "japanese":{"job_id":"first","phase":"ready"},
+                "multilingual":{"job_id":"second","phase":"ready"}
+            }});
+            list.apply_state(&state);
+            list.resume_selection();
+            assert!(list.pending_apply.is_none(), "wait for the start reply before resuming");
+            let late = list.late_starts.pop().unwrap();
+            list.finish_late_start(late, if accepted { Ok(state) } else { Err("download_busy".into()) }, None);
+            if accepted {
+                assert_eq!(list.pending_apply.take(), Some(choice("multilingual", Some("second"))));
+            }
+            list.resume_selection();
+            assert_eq!(list.pending_apply, (!accepted).then(|| choice("japanese", Some("first"))));
+        }
+    }
+
+    #[test]
+    fn fresh_progress_restores_only_the_reviewed_job_and_its_consent() {
+        let pending = PendingApply {
+            explicit: false,
+            id: "asr".into(), target: "asr".into(), speaker: false, retry_if_busy: false,
+            job_id: Some("first".into()), expected: json!({"model":"  "}),
+        };
+        let companion = CompanionVad {
+            after_model: "asr".into(), asr_settled: false,
+            vad_id: "vad".into(), check_only: false, attempts: 0,
+            catalog_version: "v1".into(), job_id: Some("first".into()),
+        };
+        // Accepting a local check is not a successful model switch.
+        let mut list = ModelDownloads::default();
+        list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"downloading"}}}));
+        list.pending_apply = Some(pending.clone());
+        list.companion_vad = Some(companion.clone());
+        list.abandon_stalled_progress();
+        list.pending_apply = Some(PendingApply { explicit: true, id: "other".into(), job_id: None, ..pending.clone() });
+        list.accepted(RequestId::for_test(6));
+        list.apply_state(&json!({"jobs":{
+            "asr":{"job_id":"first","phase":"ready"}, "other":{"job_id":"second","phase":"failed"}
+        }}));
+        list.resume_selection();
+        assert_eq!(list.pending_apply.take().unwrap().id, "other");
+        list.resume_selection();
+        assert_eq!(list.pending_apply, Some(pending.clone()));
+        assert_eq!(list.companion_vad, Some(companion.clone()));
+
+        for committed in [false, true] {
+            let mut list = ModelDownloads::default();
+            list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"downloading"}}}));
+            list.pending_apply = Some(pending.clone());
+            list.companion_vad = Some(companion.clone());
+            list.abandon_stalled_progress();
+            list.accepted(RequestId::for_test(6));
+            let request_id = RequestId::for_test(7);
+            list.track_apply(true, ApplyRequest {
+                expected: json!({"model":""}),
+                id: "other".into(), job_id: "second".into(), request_id, slot: RequestSlot::default(),
+                sent: Instant::now(), expired: true, retry_if_busy: false, companion: None, destination: "asr".into(),
+            });
+            list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"ready"}}}));
+            list.resume_selection();
+            assert!(list.pending_apply.is_none() && list.companion_vad.is_none());
+            let apply = list.applying.pop().unwrap();
+            if committed {
+                list.finish_apply(apply, &json!({"jobs":{
+                    "other":{"job_id":"second","phase":"applied"}, "asr":{"job_id":"first","phase":"ready"}
+                }}));
+            } else {
+                list.reject_apply(apply, "download_busy");
+            }
+            list.resume_selection();
+            assert_eq!(list.pending_apply, (!committed).then(|| pending.clone()));
+            assert_eq!(list.companion_vad, (!committed).then(|| companion.clone()));
+        }
+        for replaced in [false, true] {
+            let mut list = ModelDownloads::default();
+            list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"verifying"}}}));
+            list.pending_apply = Some(pending.clone());
+            list.abandon_stalled_progress();
+            if replaced {
+                let request = RequestId::for_test(8);
+                list.paused.as_mut().unwrap().replacements.insert(request);
+                list.accepted(request);
+            } else {
+                list.refused("download_busy".into());
+            }
+            list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"ready"}}}));
+            list.resume_selection();
+            assert_eq!(list.pending_apply, (!replaced).then(|| pending.clone()));
+        }
+        for (job, phase, restore) in [
+            ("first", "ready", true), ("first", "downloading", true), ("second", "ready", false),
+            ("first", "cancelled", false), ("first", "failed", false),
+        ] {
+            // A configured mic leaves only the reviewed VAD step to resume.
+            for apply in [Some(pending.clone()), None] {
+                let mut list = ModelDownloads::default();
+                list.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"downloading"}}}));
+                list.pending_apply = apply.clone();
+                list.companion_vad = Some(companion.clone());
+                list.abandon_stalled_progress();
+                assert!(!list.is_busy());
+                assert!(list.cancellable_job("asr").is_some());
+                list.resume_selection();
+                assert!(list.pending_apply.is_none() && list.companion_vad.is_none());
+                list.apply_state(&json!({"jobs":{"asr":{"job_id":job,"phase":phase}}}));
+                list.resume_selection();
+                assert_eq!(list.pending_apply, if restore { apply } else { None });
+                assert_eq!(list.companion_vad, restore.then(|| companion.clone()));
+            }
+        }
+    }
+
+    #[test]
     fn losing_progress_releases_controls_but_keeps_the_cancellable_job() {
         let mut downloads = ModelDownloads::default();
         let state = |id| json!({"jobs":{"voice":{"job_id":id,"phase":"downloading"}}});
@@ -2353,6 +2608,9 @@ mod tests {
         let job = downloads.cancellable_job("voice").unwrap();
         assert!(job.is_active());
         assert_eq!(job.job_id, "first");
+        downloads.apply_state(&state("first"));
+        assert!(downloads.is_busy(), "fresh progress confirms the same job is active");
+        downloads.abandon_stalled_progress();
         downloads.apply_state(&state("second"));
         assert!(downloads.is_busy());
     }
@@ -2366,9 +2624,9 @@ mod tests {
         };
         let state = |id| json!({"jobs":{"asr":{"job_id":id,"phase":"ready"}}});
         for companion in [None, Some(cv.clone())] {
-            let retry = ApplyRetry { id: "asr".into(), job_id: "original".into(), target: "asr".into(), companion: companion.clone() };
             downloads.apply_state(&state("other"));
             downloads.reject_apply(ApplyRequest {
+                expected: json!({"model":"  "}),
                 destination: "asr".into(), request_id: RequestId::for_test(1), id: "asr".into(),
                 job_id: "original".into(), slot: RequestSlot::default(), sent: Instant::now(),
                 expired: companion.is_none(), retry_if_busy: true, companion: companion.clone(),
@@ -2377,13 +2635,13 @@ mod tests {
             assert!(downloads.restore_followup(now));
             assert_eq!(downloads.retry_sent.take(), Some(now));
             let queued = downloads.apply_read.take().unwrap();
-            downloads.resume_auto_apply(queued);
+            downloads.resume_auto_apply(queued.clone());
             assert!(downloads.pending_apply.is_none() && downloads.companion_vad.is_none());
             downloads.apply_state(&state("original"));
-            downloads.resume_auto_apply(retry);
+            downloads.resume_auto_apply(queued);
             let pending = downloads.pending_apply.take().unwrap();
             assert_eq!(pending.job_id, cv.job_id);
-            assert_eq!(pending.expected, json!({"model":""}));
+            assert_eq!(pending.expected, json!({"model":"  "}));
             assert!(!pending.retry_if_busy);
             assert_eq!(downloads.companion_vad.take(), companion);
         }
@@ -2416,6 +2674,7 @@ mod tests {
         };
         downloads.companion_vad = Some(second.clone());
         let apply = ApplyRequest {
+            expected: json!({"model":""}),
             destination: "asr".into(), request_id: RequestId::for_test(1), id: first.after_model.clone(), job_id: "committed".into(),
             slot: RequestSlot::default(), sent: Instant::now(), expired: true, retry_if_busy: false, companion: Some(first.clone()),
         };
@@ -2439,6 +2698,7 @@ mod tests {
         let mut downloads = ModelDownloads::default();
         downloads.apply_state(&json!({"jobs":{"asr":{"job_id":"a","phase":"downloading"}}}));
         downloads.pending_apply = Some(PendingApply {
+            explicit: false,
             id: "asr".into(), target: "asr".into(), speaker: false, retry_if_busy: true,
             job_id: Some("a".into()), expected: json!({"model":""}),
         });
@@ -2472,6 +2732,7 @@ mod tests {
         let mut downloads = ModelDownloads::default();
         downloads.apply_state(&json!({"jobs":{"asr":{"job_id":"first","phase":"downloading"}}}));
         downloads.pending_apply = Some(PendingApply {
+            explicit: false,
             id: "asr".into(), target: "asr".into(), speaker: false, retry_if_busy: true,
             job_id: Some("first".into()), expected: json!({"model":""}),
         });
@@ -2496,6 +2757,7 @@ mod tests {
         let mut downloads = ModelDownloads::default();
         downloads.apply_state(&json!({"jobs":{"vad":{"job_id":"v","phase":"downloading"}}}));
         downloads.pending_apply = Some(PendingApply {
+            explicit: false,
             id: "vad".into(), target: "vad".into(), speaker: false, retry_if_busy: true,
             job_id: Some("v".into()), expected: json!({"model":""}),
         });
@@ -2535,7 +2797,7 @@ mod tests {
     fn a_busy_companion_apply_rechecks_the_same_job_and_retries_only_once() {
         let mut downloads = ModelDownloads::default();
         let now = Instant::now();
-        let job = ApplyRetry { id: "vad".into(), job_id: "first".into(), target: "vad".into(), companion: None };
+        let job = ApplyRetry { expected: json!({"model":"  "}), id: "vad".into(), job_id: "first".into(), target: "vad".into(), companion: None };
         downloads.apply_retries.push_back(job.clone());
         assert!(downloads.restore_followup(now));
         assert!(downloads.is_busy());
@@ -2548,7 +2810,7 @@ mod tests {
         downloads.resume_auto_apply(job);
         let pending = downloads.pending_apply.unwrap();
         assert_eq!(pending.job_id.as_deref(), Some("first"));
-        assert_eq!(pending.expected, json!({"model":""}));
+        assert_eq!(pending.expected, json!({"model":"  "}));
         assert!(!pending.retry_if_busy);
     }
 
@@ -2569,7 +2831,7 @@ mod tests {
             downloads.refused("download_busy".into());
             assert_eq!(downloads.needs_retry_read(now), attempts < 3);
             if attempts == 1 {
-                downloads.accepted();
+                downloads.accepted(RequestId::for_test(99));
                 assert!(downloads.refusal().is_none());
             } else if attempts == 2 {
                 assert!(matches!(downloads.refusal, Some(Refusal::Unconfirmed(id)) if id == other));
@@ -2593,6 +2855,7 @@ mod tests {
             let late = LateStart {
                 request, slot: RequestSlot::default(), model: "recognizer".into(),
                 pending: Some(PendingApply {
+                    explicit: false,
                     id: "recognizer".into(), target: "asr".into(), speaker: false, retry_if_busy: false,
                     job_id: None, expected: json!({"model":""}),
                 }),
