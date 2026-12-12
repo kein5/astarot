@@ -1201,7 +1201,7 @@ fn settings_screen_shows_the_developer_tools_only_when_asked() {
     let has = |texts: &[String], needle: &str| texts.iter().any(|text| text.contains(needle));
 
     let (buttons, texts) = said(false);
-    assert!(!buttons.iter().any(|name| name == "今すぐ保存" || name == "コアから再読み込み" || name == "選択"), "{buttons:?}");
+    assert!(!buttons.iter().any(|name| name == "今すぐ保存" || name == "コアから再読み込み" || name.ends_with("を選択")), "{buttons:?}");
     assert!(!has(&texts, "コア設定一覧"));
     assert!(!has(&texts, "AUTH_KEYS ="), "no saved value is listed");
     assert!(!has(&texts, "設定を読み込みました"), "diagnostic footer stays hidden without developer tools or errors");
@@ -1209,7 +1209,7 @@ fn settings_screen_shows_the_developer_tools_only_when_asked() {
     assert!(has(&texts, "このページの変更はすぐに反映されます"), "top bar immediate-apply notice stays visible");
 
     let (buttons, texts) = said(true);
-    for name in ["今すぐ保存", "コアから再読み込み", "選択"] {
+    for name in ["今すぐ保存", "コアから再読み込み", "AUTH_KEYSを選択"] {
         assert!(buttons.iter().any(|button| button == name), "{name} in {buttons:?}");
     }
     assert!(has(&texts, "コア設定一覧"));
@@ -1272,7 +1272,7 @@ fn settings_screen_is_in_english_when_the_ui_language_is_english() {
         .filter(|(_, n)| n.role() == Role::Button)
         .filter_map(|(_, n)| n.label())
         .collect();
-    for name in ["Save now", "Reload from the core", "Select"] {
+    for name in ["Save now", "Reload from the core", "Select AUTH_KEYS"] {
         assert!(buttons.contains(&name), "{name} in {buttons:?}");
     }
     let japanese = |c: char| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}');

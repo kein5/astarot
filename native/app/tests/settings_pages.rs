@@ -1026,6 +1026,88 @@ fn where_osc_is_sent_is_typed_checked_and_saved_on_the_advanced_page() {
 }
 
 #[test]
+fn leaving_advanced_settings_still_consumes_the_auto_save_reply() {
+    let run = Run::start_with(|settings, _| settings["LOGGER_FEATURE"] = true.into());
+    run.ready();
+    let mut page = AdvancedPage::new();
+    let logger = astarot_ui::advanced_page::rows::LOGGER;
+    assert!(page.writes_mut().send(&run.link, logger, &endpoint::set_enabled("logger_feature", false), None));
+    eventually("the auto-save reply is taken away from the page", || {
+        page.poll_away(&run.link, Instant::now());
+        !page.writes_mut().is_pending(logger)
+    });
+    assert!(page.writes_mut().refusal(logger).is_none());
+    assert!(!run.link.backend().core().config().read(keys::LOGGER_FEATURE));
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn drawing_a_failed_log_folder_row_does_not_acknowledge_it() {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::AdvancedSettings);
+    let folder = "Conversation log destination";
+    stage.frames_until("the field takes typing", |stage| !stage.node(Role::TextInput, folder).is_disabled());
+    let dir = tempfile::tempdir().unwrap();
+    stage.click(Role::TextInput, folder);
+    clear_field(&mut stage, folder);
+    stage.type_text(&dir.path().join("missing").to_string_lossy());
+    stage.key(Key::Enter);
+    stage.frames_until("the check failed", |stage| !stage.app.advanced.log_folder_is_pending());
+    stage.frames(3);
+    let config = run.link.backend().core().config();
+    assert!(!stage.app.advanced.poll_folder_at_exit(config, &run.link, Instant::now() + TIMEOUT));
+    assert!(config.path().with_file_name("config.json.log-folder-check-interrupted").is_file());
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+fn close_with_log_folder(path: &str, saved: bool) {
+    let _language = astarot_i18n::testing::use_language("en");
+    let run = Run::start();
+    run.ready();
+    let mut stage = stage_on(&run, PageId::AdvancedSettings);
+    let folder = "Conversation log destination";
+    stage.frames_until("the field takes typing", |stage| !stage.node(Role::TextInput, folder).is_disabled());
+    stage.click(Role::TextInput, folder);
+    clear_field(&mut stage, folder);
+    stage.type_text(path);
+    let config = run.link.backend().core().config();
+    assert_eq!(config.read(keys::CONVERSATION_LOG_DIRECTORY), None);
+    stage.app.advanced.left_at_exit(config, Some(&run.link), TIMEOUT);
+    let until = Instant::now() + TIMEOUT;
+    while stage.app.advanced.poll_folder_at_exit(config, &run.link, until) {
+        assert!(Instant::now() < until, "the core should answer the folder change");
+        std::thread::yield_now();
+    }
+    let marker = config.path().with_file_name("config.json.log-folder-check-interrupted");
+    assert_eq!(marker.is_file(), !saved);
+    assert_eq!(config.read(keys::CONVERSATION_LOG_DIRECTORY).as_deref(), saved.then_some(path));
+    assert!(!stage.app.advanced.log_folder_is_pending());
+    assert!(run.link.shutdown(TIMEOUT));
+}
+
+#[test]
+fn closing_with_the_log_folder_still_focused_saves_it_without_another_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    close_with_log_folder(&dir.path().to_string_lossy(), true);
+}
+
+#[test]
+fn a_missing_log_folder_at_exit_leaves_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    close_with_log_folder(&dir.path().join("missing").to_string_lossy(), false);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_log_folder_the_core_refuses_at_exit_leaves_a_notice() {
+    // procfs passes the UI directory check but cannot hold the core's write probe.
+    assert!(std::path::Path::new("/proc/self").is_dir());
+    close_with_log_folder("/proc/self", false);
+}
+
+#[test]
 fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
     let _language = astarot_i18n::testing::use_language("en");
     let run = Run::start();
@@ -1086,8 +1168,7 @@ fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
     stage.click(Role::Button, "Conversation log destination: Choose folder");
     let (key, _) = stage.app.dialogs.next_request(MAIN_WINDOW_SCOPE).expect("the picker is asked for");
     stage.app.dialogs.finish(&key, DialogOutcome::Picked(vec![chosen.path().join("gone")]));
-    stage.frames(5);
-    assert!(stage.says("does not exist"), "the reason is said in words");
+    stage.frames_until("the missing pick is reported", |stage| stage.says("does not exist"));
     assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()), "the folder chosen before stays");
     // A folder that is not there is not sent: the core would put the logs back into the
     // default folder. Why is said, and the folder chosen stays; Escape puts it back in the
@@ -1097,8 +1178,7 @@ fn the_folder_of_the_message_logs_is_typed_chosen_and_put_back() {
     clear_field(&mut stage, folder);
     stage.type_text(&missing);
     stage.key(Key::Enter);
-    assert!(stage.says("does not exist"), "the reason is said in words");
-    stage.frames(5);
+    stage.frames_until("the missing typed folder is reported", |stage| stage.says("does not exist"));
     assert_eq!(saved(&stage).as_deref(), Some(chosen_path.as_str()), "the folder chosen stays");
     stage.key(Key::Escape);
     assert_eq!(stage.node(Role::TextInput, folder).value(), Some(chosen_path.as_str()));

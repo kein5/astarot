@@ -220,6 +220,7 @@ fn picker(slot: &str) -> DialogKey {
 /// The page over a [`CoreLink`].
 #[derive(Default)]
 pub struct SavedPhrasesPage {
+    details_open: bool,
     writes: Writes,
     texts: Texts,
     /// The recording: asked for, run, and asked about while it runs.
@@ -407,9 +408,13 @@ impl SavedPhrasesPage {
         page.section(ui, sections::SAVED_PHRASES, |ui, page| {
             ui.column().w_fill().gap(theme.spacing.small).children(|ui| {
                 ui.text(own_text::LEAD.to_string()).text_color(theme.palette.text);
-                ui.text(tr!(own_text::LEAD_DETAILS, max = CHATBOX_MAX_LENGTH, seconds = AUDIO_MAX_SECONDS))
-                    .text_size(theme.typography.description)
-                    .text_color(theme.palette.description_text);
+                let details = ui.toggle(&mut self.details_open, astarot_i18n::keys::cpui::PHRASE_DETAILS.to_string()).small().outline().response();
+                page.tab_stop(&details);
+                if self.details_open {
+                    ui.text(tr!(own_text::LEAD_DETAILS, max = CHATBOX_MAX_LENGTH, seconds = AUDIO_MAX_SECONDS))
+                        .text_size(theme.typography.description)
+                        .text_color(theme.palette.description_text);
+                }
                 status_readout(ui, theme, ReadoutTone::Info, &hotkeys_text::DISABLED_NOTICE.to_string());
                 if self.picker_missing {
                     status_readout(ui, theme, ReadoutTone::Warning, &path_picker::FILE_PICKER_UNAVAILABLE.to_string());

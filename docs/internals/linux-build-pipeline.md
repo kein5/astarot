@@ -12,7 +12,7 @@ speech.cpp and the helpers in `_internal` beside the binary.
 Add `--appimage --download-appimage-tools` for an additional inspected AppImage;
 see [AppImage build and acceptance](appimage.md). The CI builds both formats.
 
-From 0.9.0 the `astarot` in the candidate is the CPUI app (`native/app`, the Cargo package
+For the 0.9.0 beta, the `astarot` in the candidate is the CPUI app (`native/app`, the Cargo package
 `astarot-app`). `--app cpui`, the default, builds it with `--features pipewire` and
 `ASTAROT_LINUX_BUNDLE=1`, which keeps the settings in `$XDG_CONFIG_HOME/astarot` and the data in
 `$XDG_DATA_HOME/astarot`. `--app tauri` builds the Tauri app that the packages carried up to
@@ -48,10 +48,7 @@ starts once the loader is installed, and removal leaves nothing behind. It does 
 AppImage acceptance instead.
 
 The GitHub Actions workflow `Release: Linux candidate` targets Ubuntu 24.04.
-It runs on relevant pull requests or manual dispatch, runs the app's unit tests (`src-tauri`, which
-no other job runs), tests the relocated package,
-and the AppImage extraction fallback, then retains successful candidates for seven days. It has `contents: read`, no
-publishing credentials and no release/AUR actions. The Linux packages of the releases published since the
+It runs on pull requests targeting `release/*`, other relevant pull requests and manual dispatch. It runs the Linux unit tests for `src-tauri` (the Windows workflow tests the same crate), tests the relocated package and AppImage extraction fallback, and retains successful candidates for seven days. The candidate job has `contents: read`, plus `id-token: write` and `attestations: write` for build provenance. It cannot publish releases or update the AUR. The Linux packages of the releases published since the
 [`v0.1.0-beta.1` prerelease](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)
 are candidates from this workflow, published through the
 [release draft gate](release-candidates.md). A local build is an unpublished candidate.
@@ -183,16 +180,12 @@ ASTAROT_TEST_LINUX_ARCHIVE=/absolute/path/candidate.tar.gz \
 (pytest and the other test tools; no app dependencies). The test extracts to a path
 containing spaces, makes the installation read-only, checks that no Python backend is
 present and that both bundled engine builds start, and verifies installation hashes did not
-change. For GUI tests also set
-`ASTAROT_TEST_NATIVE_GUI=1` and `ASTAROT_TEST_DRIVER` to a tauri-driver 2.1.0 executable.
-The shared `NativeWebDriver` launcher passes `VRCT_CONFIG_DIR` explicitly, defaulting
-to its existing `$XDG_CONFIG_HOME/vrct-vox` location and preserving caller overrides.
-This lets release-build tests run beside the installed app: debug builds and launches
-with `VRCT_CONFIG_DIR` set bypass the [single-instance guard](../spec/ipc-protocol.md#startup-and-initialization).
-For manual tests with isolated `XDG_*` directories, also pass `VRCT_CONFIG_DIR`
-pointing to that same config directory; changing `XDG_*` alone does not bypass the guard.
-To test duplicate-launch prevention itself, leave `VRCT_CONFIG_DIR` unset and use
-a release build with a working D-Bus session bus shared by both launches.
+change.
+
+For the default CPUI archive, set `ASTAROT_TEST_CPUI_GUI=1` to check that the main window renders. Only for Tauri, set `ASTAROT_TEST_NATIVE_GUI=1` and point `ASTAROT_TEST_DRIVER` at tauri-driver 2.1.0.
+
+The CPUI launcher sets `ASTAROT_CONFIG_DIR` and Tauri's `NativeWebDriver` sets `VRCT_CONFIG_DIR`. Debug builds and launches with either override bypass the [single-instance guard](../spec/ipc-protocol.md#startup-and-initialization). Changing `XDG_*` alone does not bypass it. To test the guard, unset both variables and launch a release build twice on the same working D-Bus session bus.
+
 On a physical desktop run under `tools/display_power_guard.py` via system Python/Gio.
 CI explicitly uses `ASTAROT_TEST_XVFB=1` with Xvfb, checks its server and real rendering.
 Ubuntu 24.04 CI runs these smoke cases and does not claim audio-graph acceptance.
@@ -243,11 +236,11 @@ These are the gates that still apply; the first releases have been published.
 
 `tools/build_linux.py`はx86_64の候補をビルドします。候補は`astarot`アプリ（0.6.xまでは`vrct-vox`）とその`_internal`フォルダーです。`astarot`アプリはRustのバックエンドの中核（`native/core`）を自分のプロセスの中で動かします。`_internal`には固定したspeech.cpp 0.16.0の2つのビルド（Vulkan版は`build/speechcpp`、CPU版は`build/speechcpp-cpu`）、RVCのワーカー（`astarot-rvc-worker`）、アプリ内VOICEVOXのワーカー（`astarot-voicevox-worker`）、Cで書いた音声と取り込みのヘルパー、SudachiDict、ONNX Runtime、OpenVR、PipeWireのテンプレート、ライセンスの文書が入ります（`tools/app_resources.py`がこれらを列挙しています）。0.5.0からはPythonの実行環境を固めることも同梱することもありません。既定の出力は`tar.gz`、SHA-256のファイル、JSONのファイルの一覧です。`astarot`と`_internal`は一緒に置いてください。中核は実行ファイルの隣の`_internal`からspeech.cppとヘルパーを探します。検査済みのAppImageも作るときは、`--appimage --download-appimage-tools`を足します（[AppImageのビルドと受け入れ試験](appimage.md)）。CIは両方の形式をビルドします。
 
-0.9.0からは、候補の`astarot`はCPUIのアプリ（`native/app`、Cargoのパッケージ`astarot-app`）です。既定の`--app cpui`は、`--features pipewire`と`ASTAROT_LINUX_BUNDLE=1`で組みます。`ASTAROT_LINUX_BUNDLE=1`は、設定を`$XDG_CONFIG_HOME/astarot`に、データを`$XDG_DATA_HOME/astarot`に置かせます。`--app tauri`は、0.8.xまでの配布物に入っていたTauriのアプリを組みます。候補がどちらのアプリかは、マニフェストの`app`に記録します。CIは`--include-cpui-fonts`も渡し、同梱のNoto Sans JPを`_internal/fonts`に入れます。CPUIのアプリはウィンドウをCPUで描き、GTKもWebKitGTKも使いません。glibcのほかにリンクするのはlibpipewireで、Wayland、X11、xkbcommon、fontconfig、EGL、Vulkanのライブラリは実行時に読み込みます。そのため、CPUIのアプリのAppImageはlinuxdeployのGTKのプラグインを使わずに組みます。
+0.9.0ベータでは候補の`astarot`はCPUIのアプリ（`native/app`、Cargoのパッケージ`astarot-app`）です。既定の`--app cpui`は、`--features pipewire`と`ASTAROT_LINUX_BUNDLE=1`で組みます。`ASTAROT_LINUX_BUNDLE=1`は、設定を`$XDG_CONFIG_HOME/astarot`に、データを`$XDG_DATA_HOME/astarot`に置かせます。`--app tauri`は、0.8.xまでの配布物に入っていたTauriのアプリを組みます。候補がどちらのアプリかは、マニフェストの`app`に記録します。CIは`--include-cpui-fonts`も渡し、同梱のNoto Sans JPを`_internal/fonts`に入れます。CPUIのアプリはウィンドウをCPUで描き、GTKもWebKitGTKも使いません。glibcのほかにリンクするのはlibpipewireで、Wayland、X11、xkbcommon、fontconfig、EGL、Vulkanのライブラリは実行時に読み込みます。そのため、CPUIのアプリのAppImageはlinuxdeployのGTKのプラグインを使わずに組みます。
 
 CIは続けて、同じ候補のフォルダーから`.deb`と`.rpm`を作ります。コマンドは`python3 tools/linux_packages.py --candidate build/linux/candidate/ASTAROT --output-dir build/linux/artifacts`です（`dpkg-deb`と`rpmbuild`が要ります）。パッケージの名前は`astarot`です。パッケージは変更していないファイルを`/opt/astarot`の下に入れ、コマンド`/usr/bin/astarot`、デスクトップエントリ（`astarot.desktop`）、アイコン（`astarot.png`）、ライセンスの通知文書を足します。また、パッケージマネージャーで入れたことをアプリが見分けられるように、`/opt/astarot/package-manager`（`deb`か`rpm`）を書きます。0.6.xまでのパッケージの名前は`vrct-vox`で、`/opt/vrct-vox`の下に入っていました。新しいパッケージは古いパッケージを置き換えます。debは`vrct-vox`に対してconflicts、replaces、providesを宣言し、rpmはobsoletesとprovidesを宣言するので、新しいファイルを入れると古いパッケージは削除されます。0.6.xまでのコマンド`/usr/bin/vrct-vox`は、0.7.xの間は同じ実行ファイルを起動します（`tools/linux_packages.py`の`LEGACY_COMMAND_UNTIL`）。CIは先に古いパッケージの代わりになるもの（`tools/ci/legacy_linux_packages.py`）を入れ、それが置き換わることを確かめます。パッケージにはglibc（マニフェストに記録したいちばん新しい版）とlibpipewireが要ります。CPUIのアプリでは、実行時に読み込む画面のライブラリ（Waylandのクライアント、xkbcommon、X11とxcb、Xcursor、Xi、fontconfig。`tools/linux_packages.py`の`DISPLAY`）も要り、EGLを推奨の依存にします。EGLが要るのは、SteamVRのミラーからのチャット読み取りだけです。Tauriのアプリでは、代わりにGTK 3とWebKitGTK 4.1が要ります。Vulkanローダー（`libvulkan1`、`vulkan-loader`）、MesaのVulkanドライバー、PipeWireのツールは推奨の依存です。speech.cppのVulkan版はローダーをシステムから読み込み、同じパッケージのCPU版はローダーがなくても動くからです（[中核の統合](core-integration.md)の決定48）。`tools/ci/check_linux_package.sh`は各パッケージを推奨パッケージなしで、クリーンなUbuntu 24.04、Debian 13、Fedora 44のいずれかのコンテナに入れます。そして、GUIの実行ファイルのライブラリが解決できること（CPUIのアプリでは、実行時に読み込むライブラリが入っていることも）、CPU版がVulkanなしで起動すること、ローダーを入れるとVulkan版が起動すること、削除で何も残らないことを確かめます。この検査はGUIを開かないので、GUIの中にあるバックエンドの中核は代わりにtar.gzとAppImageの受け入れ試験で確かめます。
 
-GitHub Actionsのワークフロー`Release: Linux candidate`はUbuntu 24.04を対象にします。関係するPRか手動実行で動き、アプリの単体試験（`src-tauri`。ほかのジョブは実行しません）を流し、再配置したパッケージとAppImageの展開による代わりの起動を試験します。そのあと、成功した候補を7日間保存します。権限は`contents: read`で、公開のための資格情報もリリースやAURへの操作もありません。[`v0.1.0-beta.1`のプレリリース](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)から後に公開したリリースのLinuxのパッケージは、このワークフローの候補で、[リリースの下書きの検査](release-candidates.md)を通して公開しました。手元でビルドしたものは公開していない候補です。
+GitHub Actionsのワークフロー`Release: Linux candidate`はUbuntu 24.04を対象にします。`release/*`向けの全PRとほかのブランチ向けの関係するPRか手動実行で動き、`src-tauri`の単体試験（Windowsでも別途実行します）を流し、再配置したパッケージとAppImageの展開による代わりの起動を試験します。そのあと、成功した候補を7日間保存します。候補のジョブには`contents: read`に加えて来歴証明用の`id-token: write`と`attestations: write`があります。公開のための資格情報もリリースやAURへの操作もありません。[`v0.1.0-beta.1`のプレリリース](https://github.com/kein5/astarot/releases/tag/v0.1.0-beta.1)から後に公開したリリースのLinuxのパッケージは、このワークフローの候補で、[リリースの下書きの検査](release-candidates.md)を通して公開しました。手元でビルドしたものは公開していない候補です。
 
 ## 手元でビルドする
 
@@ -309,7 +302,13 @@ ASTAROT_TEST_LINUX_ARCHIVE=/absolute/path/candidate.tar.gz \
   -c tests/voice/pytest.ini tests/platform/test_linux_package.py -q
 ```
 
-`python tools/dev.py setup --scope headless`がこの試験の環境を`uv.lock`から用意します（pytestとほかの試験のツールだけで、アプリの依存は入りません）。試験は空白を含むパスに展開し、インストールしたものを読み取り専用にします。そして、Pythonのバックエンドがないこと、同梱した両方のエンジンのビルドが起動すること、インストールしたファイルのハッシュが変わっていないことを確かめます。GUIの試験では`ASTAROT_TEST_NATIVE_GUI=1`と、tauri-driver 2.1.0の実行ファイルを指す`ASTAROT_TEST_DRIVER`も設定します。共通の`NativeWebDriver`の起動処理は`VRCT_CONFIG_DIR`を明示して渡します。既定は既存の`$XDG_CONFIG_HOME/vrct-vox`で、呼び出し側が上書きした値はそのまま使います。これでリリースビルドの試験をインストール済みのアプリと並べて実行できます。デバッグビルドと、`VRCT_CONFIG_DIR`を設定した起動は、[二重起動の防止](../spec/ipc-protocol.md#起動と初期化)の対象になりません。`XDG_*`のフォルダーを分けて手で試験するときは、同じ設定のフォルダーを指す`VRCT_CONFIG_DIR`も渡します。`XDG_*`を変えるだけでは二重起動の防止の対象から外れません。二重起動の防止そのものを試験するときは、`VRCT_CONFIG_DIR`を設定せずにリリースビルドを使い、動いているD-Busのセッションバスを2回の起動で共有します。実機のデスクトップでは、システムのPythonとGioで動かす`tools/display_power_guard.py`の下で実行します。CIは`ASTAROT_TEST_XVFB=1`を明示してXvfbを使い、そのサーバーと実際の描画を確かめます。Ubuntu 24.04のCIはこれらのスモークテストを流し、音声のグラフの受け入れを確かめたことにはしていません。これらの試験はどれも実際のマイクを録音せず、VRChatに接続せず、推論のモデルも読み込みません。
+`python tools/dev.py setup --scope headless`がこの試験の環境を`uv.lock`から用意します（pytestとほかの試験のツールだけで、アプリの依存は入りません）。試験は空白を含むパスに展開し、インストールしたものを読み取り専用にします。そして、Pythonのバックエンドがないこと、同梱した両方のエンジンのビルドが起動すること、インストールしたファイルのハッシュが変わっていないことを確かめます。
+
+既定のCPUI版のアーカイブでは`ASTAROT_TEST_CPUI_GUI=1`を指定して主画面の描画を確かめます。Tauri版に限り`ASTAROT_TEST_NATIVE_GUI=1`を指定し、`ASTAROT_TEST_DRIVER`にtauri-driver 2.1.0のパスを設定します。
+
+CPUI版の試験では`ASTAROT_CONFIG_DIR`を、Tauri版の`NativeWebDriver`では`VRCT_CONFIG_DIR`を設定します。どちらかを設定した場合とデバッグビルドでは[二重起動の防止](../spec/ipc-protocol.md#起動と初期化)が働きません。`XDG_*`を変えるだけでは無効になりません。二重起動の防止を試すときは両方の設定を外し、同じD-Busセッションバスでリリースビルドを2回起動します。
+
+実機のデスクトップでは、システムのPythonとGioで動かす`tools/display_power_guard.py`の下で実行します。CIは`ASTAROT_TEST_XVFB=1`を明示してXvfbを使い、そのサーバーと実際の描画を確かめます。Ubuntu 24.04のCIはこれらのスモークテストを流し、音声のグラフの受け入れを確かめたことにはしていません。これらの試験はどれも実際のマイクを録音せず、VRChatに接続せず、推論のモデルも読み込みません。
 
 収集の処理と、最後のツリーとtarの検査は、OCRの重み、Mia2026の素材、安全でないリンク、パスのトラバーサル、重複したパス、特殊ファイル、中を検査できない入れ子のアーカイブを拒否します。これらはパスと種類の検査で、わざと名前を変えた重みを見つけるものではありません。元のライセンスと通知文書は残します。`astarot`、`astarot-rvc-worker`、`astarot-voicevox-worker`に組み込んだRustのクレートは、ライセンスの文書と一緒に`_internal/licenses/rust/`に一覧にします（`tools/rust_licenses.py`。Cargoのレジストリのソースが要るので、`--offline`のビルドではソースをキャッシュしておく必要があります）。クレートがライセンスの文書を公開しておらず、`licenses/rust/supplements.json`に確認済みの項目もないときは、ビルドが止まります。Silero v5のVADのファイルとPythonのパッケージの通知文書は、Pythonのバックエンドと一緒になくなりました。OCRの重みはいずれにしても除外します。
 

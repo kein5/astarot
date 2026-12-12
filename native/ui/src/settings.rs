@@ -408,8 +408,6 @@ const NOTICE_STAYS: Duration = Duration::from_secs(5);
 const PANEL_SHOWS_FOR: Duration = Duration::from_secs(2);
 const STARTUP_FAILURE_DIALOG: &str = "startup-failure";
 
-/// The control panel's title, as the shipping app's panel has it. Not translated there either.
-const CONTROL_PANEL_TITLE: &str = "ASTAROT Control Panel";
 /// The control panel's size when it opens and the smallest it gets, in logical px.
 pub const CONTROL_PANEL_SIZE: (f32, f32) = (340.0, 520.0);
 const CONTROL_PANEL_MIN_SIZE: (f32, f32) = (280.0, 240.0);
@@ -693,6 +691,15 @@ impl SettingsApp {
             tray_mic_asked: false,
             ended: false,
         };
+        if crate::advanced_page::take_folder_interruption(&app.config.path()) {
+            app.notices.add(Notice {
+                tone: NoticeTone::Warning,
+                text: astarot_i18n::keys::cpui::LOG_FOLDER_INTERRUPTED.to_string(),
+                key: "log_folder_interrupted".into(),
+                sticky: true,
+                replaces: None,
+            });
+        }
         app.sync_from_config();
         app.startup_font_family = app.persisted_font_family.clone();
         let font = font_summary(&app.font_config);
@@ -976,10 +983,16 @@ impl SettingsApp {
             self.advanced.left_at_exit(&self.config, link.as_deref(), EXIT_SAVE_WAIT);
             if let Some(link) = &link {
                 let until = Instant::now() + EXIT_QUEUED_SAVE_WAIT;
-                while (self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.saved_phrases.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link))
-                    && Instant::now() < until
-                {
-                    std::thread::sleep(Duration::from_millis(5));
+                let mut folder_done = false;
+                loop {
+                    if !folder_done {
+                        folder_done = !self.advanced.poll_folder_at_exit(&self.config, link, until);
+                    }
+                    let others = self.device.waits(link) || self.appearance.waits(link) || self.hotkeys_page.waits(link) || self.ocr.waits(link) || self.translation_page.waits(link) || self.transcription_page.waits(link) || self.tts_page.waits(link) || self.saved_phrases.waits(link) || self.experimental.waits(link) || self.rvc.waits(&self.config, link);
+                    if folder_done && (!others || Instant::now() >= until) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5).min(until.saturating_duration_since(Instant::now())));
                 }
             }
         }
@@ -2269,6 +2282,7 @@ impl App for SettingsApp {
         self.visibility_hotkey.observe(self.main_minimized);
         if !self.commands_waker_set {
             self.commands_waker_set = true;
+            self.advanced.set_folder_waker(app.waker());
             let waker = app.waker();
             self.platform.commands.set_waker(Arc::new(move || waker.wake()));
         }
@@ -2441,7 +2455,17 @@ impl SettingsApp {
             "open_quick_chat" => CommandEffect::OpenQuickChat,
             // A saved phrase's key: the phrase is sent as typed text, or its audio plays.
             phrase if crate::saved_phrases_page::slot_number(phrase).is_some() => {
-                if let Some(link) = self.core_link.clone() {
+                if self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE))
+                    && !crate::saved_phrases_page::slot_of(&self.config.read_json(keys::SAVED_PHRASES), phrase).text.trim().is_empty()
+                {
+                    self.notices.add(Notice {
+                        tone: NoticeTone::Warning,
+                        text: astarot_i18n::keys::cpui::LOG_FOLDER_PENDING.to_string(),
+                        key: "log_folder_pending".into(),
+                        sticky: false,
+                        replaces: None,
+                    });
+                } else if let Some(link) = self.core_link.clone() {
                     self.phrase_sender.send(&self.config, &link, phrase, &mut self.notices);
                 }
                 CommandEffect::None
@@ -2470,6 +2494,18 @@ impl SettingsApp {
     /// a hotkey pressed before the core answers then starts from it, and takes a start back
     /// where it would otherwise ask for it a second time.
     fn press_switch_with(&mut self, feature: Feature, link: &CoreLink, inputs: &SwitchInputs<'_>, now: Instant) {
+        if self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE))
+            && self.switches.view(feature, inputs, now).starts_capture()
+        {
+            self.notices.add(Notice {
+                tone: NoticeTone::Warning,
+                text: astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string(),
+                key: "log_folder_capture_pending".into(),
+                sticky: false,
+                replaces: None,
+            });
+            return;
+        }
         let pressed = self.switches.press(feature, link, self.realtime.as_deref(), inputs, now);
         // Mic input's start that waited and was taken back, from wherever: the tray no longer
         // asked for it.
@@ -2721,7 +2757,7 @@ impl SettingsApp {
     /// known; elsewhere the system places it.
     pub fn control_panel_options(&self) -> cpui::Options {
         let mut options = self.main_window_options.clone().unwrap_or_default();
-        options.title = CONTROL_PANEL_TITLE.to_owned();
+        options.title = astarot_i18n::keys::cpui::PANEL_WINDOW.to_string();
         options.size = CONTROL_PANEL_SIZE;
         options.min_size = Some(CONTROL_PANEL_MIN_SIZE);
         options.max_size = None;
@@ -2738,7 +2774,7 @@ impl SettingsApp {
     /// where that is known.
     fn quick_chat_options(&self) -> cpui::Options {
         let mut options = self.main_window_options.clone().unwrap_or_default();
-        options.title = crate::quick_chat::TITLE.to_owned();
+        options.title = astarot_i18n::keys::cpui::CHAT_WINDOW.to_string();
         options.size = crate::quick_chat::SIZE;
         options.min_size = Some(crate::quick_chat::MIN_SIZE);
         options.max_size = None;
@@ -2807,6 +2843,9 @@ impl SettingsApp {
             // The window says so until the core is ready, and sees when it is.
             ui.request_repaint_after(Duration::from_millis(250));
             QuickChatState::NotReady
+        } else if self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE)) {
+            ui.request_repaint_after(Duration::from_millis(50));
+            QuickChatState::WaitingForLogs
         } else if let Some(failure) = failure.as_deref() {
             QuickChatState::Refused(failure)
         } else {
@@ -2893,7 +2932,11 @@ impl SettingsApp {
         // Both rules as the core has them now: another screen may have changed them since.
         let rules = SendRules::from_settings(&self.config.read(keys::SEND_MESSAGE_BUTTON_TYPE), self.config.read(keys::AUTO_CLEAR_MESSAGE_BOX));
         let failure = self.message.failure().map(str::to_owned);
-        let message = link.as_ref().map(|_| MessageView { rules, sending: self.message.is_sending(), failure: failure.as_deref() });
+        let waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
+        if waiting_for_logs {
+            ui.request_repaint_after(Duration::from_millis(50));
+        }
+        let message = link.as_ref().map(|_| MessageView { rules, waiting_for_logs, sending: self.message.is_sending(), failure: failure.as_deref() });
         let quick = link.as_ref().map(|link| {
             self.quick.poll(link);
             self.quick.view(link, realtime_snap.as_ref())
@@ -2921,7 +2964,7 @@ impl SettingsApp {
                 .iter()
                 .zip(crate::saved_phrases_page::slots(&self.config))
                 .filter(|(_, slot)| !slot.text.trim().is_empty() || slot.audio.is_some())
-                .map(|(id, slot)| crate::panel::PhraseButton { slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
+                .map(|(id, slot)| crate::panel::PhraseButton { waiting_for_logs: waiting_for_logs && !slot.text.trim().is_empty(), slot: *id, label: crate::saved_phrases_page::button_label(&slot), audio: slot.audio.is_some() })
                 .collect()
         } else {
             Vec::new()
@@ -3288,7 +3331,12 @@ impl SettingsApp {
                         status_readout(ui, theme, ReadoutTone::Info, &preview);
                     }
 
-                    let desc: &str = &tr!(text::voice_route::START_STOP_DESCRIPTION).to_string();
+                    let waiting_for_logs = self.advanced.holds_messages(self.config.read(keys::LOGGER_FEATURE));
+                    let desc: &str = &if waiting_for_logs && !snap.mic_active {
+                        astarot_i18n::keys::cpui::LOG_FOLDER_CAPTURE_PENDING.to_string()
+                    } else {
+                        tr!(text::voice_route::START_STOP_DESCRIPTION).to_string()
+                    };
                     setting_row_with_focus(
                         ui,
                         theme,
@@ -3298,6 +3346,7 @@ impl SettingsApp {
                             let mut focused = false;
                             ui.row().gap(6.0).items_center().children(|ui| {
                                 let can_start = snap.ready
+                                    && !waiting_for_logs
                                     && !snap.mic_active
                                     && !matches!(
                                         snap.phase,
@@ -3305,21 +3354,23 @@ impl SettingsApp {
                                     );
                                 let start_resp = ui
                                     .button(tr!(text::voice_route::START))
+                                    .primary()
                                     .disabled(!can_start)
                                     .aria_description(desc)
                                     .response();
-                                if start_resp.clicked() {
+                                if can_start && start_resp.clicked() {
                                     realtime_actions.start_mic = true;
                                 }
                                 // Nothing to stop while idle: as the Tauri app's stop button.
                                 // A request still on its way counts as something to stop,
                                 // whatever the phase says: only "stop" takes a start back.
                                 let can_stop = stop_is_offered(snap);
-                                let stop_resp = ui
+                                let stop_resp = ui.with_theme(segal_cpui::danger_theme(&ui.theme(), theme), |ui| ui
                                     .button(tr!(text::voice_route::STOP))
+                                    .outline()
                                     .disabled(!can_stop)
                                     .aria_description(desc)
-                                    .response();
+                                    .response());
                                 if stop_resp.clicked() {
                                     realtime_actions.stop_mic = true;
                                 }
@@ -4054,7 +4105,8 @@ impl SettingsApp {
                     .items_center()
                     .bg(bg)
                     .children(|ui| {
-                        if ui.button(tr!(text::developer::SELECT)).small().clicked() {
+                        let name = tr!(astarot_i18n::keys::cpui::SELECT_NAMED, name = &self.config_rows[i].key).to_string();
+                        if ui.button(tr!(text::developer::SELECT)).small().aria_label(&name).clicked() {
                             *clicked_row = Some(i);
                         }
                         ui.text(&self.config_rows[i].display)
