@@ -1666,6 +1666,7 @@ fn saved_hotkey(stage: &Stage<Host>, action: &str) -> serde_json::Value {
     stage.app.config().hotkeys().hotkeys[action].clone()
 }
 
+// CT-13 (docs/spec/contracts.md): the page identifies the action that kept the shortcut.
 #[test]
 fn quick_chat_names_the_action_that_already_uses_its_default() {
     for (language, more, reason) in [
@@ -1688,6 +1689,7 @@ fn quick_chat_names_the_action_that_already_uses_its_default() {
     }
 }
 
+// CT-13 (docs/spec/contracts.md): pause shortcuts during recording and restore them on exit.
 #[test]
 fn a_hotkey_is_recorded_checked_and_saved_and_the_keys_are_paused_while_the_page_is_shown() {
     let _language = astarot_i18n::testing::use_language("en");

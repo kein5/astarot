@@ -416,8 +416,7 @@ fn an_unreadable_settings_file_is_kept_aside_and_reported_after_start_up() {
     ui.stop();
 }
 
-// Tauri starts the shared backend without a Quick Chat default. A later CPUI start must
-// still get its one chance to migrate this file.
+// CT-13 (docs/spec/contracts.md): Tauri leaves the shortcut and migration for CPUI.
 #[test]
 fn tauri_leaves_quick_chat_unassigned_and_the_native_migration_pending() {
     let ui = Ui::with(Setup::default());

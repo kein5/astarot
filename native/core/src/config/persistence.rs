@@ -1061,6 +1061,11 @@ impl Config {
         if self.read(super::keys::QUICK_CHAT_HOTKEY_MIGRATED) {
             return;
         }
+        // A newer version's rejected table takes precedence on save. Wait until we can
+        // read it before assigning a key or recording the migration as complete.
+        if self.state.lock().unwrap().file.newer.contains_key("HOTKEYS") {
+            return;
+        }
         let keys = self.read(super::keys::HOTKEYS);
         if keys["open_quick_chat"].is_null() && let Some(chord) = default(&keys) {
             self.set_loading("HOTKEYS", json!({ "open_quick_chat": chord }));
